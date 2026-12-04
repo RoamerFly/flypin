@@ -59,37 +59,8 @@ internal partial class Workbench
                 return files;
             }
         }
-        if (data != null && data.GetDataPresent("PNG", false))
-        {
-            var raw = data.GetData("PNG", false);
-            var bytes = raw as byte[];
-            using (var wrapped = bytes == null ? null : new MemoryStream(bytes, false))
-            {
-                var stream = wrapped ?? raw as Stream;
-                if (stream != null && stream.CanSeek)
-                {
-                    long position = stream.Position;
-                    try
-                    {
-                        stream.Position = 0;
-                        using (var png = new Bitmap(stream)) return PinImage(new Bitmap(png));
-                    }
-                    catch (ArgumentException)
-                    {
-                    }
-                    finally
-                    {
-                        stream.Position = position;
-                    }
-                }
-            }
-        }
-        if (data != null && data.GetDataPresent(DataFormats.Bitmap))
-        {
-            var image = data.GetData(DataFormats.Bitmap) as Image;
-            if (image != null)
-                return PinImage(new Bitmap(image));
-        }
+        var clipboardImage = ClipboardPicture(data);
+        if (clipboardImage != null) return PinImage(clipboardImage);
         if (data != null)
         {
             var value = data.GetData(DataFormats.UnicodeText) as string ?? data.GetData(DataFormats.Text) as string;
@@ -113,6 +84,42 @@ internal partial class Workbench
             }
         }
         throw new InvalidOperationException("剪贴板中没有可以贴出的图片、文字或文件。");
+    }
+    internal static Bitmap ClipboardPicture(IDataObject data)
+    {
+        if (data == null) return null;
+        if (data.GetDataPresent("PNG", false))
+        {
+            var raw = data.GetData("PNG", false);
+            var bytes = raw as byte[];
+            using (var wrapped = bytes == null ? null : new MemoryStream(bytes, false))
+            {
+                var stream = wrapped ?? raw as Stream;
+                if (stream != null && stream.CanSeek)
+                {
+                    long position = stream.Position;
+                    try
+                    {
+                        stream.Position = 0;
+                        using (var png = new Bitmap(stream)) return (Bitmap)png.Clone();
+                    }
+                    catch (ArgumentException)
+                    {
+                    }
+                    finally
+                    {
+                        stream.Position = position;
+                    }
+                }
+            }
+        }
+        if (data.GetDataPresent(DataFormats.Bitmap))
+        {
+            var image = data.GetData(DataFormats.Bitmap) as Image;
+            if (image != null)
+                return new Bitmap(image);
+        }
+        return null;
     }
 }
 

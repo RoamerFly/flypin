@@ -618,7 +618,7 @@ internal partial class Workbench : Form
     }
     void CaptureNew()
     {
-        CaptureCore(false, 0, null);
+        CaptureCore(false, 0, null, chat != null && chat.Visible ? CaptureAction.Ask : CaptureAction.Edit);
     }
     void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Edit)
     {

@@ -48,6 +48,43 @@ internal static class Vision
         }
     }
 
+    internal static string[] EncodeAttachment(Bitmap source)
+    {
+        const int tileSize = 2048, overlap = 96, maxTiles = 8, maxData = 14000000;
+        bool vertical = source.Height > source.Width;
+        int length = vertical ? source.Height : source.Width;
+        int shortSide = vertical ? source.Width : source.Height;
+        if (length <= tileSize || length < shortSide * 2.5)
+            return new[] { Encode(source) };
+
+        double scale = Math.Min(1, Math.Min((tileSize + (maxTiles-1)*(tileSize-overlap)) / (double)length,
+                                            tileSize / (double)shortSide));
+        for (int attempt = 0; attempt < 6; attempt++, scale *= .7)
+        {
+            int span = Math.Max(1, (int)(length * scale)), cross = Math.Max(1, (int)(shortSide * scale));
+            var data = new List<string>();
+            int total = 0;
+            for (int start = 0; start < span; start += tileSize-overlap)
+            {
+                int size = Math.Min(tileSize, span-start);
+                int from = (int)Math.Round(start / (double)span * length);
+                int to = (int)Math.Round((start+size) / (double)span * length);
+                var region = vertical ? new Rectangle(0, from, shortSide, to-from)
+                                      : new Rectangle(from, 0, to-from, shortSide);
+                using (var tile = source.Clone(region, PixelFormat.Format32bppArgb))
+                {
+                    var bounds = vertical ? new Size(cross, size) : new Size(size, cross);
+                    using (var resized = tile.Size == bounds ? null : new Bitmap(tile, bounds))
+                        data.Add(Encode(resized ?? tile));
+                }
+                total += data[data.Count-1].Length;
+                if (total > maxData || start+size == span) break;
+            }
+            if (total <= maxData) return data.ToArray();
+        }
+        throw new IOException("长图数据过大，请缩小选区后重试。");
+    }
+
     internal static object UserMessage(string text, string image)
     {
         if (image == null)
@@ -55,6 +92,20 @@ internal static class Vision
         return new { role = "user",
                      content = new object[] { new { type = "text", text = text },
                                               new { type = "image_url", image_url = new { url = image } } } };
+    }
+
+    internal static object UserMessage(string text, string[] images, bool vertical)
+    {
+        if (images == null || images.Length <= 1)
+            return UserMessage(text, images == null ? null : images[0]);
+        string direction = vertical ? "从上到下" : "从左到右";
+        var parts = new List<object> {
+            new { type = "text", text = text + "\n这是同一张长截图，分为 " + images.Length +
+                                        " 张相邻有重叠的图，请按" + direction + "的顺序合起来阅读。" }
+        };
+        foreach (var image in images)
+            parts.Add(new { type = "image_url", image_url = new { url = image } });
+        return new { role = "user", content = parts.ToArray() };
     }
 
     internal static async Task<string> Complete(string endpoint, string model, string token, IList<object> messages,

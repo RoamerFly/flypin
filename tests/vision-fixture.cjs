@@ -45,14 +45,32 @@ const server = http.createServer(async (req, res) => {
         } else {
             assert.deepEqual(messages[1], requests[0][1]);
             assert.equal(messages[2].content, "42");
-            if (i >= 2) {
+            if (i === 2 || i === 3) {
                 assert.deepEqual(messages[3], requests[1][3]);
                 assert.equal(messages[4].content, "15");
                 assert.equal(messages[5].content, "把两次答案相加");
             }
         }
         fs.writeFileSync(path.join(dir,"count.txt"),String(requests.length));
-        if (i===4) {
+        if (i >= 4 && i <= 6) {
+            const content = messages.at(-1).content;
+            const images = content.filter(part => part.type === "image_url");
+            if (i === 4) {
+                assert.equal(content[0].text, "粘贴截图");
+                assert.equal(images.length, 1);
+            } else {
+                const vertical = i === 5;
+                assert.match(content[0].text, vertical ? /读纵向长图.*从上到下/s : /读横向长图.*从左到右/s);
+                assert.equal(images.length, 3);
+            }
+            const label = ["pasted", "long", "wide"][i-4];
+            images.forEach((image, index) => fs.writeFileSync(path.join(dir, label+"-"+index+".png"),
+                Buffer.from(image.image_url.url.split(",")[1],"base64")));
+            res.setHeader("Content-Type","application/json; charset=utf-8");
+            res.end(JSON.stringify({choices:[{message:{content:["已收到粘贴截图","已收到纵向长图","已收到横向长图"][i-4]}}]}));
+            return;
+        }
+        if (i===7) {
             assert.equal(messages.at(-1).content,"稍后回答");
             res.on("close",()=>fs.writeFileSync(path.join(dir,"aborted.txt"),"closed"));
             fs.writeFileSync(path.join(dir,"last-request.txt"),"started");

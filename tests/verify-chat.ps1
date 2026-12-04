@@ -13,7 +13,7 @@ try {
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while(!(Test-Path (Join-Path $run 'port.txt')) -and $clock.Elapsed.TotalSeconds -lt 8){Start-Sleep -Milliseconds 50}
     $port=[int](Get-Content (Join-Path $run 'port.txt'))
-    $settings='<Preferences><VisionEndpoint>http://127.0.0.1:'+ $port +'/v1/chat/completions</VisionEndpoint><VisionModel>flypin-fixture</VisionModel><Hotkeys>false</Hotkeys></Preferences>'
+    $settings='<Preferences><VisionEndpoint>http://127.0.0.1:'+ $port +'/v1/chat/completions</VisionEndpoint><VisionModel>flypin-fixture</VisionModel><Hotkeys>true</Hotkeys><CaptureKey>Ctrl+Shift+F10</CaptureKey><PinKey/><DelayKey/><RestoreKey/><ClosePinsKey/></Preferences>'
     Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value $settings -Encoding utf8
     $test=Join-Path $install 'ChatSmoke.exe'
     & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" (Join-Path $PSScriptRoot 'ChatSmoke.cs')

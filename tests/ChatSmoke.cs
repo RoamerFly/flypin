@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 // Exercises the shipped binary in a fresh portable installation against a local fixture.
@@ -14,6 +15,7 @@ static class ChatSmoke
 {
     [DllImport("user32")]
     static extern IntPtr SendMessage(IntPtr h, int message, IntPtr w, IntPtr l);
+    const BindingFlags Methods = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     static string output;
     static Control Find(Control c, string id)
     {
@@ -59,6 +61,20 @@ static class ChatSmoke
     static Point Offset(Point p, int x, int y)
     {
         return new Point(p.X + x, p.Y + y);
+    }
+    static void Command(Control window, Keys keys)
+    {
+        var message = Message.Create(window.Handle,0x100,(IntPtr)(keys & Keys.KeyCode),IntPtr.Zero);
+        Check((bool)window.GetType().GetMethod("ProcessCmdKey",Methods).Invoke(window,new object[]{message,keys}),
+            "keyboard command was not handled");
+    }
+    static void PasteFromComposer(Form chat)
+    {
+        chat.Activate();
+        var input = Find(chat,"question");
+        input.Focus();
+        Command(input, Keys.Control | Keys.V);
+        Until(() => Find(chat,"removePasted").Visible,"Ctrl+V did not attach clipboard picture");
     }
     static void Select(Action start, Form target, Form chat, int n, bool cancel)
     {
@@ -107,7 +123,9 @@ static class ChatSmoke
                             bmp.Save(Path.Combine(output, "selection.png"));
                         }
                     }
-                    button.PerformClick();
+                    if(n == 1) Command(f, Keys.Enter);
+                    else if(n == 3) Command(f, Keys.Control | Keys.C);
+                    else button.PerformClick();
                 }
                 catch (Exception ex)
                 {
@@ -120,6 +138,60 @@ static class ChatSmoke
             timer.Stop();
             if (failure != null)
                 throw failure;
+        }
+    }
+    static void CopyLong(Form app, Assembly assembly, bool horizontal)
+    {
+        const int width=305, length=4480, frame=640, shift=480;
+        using(var expected=new Bitmap(width,length))
+        {
+            using(var g=Graphics.FromImage(expected))
+            {
+                g.Clear(Color.White);
+                var random=new Random(55);
+                for(int y=0;y<length;y++)
+                {
+                    using(var ink=new Pen(Color.FromArgb(random.Next(256),random.Next(256),random.Next(256))))
+                        g.DrawLine(ink,0,y,215,y);
+                    if(y%135==8)g.DrawString(y.ToString(),SystemFonts.DefaultFont,Brushes.Black,235,y);
+                }
+            }
+            var type=assembly.GetType("LongCapture",true);
+            using(var first=expected.Clone(new Rectangle(0,0,width,frame),expected.PixelFormat))
+            using(var stitch=(IDisposable)Activator.CreateInstance(type,new object[]{first}))
+            {
+                for(int offset=shift;offset<=length-frame;offset+=shift)
+                    using(var next=expected.Clone(new Rectangle(0,offset,width,frame),expected.PixelFormat))
+                        Check((int)type.GetMethod("Append",new[]{typeof(Bitmap)}).Invoke(stitch,new object[]{next})==shift,
+                            "long screenshot could not stitch expected offset");
+                var anchor=app.GetType().GetMethod("FinishLongResult",Methods);
+                var image=(Bitmap)anchor.Invoke(app,new object[]{stitch,horizontal,true,true});
+                if(horizontal) expected.RotateFlip(RotateFlipType.Rotate270FlipNone);
+                Check(image.Size==expected.Size,"wrong stitched dimensions");
+                expected.Save(Path.Combine(output,horizontal?"wide-source.png":"long-source.png"),ImageFormat.Png);
+                app.GetType().GetMethod("OpenImage",Methods).Invoke(app,new object[]{image,"长截图"});
+                app.GetType().GetMethod("CopyImage",Methods).Invoke(app,null);
+            }
+        }
+    }
+    static void VerifyParts(string prefix, bool horizontal)
+    {
+        using(var source=new Bitmap(Path.Combine(output,prefix+"-source.png")))
+        {
+            int last=0;
+            for(int index=0;index<3;index++)
+                using(var tile=new Bitmap(Path.Combine(output,prefix+"-"+index+".png")))
+                {
+                    int start=index*(2048-96);
+                    int available=(horizontal?source.Width:source.Height)-start;
+                    int size=Math.Min(available,2048);
+                    Check(tile.Size==(horizontal?new Size(size,source.Height):new Size(source.Width,size)),"tile dimensions");
+                    for(int y=0;y<tile.Height;y++) for(int x=0;x<tile.Width;x++)
+                        Check(tile.GetPixel(x,y).ToArgb()==source.GetPixel(horizontal?x+start:x,horizontal?y:y+start).ToArgb(),
+                            "tile pixel mismatch "+prefix+" "+index+" "+x+","+y);
+                    last=start+size;
+                }
+            Check(last==(horizontal?source.Width:source.Height),"tail missing");
         }
     }
     [STAThread]
@@ -159,6 +231,10 @@ static class ChatSmoke
                 AutoSize = true, Location = new Point(336, 91), ForeColor = Color.White, Text = "6 × 7 = ?"
             })
             {
+                app.Show();
+                var commands=(System.Collections.IDictionary)work.GetField("commands",Methods).GetValue(app);
+                Until(() => commands.Contains(1),"capture shortcut did not register");
+                app.Hide();
                 target.Controls.Add(question);
                 target.Show();
                 target.Activate();
@@ -195,7 +271,12 @@ static class ChatSmoke
                 chat.Location = target.PointToScreen(new Point(90, 50));
                 chat.Activate();
                 Application.DoEvents();
-                Select(() => ((Button)Find(chat, "nextCapture")).PerformClick(), target, chat, 1, false);
+                Select(() => {
+                    // Deliver the same WM_HOTKEY used by the successfully registered screenshot key.
+                    SendMessage(app.Handle,0x0312,(IntPtr)1,(IntPtr)(((int)Keys.F10 << 16) | 6));
+                    Until(() => chat.Visible && Window("Selector")==null &&
+                          File.Exists(Path.Combine(output,"received-1.png")),"regular shortcut did not continue chat");
+                }, target, chat, 1, false);
                 Check(Object.ReferenceEquals(chat, Window("ScreenshotChat")), "second screenshot opened another chat");
                 var transcript = (RichTextBox)Find(chat, "conversation");
                 Until(() => transcript.Text.Contains("15"), "missing second answer: " + transcript.Text);
@@ -219,6 +300,42 @@ static class ChatSmoke
                     shot.Save(Path.Combine(output, "chat.png"));
                 }
                 Check(File.ReadAllText(Path.Combine(output, "count.txt")) == "4", "cancel sent request");
+                // The ordinary screenshot shortcut still exposes Ctrl+C even with a chat open.
+                Select(() => work.GetMethod("CaptureNew",Methods).Invoke(app,null),target,chat,3,false);
+                PasteFromComposer(chat);
+                Check(File.ReadAllText(Path.Combine(output,"count.txt"))=="4","paste auto-sent an image");
+                ((Button)Find(chat,"removePasted")).PerformClick();
+                Check(!Find(chat,"removePasted").Visible,"remove left a draft image");
+                PasteFromComposer(chat);
+                box.Text="粘贴截图";
+                ((Button)Find(chat,"send")).PerformClick();
+                Until(() => transcript.Text.Contains("已收到粘贴截图"),"clipboard screenshot missing");
+
+                foreach (bool horizontal in new[]{false,true})
+                {
+                    CopyLong(app, assembly, horizontal);
+                    PasteFromComposer(chat);
+                    if (!horizontal)
+                    {
+                        using(var snapshot=new Bitmap(chat.Width,chat.Height))
+                        {
+                            chat.DrawToBitmap(snapshot,new Rectangle(Point.Empty,snapshot.Size));
+                            snapshot.Save(Path.Combine(output,"pasted-chat.png"),ImageFormat.Png);
+                        }
+                    }
+                    box.Text=horizontal?"读横向长图":"读纵向长图";
+                    ((Button)Find(chat,"send")).PerformClick();
+                    string proof=horizontal?"已收到横向长图":"已收到纵向长图";
+                    Until(() => transcript.Text.Contains(proof),"long image parts missing: "+proof);
+                    VerifyParts(horizontal?"wide":"long",horizontal);
+                }
+                var clip = assembly.GetType("OcrClipboard").GetMethod("Copy",BindingFlags.Static|BindingFlags.NonPublic);
+                var seeded = (Task<string>)clip.Invoke(null,new object[]{chat,"文本仍可粘贴"});
+                Until(() => seeded.IsCompleted,"text clipboard seed timed out");
+                Check(seeded.Result == null,"text clipboard seed failed: " + seeded.Result);
+                box.Focus();
+                SendMessage(box.Handle,0x0302,IntPtr.Zero,IntPtr.Zero);
+                Check(box.Text=="文本仍可粘贴" && !Find(chat,"removePasted").Visible,"plain text paste: "+box.Text);
                 box.Text = "稍后回答";
                 ((Button)Find(chat, "send")).PerformClick();
                 Until(() => File.Exists(Path.Combine(output, "last-request.txt")), "final request not started");
@@ -235,7 +352,7 @@ static class ChatSmoke
                         var actual = img.GetPixel(2, 2);
                         Check(actual.ToArgb() == expected.ToArgb(), "incorrect crop/overlay present: " + actual);
                     }
-                Check(File.ReadAllText(Path.Combine(output, "count.txt")) == "5", "unexpected network request");
+                Check(File.ReadAllText(Path.Combine(output, "count.txt")) == "8", "unexpected network request");
                 Check(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "env/data/settings.xml"))
                           .Contains("只给出答案"),
                       "prompt not saved");
@@ -244,8 +361,9 @@ static class ChatSmoke
                       "secret persisted");
             }
             File.WriteAllText(Path.Combine(output, "chat-test.txt"),
-                              "PASS: resize corner, edge, move, toolbar, chat excluded from captures, queue, two " +
-                                  "images, pixel-checked inline rectangle in received PNG, history, shared prompt, follow-up, retry and cancellation.");
+                              "PASS: configured global capture hotkey continued the existing chat; Enter asked, Ctrl+C copied. " +
+                              "Actual clipboard Ctrl+V staged an image, removal and original text paste worked. Native pixels across all vertical and horizontal " +
+                              "long screenshot tiles matched the source, including overlap and tail. Shared rules, resize/move/queue, annotation, retry and cancellation passed.");
             return 0;
         }
         catch (Exception ex)
