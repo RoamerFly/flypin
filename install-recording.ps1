@@ -12,8 +12,8 @@ if (Test-Path -LiteralPath $target) {
 $stage = (New-Item -ItemType Directory (Join-Path $temp ('ffmpeg-' + [guid]::NewGuid().ToString('N')))).FullName
 try {
     if (!$ArchivePath) {
-        $archive = Join-Path $stage 'ffmpeg.7z'
-        $upstream = 'https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-full_build.7z'
+        $archive = Join-Path $stage 'ffmpeg.zip'
+        $upstream = 'https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-full_build.zip'
         $options = @('--fail','--location','--silent','--show-error','--retry','2',
             '--connect-timeout','15','--max-time','300','--output',$archive)
         if (!$env:HTTPS_PROXY -and !$env:ALL_PROXY) {
@@ -24,15 +24,27 @@ try {
             }
         }
         & curl.exe @options $upstream
-        if ($LASTEXITCODE) { throw 'Download failed. Obtain the upstream 8.1.1 full .7z archive and pass it with -ArchivePath.' }
+        if ($LASTEXITCODE) { throw 'Download failed. Obtain the upstream 8.1.1 full ZIP archive and pass it with -ArchivePath.' }
     } else {
         $archive = (Resolve-Path -LiteralPath $ArchivePath).Path
     }
-    if ((Get-FileHash -LiteralPath $archive).Hash -ne '5DF9759304B5714CC99FF46AF8A73D83217A51726524516FFB25501E754A5873') {
+    $digest = (Get-FileHash -LiteralPath $archive).Hash
+    $member = 'ffmpeg-8.1.1-full_build'
+    if ($digest -eq '49B28C5F16ADD40239A66949973458769B7056FB7752C30AC0D53389D09A552') {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [void](New-Item -ItemType Directory (Join-Path $stage 'bin'))
+        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            foreach ($entry in 'bin/ffmpeg.exe','LICENSE') {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("$member/$entry"),(Join-Path $stage $entry))
+            }
+        } finally { $zip.Dispose() }
+    } elseif ($digest -eq '5DF9759304B5714CC99FF46AF8A73D83217A51726524516FFB25501E754A5873') {
+        & tar.exe -xf $archive -C $stage --strip-components 1 "$member/bin/ffmpeg.exe" "$member/LICENSE"
+        if ($LASTEXITCODE) { throw 'Could not extract the pinned 7z build. Use the upstream ZIP archive instead.' }
+    } else {
         throw 'FFmpeg download SHA-256 does not match the upstream archive.'
     }
-    & tar.exe -xf $archive -C $stage --strip-components 1 'ffmpeg-8.1.1-full_build/bin/ffmpeg.exe' 'ffmpeg-8.1.1-full_build/LICENSE'
-    if ($LASTEXITCODE) { throw 'Could not extract the pinned FFmpeg build.' }
     $candidate = Join-Path $stage 'bin/ffmpeg.exe'
     if ((Get-FileHash -LiteralPath $candidate).Hash -ne '09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73') {
         throw 'FFmpeg executable SHA-256 mismatch.'

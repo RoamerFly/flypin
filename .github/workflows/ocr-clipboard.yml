@@ -21,6 +21,7 @@ on:
       - RecordingInkSurface.cs
       - tests/RecordingInkSmoke.cs
       - tests/RecordingHardwareSmoke.cs
+      - install-recording.ps1
       - tests/verify-chat.ps1
       - TableGrid.cs
       - RecognizedTable.cs
