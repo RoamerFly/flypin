@@ -101,13 +101,16 @@ internal partial class Workbench
             bar.Controls.Add(save);
             bar.Controls.Add(left);
             bar.Controls.Add(right);
-            dialog.Controls.Add(new JadeField(edit));
+            var grid = table ? new RecognizedTable() : null;
+            dialog.Controls.Add(new JadeField(edit) { Visible = !table });
+            if (table) dialog.Controls.Add(grid);
             dialog.Controls.Add(bar);
             bool busy = true;
             Action<string> message = value => { dialog.Text = dialog.Banner = value; dialog.Invalidate(); };
             Action refresh = () =>
             {
-                copy.Enabled = save.Enabled = !busy && !string.IsNullOrWhiteSpace(edit.Text);
+                copy.Enabled = save.Enabled = !busy && (table ? grid.RowCount != 0 : !string.IsNullOrWhiteSpace(edit.Text));
+                if (table) grid.ReadOnly = busy;
                 left.Enabled = right.Enabled = !busy;
             };
             edit.TextChanged += (s,e) => refresh();
@@ -126,7 +129,18 @@ internal partial class Workbench
                 if (copyOnSuccess) dialog.DialogResult = DialogResult.OK;
                 else message("已复制识别文字");
             };
-            copy.Click += async (s,e) => await copyText(edit.SelectionLength > 0 ? edit.SelectedText : edit.Text);
+            copy.Click += async (s,e) => await copyText(table ? grid.ClipboardText() :
+                                                    edit.SelectionLength > 0 ? edit.SelectedText : edit.Text);
+            if (table)
+            {
+                copy.Text = "复制表格";
+                grid.SelectionChanged += (s,e) => copy.Text = grid.SelectedCells.Count == 0 ? "复制表格" : "复制选区";
+                grid.KeyDown += (s,e) => {
+                    if (e.KeyData != (Keys.Control | Keys.C) || busy) return;
+                    e.SuppressKeyPress = true;
+                    copy.PerformClick();
+                };
+            }
             save.Click += (s, e) =>
             {
                 using (var picker =
@@ -139,7 +153,7 @@ internal partial class Workbench
                     try
                     {
                         if (table)
-                            TableGrid.Save(picker.FileName, edit.Text);
+                            TableGrid.SaveCells(picker.FileName, grid.Values(false));
                         else if (picker.FilterIndex == 1)
                             Recognition.SaveWord(picker.FileName, edit.Text);
                         else
@@ -172,6 +186,7 @@ internal partial class Workbench
                     });
                     if (dialog.IsDisposed || !dialog.Visible) return;
                     edit.Text = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                    if (table) grid.LoadText(result);
                     edit.Select(0, 0);
                     edit.ReadOnly = false;
                     busy = false;
@@ -182,13 +197,14 @@ internal partial class Workbench
                         return;
                     }
                     message(string.IsNullOrWhiteSpace(result) ? "未识别到文字，可调整方向再识别"
-                          : table ? "表格识别 · Tab 分列，回车分行" : "图片转文字 · 可编辑");
+                          : table ? "表格识别 · 双击编辑，拖选复制" : "图片转文字 · 可编辑");
                 }
                 catch (Exception ex)
                 {
                     if (dialog.IsDisposed || !dialog.Visible) return;
                     busy = false;
                     edit.Clear();
+                    if (table) grid.LoadText("");
                     refresh();
                     message(ex.Message);
                 }

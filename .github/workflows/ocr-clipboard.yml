@@ -4,6 +4,10 @@ on:
     paths:
       - OcrClipboard.cs
       - CaptureTools.cs
+      - TableGrid.cs
+      - RecognizedTable.cs
+      - runtime/ocr.cjs
+      - tests/TableSmoke.cs
       - tests/OcrCopySmoke.cs
       - tests/verify-pins.ps1
       - .github/workflows/ocr-clipboard.yml
@@ -36,3 +40,13 @@ jobs:
       - name: Exercise selection menu and Shift+C on the desktop
         shell: pwsh
         run: ./tests/verify-pins.ps1 -LayoutOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "checks")
+      - name: Recognize tables and read back selected spreadsheet cells
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "table-checks"
+          ./tests/verify-pins.ps1 -TableOnly -OutputDirectory $out
+          $receipts=@(Get-ChildItem $out -Recurse -Filter "*-copy.txt")
+          if ($receipts.Count -ne 2) { throw "Expected two table clipboard receipts" }
+          foreach ($file in $receipts) {
+            if ((Get-Content $file -Raw).Trim() -ne "已复制识别文字") { throw "Table clipboard unavailable" }
+          }

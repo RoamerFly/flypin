@@ -442,6 +442,7 @@ internal static partial class PinSmoke
                                      else if(args[0]=="archive-write" || args[0]=="archive-read") ArchiveChecks(args[0]=="archive-read");
                                      else if(args[0]=="browse-write" || args[0]=="browse-read") BrowseChecks(args[0]=="browse-read");
                                      else if(args[0]=="history-write" || args[0]=="history-read") HistoryChecks(args[0]=="history-read");
+                                     else if(args[0]=="table-edit") RecognizedTableChecks();
                                      else if(args[0]=="edges") PinEdgeChecks();
                                      else if(args[0]=="codes") BarcodeChecks();
                                      else if(args[0]=="ocr-denied") DeniedOcrChecks();

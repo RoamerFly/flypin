@@ -18,7 +18,9 @@ async function main() {
         if (process.argv[3]) {
             const rows = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
             for (const row of rows) {
-                const cells = row.map(([x,y,w,h]) => {
+                const cells = row.map(cell => {
+                    if (cell === null) return "";
+                    const [x,y,w,h] = cell;
                     api.SetPageSegMode(7);
                     api.SetRectangle(x,y,w,h);
                     return api.GetUTF8Text().replace(/\s+/g," ").trim();
