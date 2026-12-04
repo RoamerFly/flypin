@@ -194,7 +194,7 @@ internal static partial class PinSmoke
                 }
             };
             timer.Start();
-            SaveWithPicker(()=>Call(app,"CaptureNew"),name+"-ink.mp4",475);
+            SaveWithPicker(()=>Call(app,"CaptureNew"),name+"-ink.mp4",475,false,"录屏-");
             timer.Stop();
         }
         Check(state==(quick?8:9) && OpenForm("RecordingInkSurface")==null,"recording flow or orphan window");
