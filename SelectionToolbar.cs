@@ -68,6 +68,13 @@ internal partial class Selector
             Complete(primary);
             return;
         }
+        EnsureToolbar();
+        SetPageActions();
+        PlaceToolbar();
+        Invalidate();
+    }
+    void EnsureToolbar()
+    {
         if (toolbar == null)
         {
             toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
@@ -85,15 +92,18 @@ internal partial class Selector
             AddAction(CaptureAction.QuickSave,"\uE74E","Ctrl+Shift+S");
             AddAction(CaptureAction.Print,"\uE749","Ctrl+P");
             BuildRefreshButton();
-            AddToolbarButton("cancel", "\uE711", "取消截图（Esc）", () => DialogResult=DialogResult.Cancel);
+            AddToolbarButton("cancel", "\uE711", "取消截图（Esc）", () => {if(Browsing) LeaveCaptureHistory();else DialogResult=DialogResult.Cancel;});
             var more=AddToolbarButton("toolbarOptions", "\uE712", "更多操作和工具栏设置", ShowToolbarMenu);
             BuildToolbarMenu(more);
             Controls.Add(toolbar);
         }
-        toolbar.Controls["actionRecord"].Enabled = !Masked;
-        toolbar.Controls["actionLong"].Enabled = !Masked;
-        PlaceToolbar();
-        Invalidate();
+    }
+    void SetPageActions()
+    {
+        toolbar.Controls["actionRecord"].Enabled = toolbar.Controls["actionLong"].Enabled = !Browsing && !Masked;
+        toolbar.Controls["refreshFrame"].Enabled=!Browsing;
+        cursorItem.Enabled=!Browsing;
+        toolbarTips.SetToolTip(toolbar.Controls["cancel"],Browsing ? "返回本次截图（Esc）" : "取消截图（Esc）");
     }
 
     void AddAction(CaptureAction action,string glyph,string shortcut)
@@ -116,8 +126,9 @@ internal partial class Selector
     }
     void PlaceToolbar()
     {
-        PositionInkCanvas();
-        var center = PointToScreen(Desktop.Center(selected));
+        if(!Browsing) PositionInkCanvas();
+        var at=Browsing ? historyPanel.Bounds : selected;
+        var center = PointToScreen(Desktop.Center(at));
         var bounds = Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(center).Bounds));
         int available=Math.Max(96,bounds.Width-4), left=5, top=4, longest=0;
         foreach(Control button in primaryButtons)
@@ -140,10 +151,10 @@ internal partial class Selector
                 if(previous!=null) previous.Dispose();
             }
         }
-        int x = Math.Max(bounds.Left, Math.Min(selected.Right - toolbar.Width, bounds.Right - toolbar.Width));
-        int y = selected.Bottom + 10;
+        int x = Math.Max(bounds.Left, Math.Min(at.Right - toolbar.Width, bounds.Right - toolbar.Width));
+        int y = at.Bottom + 10;
         if (y + toolbar.Height > bounds.Bottom)
-            y = selected.Top - 10 - toolbar.Height >= bounds.Top ? selected.Top - 10 - toolbar.Height
+            y = at.Top - 10 - toolbar.Height >= bounds.Top ? at.Top - 10 - toolbar.Height
                                                                  : bounds.Bottom - toolbar.Height - 3;
         toolbar.Location = new Point(x, Math.Max(bounds.Top, y));
         toolbar.Visible=!toolbarHidden;
@@ -154,6 +165,12 @@ internal partial class Selector
     void Complete(CaptureAction action)
     {
         ActionTaken = action;
+        if(Browsing)
+        {
+            Result=HistoryPinBounds();
+            DialogResult=DialogResult.OK;
+            return;
+        }
         Result = selected;
         Result.Offset(desktop.Location);
         Target = selected == ClientRectangle ? IntPtr.Zero : Find(Desktop.Center(selected));
@@ -162,6 +179,11 @@ internal partial class Selector
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
+        if(!liveView && previous==null && (key==Keys.Oemcomma || key==Keys.OemPeriod))
+        { BrowseCapture(key==Keys.Oemcomma ? 1 : -1);return true; }
+        if(Browsing && (key==Keys.R || key==(Keys.Shift|Keys.R))) LeaveCaptureHistory();
+        if(Browsing && HistoryCommand(key)) return true;
+        if(Browsing && (key==Keys.F5 || key==Keys.Oemtilde || key==Keys.L || key==Keys.G)) return true;
         if(previous==null && key==Keys.F5) { BeginLiveView(); return true; }
         if(liveView && key==Keys.Escape) { FinishLiveView(false); return true; }
         if(liveView) return true;
@@ -187,7 +209,7 @@ internal partial class Selector
             Cursor.Position=new Point(Clamp(mouse.X,desktop.Left,desktop.Right-1),Clamp(mouse.Y,desktop.Top,desktop.Bottom-1));
             return true;
         }
-        if (!selected.IsEmpty)
+        if (Browsing || !selected.IsEmpty)
         {
             if(key==(Keys.Shift|Keys.C)) { Complete(CaptureAction.CopyText); return true; }
             if(key==(Keys.Control|Keys.Shift|Keys.S)) { Complete(CaptureAction.QuickSave); return true; }
@@ -198,7 +220,7 @@ internal partial class Selector
                 PlaceToolbar(); Invalidate(); return true;
             }
             if (InkKey(key)) return true;
-            if (grip == Grip.None && NudgeSelection(key))
+            if (!Browsing && grip == Grip.None && NudgeSelection(key))
             {
                 PlaceToolbar();
                 Invalidate();

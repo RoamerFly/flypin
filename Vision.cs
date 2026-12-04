@@ -41,7 +41,7 @@ internal static class Vision
         using (var stream = new MemoryStream())
         {
             double f = Math.Min(1, 2048.0 / Math.Max(source.Width, source.Height));
-            using (var small = new Bitmap(
+            using (var small = f==1 ? (Bitmap)source.Clone() : new Bitmap(
                        source, new Size(Math.Max(1, (int)(source.Width * f)), Math.Max(1, (int)(source.Height * f)))))
                 small.Save(stream, ImageFormat.Png);
             return "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());

@@ -13,6 +13,7 @@ internal partial class Canvas : Control
     public string Tool = "";
     public int Split = 50;
     public bool EditorSky = true;
+    internal bool NativeSizePreview;
     public event Action<Mark> Added;
     Rectangle area;
     Point first, last;
@@ -119,6 +120,7 @@ internal partial class Canvas : Control
         }
         int w = Model.Before.Width, h = Model.Before.Height;
         float z = captureSurface ? 1 : Math.Min((Width - 32f) / w, (Height - 32f) / h);
+        if(NativeSizePreview) z=Math.Min(1,z);
         if (z <= 0)
             return;
         if (captureSurface)
@@ -621,6 +623,7 @@ internal partial class Workbench : Form
     void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Edit)
     {
         Review fresh = null;
+        bool fromHistory=false,editedHistory=false;
         Rectangle selectionBounds = Rectangle.Empty;
         CaptureAction action = copyOnly ? CaptureAction.Copy : primary;
         NoOverlay(
@@ -652,10 +655,15 @@ internal partial class Workbench : Form
                         return;
                     action = sel.ActionTaken;
                     selectionBounds = sel.Result;
+                    fromHistory=sel.Browsing;
+                    editedHistory=fromHistory && sel.HistoryEdited;
                     fresh = sel.CaptureReview();
                     fresh.PendingArchive=true;
-                    fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
-                    fresh.Info.Captured = DateTime.Now;
+                    if(!fromHistory)
+                    {
+                        fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
+                        fresh.Info.Captured = DateTime.Now;
+                    }
                 }
             },
             () => fresh == null || action != CaptureAction.Ask);
@@ -663,21 +671,21 @@ internal partial class Workbench : Form
         {
             try
             {
-                CaptureLibrary.Add(fresh, prefs.HistoryLimit, CaptureLibrary.Folder);
+                if(!fromHistory || editedHistory) CaptureLibrary.Add(fresh, prefs.HistoryLimit, CaptureLibrary.Folder);
             }
             catch (IOException ex)
             {
                 JadeDialog.Show("截图可继续使用，但历史保存失败：" + ex.Message);
             }
-            try { RegionHistory.Remember(selectionBounds,prefs.RegionHistoryLimit); }
+            try { if(!fromHistory) RegionHistory.Remember(selectionBounds,prefs.RegionHistoryLimit); }
             catch(IOException ex) { JadeDialog.Show("选区位置保存失败："+ex.Message,"截图历史"); }
             catch(UnauthorizedAccessException ex) { JadeDialog.Show("选区位置保存失败："+ex.Message,"截图历史"); }
             if (action != CaptureAction.Edit)
             {
                 using (fresh)
-                using (var rendered = fresh.Info.Marks.Count!=0 &&
+                using (var rendered = (fresh.After!=null || fresh.Info.Marks.Count!=0) &&
                     (action==CaptureAction.Copy || action==CaptureAction.QuickSave || action==CaptureAction.Print ||
-                     action==CaptureAction.Ask || action==CaptureAction.CopyText) ? fresh.Image(false) : null)
+                     action==CaptureAction.Ask || action==CaptureAction.CopyText) ? fresh.Image(true) : null)
                 {
                     var pixels=rendered ?? fresh.Before;
                     switch (action)
@@ -786,7 +794,7 @@ internal partial class Workbench : Form
     {
         Archive(source,ArchiveEvent.Pin);
         if (source.After != null) return PinImage(source.Image(true));
-        var pin = AddPin(new Bitmap(source.Before));
+        var pin = AddPin((Bitmap)source.Before.Clone());
         pin.LoadMarks(source.Info.Marks);
         pin.Show();
         status.Text = "贴图已置顶。按空格可继续标注。";

@@ -9,6 +9,14 @@ const server = http.createServer(async (req, res) => {
         let body = "";
         for await (const chunk of req) body += chunk;
         const {model, messages} = JSON.parse(body);
+        if(model==="history-vision"){
+            assert.equal(req.url,"/v1/chat/completions");
+            assert.equal(messages[0].content,"只核对截图");
+            const image=messages.at(-1).content.find(part=>part.type==="image_url");
+            fs.writeFileSync(path.join(dir,"history-vision.png"),Buffer.from(image.image_url.url.split(",")[1],"base64"));
+            res.setHeader("Content-Type","application/json; charset=utf-8");
+            res.end(JSON.stringify({choices:[{message:{content:"已收到历史截图"}}]}));return;
+        }
         if(model==="layout-translation"){
             assert.equal(req.url,"/v1/chat/completions");
             const [prompt,image]=messages[0].content;

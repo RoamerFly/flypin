@@ -26,11 +26,11 @@ internal partial class Selector
         AddInkOption("调整选区", "");
         AddInkOption("选择标注", "select");
         var style = inkMenu.Items.Add("编辑选中样式", null, (s,e) => {
-            var original = inkCanvas.Selected;
+            var original = ActiveCanvas.Selected;
             var changed = Workbench.ChooseMarkStyle(this,original);
             if (changed == null) return;
-            overlayInk.EditMarks(overlayInk.Info.Marks.IndexOf(original),1,changed);
-            inkCanvas.SelectMark(changed);
+            ActiveReview.EditMarks(ActiveReview.Info.Marks.IndexOf(original),1,changed);
+            ActiveCanvas.SelectMark(changed);
             RefreshInkTools();
         });
         inkMenu.Items.Add(new ToolStripSeparator());
@@ -50,15 +50,17 @@ internal partial class Selector
         inkMenu.Opening += (s,e) => {
             foreach (ToolStripItem item in inkMenu.Items)
                 if (item.Tag is string) ((ToolStripMenuItem)item).Checked = (string)item.Tag == CurrentInkTool;
-            redo.Enabled = overlayInk != null && overlayInk.CanRedo;
-            clear.Enabled = HasInk;
-            style.Enabled = inkCanvas != null && inkCanvas.Selected != null;
+            redo.Enabled = ActiveReview != null && ActiveReview.CanRedo;
+            clear.Enabled = ActiveReview!=null && ActiveReview.Info.Marks.Count!=0;
+            style.Enabled = ActiveCanvas != null && ActiveCanvas.Selected != null;
         };
         inkOptions.ContextMenuStrip = inkMenu;
         undoInk = AddToolbarButton("undoInk", "\uE7A7", "撤销标注（Ctrl+Z）", () => InkKey(Keys.Control | Keys.Z));
         undoInk.Enabled = false;
     }
-    string CurrentInkTool { get { return inkCanvas == null ? "" : inkCanvas.Tool; } }
+    Canvas ActiveCanvas {get {return Browsing ? historyCanvas : inkCanvas;}}
+    Review ActiveReview {get {return Browsing ? historyPage : overlayInk;}}
+    string CurrentInkTool {get {return ActiveCanvas==null ? "" : ActiveCanvas.Tool;}}
     void AddInkButton(string tool, string glyph)
     {
         string id="ink-"+tool;
@@ -71,6 +73,14 @@ internal partial class Selector
     }
     void SetInkTool(string tool)
     {
+        if(Browsing)
+        {
+            historyCanvas.ResetGesture();
+            historyCanvas.Tool=tool;
+            historyCanvas.Focus();
+            RefreshInkTools();
+            return;
+        }
         if (inkCanvas == null && tool.Length != 0)
         {
             // The selector owns the lifetime of the frozen desktop. The layer only borrows it.
@@ -129,25 +139,27 @@ internal partial class Selector
             }
         inkOptions.Selected = !direct && tool.Length != 0;
         inkOptions.Invalidate();
-        undoInk.Enabled = overlayInk != null && overlayInk.CanUndo;
-        if (inkCanvas != null) inkCanvas.Invalidate();
+        undoInk.Enabled = ActiveReview != null && ActiveReview.CanUndo;
+        if (ActiveCanvas != null) ActiveCanvas.Invalidate();
         Invalidate();
     }
     bool InkKey(Keys key)
     {
-        if (inkCanvas == null) return false;
-        if (inkCanvas.Visible && inkCanvas.DraftKey(key)) return true;
-        if (key == Keys.Escape && inkCanvas.Visible) { SetInkTool(""); return true; }
-        if (key == (Keys.Control | Keys.Z)) overlayInk.UndoMark();
-        else if (key == (Keys.Control | Keys.Y)) overlayInk.RedoMark();
+        var layer=ActiveCanvas;
+        var document=ActiveReview;
+        if (layer == null) return false;
+        if (layer.Visible && layer.DraftKey(key)) return true;
+        if (key == Keys.Escape && CurrentInkTool.Length!=0) { SetInkTool(""); return true; }
+        if (key == (Keys.Control | Keys.Z)) document.UndoMark();
+        else if (key == (Keys.Control | Keys.Y)) document.RedoMark();
         else if (key == (Keys.Control | Keys.Shift | Keys.Z))
         {
-            if (HasInk) overlayInk.EditMarks(0, overlayInk.Info.Marks.Count);
+            if (document.Info.Marks.Count!=0) document.EditMarks(0, document.Info.Marks.Count);
         }
-        else if ((key == Keys.Delete || key == Keys.Back) && inkCanvas.Selected != null)
-            overlayInk.EditMarks(overlayInk.Info.Marks.IndexOf(inkCanvas.Selected), 1);
+        else if ((key == Keys.Delete || key == Keys.Back) && layer.Selected != null)
+            document.EditMarks(document.Info.Marks.IndexOf(layer.Selected), 1);
         else return false;
-        inkCanvas.ResetGesture();
+        layer.ResetGesture();
         RefreshInkTools();
         return true;
     }
@@ -163,6 +175,7 @@ internal partial class Selector
     }
     internal Review CaptureReview()
     {
+        if(Browsing) return TakeHistoryPage();
         // Keep control points in image coordinates, including points clipped by a later resize.
         // A shaped capture keeps its clipped, composited pixels. Rectangles keep editable marks in history.
         if (Masked || !HasInk)

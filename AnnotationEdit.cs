@@ -96,6 +96,7 @@ public partial class Review
             return redo.Count != 0;
         }
     }
+    internal event Action MarksChanged;
     void Apply(Edit step, bool forward)
     {
         var removed = forward ? step.Before : step.After;
@@ -109,6 +110,7 @@ public partial class Review
                 if (mark.Kind == "number")
                     mark.Text = (++sequence).ToString();
         }
+        if(MarksChanged!=null) MarksChanged();
     }
     internal void EditMarks(int index, int count, params Mark[] marks)
     {

@@ -286,6 +286,7 @@ internal partial class Selector : Form
         if(previous==null) InitializeGuides();
         KeyDown += (s, e) =>
         {
+            if(Browsing) return;
             if (e.KeyCode == Keys.Escape)
                 DialogResult = DialogResult.Cancel;
             if (!selected.IsEmpty)
@@ -394,6 +395,7 @@ internal partial class Selector : Form
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        if(Browsing) return;
         if (e.Button != MouseButtons.Left)
         {
             DialogResult = DialogResult.Cancel;
@@ -435,6 +437,7 @@ internal partial class Selector : Form
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if(Browsing) return;
         current = e.Location;
         if (!selected.IsEmpty)
         {
@@ -450,6 +453,7 @@ internal partial class Selector : Form
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if(Browsing) return;
         if (grip != Grip.None)
         {
             Adjust(e.Location);
@@ -493,6 +497,11 @@ internal partial class Selector : Form
     {
         var g = e.Graphics;
         g.DrawImageUnscaled(frame, 0, 0);
+        if(Browsing)
+        {
+            using(var dim=new SolidBrush(Color.FromArgb(160,Aurora.Night))) g.FillRectangle(dim,ClientRectangle);
+            return;
+        }
         var r = dragging && previous == null ? Desktop.Between(start, current) : Hover();
         using (var shade = new SolidBrush(Color.FromArgb(90, 18, 25, 30))) g.FillRectangle(shade, ClientRectangle);
         if (!selected.IsEmpty)

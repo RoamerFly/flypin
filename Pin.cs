@@ -335,6 +335,8 @@ internal sealed partial class Pin : Form
     {
         if ((long)ClientSize.Width * ClientSize.Height > 100000000)
             throw new InvalidOperationException("当前尺寸过大，请缩小贴图后导出，或选择原图。");
+        if(live==null && normalOpacity==1 && brightness==0 && !gray && !inverse && ClientSize==View.Size)
+            return Source.Clone(View,PixelFormat.Format32bppArgb);
         var result = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format32bppArgb);
         try
         {
