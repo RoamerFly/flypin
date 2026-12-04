@@ -171,9 +171,9 @@ internal sealed class ScreenRecorder : IDisposable
         try
         {
             if (options.SystemAudio)
-                audio.Add(AudioTrack.Open(true));
+                audio.Add(AudioTrack.Open(true, options.SystemAudioId));
             if (options.Microphone)
-                audio.Add(AudioTrack.Open(false));
+                audio.Add(AudioTrack.Open(false, options.MicrophoneId));
             videoStartUtc = DateTime.UtcNow;
             process.Start();
             started = true;

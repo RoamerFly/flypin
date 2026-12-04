@@ -709,7 +709,7 @@ internal partial class Workbench : Form
                         ImageOutput.Print(this,pixels);
                         break;
                     case CaptureAction.Record:
-                        RecordRegion(fresh.Info.Anchor);
+                        RecordRegion(fresh.Info.Anchor, selectionBounds);
                         break;
                     case CaptureAction.Long:
                         StartLongCapture(fresh.Info.Anchor,prefs.LongHorizontal);

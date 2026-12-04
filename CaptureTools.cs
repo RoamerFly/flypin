@@ -55,7 +55,7 @@ internal partial class Workbench
         var menu = new ContextMenuStrip { BackColor = Aurora.Panel, ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
         Item(menu.Items, "向下滚动长截图", () => StartLongCapture(review.Info.Anchor,false));
         Item(menu.Items, "向右滚动长截图", () => StartLongCapture(review.Info.Anchor,true));
-        Item(menu.Items, "录制 MP4 / GIF / WebP", () => RecordRegion(review.Info.Anchor));
+        Item(menu.Items, "录制 MP4 / GIF / WebP", () => RecordRegion(review.Info.Anchor, null));
         Item(menu.Items, "实时窗口贴图",
              () =>
              {
@@ -256,7 +256,19 @@ internal partial class Workbench
     [DllImport("user32", SetLastError = true)]
     static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms,
                                             out IntPtr result);
-    void RecordRegion(Anchor anchor)
+    internal static Rectangle ResolveRecordingArea(Anchor anchor, Rectangle? currentSelection)
+    {
+        // Only a selection just confirmed by the user can survive an unavailable window anchor.
+        try { return anchor.Resolve(); }
+        catch (InvalidOperationException)
+        {
+            if (!currentSelection.HasValue || currentSelection.Value.Width < 2 || currentSelection.Value.Height < 2 ||
+                !Desktop.VisibleArea(currentSelection.Value)) throw;
+            return currentSelection.Value;
+        }
+    }
+
+    void RecordRegion(Anchor anchor, Rectangle? currentSelection)
     {
         using (var save = new SaveFileDialog { Filter = "MP4 视频|*.mp4|GIF 动图|*.gif|WebP 动图|*.webp",
                                                InitialDirectory = prefs.ExportDirectory,
@@ -274,8 +286,8 @@ internal partial class Workbench
             NoOverlay(
                 () =>
                 {
-                    var area = anchor.Resolve();
-                    if (anchor.Handle != 0)
+                    var area = ResolveRecordingArea(anchor, currentSelection);
+                    if (!currentSelection.HasValue && anchor.Handle != 0)
                         using (var check = GrabAgain(anchor))
                         {
                             area = anchor.Resolve();
@@ -312,6 +324,7 @@ internal partial class Workbench
                                         Bounds = new Rectangle(155, 28, 150, 34) };
             bar.Controls.AddRange(new Control[] { info, stop });
             var ink=new RecordingInkToolbar(bar,area,prefs);
+            bar.Shown += (s,e) => ink.SetInputCues(options.InputCues);
             bool saving = false;
             Exception error = null;
             stop.Click += async (s, e) =>
@@ -319,6 +332,7 @@ internal partial class Workbench
                 if (saving)
                     return;
                 saving = true;
+                ink.SetInputCues(false);
                 ink.Enabled=false;
                 stop.Enabled = false;
                 tick.Stop();
@@ -374,6 +388,7 @@ internal partial class Workbench
                                         Bounds = new Rectangle(165, 28, 138, 34) };
             bar.Controls.AddRange(new Control[] { label, pause, restart, stop });
             var ink=new RecordingInkToolbar(bar,area,prefs);
+            bar.Shown += (s,e) => ink.SetInputCues(session.InputCues && session.Active);
             bool changing = false;
             bar.FormClosing += (s, e) =>
             {
@@ -391,6 +406,7 @@ internal partial class Workbench
                 if (changing)
                     return;
                 changing = true;
+                ink.SetInputCues(false);
                 ink.Enabled = pause.Enabled = restart.Enabled = stop.Enabled = false;
                 label.Text = "正在处理录制片段…";
                 bool ready = false;
@@ -406,6 +422,7 @@ internal partial class Workbench
                 finally
                 {
                     changing = false;
+                    ink.SetInputCues(session.InputCues && session.Active);
                     ink.Enabled = pause.Enabled = restart.Enabled = true;
                     stop.Enabled = session.Active || session.Frames > 0;
                 }

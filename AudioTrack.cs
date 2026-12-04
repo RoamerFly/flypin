@@ -17,19 +17,21 @@ internal sealed class AudioTrack : IDisposable
     Exception failure;
     bool started;
 
-    public static AudioTrack Open(bool system)
+    public static AudioTrack Open(bool system, string deviceId = null)
     {
         // RecordingStopped must be delivered even while the UI is waiting for finalization.
-        return Task.Run(() => new AudioTrack(system)).GetAwaiter().GetResult();
+        return Task.Run(() => new AudioTrack(system, deviceId)).GetAwaiter().GetResult();
     }
 
-    AudioTrack(bool system)
+    AudioTrack(bool system, string deviceId)
     {
         PathName = Path.Combine(Portable.Temp, "audio-" + Guid.NewGuid().ToString("N") + ".wav");
         try
         {
-            using (var devices = new MMDeviceEnumerator()) device =
-                devices.GetDefaultAudioEndpoint(system ? DataFlow.Render : DataFlow.Capture, Role.Multimedia);
+            var direction = system ? DataFlow.Render : DataFlow.Capture;
+            using (var devices = new MMDeviceEnumerator())
+                device = string.IsNullOrEmpty(deviceId) ? devices.GetDefaultAudioEndpoint(direction, Role.Multimedia)
+                                                       : devices.GetDevice(deviceId);
             capture = system ? (WasapiCapture) new WasapiLoopbackCapture(device) : new WasapiCapture(device);
             if (system)
             {

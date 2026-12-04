@@ -16,6 +16,11 @@ on:
       - WindowsSpeech.cs
       - tests/ServiceSmoke.cs
       - tests/ChatSmoke.cs
+      - RecordingCues.cs
+      - RecordingOptions.cs
+      - RecordingInkSurface.cs
+      - tests/RecordingInkSmoke.cs
+      - tests/RecordingHardwareSmoke.cs
       - tests/verify-chat.ps1
       - TableGrid.cs
       - RecognizedTable.cs
@@ -82,3 +87,11 @@ jobs:
       - name: Verify model and translation settings and credential isolation
         shell: pwsh
         run: ./tests/verify-pins.ps1 -ServicesOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "settings-checks")
+      - name: Verify real Windows input sampling for recording cues
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -RecordingInputOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "input-checks")
+      - name: Verify screenshot selection, recording and encoded input indicators
+        shell: pwsh
+        run: |
+          ./install-recording.ps1
+          ./tests/verify-pins.ps1 -RecordingInkOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "recording-checks")

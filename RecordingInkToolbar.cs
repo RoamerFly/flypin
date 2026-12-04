@@ -85,6 +85,7 @@ internal sealed class RecordingInkToolbar : Panel
         clear.Enabled=surface.HasMarks;
     }
     internal void ResetMarks() { surface.Reset(); }
+    internal void SetInputCues(bool enabled) { surface.SetInputCues(enabled, controller); }
     protected override void OnEnabledChanged(EventArgs e)
     {
         base.OnEnabledChanged(e);

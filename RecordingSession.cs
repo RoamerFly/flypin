@@ -30,6 +30,7 @@ internal sealed class RecordingSession : IDisposable
     ScreenRecorder live;
     string livePath;
     public int Frames { get; private set; }
+    internal bool InputCues { get { return options.InputCues; } }
     public bool Active
     {
         get {

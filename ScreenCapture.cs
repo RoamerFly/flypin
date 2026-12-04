@@ -165,7 +165,7 @@ public class Anchor
         if (Handle == 0)
         {
             if (!Desktop.VisibleArea(Area))
-                throw new Exception("选区已离开屏幕，请重新框选。");
+                throw new InvalidOperationException("选区已离开屏幕，请重新框选。");
             return Area;
         }
         var h = new IntPtr(Handle);
@@ -173,14 +173,14 @@ public class Anchor
         Desktop.GetWindowThreadProcessId(h, out pid);
         if (pid != ProcessId || Epoch == 0 || Desktop.ProcessEpoch(pid) != Epoch || Desktop.ClassName(h) != ClassName ||
             !Desktop.IsWindowVisible(h) || Desktop.IsIconic(h))
-            throw new Exception("原窗口已关闭、隐藏或最小化。请恢复窗口，或重新截图设为基准。");
+            throw new InvalidOperationException("原窗口已关闭、隐藏或最小化。请恢复窗口，或重新截图设为基准。");
         var w = Desktop.Bounds(h);
         if (w.Size != Window.Size || Desktop.Dpi(h) != Dpi)
-            throw new Exception("窗口尺寸或缩放已变化，请重新框选并设为基准。");
+            throw new InvalidOperationException("窗口尺寸或缩放已变化，请重新框选并设为基准。");
         var r = Area;
         r.Offset(w.X - Window.X, w.Y - Window.Y);
         if (!Desktop.VisibleArea(r))
-            throw new Exception("选区超出屏幕，请移动原窗口后再试。");
+            throw new InvalidOperationException("选区超出屏幕，请移动原窗口后再试。");
         return r;
     }
 }

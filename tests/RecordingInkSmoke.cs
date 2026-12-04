@@ -8,6 +8,8 @@ using System.Windows.Forms;
 
 internal static partial class PinSmoke
 {
+    [System.Runtime.InteropServices.DllImport("user32")]
+    static extern int GetWindowLong(IntPtr window,int index);
     const int FilmWidth=360, FilmHeight=200;
     static readonly Point ArrowPixel=new Point(104,96), ScenePixel=new Point(330,175);
     static void RunRecordingTarget()
@@ -50,6 +52,8 @@ internal static partial class PinSmoke
         var handle=(IntPtr)target[2];
         string name=quick ? "quick" : "edited";
         int state=0;
+        using(var staleAnchor = new Form {StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,
+            Bounds=new Rectangle(origin,new Size(FilmWidth,FilmHeight)),ShowInTaskbar=false})
         using(var timer=new Timer {Interval=80})
         {
             timer.Tick+=(s,e)=>{
@@ -59,6 +63,12 @@ internal static partial class PinSmoke
                     if(state==0 && picker!=null)
                     {
                         state++;
+                        var type = app.GetType().Assembly.GetType("Anchor");
+                        var stale = type.GetMethod("Create").Invoke(null,new object[]{new Rectangle(origin,new Size(FilmWidth,FilmHeight)),staleAnchor.Handle});
+                        Check((long)Field(stale,"Handle")!=0,"invalid-anchor fixture failed to bind");
+                        try { Call(stale,"Resolve"); throw new Exception("hidden anchor unexpectedly resolved"); }
+                        catch(System.Reflection.TargetInvocationException ex) { Check(ex.InnerException is InvalidOperationException,"wrong anchor error"); }
+                        ((System.Collections.Generic.List<IntPtr>)Field(picker,"windows")).Insert(0,staleAnchor.Handle);
                         var a=picker.PointToClient(origin);
                         Drag(picker,0x201,1,a,new Point(a.X+FilmWidth,a.Y+FilmHeight));
                         Key(picker,Keys.G);
@@ -70,6 +80,8 @@ internal static partial class PinSmoke
                         state++;
                         var check=Children(options).Single(c=>c.Text.StartsWith("快速 MP4"));
                         check.GetType().GetProperty("Checked").SetValue(check,quick,null);
+                        var cues=(CheckBox)options.Controls.Find("inputCues",true).Single();
+                        cues.Checked=true;
                         ((Button)options.AcceptButton).PerformClick();
                         return;
                     }
@@ -106,11 +118,22 @@ internal static partial class PinSmoke
                     }
                     if(state==3 && clock.ElapsedMilliseconds>1300)
                     {
+                        var toolbar=bar.Controls.Find("recordingInkTools",true).Single();
+                        var cueSurface=Field(toolbar,"surface");
+                        var cues=Field(cueSurface,"cues");
+                        var shortcut=cues.GetType().GetMethod("KeyLabel",System.Reflection.BindingFlags.Static|
+                            System.Reflection.BindingFlags.NonPublic);
+                        Check(shortcut.Invoke(null,new object[]{Keys.C,false,false,false})==null &&
+                            (string)shortcut.Invoke(null,new object[]{Keys.S,true,false,false})=="Ctrl + S",
+                            "plain text or unsupported shortcut cue");
+                        Call(cues,"Click",new Point(272,26),false);
+                        Call(cues,"Shortcut","Ctrl + S");
+                        Call(cueSurface,"RefreshLayer");
                         HitButton(bar,"ink-arrow");
                         surface=OpenForm("RecordingInkSurface");
                         Check(surface!=null && surface.Bounds==new Rectangle(origin,new Size(FilmWidth,FilmHeight)),"drawing surface bounds");
                         var screen=surface.PointToScreen(ArrowPixel);
-                        Check(WindowFromPoint(screen)==surface.Handle,"empty drawing surface did not receive mouse");
+                        Check((GetWindowLong(surface.Handle,-20)&0x20)==0,"drawing surface was marked click-through");
                         Drag(surface,0x201,1,new Point(42,96),new Point(157,96));
                         HitButton(bar,"inkColor");
                         HitButton(bar,"inkWidth");
@@ -123,7 +146,7 @@ internal static partial class PinSmoke
                         HitButton(bar,"ink-pen");
                         Drag(surface,0x201,1,new Point(94,51),new Point(132,70));
                         HitButton(bar,"ink-");
-                        Check(WindowFromPoint(screen)==handle,"ink blocked clicks through an existing mark");
+                        Check((GetWindowLong(surface.Handle,-20)&0x20)!=0,"existing marks block normal desktop clicks");
                         var packed=(IntPtr)((ArrowPixel.Y<<16)|ArrowPixel.X);
                         SendMessage(handle,0x201,(IntPtr)1,packed);
                         SendMessage(handle,0x202,IntPtr.Zero,packed);
@@ -192,7 +215,8 @@ internal static partial class PinSmoke
             Check(p.ExitCode==0,err.Result);
             bytes=memory.ToArray();
         }
-        int stride=FilmWidth*FilmHeight*3, frames=bytes.Length/stride, before=0, annotated=0, cleared=0;
+        int stride=FilmWidth*FilmHeight*3, frames=bytes.Length/stride, before=0, annotated=0, cleared=0,
+            clickFrames=0, keyFrames=0;
         Check(bytes.Length%stride==0 && frames>16,"decoded recording dimensions");
         for(int n=0;n<frames;n++)
         {
@@ -203,6 +227,15 @@ internal static partial class PinSmoke
             var arrow=pixel(ArrowPixel.X,ArrowPixel.Y);
             var patch=pixel(ScenePixel.X,ScenePixel.Y);
             var discarded=pixel(100,185);
+            Func<Color,bool> mint = c => c.G>145 && c.G>c.R+45 && c.G>c.B+15;
+            if (Enumerable.Range(256,33).Count(x=>mint(pixel(x,26)))>=3) clickFrames++;
+            int white=0;
+            for(int y=165;y<185;y++) for(int x=140;x<220;x++)
+            {
+                var color=pixel(x,y);
+                if(color.R>170 && color.G>170 && color.B>170) white++;
+            }
+            if(white>=25)keyFrames++;
             Check(discarded.R<discarded.G+65,"discarded mark survived restart in frame "+n);
             bool red=arrow.R>arrow.B+80 && arrow.R>arrow.G+70;
             bool live=patch.G>patch.R+65 && patch.G>patch.B+65;
@@ -227,8 +260,10 @@ internal static partial class PinSmoke
             if(!red && live && annotated>0 && pixel(171,75).G<100) cleared++;
         }
         Check(before>=3 && annotated>=3 && cleared>=3,"decoded frame phases: "+before+", "+annotated+", "+cleared+" of "+frames);
-        File.WriteAllText(Path.Combine(output,"recording-"+name+".txt"),"PASS "+name+": "+frames+" decoded MP4 frames; "+
+        Check(clickFrames>0 && keyFrames>0,"decoded input hints missing: "+clickFrames+","+keyFrames);
+        File.WriteAllText(Path.Combine(output,"recording-"+name+".txt"),"PASS "+name+": recovered from a hidden original window anchor; "+frames+" decoded MP4 frames; "+
             before+" clean before drawing, "+annotated+" with arrow, pen, rectangle, ellipse and number over responsive application, "+
-            cleared+" clear after redo. Native Save As, pointer passthrough and drawing hit tests passed.");
+            cleared+" clear after redo. "+clickFrames+" click-ring frames and "+keyFrames+
+            " shortcut frames. Native Save As, pointer passthrough styles and drawing hit tests passed.");
     }
 }

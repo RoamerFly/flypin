@@ -36,6 +36,8 @@ internal sealed class RecordingInkSurface : Form
     readonly Rectangle area;
     readonly Preferences prefs;
     readonly Timer paintTimer=new Timer { Interval=16 };
+    readonly Timer cueTimer = new Timer { Interval = 16 };
+    readonly RecordingCues cues = new RecordingCues();
     readonly List<Point> stroke=new List<Point>();
     Review marks=new Review();
     string tool="";
@@ -65,6 +67,7 @@ internal sealed class RecordingInkSurface : Form
         Bounds=area;
         Cursor=Cursors.Cross;
         paintTimer.Tick+=(s,e)=>{ paintTimer.Stop(); Present(); };
+        cueTimer.Tick += (s,e) => { if (cues.Sample(area)) RefreshLayer(); };
     }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams
@@ -88,12 +91,28 @@ internal sealed class RecordingInkSurface : Form
         bar=controller;
         CancelDraft();
         tool=next;
-        if(tool.Length==0 && !HasMarks) { Hide(); return; }
+        RefreshLayer();
+    }
+    internal void SetInputCues(bool enabled, Form controller)
+    {
+        bar = controller;
+        cueTimer.Stop();
+        cues.Clear();
+        if (enabled)
+        {
+            cues.Prime();
+            cueTimer.Start();
+        }
+        RefreshLayer();
+    }
+    void RefreshLayer()
+    {
+        if(tool.Length==0 && !HasMarks && !cues.Active) { Hide(); return; }
         PreparePixels();
         if(!Visible) Show();
         int style=GetWindowLong(Handle,-20);
         SetWindowLong(Handle,-20,tool.Length==0 ? style|Transparent : style&~Transparent);
-        SetWindowPos(Handle,controller.Handle,0,0,0,0,0x13); // Keep the controller accessible on full-screen recordings.
+        SetWindowPos(Handle,bar.Handle,0,0,0,0,0x13); // Keep the controller accessible on full-screen recordings.
         Present();
     }
     void Present()
@@ -106,6 +125,7 @@ internal sealed class RecordingInkSurface : Form
             g.Clear(tool.Length==0 ? Color.Transparent : Color.FromArgb(1,0,0,0));
             if(draft!=null && draft.Kind=="pen") draft.Stroke=stroke.ToArray();
             marks.DrawMarkPreview(g,null,null,draft,null,true);
+            cues.Paint(g, area.Size, Font);
         }
         var origin=Point.Empty;
         var at=area.Location;
@@ -170,7 +190,7 @@ internal sealed class RecordingInkSurface : Form
     }
     void Updated()
     {
-        if(tool.Length==0 && !HasMarks) Hide();
+        if(tool.Length==0 && !HasMarks && !cues.Active) Hide();
         else if(!Visible && bar!=null) SelectTool(tool,bar);
         else Present();
         if(Changed!=null) Changed();
@@ -196,6 +216,7 @@ internal sealed class RecordingInkSurface : Form
         {
             CancelDraft();
             paintTimer.Dispose();
+            cueTimer.Dispose();
             marks.Dispose();
             if(pixels!=null) { pixels.Dispose(); pixels=null; }
             if(previous!=IntPtr.Zero) { SelectObject(dc,previous); previous=IntPtr.Zero; }
