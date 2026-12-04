@@ -6,12 +6,13 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Windows.Forms;
 
-internal sealed class Pin : Form
+internal sealed partial class Pin : Form
 {
     Bitmap original;
     Bitmap oriented;
     LivePin live;
     readonly ContextMenuStrip menu;
+    readonly ToolStripMenuItem copyImageItem;
     readonly ToolStripMenuItem effects, top, lockedItem, throughItem, thumbnailItem, grayItem, inverseItem;
     int rotation, brightness;
     bool mirror, gray, inverse, locked, through, selecting, suppressMenu;
@@ -60,7 +61,7 @@ internal sealed class Pin : Form
                                       Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel,
                                       ForeColor = Aurora.Light,          Font = AuroraWindow.UiFont };
         ContextMenuStrip = menu;
-        ActionItem(menu.Items, "复制图片", "Ctrl+C", () => Copy(false));
+        copyImageItem = ActionItem(menu.Items, "复制图片", "Ctrl+C", () => Copy(false));
         ActionItem(menu.Items, "保存图片…", "Ctrl+S", () => Save(false));
         var freeze = ActionItem(menu.Items, "转为图片贴图", "", Freeze);
         effects = new ToolStripMenuItem("图像处理");
@@ -96,7 +97,7 @@ internal sealed class Pin : Form
             throughItem.Checked = through;
             thumbnailItem.Checked = !crop.IsEmpty;
             freeze.Visible = live != null;
-            effects.Enabled = thumbnailItem.Enabled = live == null;
+            effects.Enabled = thumbnailItem.Enabled = live == null && files == null;
             grayItem.Checked = gray;
             inverseItem.Checked = inverse;
         };
@@ -147,6 +148,10 @@ internal sealed class Pin : Form
         var r = new PinRecord { Bounds = Bounds,   Crop = crop,       Rotation = rotation,     Brightness = brightness,
                                 Mirror = mirror,   Gray = gray,       Inverse = inverse,       Locked = locked,
                                 Through = through, TopMost = TopMost, Opacity = normalOpacity, Visible = Visible };
+        r.Files = files;
+        r.SelectedFile = selectedFile;
+        r.ColorText = colorText;
+        if (plainText != null) r.TextUtf8 = System.Text.Encoding.UTF8.GetBytes(plainText);
         using (var stream = new MemoryStream())
         {
             original.Save(stream, ImageFormat.Png);
@@ -156,6 +161,16 @@ internal sealed class Pin : Form
     }
     internal void Restore(PinRecord r)
     {
+        Color color;
+        if (r.Files != null && r.Files.Length > 0)
+        {
+            ConfigureFiles(r.Files,r.SelectedFile);
+            var refreshed = PinCards.FilesCard(files,selectedFile);
+            original.Dispose();
+            original = refreshed;
+        }
+        else if (PinColor.TryParse(r.ColorText,out color)) ConfigureColor(r.ColorText,color);
+        else if (r.TextUtf8 != null && r.TextUtf8.Length > 0) ConfigureText(System.Text.Encoding.UTF8.GetString(r.TextUtf8));
         rotation = r.Rotation & 3;
         brightness = Math.Max(-10, Math.Min(10, r.Brightness));
         mirror = r.Mirror;
@@ -210,7 +225,7 @@ internal sealed class Pin : Form
     }
     void Effect(int action)
     {
-        if (live != null)
+        if (live != null || files != null)
             return;
         double zoom = Zoom;
         switch (action)
@@ -380,7 +395,7 @@ internal sealed class Pin : Form
     }
     void ToggleCrop()
     {
-        if (live != null)
+        if (live != null || files != null)
             return;
         if (!crop.IsEmpty)
         {
@@ -399,7 +414,13 @@ internal sealed class Pin : Form
     {
         base.OnMouseDown(e);
         down = e.Location;
-        if (e.Button == MouseButtons.Right && live == null)
+        if (files != null && (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right))
+        {
+            int y = Pixel(e.Location).Y - PinCards.Header;
+            if (y >= 0 && y < PinCards.Row * PinCards.PageSize)
+                SelectFile(selectedFile / PinCards.PageSize * PinCards.PageSize + y / PinCards.Row);
+        }
+        if (e.Button == MouseButtons.Right && live == null && files == null)
         {
             selecting = true;
             dragRegion = Rectangle.Empty;
@@ -480,7 +501,15 @@ internal sealed class Pin : Form
     {
         if (keys == (Keys.Control | Keys.C))
         {
-            Guard(() => Copy(false));
+            if (files != null) Guard(() => CopyFiles(false));
+            else if (colorText != null) Guard(() => Clipboard.SetText(colorText));
+            else if (plainText != null) Guard(() => Clipboard.SetText(plainText));
+            else Guard(() => Copy(false));
+            return true;
+        }
+        if (files != null && (keys == Keys.PageUp || keys == Keys.PageDown))
+        {
+            Guard(() => TurnPage(keys == Keys.PageUp ? -1 : 1));
             return true;
         }
         if (keys == (Keys.Control | Keys.S))

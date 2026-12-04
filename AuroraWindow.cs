@@ -99,10 +99,43 @@ internal sealed class JadeField : Panel
         field.BackColor = Aurora.Field;
         field.Dock = DockStyle.None;
         AuroraWindow.DarkScrollbars(field);
+        InstallEditMenu(field);
         Controls.Add(field);
         field.GotFocus += (s, e) => Invalidate();
         field.LostFocus += (s, e) => Invalidate();
         Click += (s, e) => field.Focus();
+    }
+    static void InstallEditMenu(TextBoxBase field)
+    {
+        if (field.ContextMenuStrip != null) return;
+        var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Aurora.Panel, ForeColor = Aurora.Light,
+            Renderer = new JadeMenuRenderer(), Font = AuroraWindow.UiFont };
+        var undo = menu.Items.Add("撤销",null,(s,e) => field.Undo());
+        var rich = field as RichTextBox;
+        ToolStripItem redo = null;
+        if (rich != null) redo = menu.Items.Add("重做",null,(s,e) => rich.Redo());
+        menu.Items.Add(new ToolStripSeparator());
+        var cut = menu.Items.Add("剪切",null,(s,e) => field.Cut());
+        var copy = menu.Items.Add("复制",null,(s,e) => field.Copy());
+        var paste = menu.Items.Add("粘贴",null,(s,e) => field.Paste());
+        var delete = menu.Items.Add("删除",null,(s,e) => field.SelectedText = "");
+        menu.Items.Add(new ToolStripSeparator());
+        var select = menu.Items.Add("全选",null,(s,e) => field.SelectAll());
+        menu.Opening += (s,e) =>
+        {
+            var text = field as TextBox;
+            bool hidden = text != null && (text.UseSystemPasswordChar || text.PasswordChar != '\0');
+            undo.Enabled = !field.ReadOnly && field.CanUndo;
+            if (redo != null) redo.Enabled = !field.ReadOnly && rich.CanRedo;
+            delete.Enabled = !field.ReadOnly && field.SelectionLength > 0;
+            copy.Enabled = !hidden && field.SelectionLength > 0;
+            cut.Enabled = copy.Enabled && !field.ReadOnly;
+            try { paste.Enabled = !field.ReadOnly && Clipboard.ContainsText(); }
+            catch (ExternalException) { paste.Enabled = false; }
+            select.Enabled = field.TextLength != 0;
+        };
+        field.ContextMenuStrip = menu;
+        field.Disposed += (s,e) => menu.Dispose();
     }
     protected override void OnLayout(LayoutEventArgs e)
     {

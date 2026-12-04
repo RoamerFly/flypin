@@ -630,19 +630,7 @@ internal partial class Workbench : Form
     }
     void PinClipboard()
     {
-        using (var img = Clipboard.GetImage())
-        {
-            if (img == null)
-            {
-                if (Clipboard.ContainsText())
-                {
-                    PinImage(TextCard(Clipboard.GetText()));
-                    return;
-                }
-                throw new Exception("剪贴板内没有图片或文字。");
-            }
-            PinImage(new Bitmap(img));
-        }
+        PinData(Clipboard.GetDataObject());
     }
     void CopyImage()
     {

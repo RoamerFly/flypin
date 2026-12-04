@@ -125,7 +125,16 @@ internal class SettingsWindow : AuroraWindow
     internal Preferences Draft;
     internal bool AutoStart;
     readonly FlowLayoutPanel nav = new FlowLayoutPanel(), rows = new FlowLayoutPanel();
-    readonly Label heading = new Label();
+    sealed class SectionHeading : Label
+    {
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Sky(e.Graphics, ClientRectangle);
+            using (var shade = new SolidBrush(Color.FromArgb(74,Aurora.Night)))
+                e.Graphics.FillRectangle(shade,ClientRectangle);
+        }
+    }
+    readonly Label heading = new SectionHeading();
     string page;
     static readonly string[] sections = { "系统",         "外观",       "截图", "贴图",     "保存",       "标注",
                                           "快捷键与动作", "内置快捷键", "鼠标", "视觉识别", "导入与导出", "关于" };
@@ -170,9 +179,6 @@ internal class SettingsWindow : AuroraWindow
         heading.TextAlign = ContentAlignment.MiddleLeft;
         heading.Font = new Font("Microsoft YaHei UI", 21, FontStyle.Bold);
         heading.Padding = new Padding(23, 0, 0, 0);
-        using (var s = typeof(SettingsWindow).Assembly.GetManifestResourceStream("FlyPin.Night.jpg")) using (
-            var im = Image.FromStream(s)) heading.BackgroundImage = new Bitmap(im);
-        heading.BackgroundImageLayout = ImageLayout.Stretch;
         heading.Margin = Padding.Empty;
         shell.Controls.Add(heading, 1, 0);
         rows.Dock = DockStyle.Fill;
@@ -373,7 +379,7 @@ internal class SettingsWindow : AuroraWindow
             TextRow("截图", Draft.CaptureKey, x => Draft.CaptureKey = x);
             TextRow("自定义 / 延时截图", Draft.DelayKey, x => Draft.DelayKey = x);
             TextRow("截图并复制", Draft.CopyKey, x => Draft.CopyKey = x);
-            TextRow("贴出剪贴板图片", Draft.PinKey, x => Draft.PinKey = x);
+            TextRow("贴出剪贴板内容", Draft.PinKey, x => Draft.PinKey = x);
             TextRow("恢复上次贴图", Draft.RestoreKey, x => Draft.RestoreKey = x);
             TextRow("关闭全部贴图", Draft.ClosePinsKey, x => Draft.ClosePinsKey = x);
             Info("输入 F1、Ctrl+2 等组合，留空可解除绑定。");
@@ -407,7 +413,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.7  ·  Windows x64");
+            Info("FlyPin  0.8  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

@@ -266,6 +266,7 @@ internal partial class Selector : Form
         DoubleBuffered = true;
         Cursor = Cursors.Cross;
         KeyPreview = true;
+        Font = AuroraWindow.UiFont;
         EnumWindows(delegate(IntPtr h, IntPtr p) {
             int cloaked;
             if (Desktop.IsWindowVisible(h) && !Desktop.IsIconic(h) &&
@@ -481,7 +482,7 @@ internal partial class Selector : Form
         }
         if ((mode == 2 || mode == 3) && path.Count > 0)
         {
-            using (var pen = new Pen(Color.Turquoise, 2))
+            using (var pen = new Pen(Aurora.Mint, 2))
             {
                 if (path.Count > 1)
                     g.DrawLines(pen, path.ToArray());
@@ -491,7 +492,7 @@ internal partial class Selector : Form
         else if (r.Width > 0 && r.Height > 0)
         {
             g.DrawImage(frame, r, r, GraphicsUnit.Pixel);
-            using (var pen = new Pen(Color.Turquoise, 2))
+            using (var pen = new Pen(Aurora.Mint, 2))
             {
                 if (mode == 1)
                     g.DrawEllipse(pen, r);
@@ -502,7 +503,7 @@ internal partial class Selector : Form
         foreach (var b in blocks)
         {
             g.DrawImage(frame, b, b, GraphicsUnit.Pixel);
-            g.DrawRectangle(Pens.Turquoise, b);
+            using (var pen = new Pen(Aurora.Mint)) g.DrawRectangle(pen,b);
         }
         var hint = previous == null       ? "拖动框选   ·   单击选窗口   ·   Esc 取消"
                    : previous.Handle == 0 ? "点击新选区左上角   ·   Esc 取消"
@@ -530,14 +531,20 @@ internal partial class Selector : Form
                 new Rectangle(left + (source.Left - mouse.X + radius) * cell,
                               top + (source.Top - mouse.Y + radius) * cell, source.Width * cell, source.Height * cell);
             g.DrawImage(frame, dst, source, GraphicsUnit.Pixel);
-            g.DrawRectangle(Pens.Turquoise, left + radius * cell, top + radius * cell, cell, cell);
+            using (var edge = new Pen(Aurora.Mint)) g.DrawRectangle(edge,left + radius * cell,top + radius * cell,cell,cell);
             g.Restore(state);
         }
         int tipWidth = Math.Min(Width, TextRenderer.MeasureText(hint, Font).Width + 16);
         var pos = new Point(Math.Max(0, Math.Min(Width - tipWidth, mouse.X + 14)),
                             Math.Max(0, Math.Min(Height - 34, mouse.Y + 22)));
-        g.FillRectangle(Brushes.Black, pos.X, pos.Y, tipWidth, 29);
-        TextRenderer.DrawText(g, hint, Font, new Rectangle(pos.X + 5, pos.Y, tipWidth - 5, 29), Color.White,
+        using (var shape = Aurora.Rounded(new RectangleF(pos.X+.5f,pos.Y+.5f,tipWidth-1,28),8))
+        using (var fill = new SolidBrush(Aurora.Night))
+        using (var edge = new Pen(Aurora.Edge))
+        {
+            g.FillPath(fill,shape);
+            g.DrawPath(edge,shape);
+        }
+        TextRenderer.DrawText(g, hint, Font, new Rectangle(pos.X + 5, pos.Y, tipWidth - 5, 29), Aurora.Light,
                               TextFormatFlags.VerticalCenter);
     }
 }

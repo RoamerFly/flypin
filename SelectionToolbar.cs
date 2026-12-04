@@ -127,6 +127,12 @@ internal partial class Selector
     {
         if (!selected.IsEmpty)
         {
+            if (grip == Grip.None && NudgeSelection(key))
+            {
+                PlaceToolbar();
+                Invalidate();
+                return true;
+            }
             if (key == Keys.Enter)
             {
                 Complete(primary);
@@ -147,8 +153,41 @@ internal partial class Selector
                 Complete(CaptureAction.Copy);
                 return true;
             }
+            if (key == (Keys.Control | Keys.S))
+            {
+                Complete(CaptureAction.Save);
+                return true;
+            }
         }
         return base.ProcessCmdKey(ref msg, key);
+    }
+    bool NudgeSelection(Keys key)
+    {
+        var modifiers = key & Keys.Modifiers;
+        if (modifiers != Keys.None && modifiers != Keys.Control && modifiers != Keys.Shift) return false;
+        int dx = 0, dy = 0;
+        switch (key & Keys.KeyCode)
+        {
+            case Keys.Left: dx = -1; break;
+            case Keys.Right: dx = 1; break;
+            case Keys.Up: dy = -1; break;
+            case Keys.Down: dy = 1; break;
+            default: return false;
+        }
+        if (modifiers == Keys.None)
+        {
+            selected.Location = new Point(Clamp(selected.X + dx,0,Width-selected.Width),
+                                          Clamp(selected.Y + dy,0,Height-selected.Height));
+            return true;
+        }
+        int sign = modifiers == Keys.Control ? 1 : -1;
+        int l = selected.Left, r = selected.Right, t = selected.Top, b = selected.Bottom;
+        if (dx < 0) l = Clamp(l - sign,0,r-2);
+        if (dx > 0) r = Clamp(r + sign,l+2,Width);
+        if (dy < 0) t = Clamp(t - sign,0,b-2);
+        if (dy > 0) b = Clamp(b + sign,t+2,Height);
+        selected = Rectangle.FromLTRB(l,t,r,b);
+        return true;
     }
 
     Grip Hit(Point p)
@@ -233,12 +272,18 @@ internal partial class Selector
             {
                 if (x == selected.Left + selected.Width / 2 && y == selected.Top + selected.Height / 2)
                     continue;
-                g.FillRectangle(Brushes.White, x - 3, y - 3, 7, 7);
-                g.DrawRectangle(Pens.Teal, x - 3, y - 3, 7, 7);
+                using (var shape = Aurora.Rounded(new RectangleF(x-3.5f,y-3.5f,7,7),2))
+                using (var fill = new SolidBrush(Aurora.Light))
+                using (var border = new Pen(Aurora.Edge))
+                {
+                    g.FillPath(fill,shape);
+                    g.DrawPath(border,shape);
+                }
             }
-        string label = selected.Width + " × " + selected.Height + " px";
+        string label = (desktop.X + selected.X) + ", " + (desktop.Y + selected.Y) + "   ·   " +
+                       selected.Width + " × " + selected.Height + " px";
         var size = TextRenderer.MeasureText(label, Font);
-        var badge = new Rectangle(selected.Left,
+        var badge = new Rectangle(Clamp(selected.Left,0,Width-size.Width-12),
                                   selected.Top >= size.Height + 6 ? selected.Top - size.Height - 6 : selected.Top + 5,
                                   size.Width + 12, size.Height + 4);
         using (var shape = Aurora.Rounded(badge, 6)) using (var fill = new SolidBrush(Aurora.Night)) g.FillPath(fill, shape);

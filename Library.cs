@@ -117,11 +117,15 @@ internal partial class Workbench
         {
             var size = TextRenderer.MeasureText(text, font, new Size(560, 0),
                                                 TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-            var b = new Bitmap(Math.Max(60, size.Width + 24), Math.Max(44, Math.Min(size.Height + 24, 32000)));
+            const int header = 36;
+            var b = new Bitmap(Math.Max(160, size.Width + 32), header + Math.Max(48, Math.Min(size.Height + 28, 32000)));
             using (var g = Graphics.FromImage(b))
             {
                 g.Clear(Aurora.Night);
-                TextRenderer.DrawText(g, text, font, new Rectangle(12, 12, b.Width - 24, b.Height - 24), Aurora.Light,
+                AuroraWindow.Sky(g,new Rectangle(0,0,b.Width,header));
+                TextRenderer.DrawText(g,"文字贴图",AuroraWindow.UiFont,new Rectangle(13,0,b.Width-26,header),
+                    Aurora.Light,TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                TextRenderer.DrawText(g, text, font, new Rectangle(16, header+14, b.Width - 32, b.Height - header-28), Aurora.Light,
                                       TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             }
             return b;

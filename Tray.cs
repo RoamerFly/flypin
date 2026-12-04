@@ -201,7 +201,7 @@ internal partial class Workbench
         Item(a, "截图并复制", () => CaptureCore(true, 0, null), prefs.CopyKey);
         Item(a, "打开图片 / 多图拼接…", JoinFiles);
         Item(a, "截图历史…", History);
-        Item(a, "贴出剪贴板图片", PinClipboard, prefs.PinKey);
+        Item(a, "贴出剪贴板内容", PinClipboard, prefs.PinKey);
         Item(a, "恢复上次关闭的贴图", RestorePin, prefs.RestoreKey, closedPins.Count > 0);
         Item(a, "关闭全部贴图", ClosePins, prefs.ClosePinsKey, pins.Count > 0);
         Item(a, pins.Exists(p => p.Visible) ? "隐藏全部贴图" : "显示全部贴图", TogglePins, null, pins.Count > 0);
@@ -503,6 +503,26 @@ internal class JadeMenuRenderer : ToolStripProfessionalRenderer
     {
         e.ArrowColor = e.Item.Enabled ? Aurora.Mint : Aurora.Muted;
         base.OnRenderArrow(e);
+    }
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+        e.Graphics.Clear(Aurora.Panel);
+    }
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Enabled || !e.Item.Selected || e.Item.Width < 9 || e.Item.Height < 6) return;
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var shape = Aurora.Rounded(new RectangleF(3,1,e.Item.Width-7,e.Item.Height-2),7))
+        using (var fill = new SolidBrush(Color.FromArgb(36,86,73)))
+            e.Graphics.FillPath(fill,shape);
+    }
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        var box = e.ImageRectangle;
+        int x = box.X + box.Width/2, y = box.Y + box.Height/2;
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var pen = new Pen(Aurora.Mint,2))
+            e.Graphics.DrawLines(pen,new[] { new Point(x-5,y),new Point(x-1,y+4),new Point(x+6,y-4) });
     }
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {

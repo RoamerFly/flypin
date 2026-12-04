@@ -14,7 +14,10 @@ public class PinRecord
     public int Rotation, Brightness;
     public bool Mirror, Gray, Inverse, Locked, Through, TopMost, Visible, Closed;
     public double Opacity;
-    public string[] Groups;
+    public string[] Groups, Files;
+    public string ColorText;
+    public byte[] TextUtf8;
+    public int SelectedFile;
     [XmlIgnore]
     public byte[] Photo;
 }

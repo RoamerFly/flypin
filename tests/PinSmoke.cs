@@ -8,7 +8,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-internal static class PinSmoke
+internal static partial class PinSmoke
 {
     const BindingFlags Members = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
     [DllImport("user32")]
@@ -175,10 +175,25 @@ internal static class PinSmoke
         }) using (var select = new Timer { Interval = 80 })
         {
             var origin = new Point(25, 25);
+            var work = Screen.PrimaryScreen.WorkingArea;
+            source.Location = new Point(work.Right-source.Width-10,work.Top+10);
             source.Paint += (s, e) => e.Graphics.DrawImageUnscaled(pattern, origin);
             source.Show();
             source.Refresh();
             var region = new Rectangle(source.PointToScreen(origin), pattern.Size);
+            using (var sample = new Bitmap(1,1))
+            using (var graphics = Graphics.FromImage(sample))
+            {
+                var timeout = System.Diagnostics.Stopwatch.StartNew();
+                do
+                {
+                    Application.DoEvents();
+                    graphics.CopyFromScreen(region.Location,Point.Empty,sample.Size);
+                    if (sample.GetPixel(0,0).ToArgb()==pattern.GetPixel(0,0).ToArgb()) break;
+                    System.Threading.Thread.Sleep(30);
+                } while (timeout.ElapsedMilliseconds<3000);
+                Check(sample.GetPixel(0,0).ToArgb()==pattern.GetPixel(0,0).ToArgb(),"source obscured before capture");
+            }
             select.Tick += (s, e) =>
             {
                 var picker = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.GetType().Name == "Selector");
@@ -398,8 +413,10 @@ internal static class PinSmoke
                                  {
                                      if (args[0] == "write")
                                          Write();
-                                     else
-                                         Read();
+                                     else if (args[0] == "read") Read();
+                                     else if (args[0] == "content-write") WriteContents(asm);
+                                     else if (args[0] == "content-read") ReadContents();
+                                     else throw new ArgumentException("Unknown phase");
                                      Tray("退出 FlyPin");
                                      code = 0;
                                  }
