@@ -157,14 +157,19 @@ internal static partial class PinSmoke
                 });
             });
             recognize(false);
-            Clipboard.SetText("keep clipboard");
+            // Use the verified OCR payload rather than seed the blank-image test with an unchecked OLE write.
+            var beforeBlank=Clipboard.GetText();
+            Check(!string.IsNullOrWhiteSpace(beforeBlank),"precondition: selected clipboard text unavailable");
             using(var g=Graphics.FromImage(source))g.Clear(Color.White);
+            bool blankDialog=false;
             OnLayoutWindow(f=>f.Text.Contains("未识别到文字"),f=>{
                 Check(!f.Controls.Find("copyOcr",true).Single().Enabled,"blank copy enabled");
+                blankDialog=true;
                 f.Close();
             });
             recognize(true);
-            Check(Clipboard.GetText()=="keep clipboard","blank OCR replaced clipboard");
+            string afterBlank=Clipboard.GetText();
+            Check(blankDialog && afterBlank==beforeBlank,"blank dialog="+blankDialog+"; clipboard before="+beforeBlank+"; after="+afterBlank);
             File.WriteAllText(Path.Combine(output,"ocr-copy.txt"),"PASS: real portable OCR, independent process cleared just-written text, retry retained result, independent CF_UNICODETEXT readback, long lock with recoverable error and short lock with successful retry, sideways image corrected and recognized, Unicode multiline partial copy, blank image preserved prior clipboard.");
         }
     }
