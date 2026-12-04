@@ -13,6 +13,14 @@ using System.Windows.Forms;
 
 internal static class Vision
 {
+    static readonly HttpClient client =
+        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) {
+            Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 4 * 1024 * 1024
+        };
+    static Vision()
+    {
+        System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.SystemDefault;
+    }
     public static Uri Address(string input)
     {
         Uri uri;
@@ -24,28 +32,40 @@ internal static class Vision
     internal static async Task<string> Request(Bitmap source, string endpoint, string model, string token,
                                                string instruction, CancellationToken cancel)
     {
-        var target = Address(endpoint);
-        if (string.IsNullOrWhiteSpace(model))
-            throw new ArgumentException("请填写视觉模型名称。");
-        string image;
+        return await Complete(endpoint, model, token, new object[] { UserMessage(instruction, Encode(source)) },
+                              cancel);
+    }
+
+    internal static string Encode(Bitmap source)
+    {
         using (var stream = new MemoryStream())
         {
             double f = Math.Min(1, 2048.0 / Math.Max(source.Width, source.Height));
             using (var small = new Bitmap(
                        source, new Size(Math.Max(1, (int)(source.Width * f)), Math.Max(1, (int)(source.Height * f)))))
                 small.Save(stream, ImageFormat.Png);
-            image = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+            return "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
         }
-        var json = new JavaScriptSerializer { MaxJsonLength = 32000000 };
-        var payload =
-            new { model = model, messages = new[] { new { role = "user", content = new object[] {
-                                                             new { type = "text", text = instruction },
-                                                             new { type = "image_url", image_url = new { url = image } }
-                                                         } } } };
-        using (var handler =
-                   new HttpClientHandler { AllowAutoRedirect = false }) using (var client = new HttpClient(handler) {
-            Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 4 * 1024 * 1024
-        }) using (var req = new HttpRequestMessage(HttpMethod.Post, target))
+    }
+
+    internal static object UserMessage(string text, string image)
+    {
+        if (image == null)
+            return new { role = "user", content = text };
+        return new { role = "user",
+                     content = new object[] { new { type = "text", text = text },
+                                              new { type = "image_url", image_url = new { url = image } } } };
+    }
+
+    internal static async Task<string> Complete(string endpoint, string model, string token, IList<object> messages,
+                                                CancellationToken cancel)
+    {
+        var target = Address(endpoint);
+        if (string.IsNullOrWhiteSpace(model))
+            throw new ArgumentException("请填写视觉模型名称。");
+        var json = new JavaScriptSerializer { MaxJsonLength = 64000000 };
+        var payload = new { model = model, messages = messages };
+        using (var req = new HttpRequestMessage(HttpMethod.Post, target))
         {
             if (token.Length > 0)
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -53,7 +73,15 @@ internal static class Vision
             using (var resp = await client.SendAsync(req, cancel))
             {
                 if (!resp.IsSuccessStatusCode)
-                    throw new IOException("识别服务返回 HTTP " + (int)resp.StatusCode + "。请核对地址、模型与凭据。");
+                {
+                    int code = (int)resp.StatusCode;
+                    string hint = code == 401 || code == 403 ? "检查 API 密钥和模型权限。"
+                                  : code == 400 || code == 415 || code == 422
+                                      ? "请确认模型支持 image_url 图片输入，并检查对话长度。"
+                                  : code == 413 ? "对话图片过多，请开启新对话。"
+                                                : "请核对接口地址和模型，稍后可以重试。";
+                    throw new IOException("服务返回 HTTP " + code + "。" + hint);
+                }
                 var data = json.DeserializeObject(await resp.Content.ReadAsStringAsync()) as Dictionary<string, object>;
                 try
                 {
@@ -132,9 +160,9 @@ internal partial class Workbench
                     var prompt = new[] { "Translate the visible text into " + language.Text +
                                              ". Preserve paragraphs. Return translation only.",
                                          "Transcribe the mathematical expression as LaTeX. Return only LaTeX. Mark " +
-                                         "unreadable symbols explicitly.",
+                                             "unreadable symbols explicitly.",
                                          "Transcribe the document as Markdown. Preserve headings, order, tables and " +
-                                         "math. Mark illegible spans." }[mode.SelectedIndex];
+                                             "math. Mark illegible spans." }[mode.SelectedIndex];
                     result.Text = "正在识别…";
                     using (var img = review.Image(true))
                     {

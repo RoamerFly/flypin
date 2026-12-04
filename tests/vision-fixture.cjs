@@ -1,0 +1,53 @@
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const dir = process.argv[2];
+const requests = [];
+const server = http.createServer(async (req, res) => {
+    try {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const {model, messages} = JSON.parse(body);
+        const i = requests.length;
+        requests.push(messages);
+        assert.equal(req.url, "/v1/chat/completions");
+        assert.equal(model, "flypin-fixture");
+        assert.equal(req.headers.authorization, "Bearer fixture-only");
+        assert.equal(messages[0].content, "只给出答案");
+        assert.equal(messages[0].role, "system");
+        if (i < 2) {
+            const turn = messages[messages.length-1];
+            assert.equal(turn.role, "user");
+            const image = turn.content.find(x => x.type === "image_url").image_url.url;
+            assert.ok(image.startsWith("data:image/png;base64,"));
+            fs.writeFileSync(path.join(dir, "received-"+i+".png"), Buffer.from(image.split(",")[1], "base64"));
+        }
+        if (i === 0) {
+            assert.equal(messages.length,2);
+            await new Promise(resolve => setTimeout(resolve,1300));
+        } else {
+            assert.deepEqual(messages[1], requests[0][1]);
+            assert.equal(messages[2].content, "42");
+            if (i >= 2) {
+                assert.deepEqual(messages[3], requests[1][3]);
+                assert.equal(messages[4].content, "15");
+                assert.equal(messages[5].content, "把两次答案相加");
+            }
+        }
+        fs.writeFileSync(path.join(dir,"count.txt"),String(requests.length));
+        if (i===4) {
+            assert.equal(messages.at(-1).content,"稍后回答");
+            res.on("close",()=>fs.writeFileSync(path.join(dir,"aborted.txt"),"closed"));
+            fs.writeFileSync(path.join(dir,"last-request.txt"),"started");
+            return;
+        }
+        if(i===2){res.writeHead(503);res.end();return;}
+        res.setHeader("Content-Type","application/json; charset=utf-8");
+        res.end(JSON.stringify({choices:[{message:{role:"assistant",content:["42","15","","57"][i]}}]}));
+    } catch(e) {
+        fs.writeFileSync(path.join(dir,"fixture-error.txt"),String(e));
+        res.writeHead(500);res.end();
+    }
+});
+server.listen(0,"127.0.0.1",()=>fs.writeFileSync(path.join(dir,"port.txt"),String(server.address().port)));

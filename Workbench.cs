@@ -576,9 +576,12 @@ internal partial class Workbench : Form
         slider.Value = 50;
         RefreshView();
     }
-    void NoOverlay(Action action)
+    void NoOverlay(Action action, Func<bool> restoreWorkbench = null)
     {
         bool wasVisible = Visible;
+        var previousChat = chat != null && chat.Visible ? chat : null;
+        if (previousChat != null)
+            previousChat.Hide();
         var shown = pins.FindAll(p => p.Visible);
         foreach (var p in shown)
             p.Hide();
@@ -592,31 +595,37 @@ internal partial class Workbench : Form
         {
             foreach (var p in shown)
                 p.Show();
-            if (wasVisible)
+            if (wasVisible && (restoreWorkbench == null || restoreWorkbench()))
                 Reveal();
+            if (previousChat != null && !previousChat.IsDisposed)
+                previousChat.Show();
         }
     }
     void CaptureNew()
     {
         CaptureCore(false, 0, null);
     }
-    void CaptureCore(bool copyOnly, int seconds, Anchor preset)
+    void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Edit)
     {
         Review fresh = null;
-        NoOverlay(() =>
-                  {
-                      if (seconds > 0 && !Countdown(seconds))
-                          return;
-                      Rectangle d = SystemInformation.VirtualScreen;
-                      using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset))
-                      {
-                          if (sel.ShowDialog() != DialogResult.OK)
-                              return;
-                          fresh = new Review { Before = sel.Cut() };
-                          fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
-                          fresh.Info.Captured = DateTime.Now;
-                      }
-                  });
+        CaptureAction action = copyOnly ? CaptureAction.Copy : primary;
+        NoOverlay(
+            () =>
+            {
+                if (seconds > 0 && !Countdown(seconds))
+                    return;
+                Rectangle d = SystemInformation.VirtualScreen;
+                using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset, copyOnly, action))
+                {
+                    if (sel.ShowDialog() != DialogResult.OK)
+                        return;
+                    action = sel.ActionTaken;
+                    fresh = new Review { Before = sel.Cut() };
+                    fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
+                    fresh.Info.Captured = DateTime.Now;
+                }
+            },
+            () => fresh == null || action != CaptureAction.Ask);
         if (fresh != null)
         {
             try
@@ -627,10 +636,27 @@ internal partial class Workbench : Form
             {
                 MessageBox.Show("截图可继续使用，但历史保存失败：" + ex.Message);
             }
-            if (copyOnly)
+            if (action != CaptureAction.Edit)
             {
-                using (fresh) Clipboard.SetImage(fresh.Before);
-                status.Text = "截图已复制。";
+                using (fresh)
+                {
+                    switch (action)
+                    {
+                    case CaptureAction.Copy:
+                        Clipboard.SetImage(fresh.Before);
+                        status.Text = "截图已复制。";
+                        break;
+                    case CaptureAction.Pin:
+                        PinImage(new Bitmap(fresh.Before));
+                        break;
+                    case CaptureAction.Save:
+                        Export(fresh);
+                        break;
+                    case CaptureAction.Ask:
+                        AskScreenshot(fresh.Before);
+                        break;
+                    }
+                }
                 return;
             }
             Replace(fresh, false);
@@ -703,6 +729,10 @@ internal partial class Workbench : Form
     }
     void Export()
     {
+        Export(review);
+    }
+    void Export(Review source)
+    {
         using (var dialog = new SaveFileDialog {
             InitialDirectory = prefs.ExportDirectory,
             Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 位图|*.bmp|TIFF 图片|*.tif|GIF 静态图片|*.gif|PDF 文档|*.pdf",
@@ -710,7 +740,7 @@ internal partial class Workbench : Form
         })
         {
             if (dialog.ShowDialog(this) == DialogResult.OK)
-                using (var image = review.Sheet())
+                using (var image = source.Sheet())
                 {
                     if (dialog.FilterIndex == 6)
                         ImagePdf.Save(dialog.FileName, image);
@@ -748,7 +778,8 @@ internal partial class Workbench : Form
         NoOverlay(() =>
                   {
                       Rectangle d = SystemInformation.VirtualScreen;
-                      using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, review.Info.Anchor))
+                      using (var frame = Desktop.Grab(d)) using (var sel =
+                                                                     new Selector(frame, d, review.Info.Anchor, true))
                       {
                           if (sel.ShowDialog() != DialogResult.OK)
                               return;
@@ -800,6 +831,8 @@ internal partial class Workbench : Form
     {
         if (disposing)
         {
+            if (chat != null)
+                chat.Close();
             fullscreenTimer.Dispose();
             if (tray.ContextMenuStrip != null)
                 tray.ContextMenuStrip.Dispose();

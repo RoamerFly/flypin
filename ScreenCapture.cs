@@ -176,7 +176,7 @@ public class Anchor
     }
 }
 
-internal class Selector : Form
+internal partial class Selector : Form
 {
     readonly Bitmap frame;
     readonly Rectangle desktop;
@@ -203,15 +203,8 @@ internal class Selector : Form
         if (!Masked)
             return frame.Clone(r, PixelFormat.Format32bppArgb);
         var image = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(image)) using (
-            var mask = new System.Drawing.Drawing2D.GraphicsPath(System.Drawing.Drawing2D.FillMode.Winding))
+        using (var g = Graphics.FromImage(image)) using (var mask = Shape(r))
         {
-            if (mode == 1)
-                mask.AddEllipse(r);
-            else if (mode == 4)
-                mask.AddRectangles(blocks.ToArray());
-            else
-                mask.AddPolygon(path.ToArray());
             g.TranslateTransform(-r.X, -r.Y);
             g.SetClip(mask);
             g.DrawImageUnscaled(frame, 0, 0);
@@ -239,9 +232,7 @@ internal class Selector : Form
         r = Rectangle.Intersect(r, ClientRectangle);
         if (r.Width < 2 || r.Height < 2)
             return;
-        r.Offset(desktop.X, desktop.Y);
-        Result = r;
-        DialogResult = DialogResult.OK;
+        Stage(r);
     }
     // Enumerate visible windows before the overlay takes focus.
     internal delegate bool EnumCallback(IntPtr h, IntPtr p);
@@ -258,11 +249,14 @@ internal class Selector : Form
                 return h;
         return IntPtr.Zero;
     }
-    public Selector(Bitmap image, Rectangle bounds, Anchor previousAnchor = null)
+    public Selector(Bitmap image, Rectangle bounds, Anchor previousAnchor = null, bool immediate = false,
+                    CaptureAction primary = CaptureAction.Edit)
     {
         frame = image;
         desktop = bounds;
         previous = previousAnchor;
+        this.immediate = immediate;
+        this.primary = primary;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
@@ -283,14 +277,26 @@ internal class Selector : Form
         {
             if (e.KeyCode == Keys.Escape)
                 DialogResult = DialogResult.Cancel;
+            if (!selected.IsEmpty)
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    Complete(primary);
+                    e.SuppressKeyPress = true;
+                }
+                else if (e.Control && e.KeyCode == Keys.C)
+                {
+                    Complete(CaptureAction.Copy);
+                    e.SuppressKeyPress = true;
+                }
+                return;
+            }
             if (previous != null)
                 return;
             if (e.Control && e.KeyCode == Keys.A)
             {
                 mode = 0;
-                Result = desktop;
-                Target = IntPtr.Zero;
-                DialogResult = DialogResult.OK;
+                Stage(ClientRectangle);
                 e.SuppressKeyPress = true;
                 return;
             }
@@ -376,6 +382,22 @@ internal class Selector : Form
             DialogResult = DialogResult.Cancel;
             return;
         }
+        if (!selected.IsEmpty)
+        {
+            grip = Hit(e.Location);
+            if (grip != Grip.None)
+            {
+                start = e.Location;
+                original = selected;
+                Capture = true;
+                toolbar.Hide();
+                return;
+            }
+            selected = Rectangle.Empty;
+            toolbar.Hide();
+            path.Clear();
+            blocks.Clear();
+        }
         start = current = e.Location;
         if (mode == 3)
         {
@@ -394,12 +416,29 @@ internal class Selector : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         current = e.Location;
+        if (!selected.IsEmpty)
+        {
+            if (grip != Grip.None)
+                Adjust(e.Location);
+            Cursor = GripCursor(grip == Grip.None ? Hit(e.Location) : grip);
+            return;
+        }
+        Cursor = Cursors.Cross;
         if (mode == 2 && dragging && path[path.Count - 1] != current)
             path.Add(current);
         Invalidate();
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (grip != Grip.None)
+        {
+            Adjust(e.Location);
+            grip = Grip.None;
+            Capture = false;
+            PlaceToolbar();
+            Invalidate();
+            return;
+        }
         if (!dragging)
             return;
         Capture = false;
@@ -427,10 +466,7 @@ internal class Selector : Form
             Invalidate();
             return;
         }
-        Target = Find(previous != null ? current : Desktop.Center(r));
-        r.Offset(desktop.X, desktop.Y);
-        Result = r;
-        DialogResult = DialogResult.OK;
+        Stage(r);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -438,6 +474,11 @@ internal class Selector : Form
         g.DrawImageUnscaled(frame, 0, 0);
         var r = dragging && previous == null ? Desktop.Between(start, current) : Hover();
         using (var shade = new SolidBrush(Color.FromArgb(90, 18, 25, 30))) g.FillRectangle(shade, ClientRectangle);
+        if (!selected.IsEmpty)
+        {
+            PaintSelection(g);
+            return;
+        }
         if ((mode == 2 || mode == 3) && path.Count > 0)
         {
             using (var pen = new Pen(Color.Turquoise, 2))

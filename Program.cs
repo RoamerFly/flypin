@@ -91,7 +91,7 @@ internal static class Program
     static Rectangle SelectWithMouse(Bitmap frame, Rectangle desktop, Point from, Point to, Anchor previous,
                                      bool ellipse = false, bool element = false)
     {
-        using (var picker = new Selector(frame, desktop, previous))
+        using (var picker = new Selector(frame, desktop, previous, previous != null))
         {
             picker.Shown += (s, e) => picker.BeginInvoke(
                 (Action)(() =>
@@ -108,7 +108,7 @@ internal static class Program
                              SendMessage(picker.Handle, 0x200, new IntPtr(1), last);
                              SendMessage(picker.Handle, 0x202, IntPtr.Zero, last);
                              if (picker.DialogResult == DialogResult.None)
-                                 picker.DialogResult = DialogResult.Cancel;
+                                 ((Button)picker.Controls.Find("actionEdit", true)[0]).PerformClick();
                          }));
             Require(picker.ShowDialog() == DialogResult.OK, "region picker");
             if (ellipse)

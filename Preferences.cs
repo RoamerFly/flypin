@@ -16,6 +16,7 @@ public class Preferences
     public int FeedbackFormat;
     public int HistoryLimit = 30;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
+    public string ChatInstructions = "回答我截图中的问题，给出答案和简要理由。";
     public bool DoubleClickPin = true;
     public string SaveFolder = "", CaptureKey = "F1", PinKey = "Ctrl+2", DelayKey = "Alt+1", RestoreKey = "Ctrl+3",
                   ClosePinsKey = "Alt+2", CopyKey = "";
@@ -377,7 +378,7 @@ internal class SettingsWindow : Form
         case "视觉识别":
             TextRow("视觉接口完整地址", Draft.VisionEndpoint, x => Draft.VisionEndpoint = x);
             TextRow("视觉模型名", Draft.VisionModel, x => Draft.VisionModel = x);
-            Info("用于翻译、公式和版面识别。每次点击发送后才会传送当前图片。密钥仅在本次窗口输入。");
+            Info("用于截图问答、翻译、公式及版面识别。选择支持图片输入的模型。密钥可在问答浮窗的「模型连接」中填写。");
             break;
         case "导入与导出":
             ActionButton(rows, "导出配置…",
@@ -403,7 +404,7 @@ internal class SettingsWindow : Form
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.3  ·  Windows x64");
+            Info("FlyPin  0.4  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }
