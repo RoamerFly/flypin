@@ -33,3 +33,6 @@ jobs:
       - name: Verify interprocess readback, contention and recovery
         shell: pwsh
         run: ./tests/verify-pins.ps1 -OcrOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "checks")
+      - name: Exercise selection menu and Shift+C on the desktop
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -LayoutOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "checks")
