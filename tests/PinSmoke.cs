@@ -180,6 +180,11 @@ internal static partial class PinSmoke
                                                     if(dest!=null)
                                                     {
                                                         SetText(field, 0xC, IntPtr.Zero, dest);
+                                                        if(initialName!=null)
+                                                        {
+                                                            SendMessage(field,0xB1,(IntPtr)(dest.Length-1),(IntPtr)dest.Length);
+                                                            SendMessage(field,0x102,(IntPtr)dest[dest.Length-1],(IntPtr)1);
+                                                        }
                                                         var value=new System.Text.StringBuilder(1024);
                                                         GetWindowText(field,value,value.Capacity);
                                                         Check(value.ToString()==dest,"Save As filename did not take input");

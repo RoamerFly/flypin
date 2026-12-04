@@ -158,6 +158,8 @@ internal partial class Workbench
                             Recognition.SaveWord(picker.FileName, edit.Text);
                         else
                             File.WriteAllText(picker.FileName, edit.Text, new UTF8Encoding(false));
+                        status.Text = "已导出：" + picker.FileName;
+                        message("已导出 " + Path.GetFileName(picker.FileName));
                     }
                     catch (Exception ex)
                     {
