@@ -14,8 +14,8 @@ internal partial class Workbench
     readonly Timer fullscreenTimer = new Timer { Interval = 750 };
     readonly Dictionary<int, Action> commands = new Dictionary<int, Action>();
     readonly Dictionary<string, List<Pin>> groups = new Dictionary<string, List<Pin>>();
-    Bitmap lastPin;
-    Point lastLocation;
+    Pin isolatedPin;
+    List<Pin> previouslyVisible;
     bool paused, closingAll;
     int pinNumber;
     string keySummary = "";
@@ -56,7 +56,7 @@ internal partial class Workbench
         canvas.Invalidate();
         foreach (var p in pins)
         {
-            p.Opacity = prefs.PinOpacity / 100.0;
+            p.UpdateDefaultOpacity(prefs.PinOpacity / 100.0);
             p.DoubleClickCloses = prefs.DoubleClickPin;
         }
     }
@@ -202,7 +202,7 @@ internal partial class Workbench
         Item(a, "打开图片 / 多图拼接…", JoinFiles);
         Item(a, "截图历史…", History);
         Item(a, "贴出剪贴板图片", PinClipboard, prefs.PinKey);
-        Item(a, "恢复上次关闭的贴图", RestorePin, prefs.RestoreKey, lastPin != null);
+        Item(a, "恢复上次关闭的贴图", RestorePin, prefs.RestoreKey, closedPins.Count > 0);
         Item(a, "关闭全部贴图", ClosePins, prefs.ClosePinsKey, pins.Count > 0);
         Item(a, pins.Exists(p => p.Visible) ? "隐藏全部贴图" : "显示全部贴图", TogglePins, null, pins.Count > 0);
         a.Add(new ToolStripSeparator());
@@ -218,6 +218,8 @@ internal partial class Workbench
              })
             .Checked = prefs.PauseFullscreen;
         Item(a, "重新注册快捷键", Bind);
+        if (pins.Exists(p => p.Through))
+            Item(a, "退出全部贴图的鼠标穿透", () => { foreach (var pin in pins) pin.SetThrough(false); });
         a.Add(new ToolStripSeparator());
         var list = new ToolStripMenuItem("当前贴图（" + pins.Count + "）") { Enabled = pins.Count > 0 };
         a.Add(list);
@@ -226,6 +228,7 @@ internal partial class Workbench
             var entry = Item(list.DropDownItems, pin.Text,
                              () =>
                              {
+                                 ForgetIsolation();
                                  if (pin.Visible)
                                      pin.Hide();
                                  else
@@ -240,12 +243,28 @@ internal partial class Workbench
         a.Add(gm);
         list.DropDown.Renderer = gm.DropDown.Renderer = menu.Renderer;
         Item(gm.DropDownItems, "将可见贴图存为一组…", SaveGroup, null, pins.Exists(p => p.Visible));
+        var rename = new ToolStripMenuItem("重命名贴图组") { Enabled = groups.Count > 0 };
+        var remove = new ToolStripMenuItem("移除贴图组") { Enabled = groups.Count > 0 };
         foreach (var group in groups)
         {
             var name = group.Key;
+            Item(rename.DropDownItems, name, () =>
+            {
+                string next = JadeDialog.Ask(this,"重命名贴图组","新组名").Trim();
+                if (next.Length == 0 || next == name) return;
+                if (groups.ContainsKey(next)) throw new InvalidOperationException("这个组名已经存在。");
+                groups.Add(next,groups[name]);
+                groups.Remove(name);
+            });
+            Item(remove.DropDownItems, name, () =>
+            {
+                if (JadeDialog.Show(this,"移除分组「"+name+"」？组内贴图将保留。","移除贴图组",MessageBoxButtons.OKCancel)==DialogResult.OK)
+                    groups.Remove(name);
+            });
             Item(gm.DropDownItems, name,
                  () =>
                  {
+                     ForgetIsolation();
                      foreach (var p in pins)
                      {
                          if (groups[name].Contains(p))
@@ -255,6 +274,10 @@ internal partial class Workbench
                      }
                  });
         }
+        gm.DropDownItems.Add(new ToolStripSeparator());
+        gm.DropDownItems.Add(rename);
+        gm.DropDownItems.Add(remove);
+        rename.DropDown.Renderer = remove.DropDown.Renderer = menu.Renderer;
         Item(a, "清除本地记录…", ClearHistory);
         Item(a, "打开工作台", Reveal);
         Item(a, "配置…", Settings);
@@ -279,26 +302,24 @@ internal partial class Workbench
         foreach (var file in CaptureLibrary.Files(CaptureLibrary.Folder))
             File.Delete(file);
         stored = false;
-        if (lastPin != null)
-        {
-            lastPin.Dispose();
-            lastPin = null;
-        }
+        closedPins.Clear();
+        SavePins();
     }
     void SaveGroup()
     {
         string name = JadeDialog.Ask(this, "保存本次会话的贴图组", "输入贴图组名称").Trim();
         if (name.Length == 0)
             return;
+        if (groups.ContainsKey(name) && JadeDialog.Show(this,"使用当前可见贴图替换此分组？", "保存贴图组",
+            MessageBoxButtons.OKCancel) != DialogResult.OK) return;
         groups[name] = pins.FindAll(p => p.Visible);
     }
     void RestorePin()
     {
-        if (lastPin == null)
-            return;
-        var position = lastLocation;
-        PinImage(new Bitmap(lastPin));
-        pins[pins.Count - 1].Location = position;
+        if (closedPins.Count == 0) return;
+        int index = closedPins.Count-1;
+        Reopen(closedPins[index], true);
+        closedPins.RemoveAt(index);
     }
     void ClosePins()
     {
@@ -318,8 +339,29 @@ internal partial class Workbench
             closingAll = false;
         }
     }
+    void ForgetIsolation()
+    {
+        isolatedPin = null;
+        previouslyVisible = null;
+    }
+    void Isolate(Pin selected)
+    {
+        if (isolatedPin == selected)
+        {
+            foreach (var pin in previouslyVisible)
+                if (!pin.IsDisposed && pin != selected) pin.Show();
+            ForgetIsolation();
+            return;
+        }
+        if (previouslyVisible == null) previouslyVisible = pins.Where(p => p.Visible).ToList();
+        isolatedPin = selected;
+        foreach (var pin in pins)
+            if (pin == selected) pin.Show();
+            else pin.Hide();
+    }
     void TogglePins()
     {
+        ForgetIsolation();
         bool show = !pins.Exists(p => p.Visible);
         foreach (var p in pins)
         {
@@ -332,7 +374,8 @@ internal partial class Workbench
     void TrackPin(Pin p)
     {
         p.DoubleClickCloses = prefs.DoubleClickPin;
-        p.Opacity = prefs.PinOpacity / 100.0;
+        p.IsolateRequested += () => Isolate(p);
+        p.SetDefaultOpacity(prefs.PinOpacity / 100.0);
         p.Text = "贴图 " + (++pinNumber) + " · " + p.ClientSize.Width + " × " + p.ClientSize.Height;
         p.FormClosing += (s, e) =>
         {
@@ -342,10 +385,10 @@ internal partial class Workbench
         };
         p.FormClosed += (s, e) =>
         {
-            if (lastPin != null)
-                lastPin.Dispose();
-            lastPin = p.Snapshot();
-            lastLocation = p.Location;
+            if (p == isolatedPin) Isolate(p);
+            if (previouslyVisible != null) previouslyVisible.Remove(p);
+            try { Remember(p); }
+            catch (Exception ex) { status.Text = "贴图已关闭，恢复副本保存失败：" + ex.Message; }
             foreach (var name in groups.Keys.ToArray())
             {
                 groups[name].Remove(p);

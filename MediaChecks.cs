@@ -172,7 +172,13 @@ internal static class MediaChecks
     static void CheckTimeline(string output)
     {
         string movie = Path.Combine(output, "edited.mp4");
-        using (var win = new Form { StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(240, 136),
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var target = new Size(240, 136);
+        // Keep the synthetic recording away from the active pointer and from dialogs in the middle of the screen.
+        var corner = new Point(Cursor.Position.X < work.Left + work.Width / 2 ? work.Right - target.Width - 24 : work.Left + 24,
+                               Cursor.Position.Y < work.Top + work.Height / 2 ? work.Bottom - target.Height - 24 : work.Top + 24);
+        using (var win = new Form { StartPosition = FormStartPosition.Manual, Location = corner, ClientSize = target,
+                                    FormBorderStyle = FormBorderStyle.None, AutoScaleMode = AutoScaleMode.None,
                                     TopMost = true, Text = "FlyPin 剪辑测试" }) using (var player =
                                                                                            new NAudio.Wave.WasapiOut())
         {
@@ -297,7 +303,7 @@ internal static class MediaChecks
                     int pos = frame * 3;
                     bool red = colors[pos] > colors[pos + 1] + 65 && colors[pos] > colors[pos + 2] + 65;
                     bool green = colors[pos + 1] > colors[pos] + 65 && colors[pos + 1] > colors[pos + 2] + 65;
-                    Check(frame < cut - 3 ? red : green, "暂停或重录前的画面进入成品，帧 " + frame);
+                    Check(frame < cut - 3 ? red : green, "导出色块与录制阶段不符，帧 " + frame + " RGB " + colors[pos] + "," + colors[pos+1] + "," + colors[pos+2]);
                 }
                 var samples = DecodeRecording(movie, "-map 0:a -ar 8000 -ac 1 -f s16le");
                 Check(Math.Abs(samples.Length / 16000.0 - (total - 6) / 24.0) < 0.12, "变速后的音视频长度不符");
@@ -429,6 +435,30 @@ internal static class MediaChecks
                         pin.Follow(Anchor.Create(area, form.Handle));
                         DrawFor(100);
                         Check(pin.Visible, "实时贴图窗口未打开");
+                        viewport.AutoScrollPosition = new Point(0, 80);
+                        DrawFor(140);
+                        pin.ContextMenuStrip.Show(pin, Point.Empty);
+                        foreach (ToolStripItem entry in pin.ContextMenuStrip.Items)
+                            if (entry.Text == "转为图片贴图") entry.PerformClick();
+                        pin.ContextMenuStrip.Close();
+                        Check(!pin.IsLive, "实时贴图未转为静态图片");
+                        using (var frozen = pin.Snapshot())
+                        {
+                            int cleared = 0;
+                            for (int y = 4; y < area.Height - 4; y += 8)
+                                for (int x = 4; x < area.Width - 4; x += 8)
+                                {
+                                    var expected = page.GetPixel(x, y + 80);
+                                    var actual = frozen.GetPixel(x, y);
+                                    Check(Math.Abs(expected.R - actual.R) <= 2 && Math.Abs(expected.G - actual.G) <= 2 &&
+                                          Math.Abs(expected.B - actual.B) <= 2, "冻结画面的像素与滚动后的源窗口不符");
+                                    if (expected.ToArgb() != first.GetPixel(x,y).ToArgb()) cleared++;
+                                }
+                            Check(cleared > 10, "冻结测试未改变源画面");
+                            frozen.Save(Path.Combine(output,"frozen.png"));
+                        }
+                        viewport.AutoScrollPosition = Point.Empty;
+                        DrawFor(120);
                         pin.Close();
                     }
                     string text = Recognition.Read(first);

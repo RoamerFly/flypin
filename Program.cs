@@ -43,7 +43,7 @@ internal static class Program
                 }
                 MediaChecks.Run(folder);
                 File.WriteAllText(Path.Combine(folder, "result.txt"),
-                                  "PASS: QR, live pin window, offline Chinese OCR, six numeric table cells, Word, " +
+                                  "PASS: QR, live pin window and verified frozen frame, offline Chinese OCR, six numeric table cells, Word, " +
                                       "down-scroll pixel comparison, MP4/GIF/WebP capture.");
                 return 0;
             }
@@ -77,7 +77,11 @@ internal static class Program
                 JadeDialog.Show("FlyPin 已在运行，双击托盘图标打开。", "FlyPin");
                 return 0;
             }
-            using (var app = new Workbench()) Application.Run(app);
+            using (var app = new Workbench())
+            {
+                app.EnablePinSession();
+                Application.Run(app);
+            }
         }
         return 0;
     }

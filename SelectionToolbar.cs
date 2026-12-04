@@ -137,6 +137,11 @@ internal partial class Selector
                 DialogResult = DialogResult.Cancel;
                 return true;
             }
+            if (key == (Keys.Control | Keys.T))
+            {
+                Complete(CaptureAction.Pin);
+                return true;
+            }
             if (key == (Keys.Control | Keys.C))
             {
                 Complete(CaptureAction.Copy);

@@ -18,10 +18,13 @@ internal sealed class LivePin : IDisposable
     static extern int DwmUpdateThumbnailProperties(IntPtr thumb, ref Props props);
     [DllImport("dwmapi")]
     static extern int DwmUnregisterThumbnail(IntPtr thumb);
+    [DllImport("user32")] static extern bool PrintWindow(IntPtr source,IntPtr dc,uint flags);
+    readonly Anchor target;
     IntPtr thumb;
     readonly Desktop.Rect src;
     public LivePin(IntPtr dest, Anchor anchor, Size size)
     {
+        target = anchor;
         var r = anchor.Resolve();
         var window = Desktop.Bounds(new IntPtr(anchor.Handle));
         r.Offset(-window.X, -window.Y);
@@ -35,6 +38,23 @@ internal sealed class LivePin : IDisposable
         {
             Dispose();
             throw;
+        }
+    }
+    internal Bitmap CaptureFrame()
+    {
+        var area = target.Resolve();
+        var handle = new IntPtr(target.Handle);
+        var window = Desktop.Bounds(handle);
+        area.Offset(-window.Left,-window.Top);
+        using (var image = new Bitmap(window.Width,window.Height,System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+        {
+            using (var g=Graphics.FromImage(image))
+            {
+                var dc=g.GetHdc();
+                try { if(!PrintWindow(handle,dc,2)) throw new InvalidOperationException("无法读取当前窗口画面。"); }
+                finally {g.ReleaseHdc(dc);}
+            }
+            return image.Clone(area,System.Drawing.Imaging.PixelFormat.Format32bppRgb);
         }
     }
     public void Resize(Size s)

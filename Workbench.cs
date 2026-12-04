@@ -212,97 +212,6 @@ internal class Canvas : Control
     }
 }
 
-internal class Pin : Form
-{
-    public bool DoubleClickCloses = true;
-    readonly Bitmap image;
-    LivePin live;
-    public void Follow(Anchor anchor)
-    {
-        live = new LivePin(Handle, anchor, ClientSize);
-        SizeChanged += (s, e) =>
-        {
-            if (live != null)
-                live.Resize(ClientSize);
-        };
-    }
-    public Bitmap Snapshot()
-    {
-        return new Bitmap(image);
-    }
-    Point down, origin;
-    public Pin(Bitmap img)
-    {
-        image = img;
-        TopMost = true;
-        FormBorderStyle = FormBorderStyle.None;
-        ShowInTaskbar = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        KeyPreview = true;
-        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
-        float z = Math.Min(1f, Math.Min(work.Width * .85f / img.Width, work.Height * .85f / img.Height));
-        ClientSize = new Size(Math.Max(1, (int)(img.Width * z)), Math.Max(1, (int)(img.Height * z)));
-        DoubleBuffered = true;
-        MouseDown += (s, e) =>
-        {
-            if (e.Button == MouseButtons.Left)
-            {
-                down = Cursor.Position;
-                origin = Location;
-                Capture = true;
-            }
-        };
-        MouseMove += (s, e) =>
-        {
-            if (Capture)
-            {
-                var p = Cursor.Position;
-                Location = new Point(origin.X + p.X - down.X, origin.Y + p.Y - down.Y);
-            }
-        };
-        MouseUp += (s, e) => Capture = false;
-        DoubleClick += (s, e) =>
-        {
-            if (DoubleClickCloses)
-                Close();
-        };
-        KeyDown += (s, e) =>
-        {
-            if (e.KeyCode == Keys.Escape)
-                Close();
-        };
-        var menu = new ContextMenuStrip { ShowImageMargin = false, Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = AuroraWindow.UiFont };
-        menu.Items.Add("原始大小", null, (s, e) => ClientSize = image.Size);
-        menu.Items.Add("复制图片", null, (s, e) => Clipboard.SetImage(image));
-        MouseWheel += (s, e) =>
-        {
-            double scale =
-                Math.Max(.1, Math.Min(8, ClientSize.Width / (double)image.Width * (e.Delta > 0 ? 1.12 : 1 / 1.12)));
-            ClientSize = new Size(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
-        };
-        menu.Items.Add("关闭贴图", null, (s, e) => Close());
-        ContextMenuStrip = menu;
-        Disposed += (s, e) => menu.Dispose();
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        e.Graphics.DrawImage(image, ClientRectangle);
-    }
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            if (live != null)
-            {
-                live.Dispose();
-                live = null;
-            }
-            image.Dispose();
-        }
-        base.Dispose(disposing);
-    }
-}
-
 internal partial class Workbench : Form
 {
     readonly Canvas canvas = new Canvas();
@@ -627,6 +536,7 @@ internal partial class Workbench : Form
     void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Edit)
     {
         Review fresh = null;
+        Rectangle selectionBounds = Rectangle.Empty;
         CaptureAction action = copyOnly ? CaptureAction.Copy : primary;
         NoOverlay(
             () =>
@@ -639,6 +549,7 @@ internal partial class Workbench : Form
                     if (sel.ShowDialog() != DialogResult.OK)
                         return;
                     action = sel.ActionTaken;
+                    selectionBounds = sel.Result;
                     fresh = new Review { Before = sel.Cut() };
                     fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
                     fresh.Info.Captured = DateTime.Now;
@@ -666,7 +577,7 @@ internal partial class Workbench : Form
                         status.Text = "截图已复制。";
                         break;
                     case CaptureAction.Pin:
-                        PinImage(new Bitmap(fresh.Before));
+                        PinImage(new Bitmap(fresh.Before)).Bounds = selectionBounds;
                         break;
                     case CaptureAction.Save:
                         Export(fresh);
@@ -702,12 +613,17 @@ internal partial class Workbench : Form
             Changed();
         }
     }
-    internal Pin PinImage(Bitmap img)
+    Pin AddPin(Bitmap img)
     {
         var p = new Pin(img);
         pins.Add(p);
         TrackPin(p);
         p.FormClosed += (s, e) => pins.Remove(p);
+        return p;
+    }
+    internal Pin PinImage(Bitmap img)
+    {
+        var p = AddPin(img);
         p.Show();
         status.Text = "贴图已置顶，拖动可移动，双击或 Esc 关闭。";
         return p;
@@ -866,8 +782,7 @@ internal partial class Workbench : Form
             }
             foreach (var p in pins.ToArray())
                 p.Dispose();
-            if (lastPin != null)
-                lastPin.Dispose();
+            closedPins.Clear();
             if (review != null)
                 review.Dispose();
         }

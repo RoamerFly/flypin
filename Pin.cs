@@ -1,0 +1,632 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.IO;
+using System.Windows.Forms;
+
+internal sealed class Pin : Form
+{
+    Bitmap original;
+    Bitmap oriented;
+    LivePin live;
+    readonly ContextMenuStrip menu;
+    readonly ToolStripMenuItem effects, top, lockedItem, throughItem, thumbnailItem, grayItem, inverseItem;
+    int rotation, brightness;
+    bool mirror, gray, inverse, locked, through, selecting, suppressMenu;
+    Rectangle crop, dragRegion;
+    Point down;
+    Rectangle startCrop;
+    bool panning;
+    double normalOpacity = 1, defaultOpacity = 1;
+    readonly Timer hover = new Timer { Interval = 130 };
+    AuroraWindow exitBar;
+    public bool DoubleClickCloses = true;
+    internal event Action IsolateRequested;
+    internal bool Through
+    {
+        get {
+            return through;
+        }
+    }
+    Bitmap Source
+    {
+        get {
+            return oriented ?? original;
+        }
+    }
+    Rectangle View
+    {
+        get {
+            return crop.IsEmpty ? new Rectangle(Point.Empty, Source.Size) : crop;
+        }
+    }
+    public Pin(Bitmap image)
+    {
+        AutoScaleMode = AutoScaleMode.None;
+        original = image;
+        TopMost = true;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        MinimumSize = new Size(1, 1);
+        StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
+        DoubleBuffered = true;
+        BackColor = Aurora.Night;
+        var work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        ResizeView(Math.Min(1, Math.Min(work.Width * .85 / image.Width, work.Height * .85 / image.Height)));
+        menu = new ContextMenuStrip { ShowImageMargin = false,           ShowCheckMargin = true,
+                                      Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel,
+                                      ForeColor = Aurora.Light,          Font = AuroraWindow.UiFont };
+        ContextMenuStrip = menu;
+        ActionItem(menu.Items, "复制图片", "Ctrl+C", () => Copy(false));
+        ActionItem(menu.Items, "保存图片…", "Ctrl+S", () => Save(false));
+        var freeze = ActionItem(menu.Items, "转为图片贴图", "", Freeze);
+        effects = new ToolStripMenuItem("图像处理");
+        menu.Items.Add(effects);
+        effects.DropDown.Renderer = menu.Renderer;
+        string[] names = { "重置处理", "向右旋转", "向左旋转", "水平翻转", "垂直翻转",
+                           "黑白",     "反色",     "提高亮度", "降低亮度" };
+        for (int i = 1; i <= 8; i++)
+        {
+            int index = i;
+            var item = ActionItem(effects.DropDownItems, names[i], i.ToString(), () => Effect(index));
+            if (i == 5)
+                grayItem = item;
+            if (i == 6)
+                inverseItem = item;
+        }
+        ActionItem(effects.DropDownItems, names[0], "0", () => Effect(0));
+        effects.DropDownItems.Add(new ToolStripSeparator());
+        ActionItem(effects.DropDownItems, "复制原图", "", () => Copy(true));
+        ActionItem(effects.DropDownItems, "原图另存为…", "", () => Save(true));
+        ActionItem(menu.Items, "原始大小", "", () => ResizeView(1));
+        thumbnailItem = ActionItem(menu.Items, "缩略图模式", "R", ToggleCrop);
+        top = ActionItem(menu.Items, "窗口置顶", "T", () => TopMost = !TopMost);
+        lockedItem = ActionItem(menu.Items, "锁定位置", "L", () => locked = !locked);
+        throughItem = ActionItem(menu.Items, "鼠标穿透", "", () => SetThrough(true));
+        ActionItem(menu.Items, "仅显示本贴图 / 恢复", "V", Isolate);
+        menu.Items.Add(new ToolStripSeparator());
+        ActionItem(menu.Items, "关闭贴图", "Esc", Close);
+        menu.Opening += (s, e) =>
+        {
+            top.Checked = TopMost;
+            lockedItem.Checked = locked;
+            throughItem.Checked = through;
+            thumbnailItem.Checked = !crop.IsEmpty;
+            freeze.Visible = live != null;
+            effects.Enabled = thumbnailItem.Enabled = live == null;
+            grayItem.Checked = gray;
+            inverseItem.Checked = inverse;
+        };
+        hover.Tick += (s, e) => PositionExitBar();
+    }
+    ToolStripMenuItem ActionItem(ToolStripItemCollection items, string label, string hint, Action action)
+    {
+        var item = new ToolStripMenuItem(label) { ShortcutKeyDisplayString = hint };
+        item.Click += (s, e) => Guard(action);
+        items.Add(item);
+        return item;
+    }
+    void Guard(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            JadeDialog.Show(this, ex.Message, "贴图");
+        }
+    }
+    void Isolate()
+    {
+        if (IsolateRequested != null)
+            IsolateRequested();
+    }
+    void Freeze()
+    {
+        if (live == null)
+            return;
+        var frame = live.CaptureFrame();
+        live.Dispose();
+        live = null;
+        original.Dispose();
+        original = frame;
+        Invalidate();
+    }
+    internal bool IsLive
+    {
+        get {
+            return live != null;
+        }
+    }
+    internal PinRecord Record()
+    {
+        var r = new PinRecord { Bounds = Bounds,   Crop = crop,       Rotation = rotation,     Brightness = brightness,
+                                Mirror = mirror,   Gray = gray,       Inverse = inverse,       Locked = locked,
+                                Through = through, TopMost = TopMost, Opacity = normalOpacity, Visible = Visible };
+        using (var stream = new MemoryStream())
+        {
+            original.Save(stream, ImageFormat.Png);
+            r.Photo = stream.ToArray();
+        }
+        return r;
+    }
+    internal void Restore(PinRecord r)
+    {
+        rotation = r.Rotation & 3;
+        brightness = Math.Max(-10, Math.Min(10, r.Brightness));
+        mirror = r.Mirror;
+        gray = r.Gray;
+        inverse = r.Inverse;
+        RefreshOrientation();
+        crop = Rectangle.Intersect(new Rectangle(Point.Empty, Source.Size), r.Crop);
+        if (crop.Width <= 0 || crop.Height <= 0)
+            crop = Rectangle.Empty;
+        locked = r.Locked;
+        TopMost = r.TopMost;
+        normalOpacity = Math.Max(.1, Math.Min(1, r.Opacity));
+        Opacity = normalOpacity;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = r.Bounds;
+        if (!Array.Exists(Screen.AllScreens,
+                          screen => Rectangle.Intersect(Bounds, screen.WorkingArea).Width >= Math.Min(16, Width) &&
+                                    Rectangle.Intersect(Bounds, screen.WorkingArea).Height >= Math.Min(16, Height)))
+            Location = Screen.PrimaryScreen.WorkingArea.Location;
+        SetThrough(r.Through);
+    }
+    internal void UpdateDefaultOpacity(double opacity)
+    {
+        if (Math.Abs(opacity - defaultOpacity) > .0001)
+            SetDefaultOpacity(opacity);
+    }
+    public void Follow(Anchor anchor)
+    {
+        live = new LivePin(Handle, anchor, ClientSize);
+        SizeChanged += (s, e) =>
+        {
+            if (live != null)
+                live.Resize(ClientSize);
+        };
+    }
+    internal void SetDefaultOpacity(double opacity)
+    {
+        defaultOpacity = normalOpacity = opacity;
+        Opacity = through ? Math.Min(.5, opacity) : opacity;
+    }
+    double Zoom
+    {
+        get {
+            return ClientSize.Width / (double)View.Width;
+        }
+    }
+    void ResizeView(double zoom)
+    {
+        ClientSize =
+            new Size(Math.Max(1, (int)Math.Round(View.Width * zoom)), Math.Max(1, (int)Math.Round(View.Height * zoom)));
+        Invalidate();
+    }
+    void Effect(int action)
+    {
+        if (live != null)
+            return;
+        double zoom = Zoom;
+        switch (action)
+        {
+        case 5:
+            gray = !gray;
+            break;
+        case 6:
+            inverse = !inverse;
+            break;
+        case 7:
+            brightness = Math.Min(10, brightness + 1);
+            break;
+        case 8:
+            brightness = Math.Max(-10, brightness - 1);
+            break;
+        default:
+            int w = Source.Width, h = Source.Height;
+            var r = crop;
+            switch (action)
+            {
+            case 0:
+                rotation = brightness = 0;
+                mirror = gray = inverse = false;
+                crop = Rectangle.Empty;
+                SetDefaultOpacity(defaultOpacity);
+                break;
+            case 1:
+            case 2:
+                int turn = action == 1 ? 1 : -1;
+                rotation = (rotation + (mirror ? -turn : turn) + 4) % 4;
+                if (!r.IsEmpty)
+                    crop =
+                        new Rectangle(turn > 0 ? h - r.Bottom : r.Y, turn > 0 ? r.X : w - r.Right, r.Height, r.Width);
+                break;
+            case 3:
+            case 4:
+                mirror = !mirror;
+                if (action == 4)
+                    rotation = (rotation + 2) % 4;
+                if (!r.IsEmpty)
+                    crop = action == 3 ? new Rectangle(w - r.Right, r.Y, r.Width, r.Height)
+                                       : new Rectangle(r.X, h - r.Bottom, r.Width, r.Height);
+                break;
+            }
+            RefreshOrientation();
+            ResizeView(zoom);
+            break;
+        }
+        Invalidate();
+    }
+    void RefreshOrientation()
+    {
+        Bitmap next = null;
+        if (rotation != 0 || mirror)
+        {
+            next = (Bitmap)original.Clone();
+            next.RotateFlip((RotateFlipType)(rotation + (mirror ? 4 : 0)));
+        }
+        if (oriented != null)
+            oriented.Dispose();
+        oriented = next;
+    }
+    void Draw(Graphics g, Rectangle bounds, float alpha, Bitmap frame = null)
+    {
+        float sign = inverse ? -1f : 1f, offset = (inverse ? 1f : 0f) + brightness / 10f;
+        var matrix = new ColorMatrix();
+        if (gray)
+        {
+            matrix.Matrix00 = matrix.Matrix01 = matrix.Matrix02 = .299f * sign;
+            matrix.Matrix10 = matrix.Matrix11 = matrix.Matrix12 = .587f * sign;
+            matrix.Matrix20 = matrix.Matrix21 = matrix.Matrix22 = .114f * sign;
+        }
+        else
+            matrix.Matrix00 = matrix.Matrix11 = matrix.Matrix22 = sign;
+        matrix.Matrix40 = matrix.Matrix41 = matrix.Matrix42 = offset;
+        matrix.Matrix33 = alpha;
+        var view = View;
+        using (var attributes = new ImageAttributes())
+        {
+            attributes.SetColorMatrix(matrix);
+            attributes.SetWrapMode(WrapMode.TileFlipXY);
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(frame ?? Source, bounds, view.X, view.Y, view.Width, view.Height, GraphicsUnit.Pixel,
+                        attributes);
+        }
+    }
+    public Bitmap Snapshot()
+    {
+        if ((long)ClientSize.Width * ClientSize.Height > 100000000)
+            throw new InvalidOperationException("当前尺寸过大，请缩小贴图后导出，或选择原图。");
+        var result = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format32bppArgb);
+        try
+        {
+            using (var frame = live == null ? null : live.CaptureFrame()) using (var g = Graphics.FromImage(result))
+                Draw(g, new Rectangle(Point.Empty, result.Size), (float)normalOpacity, frame);
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+        return result;
+    }
+    void Copy(bool raw)
+    {
+        using (var image = raw ? (Bitmap)original.Clone() : Snapshot()) using (var png = new MemoryStream())
+        {
+            Clipboard.SetDataObject(CopyFormats(image, png), true, 5, 70);
+        }
+    }
+    internal static DataObject CopyFormats(Bitmap image, Stream png)
+    {
+        image.Save(png, ImageFormat.Png);
+        png.Position = 0;
+        var data = new DataObject();
+        data.SetImage(image);
+        data.SetData("PNG", false, png);
+        return data;
+    }
+    void Save(bool raw)
+    {
+        using (var picker =
+                   new SaveFileDialog {
+                       Filter = "PNG 图片|*.png", FileName = raw ? "贴图原图" : "贴图"
+                   }) if (picker.ShowDialog(this) == DialogResult.OK) using (var image = raw ? (Bitmap)original.Clone()
+                                                                                             : Snapshot())
+        {
+            string target = picker.FileName, temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                image.Save(temp, ImageFormat.Png);
+                if (File.Exists(target))
+                    File.Replace(temp, target, null);
+                else
+                    File.Move(temp, target);
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                    File.Delete(temp);
+            }
+        }
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Draw(e.Graphics, ClientRectangle, 1);
+        if (selecting && !dragRegion.IsEmpty)
+            using (var pen = new Pen(Aurora.Mint, 2)) e.Graphics.DrawRectangle(pen, dragRegion);
+    }
+    Point Pixel(Point p)
+    {
+        var v = View;
+        return new Point(v.X + (int)Math.Round((double)p.X * v.Width / ClientSize.Width),
+                         v.Y + (int)Math.Round((double)p.Y * v.Height / ClientSize.Height));
+    }
+    void ChangeCrop(Rectangle next)
+    {
+        var old = View;
+        double zoom = Zoom;
+        crop = next;
+        if (!locked)
+            Location = new Point(Left + (int)Math.Round((View.X - old.X) * zoom),
+                                 Top + (int)Math.Round((View.Y - old.Y) * zoom));
+        ResizeView(zoom);
+    }
+    void ToggleCrop()
+    {
+        if (live != null)
+            return;
+        if (!crop.IsEmpty)
+        {
+            ChangeCrop(Rectangle.Empty);
+            return;
+        }
+        var v = View;
+        int w = Math.Min(v.Width, Math.Max(1, (int)(160 / Zoom))),
+            h = Math.Min(v.Height, Math.Max(1, (int)(100 / Zoom)));
+        var point = ClientRectangle.Contains(PointToClient(Cursor.Position)) ? Pixel(PointToClient(Cursor.Position))
+                                                                             : new Point(v.Width / 2, v.Height / 2);
+        ChangeCrop(new Rectangle(Math.Max(0, Math.Min(v.Width - w, point.X - w / 2)),
+                                 Math.Max(0, Math.Min(v.Height - h, point.Y - h / 2)), w, h));
+    }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        down = e.Location;
+        if (e.Button == MouseButtons.Right && live == null)
+        {
+            selecting = true;
+            dragRegion = Rectangle.Empty;
+            Capture = true;
+        }
+        if (e.Button == MouseButtons.Left && !locked)
+        {
+            startCrop = crop;
+            panning = !crop.IsEmpty && (ModifierKeys & Keys.Shift) != 0;
+            Capture = true;
+        }
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!Capture)
+            return;
+        if (selecting)
+        {
+            dragRegion =
+                Rectangle.Intersect(ClientRectangle, Rectangle.FromLTRB(Math.Min(down.X, e.X), Math.Min(down.Y, e.Y),
+                                                                        Math.Max(down.X, e.X), Math.Max(down.Y, e.Y)));
+            Invalidate();
+        }
+        else if (panning)
+        {
+            crop.X = Math.Max(0, Math.Min(Source.Width - crop.Width, startCrop.X - (int)((e.X - down.X) / Zoom)));
+            crop.Y = Math.Max(0, Math.Min(Source.Height - crop.Height, startCrop.Y - (int)((e.Y - down.Y) / Zoom)));
+            Invalidate();
+        }
+        else if (!locked && e.Button == MouseButtons.Left)
+            Location = new Point(Left + e.X - down.X, Top + e.Y - down.Y);
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (selecting)
+        {
+            selecting = false;
+            if (dragRegion.Width >= 4 && dragRegion.Height >= 4)
+            {
+                Point a = Pixel(dragRegion.Location), b = Pixel(new Point(dragRegion.Right, dragRegion.Bottom));
+                var r = Rectangle.FromLTRB(a.X, a.Y, Math.Min(Source.Width, Math.Max(a.X + 1, b.X)),
+                                           Math.Min(Source.Height, Math.Max(a.Y + 1, b.Y)));
+                if (r.Width > 0 && r.Height > 0)
+                {
+                    suppressMenu = true;
+                    ChangeCrop(r);
+                }
+            }
+        }
+        panning = Capture = false;
+        Invalidate();
+        base.OnMouseUp(e);
+    }
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left)
+            return;
+        if ((ModifierKeys & Keys.Shift) != 0)
+            ToggleCrop();
+        else if (!locked && DoubleClickCloses)
+            Close();
+    }
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        double steps = e.Delta / 120.0;
+        if ((ModifierKeys & Keys.Control) != 0)
+        {
+            normalOpacity = Math.Min(1, Math.Max(.1, normalOpacity + .05 * steps));
+            Opacity = normalOpacity;
+        }
+        else
+            ResizeView(Math.Max(.1, Math.Min(8, Zoom + steps * ((ModifierKeys & Keys.Alt) != 0 ? .01 : .1))));
+    }
+    protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+    {
+        if (keys == (Keys.Control | Keys.C))
+        {
+            Guard(() => Copy(false));
+            return true;
+        }
+        if (keys == (Keys.Control | Keys.S))
+        {
+            Guard(() => Save(false));
+            return true;
+        }
+        if (keys >= Keys.NumPad0 && keys <= Keys.NumPad8)
+            keys = Keys.D0 + (keys - Keys.NumPad0);
+        if (keys >= Keys.D0 && keys <= Keys.D8)
+        {
+            Guard(() => Effect(keys - Keys.D0));
+            return true;
+        }
+        switch (keys)
+        {
+        case Keys.V:
+            Isolate();
+            return true;
+        case Keys.T:
+            TopMost = !TopMost;
+            return true;
+        case Keys.L:
+            locked = !locked;
+            return true;
+        case Keys.R:
+            ToggleCrop();
+            return true;
+        case Keys.Escape:
+            if (!locked)
+                Close();
+            return true;
+        case Keys.Left:
+        case Keys.Right:
+        case Keys.Up:
+        case Keys.Down:
+            if (!locked)
+                Location = new Point(Left + (keys == Keys.Left    ? -1
+                                             : keys == Keys.Right ? 1
+                                                                  : 0),
+                                     Top + (keys == Keys.Up     ? -1
+                                            : keys == Keys.Down ? 1
+                                                                : 0));
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keys);
+    }
+    [DllImport("user32")]
+    static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32")]
+    static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+    internal void SetThrough(bool enabled)
+    {
+        if (through == enabled)
+            return;
+        through = enabled;
+        Opacity = through ? Math.Min(.5, normalOpacity) : normalOpacity;
+        int style = GetWindowLong(Handle, -20);
+        SetWindowLong(Handle, -20, through ? style | 0x80000 | 0x20 : style & ~0x20);
+        if (through)
+        {
+            hover.Start();
+            PositionExitBar();
+        }
+        else
+        {
+            hover.Stop();
+            if (exitBar != null)
+                exitBar.Hide();
+        }
+    }
+    sealed class RecoveryBar : AuroraWindow
+    {
+        protected override bool ShowWithoutActivation
+        {
+            get {
+                return true;
+            }
+        }
+        protected override CreateParams CreateParams
+        {
+            get {
+                var p = base.CreateParams;
+                p.ExStyle |= 0x08000000;
+                return p;
+            }
+        }
+    }
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible && exitBar != null)
+            exitBar.Hide();
+    }
+    void PositionExitBar()
+    {
+        if (!Visible || (!Bounds.Contains(Cursor.Position) &&
+                         (exitBar == null || !exitBar.Visible || !exitBar.Bounds.Contains(Cursor.Position))))
+        {
+            if (exitBar != null)
+                exitBar.Hide();
+            return;
+        }
+        if (exitBar == null)
+        {
+            exitBar = new RecoveryBar { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
+                                        StartPosition = FormStartPosition.Manual, ClientSize = new Size(132, 34) };
+            var done = new SoftButton { Text = "退出鼠标穿透", Dock = DockStyle.Fill };
+            done.Click += (s, e) => SetThrough(false);
+            exitBar.Controls.Add(done);
+        }
+        var work = Screen.FromControl(this).WorkingArea;
+        exitBar.Location = new Point(Math.Max(work.Left, Math.Min(Left, work.Right - exitBar.Width)),
+                                     Top >= work.Top + exitBar.Height ? Top - exitBar.Height
+                                                                      : Math.Min(work.Bottom - exitBar.Height, Bottom));
+        if (!exitBar.Visible)
+            exitBar.Show(this);
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x7B && (suppressMenu || (selecting && dragRegion.Width >= 4 && dragRegion.Height >= 4)))
+        {
+            suppressMenu = false;
+            return;
+        }
+        if (m.Msg == 0x204)
+            suppressMenu = false;
+        base.WndProc(ref m);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            hover.Dispose();
+            if (exitBar != null)
+                exitBar.Dispose();
+            if (live != null)
+            {
+                live.Dispose();
+                live = null;
+            }
+            if (oriented != null)
+                oriented.Dispose();
+            original.Dispose();
+            menu.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

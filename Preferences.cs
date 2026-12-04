@@ -17,7 +17,7 @@ public class Preferences
     public int HistoryLimit = 30;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
     public string ChatInstructions = "回答我截图中的问题，给出答案和简要理由。";
-    public bool DoubleClickPin = true;
+    public bool DoubleClickPin = true, RestoreSession = true;
     public string SaveFolder = "", CaptureKey = "F1", PinKey = "Ctrl+2", DelayKey = "Alt+1", RestoreKey = "Ctrl+3",
                   ClosePinsKey = "Alt+2", CopyKey = "";
     public static string FilePath
@@ -330,6 +330,7 @@ internal class SettingsWindow : AuroraWindow
             break;
         case "贴图":
             Number("置顶贴图不透明度（%）", Draft.PinOpacity, 20, 100, n => Draft.PinOpacity = (int)n);
+            Switch("下次启动时恢复贴图与分组", Draft.RestoreSession, b => Draft.RestoreSession = b);
             Switch("关闭贴图前询问", Draft.ConfirmPinClose, b => Draft.ConfirmPinClose = b);
             break;
         case "保存":
@@ -406,7 +407,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.6  ·  Windows x64");
+            Info("FlyPin  0.7  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }
