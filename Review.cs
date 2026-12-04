@@ -14,6 +14,7 @@ public class Mark
     public string Kind, Text;
     public Point A, B;
     public Point[] Stroke;
+    public int BlockSize = 12;
     public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
     public float TextSize = 16.603f;
 }
@@ -134,7 +135,7 @@ public class Review : IDisposable
                 else if (m.Kind == "mosaic")
                 {
                     var src = source ?? Before;
-                    int block = 12;
+                    int block = Math.Max(2, Math.Min(128, m.BlockSize));
                     for (int y = r.Top; y < r.Bottom; y += block)
                         for (int x = r.Left; x < r.Right; x += block)
                         {

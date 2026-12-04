@@ -23,6 +23,98 @@ internal static class MediaChecks
             Thread.Sleep(20);
         }
     }
+    static byte[] DecodeRecording(string path, string options)
+    {
+        var info = new ProcessStartInfo(Portable.Tool("ffmpeg"),
+                                        "-v error -i \"" + path + "\" " + options + " pipe:1") {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        Portable.ConfigureProcess(info);
+        using (var proc = Process.Start(info)) using (var bytes = new MemoryStream())
+        {
+            var err = proc.StandardError.ReadToEndAsync();
+            proc.StandardOutput.BaseStream.CopyTo(bytes);
+            proc.WaitForExit();
+            Check(proc.ExitCode == 0, err.Result);
+            return bytes.ToArray();
+        }
+    }
+
+    static double Magnitude(byte[] samples, int start, int frequency)
+    {
+        double x = 0, y = 0;
+        for (int i = 0; i < 800; i++)
+        {
+            double angle = 2 * Math.PI * frequency * i / 8000.0;
+            short sample = BitConverter.ToInt16(samples, start + 2 * i);
+            x += sample * Math.Cos(angle);
+            y += sample * Math.Sin(angle);
+        }
+        return Math.Sqrt(x * x + y * y) / 800;
+    }
+
+    public static void Recording(string output)
+    {
+        using (var window = new Form { StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(360, 180),
+                                       TopMost = true, BackColor = Color.MidnightBlue, Text = "FlyPin 音视频验证" })
+        {
+            window.Show();
+            DrawFor(250);
+            Rectangle area = window.RectangleToScreen(window.ClientRectangle);
+            using (var recorder = new ScreenRecorder(
+                       area, Path.Combine(output, "system.mp4"),
+                       new RecordingOptions { SystemAudio = true })) using (var player = new NAudio.Wave.WasapiOut())
+            {
+                var tone = new NAudio.Wave.SampleProviders.SignalGenerator(48000, 2) {
+                    Frequency = 997, Gain = 0.08, Type = NAudio.Wave.SampleProviders.SignalGeneratorType.Sin
+                };
+                player.Init(new NAudio.Wave.SampleProviders.SampleToWaveProvider(tone));
+                DrawFor(600);
+                player.Play();
+                window.BackColor = Color.DarkGreen;
+                DrawFor(900);
+                player.Stop();
+                DrawFor(600);
+                recorder.Finish();
+            }
+        }
+        var pcm = DecodeRecording(Path.Combine(output, "system.mp4"), "-map 0:a -ar 8000 -ac 1 -f s16le");
+        int toneWindows = 0;
+        for (int i = 0; i + 1600 <= pcm.Length; i += 1600)
+        {
+            double signal = Magnitude(pcm, i, 997), nearby = Math.Max(Magnitude(pcm, i, 900), Magnitude(pcm, i, 1100));
+            if (signal > 1 && signal > 8 * nearby)
+                toneWindows++;
+        }
+        Check(toneWindows >= 5, "解码后的系统音轨缺少测试音。");
+        for (int corner = 0; corner < 4; corner++)
+        {
+            string dest = Path.Combine(output, "pip-" + corner + ".mp4");
+            string graph = ScreenRecorder.VideoOutput(new Rectangle(0, 0, 320, 180), ".mp4", true, corner);
+            var info = new ProcessStartInfo(Portable.Tool("ffmpeg"),
+                                            "-hide_banner -loglevel error -y -f lavfi -i " +
+                                            "color=blue:size=320x180:rate=12 -f lavfi -i color=red:size=80x44:rate=12" +
+                                                graph + " -t 0.5 \"" + dest + "\"") { UseShellExecute = false,
+                                                                                      CreateNoWindow = true,
+                                                                                      RedirectStandardError = true };
+            Portable.ConfigureProcess(info);
+            using (var proc = Process.Start(info))
+            {
+                var message = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+                Check(proc.ExitCode == 0, message);
+            }
+            var pixels = DecodeRecording(dest, "-frames:v 1 -pix_fmt rgb24 -f rawvideo");
+            Check(pixels.Length == 320 * 180 * 3, "画中画帧尺寸有误");
+            for (int j = 0; j < 4; j++)
+            {
+                int x = j == 0 || j == 2 ? 308 : 12, y = j < 2 ? 165 : 15;
+                int offset = 3 * (320 * y + x);
+                int redMinusBlue = pixels[offset] - pixels[offset + 2];
+                Check(j == corner ? redMinusBlue > 150 : redMinusBlue < -150, "画中画像素位置错误");
+            }
+        }
+    }
     public static void Run(string output)
     {
         Directory.CreateDirectory(output);
@@ -119,6 +211,7 @@ internal static class MediaChecks
                                     if (composite.GetPixel(x, y).ToArgb() != expected.GetPixel(x, y).ToArgb())
                                         throw new Exception("长图与屏幕原始像素不符。");
                             composite.Save(Path.Combine(output, "long.png"), ImageFormat.Png);
+                            ImagePdf.Save(Path.Combine(output, "long.pdf"), composite);
                         }
                     }
                 }

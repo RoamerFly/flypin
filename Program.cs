@@ -11,9 +11,12 @@ internal static class Program
     static int Main(string[] args)
     {
         AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
-            new System.Reflection.AssemblyName(e.Name).Name == "zxing"
-                ? System.Reflection.Assembly.LoadFrom(Path.Combine(Portable.Root, "lib", "zxing.dll"))
-                : null;
+        {
+            string name = new System.Reflection.AssemblyName(e.Name).Name;
+            return name == "zxing" || name == "NAudio"
+                       ? System.Reflection.Assembly.LoadFrom(Path.Combine(Portable.Root, "lib", name + ".dll"))
+                       : null;
+        };
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
@@ -25,21 +28,29 @@ internal static class Program
             MessageBox.Show("无法创建 FlyPin 的 env 目录，请放到可写目录。\n" + ex.Message);
             return 1;
         }
-        if (args.Length == 2 && args[0] == "--media-test")
+        if (args.Length == 2 && (args[0] == "--media-test" || args[0] == "--recording-test"))
         {
             var folder = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(folder);
             try
             {
+                if (args[0] == "--recording-test")
+                {
+                    MediaChecks.Recording(folder);
+                    File.WriteAllText(Path.Combine(folder, "recording.txt"),
+                                      "PASS: WASAPI loopback recording and four picture-in-picture exports.");
+                    return 0;
+                }
                 MediaChecks.Run(folder);
                 File.WriteAllText(Path.Combine(folder, "result.txt"),
                                   "PASS: QR, live pin window, offline Chinese OCR, six numeric table cells, Word, " +
-                                  "down-scroll pixel comparison, MP4/GIF/WebP capture.");
+                                      "down-scroll pixel comparison, MP4/GIF/WebP capture.");
                 return 0;
             }
             catch (Exception ex)
             {
-                File.WriteAllText(Path.Combine(folder, "result.txt"), ex.ToString());
+                File.WriteAllText(Path.Combine(folder, args[0] == "--recording-test" ? "recording.txt" : "result.txt"),
+                                  ex.ToString());
                 return 1;
             }
         }
@@ -78,7 +89,7 @@ internal static class Program
     [DllImport("user32")]
     static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr point);
     static Rectangle SelectWithMouse(Bitmap frame, Rectangle desktop, Point from, Point to, Anchor previous,
-                                     bool ellipse = false)
+                                     bool ellipse = false, bool element = false)
     {
         using (var picker = new Selector(frame, desktop, previous))
         {
@@ -89,6 +100,8 @@ internal static class Program
                              var b = picker.PointToClient(to);
                              var first = new IntPtr((a.Y << 16) | (a.X & 65535));
                              var last = new IntPtr((b.Y << 16) | (b.X & 65535));
+                             if (element)
+                                 SendMessage(picker.Handle, 0x100, new IntPtr((int)Keys.F2), IntPtr.Zero);
                              if (ellipse)
                                  SendMessage(picker.Handle, 0x100, new IntPtr((int)Keys.Tab), IntPtr.Zero);
                              SendMessage(picker.Handle, 0x201, new IntPtr(1), first);
@@ -134,6 +147,10 @@ internal static class Program
                     var point = Desktop.Center(region);
                     Require(SelectWithMouse(frame, desktop, point, point, null) == Desktop.Bounds(target.Handle),
                             "window selection");
+                    var nested = sample.RectangleToScreen(sample.ClientRectangle);
+                    var inside = Desktop.Center(nested);
+                    Require(SelectWithMouse(frame, desktop, inside, inside, null, false, true) == nested,
+                            "element selection");
                 }
                 r.Info.Anchor = Anchor.Create(region, target.Handle);
                 r.Before = Desktop.Grab(region);

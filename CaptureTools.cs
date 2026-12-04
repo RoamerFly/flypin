@@ -269,6 +269,10 @@ internal partial class Workbench
         {
             if (save.ShowDialog(this) != DialogResult.OK)
                 return;
+            var options = RecordingOptions.Choose(
+                this, Path.GetExtension(save.FileName).Equals(".mp4", StringComparison.OrdinalIgnoreCase));
+            if (options == null)
+                return;
             NoOverlay(() =>
                       {
                           var area = anchor.Resolve();
@@ -279,32 +283,56 @@ internal partial class Workbench
                               }
                           using (var bar = ControlsOutside(area, "FlyPin · 正在录制")) using (
                               var recorder = new ScreenRecorder(
-                                  area, save.FileName)) using (var tick = new Timer { Interval = 250 })
+                                  area, save.FileName, options)) using (var tick = new Timer { Interval = 250 })
                           {
                               var elapsed = Stopwatch.StartNew();
                               var label = new Label { Dock = DockStyle.Top, Height = 26, Text = "正在录制所选区域…" };
-                              var stop = new SoftButton {
-                                  Text = "停止并保存", Primary = true,           Top = 28,
-                                  Left = 145,          Size = new Size(155, 35), DialogResult = DialogResult.OK
-                              };
+                              var stop = new SoftButton { Text = "停止并保存", Primary = true, Top = 28, Left = 145,
+                                                          Size = new Size(155, 35) };
                               bar.Controls.AddRange(new Control[] { label, stop });
+                              bool finishing = false;
+                              Exception error = null;
+                              bar.FormClosing += (s, e) =>
+                              {
+                                  if (finishing)
+                                      e.Cancel = true;
+                              };
+                              stop.Click += async (s, e) =>
+                              {
+                                  if (finishing)
+                                      return;
+                                  finishing = true;
+                                  tick.Stop();
+                                  stop.Enabled = false;
+                                  label.Text = "正在保存录制文件…";
+                                  try
+                                  {
+                                      await Task.Run(() => recorder.Finish());
+                                  }
+                                  catch (Exception ex)
+                                  {
+                                      error = ex;
+                                  }
+                                  finally
+                                  {
+                                      finishing = false;
+                                      bar.DialogResult = DialogResult.OK;
+                                  }
+                              };
                               tick.Tick += (s, e) =>
                               {
                                   label.Text = "正在录制   " + elapsed.Elapsed.ToString(@"mm\:ss") + "     " +
                                                area.Width + " × " + area.Height;
                                   if (recorder.Exited)
-                                      bar.DialogResult = DialogResult.OK;
+                                      stop.PerformClick();
                               };
                               tick.Start();
                               var outcome = bar.ShowDialog();
                               tick.Stop();
-                              if (outcome == DialogResult.OK)
-                              {
-                                  recorder.Finish();
-                                  status.Text = "录制已保存：" + save.FileName;
-                              }
-                              else
-                                  status.Text = "录制已取消。";
+                              if (error != null)
+                                  throw new IOException("录制未能保存。" + error.Message, error);
+                              status.Text =
+                                  outcome == DialogResult.OK ? "录制已保存：" + save.FileName : "录制已取消。";
                           }
                       });
         }

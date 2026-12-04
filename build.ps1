@@ -4,19 +4,22 @@ Push-Location $PSScriptRoot
 try {
     & (Join-Path $PSScriptRoot 'prepare-ocr.ps1') -NodePath $NodePath
     foreach ($part in 'bin','lib','data','temp') { New-Item -ItemType Directory -Force -Path (Join-Path 'env' $part) | Out-Null }
-    $dll = Join-Path $PSScriptRoot 'env/lib/zxing.dll'
-    if (!(Test-Path $dll) -or (Get-FileHash $dll).Hash -ne '52F00A43F9574A411009899A6236F3EFB5B597FBAE0F3163DFEC9CBB0C1F4D38') {
-        $pkg = Join-Path $PSScriptRoot ('env/temp/zxing-'+[guid]::NewGuid()+'.zip')
+    function Install-Assembly($name,$version,$member,$packageHash,$dllHash,$filename) {
+        $dll = Join-Path $PSScriptRoot ('env/lib/'+$filename)
+        if ((Test-Path $dll) -and (Get-FileHash $dll).Hash -eq $dllHash) { return }
+        $pkg = Join-Path $PSScriptRoot ('env/temp/'+$name+'-'+[guid]::NewGuid()+'.zip')
         try {
-            Invoke-WebRequest -UseBasicParsing 'https://api.nuget.org/v3-flatcontainer/zxing.net/0.16.11/zxing.net.0.16.11.nupkg' -OutFile $pkg
-            if ((Get-FileHash $pkg).Hash -ne '7D39234D668E558B3D374D18116ED57021D7C0DF482801F1E1DB4F1DB9314EC3') { throw 'ZXing package hash mismatch' }
+            Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg" -OutFile $pkg
+            if ((Get-FileHash $pkg).Hash -ne $packageHash) { throw "$name package hash mismatch" }
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive = [IO.Compression.ZipFile]::OpenRead($pkg)
-            try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('lib/net48/zxing.dll'),$dll,$true) } finally { $archive.Dispose() }
+            try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($member),$dll,$true) } finally { $archive.Dispose() }
         } finally { if (Test-Path $pkg) { Remove-Item -LiteralPath $pkg } }
     }
+    Install-Assembly 'zxing.net' '0.16.11' 'lib/net48/zxing.dll' '7D39234D668E558B3D374D18116ED57021D7C0DF482801F1E1DB4F1DB9314EC3' '52F00A43F9574A411009899A6236F3EFB5B597FBAE0F3163DFEC9CBB0C1F4D38' 'zxing.dll'
+    Install-Assembly 'naudio' '1.10.0' 'lib/net35/NAudio.dll' 'E4A80EED41DAD794695F9C114432DE4667D20BDFA80825AA94D159708CF29217' 'BC4BACC3B8B28D898F1671B79F216CCA439F95EB60CD32D3E3ECAFBECAC42780' 'NAudio.dll'
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /resource:assets/aurora.jpg,FlyPin.Aurora.jpg /win32icon:assets/flypin.ico /win32manifest:app.manifest /out:FlyPin.exe /r:env/lib/zxing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.Xml.dll /r:Microsoft.VisualBasic.dll *.cs
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /resource:assets/aurora.jpg,FlyPin.Aurora.jpg /win32icon:assets/flypin.ico /win32manifest:app.manifest /out:FlyPin.exe /r:env/lib/zxing.dll /r:env/lib/NAudio.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.Xml.dll /r:Microsoft.VisualBasic.dll *.cs
     if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)" }
     if ($FfmpegPath) { Copy-Item -LiteralPath $FfmpegPath -Destination 'env/bin/ffmpeg.exe' -Force }
     $licenses = New-Item -ItemType Directory -Force -Path 'env/licenses'

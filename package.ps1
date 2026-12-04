@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $files = @(
-    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/lib/zxing.dll',
+    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/lib/zxing.dll', 'env/lib/NAudio.dll', 'env/licenses/NAudio-LICENSE.txt',
     'env/ocr/ocr.cjs', 'env/ocr/tesseract-core-lstm.js', 'env/ocr/tesseract-core-lstm.wasm',
     'env/ocr/models/chi_sim.traineddata', 'env/ocr/models/eng.traineddata', 'env/ocr/LICENSE',
     'env/licenses/FFmpeg-LICENSE.txt', 'env/licenses/Node-LICENSE.txt',

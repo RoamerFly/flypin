@@ -471,14 +471,17 @@ internal partial class Workbench : Form
         status.BackColor = Aurora.Night;
         root.Controls.Add(status, 0, 2);
         root.SetColumnSpan(status, 2);
-        canvas.Added += m => Run(() =>
-                                 {
-                                     m.ColorArgb = prefs.InkArgb;
-                                     m.Width = m.Kind == "arrow" ? prefs.ArrowWidth : prefs.BoxWidth;
-                                     m.TextSize = prefs.TextPixels;
-                                     review.Info.Marks.Add(m);
-                                     Changed();
-                                 });
+        canvas.Added += m =>
+            Run(() =>
+                {
+                    m.ColorArgb = prefs.InkArgb;
+                    m.Width = m.Kind == "arrow" ? prefs.ArrowWidth : m.Kind == "pen" ? prefs.PenWidth : prefs.BoxWidth;
+                    if (m.Kind == "mosaic")
+                        m.BlockSize = prefs.MosaicSize;
+                    m.TextSize = prefs.TextPixels;
+                    review.Info.Marks.Add(m);
+                    Changed();
+                });
         note.TextChanged += (s, e) =>
         {
             if (review != null)
@@ -702,14 +705,20 @@ internal partial class Workbench : Form
     {
         using (var dialog = new SaveFileDialog {
             InitialDirectory = prefs.ExportDirectory,
-            Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 位图|*.bmp|TIFF 图片|*.tif|GIF 静态图片|*.gif",
+            Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 位图|*.bmp|TIFF 图片|*.tif|GIF 静态图片|*.gif|PDF 文档|*.pdf",
             FileName = "FlyPin-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
         })
         {
             if (dialog.ShowDialog(this) == DialogResult.OK)
-                using (var image = review.Sheet()) image.Save(dialog.FileName, new[] {
-                    ImageFormat.Png, ImageFormat.Jpeg, ImageFormat.Bmp, ImageFormat.Tiff, ImageFormat.Gif
-                }[dialog.FilterIndex - 1]);
+                using (var image = review.Sheet())
+                {
+                    if (dialog.FilterIndex == 6)
+                        ImagePdf.Save(dialog.FileName, image);
+                    else
+                        image.Save(dialog.FileName, new[] {
+                            ImageFormat.Png, ImageFormat.Jpeg, ImageFormat.Bmp, ImageFormat.Tiff, ImageFormat.Gif
+                        }[dialog.FilterIndex - 1]);
+                }
         }
     }
     void SaveBaseline()

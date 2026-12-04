@@ -12,6 +12,7 @@ public class Preferences
     public int Delay = 3, PinOpacity = 100, ArrowWidth = 8, BoxWidth = 5,
                InkArgb = Color.FromArgb(216, 74, 47).ToArgb();
     public float TextPixels = 16.603f;
+    public int PenWidth = 62, MosaicSize = 28;
     public int FeedbackFormat;
     public int HistoryLimit = 30;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
@@ -73,9 +74,10 @@ public class Preferences
     }
     public void Validate()
     {
-        if (HistoryLimit < 0 || HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 ||
-            Delay > 30 || PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 ||
-            BoxWidth > 48 || float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
+        if (PenWidth < 1 || PenWidth > 128 || MosaicSize < 2 || MosaicSize > 128 || HistoryLimit < 0 ||
+            HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 ||
+            PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
+            float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
             throw new InvalidDataException("配置值超出允许范围。");
         var seen = new HashSet<Keys>();
         foreach (var s in Bindings())
@@ -357,6 +359,8 @@ internal class SettingsWindow : Form
             Row("标注颜色", color);
             Number("箭头线宽（像素）", Draft.ArrowWidth, 1, 48, n => Draft.ArrowWidth = (int)n);
             Number("矩形线宽（像素）", Draft.BoxWidth, 1, 48, n => Draft.BoxWidth = (int)n);
+            Number("画笔宽度（像素）", Draft.PenWidth, 1, 128, n => Draft.PenWidth = (int)n);
+            Number("马赛克块大小（像素）", Draft.MosaicSize, 2, 128, n => Draft.MosaicSize = (int)n);
             Number("文字大小（像素）", (decimal)Draft.TextPixels, 8, 96, n => Draft.TextPixels = (float)n);
             break;
         case "快捷键与动作":
@@ -399,7 +403,7 @@ internal class SettingsWindow : Form
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.2  ·  Windows x64");
+            Info("FlyPin  0.3  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

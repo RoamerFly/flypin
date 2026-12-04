@@ -35,6 +35,30 @@ internal static class Desktop
     static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
     [DllImport("user32")]
     static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32")]
+    static extern bool ScreenToClient(IntPtr window, ref Point location);
+    [DllImport("user32")]
+    static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point location, uint flags);
+
+    internal static Rectangle ElementAt(IntPtr window, Point absolute)
+    {
+        Rectangle bounds = Bounds(window);
+        for (int depth = 0; window != IntPtr.Zero && depth < 32; depth++)
+        {
+            Point local = absolute;
+            if (!ScreenToClient(window, ref local))
+                break;
+            var child = ChildWindowFromPointEx(window, local, 1 | 4);
+            if (child == IntPtr.Zero || child == window)
+                break;
+            var visible = Rectangle.Intersect(bounds, Bounds(child));
+            if (visible.Width < 2 || visible.Height < 2 || !visible.Contains(absolute))
+                break;
+            bounds = visible;
+            window = child;
+        }
+        return bounds;
+    }
     internal static uint Dpi(IntPtr h)
     {
         try
@@ -162,6 +186,7 @@ internal class Selector : Form
     public Rectangle Result;
     public IntPtr Target;
     int mode;
+    bool elements, magnifier;
     readonly System.Collections.Generic.List<Point> path = new System.Collections.Generic.List<Point>();
     readonly System.Collections.Generic.List<Rectangle> blocks = new System.Collections.Generic.List<Rectangle>();
     static readonly string[] ModeNames = { "矩形 / 窗口", "椭圆", "自由选区", "多边形", "多区域 / 多窗口" };
@@ -260,6 +285,27 @@ internal class Selector : Form
                 DialogResult = DialogResult.Cancel;
             if (previous != null)
                 return;
+            if (e.Control && e.KeyCode == Keys.A)
+            {
+                mode = 0;
+                Result = desktop;
+                Target = IntPtr.Zero;
+                DialogResult = DialogResult.OK;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            if (e.KeyCode == Keys.F2)
+            {
+                elements = !elements;
+                Invalidate();
+                return;
+            }
+            if (e.KeyCode == Keys.M)
+            {
+                magnifier = !magnifier;
+                Invalidate();
+                return;
+            }
             if (e.KeyCode == Keys.Tab)
             {
                 mode = (mode + 1) % ModeNames.Length;
@@ -286,7 +332,8 @@ internal class Selector : Form
                 if (ClientRectangle.Contains(p))
                 {
                     var color = frame.GetPixel(p.X, p.Y);
-                    Clipboard.SetText(string.Format("#{0:X2}{1:X2}{2:X2}", color.R, color.G, color.B));
+                    Clipboard.SetText(string.Format(e.Shift ? "rgb({0}, {1}, {2})" : "#{0:X2}{1:X2}{2:X2}", color.R,
+                                                    color.G, color.B));
                     DialogResult = DialogResult.Cancel;
                 }
             }
@@ -300,6 +347,8 @@ internal class Selector : Form
     {
         var h = Find(current);
         var win = Desktop.Bounds(h);
+        if (elements && previous == null)
+            win = Desktop.ElementAt(h, new Point(desktop.X + current.X, desktop.Y + current.Y));
         var r = Rectangle.Intersect(desktop, win);
         if (previous != null)
         {
@@ -421,8 +470,27 @@ internal class Selector : Form
         if (previous == null)
         {
             var rgb = ClientRectangle.Contains(mouse) ? frame.GetPixel(mouse.X, mouse.Y) : Color.Black;
-            hint = ModeNames[mode] + "  · Tab 换形状  · " + (mode == 3 || mode == 4 ? "Enter 完成  · " : "") +
-                   "C 复制 #" + (rgb.ToArgb() & 0xffffff).ToString("X6") + "  · Esc 取消";
+            hint = ModeNames[mode] + (elements ? " · 元素吸附" : "") + "  · Tab 换形状  · F2 元素  · M 放大镜  · " +
+                   (mode == 3 || mode == 4 ? "Enter 完成  · " : "") + "C 复制 #" +
+                   (rgb.ToArgb() & 0xffffff).ToString("X6") + "  · Esc 取消";
+        }
+        if (magnifier && ClientRectangle.Contains(mouse))
+        {
+            int radius = 7, cell = 7, side = (2 * radius + 1) * cell;
+            int left = mouse.X + side + 24 <= Width ? mouse.X + 18 : mouse.X - side - 18;
+            int top = mouse.Y - side - 8 >= 0 ? mouse.Y - side - 8 : mouse.Y + 52;
+            var state = g.Save();
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.FillRectangle(Brushes.Black, left, top, side, side);
+            var source = Rectangle.Intersect(
+                ClientRectangle, new Rectangle(mouse.X - radius, mouse.Y - radius, 2 * radius + 1, 2 * radius + 1));
+            var dst =
+                new Rectangle(left + (source.Left - mouse.X + radius) * cell,
+                              top + (source.Top - mouse.Y + radius) * cell, source.Width * cell, source.Height * cell);
+            g.DrawImage(frame, dst, source, GraphicsUnit.Pixel);
+            g.DrawRectangle(Pens.Turquoise, left + radius * cell, top + radius * cell, cell, cell);
+            g.Restore(state);
         }
         int tipWidth = Math.Min(Width, TextRenderer.MeasureText(hint, Font).Width + 16);
         var pos = new Point(Math.Max(0, Math.Min(Width - tipWidth, mouse.X + 14)),
