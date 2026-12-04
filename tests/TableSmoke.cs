@@ -50,7 +50,7 @@ internal static partial class PinSmoke
                     else Check(w.Text.Contains("剪贴板正忙"),"unexpected table copy state: "+w.Text);
                     File.WriteAllText(Path.Combine(output,prefix+"-copy.txt"),w.Text);
                     WindowImage(w,prefix+"-editor.png");
-                    SaveWithPicker(()=>Children(w).OfType<Button>().Single(b=>b.Text=="导出文档…").PerformClick(),prefix+".xlsx");
+                    SaveWithPicker(()=>Children(w).OfType<Button>().Single(b=>b.Text=="导出文档…").PerformClick(),prefix+".xlsx",100,false,"识别表格");
                     w.Close();
                 });
             });

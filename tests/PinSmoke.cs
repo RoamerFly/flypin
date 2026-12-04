@@ -128,7 +128,7 @@ internal static partial class PinSmoke
     }
     [DllImport("user32",CharSet=CharSet.Unicode)]
     static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int capacity);
-    static void SaveWithPicker(Action open, string filename, int polls=100,bool printOutput=false)
+    static void SaveWithPicker(Action open, string filename, int polls=100,bool printOutput=false,string initialName=null)
     {
         string dest = filename==null ? null : Path.Combine(output, filename);
         int process = System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -159,7 +159,12 @@ internal static partial class PinSmoke
                                                                                  var kind = WindowClass(child);
                                                                                  int id = GetDlgCtrlID(child);
                                                                                  if (kind == "Edit" && id == 1001)
-                                                                                     field = child;
+                                                                                 {
+                                                                                     var value=new System.Text.StringBuilder(512);
+                                                                                     GetWindowText(child,value,value.Capacity);
+                                                                                     if(initialName==null || value.ToString().StartsWith(initialName,StringComparison.Ordinal))
+                                                                                         field = child;
+                                                                                 }
                                                                                  if (kind == "Button" && id == (dest==null ? 2 : 1))
                                                                                      button = child;
                                                                                  return true;
@@ -172,7 +177,14 @@ internal static partial class PinSmoke
                                                         continue;
                                                     // The shell fills in the initial filename after creating its controls.
                                                     System.Threading.Thread.Sleep(250);
-                                                    if(dest!=null) SetText(field, 0xC, IntPtr.Zero, dest);
+                                                    if(dest!=null)
+                                                    {
+                                                        SetText(field, 0xC, IntPtr.Zero, dest);
+                                                        var value=new System.Text.StringBuilder(1024);
+                                                        GetWindowText(field,value,value.Capacity);
+                                                        Check(value.ToString()==dest,"Save As filename did not take input");
+                                                        System.Threading.Thread.Sleep(150);
+                                                    }
                                                     PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero);
                                                     return;
                                                 }
