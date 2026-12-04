@@ -46,7 +46,12 @@ internal static partial class PinSmoke
                 Check((string)Call(grid,"ClipboardText")==selection,"rectangle for spreadsheet paste");
                 HitButton(f,"copyOcr");
                 OnLayoutWindow(w=>w==f && w.Controls.Find("copyOcr",true).Single().Enabled,w=>{
-                    if(w.Text=="已复制识别文字")Check(Clipboard.GetText()==selection,"table clipboard readback");
+                    if(w.Text=="已复制识别文字")
+                    {
+                        Check(Clipboard.GetText()==selection,"table clipboard readback");
+                        using(var receiver=Peer("clip-paste-table"))
+                            Check(receiver.WaitForExit(3500) && receiver.ExitCode==0,"independent table paste");
+                    }
                     else Check(w.Text.Contains("剪贴板正忙"),"unexpected table copy state: "+w.Text);
                     File.WriteAllText(Path.Combine(output,prefix+"-copy.txt"),w.Text);
                     WindowImage(w,prefix+"-editor.png");

@@ -19,6 +19,19 @@ internal static partial class PinSmoke
     {
         using(var owner = new Form())
         {
+            if(mode=="clip-paste" || mode=="clip-paste-table")
+            {
+                string expected=mode=="clip-paste" ? ReadableText : "NEW YORK\t125\r\n上海,南站\t240";
+                using(var field=new TextBox {Multiline=true,AcceptsTab=true})
+                {
+                    owner.Controls.Add(field);
+                    field.CreateControl();
+                    SendMessage(field.Handle,0x0302,IntPtr.Zero,IntPtr.Zero); // WM_PASTE in the receiving process.
+                    if(field.Text!=expected) return 1;
+                    File.WriteAllText(Path.Combine(output,mode+".txt"),field.Text);
+                    return 0;
+                }
+            }
             var deadline = Stopwatch.StartNew();
             while(deadline.ElapsedMilliseconds < 18000)
             {
@@ -126,6 +139,8 @@ internal static partial class PinSmoke
             }
             using(var reader=Peer("clip-read"))
                 Check(reader.WaitForExit(3500) && reader.ExitCode==0,"independent read after retry");
+            using(var receiver=Peer("clip-paste"))
+                Check(receiver.WaitForExit(3500) && receiver.ExitCode==0,"independent text box paste after retry");
             Clipboard.SetText("before contention");
             using(var holder=Peer("clip-hold"))
             {
