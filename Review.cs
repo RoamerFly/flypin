@@ -13,6 +13,7 @@ public class Mark
 {
     public string Kind, Text;
     public Point A, B;
+    public Point[] Stroke;
     public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
     public float TextSize = 16.603f;
 }
@@ -107,7 +108,7 @@ public class Review : IDisposable
             }
         }
     }
-    public void DrawMarks(Graphics g)
+    public void DrawMarks(Graphics g, Bitmap source = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         foreach (var m in Info.Marks)
@@ -117,7 +118,43 @@ public class Review : IDisposable
             using (var pen = new Pen(m.Kind == "ignore" ? Color.SteelBlue : ink,
                                      m.Width > 0 ? m.Width : (m.Kind == "arrow" ? 8 : 5)))
             {
-                if (m.Kind == "arrow")
+                if (m.Kind == "ellipse")
+                    g.DrawEllipse(pen, r);
+                else if (m.Kind == "pen" && m.Stroke != null && m.Stroke.Length > 1)
+                {
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawLines(pen, m.Stroke);
+                }
+                else if (m.Kind == "highlight" || m.Kind == "cover")
+                {
+                    using (var brush =
+                               new SolidBrush(m.Kind == "cover" ? Color.Black : Color.FromArgb(94, 85, 255, 127)))
+                        g.FillRectangle(brush, r);
+                }
+                else if (m.Kind == "mosaic")
+                {
+                    var src = source ?? Before;
+                    int block = 12;
+                    for (int y = r.Top; y < r.Bottom; y += block)
+                        for (int x = r.Left; x < r.Right; x += block)
+                        {
+                            var b = Rectangle.Intersect(r, new Rectangle(x, y, block, block));
+                            using (var brush =
+                                       new SolidBrush(src.GetPixel(Math.Min(src.Width - 1, b.X + b.Width / 2),
+                                                                   Math.Min(src.Height - 1, b.Y + b.Height / 2))))
+                                g.FillRectangle(brush, b);
+                        }
+                }
+                else if (m.Kind == "number")
+                {
+                    var disk = new Rectangle(m.A.X - 14, m.A.Y - 14, 28, 28);
+                    using (var brush = new SolidBrush(ink)) g.FillEllipse(brush, disk);
+                    using (var font = new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel)) using (
+                        var align = new StringFormat { Alignment = StringAlignment.Center,
+                                                       LineAlignment = StringAlignment.Center })
+                        g.DrawString(m.Text, font, Brushes.White, disk, align);
+                }
+                else if (m.Kind == "arrow")
                 {
                     pen.EndCap = LineCap.ArrowAnchor;
                     g.DrawLine(pen, m.A, m.B);
@@ -155,7 +192,7 @@ public class Review : IDisposable
         {
             if (latest && After != null)
                 DrawChanges(g);
-            DrawMarks(g);
+            DrawMarks(g, latest && After != null ? After : Before);
         }
         return img;
     }

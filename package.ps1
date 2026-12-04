@@ -1,0 +1,30 @@
+param([Parameter(Mandatory=$true)][string]$OutputPath)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$files = @(
+    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/lib/zxing.dll',
+    'env/ocr/ocr.cjs', 'env/ocr/tesseract-core-lstm.js', 'env/ocr/tesseract-core-lstm.wasm',
+    'env/ocr/models/chi_sim.traineddata', 'env/ocr/models/eng.traineddata', 'env/ocr/LICENSE',
+    'env/licenses/FFmpeg-LICENSE.txt', 'env/licenses/Node-LICENSE.txt',
+    'env/licenses/OCR-LICENSE.txt', 'env/licenses/ZXing-LICENSE.txt'
+)
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
+foreach ($file in $files) {
+    if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) { throw "Missing $file" }
+}
+$temp = "$output.$([guid]::NewGuid()).tmp"
+try {
+    $archive = [IO.Compression.ZipFile]::Open($temp, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in $files) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $PSScriptRoot $file),$file,[IO.Compression.CompressionLevel]::Fastest) | Out-Null
+        }
+        foreach ($dir in 'env/data/', 'env/temp/') { $archive.CreateEntry($dir) | Out-Null }
+    } finally { $archive.Dispose() }
+    [IO.File]::Move($temp, $output)
+} finally {
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
+}
+Get-Item -LiteralPath $output

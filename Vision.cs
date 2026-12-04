@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+internal static class Vision
+{
+    public static Uri Address(string input)
+    {
+        Uri uri;
+        if (!Uri.TryCreate(input, UriKind.Absolute, out uri) || uri.UserInfo.Length > 0 || uri.Fragment.Length > 0 ||
+            !(uri.Scheme == "https" || (uri.Scheme == "http" && uri.IsLoopback)))
+            throw new ArgumentException("请输入 HTTPS 接口，或本机 HTTP 回环地址。");
+        return uri;
+    }
+    internal static async Task<string> Request(Bitmap source, string endpoint, string model, string token,
+                                               string instruction, CancellationToken cancel)
+    {
+        var target = Address(endpoint);
+        if (string.IsNullOrWhiteSpace(model))
+            throw new ArgumentException("请填写视觉模型名称。");
+        string image;
+        using (var stream = new MemoryStream())
+        {
+            double f = Math.Min(1, 2048.0 / Math.Max(source.Width, source.Height));
+            using (var small = new Bitmap(
+                       source, new Size(Math.Max(1, (int)(source.Width * f)), Math.Max(1, (int)(source.Height * f)))))
+                small.Save(stream, ImageFormat.Png);
+            image = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+        }
+        var json = new JavaScriptSerializer { MaxJsonLength = 32000000 };
+        var payload =
+            new { model = model, messages = new[] { new { role = "user", content = new object[] {
+                                                             new { type = "text", text = instruction },
+                                                             new { type = "image_url", image_url = new { url = image } }
+                                                         } } } };
+        using (var handler =
+                   new HttpClientHandler { AllowAutoRedirect = false }) using (var client = new HttpClient(handler) {
+            Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 4 * 1024 * 1024
+        }) using (var req = new HttpRequestMessage(HttpMethod.Post, target))
+        {
+            if (token.Length > 0)
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = new StringContent(json.Serialize(payload), Encoding.UTF8, "application/json");
+            using (var resp = await client.SendAsync(req, cancel))
+            {
+                if (!resp.IsSuccessStatusCode)
+                    throw new IOException("识别服务返回 HTTP " + (int)resp.StatusCode + "。请核对地址、模型与凭据。");
+                var data = json.DeserializeObject(await resp.Content.ReadAsStringAsync()) as Dictionary<string, object>;
+                try
+                {
+                    var item = (Dictionary<string, object>)((object[])data["choices"])[0];
+                    var message = (Dictionary<string, object>)item["message"];
+                    var text = message["content"] as string;
+                    if (string.IsNullOrWhiteSpace(text))
+                        throw new ArgumentException();
+                    return text;
+                }
+                catch
+                {
+                    throw new InvalidDataException("接口未返回可显示的文本。");
+                }
+            }
+        }
+    }
+}
+internal partial class Workbench
+{
+    void VisionDialog()
+    {
+        using (var dialog =
+                   new Form { Text = "视觉识别", Icon = Icon, StartPosition = FormStartPosition.CenterParent,
+                              ClientSize = new Size(630, 480), BackColor = Aurora.Panel, ForeColor = Aurora.Light,
+                              Font = Font }) using (var cancel = new CancellationTokenSource())
+        {
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7,
+                                                Padding = new Padding(12) };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 5; i++)
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            dialog.Controls.Add(layout);
+            var mode = new JadeSelect("截图翻译", "数学公式 → LaTeX", "版面 → Markdown");
+            var endpoint = new TextBox { Text = prefs.VisionEndpoint };
+            var model = new TextBox { Text = prefs.VisionModel };
+            var secret = new TextBox { UseSystemPasswordChar = true };
+            var language = new TextBox { Text = "简体中文" };
+            var fields = new Control[] { mode, endpoint, model, secret, language };
+            var labels = new[] { "任务", "接收图片的接口", "模型名", "密钥（本次）", "目标语言" };
+            for (int i = 0; i < fields.Length; i++)
+            {
+                layout.Controls.Add(
+                    new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0,
+                    i);
+                fields[i].Dock = DockStyle.Fill;
+                layout.Controls.Add(fields[i], 1, i);
+            }
+            mode.SelectedIndexChanged += (s, e) => language.Enabled = mode.SelectedIndex == 0;
+            var result =
+                new TextBox { Dock = DockStyle.Fill,        Multiline = true,
+                              ScrollBars = ScrollBars.Both, Text = "确认地址后点击发送。接收方将获得当前截图。",
+                              BackColor = Aurora.Night,     ForeColor = Aurora.Light };
+            layout.Controls.Add(result, 0, 5);
+            layout.SetColumnSpan(result, 2);
+            var foot = new FlowLayoutPanel { Dock = DockStyle.Fill };
+            layout.Controls.Add(foot, 0, 6);
+            layout.SetColumnSpan(foot, 2);
+            var send = new SoftButton { Text = "发送截图并识别", Primary = true, Size = new Size(155, 36) };
+            var copy = new SoftButton { Text = "复制结果", Enabled = false, Size = new Size(100, 36) };
+            foot.Controls.Add(send);
+            foot.Controls.Add(copy);
+            copy.Click += (s, e) =>
+            {
+                if (result.TextLength > 0)
+                    Clipboard.SetText(result.Text);
+            };
+            send.Click += async (s, e) =>
+            {
+                send.Enabled = copy.Enabled = false;
+                try
+                {
+                    var prompt = new[] { "Translate the visible text into " + language.Text +
+                                             ". Preserve paragraphs. Return translation only.",
+                                         "Transcribe the mathematical expression as LaTeX. Return only LaTeX. Mark " +
+                                         "unreadable symbols explicitly.",
+                                         "Transcribe the document as Markdown. Preserve headings, order, tables and " +
+                                         "math. Mark illegible spans." }[mode.SelectedIndex];
+                    result.Text = "正在识别…";
+                    using (var img = review.Image(true))
+                    {
+                        string text =
+                            await Vision.Request(img, endpoint.Text, model.Text, secret.Text, prompt, cancel.Token);
+                        if (dialog.IsDisposed)
+                            return;
+                        result.Text = text;
+                        copy.Enabled = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!dialog.IsDisposed)
+                        result.Text = ex.Message;
+                }
+                finally
+                {
+                    if (!dialog.IsDisposed)
+                        send.Enabled = true;
+                }
+            };
+            dialog.FormClosing += (s, e) => cancel.Cancel();
+            dialog.ShowDialog(this);
+        }
+    }
+}

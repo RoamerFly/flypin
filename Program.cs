@@ -10,8 +10,39 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+            new System.Reflection.AssemblyName(e.Name).Name == "zxing"
+                ? System.Reflection.Assembly.LoadFrom(Path.Combine(Portable.Root, "lib", "zxing.dll"))
+                : null;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        try
+        {
+            Portable.Prepare();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("无法创建 FlyPin 的 env 目录，请放到可写目录。\n" + ex.Message);
+            return 1;
+        }
+        if (args.Length == 2 && args[0] == "--media-test")
+        {
+            var folder = Path.GetFullPath(args[1]);
+            Directory.CreateDirectory(folder);
+            try
+            {
+                MediaChecks.Run(folder);
+                File.WriteAllText(Path.Combine(folder, "result.txt"),
+                                  "PASS: QR, live pin window, offline Chinese OCR, six numeric table cells, Word, " +
+                                  "down-scroll pixel comparison, MP4/GIF/WebP capture.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(Path.Combine(folder, "result.txt"), ex.ToString());
+                return 1;
+            }
+        }
         if ((args.Length == 2 || args.Length == 3) && args[0] == "--self-test")
         {
             try
@@ -46,30 +77,36 @@ internal static class Program
     }
     [DllImport("user32")]
     static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr point);
-    static Rectangle SelectWithMouse(Bitmap frame, Rectangle desktop, Point from, Point to, Anchor previous)
+    static Rectangle SelectWithMouse(Bitmap frame, Rectangle desktop, Point from, Point to, Anchor previous,
+                                     bool ellipse = false)
     {
         using (var picker = new Selector(frame, desktop, previous))
         {
-            picker.Shown += (s, e) =>
-                picker.BeginInvoke((Action)(() =>
-                                            {
-                                                var a = picker.PointToClient(from);
-                                                var b = picker.PointToClient(to);
-                                                var first = new IntPtr((a.Y << 16) | (a.X & 65535));
-                                                var last = new IntPtr((b.Y << 16) | (b.X & 65535));
-                                                SendMessage(picker.Handle, 0x201, new IntPtr(1), first);
-                                                SendMessage(picker.Handle, 0x200, new IntPtr(1), last);
-                                                SendMessage(picker.Handle, 0x202, IntPtr.Zero, last);
-                                                if (picker.DialogResult == DialogResult.None)
-                                                    picker.DialogResult = DialogResult.Cancel;
-                                            }));
+            picker.Shown += (s, e) => picker.BeginInvoke(
+                (Action)(() =>
+                         {
+                             var a = picker.PointToClient(from);
+                             var b = picker.PointToClient(to);
+                             var first = new IntPtr((a.Y << 16) | (a.X & 65535));
+                             var last = new IntPtr((b.Y << 16) | (b.X & 65535));
+                             if (ellipse)
+                                 SendMessage(picker.Handle, 0x100, new IntPtr((int)Keys.Tab), IntPtr.Zero);
+                             SendMessage(picker.Handle, 0x201, new IntPtr(1), first);
+                             SendMessage(picker.Handle, 0x200, new IntPtr(1), last);
+                             SendMessage(picker.Handle, 0x202, IntPtr.Zero, last);
+                             if (picker.DialogResult == DialogResult.None)
+                                 picker.DialogResult = DialogResult.Cancel;
+                         }));
             Require(picker.ShowDialog() == DialogResult.OK, "region picker");
+            if (ellipse)
+                using (var cut = picker.Cut()) Require(
+                    cut.GetPixel(0, 0).A == 0 && cut.GetPixel(cut.Width / 2, cut.Height / 2).A == 255, "ellipse mask");
             return picker.Result;
         }
     }
     static void SelfTest(string previewDirectory)
     {
-        string folder = Path.Combine(Path.GetTempPath(), "FlyPin-test-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(Portable.Temp, "FlyPin-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, "test.flypin");
         try
@@ -92,6 +129,8 @@ internal static class Program
                     Require(SelectWithMouse(frame, desktop, region.Location, new Point(region.Right, region.Bottom),
                                             null) == region,
                             "drag selection");
+                    SelectWithMouse(frame, desktop, region.Location, new Point(region.Right, region.Bottom), null,
+                                    true);
                     var point = Desktop.Center(region);
                     Require(SelectWithMouse(frame, desktop, point, point, null) == Desktop.Bounds(target.Handle),
                             "window selection");
@@ -252,13 +291,13 @@ internal static class Program
                 Require(!reloaded.Animations && reloaded.FeedbackFormat == 2, "settings roundtrip");
                 dlg.Close();
             }
-            using (var menu = new ContextMenuStrip { Renderer = new JadeMenuRenderer(), ShowImageMargin = false,
-                                                     BackColor = Aurora.Panel, ForeColor = Aurora.Light })
+            editor.Activate();
+            Application.DoEvents();
+            var menu = editor.TrayMenu;
             {
-                editor.FillMenu(menu);
                 menu.Show(editor, new Point(110, 70));
+                Require(menu.Visible && menu.Items.Count >= 15, "tray opening");
                 Application.DoEvents();
-                Require(menu.Visible && menu.Items.Count >= 15, "tray menu");
                 Preview(menu, previews, "tray-menu.png");
                 menu.Close();
                 editor.PinImage(new Bitmap(40, 30));

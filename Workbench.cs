@@ -18,6 +18,7 @@ internal class Canvas : Control
     Rectangle area;
     Point first, last;
     bool drag;
+    readonly List<Point> stroke = new List<Point>();
     readonly Image sky;
     readonly SoftButton capture = new SoftButton(), open = new SoftButton();
     public event Action CaptureRequested, OpenRequested;
@@ -120,12 +121,29 @@ internal class Canvas : Control
             g.Restore(saved);
             using (var p = new Pen(Color.Teal, 2 / z)) g.DrawLine(p, divider, 0, divider, h);
         }
-        Model.DrawMarks(g);
+        if (Model.After == null)
+            Model.DrawMarks(g);
+        else
+        {
+            var saved = g.Save();
+            int divider = w * Split / 100;
+            g.SetClip(new Rectangle(0, 0, divider, h));
+            Model.DrawMarks(g, Model.Before);
+            g.Restore(saved);
+            saved = g.Save();
+            g.SetClip(new Rectangle(divider, 0, w - divider, h));
+            Model.DrawMarks(g, Model.After);
+            g.Restore(saved);
+        }
         if (drag)
         {
             using (var pen = new Pen(Color.Teal, 2 / z))
             {
-                if (Tool == "arrow")
+                if (Tool == "pen" && stroke.Count > 1)
+                    g.DrawLines(pen, stroke.ToArray());
+                else if (Tool == "ellipse")
+                    g.DrawEllipse(pen, Desktop.Between(first, last));
+                else if (Tool == "arrow")
                     g.DrawLine(pen, first, last);
                 else
                     g.DrawRectangle(pen, Desktop.Between(first, last));
@@ -148,6 +166,16 @@ internal class Canvas : Control
         if (Model == null || Tool == "" || e.Button != MouseButtons.Left || !area.Contains(e.Location))
             return;
         first = last = Map(e.Location);
+        if (Tool == "number")
+        {
+            int n = 1 + Model.Info.Marks.FindAll(m => m.Kind == "number").Count;
+            if (Added != null)
+                Added(new Mark { Kind = Tool, A = first, B = first, Text = n.ToString() });
+            return;
+        }
+        stroke.Clear();
+        if (Tool == "pen")
+            stroke.Add(first);
         if (Tool == "text")
         {
             string t = Interaction.InputBox("要写在图上的文字", "添加文字", "", -1, -1);
@@ -163,6 +191,8 @@ internal class Canvas : Control
         if (drag)
         {
             last = Map(e.Location);
+            if (Tool == "pen" && stroke[stroke.Count - 1] != last)
+                stroke.Add(last);
             Invalidate();
         }
     }
@@ -173,8 +203,12 @@ internal class Canvas : Control
         last = Map(e.Location);
         drag = false;
         Capture = false;
-        if (Added != null && last != first)
-            Added(new Mark { Kind = Tool, A = first, B = last });
+        if (Added != null && (last != first || stroke.Count > 1))
+        {
+            if (Tool == "pen")
+                stroke.Add(last);
+            Added(new Mark { Kind = Tool, A = first, B = last, Stroke = Tool == "pen" ? stroke.ToArray() : null });
+        }
         Invalidate();
     }
 }
@@ -183,6 +217,16 @@ internal class Pin : Form
 {
     public bool DoubleClickCloses = true;
     readonly Bitmap image;
+    LivePin live;
+    public void Follow(Anchor anchor)
+    {
+        live = new LivePin(Handle, anchor, ClientSize);
+        SizeChanged += (s, e) =>
+        {
+            if (live != null)
+                live.Resize(ClientSize);
+        };
+    }
     public Bitmap Snapshot()
     {
         return new Bitmap(image);
@@ -229,6 +273,14 @@ internal class Pin : Form
                 Close();
         };
         var menu = new ContextMenuStrip();
+        menu.Items.Add("原始大小", null, (s, e) => ClientSize = image.Size);
+        menu.Items.Add("复制图片", null, (s, e) => Clipboard.SetImage(image));
+        MouseWheel += (s, e) =>
+        {
+            double scale =
+                Math.Max(.1, Math.Min(8, ClientSize.Width / (double)image.Width * (e.Delta > 0 ? 1.12 : 1 / 1.12)));
+            ClientSize = new Size(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)));
+        };
         menu.Items.Add("关闭贴图", null, (s, e) => Close());
         ContextMenuStrip = menu;
     }
@@ -239,7 +291,14 @@ internal class Pin : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
+            if (live != null)
+            {
+                live.Dispose();
+                live = null;
+            }
             image.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
@@ -253,8 +312,7 @@ internal partial class Workbench : Form
     readonly TableLayoutPanel root = new TableLayoutPanel(), body = new TableLayoutPanel();
     readonly NotifyIcon tray = new NotifyIcon();
     readonly List<Pin> pins = new List<Pin>();
-    readonly string baseline = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                            "FlyPin", "baseline.flypin");
+    readonly string baseline = Path.Combine(Portable.Data, "baseline.flypin");
     readonly FlowLayoutPanel actions = new FlowLayoutPanel();
     Review review;
     bool busy, exit, stored;
@@ -349,15 +407,25 @@ internal partial class Workbench : Form
         canvas.OpenRequested += () => Run(OpenBaseline);
         ButtonFor("复制截图", CopyImage, true);
         ButtonFor("置顶贴图", () => PinImage(review.Image(true)), true);
-        ButtonFor("保存 PNG…", Export, true);
+        ButtonFor("导出图片…", Export, true);
+        AddScreenTools();
         ButtonFor("保存为基准", SaveBaseline, true);
         ButtonFor("打开上次基准", OpenBaseline, false);
-        ButtonFor("复拍原位置", Retake, true);
-        ButtonFor("重新定位复拍", Rebind, true);
+        ButtonFor("复拍原位置", Retake, true).Tag = "live";
+        ButtonFor("重新定位复拍", Rebind, true).Tag = "live";
         ButtonFor("复制图文反馈", CopyFeedback, true);
         ButtonFor("箭头", () => SetTool("arrow", "拖动绘制箭头"), true).Tag = "arrow";
         ButtonFor("矩形", () => SetTool("box", "拖动绘制矩形"), true).Tag = "box";
         ButtonFor("文字", () => SetTool("text", "点击图像输入文字"), true).Tag = "text";
+        foreach (var pair in new[] { new[] { "ellipse", "椭圆" }, new[] { "pen", "画笔" }, new[] { "number", "序号" },
+                                     new[] { "highlight", "高亮" }, new[] { "mosaic", "马赛克" },
+                                     new[] { "cover", "实色遮挡" } })
+        {
+            var name = pair[0];
+            var label = pair[1];
+            ButtonFor(label, () => SetTool(name, (name == "number" ? "单击添加" : "拖动绘制") + label), true).Tag =
+                name;
+        }
         ButtonFor("忽略差异区域", () => SetTool("ignore", "拖动框选要忽略的动态区域"), true).Tag = "ignore";
         ButtonFor("撤销标注", Undo, true);
         body.Dock = DockStyle.Fill;
@@ -474,7 +542,7 @@ internal partial class Workbench : Form
         body.RowStyles[2].Height = active ? 48 : 0;
         body.GetControlFromPosition(0, 2).Visible = active;
         foreach (var b in needsImage)
-            b.Enabled = active;
+            b.Enabled = active && ((b != screenTools && !Equals(b.Tag, "live")) || review.Info.Anchor != null);
         note.Enabled = active;
         slider.Visible = review != null && review.After != null;
         title.Text = review == null ? "截图工作台"
@@ -541,15 +609,21 @@ internal partial class Workbench : Form
                       {
                           if (sel.ShowDialog() != DialogResult.OK)
                               return;
-                          var local = sel.Result;
-                          local.Offset(-d.X, -d.Y);
-                          fresh = new Review { Before = frame.Clone(local, PixelFormat.Format32bppArgb) };
-                          fresh.Info.Anchor = global::Anchor.Create(sel.Result, sel.Target);
+                          fresh = new Review { Before = sel.Cut() };
+                          fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
                           fresh.Info.Captured = DateTime.Now;
                       }
                   });
         if (fresh != null)
         {
+            try
+            {
+                CaptureLibrary.Add(fresh, prefs.HistoryLimit, CaptureLibrary.Folder);
+            }
+            catch (IOException ex)
+            {
+                MessageBox.Show("截图可继续使用，但历史保存失败：" + ex.Message);
+            }
             if (copyOnly)
             {
                 using (fresh) Clipboard.SetImage(fresh.Before);
@@ -577,7 +651,7 @@ internal partial class Workbench : Form
             Changed();
         }
     }
-    internal void PinImage(Bitmap img)
+    internal Pin PinImage(Bitmap img)
     {
         var p = new Pin(img);
         pins.Add(p);
@@ -585,13 +659,21 @@ internal partial class Workbench : Form
         p.FormClosed += (s, e) => pins.Remove(p);
         p.Show();
         status.Text = "贴图已置顶，拖动可移动，双击或 Esc 关闭。";
+        return p;
     }
     void PinClipboard()
     {
         using (var img = Clipboard.GetImage())
         {
             if (img == null)
-                throw new Exception("剪贴板内没有图片。");
+            {
+                if (Clipboard.ContainsText())
+                {
+                    PinImage(TextCard(Clipboard.GetText()));
+                    return;
+                }
+                throw new Exception("剪贴板内没有图片或文字。");
+            }
             PinImage(new Bitmap(img));
         }
     }
@@ -618,12 +700,16 @@ internal partial class Workbench : Form
     }
     void Export()
     {
-        using (var dialog =
-                   new SaveFileDialog { InitialDirectory = prefs.SaveFolder, Filter = "PNG 图片|*.png",
-                                        FileName = "FlyPin-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".png" })
+        using (var dialog = new SaveFileDialog {
+            InitialDirectory = prefs.ExportDirectory,
+            Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 位图|*.bmp|TIFF 图片|*.tif|GIF 静态图片|*.gif",
+            FileName = "FlyPin-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+        })
         {
             if (dialog.ShowDialog(this) == DialogResult.OK)
-                using (var image = review.Sheet()) image.Save(dialog.FileName, ImageFormat.Png);
+                using (var image = review.Sheet()) image.Save(dialog.FileName, new[] {
+                    ImageFormat.Png, ImageFormat.Jpeg, ImageFormat.Bmp, ImageFormat.Tiff, ImageFormat.Gif
+                }[dialog.FilterIndex - 1]);
         }
     }
     void SaveBaseline()

@@ -1,0 +1,364 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+internal partial class Workbench
+{
+    Button screenTools;
+    void AddScreenTools()
+    {
+        ButtonFor("识别图片文字", () => Recognize(false), true);
+        ButtonFor("翻译 / 公式 / 版面", VisionDialog, true);
+        ButtonFor("表格转 Excel", () => Recognize(true), true);
+        ButtonFor("识别二维码 / 条码", ReadCode, true);
+        screenTools = ButtonFor("长截图 / 录屏…", ChooseLiveTool, true);
+        ButtonFor("多图拼接…", JoinFiles, false);
+    }
+    static internal string DecodeCode(Bitmap image)
+    {
+        var reader = new ZXing.BarcodeReader { AutoRotate = true };
+        reader.Options.TryHarder = true;
+        var result = reader.Decode(image);
+        return result == null ? null : result.Text;
+    }
+    void ReadCode()
+    {
+        using (var source = review.Image(true))
+        {
+            string text = DecodeCode(source);
+            if (text == null)
+            {
+                MessageBox.Show(this, "选区中未识别到二维码或条码。", "条码识别");
+                return;
+            }
+            using (var dialog = new Form { Text = "条码内容", ClientSize = new Size(460, 200),
+                                           StartPosition = FormStartPosition.CenterParent, Icon = Icon })
+            {
+                var field = new TextBox { Multiline = true, Text = text, Dock = DockStyle.Fill, ReadOnly = true,
+                                          ScrollBars = ScrollBars.Vertical };
+                var copy = new SoftButton { Text = "复制内容", Dock = DockStyle.Bottom, Height = 38, Primary = true };
+                copy.Click += (s, e) => Clipboard.SetText(text);
+                dialog.Controls.Add(field);
+                dialog.Controls.Add(copy);
+                dialog.ShowDialog(this);
+            }
+        }
+    }
+    void ChooseLiveTool()
+    {
+        var menu = new ContextMenuStrip { Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
+        Item(menu.Items, "向下滚动长截图", () => StartLongCapture(false));
+        Item(menu.Items, "向右滚动长截图", () => StartLongCapture(true));
+        Item(menu.Items, "录制 MP4 / GIF / WebP", RecordRegion);
+        Item(menu.Items, "实时窗口贴图",
+             () =>
+             {
+                 var pin = PinImage(review.Image(false));
+                 try
+                 {
+                     pin.Follow(review.Info.Anchor);
+                 }
+                 catch
+                 {
+                     pin.Close();
+                     throw;
+                 }
+             },
+             null, review.Info.Anchor.Handle != 0);
+        menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
+        menu.Show(screenTools, new Point(screenTools.Width, 0));
+    }
+    void Recognize(bool table)
+    {
+        using (var src = review.Image(true)) using (
+            var dialog = new Form { Text = table ? "表格识别" : "图片转文字", Icon = Icon,
+                                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(610, 430),
+                                    BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = Font })
+        {
+            var edit = new TextBox { Dock = DockStyle.Fill,    Multiline = true,         ScrollBars = ScrollBars.Both,
+                                     WordWrap = !table,        AcceptsTab = table,       AcceptsReturn = true,
+                                     BackColor = Aurora.Night, ForeColor = Aurora.Light, Text = "正在本机识别…",
+                                     ReadOnly = true };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(5) };
+            var copy = new SoftButton { Text = "复制文字", Enabled = false, Primary = true, Size = new Size(104, 37) };
+            var save = new SoftButton { Text = "导出文档…", Enabled = false, Size = new Size(115, 37) };
+            bar.Controls.Add(copy);
+            bar.Controls.Add(save);
+            dialog.Controls.Add(edit);
+            dialog.Controls.Add(bar);
+            copy.Click += (s, e) =>
+            {
+                if (edit.TextLength > 0)
+                    Clipboard.SetText(edit.Text);
+            };
+            save.Click += (s, e) =>
+            {
+                using (var picker =
+                           new SaveFileDialog { Filter = table ? "Excel 工作簿|*.xlsx|CSV 表格|*.csv"
+                                                               : "Word 文档|*.docx|Markdown|*.md|文本文件|*.txt",
+                                                FileName = table ? "识别表格" : "识别文字" })
+                {
+                    if (picker.ShowDialog(dialog) != DialogResult.OK)
+                        return;
+                    try
+                    {
+                        if (table)
+                            TableGrid.Save(picker.FileName, edit.Text);
+                        else if (picker.FilterIndex == 1)
+                            Recognition.SaveWord(picker.FileName, edit.Text);
+                        else
+                            File.WriteAllText(picker.FileName, edit.Text, new UTF8Encoding(false));
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(dialog, ex.Message);
+                    }
+                }
+            };
+            dialog.Shown += async (s, e) =>
+            {
+                try
+                {
+                    var copyOfSource = new Bitmap(src);
+                    var result = await Task.Run(() =>
+                                                { using (copyOfSource) return Recognition.Read(copyOfSource, table); });
+                    if (dialog.IsDisposed)
+                        return;
+                    edit.Text = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                    edit.ReadOnly = false;
+                    copy.Enabled = save.Enabled = true;
+                    dialog.Text = table                ? "表格识别 · Tab 分列，回车分行"
+                                  : result.Length == 0 ? "图片转文字 · 未识别到文字"
+                                                       : "图片转文字 · 可编辑";
+                }
+                catch (Exception ex)
+                {
+                    if (!dialog.IsDisposed)
+                        edit.Text = ex.Message;
+                }
+            };
+            dialog.ShowDialog(this);
+        }
+    }
+    static Form ControlsOutside(Rectangle area, string title)
+    {
+        var b = new Size(330, 108);
+        Rectangle work = Screen.FromRectangle(area).WorkingArea;
+        var f = new Form { Text = title,
+                           Icon = Canvas.BrandIcon,
+                           TopMost = true,
+                           FormBorderStyle = FormBorderStyle.FixedToolWindow,
+                           Size = b,
+                           StartPosition = FormStartPosition.Manual,
+                           BackColor = Aurora.Panel,
+                           ForeColor = Aurora.Light,
+                           ShowInTaskbar = true };
+        foreach (var screen in Screen.AllScreens)
+        {
+            var w = screen.WorkingArea;
+            foreach (var p in new[] { w.Location, new Point(w.Right - b.Width, w.Top),
+                                      new Point(w.Left, w.Bottom - b.Height),
+                                      new Point(w.Right - b.Width, w.Bottom - b.Height) })
+                if (!area.IntersectsWith(new Rectangle(p, b)))
+                {
+                    f.Location = p;
+                    return f;
+                }
+        }
+        f.Location = new Point(work.Right - b.Width, work.Bottom - b.Height);
+        // On a full-display capture, Windows removes the controller from captured output.
+        f.HandleCreated += (s, e) =>
+        { SetWindowDisplayAffinity(f.Handle, 0x11); };
+        return f;
+    }
+    [DllImport("user32")]
+    static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
+    [DllImport("user32", SetLastError = true)]
+    static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms,
+                                            out IntPtr result);
+    static void ScrollOnce(Rectangle area, Anchor anchor, bool horizontal)
+    {
+        var p = Desktop.Center(area);
+        if (anchor.Handle == 0 || Desktop.At(p).ToInt64() != anchor.Handle)
+            return;
+        IntPtr result;
+        SendMessageTimeout(Desktop.WindowFromPoint(p), horizontal ? 0x20eu : 0x20au,
+                           new IntPtr((horizontal ? 120 : -120) << 16), new IntPtr((p.X & 65535) | (p.Y << 16)), 2, 120,
+                           out result);
+    }
+    void StartLongCapture(bool horizontal)
+    {
+        var anchor = review.Info.Anchor;
+        Bitmap result = null;
+        NoOverlay(
+            () =>
+            {
+                var area = anchor.Resolve();
+                using (var first = GrabAgain(anchor))
+                {
+                    if (horizontal)
+                        first.RotateFlip(RotateFlipType.Rotate90FlipNone);
+                    using (var join = new LongCapture(first)) using (
+                        var bar = ControlsOutside(
+                            area, horizontal ? "长截图 · 向右滚动"
+                                             : "长截图 · 向下滚动")) using (var tick = new Timer { Interval = 400 })
+                    {
+                        var label = new Label { Dock = DockStyle.Top, Height = 27,
+                                                Text = horizontal ? "请在目标窗口缓慢向右滚动。"
+                                                                  : "请在目标窗口缓慢向下滚动。" };
+                        var auto = new CheckBox { Text = "自动滚动", Left = 5, Top = 35, AutoSize = true,
+                                                  Enabled = anchor.Handle != 0 };
+                        var done = new SoftButton { Text = "完成长图", Left = 190,  Top = 29,
+                                                    Width = 110,       Height = 35, DialogResult = DialogResult.OK,
+                                                    Primary = true };
+                        bar.Controls.AddRange(new Control[] { label, auto, done });
+                        tick.Tick += (s, e) =>
+                        {
+                            try
+                            {
+                                area = anchor.Resolve();
+                                if (anchor.Handle != 0 && Desktop.At(Desktop.Center(area)).ToInt64() != anchor.Handle)
+                                {
+                                    label.Text = "请移开遮挡目标的窗口。";
+                                    return;
+                                }
+                                using (var frame = Desktop.Grab(area))
+                                {
+                                    if (horizontal)
+                                        frame.RotateFlip(RotateFlipType.Rotate90FlipNone);
+                                    int n = join.Append(frame);
+                                    label.Text =
+                                        n < 0 ? "画面重叠不足，请回退一些。" : "已拼接 " + join.TotalHeight + " px";
+                                    if (n < 0)
+                                        auto.Checked = false;
+                                }
+                                if (auto.Checked)
+                                    ScrollOnce(area, anchor, horizontal);
+                            }
+                            catch (Exception ex)
+                            {
+                                tick.Stop();
+                                label.Text = ex.Message;
+                            }
+                        };
+                        tick.Start();
+                        if (bar.ShowDialog() == DialogResult.OK)
+                        {
+                            result = join.Finish();
+                            if (horizontal)
+                                result.RotateFlip(RotateFlipType.Rotate270FlipNone);
+                        }
+                        tick.Stop();
+                    }
+                }
+            });
+        if (result != null)
+            OpenImage(result, "长截图");
+    }
+    void RecordRegion()
+    {
+        var anchor = review.Info.Anchor;
+        using (var save = new SaveFileDialog { Filter = "MP4 视频|*.mp4|GIF 动图|*.gif|WebP 动图|*.webp",
+                                               InitialDirectory = prefs.ExportDirectory,
+                                               FileName = "录屏-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") })
+        {
+            if (save.ShowDialog(this) != DialogResult.OK)
+                return;
+            NoOverlay(() =>
+                      {
+                          var area = anchor.Resolve();
+                          if (anchor.Handle != 0)
+                              using (var check = GrabAgain(anchor))
+                              {
+                                  area = anchor.Resolve();
+                              }
+                          using (var bar = ControlsOutside(area, "FlyPin · 正在录制")) using (
+                              var recorder = new ScreenRecorder(
+                                  area, save.FileName)) using (var tick = new Timer { Interval = 250 })
+                          {
+                              var elapsed = Stopwatch.StartNew();
+                              var label = new Label { Dock = DockStyle.Top, Height = 26, Text = "正在录制所选区域…" };
+                              var stop = new SoftButton {
+                                  Text = "停止并保存", Primary = true,           Top = 28,
+                                  Left = 145,          Size = new Size(155, 35), DialogResult = DialogResult.OK
+                              };
+                              bar.Controls.AddRange(new Control[] { label, stop });
+                              tick.Tick += (s, e) =>
+                              {
+                                  label.Text = "正在录制   " + elapsed.Elapsed.ToString(@"mm\:ss") + "     " +
+                                               area.Width + " × " + area.Height;
+                                  if (recorder.Exited)
+                                      bar.DialogResult = DialogResult.OK;
+                              };
+                              tick.Start();
+                              var outcome = bar.ShowDialog();
+                              tick.Stop();
+                              if (outcome == DialogResult.OK)
+                              {
+                                  recorder.Finish();
+                                  status.Text = "录制已保存：" + save.FileName;
+                              }
+                              else
+                                  status.Text = "录制已取消。";
+                          }
+                      });
+        }
+    }
+    void OpenImage(Bitmap b, string label)
+    {
+        var r = new Review { Before = b };
+        r.Info.Captured = DateTime.Now;
+        Replace(r, false);
+        Reveal();
+        status.Text = label + "已打开，可继续标注或导出。";
+    }
+    void JoinFiles()
+    {
+        using (var choose = new OpenFileDialog { Multiselect = true,
+                                                 Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" })
+        {
+            if (choose.ShowDialog() != DialogResult.OK)
+                return;
+            bool vertical = MessageBox.Show("纵向拼接？选择“否”可横向拼接。", "多图拼接", MessageBoxButtons.YesNo) ==
+                            DialogResult.Yes;
+            int w = 0, h = 0;
+            foreach (string f in choose.FileNames)
+                using (var im = Image.FromFile(f))
+                {
+                    w = vertical ? Math.Max(w, im.Width) : checked(w + im.Width);
+                    h = vertical ? checked(h + im.Height) : Math.Max(h, im.Height);
+                }
+            if ((long)w * h > 32000000 || w > 32000 || h > 32000)
+                throw new InvalidOperationException("图片总尺寸过大，请减少图片数量。");
+            var result = new Bitmap(w, h);
+            try
+            {
+                using (var g = Graphics.FromImage(result))
+                {
+                    g.Clear(Color.White);
+                    int x = 0, y = 0;
+                    foreach (string f in choose.FileNames)
+                        using (var im = Image.FromFile(f))
+                        {
+                            g.DrawImageUnscaled(im, x, y);
+                            if (vertical)
+                                y += im.Height;
+                            else
+                                x += im.Width;
+                        }
+                }
+            }
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
+            OpenImage(result, choose.FileNames.Length == 1 ? "图片" : "拼图");
+        }
+    }
+}

@@ -168,6 +168,7 @@ internal partial class Workbench
         collection.Add(item);
         return item;
     }
+    internal ContextMenuStrip TrayMenu { get { return tray.ContextMenuStrip; } }
     void InstallTray()
     {
         var menu = new ContextMenuStrip { ShowImageMargin = false, Font = Font, BackColor = Aurora.Panel,
@@ -198,6 +199,8 @@ internal partial class Workbench
         Item(a, "截图", CaptureNew, prefs.CaptureKey);
         Item(a, "自定义 / 延时截图", CustomCapture, prefs.DelayKey);
         Item(a, "截图并复制", () => CaptureCore(true, 0, null), prefs.CopyKey);
+        Item(a, "打开图片 / 多图拼接…", JoinFiles);
+        Item(a, "截图历史…", History);
         Item(a, "贴出剪贴板图片", PinClipboard, prefs.PinKey);
         Item(a, "恢复上次关闭的贴图", RestorePin, prefs.RestoreKey, lastPin != null);
         Item(a, "关闭全部贴图", ClosePins, prefs.ClosePinsKey, pins.Count > 0);
@@ -267,11 +270,13 @@ internal partial class Workbench
     }
     void ClearHistory()
     {
-        if (MessageBox.Show("删除保存的基准和上次关闭的贴图？当前编辑画面和设置将保留。", "清除本地记录",
+        if (MessageBox.Show("删除截图历史、保存的基准和上次关闭的贴图？当前编辑画面和设置将保留。", "清除本地记录",
                             MessageBoxButtons.YesNo) != DialogResult.Yes)
             return;
         if (File.Exists(baseline))
             File.Delete(baseline);
+        foreach (var file in CaptureLibrary.Files(CaptureLibrary.Folder))
+            File.Delete(file);
         stored = false;
         if (lastPin != null)
         {

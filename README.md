@@ -6,9 +6,9 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 ## 开始使用
 
-1. 在 64 位 Windows 上运行 `FlyPin.exe`。从源码构建时，在项目目录的 PowerShell 中执行 `.\build.ps1`。构建使用 Windows 的 .NET Framework 4.x C# 编译器，输出是一个包含图标和背景的独立 EXE。
-2. 点 **开始截图** 或按 **F1**。拖动框选区域，单击选取整个窗口，Esc 取消。
-3. 截图后可以复制、保存为 PNG，或将图片置顶。按住贴图拖动，双击或按 Esc 关闭。全局 **Ctrl+2** 可将剪贴板图片贴到桌面上。
+1. 把 Windows x64 便携包完整解压到可写目录，双击 `FlyPin.exe`。搬移或备份时，将同级的 `env` 文件夹一起带走。系统需提供 .NET Framework 4.8。
+2. 点 **开始截图** 或按 **F1**。拖动框选区域，单击选取整个窗口。用 Tab 切换椭圆、自由选区、多边形或多区域模式。多边形及多区域按 Enter 完成，Esc 取消。
+3. 截图后可以复制、导出为 PNG、JPEG、BMP、TIFF 或静态 GIF，或将图片置顶。按住贴图拖动，双击或按 Esc 关闭。全局 **Ctrl+2** 可将剪贴板图片或纯文本贴到桌面上。
 4. 点 **保存为基准**。保持目标窗口可见，完成修改后点 **复拍原位置**。窗口平移后选区会随之移动。原应用重新打开时，可用 **重新定位复拍** 指向相同尺寸、相同 DPI 的窗口。
 5. 拖动滑杆，左边是基准，右边是复拍。橙色标出了有明显像素变化的区域。要排除时钟等动态内容，用 **忽略差异区域** 框住它，结果会重新计算。
 6. 写下备注，选 **复制图文反馈**。剪贴板同时包含图片和纯文本，目标应用决定粘贴哪种格式。复拍后用 **保存 PNG** 可导出带备注的并排对照图。
@@ -23,19 +23,55 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 [查看托盘菜单](assets/tray-menu.png)
 
-- 工作台中支持箭头、矩形、文字和撤销。未在备注框内输入时，Ctrl+C 复制图片，Ctrl+S 保存，Ctrl+Z 撤销最后一项标注。
+- 标注工具包括箭头、矩形、椭圆、画笔、文字、序号、高亮、马赛克和实色遮挡。未在备注框内输入时，Ctrl+C 复制图片，Ctrl+S 保存，Ctrl+Z 撤销最后一项标注。
 - F1 或 Ctrl+2 被占用时，状态栏会提示，可从窗口或托盘启动对应操作。快捷键释放后，在托盘菜单点 **重新注册快捷键**。
 - 关闭主窗口会收至托盘，双击图标可恢复。从托盘菜单选择 **退出 FlyPin** 可完全退出。
-- **保存为基准** 使用一个可覆盖的本地槽位，位于 `%LOCALAPPDATA%\FlyPin\baseline.flypin`。其中包含所选区域、备注、标注和最近一次复拍。保存新的基准将替换上一份。
+- **保存为基准** 使用一个可覆盖的本地槽位，位于 `env/data/baseline.flypin`。其中包含所选区域、备注、标注和最近一次复拍。保存新的基准将替换上一份。
 - 复拍采集屏幕可见内容。请先恢复被最小化的窗口并移开遮挡物。横跨多个窗口的选区按固定屏幕坐标处理。更换缩放比例或改变窗口大小后，请重新选区。
+
+## 截图工具
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 提取文字、表格或二维码 | 截图后选 **识别图片文字**、**表格转 Excel** 或 **识别二维码 / 条码**。文字可校对后导出 TXT、Markdown 或 Word。有清晰格线的表格可按单元格导出 XLSX 或 CSV。简体中文和英文 OCR 均在本机运行。 |
+| 截长图、录制画面 | 先在目标窗口框选区域，再点 **长截图 / 录屏…**。长图支持向下或向右拼接；录屏导出无声 MP4、GIF 或动态 WebP。已有图片可用 **多图拼接…** 横向或纵向拼合。 |
+| 在桌面持续查看某个区域 | 选取窗口内的区域，从 **长截图 / 录屏…** 中选择 **实时窗口贴图**。普通贴图可用滚轮缩放。 |
+| 找回先前的截图 | 在托盘右键菜单中打开 **截图历史…**。默认保留 30 张，可在设置中调整，设为 0 可停止记录新截图。 |
+| 翻译、识别公式或还原版面 | 在 **设置 → 视觉识别** 配置兼容接口和视觉模型。打开 **翻译 / 公式 / 版面**，点击 **发送截图并识别** 后才会发送当前图片。访问密钥仅在当次窗口中使用。 |
+
+## 便携目录
+
+```text
+FlyPin.exe
+env/
+  bin/        node.exe、ffmpeg.exe
+  lib/        条码识别组件
+  ocr/        识别程序、WASM 引擎和简体中文、英文模型
+  data/       settings.xml、baseline.flypin、history/
+  temp/       临时识别图片与任务文件
+  licenses/   随附组件的许可文本
+```
+
+以上路径以正在运行的 EXE 为起点。移动到其他目录后，原有配置、历史和基准跟随生效。用户导出的图片和录屏保存在保存对话框选定的位置。若曾启用 Windows 登录启动，搬移后请在新位置的设置中关闭再开启，以更新系统注册的启动路径。旧版本的本地配置和基准可在退出程序后从 `%LOCALAPPDATA%\FlyPin` 复制到新目录的 `env/data`。
+
+## 从源码构建和打包
+
+在 64 位 Windows 的项目目录中，用 PowerShell 执行以下命令，将示例路径替换为本机文件。指定 Windows x64 的 Node.js 和独立 FFmpeg 可执行文件，FFmpeg 需支持 gdigrab、libx264 和 libwebp_anim。构建脚本首次下载并校验 OCR 核心包、语言模型和 ZXing.Net，随后复用本地组件。
+
+```powershell
+.\build.ps1 -NodePath 'C:\tools\node\node.exe' -FfmpegPath 'C:\tools\ffmpeg\bin\ffmpeg.exe'
+.\package.ps1 -OutputPath '..\FlyPin-Windows-x64-portable.zip'
+```
+
+打包脚本只收录运行文件和许可，并提供空的 `env/data` 和 `env/temp`。如果工具供应方单独分发许可，请将文件放到 `env/licenses/Node-LICENSE.txt` 和 `env/licenses/FFmpeg-LICENSE.txt` 后打包。
 
 ## 桌面验证
 
-在已登录、可交互的 Windows 桌面运行以下命令。测试创建自己的色块窗口，检查拖选、点选窗口、移动后复拍、手动定位、差异与忽略区域、反馈数据格式、基准恢复及置顶贴图。
+在已登录的 Windows 桌面运行。第一组测试覆盖屏幕选区、复拍、差异标注、配置和托盘。第二组使用可滚动、会变色的测试窗口，生成长图、OCR 文档、表格和三种录屏文件。
 
 ```powershell
-.\build.ps1
-$report = Join-Path $env:TEMP 'flypin-test.txt'
-& .\FlyPin.exe --self-test $report | Out-Null
-Get-Content $report
+$qa = New-Item -ItemType Directory -Force -Path '.\env\temp\verification'
+& .\FlyPin.exe --self-test (Join-Path $qa.FullName 'desktop.txt') | Out-Null
+& .\FlyPin.exe --media-test $qa.FullName | Out-Null
+Get-Content (Join-Path $qa.FullName 'desktop.txt'), (Join-Path $qa.FullName 'result.txt')
 ```

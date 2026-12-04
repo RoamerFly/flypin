@@ -161,6 +161,63 @@ internal class Selector : Form
     bool dragging;
     public Rectangle Result;
     public IntPtr Target;
+    int mode;
+    readonly System.Collections.Generic.List<Point> path = new System.Collections.Generic.List<Point>();
+    readonly System.Collections.Generic.List<Rectangle> blocks = new System.Collections.Generic.List<Rectangle>();
+    static readonly string[] ModeNames = { "矩形 / 窗口", "椭圆", "自由选区", "多边形", "多区域 / 多窗口" };
+    public bool Masked
+    {
+        get {
+            return mode != 0;
+        }
+    }
+    public Bitmap Cut()
+    {
+        var r = Result;
+        r.Offset(-desktop.X, -desktop.Y);
+        if (!Masked)
+            return frame.Clone(r, PixelFormat.Format32bppArgb);
+        var image = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(image)) using (
+            var mask = new System.Drawing.Drawing2D.GraphicsPath(System.Drawing.Drawing2D.FillMode.Winding))
+        {
+            if (mode == 1)
+                mask.AddEllipse(r);
+            else if (mode == 4)
+                mask.AddRectangles(blocks.ToArray());
+            else
+                mask.AddPolygon(path.ToArray());
+            g.TranslateTransform(-r.X, -r.Y);
+            g.SetClip(mask);
+            g.DrawImageUnscaled(frame, 0, 0);
+        }
+        return image;
+    }
+    void FinishPath()
+    {
+        Rectangle r = Rectangle.Empty;
+        if (mode == 4)
+        {
+            foreach (var block in blocks)
+                r = r.IsEmpty ? block : Rectangle.Union(r, block);
+        }
+        else
+        {
+            if (path.Count < 3)
+                return;
+            using (var shape = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                shape.AddPolygon(path.ToArray());
+                r = Rectangle.Ceiling(shape.GetBounds());
+            }
+        }
+        r = Rectangle.Intersect(r, ClientRectangle);
+        if (r.Width < 2 || r.Height < 2)
+            return;
+        r.Offset(desktop.X, desktop.Y);
+        Result = r;
+        DialogResult = DialogResult.OK;
+    }
     // Enumerate visible windows before the overlay takes focus.
     internal delegate bool EnumCallback(IntPtr h, IntPtr p);
     [DllImport("user32")]
@@ -201,7 +258,43 @@ internal class Selector : Form
         {
             if (e.KeyCode == Keys.Escape)
                 DialogResult = DialogResult.Cancel;
+            if (previous != null)
+                return;
+            if (e.KeyCode == Keys.Tab)
+            {
+                mode = (mode + 1) % ModeNames.Length;
+                dragging = false;
+                Capture = false;
+                path.Clear();
+                blocks.Clear();
+                e.SuppressKeyPress = true;
+                Invalidate();
+            }
+            if (e.KeyCode == Keys.Enter && (mode == 3 || mode == 4))
+                FinishPath();
+            if (e.KeyCode == Keys.Back)
+            {
+                if (path.Count > 0)
+                    path.RemoveAt(path.Count - 1);
+                if (blocks.Count > 0)
+                    blocks.RemoveAt(blocks.Count - 1);
+                Invalidate();
+            }
+            if (e.KeyCode == Keys.C)
+            {
+                var p = PointToClient(Cursor.Position);
+                if (ClientRectangle.Contains(p))
+                {
+                    var color = frame.GetPixel(p.X, p.Y);
+                    Clipboard.SetText(string.Format("#{0:X2}{1:X2}{2:X2}", color.R, color.G, color.B));
+                    DialogResult = DialogResult.Cancel;
+                }
+            }
         };
+    }
+    protected override bool IsInputKey(Keys k)
+    {
+        return k == Keys.Tab || base.IsInputKey(k);
     }
     Rectangle Hover()
     {
@@ -235,12 +328,25 @@ internal class Selector : Form
             return;
         }
         start = current = e.Location;
+        if (mode == 3)
+        {
+            path.Add(current);
+            Invalidate();
+            return;
+        }
+        if (mode == 2)
+        {
+            path.Clear();
+            path.Add(current);
+        }
         dragging = true;
         Capture = true;
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         current = e.Location;
+        if (mode == 2 && dragging && path[path.Count - 1] != current)
+            path.Add(current);
         Invalidate();
     }
     protected override void OnMouseUp(MouseEventArgs e)
@@ -249,12 +355,25 @@ internal class Selector : Form
             return;
         Capture = false;
         current = e.Location;
+        if (mode == 2)
+        {
+            path.Add(current);
+            FinishPath();
+            return;
+        }
         var r = Desktop.Between(start, current);
         if (previous != null || (r.Width < 4 && r.Height < 4))
             r = Hover();
         r = Rectangle.Intersect(ClientRectangle, r);
         if (r.Width < 2 || r.Height < 2)
         {
+            dragging = false;
+            Invalidate();
+            return;
+        }
+        if (mode == 4)
+        {
+            blocks.Add(r);
             dragging = false;
             Invalidate();
             return;
@@ -270,19 +389,46 @@ internal class Selector : Form
         g.DrawImageUnscaled(frame, 0, 0);
         var r = dragging && previous == null ? Desktop.Between(start, current) : Hover();
         using (var shade = new SolidBrush(Color.FromArgb(90, 18, 25, 30))) g.FillRectangle(shade, ClientRectangle);
-        if (r.Width > 0 && r.Height > 0)
+        if ((mode == 2 || mode == 3) && path.Count > 0)
+        {
+            using (var pen = new Pen(Color.Turquoise, 2))
+            {
+                if (path.Count > 1)
+                    g.DrawLines(pen, path.ToArray());
+                g.DrawLine(pen, path[path.Count - 1], current);
+            }
+        }
+        else if (r.Width > 0 && r.Height > 0)
         {
             g.DrawImage(frame, r, r, GraphicsUnit.Pixel);
-            using (var pen = new Pen(Color.Turquoise, 2)) g.DrawRectangle(pen, r);
+            using (var pen = new Pen(Color.Turquoise, 2))
+            {
+                if (mode == 1)
+                    g.DrawEllipse(pen, r);
+                else
+                    g.DrawRectangle(pen, r);
+            }
+        }
+        foreach (var b in blocks)
+        {
+            g.DrawImage(frame, b, b, GraphicsUnit.Pixel);
+            g.DrawRectangle(Pens.Turquoise, b);
         }
         var hint = previous == null       ? "拖动框选   ·   单击选窗口   ·   Esc 取消"
                    : previous.Handle == 0 ? "点击新选区左上角   ·   Esc 取消"
                                           : "点击同尺寸窗口以复拍   ·   Esc 取消";
         var mouse = PointToClient(Cursor.Position);
-        var pos = new Point(Math.Max(0, Math.Min(Width - 255, mouse.X + 14)),
+        if (previous == null)
+        {
+            var rgb = ClientRectangle.Contains(mouse) ? frame.GetPixel(mouse.X, mouse.Y) : Color.Black;
+            hint = ModeNames[mode] + "  · Tab 换形状  · " + (mode == 3 || mode == 4 ? "Enter 完成  · " : "") +
+                   "C 复制 #" + (rgb.ToArgb() & 0xffffff).ToString("X6") + "  · Esc 取消";
+        }
+        int tipWidth = Math.Min(Width, TextRenderer.MeasureText(hint, Font).Width + 16);
+        var pos = new Point(Math.Max(0, Math.Min(Width - tipWidth, mouse.X + 14)),
                             Math.Max(0, Math.Min(Height - 34, mouse.Y + 22)));
-        g.FillRectangle(Brushes.Black, pos.X, pos.Y, 250, 29);
-        TextRenderer.DrawText(g, hint, Font, new Rectangle(pos.X + 5, pos.Y, 245, 29), Color.White,
+        g.FillRectangle(Brushes.Black, pos.X, pos.Y, tipWidth, 29);
+        TextRenderer.DrawText(g, hint, Font, new Rectangle(pos.X + 5, pos.Y, tipWidth - 5, 29), Color.White,
                               TextFormatFlags.VerticalCenter);
     }
 }

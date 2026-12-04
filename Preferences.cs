@@ -13,14 +13,21 @@ public class Preferences
                InkArgb = Color.FromArgb(216, 74, 47).ToArgb();
     public float TextPixels = 16.603f;
     public int FeedbackFormat;
+    public int HistoryLimit = 30;
+    public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
     public bool DoubleClickPin = true;
     public string SaveFolder = "", CaptureKey = "F1", PinKey = "Ctrl+2", DelayKey = "Alt+1", RestoreKey = "Ctrl+3",
                   ClosePinsKey = "Alt+2", CopyKey = "";
     public static string FilePath
     {
         get {
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlyPin",
-                                "settings.xml");
+            return Path.Combine(Portable.Data, "settings.xml");
+        }
+    }
+    public string ExportDirectory
+    {
+        get {
+            return Directory.Exists(SaveFolder) ? SaveFolder : "";
         }
     }
     public Preferences Copy()
@@ -66,9 +73,9 @@ public class Preferences
     }
     public void Validate()
     {
-        if (FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 || PinOpacity < 20 ||
-            PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
-            float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
+        if (HistoryLimit < 0 || HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 ||
+            Delay > 30 || PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 ||
+            BoxWidth > 48 || float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
             throw new InvalidDataException("配置值超出允许范围。");
         var seen = new HashSet<Keys>();
         foreach (var s in Bindings())
@@ -77,8 +84,6 @@ public class Preferences
             if (k != Keys.None && !seen.Add(k))
                 throw new InvalidDataException("两个动作使用了相同的快捷键：" + s);
         }
-        if (!string.IsNullOrWhiteSpace(SaveFolder) && !Directory.Exists(SaveFolder))
-            throw new InvalidDataException("PNG 保存目录不存在。");
     }
     public static Preferences Read(string path)
     {
@@ -119,8 +124,8 @@ internal class SettingsWindow : Form
     readonly FlowLayoutPanel nav = new FlowLayoutPanel(), rows = new FlowLayoutPanel();
     readonly Label heading = new Label();
     string page;
-    static readonly string[] sections = { "系统",         "外观",       "截图", "贴图",       "保存", "标注",
-                                          "快捷键与动作", "内置快捷键", "鼠标", "导入与导出", "关于" };
+    static readonly string[] sections = { "系统",         "外观",       "截图", "贴图",     "保存",       "标注",
+                                          "快捷键与动作", "内置快捷键", "鼠标", "视觉识别", "导入与导出", "关于" };
     public SettingsWindow(Preferences current, bool autoStart)
     {
         Draft = current.Copy();
@@ -260,7 +265,7 @@ internal class SettingsWindow : Form
     }
     void TextRow(string text, string value, Action<string> apply)
     {
-        var box = new TextBox { Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 60 };
+        var box = new TextBox { Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 512 };
         box.TextChanged += (s, e) => apply(box.Text.Trim());
         Row(text, box);
     }
@@ -314,6 +319,7 @@ internal class SettingsWindow : Form
             Switch("编辑画布显示极光背景", Draft.EditorSky, b => Draft.EditorSky = b);
             break;
         case "截图":
+            Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 500, n => Draft.HistoryLimit = (int)n);
             Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);
             Info("托盘的「自定义 / 延时截图」可临时调整倒计时，并选择固定尺寸。");
             break;
@@ -364,6 +370,11 @@ internal class SettingsWindow : Form
             TextRow("关闭全部贴图", Draft.ClosePinsKey, x => Draft.ClosePinsKey = x);
             Info("输入 F1、Ctrl+2 等组合，留空可解除绑定。");
             break;
+        case "视觉识别":
+            TextRow("视觉接口完整地址", Draft.VisionEndpoint, x => Draft.VisionEndpoint = x);
+            TextRow("视觉模型名", Draft.VisionModel, x => Draft.VisionModel = x);
+            Info("用于翻译、公式和版面识别。每次点击发送后才会传送当前图片。密钥仅在本次窗口输入。");
+            break;
         case "导入与导出":
             ActionButton(rows, "导出配置…",
                          () =>
@@ -388,7 +399,7 @@ internal class SettingsWindow : Form
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.1  ·  Windows x64");
+            Info("FlyPin  0.2  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }
