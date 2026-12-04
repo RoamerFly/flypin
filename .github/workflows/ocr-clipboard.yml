@@ -4,10 +4,12 @@ on:
     paths:
       - OcrClipboard.cs
       - CaptureTools.cs
+      - Recognition.cs
       - TableGrid.cs
       - RecognizedTable.cs
       - runtime/ocr.cjs
       - tests/TableSmoke.cs
+      - tests/PinSmoke.cs
       - tests/OcrCopySmoke.cs
       - tests/verify-pins.ps1
       - .github/workflows/ocr-clipboard.yml

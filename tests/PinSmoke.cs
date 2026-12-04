@@ -187,6 +187,12 @@ internal static partial class PinSmoke
                                                         }
                                                         var value=new System.Text.StringBuilder(1024);
                                                         GetWindowText(field,value,value.Capacity);
+                                                        if(value.ToString()!=dest)
+                                                        {
+                                                            // IME processing can consume a posted character in a non-interactive session.
+                                                            SetText(field,0xC,IntPtr.Zero,dest);
+                                                            GetWindowText(field,value,value.Capacity);
+                                                        }
                                                         Check(value.ToString()==dest,"Save As filename did not take input");
                                                         System.Threading.Thread.Sleep(150);
                                                     }
