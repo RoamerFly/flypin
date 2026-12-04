@@ -153,7 +153,7 @@ internal partial class Workbench
                     try
                     {
                         if (table)
-                            TableGrid.SaveCells(picker.FileName, grid.Values(false));
+                            TableGrid.SaveCells(picker.FileName, grid.Values(false), grid.Merges);
                         else if (picker.FilterIndex == 1)
                             Recognition.SaveWord(picker.FileName, edit.Text);
                         else
@@ -178,17 +178,20 @@ internal partial class Workbench
                 try
                 {
                     var copyOfSource = new Bitmap(src);
-                    var result = await Task.Run(() =>
+                    string result = "";
+                    TableResult tableResult = null;
+                    await Task.Run(() =>
                     {
                         using (copyOfSource)
                         {
                             if (turns != 0) copyOfSource.RotateFlip((RotateFlipType)turns);
-                            return Recognition.Read(copyOfSource, table);
+                            if (table) tableResult = Recognition.ReadTable(copyOfSource);
+                            else result = Recognition.Read(copyOfSource);
                         }
                     });
                     if (dialog.IsDisposed || !dialog.Visible) return;
                     edit.Text = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
-                    if (table) grid.LoadText(result);
+                    if (table) grid.LoadResult(tableResult);
                     edit.Select(0, 0);
                     edit.ReadOnly = false;
                     busy = false;
@@ -198,15 +201,16 @@ internal partial class Workbench
                         await copyText(edit.Text);
                         return;
                     }
-                    message(string.IsNullOrWhiteSpace(result) ? "未识别到文字，可调整方向再识别"
-                          : table ? "表格识别 · 双击编辑，拖选复制" : "图片转文字 · 可编辑");
+                    message(table ? "表格识别 · 双击编辑，右键编辑多行文字"
+                                  : string.IsNullOrWhiteSpace(result) ? "未识别到文字，可调整方向再识别"
+                                                                    : "图片转文字 · 可编辑");
                 }
                 catch (Exception ex)
                 {
                     if (dialog.IsDisposed || !dialog.Visible) return;
                     busy = false;
                     edit.Clear();
-                    if (table) grid.LoadText("");
+                    if (table) grid.LoadResult(null);
                     refresh();
                     message(ex.Message);
                 }

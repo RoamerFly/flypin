@@ -9,6 +9,8 @@ on:
       - RecognizedTable.cs
       - runtime/ocr.cjs
       - tests/TableSmoke.cs
+      - tests/MergedTableSmoke.cs
+      - tests/check-merged-xlsx.py
       - tests/PinSmoke.cs
       - tests/OcrCopySmoke.cs
       - tests/verify-pins.ps1
@@ -52,3 +54,13 @@ jobs:
           foreach ($file in $receipts) {
             if ((Get-Content $file -Raw).Trim() -ne "已复制识别文字") { throw "Table clipboard unavailable" }
           }
+      - name: Verify merged headers and multiline Excel export
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "merged-checks"
+          ./tests/verify-pins.ps1 -MergedOnly -OutputDirectory $out
+          python -m pip --disable-pip-version-check install openpyxl==3.1.5
+          if ($LASTEXITCODE) { throw "Could not install the independent workbook reader" }
+          $book=Get-ChildItem $out -Recurse -Filter "merged.xlsx" | Select-Object -First 1
+          python ./tests/check-merged-xlsx.py $book.DirectoryName
+          if ($LASTEXITCODE) { throw "Workbook verification failed" }

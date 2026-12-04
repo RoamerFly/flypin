@@ -8,11 +8,34 @@ using System.IO.Compression;
 using System.Security;
 using System.Text;
 using System.Threading.Tasks;
+using System.Linq;
+using System.Web.Script.Serialization;
 
 internal static class Recognition
 {
     public static string Read(Bitmap source, bool table = false)
     {
+        if (!table)
+        {
+            TableLayout unused;
+            return Run(source, false, out unused);
+        }
+        return string.Join("\n", ReadTable(source).Rows.Select(row =>
+            string.Join("\t", row.Select(value => value.Replace("\n", " ")))));
+    }
+    internal static TableResult ReadTable(Bitmap source)
+    {
+        TableLayout layout;
+        var json = Run(source, true, out layout);
+        var rows = new JavaScriptSerializer().Deserialize<string[][]>(json);
+        if (rows == null || rows.Length != layout.Cells.Length ||
+            rows.Where((row, index) => row == null || row.Length != layout.Cells[index].Length).Any())
+            throw new InvalidDataException("文字识别返回的表格尺寸与选区不一致。");
+        return new TableResult(rows, layout.Merges);
+    }
+    static string Run(Bitmap source, bool table, out TableLayout tableLayout)
+    {
+        tableLayout = null;
         string path = Path.Combine(Portable.Temp, "flypin-ocr-" + Guid.NewGuid().ToString("N") + ".png");
         string layout = path + ".json";
         try
@@ -29,7 +52,10 @@ internal static class Recognition
                 }
                 bmp.Save(path, ImageFormat.Png);
                 if (table)
-                    File.WriteAllText(layout, TableGrid.Locate(bmp), new UTF8Encoding(false));
+                {
+                    tableLayout = TableGrid.Locate(bmp);
+                    File.WriteAllText(layout, tableLayout.OcrBounds(), new UTF8Encoding(false));
+                }
             }
             string worker = Path.Combine(Portable.Root, "ocr", "ocr.cjs");
             var info = new ProcessStartInfo(Portable.Tool("node"), "\"" + worker + "\" \"" + path + "\"" +
@@ -55,7 +81,7 @@ internal static class Recognition
                 }
                 if (proc.ExitCode != 0)
                     throw new InvalidOperationException("便携 OCR 识别失败。" + error.Result.Trim());
-                return table ? output.Result.TrimEnd('\r', '\n') : output.Result.Trim();
+                return output.Result.Trim();
             }
         }
         finally

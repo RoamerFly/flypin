@@ -17,16 +17,15 @@ async function main() {
             throw new Error("Could not load local OCR models or image.");
         if (process.argv[3]) {
             const rows = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
-            for (const row of rows) {
-                const cells = row.map(cell => {
-                    if (cell === null) return "";
-                    const [x,y,w,h] = cell;
-                    api.SetPageSegMode(7);
-                    api.SetRectangle(x,y,w,h);
-                    return api.GetUTF8Text().replace(/\s+/g," ").trim();
-                });
-                process.stdout.write(cells.join("\t")+"\n");
-            }
+            const result = rows.map(row => row.map(cell => {
+                if (cell === null) return "";
+                const [x, y, w, h] = cell;
+                api.SetPageSegMode(6);
+                api.SetRectangle(x, y, w, h);
+                return api.GetUTF8Text().split(/\r?\n/).map(line => line.replace(/[^\S\r\n]+/g, " ").trim())
+                    .filter(Boolean).join("\n");
+            }));
+            process.stdout.write(JSON.stringify(result));
         } else {
             api.SetPageSegMode(6);
             process.stdout.write(api.GetUTF8Text());
