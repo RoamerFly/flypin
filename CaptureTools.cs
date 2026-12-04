@@ -158,6 +158,7 @@ internal partial class Workbench
                            BackColor = Aurora.Panel,
                            ForeColor = Aurora.Light,
                            ShowInTaskbar = true };
+        f.HandleCreated += (s, e) => { SetWindowDisplayAffinity(f.Handle, 0x11); };
         foreach (var screen in Screen.AllScreens)
         {
             var w = screen.WorkingArea;
@@ -171,9 +172,6 @@ internal partial class Workbench
                 }
         }
         f.Location = new Point(work.Right - b.Width, work.Bottom - b.Height);
-        // On a full-display capture, Windows removes the controller from captured output.
-        f.HandleCreated += (s, e) =>
-        { SetWindowDisplayAffinity(f.Handle, 0x11); };
         return f;
     }
     [DllImport("user32")]
@@ -208,13 +206,13 @@ internal partial class Workbench
                     if (options.Quick)
                     {
                         status.Text =
-                            QuickRecord(area, save.FileName, options) ? "录制已保存：" + save.FileName : "录制已取消。";
+                            QuickRecord(area, save.FileName, options,prefs) ? "录制已保存：" + save.FileName : "录制已取消。";
                         return;
                     }
                     using (var session = new RecordingSession(area, options))
                     {
                         session.Resume();
-                        if (!RecordSegments(area, session))
+                        if (!RecordSegments(area, session,prefs))
                         {
                             status.Text = "录制已取消。";
                             return;
@@ -227,15 +225,16 @@ internal partial class Workbench
                 });
         }
     }
-    internal static bool QuickRecord(Rectangle area, string file, RecordingOptions options)
+    internal static bool QuickRecord(Rectangle area, string file, RecordingOptions options, Preferences prefs=null)
     {
-        using (var bar = ControlsOutside(area, "FlyPin · 快速 MP4")) using (
+        using (var bar = ControlsOutside(area, "FlyPin · 快速 MP4",RecordingInkToolbar.WindowSize)) using (
             var recorder = new ScreenRecorder(area, file, options)) using (var tick = new Timer { Interval = 200 })
         {
             var info = new Label { Dock = DockStyle.Top, Height = 26 };
             var stop = new SoftButton { Name = "save", Text = "停止并保存", Primary = true,
                                         Bounds = new Rectangle(155, 28, 150, 34) };
             bar.Controls.AddRange(new Control[] { info, stop });
+            var ink=new RecordingInkToolbar(bar,area,prefs);
             bool saving = false;
             Exception error = null;
             stop.Click += async (s, e) =>
@@ -243,6 +242,7 @@ internal partial class Workbench
                 if (saving)
                     return;
                 saving = true;
+                ink.Enabled=false;
                 stop.Enabled = false;
                 tick.Stop();
                 info.Text = "正在保存 MP4…";
@@ -286,16 +286,17 @@ internal partial class Workbench
             return outcome == DialogResult.OK;
         }
     }
-    internal static bool RecordSegments(Rectangle area, RecordingSession session)
+    internal static bool RecordSegments(Rectangle area, RecordingSession session, Preferences prefs=null)
     {
-        using (var bar = ControlsOutside(area, "FlyPin · 录屏")) using (var tick = new Timer { Interval = 180 })
+        using (var bar = ControlsOutside(area, "FlyPin · 录屏",RecordingInkToolbar.WindowSize)) using (var tick = new Timer { Interval = 180 })
         {
             var label = new Label { Dock = DockStyle.Top, Height = 24 };
             var pause = new SoftButton { Name = "pause", Text = "暂停", Bounds = new Rectangle(3, 28, 80, 34) };
-            var restart = new SoftButton { Text = "重录", Bounds = new Rectangle(85, 28, 76, 34) };
+            var restart = new SoftButton { Name = "restart", Text = "重录", Bounds = new Rectangle(85, 28, 76, 34) };
             var stop = new SoftButton { Name = "stop", Text = "停止并剪辑", Primary = true,
                                         Bounds = new Rectangle(165, 28, 138, 34) };
             bar.Controls.AddRange(new Control[] { label, pause, restart, stop });
+            var ink=new RecordingInkToolbar(bar,area,prefs);
             bool changing = false;
             bar.FormClosing += (s, e) =>
             {
@@ -313,7 +314,7 @@ internal partial class Workbench
                 if (changing)
                     return;
                 changing = true;
-                pause.Enabled = restart.Enabled = stop.Enabled = false;
+                ink.Enabled = pause.Enabled = restart.Enabled = stop.Enabled = false;
                 label.Text = "正在处理录制片段…";
                 bool ready = false;
                 try
@@ -328,7 +329,7 @@ internal partial class Workbench
                 finally
                 {
                     changing = false;
-                    pause.Enabled = restart.Enabled = true;
+                    ink.Enabled = pause.Enabled = restart.Enabled = true;
                     stop.Enabled = session.Active || session.Frames > 0;
                 }
                 if (ready)
@@ -346,7 +347,10 @@ internal partial class Workbench
             {
                 if (JadeDialog.Show(bar, "从头录制并放弃前面的片段？", "重新录制", MessageBoxButtons.YesNo) ==
                     DialogResult.Yes)
+                {
+                    ink.ResetMarks();
                     await change(session.Restart, false);
+                }
             };
             stop.Click += async (s, e) => await change(session.Pause, true);
             tick.Tick += (s, e) =>

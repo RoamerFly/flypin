@@ -131,6 +131,11 @@ public partial class Review : IDisposable
             {
                 if (m.Kind == "ellipse")
                     g.DrawEllipse(pen, r);
+                else if (m.Kind == "pen" && m.Stroke != null && m.Stroke.Length == 1)
+                {
+                    using (var dot = new SolidBrush(ink))
+                        g.FillEllipse(dot,m.A.X-pen.Width/2,m.A.Y-pen.Width/2,pen.Width,pen.Width);
+                }
                 else if ((m.Kind == "pen" || m.Kind == "polyline") && m.Stroke != null && m.Stroke.Length > 1)
                 {
                     pen.LineJoin = LineJoin.Round;

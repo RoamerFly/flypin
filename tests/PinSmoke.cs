@@ -126,14 +126,14 @@ internal static partial class PinSmoke
     {
         SaveWithPicker(() => Menu(pin,action),filename);
     }
-    static void SaveWithPicker(Action open, string filename)
+    static void SaveWithPicker(Action open, string filename, int polls=100)
     {
         string dest = Path.Combine(output, filename);
         int process = System.Diagnostics.Process.GetCurrentProcess().Id;
         var choose =
             System.Threading.Tasks.Task.Run(() =>
                                             {
-                                                for (int i = 0; i < 100; i++)
+                                                for (int i = 0; i < polls; i++)
                                                 {
                                                     System.Threading.Thread.Sleep(80);
                                                     IntPtr field = IntPtr.Zero, button = IntPtr.Zero;
@@ -161,6 +161,8 @@ internal static partial class PinSmoke
                                                         IntPtr.Zero);
                                                     if (field == IntPtr.Zero || button == IntPtr.Zero)
                                                         continue;
+                                                    // The shell fills in the initial filename after creating its controls.
+                                                    System.Threading.Thread.Sleep(250);
                                                     SetText(field, 0xC, IntPtr.Zero, dest);
                                                     PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero);
                                                     return;
@@ -169,7 +171,7 @@ internal static partial class PinSmoke
                                             });
         open();
         choose.GetAwaiter().GetResult();
-        Check(File.Exists(dest), "PNG not saved: " + filename);
+        Check(File.Exists(dest), "File not saved: " + dest + " (" + ((Control)Field(app,"status")).Text + ")");
     }
     static Form CapturePin(Bitmap pattern)
     {
@@ -403,6 +405,7 @@ internal static partial class PinSmoke
             };
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if(args[0]=="recording-target") { RunRecordingTarget(); return 0; }
             if (args[0] == "payload")
             {
                 CopyChecks(asm);
@@ -424,6 +427,8 @@ internal static partial class PinSmoke
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
                                      else if (args[0] == "pin-ink-write") WritePinInk();
                                      else if (args[0] == "pin-ink-read") ReadPinInk();
+                                     else if (args[0]=="recording-quick" || args[0]=="recording-edited")
+                                         RecordWithInk(args[0]=="recording-quick");
                                      else throw new ArgumentException("Unknown phase");
                                      Tray("退出 FlyPin");
                                      code = 0;

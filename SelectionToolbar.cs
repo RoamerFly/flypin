@@ -67,6 +67,7 @@ internal partial class Selector
         if (toolbar == null)
         {
             toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
+            toolbar.Paint += PaintToolbarDividers;
             BuildInkTools();
             AddAction("编辑", CaptureAction.Edit, "\uE8A7", primary==CaptureAction.Edit ? "Enter" : "");
             AddAction("复制", CaptureAction.Copy, "\uE8C8", "Ctrl+C");
@@ -92,6 +93,17 @@ internal partial class Selector
             shortcut.Length==0 ? title : title+"（"+shortcut+"）", () => Complete(action));
         button.Primary=action==CaptureAction.Ask;
     }
+    bool StartsIconGroup(Control button)
+    {
+        return !TextButtons && (button.Name=="actionEdit" || button.Name=="toolbarOptions");
+    }
+    void PaintToolbarDividers(object sender,PaintEventArgs e)
+    {
+        using(var pen=new Pen(Aurora.Edge))
+            foreach(Control button in toolbar.Controls)
+                if(StartsIconGroup(button) && button.Left>5)
+                    e.Graphics.DrawLine(pen,button.Left-5,button.Top+9,button.Left-5,button.Bottom-9);
+    }
     void PlaceToolbar()
     {
         PositionInkCanvas();
@@ -100,7 +112,9 @@ internal partial class Selector
         int available=Math.Max(96,bounds.Width-4), left=5, top=4, longest=0;
         foreach(Control button in toolbar.Controls)
         {
-            if(left>5 && left+button.Width+5>available){ left=5; top+=40; }
+            int gap=StartsIconGroup(button) ? 7 : 0;
+            if(left>5 && left+gap+button.Width+5>available){ left=5; top+=40; }
+            else if(left>5) left+=gap;
             button.Location=new Point(left,top);
             left+=button.Width+3;
             longest=Math.Max(longest,left+2);
@@ -124,6 +138,7 @@ internal partial class Selector
         toolbar.Location = new Point(x, Math.Max(bounds.Top, y));
         toolbar.Show();
         toolbar.BringToFront();
+        toolbar.Invalidate();
     }
 
     void Complete(CaptureAction action)

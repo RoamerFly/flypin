@@ -18,6 +18,24 @@ internal static partial class PinSmoke
         InkOption(f,"序号");
         Drag(layer,0x201,1,new Point(262,136),new Point(262,136));
         WindowImage(f,"inline-annotations.png");
+          var modeButton=(Button)f.Controls.Find("toolbarOptions",true).Single();
+          var selection=Field(f,"selected");
+          using(var before=new Bitmap(layer.Width,layer.Height))
+          {
+              layer.DrawToBitmap(before,layer.ClientRectangle);
+              foreach(int index in new[]{1,0})
+              {
+                  modeButton.PerformClick();
+                  modeButton.ContextMenuStrip.Items[index].PerformClick();
+                  modeButton.ContextMenuStrip.Close();
+                  Check(selection.Equals(Field(f,"selected")),"changing mode moved the selection");
+                  using(var after=new Bitmap(layer.Width,layer.Height))
+                  {
+                      layer.DrawToBitmap(after,layer.ClientRectangle);
+                      Match(before,after,"mode switch changed annotated pixels");
+                  }
+              }
+          }
         foreach(string tool in new[]{"椭圆","高亮","马赛克","画笔","实色遮挡"})
         {
             InkOption(f,tool);
