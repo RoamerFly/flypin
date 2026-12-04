@@ -30,7 +30,7 @@ try {
     }
     $digest = (Get-FileHash -LiteralPath $archive).Hash
     $member = 'ffmpeg-8.1.1-full_build'
-    if ($digest -eq '49B28C5F16ADD40239A66949973458769B7056FB7752C30AC0D53389D09A552') {
+    if ($digest -eq '49B28C5F16ADDD40239A66949973458769B7056FB7752C30AC0D53389D09A552') {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [void](New-Item -ItemType Directory (Join-Path $stage 'bin'))
         $zip = [IO.Compression.ZipFile]::OpenRead($archive)
