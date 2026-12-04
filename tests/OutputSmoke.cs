@@ -14,7 +14,7 @@ internal static partial class PinSmoke
             Children(settings).OfType<Button>().Single(b=>b.Text=="保存").PerformClick();
             var boxes=Children(settings).OfType<TextBox>().ToArray();
             boxes.Single(b=>b.Text=="").Text=dir;
-            boxes.Single(b=>b.Text.Contains("FlyPin_")).Text="选区_%width%x%height%.png";
+            boxes.Single(b=>b.AccessibleName=="文件名模板").Text="选区_%width%x%height%.png";
             var notify=Children(settings).Single(c=>c.AccessibleName=="保存后通知，点击定位文件");
             notify.GetType().GetProperty("Checked").SetValue(notify,false,null);
             Children(settings).OfType<Button>().Single(b=>b.Text=="应用设置").PerformClick();
@@ -68,7 +68,7 @@ internal static partial class PinSmoke
             OnLayoutWindow(f=>f.GetType().Name=="SettingsWindow",settings=>{
                 Children(settings).OfType<Button>().Single(b=>b.Text=="保存").PerformClick();
                 Children(settings).OfType<TextBox>().Single(b=>b.Text.StartsWith("选区_")).Text="替换_%width%.tif";
-                var policy=Children(settings).Single(c=>c.Text=="添加数字后缀");
+                var policy=Children(settings).Single(c=>c.AccessibleName=="快速保存重名处理");
                 policy.GetType().GetProperty("SelectedIndex").SetValue(policy,1,null);
                 Children(settings).OfType<Button>().Single(b=>b.Text=="应用设置").PerformClick();
             });

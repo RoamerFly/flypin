@@ -172,6 +172,7 @@ internal partial class Workbench
                     result.Text = "正在识别…";
                     using (var img = source.Image(true))
                     {
+                        Archive(source,mode.SelectedIndex==0 ? ArchiveEvent.Translate : ArchiveEvent.Ocr,img);
                         string text =
                             await Vision.Request(img, endpoint.Text, model.Text, secret.Text, prompt, cancel.Token);
                         if (dialog.IsDisposed)

@@ -28,6 +28,7 @@ public class ReviewInfo
 }
 public partial class Review : IDisposable
 {
+    internal bool PendingArchive;
     public Bitmap Before, After;
     public ReviewInfo Info = new ReviewInfo();
     public List<Rectangle> Changes = new List<Rectangle>();

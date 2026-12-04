@@ -20,6 +20,11 @@ public class Preferences
     public string CaptureToolbarLayout="";
     public string QuickFolder="", QuickName=ImageOutput.DefaultName;
     public bool QuickOverwrite, QuickNotify=true;
+    public bool AutoSave, AutoOverwrite, AutoClean;
+    public int AutoCleanDays=7;
+    public ArchiveEvent AutoEvents=ArchiveEvent.All;
+    public string AutoFolder=@"env\data\自动保存", AutoName=ImageOutput.DefaultName;
+    internal string ArchiveDirectory {get {return ImageOutput.Folder(string.IsNullOrWhiteSpace(AutoFolder) ? @"env\data\自动保存" : AutoFolder);}}
     public int HistoryLimit = 30;
     public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
@@ -91,6 +96,10 @@ public class Preferences
     {
         ImageOutput.Name(QuickName,new Size(320,180),DateTime.Now);
         ImageOutput.Folder(QuickFolder);
+        ImageOutput.Name(AutoName,new Size(320,180),DateTime.Now);
+        Path.GetFullPath(ArchiveDirectory);
+        if(AutoCleanDays<1 || AutoCleanDays>365 || (AutoEvents & ~ArchiveEvent.All)!=0)
+            throw new InvalidDataException("自动保存设置超出允许范围。");
         if (GuideMode < 0 || GuideMode > 2 || MagnifierZoom < 1 || MagnifierZoom > 100 || PenWidth < 1 || PenWidth > 128 || MosaicSize < 2 || MosaicSize > 128 || HistoryLimit < 0 ||
             HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 ||
             PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
@@ -136,7 +145,7 @@ public class Preferences
     }
 }
 
-internal class SettingsWindow : AuroraWindow
+internal partial class SettingsWindow : AuroraWindow
 {
     internal Preferences Draft;
     internal bool AutoStart;
@@ -292,7 +301,7 @@ internal class SettingsWindow : AuroraWindow
     }
     void TextRow(string text, string value, Action<string> apply)
     {
-        var box = new TextBox { Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 512 };
+        var box = new TextBox { AccessibleName=text, Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 512 };
         box.TextChanged += (s, e) => apply(box.Text.Trim());
         Row(text, new JadeField(box));
     }
@@ -412,10 +421,11 @@ internal class SettingsWindow : AuroraWindow
             Row("选择快速保存目录",quickDir);
             rows.Controls.Add(preview); showPath();
             Info("文件名支持日期时间、%width%、%height% 和 %uuid%。相对目录从 FlyPin.exe 所在位置计算。");
-            var duplicate=new JadeSelect("添加数字后缀","覆盖同名文件"){SelectedIndex=Draft.QuickOverwrite?1:0};
+            var duplicate=new JadeSelect("添加数字后缀","覆盖同名文件"){AccessibleName="快速保存重名处理",SelectedIndex=Draft.QuickOverwrite?1:0};
             duplicate.SelectedIndexChanged+=(s,e)=>Draft.QuickOverwrite=duplicate.SelectedIndex==1;
             Row("遇到同名文件",duplicate);
             Switch("保存后通知，点击定位文件",Draft.QuickNotify,b=>Draft.QuickNotify=b);
+            AddAutoSaveSettings();
             break;
         case "标注":
             var color = new SoftButton { Swatch = Color.FromArgb(Draft.InkArgb), Text = "#" + (Draft.InkArgb & 0xffffff).ToString("X6") };
@@ -475,7 +485,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.18  ·  Windows x64");
+            Info("FlyPin  0.19  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

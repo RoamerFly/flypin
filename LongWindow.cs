@@ -201,12 +201,8 @@ internal partial class Workbench
             {
                 reset(first);
                 tick.Start();
-                if (bar.ShowDialog() != DialogResult.OK)
-                    return null;
-                var result = stitch.Finish();
-                if (horizontal)
-                    result.RotateFlip(RotateFlipType.Rotate270FlipNone);
-                return result;
+                bool accepted=bar.ShowDialog()==DialogResult.OK;
+                return FinishLongResult(stitch,horizontal,hasScroll,accepted);
             }
             finally
             {
@@ -217,5 +213,16 @@ internal partial class Workbench
                     preview.Image.Dispose();
             }
         }
+    }
+    Bitmap FinishLongResult(LongCapture stitch,bool horizontal,bool hasScroll,bool accepted)
+    {
+        bool archive=WantsArchive(ArchiveEvent.Long);
+        if(!accepted && !(archive && hasScroll)) return null;
+        var result=stitch.Finish();
+        if(horizontal) result.RotateFlip(RotateFlipType.Rotate270FlipNone);
+        if(archive) SaveArchive(result);
+        if(accepted) return result;
+        result.Dispose();
+        return null;
     }
 }

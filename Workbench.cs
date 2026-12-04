@@ -652,6 +652,7 @@ internal partial class Workbench : Form
                     action = sel.ActionTaken;
                     selectionBounds = sel.Result;
                     fresh = sel.CaptureReview();
+                    fresh.PendingArchive=true;
                     fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
                     fresh.Info.Captured = DateTime.Now;
                 }
@@ -674,6 +675,7 @@ internal partial class Workbench : Form
                     switch (action)
                     {
                     case CaptureAction.Copy:
+                        Archive(fresh,ArchiveEvent.Copy,fresh.Before);
                         Pin.CopyToClipboard(fresh.Before);
                         status.Text = "截图已复制。";
                         break;
@@ -684,6 +686,7 @@ internal partial class Workbench : Form
                         Export(fresh);
                         break;
                     case CaptureAction.QuickSave:
+                        Archive(fresh,ArchiveEvent.Save,fresh.Before);
                         SaveQuickImage(fresh.Before);
                         break;
                     case CaptureAction.Print:
@@ -699,6 +702,7 @@ internal partial class Workbench : Form
                         AskScreenshot(fresh.Before);
                         break;
                     case CaptureAction.CopyText:
+                        Archive(fresh,ArchiveEvent.Ocr,fresh.Before);
                         RecognizeImage(fresh.Before,false,true);
                         break;
                     case CaptureAction.Translate:
@@ -708,6 +712,7 @@ internal partial class Workbench : Form
                 }
                 return;
             }
+            Archive(fresh,ArchiveEvent.Edit);
             Replace(fresh, false);
             Reveal();
             status.Text = "已截图。可标注、复制或保存为基准，稍后复拍。";
@@ -771,6 +776,7 @@ internal partial class Workbench : Form
     }
     Pin PinReview(Review source)
     {
+        Archive(source,ArchiveEvent.Pin);
         if (source.After != null) return PinImage(source.Image(true));
         var pin = AddPin(new Bitmap(source.Before));
         pin.LoadMarks(source.Info.Marks);
@@ -784,7 +790,11 @@ internal partial class Workbench : Form
     }
     void CopyImage()
     {
-        using (var img = review.Image(true)) Pin.CopyToClipboard(img);
+        using (var img = review.Image(true))
+        {
+            Archive(review,ArchiveEvent.Copy,img);
+            Pin.CopyToClipboard(img);
+        }
         status.Text = "截图已复制。";
     }
     void CopyFeedback()
@@ -808,7 +818,7 @@ internal partial class Workbench : Form
         using(var image=review.Sheet())
         {
             if(print) ImageOutput.Print(this,image);
-            else SaveQuickImage(image);
+            else {Archive(review,ArchiveEvent.Save,image);SaveQuickImage(image);}
         }
     }
     void SaveQuickImage(Bitmap image)
@@ -825,6 +835,7 @@ internal partial class Workbench : Form
     }
     void Export(Review source)
     {
+        Archive(source,ArchiveEvent.Save);
         using (var dialog = new SaveFileDialog {
             InitialDirectory = prefs.ExportDirectory,
             Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 位图|*.bmp|TIFF 图片|*.tif|GIF 静态图片|*.gif|PDF 文档|*.pdf",

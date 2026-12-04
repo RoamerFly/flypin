@@ -130,7 +130,7 @@ internal static partial class PinSmoke
     static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int capacity);
     static void SaveWithPicker(Action open, string filename, int polls=100,bool printOutput=false)
     {
-        string dest = Path.Combine(output, filename);
+        string dest = filename==null ? null : Path.Combine(output, filename);
         int process = System.Diagnostics.Process.GetCurrentProcess().Id;
         var choose =
             System.Threading.Tasks.Task.Run(() =>
@@ -160,7 +160,7 @@ internal static partial class PinSmoke
                                                                                  int id = GetDlgCtrlID(child);
                                                                                  if (kind == "Edit" && id == 1001)
                                                                                      field = child;
-                                                                                 if (kind == "Button" && id == 1)
+                                                                                 if (kind == "Button" && id == (dest==null ? 2 : 1))
                                                                                      button = child;
                                                                                  return true;
                                                                              },
@@ -172,7 +172,7 @@ internal static partial class PinSmoke
                                                         continue;
                                                     // The shell fills in the initial filename after creating its controls.
                                                     System.Threading.Thread.Sleep(250);
-                                                    SetText(field, 0xC, IntPtr.Zero, dest);
+                                                    if(dest!=null) SetText(field, 0xC, IntPtr.Zero, dest);
                                                     PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero);
                                                     return;
                                                 }
@@ -180,7 +180,7 @@ internal static partial class PinSmoke
                                             });
         open();
         choose.GetAwaiter().GetResult();
-        Check(File.Exists(dest), "File not saved: " + dest + " (" + ((Control)Field(app,"status")).Text + ")");
+        if(dest!=null) Check(File.Exists(dest), "File not saved: " + dest + " (" + ((Control)Field(app,"status")).Text + ")");
     }
     static Form CapturePin(Bitmap pattern)
     {
@@ -437,6 +437,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
                                      else if (args[0] == "refresh" || args[0]=="refresh-default") RefreshChecks(args[0]=="refresh-default");
                                      else if (args[0]=="layout-write" || args[0]=="layout-read") LayoutChecks(args[0]=="layout-read");
+                                     else if(args[0]=="archive-write" || args[0]=="archive-read") ArchiveChecks(args[0]=="archive-read");
                                      else if(args[0]=="guides") GuideChecks();
                                      else if(args[0]=="output") OutputChecks();
                                      else if (args[0] == "pin-ink-write") WritePinInk();

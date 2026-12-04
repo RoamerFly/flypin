@@ -247,6 +247,13 @@ internal static class ScrollSmoke
             var review = (Review)app.GetType().GetField("review", Members).GetValue(app);
             var actual = review.Before;
             actual.Save(Path.Combine(output, name + ".png"), ImageFormat.Png);
+            var backup=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/archives",actual.Width+"x"+actual.Height+".png");
+            using(var archived=new Bitmap(backup))
+            {
+                Check(archived.Size==actual.Size,"archive size");
+                for(int y=0;y<actual.Height;y++) for(int x=0;x<actual.Width;x++)
+                    Check(archived.GetPixel(x,y).ToArgb()==actual.GetPixel(x,y).ToArgb(),"long archive differs");
+            }
             using (var expected = new Bitmap(Artifact(horizontal, "-expected.png")))
             {
                 Check(actual.Size == new Size(expected.Width - (trim ? 37 : 0), expected.Height),

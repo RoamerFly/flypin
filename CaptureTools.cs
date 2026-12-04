@@ -75,7 +75,11 @@ internal partial class Workbench
     }
     void Recognize(bool table)
     {
-        using (var src = review.Image(true)) RecognizeImage(src,table,false);
+        using (var src = review.Image(true))
+        {
+            Archive(review,ArchiveEvent.Ocr,src);
+            RecognizeImage(src,table,false);
+        }
     }
     void RecognizeImage(Bitmap src,bool table,bool copyOnSuccess)
     {

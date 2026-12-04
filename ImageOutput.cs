@@ -18,7 +18,7 @@ internal static class ImageOutput
     }
     internal static string Name(string template,Size size,DateTime time)
     {
-        if(string.IsNullOrWhiteSpace(template)) throw new InvalidDataException("请填写快速保存文件名。");
+        if(string.IsNullOrWhiteSpace(template)) throw new InvalidDataException("请填写保存文件名。");
         string name=tokens.Replace(template,m=>{
             if(m.Value=="$$") return "$";
             if(m.Value=="%%") return "%";
@@ -52,8 +52,11 @@ internal static class ImageOutput
     }
     internal static string QuickSave(Bitmap image,Preferences prefs)
     {
-        string name=Name(prefs.QuickName,image.Size,DateTime.Now);
-        string dir=Folder(prefs.QuickFolder);
+        return SaveFile(image,Folder(prefs.QuickFolder),prefs.QuickName,prefs.QuickOverwrite);
+    }
+    internal static string SaveFile(Bitmap image,string dir,string template,bool overwrite)
+    {
+        string name=Name(template,image.Size,DateTime.Now);
         Directory.CreateDirectory(dir);
         string stem=Path.GetFileNameWithoutExtension(name),ext=Path.GetExtension(name);
         string temp=Path.Combine(dir,".flypin-"+Guid.NewGuid().ToString("N")+".tmp");
@@ -69,7 +72,7 @@ internal static class ImageOutput
                 {
                     int code=ex.HResult & 65535;
                     if(code!=80 && code!=183) throw;
-                    if(prefs.QuickOverwrite){File.Replace(temp,dest,null);return dest;}
+                    if(overwrite){File.Replace(temp,dest,null);return dest;}
                 }
             }
         }
