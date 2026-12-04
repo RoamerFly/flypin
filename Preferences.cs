@@ -15,6 +15,8 @@ public class Preferences
     public int PenWidth = 62, MosaicSize = 28;
     public int FeedbackFormat;
     public bool CaptureTextButtons, CaptureCursor;
+    public int GuideMode, MagnifierZoom=11;
+    public bool GuideCursor=true, GuideCenter=true, GuideEdges=true, GuideMagnifier=true, GuideThirds;
     public string CaptureToolbarLayout="";
     public string QuickFolder="", QuickName=ImageOutput.DefaultName;
     public bool QuickOverwrite, QuickNotify=true;
@@ -89,7 +91,7 @@ public class Preferences
     {
         ImageOutput.Name(QuickName,new Size(320,180),DateTime.Now);
         ImageOutput.Folder(QuickFolder);
-        if (PenWidth < 1 || PenWidth > 128 || MosaicSize < 2 || MosaicSize > 128 || HistoryLimit < 0 ||
+        if (GuideMode < 0 || GuideMode > 2 || MagnifierZoom < 1 || MagnifierZoom > 100 || PenWidth < 1 || PenWidth > 128 || MosaicSize < 2 || MosaicSize > 128 || HistoryLimit < 0 ||
             HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 ||
             PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
             float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
@@ -357,6 +359,16 @@ internal class SettingsWindow : AuroraWindow
             Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 500, n => Draft.HistoryLimit = (int)n);
             Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);
             Info("托盘的「自定义 / 延时截图」可临时调整倒计时，并选择固定尺寸。");
+            Group("选区辅助线");
+            var guides=new JadeSelect("按住 Alt 显示","始终显示","关闭") {AccessibleName="显示辅助线",SelectedIndex=Draft.GuideMode};
+            guides.SelectedIndexChanged+=(s,e)=>Draft.GuideMode=guides.SelectedIndex;
+            Row("显示辅助线",guides);
+            Switch("光标十字线",Draft.GuideCursor,b=>Draft.GuideCursor=b);
+            Switch("选区中心线",Draft.GuideCenter,b=>Draft.GuideCenter=b);
+            Switch("选区边缘延长线",Draft.GuideEdges,b=>Draft.GuideEdges=b);
+            Switch("三分构图网格",Draft.GuideThirds,b=>Draft.GuideThirds=b);
+            Switch("光标放大镜",Draft.GuideMagnifier,b=>Draft.GuideMagnifier=b);
+            Number("放大倍数",Draft.MagnifierZoom,1,100,n=>Draft.MagnifierZoom=(int)n);
             Group("长截图");
             var axis=new JadeSelect("向下滚动","向右滚动") { AccessibleName="默认拼接方向", SelectedIndex=Draft.LongHorizontal ? 1 : 0 };
             axis.SelectedIndexChanged+=(s,e)=>Draft.LongHorizontal=axis.SelectedIndex==1;
@@ -463,7 +475,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.17  ·  Windows x64");
+            Info("FlyPin  0.18  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

@@ -21,6 +21,7 @@ internal partial class Canvas : Control
     readonly Image sky;
     readonly SoftButton capture, open;
     public event Action CaptureRequested, OpenRequested;
+    internal event Action<Graphics> PaintCaptureGuides;
     readonly bool captureSurface;
     readonly Pin pinSurface;
     internal Canvas(Pin pin) : this(true) { pinSurface = pin; }
@@ -160,6 +161,7 @@ internal partial class Canvas : Control
             g.Restore(saved);
         }
         PaintGesture(g,z);
+        if(PaintCaptureGuides!=null) PaintCaptureGuides(g);
         g.Restore(state);
     }
     void PaintGesture(Graphics g, float z)

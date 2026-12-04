@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
@@ -26,6 +26,7 @@ if($RecordingInkOnly){
 if($RefreshOnly){$phases='refresh','refresh-default'}
 if($LayoutOnly){$phases='layout-write','layout-read'}
 if($OutputOnly){$phases='output'}
+if($GuidesOnly){$phases='guides'}
 foreach ($phase in $phases){
     $fixture=$null
     if($phase -eq 'layout-read'){
@@ -73,6 +74,7 @@ foreach ($phase in $phases){
         }
     }
 }
+if($GuidesOnly){Get-Content (Join-Path $run 'guides.txt');$run;return}
 if($LayoutOnly){Get-Content (Join-Path $run 'layout-*.txt');$run;return}
 if($OutputOnly){
     $pdf=Join-Path $run '系统打印.pdf'

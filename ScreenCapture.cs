@@ -283,6 +283,7 @@ internal partial class Selector : Form
         KeyPreview = true;
         Font = AuroraWindow.UiFont;
         CollectWindows();
+        if(previous==null) InitializeGuides();
         KeyDown += (s, e) =>
         {
             if (e.KeyCode == Keys.Escape)
@@ -313,12 +314,6 @@ internal partial class Selector : Form
             if (e.KeyCode == Keys.F2)
             {
                 elements = !elements;
-                Invalidate();
-                return;
-            }
-            if (e.KeyCode == Keys.M)
-            {
-                magnifier = !magnifier;
                 Invalidate();
                 return;
             }
@@ -503,6 +498,7 @@ internal partial class Selector : Form
         if (!selected.IsEmpty)
         {
             PaintSelection(g);
+            PaintGuides(g,selected);
             PaintKeyGuide(g);
             return;
         }
@@ -542,24 +538,7 @@ internal partial class Selector : Form
                    (mode == 3 || mode == 4 ? "  · Enter 完成" : "") + "  ·  #" +
                    (rgb.ToArgb() & 0xffffff).ToString("X6");
         }
-        if (magnifier && ClientRectangle.Contains(mouse))
-        {
-            int radius = 7, cell = 7, side = (2 * radius + 1) * cell;
-            int left = mouse.X + side + 24 <= Width ? mouse.X + 18 : mouse.X - side - 18;
-            int top = mouse.Y - side - 8 >= 0 ? mouse.Y - side - 8 : mouse.Y + 52;
-            var state = g.Save();
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
-            g.FillRectangle(Brushes.Black, left, top, side, side);
-            var source = Rectangle.Intersect(
-                ClientRectangle, new Rectangle(mouse.X - radius, mouse.Y - radius, 2 * radius + 1, 2 * radius + 1));
-            var dst =
-                new Rectangle(left + (source.Left - mouse.X + radius) * cell,
-                              top + (source.Top - mouse.Y + radius) * cell, source.Width * cell, source.Height * cell);
-            g.DrawImage(frame, dst, source, GraphicsUnit.Pixel);
-            using (var edge = new Pen(Aurora.Mint)) g.DrawRectangle(edge,left + radius * cell,top + radius * cell,cell,cell);
-            g.Restore(state);
-        }
+        PaintGuides(g,r);
         int tipWidth = Math.Min(Width, TextRenderer.MeasureText(hint, Font).Width + 16);
         PaintKeyGuide(g);
         var pos = new Point(Math.Max(0, Math.Min(Width - tipWidth, mouse.X + 14)),

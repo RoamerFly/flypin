@@ -165,6 +165,12 @@ internal partial class Selector
         if(previous==null && key==Keys.F5) { BeginLiveView(); return true; }
         if(liveView && key==Keys.Escape) { FinishLiveView(false); return true; }
         if(liveView) return true;
+        if(previous==null && key==Keys.M)
+        {
+            magnifier=!magnifier;
+            Invalidate(true);
+            return true;
+        }
         if(previous==null && key==Keys.Oemtilde) { ShowCapturedCursor(!includeCursor); return true; }
         if(previous==null && (key==Keys.W || key==Keys.A || key==Keys.S || key==Keys.D))
         {

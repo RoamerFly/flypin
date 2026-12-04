@@ -94,10 +94,10 @@ internal partial class Selector
         PlaceToolbar();
         Invalidate();
     }
-    static readonly string[] BeforeKeys={"WASD","微移鼠标","Tab","切换选区形状","F2","切换元素吸附","M","显示放大镜","C","复制 HEX 色值","F5","刷新画面","Esc","取消截图"};
-    static readonly string[] AfterKeys={"方向键","微移选区","Ctrl+C","复制截图","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
+    static readonly string[] BeforeKeys={"WASD","微移鼠标","Tab","切换选区形状","F2","切换元素吸附","Alt","显示辅助线","M","切换放大镜","C","复制 HEX 色值","F5","刷新画面","Esc","取消截图"};
+    static readonly string[] AfterKeys={"方向键","微移选区","Shift+C","识字并复制","Alt","显示辅助线","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
     static readonly string[] ShapeKeys={"方向键","微移选区","Ctrl+C","复制截图","Ctrl+S","导出截图","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
-    static readonly string[] InkKeys={"Ctrl+Z","撤销标注","Ctrl+Y","重做标注","Ctrl+C","复制标注图","Ctrl+S","导出标注图","Esc","结束当前操作"};
+    static readonly string[] InkKeys={"Ctrl+Z","撤销标注","Ctrl+Y","重做标注","Ctrl+Shift+Z","清除所有标注","Ctrl+C","复制标注图","Ctrl+S","导出标注图","Esc","结束当前操作"};
     void PaintKeyGuide(Graphics g)
     {
         if(previous!=null || dragging || grip!=Grip.None) return;
@@ -105,7 +105,15 @@ internal partial class Selector
         var point=staged ? PointToScreen(Desktop.Center(selected)) : Cursor.Position;
         var monitor=Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(point).Bounds));
         var rows=staged ? (CurrentInkTool.Length != 0 ? InkKeys : Masked ? ShapeKeys : AfterKeys) : BeforeKeys;
-        int rowHeight=Math.Max(24,Font.Height+6),w=Math.Max(174,TextRenderer.MeasureText("Ctrl+T　　长截图 / 录屏",Font).Width+26),h=rowHeight*(rows.Length/2)+12;
+        int rowHeight=Math.Max(24,Font.Height+6),capWidth=62,labelWidth=0,visibleRows=0;
+        for(int i=0;i<rows.Length;i+=2)
+        {
+            if(rows[i]=="Alt" && InkPreferences.GuideMode!=0) continue;
+            visibleRows++;
+            capWidth=Math.Max(capWidth,TextRenderer.MeasureText(rows[i],Font).Width+8);
+            labelWidth=Math.Max(labelWidth,TextRenderer.MeasureText(rows[i+1],Font).Width);
+        }
+        int w=capWidth+labelWidth+24,h=rowHeight*visibleRows+12;
         if(monitor.Width<w+24 || monitor.Height<h+24) return;
         int l=monitor.Left+12,r=monitor.Right-12-w,t=monitor.Top+12,b=monitor.Bottom-12-h;
         foreach(var corner in new[]{new Point(l,b),new Point(r,b),new Point(l,t),new Point(r,t)})
@@ -115,14 +123,16 @@ internal partial class Selector
             if(!staged && box.Contains(PointToClient(point))) continue;
             using(var path=Aurora.Rounded(box,11))
             using(var bg=new SolidBrush(Color.FromArgb(225,Aurora.Night))) g.FillPath(bg,path);
+            int y=box.Top+6;
             for(int i=0;i<rows.Length;i+=2)
             {
-                int y=box.Top+6+i/2*rowHeight;
-                var cap=new Rectangle(box.Left+8,y+2,62,rowHeight-4);
+                if(rows[i]=="Alt" && InkPreferences.GuideMode!=0) continue;
+                var cap=new Rectangle(box.Left+8,y+2,capWidth,rowHeight-4);
                 using(var path=Aurora.Rounded(cap,5))
                 using(var ink=new SolidBrush(Aurora.Field)) g.FillPath(ink,path);
                 TextRenderer.DrawText(g,rows[i],Font,cap,Aurora.Mint,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g,rows[i+1],Font,new Rectangle(cap.Right+5,y,w-81,rowHeight),Aurora.Light,TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g,rows[i+1],Font,new Rectangle(cap.Right+5,y,labelWidth+2,rowHeight),Aurora.Light,TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+                y+=rowHeight;
             }
             break;
         }
@@ -131,6 +141,7 @@ internal partial class Selector
     {
         if(disposing)
         {
+            if(guideTimer!=null) guideTimer.Dispose();
             toolbarTips.Dispose();
             if (inkMenu!=null) inkMenu.Dispose();
             ResetOverlayInk();

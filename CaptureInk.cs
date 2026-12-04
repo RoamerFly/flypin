@@ -77,6 +77,7 @@ internal partial class Selector
             overlayInk = new Review { Before=frame };
             inkCanvas = new Canvas(true) { Model=overlayInk, Name="captureInkCanvas", AccessibleName="选区标注画布",
                 Cursor=Cursors.Cross, TabStop=false, Visible=false };
+            inkCanvas.PaintCaptureGuides += g=>PaintGuides(g,selected);
             inkCanvas.Added += mark => {
                 InkPreferences.StyleMark(mark);
                 overlayInk.EditMarks(overlayInk.Info.Marks.Count, 0, mark);
