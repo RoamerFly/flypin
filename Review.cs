@@ -9,12 +9,13 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml.Serialization;
 
-public class Mark
+public partial class Mark
 {
     public string Kind, Text;
     public Point A, B;
     public Point[] Stroke;
     public int BlockSize = 12;
+    public bool CustomFill;
     public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
     public float TextSize = 16.603f;
 }
@@ -25,7 +26,7 @@ public class ReviewInfo
     public DateTime Captured, Repeated;
     public List<Mark> Marks = new List<Mark>();
 }
-public class Review : IDisposable
+public partial class Review : IDisposable
 {
     public Bitmap Before, After;
     public ReviewInfo Info = new ReviewInfo();
@@ -109,11 +110,12 @@ public class Review : IDisposable
             }
         }
     }
-    public void DrawMarks(Graphics g, Bitmap source = null)
+    public void DrawMarks(Graphics g, Bitmap source = null, Mark replaced = null, Mark preview = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        foreach (var m in Info.Marks)
+        foreach (var stored in Info.Marks)
         {
+            var m = stored == replaced && preview != null ? preview : stored;
             var r = Desktop.Between(m.A, m.B);
             var ink = Color.FromArgb(m.ColorArgb);
             using (var pen = new Pen(m.Kind == "ignore" ? Color.SteelBlue : ink,
@@ -121,7 +123,7 @@ public class Review : IDisposable
             {
                 if (m.Kind == "ellipse")
                     g.DrawEllipse(pen, r);
-                else if (m.Kind == "pen" && m.Stroke != null && m.Stroke.Length > 1)
+                else if ((m.Kind == "pen" || m.Kind == "polyline") && m.Stroke != null && m.Stroke.Length > 1)
                 {
                     pen.LineJoin = LineJoin.Round;
                     g.DrawLines(pen, m.Stroke);
@@ -129,7 +131,8 @@ public class Review : IDisposable
                 else if (m.Kind == "highlight" || m.Kind == "cover")
                 {
                     using (var brush =
-                               new SolidBrush(m.Kind == "cover" ? Color.Black : Color.FromArgb(94, 85, 255, 127)))
+                               new SolidBrush(m.Kind == "cover" ? (m.CustomFill ? Color.FromArgb(255,ink) : Color.Black)
+                                   : Color.FromArgb(94,m.CustomFill ? ink : Color.FromArgb(85,255,127))))
                         g.FillRectangle(brush, r);
                 }
                 else if (m.Kind == "mosaic")
@@ -271,7 +274,14 @@ public class Review : IDisposable
     }
     static void WritePng(ZipArchive z, string name, Bitmap img)
     {
-        using (var s = z.CreateEntry(name, CompressionLevel.NoCompression).Open()) img.Save(s, ImageFormat.Png);
+        // GDI+ seeks while encoding. A ZIP entry is forward-only and may pump STA paint
+        // messages from its COM stream adapter while the displayed image is still locked.
+        using (var png = new MemoryStream())
+        {
+            using (var snapshot = (Bitmap)img.Clone()) snapshot.Save(png, ImageFormat.Png);
+            png.Position = 0;
+            using (var entry = z.CreateEntry(name, CompressionLevel.NoCompression).Open()) png.CopyTo(entry);
+        }
     }
     static Bitmap ReadPng(ZipArchive z, string name)
     {

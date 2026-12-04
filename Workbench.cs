@@ -7,7 +7,7 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-internal class Canvas : Control
+internal partial class Canvas : Control
 {
     public Review Model;
     public string Tool = "";
@@ -121,17 +121,17 @@ internal class Canvas : Control
             using (var p = new Pen(Color.Teal, 2 / z)) g.DrawLine(p, divider, 0, divider, h);
         }
         if (Model.After == null)
-            Model.DrawMarks(g);
+            Model.DrawMarks(g, Model.Before, Selected, preview);
         else
         {
             var saved = g.Save();
             int divider = w * Split / 100;
             g.SetClip(new Rectangle(0, 0, divider, h));
-            Model.DrawMarks(g, Model.Before);
+            Model.DrawMarks(g, Model.Before, Selected, preview);
             g.Restore(saved);
             saved = g.Save();
             g.SetClip(new Rectangle(divider, 0, w - divider, h));
-            Model.DrawMarks(g, Model.After);
+            Model.DrawMarks(g, Model.After, Selected, preview);
             g.Restore(saved);
         }
         if (drag)
@@ -148,11 +148,16 @@ internal class Canvas : Control
                     g.DrawRectangle(pen, Desktop.Between(first, last));
             }
         }
+        PaintSelection(g,z);
         g.Restore(state);
     }
     static readonly Font EmptyTitle = new Font("Microsoft YaHei UI", 32, FontStyle.Bold),
                          HeroBody = new Font("Microsoft YaHei UI", 11);
-    internal static readonly Icon BrandIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+    // The shared artwork belongs to FlyPin, including when a test or another process hosts a window.
+    static readonly Stream brandArtwork = typeof(Canvas).Assembly.GetManifestResourceStream("FlyPin.Brand.ico");
+    internal static readonly Icon BrandIcon = new Icon(brandArtwork,32,32);
+    static readonly Stream trayArtwork = typeof(Canvas).Assembly.GetManifestResourceStream("FlyPin.Brand.ico");
+    internal static readonly Icon TrayIcon = new Icon(trayArtwork,SystemInformation.SmallIconSize);
     Point Map(Point p)
     {
         return new Point(Math.Max(0, Math.Min(Model.Before.Width - 1,
@@ -162,9 +167,23 @@ internal class Canvas : Control
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        if (Tool == "polyline" && e.Button == MouseButtons.Right)
+        {
+            FinishLine();
+            return;
+        }
         if (Model == null || Tool == "" || e.Button != MouseButtons.Left || !area.Contains(e.Location))
             return;
         first = last = Map(e.Location);
+        Focus();
+        if (Tool == "select") { BeginMove(first); return; }
+        if (Tool == "polyline")
+        {
+            if (stroke.Count == 0 || stroke[stroke.Count-1] != first) stroke.Add(first);
+            if (e.Clicks >= 2) FinishLine();
+            Invalidate();
+            return;
+        }
         if (Tool == "number")
         {
             int n = 1 + Model.Info.Marks.FindAll(m => m.Kind == "number").Count;
@@ -187,6 +206,13 @@ internal class Canvas : Control
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (moving || (Tool == "polyline" && stroke.Count > 0))
+        {
+            last = Map(e.Location);
+            if (moving) preview = Selected.Shifted(first,last,Model.Before.Size,node);
+            Invalidate();
+            return;
+        }
         if (drag)
         {
             last = Map(e.Location);
@@ -197,6 +223,7 @@ internal class Canvas : Control
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (moving && e.Button == MouseButtons.Left) { EndMove(Map(e.Location)); return; }
         if (!drag)
             return;
         last = Map(e.Location);
@@ -226,6 +253,7 @@ internal partial class Workbench : Form
     Review review;
     bool busy, exit, stored;
     readonly List<Button> needsImage = new List<Button>();
+    readonly SoftButton undoButton, redoButton, clearButton, deleteButton, styleButton;
 
     [System.Runtime.InteropServices.DllImport("dwmapi")]
     static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
@@ -263,12 +291,13 @@ internal partial class Workbench : Form
             needsImage.Add(b);
         return b;
     }
-    void ToolButton(string label, string id, Action run)
+    SoftButton ToolButton(string label, string id, Action run)
     {
         var button = new SoftButton { Text = label, Tag = id, AutoSize = false, Height = 30,
             Width = TextRenderer.MeasureText(label, Font).Width + 20, Margin = new Padding(2) };
         button.Click += (s, e) => Run(run);
         tools.Controls.Add(button);
+        return button;
     }
     public Workbench()
     {
@@ -333,7 +362,9 @@ internal partial class Workbench : Form
         ButtonFor("复拍原位置", Retake, true).Tag = "live";
         ButtonFor("重新定位复拍", Rebind, true).Tag = "live";
         ButtonFor("复制图文反馈", CopyFeedback, true);
+        ToolButton("选择", "select", () => SetTool("select", "单击选择标注，拖动可移动；选中折线后可拖动节点。"));
         ToolButton("箭头", "arrow", () => SetTool("arrow", "拖动绘制箭头"));
+        ToolButton("折线", "polyline", () => SetTool("polyline", "单击添加节点，双击、右键或 Enter 完成，Esc 取消。"));
         ToolButton("矩形", "box", () => SetTool("box", "拖动绘制矩形"));
         ToolButton("文字", "text", () => SetTool("text", "点击图像输入文字"));
         foreach (var pair in new[] { new[] { "ellipse", "椭圆" }, new[] { "pen", "画笔" }, new[] { "number", "序号" },
@@ -345,7 +376,11 @@ internal partial class Workbench : Form
             ToolButton(label, name, () => SetTool(name, (name == "number" ? "单击添加" : "拖动绘制") + label));
         }
         ToolButton("忽略差异区域", "ignore", () => SetTool("ignore", "拖动框选要忽略的动态区域"));
-        ToolButton("撤销标注", null, Undo);
+        styleButton = ToolButton("编辑样式", null, EditSelected);
+        deleteButton = ToolButton("删除选中", null, DeleteSelected);
+        undoButton = ToolButton("撤销标注", null, Undo);
+        redoButton = ToolButton("重做", null, Redo);
+        clearButton = ToolButton("清空标注", null, ClearMarks);
         body.Dock = DockStyle.Fill;
         body.RowCount = 4;
         body.ColumnCount = 1;
@@ -407,9 +442,14 @@ internal partial class Workbench : Form
                     if (m.Kind == "mosaic")
                         m.BlockSize = prefs.MosaicSize;
                     m.TextSize = prefs.TextPixels;
-                    review.Info.Marks.Add(m);
+                    review.EditMarks(review.Info.Marks.Count,0,m);
                     Changed();
                 });
+        canvas.SelectionChanged += RefreshEditButtons;
+        canvas.Moved += (old,next) => Run(() => {
+            review.EditMarks(review.Info.Marks.IndexOf(old),1,next);
+            Changed();
+        });
         note.TextChanged += (s, e) =>
         {
             if (review != null)
@@ -437,22 +477,28 @@ internal partial class Workbench : Form
                 tray.ShowBalloonTip(1800, "FlyPin", "已收至托盘，双击图标打开。", ToolTipIcon.Info);
             }
         };
-        KeyDown += (s, e) =>
-        {
-            if (note.Focused || !e.Control || review == null)
-                return;
-            if (e.KeyCode == Keys.Z)
-                Run(Undo);
-            else if (e.KeyCode == Keys.C)
-                Run(CopyImage);
-            else if (e.KeyCode == Keys.S)
-                Run(Export);
-            else
-                return;
-            e.SuppressKeyPress = true;
-        };
         RefreshView();
         status.Text = "拖动选择区域   ·   单击截取窗口   ·   Esc 取消";
+    }
+    protected override bool ProcessCmdKey(ref Message message, Keys keys)
+    {
+        if (review == null || note.Focused) return base.ProcessCmdKey(ref message,keys);
+        if (canvas.DraftKey(keys)) return true;
+        switch (keys)
+        {
+            case Keys.Control | Keys.Shift | Keys.Z: Run(ClearMarks); break;
+            case Keys.Control | Keys.Y: Run(Redo); break;
+            case Keys.Control | Keys.Z: Run(Undo); break;
+            case Keys.Delete:
+            case Keys.Back:
+                if (canvas.Selected == null) return base.ProcessCmdKey(ref message,keys);
+                Run(DeleteSelected);
+                break;
+            case Keys.Control | Keys.C: Run(CopyImage); break;
+            case Keys.Control | Keys.S: Run(Export); break;
+            default: return base.ProcessCmdKey(ref message,keys);
+        }
+        return true;
     }
     void Reveal()
     {
@@ -463,6 +509,7 @@ internal partial class Workbench : Form
     void RefreshView()
     {
         canvas.Model = review;
+        RefreshEditButtons();
         canvas.UpdateState();
         bool active = review != null;
         root.RowStyles[2].Height = active ? 36 : 0;
@@ -482,6 +529,7 @@ internal partial class Workbench : Form
     }
     void SetTool(string id, string hint)
     {
+        canvas.ResetGesture();
         foreach (SoftButton b in tools.Controls)
         {
             b.Selected = b.Tag != null && (string)b.Tag == id;
@@ -489,7 +537,7 @@ internal partial class Workbench : Form
         }
         canvas.Tool = id;
         status.Text = hint;
-        canvas.Cursor = Cursors.Cross;
+        canvas.Cursor = id == "select" ? Cursors.Default : Cursors.Cross;
     }
     internal void Replace(Review r, bool saved)
     {
@@ -606,12 +654,36 @@ internal partial class Workbench : Form
     }
     void Undo()
     {
-        int n = review.Info.Marks.Count;
-        if (n > 0)
-        {
-            review.Info.Marks.RemoveAt(n - 1);
-            Changed();
-        }
+        canvas.ResetGesture();
+        if (review.UndoMark()) Changed();
+    }
+    void Redo()
+    {
+        canvas.ResetGesture();
+        if (review.RedoMark()) Changed();
+    }
+    void ClearMarks()
+    {
+        canvas.ResetGesture();
+        if (review.Info.Marks.Count == 0) return;
+        review.EditMarks(0,review.Info.Marks.Count);
+        Changed();
+        status.Text = "标注已清空，按 Ctrl+Z 可恢复。";
+    }
+    void DeleteSelected()
+    {
+        if (canvas.Selected == null) return;
+        int index=review.Info.Marks.IndexOf(canvas.Selected);
+        canvas.ResetGesture();
+        if (index >= 0) { review.EditMarks(index,1); Changed(); }
+    }
+    void RefreshEditButtons()
+    {
+        undoButton.Enabled = review != null && review.CanUndo;
+        redoButton.Enabled = review != null && review.CanRedo;
+        clearButton.Enabled = review != null && review.Info.Marks.Count > 0;
+        deleteButton.Enabled = canvas.Selected != null;
+        styleButton.Enabled = canvas.Selected != null && canvas.Selected.Kind != "ignore";
     }
     Pin AddPin(Bitmap img)
     {

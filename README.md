@@ -1,10 +1,12 @@
 # FlyPin
 
+<img src="assets/flypin.png" width="80" height="80" alt="FlyPin 软件图标">
+
 FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出需要关注的位置，保存基准。界面更新后再拍一次，用滑杆查看前后变化，连同备注一起复制给同事。
 
 ![FlyPin 工作台](assets/workbench.png)
 
-[查看实际窗口](assets/design/windows.jpg) · [工作台与设置设计稿](assets/design/workspace.png) · [截图与问答设计稿](assets/design/capture.png) · [录屏与识别设计稿](assets/design/media.png) · [控件与弹窗设计稿](assets/design/details.png) · [内容贴图设计稿](assets/design/pin-content.png)
+[查看实际窗口](assets/design/windows.jpg) · [工作台与设置设计稿](assets/design/workspace.png) · [截图与问答设计稿](assets/design/capture.png) · [录屏与识别设计稿](assets/design/media.png) · [控件与弹窗设计稿](assets/design/details.png) · [内容贴图设计稿](assets/design/pin-content.png) · [标注编辑设计稿](assets/design/annotations.png)
 
 ## 开始使用
 
@@ -24,6 +26,20 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 5. 服务报错时，浮窗保留待发内容，点 **重试** 即可。**新对话** 清空当前问答并保留统一要求。关闭浮窗会结束会话并取消在途请求。
 
 统一要求、接口地址和模型 ID 保存在 `env/data/settings.xml`。API 密钥及对话仅在本次浮窗中保留。普通截图历史仍遵循设置中的保留数量。模型请求包含当前统一要求和近期上下文，最多回传前 12 轮，图片较大时会减少回传轮数；浮窗内仍可向上查看更早的记录。
+
+## 标注编辑
+
+截图后点 **编辑**。画布下方可以选箭头、矩形、文字、画笔等工具。画折线时逐点单击，双击终点、右键或按 Enter 完成。正在绘制时，Backspace 可移除最后一个节点，Esc 可放弃这条折线。
+
+点 **选择**，再点一下已有标注。拖动可移动整项，拖动折线节点可改变路线。**编辑样式** 提供该标注可修改的项目，包括颜色、线宽、字号、文字或马赛克块大小。按 Delete 删除选中项，后续序号会自动前移。
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 撤销上一步 / 重做 | Ctrl+Z / Ctrl+Y |
+| 清空标注 | Ctrl+Shift+Z，清空后可用 Ctrl+Z 整批恢复 |
+| 取消选中 / 删除选中 | Esc / Delete 或 Backspace |
+
+保存为基准后，后续标注改动会写回本地基准文件；下次打开可以继续编辑。撤销与重做记录随当前编辑会话保存于内存。
 
 ## 桌面贴图
 
@@ -75,7 +91,7 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 [查看托盘菜单](assets/tray-menu.png)
 
-- 标注工具包括箭头、矩形、椭圆、画笔、文字、序号、高亮、马赛克和实色遮挡。未在备注框内输入时，Ctrl+C 复制图片，Ctrl+S 保存，Ctrl+Z 撤销最后一项标注。
+- 标注工具包括箭头、矩形、椭圆、画笔、文字、序号、高亮、马赛克和实色遮挡。未在备注框内输入时，Ctrl+C 复制图片，Ctrl+S 保存，Ctrl+Z 撤销上一步编辑。
 - F1 或 Ctrl+2 被占用时，状态栏会提示，可从窗口或托盘启动对应操作。快捷键释放后，在托盘菜单点 **重新注册快捷键**。
 - 关闭主窗口会收至托盘，双击图标可恢复。从托盘菜单选择 **退出 FlyPin** 可完全退出。
 - **保存为基准** 使用一个可覆盖的本地槽位，位于 `env/data/baseline.flypin`。其中包含所选区域、备注、标注和最近一次复拍。保存新的基准将替换上一份。
@@ -147,4 +163,10 @@ Get-Content (Join-Path $qa.FullName 'recording.txt')
 
 ```powershell
 .\tests\verify-pins.ps1 -OutputDirectory "$env:TEMP\FlyPin-pin-test" -ProgramPath '.\FlyPin.exe'
+```
+
+标注回归使用独立安装目录，验证画布选择、折线节点、样式、序号重排、撤销重做、清空、绘制中保存基准和复拍，以及搬移重启后的像素。也会比对 EXE 的多尺寸图标、窗口和托盘图标。
+
+```powershell
+.\tests\verify-annotations.ps1 -OutputDirectory "$env:TEMP\FlyPin-annotation-test" -ProgramPath ".\FlyPin.exe"
 ```

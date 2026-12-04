@@ -319,7 +319,7 @@ internal class SettingsWindow : AuroraWindow
         case "内置快捷键":
             Group("工作台");
             Info("Ctrl+C   复制截图\nCtrl+S   保存 PNG");
-            Info("Ctrl+Z   撤销最后一项标注\nEsc   取消框选或关闭当前贴图");
+            Info("Ctrl+Z 撤销　Ctrl+Y 重做　Ctrl+Shift+Z 清空标注\nDelete 删除选中标注　Esc 取消选择或正在绘制的折线");
             break;
         case "鼠标":
             Switch("双击关闭贴图", Draft.DoubleClickPin, b => Draft.DoubleClickPin = b);
@@ -413,7 +413,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.8  ·  Windows x64");
+            Info("FlyPin  0.9  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

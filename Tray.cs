@@ -180,7 +180,8 @@ internal partial class Workbench
             FillMenu(menu);
             e.Cancel = false;
         };
-        tray.Icon = Icon = Canvas.BrandIcon;
+        Icon = Canvas.BrandIcon;
+        tray.Icon = Canvas.TrayIcon;
         tray.Text = "FlyPin · 截图与复拍";
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (s, e) => Reveal();
