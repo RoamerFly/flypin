@@ -14,11 +14,13 @@ internal partial class Selector
 
     void BuildInkTools()
     {
-        AddInkButton("矩形", "box", "\uE739");
-        AddInkButton("箭头", "arrow", "\uE72A");
-        AddInkButton("画笔", "pen", "\uE70F");
-        inkOptions = AddToolbarButton("标注工具", "inkOptions", "\uE790", "选择标注工具或调整选区",
-            () => inkMenu.Show(inkOptions, new Point(0, inkOptions.Height)));
+        AddInkButton("box", "\uE739");
+        AddInkButton("arrow", "\uE72A");
+        AddInkButton("pen", "\uE70F");
+        inkOptions = AddToolbarButton("inkOptions", "\uE790", "选择标注工具或调整选区",()=>{
+            var owner=inkOptions.Visible ? inkOptions : toolbar.Controls["toolbarOptions"];
+            inkMenu.Show(owner,new Point(0,owner.Height));
+        });
         inkMenu = new ContextMenuStrip { ShowImageMargin=false, ShowCheckMargin=true, Font=Font,
             BackColor=Aurora.Panel, ForeColor=Aurora.Light, Renderer=new JadeMenuRenderer() };
         AddInkOption("调整选区", "");
@@ -53,13 +55,14 @@ internal partial class Selector
             style.Enabled = inkCanvas != null && inkCanvas.Selected != null;
         };
         inkOptions.ContextMenuStrip = inkMenu;
-        undoInk = AddToolbarButton("撤销", "undoInk", "\uE7A7", "撤销标注（Ctrl+Z）", () => InkKey(Keys.Control | Keys.Z));
+        undoInk = AddToolbarButton("undoInk", "\uE7A7", "撤销标注（Ctrl+Z）", () => InkKey(Keys.Control | Keys.Z));
         undoInk.Enabled = false;
     }
     string CurrentInkTool { get { return inkCanvas == null ? "" : inkCanvas.Tool; } }
-    void AddInkButton(string label, string tool, string glyph)
+    void AddInkButton(string tool, string glyph)
     {
-        AddToolbarButton(label, "ink-" + tool, glyph, label + "（再次点击可调整选区）",
+        string id="ink-"+tool;
+        AddToolbarButton(id, glyph, CaptureButton.Label(id) + "（再次点击可调整选区）",
                          () => SetInkTool(CurrentInkTool == tool ? "" : tool));
     }
     void AddInkOption(string label, string tool)

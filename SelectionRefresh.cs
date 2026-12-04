@@ -87,7 +87,7 @@ internal partial class Selector
     void BuildRefreshButton()
     {
         bool mouseDown=false;
-        var refreshButton=AddToolbarButton("刷新","refreshFrame","\uE72C","刷新截图（按住预览，松开定格，F5）",()=>{
+        var refreshButton=AddToolbarButton("refreshFrame","\uE72C","刷新截图（按住预览，松开定格，F5）",()=>{
             if(!mouseDown) { BeginLiveView(); FinishLiveView(true); }
         });
         refreshButton.MouseDown+=(s,e)=>{

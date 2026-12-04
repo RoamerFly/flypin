@@ -104,6 +104,10 @@ internal partial class Workbench
 {
     void VisionDialog()
     {
+        VisionImage(review);
+    }
+    void VisionImage(Review source)
+    {
         using (var dialog =
                    new AuroraWindow { Banner = "视觉识别", Text = "视觉识别", Icon = Icon, StartPosition = FormStartPosition.CenterParent,
                               ClientSize = new Size(630, 480), BackColor = Aurora.Panel, ForeColor = Aurora.Light,
@@ -166,7 +170,7 @@ internal partial class Workbench
                                          "Transcribe the document as Markdown. Preserve headings, order, tables and " +
                                              "math. Mark illegible spans." }[mode.SelectedIndex];
                     result.Text = "正在识别…";
-                    using (var img = review.Image(true))
+                    using (var img = source.Image(true))
                     {
                         string text =
                             await Vision.Request(img, endpoint.Text, model.Text, secret.Text, prompt, cancel.Token);

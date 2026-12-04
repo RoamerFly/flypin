@@ -624,6 +624,13 @@ internal partial class Workbench : Form
                 using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset, copyOnly, action))
                 {
                     sel.TextButtons=prefs.CaptureTextButtons;
+                    sel.LayoutSetting=prefs.CaptureToolbarLayout;
+                    sel.ToolbarLayoutChanged+=layout=>{
+                        var updated=prefs.Copy();
+                        updated.CaptureToolbarLayout=layout;
+                        updated.Write(Preferences.FilePath);
+                        prefs=updated;
+                    };
                     if(prefs.CaptureCursor && preset==null) sel.ShowCapturedCursor(true);
                     sel.InkPreferences=prefs;
                     sel.ToolbarModeChanged+=text=>{
@@ -676,6 +683,12 @@ internal partial class Workbench : Form
                         break;
                     case CaptureAction.Ask:
                         AskScreenshot(fresh.Before);
+                        break;
+                    case CaptureAction.CopyText:
+                        RecognizeImage(fresh.Before,false,true);
+                        break;
+                    case CaptureAction.Translate:
+                        VisionImage(fresh);
                         break;
                     }
                 }

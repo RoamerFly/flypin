@@ -11,7 +11,9 @@ internal enum CaptureAction
     Pin,
     Record,
     Ask,
-    Long
+    Long,
+    Translate,
+    CopyText
 }
 
 internal partial class Selector
@@ -69,16 +71,18 @@ internal partial class Selector
             toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
             toolbar.Paint += PaintToolbarDividers;
             BuildInkTools();
-            AddAction("编辑", CaptureAction.Edit, "\uE8A7", primary==CaptureAction.Edit ? "Enter" : "");
-            AddAction("复制", CaptureAction.Copy, "\uE8C8", "Ctrl+C");
-            AddAction("保存", CaptureAction.Save, "\uE74E", "Ctrl+S");
-            AddAction("贴图", CaptureAction.Pin, "\uE718", "Ctrl+T");
-            AddAction("长截图", CaptureAction.Long, "\uE8CB", "L");
-            AddAction("录屏", CaptureAction.Record, "\uE714", "G");
-            AddAction("问答", CaptureAction.Ask, "\uE8BD", primary==CaptureAction.Ask ? "Enter" : "");
+            AddAction(CaptureAction.Edit, "\uE8A7", primary==CaptureAction.Edit ? "Enter" : "");
+            AddAction(CaptureAction.Copy, "\uE8C8", "Ctrl+C");
+            AddAction(CaptureAction.Save, "\uE74E", "Ctrl+S");
+            AddAction(CaptureAction.Pin, "\uE718", "Ctrl+T");
+            AddAction(CaptureAction.Long, "\uE8CB", "L");
+            AddAction(CaptureAction.Record, "\uE714", "G");
+            AddAction(CaptureAction.Ask, "\uE8BD", primary==CaptureAction.Ask ? "Enter" : "");
+            AddAction(CaptureAction.Translate,"\uF2B7","");
+            AddAction(CaptureAction.CopyText,"\uE8C1","Shift+C");
             BuildRefreshButton();
-            AddToolbarButton("取消", "cancel", "\uE711", "取消截图（Esc）", () => DialogResult=DialogResult.Cancel);
-            var more=AddToolbarButton("更多", "toolbarOptions", "\uE712", "切换工具栏样式", ShowToolbarMenu);
+            AddToolbarButton("cancel", "\uE711", "取消截图（Esc）", () => DialogResult=DialogResult.Cancel);
+            var more=AddToolbarButton("toolbarOptions", "\uE712", "更多操作和工具栏设置", ShowToolbarMenu);
             BuildToolbarMenu(more);
             Controls.Add(toolbar);
         }
@@ -88,9 +92,10 @@ internal partial class Selector
         Invalidate();
     }
 
-    void AddAction(string title,CaptureAction action,string glyph,string shortcut)
+    void AddAction(CaptureAction action,string glyph,string shortcut)
     {
-        var button=AddToolbarButton(title,"action"+action,glyph,
+        string id="action"+action, title=CaptureButton.Label(id);
+        var button=AddToolbarButton(id,glyph,
             shortcut.Length==0 ? title : title+"（"+shortcut+"）", () => Complete(action));
         button.Primary=action==CaptureAction.Ask;
     }
@@ -101,7 +106,7 @@ internal partial class Selector
     void PaintToolbarDividers(object sender,PaintEventArgs e)
     {
         using(var pen=new Pen(Aurora.Edge))
-            foreach(Control button in toolbar.Controls)
+            foreach(Control button in primaryButtons)
                 if(StartsIconGroup(button) && button.Left>5)
                     e.Graphics.DrawLine(pen,button.Left-5,button.Top+9,button.Left-5,button.Bottom-9);
     }
@@ -111,7 +116,7 @@ internal partial class Selector
         var center = PointToScreen(Desktop.Center(selected));
         var bounds = Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(center).Bounds));
         int available=Math.Max(96,bounds.Width-4), left=5, top=4, longest=0;
-        foreach(Control button in toolbar.Controls)
+        foreach(Control button in primaryButtons)
         {
             int gap=StartsIconGroup(button) ? 7 : 0;
             if(left>5 && left+gap+button.Width+5>available){ left=5; top+=40; }
@@ -169,6 +174,7 @@ internal partial class Selector
         }
         if (!selected.IsEmpty)
         {
+            if(key==(Keys.Shift|Keys.C)) { Complete(CaptureAction.CopyText); return true; }
             if(key==Keys.Space && grip==Grip.None)
             {
                 toolbarHidden=!toolbarHidden;

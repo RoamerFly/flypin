@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -6,15 +8,21 @@ internal partial class Selector
 {
     internal bool TextButtons;
     internal event Action<bool> ToolbarModeChanged;
+    internal string LayoutSetting;
+    internal event Action<string> ToolbarLayoutChanged;
+    readonly Dictionary<string,Action> toolbarActions=new Dictionary<string,Action>();
+    readonly List<Control> primaryButtons=new List<Control>();
     readonly ToolTip toolbarTips = new ToolTip { ShowAlways=true,InitialDelay=320,ReshowDelay=100 };
     ContextMenuStrip toolbarMenu;
     ToolStripMenuItem icons, labels;
-    SoftButton AddToolbarButton(string text,string name,string glyph,string description,Action action)
+    SoftButton AddToolbarButton(string name,string glyph,string description,Action action)
     {
+        string text=CaptureButton.Label(name);
         var button=new SoftButton { Text=text,AccessibleName=text,AccessibleDescription=description,Name=name,
             Tag=glyph,Height=36,TabStop=false };
         StyleToolbarButton(button);
         button.Click+=(s,e)=>action();
+        toolbarActions[name]=action;
         toolbarTips.SetToolTip(button,description);
         toolbar.Controls.Add(button);
         return button;
@@ -27,14 +35,48 @@ internal partial class Selector
     }
     void BuildToolbarMenu(Button owner)
     {
+        if(toolbarMenu!=null) {owner.ContextMenuStrip=null;toolbarMenu.Dispose();}
         toolbarMenu=new ContextMenuStrip { ShowImageMargin=false,ShowCheckMargin=true,Font=Font,
-            BackColor=Aurora.Panel,ForeColor=Aurora.Light,Renderer=new JadeMenuRenderer(),AccessibleName="选区工具栏样式" };
+            BackColor=Aurora.Panel,ForeColor=Aurora.Light,Renderer=new JadeMenuRenderer(),AccessibleName="更多截图操作" };
+        primaryButtons.Clear();
+        foreach(var item in CaptureButton.Read(LayoutSetting))
+        {
+            var button=(SoftButton)toolbar.Controls[item.Id];
+            button.Visible=item.Place==ButtonPlace.Toolbar;
+            if(item.Place==ButtonPlace.Toolbar) primaryButtons.Add(button);
+            if(item.Place!=ButtonPlace.Menu) continue;
+            var entry=(ToolStripMenuItem)toolbarMenu.Items.Add(button.Text,null,(s,e)=>{
+                BeginInvoke((Action)(()=>{if(!IsDisposed && Visible && button.Enabled) toolbarActions[button.Name]();}));
+            });
+            entry.Name=button.Name; entry.Tag=button;
+            entry.ToolTipText=button.AccessibleDescription;
+        }
+        primaryButtons.Add(owner);
+        if(toolbarMenu.Items.Count>0) toolbarMenu.Items.Add(new ToolStripSeparator());
         icons=(ToolStripMenuItem)toolbarMenu.Items.Add("图标模式",null,(s,e)=>ChangeToolbarMode(false));
         labels=(ToolStripMenuItem)toolbarMenu.Items.Add("文本按钮模式",null,(s,e)=>ChangeToolbarMode(true));
         toolbarMenu.Items.Add(new ToolStripSeparator());
         cursorItem=(ToolStripMenuItem)toolbarMenu.Items.Add("在截图中显示鼠标指针",null,(s,e)=>ShowCapturedCursor(!includeCursor));
-        toolbarMenu.Opening+=(s,e)=>{ icons.Checked=!TextButtons;labels.Checked=TextButtons;cursorItem.Checked=includeCursor; };
+        toolbarMenu.Items.Add("自定义工具栏…",null,(s,e)=>BeginInvoke((Action)EditToolbarLayout)).Name="customize";
+        toolbarMenu.Opening+=(s,e)=>{
+            icons.Checked=!TextButtons;labels.Checked=TextButtons;cursorItem.Checked=includeCursor;
+            foreach(var entry in toolbarMenu.Items.OfType<ToolStripMenuItem>())
+            {
+                var source=entry.Tag as SoftButton;
+                if(source!=null){entry.Enabled=source.Enabled;entry.Checked=source.Selected;}
+            }
+        };
         owner.ContextMenuStrip=toolbarMenu;
+    }
+    void EditToolbarLayout()
+    {
+        var saved=CaptureLayoutEditor.Choose(this,LayoutSetting);
+        if(saved==null) return;
+        try {if(ToolbarLayoutChanged!=null) ToolbarLayoutChanged(saved);}
+        catch(Exception ex) {JadeDialog.Show(this,ex.Message,"保存工具栏设置"); return;}
+        LayoutSetting=saved;
+        BuildToolbarMenu((Button)toolbar.Controls["toolbarOptions"]);
+        PlaceToolbar(); Invalidate();
     }
     void ShowToolbarMenu()
     {

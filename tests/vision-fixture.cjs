@@ -9,6 +9,14 @@ const server = http.createServer(async (req, res) => {
         let body = "";
         for await (const chunk of req) body += chunk;
         const {model, messages} = JSON.parse(body);
+        if(model==="layout-translation"){
+            assert.equal(req.url,"/v1/chat/completions");
+            const [prompt,image]=messages[0].content;
+            assert.match(prompt.text,/Translate the visible text into 简体中文/);
+            fs.writeFileSync(path.join(dir,"translation-input.png"),Buffer.from(image.image_url.url.split(",")[1],"base64"));
+            res.setHeader("Content-Type","application/json");
+            res.end(JSON.stringify({choices:[{message:{content:"绿色星空"}}]}));return;
+        }
         const i = requests.length;
         requests.push(messages);
         assert.equal(req.url, "/v1/chat/completions");

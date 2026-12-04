@@ -15,6 +15,7 @@ public class Preferences
     public int PenWidth = 62, MosaicSize = 28;
     public int FeedbackFormat;
     public bool CaptureTextButtons, CaptureCursor;
+    public string CaptureToolbarLayout="";
     public int HistoryLimit = 30;
     public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
@@ -342,6 +343,12 @@ internal class SettingsWindow : AuroraWindow
             var toolbarMode = new JadeSelect("图标模式","文本按钮模式") { AccessibleName="选区工具栏样式", SelectedIndex=Draft.CaptureTextButtons ? 1 : 0 };
             toolbarMode.SelectedIndexChanged += (s,e) => Draft.CaptureTextButtons=toolbarMode.SelectedIndex==1;
             Row("选区工具栏样式",toolbarMode);
+            var customize=new SoftButton {Text="编辑按钮…",Name="customizeLayout"};
+            customize.Click+=(s,e)=>{
+                var layout=CaptureLayoutEditor.Choose(this,Draft.CaptureToolbarLayout);
+                if(layout!=null) Draft.CaptureToolbarLayout=layout;
+            };
+            Row("工具栏按钮",customize);
             Switch("截图默认包含鼠标指针",Draft.CaptureCursor,b=>Draft.CaptureCursor=b);
             Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 500, n => Draft.HistoryLimit = (int)n);
             Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);
@@ -432,7 +439,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.15  ·  Windows x64");
+            Info("FlyPin  0.16  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

@@ -75,7 +75,11 @@ internal partial class Workbench
     }
     void Recognize(bool table)
     {
-        using (var src = review.Image(true)) using (
+        using (var src = review.Image(true)) RecognizeImage(src,table,false);
+    }
+    void RecognizeImage(Bitmap src,bool table,bool copyOnSuccess)
+    {
+        using (
             var dialog = new AuroraWindow { Banner = table ? "表格识别" : "图片转文字", Padding = new Padding(10), Text = table ? "表格识别" : "图片转文字", Icon = Icon,
                                     StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(610, 430),
                                     BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = Font })
@@ -132,6 +136,18 @@ internal partial class Workbench
                     edit.Text = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
                     edit.ReadOnly = false;
                     copy.Enabled = save.Enabled = true;
+                    if(copyOnSuccess && !string.IsNullOrWhiteSpace(result))
+                    {
+                        try
+                        {
+                            Clipboard.SetText(edit.Text);
+                            status.Text="已将识别文字复制到剪贴板。";
+                            dialog.DialogResult=DialogResult.OK;
+                        }
+                        catch(System.Runtime.InteropServices.ExternalException)
+                        { dialog.Text="剪贴板正忙，可点「复制文字」重试"; }
+                        return;
+                    }
                     dialog.Text = table                ? "表格识别 · Tab 分列，回车分行"
                                   : result.Length == 0 ? "图片转文字 · 未识别到文字"
                                                        : "图片转文字 · 可编辑";

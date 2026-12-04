@@ -405,6 +405,7 @@ internal static partial class PinSmoke
             };
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            asm.GetType("Portable").GetMethod("Prepare",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null);
             if(args[0]=="recording-target") { RunRecordingTarget(); return 0; }
             if (args[0] == "payload")
             {
@@ -426,6 +427,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "content-read") ReadContents();
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
                                      else if (args[0] == "refresh" || args[0]=="refresh-default") RefreshChecks(args[0]=="refresh-default");
+                                     else if (args[0]=="layout-write" || args[0]=="layout-read") LayoutChecks(args[0]=="layout-read");
                                      else if (args[0] == "pin-ink-write") WritePinInk();
                                      else if (args[0] == "pin-ink-read") ReadPinInk();
                                      else if (args[0]=="recording-quick" || args[0]=="recording-edited")
