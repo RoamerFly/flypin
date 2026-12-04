@@ -28,6 +28,17 @@ public class Preferences
     public int HistoryLimit = 100, RegionHistoryLimit=100;
     public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
+    public string ProtectedVisionKey = "", ProtectedYoudaoKey = "", YoudaoAppId = "", YoudaoLanguage = "zh-CHS";
+    internal string VisionKey() { return ServiceCredentials.Read(ProtectedVisionKey, "FlyPin.Vision:" + VisionEndpoint); }
+    internal string YoudaoKey() { return ServiceCredentials.Read(ProtectedYoudaoKey, "FlyPin.Youdao:" + YoudaoAppId); }
+    internal void SaveVisionKey(string value) { ProtectedVisionKey = ServiceCredentials.Protect(value, "FlyPin.Vision:" + VisionEndpoint); }
+    internal void SaveYoudaoKey(string value) { ProtectedYoudaoKey = ServiceCredentials.Protect(value, "FlyPin.Youdao:" + YoudaoAppId); }
+    internal Preferences ForExport()
+    {
+        var copy = Copy();
+        copy.ProtectedVisionKey = copy.ProtectedYoudaoKey = "";
+        return copy;
+    }
     public string ChatInstructions = "回答我截图中的问题，给出答案和简要理由。";
     public bool DoubleClickPin = true, RestoreSession = true;
     public string SaveFolder = "", CaptureKey = "F1", PinKey = "Ctrl+2", DelayKey = "Alt+1", RestoreKey = "Ctrl+3",
@@ -299,11 +310,15 @@ internal partial class SettingsWindow : AuroraWindow
         box.ValueChanged += (s, e) => apply(box.Value);
         Row(text, new JadeStepper(box, text));
     }
-    void TextRow(string text, string value, Action<string> apply)
+    TextBox TextRow(string text, string value, Action<string> apply, bool password = false, int width = 188)
     {
-        var box = new TextBox { AccessibleName=text, Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 512 };
+        var box = new TextBox { AccessibleName=text, Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light,
+            MaxLength = 512, UseSystemPasswordChar = password };
         box.TextChanged += (s, e) => apply(box.Text.Trim());
-        Row(text, new JadeField(box));
+        var field = new JadeField(box);
+        Row(text, field);
+        field.Width = width;
+        return box;
     }
     void Info(string t)
     {
@@ -458,9 +473,7 @@ internal partial class SettingsWindow : AuroraWindow
             Info("输入 F1、Ctrl+2 等组合，留空可解除绑定。");
             break;
         case "视觉识别":
-            TextRow("视觉接口完整地址", Draft.VisionEndpoint, x => Draft.VisionEndpoint = x);
-            TextRow("视觉模型名", Draft.VisionModel, x => Draft.VisionModel = x);
-            Info("用于截图问答、翻译、公式及版面识别。选择支持图片输入的模型。密钥可在问答浮窗的「模型连接」中填写。");
+            ServiceRows();
             break;
         case "导入与导出":
             ActionButton(rows, "导出配置…",
@@ -468,7 +481,7 @@ internal partial class SettingsWindow : AuroraWindow
                          {
                              using (var d = new SaveFileDialog {
                                  Filter = "FlyPin 配置|*.xml", FileName = "flypin-settings.xml"
-                             }) if (d.ShowDialog(this) == DialogResult.OK) Draft.Write(d.FileName);
+                             }) if (d.ShowDialog(this) == DialogResult.OK) Draft.ForExport().Write(d.FileName);
                          },
                          false);
             ActionButton(rows, "导入配置…",
@@ -478,7 +491,10 @@ internal partial class SettingsWindow : AuroraWindow
                                         new OpenFileDialog { Filter = "FlyPin 配置|*.xml" }) if (d.ShowDialog(this) ==
                                                                                                  DialogResult.OK)
                              {
-                                 Draft = Preferences.Read(d.FileName);
+                                 var loaded = Preferences.Read(d.FileName).ForExport();
+                                 if (loaded.VisionEndpoint == Draft.VisionEndpoint) loaded.ProtectedVisionKey = Draft.ProtectedVisionKey;
+                                 if (loaded.YoudaoAppId == Draft.YoudaoAppId) loaded.ProtectedYoudaoKey = Draft.ProtectedYoudaoKey;
+                                 Draft = loaded;
                                  Display("系统");
                              }
                          },
@@ -486,7 +502,7 @@ internal partial class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.25  ·  Windows x64");
+            Info("FlyPin  0.26  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

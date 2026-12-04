@@ -223,6 +223,16 @@ static class ChatSmoke
         {
             var assembly = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FlyPin.exe"));
             var work = assembly.GetType("Workbench", true);
+            if (args.Length == 2)
+            {
+                using (var live = (Form)Activator.CreateInstance(work,true)) LiveDeepSeek(live,args[1]);
+                return 0;
+            }
+            if (args.Length == 3 && args[1] == "youdao")
+            {
+                using (var live = (Form)Activator.CreateInstance(work,true)) LiveYoudao(live,args[2]);
+                return 0;
+            }
             using (var app = (Form)Activator.CreateInstance(work, true)) using (
                 var target =
                     new Form { Text = "FlyPin 测试练习", StartPosition = FormStartPosition.CenterScreen,
@@ -374,5 +384,79 @@ static class ChatSmoke
             File.WriteAllText(Path.Combine(output, "chat-test.txt"), ex.ToString());
             return 1;
         }
+    }
+
+    static void LiveDeepSeek(Form app,string path)
+    {
+        var work=app.GetType();
+        var prefs=work.GetField("prefs",Methods).GetValue(app);
+        var type=prefs.GetType();
+        type.GetField("VisionEndpoint").SetValue(prefs,"https://api.deepseek.com/chat/completions");
+        type.GetField("VisionModel").SetValue(prefs,"deepseek-flash");
+        type.GetField("ChatInstructions").SetValue(prefs,"只返回数字，不要输出其它文字。");
+        type.GetMethod("SaveVisionKey",Methods).Invoke(prefs,new object[]{File.ReadAllText(path).Trim()});
+        Action<string> ask=question=>{
+            using(var image=new Bitmap(475,135))
+            using(var g=Graphics.FromImage(image))
+            using(var font=new Font("Arial",27,FontStyle.Bold))
+            {
+                g.Clear(Color.White);
+                g.DrawString(question,font,Brushes.Black,18,34);
+                work.GetMethod("AskScreenshot",Methods).Invoke(app,new object[]{image});
+            }
+        };
+        ask("38 + 47 = ?");
+        var chat=Window("ScreenshotChat");
+        ((Button)Find(chat,"send")).PerformClick();
+        var transcript=(RichTextBox)Find(chat,"conversation");
+        Until(() => transcript.Text.Contains("\n85\n"),"DeepSeek did not return the first expected answer");
+        Find(chat,"question").Text="把当前图片里的算式结果加上上一题的答案。";
+        ask("17 x 4 = ?");
+        Until(() => transcript.Text.Contains("\n153\n"),"DeepSeek did not return the contextual answer");
+        chat.Close();
+        File.WriteAllText(Path.Combine(output,"chat-test.txt"),
+            "PASS: actual DeepSeek deepseek-flash via FlyPin screenshot chat. Input 38 + 47 returned 85. Second image 17 x 4 with previous-answer context returned 153. Test used synthetic images.");
+    }
+
+    static void LiveYoudao(Form app,string path)
+    {
+        var fields = File.ReadAllLines(path).Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => line.Split(new[]{':','：','='},2).Last().Trim()).ToArray();
+        Check(fields.Length==2 && fields.All(value => value.Length > 0),"Expected two Youdao credential fields");
+        var prefs=app.GetType().GetField("prefs",Methods).GetValue(app);
+        prefs.GetType().GetField("YoudaoAppId").SetValue(prefs,fields[0]);
+        prefs.GetType().GetMethod("SaveYoudaoKey",Methods).Invoke(prefs,new object[]{fields[1]});
+        var review=Activator.CreateInstance(app.GetType().Assembly.GetType("Review"));
+        var bitmap=new Bitmap(680,160);
+        using(var g=Graphics.FromImage(bitmap))
+        using(var font=new Font("Arial",25))
+        {
+            g.Clear(Color.White);
+            g.DrawString("The museum opens at 9 a.m.",font,Brushes.Black,14,18);
+            g.DrawString("Please bring your ticket.",font,Brushes.Black,14,80);
+        }
+        review.GetType().GetField("Before").SetValue(review,bitmap);
+        Exception failure=null;
+        using((IDisposable)review)
+        using(var timer=new System.Windows.Forms.Timer {Interval=90})
+        {
+            bool sent=false;
+            var wait=Stopwatch.StartNew();
+            timer.Tick+=(s,e)=>{
+                var dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="截图翻译 · 有道");
+                if(dialog==null)return;
+                if(!sent){sent=true;((Button)Find(dialog,"sendTranslation")).PerformClick();return;}
+                var result=Find(dialog,"translationResult").Text;
+                if(!Find(dialog,"copyTranslation").Enabled && wait.ElapsedMilliseconds<16000)return;
+                timer.Stop();
+                if(!result.Contains("博物馆") || !result.Contains("上午") || !result.Contains("票"))
+                    failure=new Exception("Unexpected Youdao result: "+result);
+                else File.WriteAllText(Path.Combine(output,"chat-test.txt"),"PASS: actual Youdao image translation from FlyPin. "+result);
+                dialog.Close();
+            };
+            timer.Start();
+            app.GetType().GetMethod("TranslateImage",Methods).Invoke(app,new[]{review});
+        }
+        if(failure!=null)throw failure;
     }
 }

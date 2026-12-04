@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,14 +11,6 @@ using System.Windows.Forms;
 
 internal static class Vision
 {
-    static readonly HttpClient client =
-        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) {
-            Timeout = TimeSpan.FromSeconds(90), MaxResponseContentBufferSize = 4 * 1024 * 1024
-        };
-    static Vision()
-    {
-        System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.SystemDefault;
-    }
     public static Uri Address(string input)
     {
         Uri uri;
@@ -116,41 +106,32 @@ internal static class Vision
             throw new ArgumentException("请填写视觉模型名称。");
         var json = new JavaScriptSerializer { MaxJsonLength = 64000000 };
         var payload = new { model = model, messages = messages };
-        using (var req = new HttpRequestMessage(HttpMethod.Post, target))
+        string response = await ServiceHttp.Post(target, Encoding.UTF8.GetBytes(json.Serialize(payload)),
+            "application/json; charset=utf-8", token, 90, cancel, ServiceError);
+        var data = json.DeserializeObject(response) as Dictionary<string, object>;
+        try
         {
-            if (token.Length > 0)
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            req.Content = new StringContent(json.Serialize(payload), Encoding.UTF8, "application/json");
-            using (var resp = await client.SendAsync(req, cancel))
-            {
-                if (!resp.IsSuccessStatusCode)
-                {
-                    int code = (int)resp.StatusCode;
-                    string hint = code == 401 || code == 403 ? "检查 API 密钥和模型权限。"
-                                  : code == 400 || code == 415 || code == 422
-                                      ? "请确认模型支持 image_url 图片输入，并检查对话长度。"
-                                  : code == 413 ? "对话图片过多，请开启新对话。"
-                                                : "请核对接口地址和模型，稍后可以重试。";
-                    throw new IOException("服务返回 HTTP " + code + "。" + hint);
-                }
-                var data = json.DeserializeObject(await resp.Content.ReadAsStringAsync()) as Dictionary<string, object>;
-                try
-                {
-                    var item = (Dictionary<string, object>)((object[])data["choices"])[0];
-                    var message = (Dictionary<string, object>)item["message"];
-                    var text = message["content"] as string;
-                    if (string.IsNullOrWhiteSpace(text))
-                        throw new ArgumentException();
-                    return text;
-                }
-                catch
-                {
-                    throw new InvalidDataException("接口未返回可显示的文本。");
-                }
-            }
+            var item = (Dictionary<string, object>)((object[])data["choices"])[0];
+            var message = (Dictionary<string, object>)item["message"];
+            var text = message["content"] as string;
+            if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException();
+            return text;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException("接口未返回可显示的文本。", ex);
         }
     }
+
+    static string ServiceError(int code)
+    {
+        string hint = code == 401 || code == 403 ? "检查 API 密钥和模型权限。"
+            : code == 400 || code == 415 || code == 422 ? "确认模型支持图片输入，并检查对话长度。"
+            : code == 413 ? "对话图片过多，请开启新对话。" : "请核对接口地址和模型，稍后可以重试。";
+        return "服务返回 HTTP " + code + "。" + hint;
+    }
 }
+
 internal partial class Workbench
 {
     void VisionDialog()
@@ -173,13 +154,13 @@ internal partial class Workbench
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             dialog.Controls.Add(layout);
-            var mode = new JadeSelect("截图翻译", "数学公式 → LaTeX", "版面 → Markdown");
+            var mode = new JadeSelect("数学公式 → LaTeX", "版面 → Markdown");
             var endpoint = new TextBox { Text = prefs.VisionEndpoint };
             var model = new TextBox { Text = prefs.VisionModel };
-            var secret = new TextBox { UseSystemPasswordChar = true };
-            var language = new TextBox { Text = "简体中文" };
-            var fields = new Control[] { mode, endpoint, model, secret, language };
-            var labels = new[] { "任务", "接收图片的接口", "模型名", "密钥（本次）", "目标语言" };
+            var secret = new TextBox { UseSystemPasswordChar = true, Text = prefs.VisionKey() };
+            endpoint.TextChanged += (s,e) => secret.Clear();
+            var fields = new Control[] { mode, endpoint, model, secret };
+            var labels = new[] { "任务", "接收图片的接口", "模型名", "API Key" };
             for (int i = 0; i < fields.Length; i++)
             {
                 layout.Controls.Add(
@@ -189,7 +170,6 @@ internal partial class Workbench
                 var edit = fields[i] as TextBox;
                 layout.Controls.Add(edit == null ? fields[i] : new JadeField(edit), 1, i);
             }
-            mode.SelectedIndexChanged += (s, e) => language.Enabled = mode.SelectedIndex == 0;
             var result =
                 new TextBox { Dock = DockStyle.Fill,        Multiline = true,
                               ScrollBars = ScrollBars.Both, Text = "确认地址后点击发送。接收方将获得当前截图。",
@@ -214,16 +194,14 @@ internal partial class Workbench
                 send.Enabled = copy.Enabled = false;
                 try
                 {
-                    var prompt = new[] { "Translate the visible text into " + language.Text +
-                                             ". Preserve paragraphs. Return translation only.",
-                                         "Transcribe the mathematical expression as LaTeX. Return only LaTeX. Mark " +
+                    var prompt = new[] { "Transcribe the mathematical expression as LaTeX. Return only LaTeX. Mark " +
                                              "unreadable symbols explicitly.",
                                          "Transcribe the document as Markdown. Preserve headings, order, tables and " +
                                              "math. Mark illegible spans." }[mode.SelectedIndex];
                     result.Text = "正在识别…";
                     using (var img = source.Image(true))
                     {
-                        Archive(source,mode.SelectedIndex==0 ? ArchiveEvent.Translate : ArchiveEvent.Ocr,img);
+                        Archive(source,ArchiveEvent.Ocr,img);
                         string text =
                             await Vision.Request(img, endpoint.Text, model.Text, secret.Text, prompt, cancel.Token);
                         if (dialog.IsDisposed)

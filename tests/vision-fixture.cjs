@@ -2,12 +2,33 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
+const {createHash}=require("node:crypto");
 const dir = process.argv[2];
 const requests = [];
 const server = http.createServer(async (req, res) => {
     try {
         let body = "";
         for await (const chunk of req) body += chunk;
+        if(req.url==="/ocrtransapi/v2"){
+            const form=new URLSearchParams(body);
+            const q=form.get("q"), salt=form.get("salt"), time=form.get("curtime");
+            assert.match(req.headers["content-type"], /application\/x-www-form-urlencoded/);
+            assert.equal(form.get("from"),"auto");
+            assert.equal(form.get("to"),"zh-CHS");
+            assert.equal(form.get("type"),"1");
+            assert.equal(form.get("signType"),"v3");
+            assert.equal(form.get("appKey"),"flypin-youdao-fixture");
+            assert.match(salt,/^[a-f0-9]{32}$/);
+            assert.ok(Math.abs(Number(time)-Math.floor(Date.now()/1000))<60);
+            const head=q.length<=20?q:q.slice(0,10)+q.length+q.slice(-10);
+            const sign=createHash("sha256").update("flypin-youdao-fixture"+head+salt+time+"masked-test-password").digest("hex");
+            assert.equal(form.get("sign"),sign);
+            assert.equal([...form.values()].includes("masked-test-password"),false);
+            fs.writeFileSync(path.join(dir,"translation-input.png"),Buffer.from(q,"base64"));
+            res.setHeader("Content-Type","application/json; charset=utf-8");
+            res.end(JSON.stringify({errorCode:"0", resRegions:[{tranContent:"绿色星空"},{tranContent:"第二段译文"}]}));
+            return;
+        }
         const {model, messages} = JSON.parse(body);
         if(model==="history-vision"){
             assert.equal(req.url,"/v1/chat/completions");

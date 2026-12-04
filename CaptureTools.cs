@@ -13,7 +13,8 @@ internal partial class Workbench
     void AddScreenTools()
     {
         ButtonFor("识别图片文字", () => Recognize(false), true);
-        ButtonFor("翻译 / 公式 / 版面", VisionDialog, true);
+        ButtonFor("翻译图片", () => TranslateImage(review), true);
+        ButtonFor("公式 / 版面", VisionDialog, true);
         ButtonFor("表格转 Excel", () => Recognize(true), true);
         ButtonFor("识别二维码 / 条码", ReadCode, true);
         screenTools = ButtonFor("长截图 / 录屏…", ChooseLiveTool, true);

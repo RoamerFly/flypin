@@ -7,6 +7,11 @@ on:
       - Recognition.cs
       - ScreenshotChat.cs
       - Vision.cs
+      - ServiceHttp.cs
+      - ServiceSettings.cs
+      - ServiceCredentials.cs
+      - YoudaoTranslation.cs
+      - tests/ServiceSmoke.cs
       - tests/ChatSmoke.cs
       - tests/verify-chat.ps1
       - TableGrid.cs
@@ -71,3 +76,6 @@ jobs:
       - name: Verify screenshot shortcut and pasted long images in chat
         shell: pwsh
         run: ./tests/verify-chat.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP "chat-checks")
+      - name: Verify model and translation settings and credential isolation
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -ServicesOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "settings-checks")

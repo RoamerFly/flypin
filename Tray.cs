@@ -95,7 +95,10 @@ internal partial class Workbench
                     SetLogin(login);
                 throw;
             }
+            var changedVision = prefs.VisionEndpoint != dialog.Draft.VisionEndpoint ||
+                prefs.VisionModel != dialog.Draft.VisionModel || prefs.ProtectedVisionKey != dialog.Draft.ProtectedVisionKey;
             prefs = dialog.Draft;
+            if (changedVision && chat != null) chat.ApplyConnection(prefs);
             ApplyAppearance();
             Bind();
             status.Text = "设置已保存。";

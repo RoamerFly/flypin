@@ -115,12 +115,10 @@ internal static partial class PinSmoke
                 Clipboard.SetText("等待第二次识别");
                 capture(f=>Key(f,Keys.Shift|Keys.C));
                 Check(Clipboard.GetText().Trim()=="FLYPIN 6789","Shift+C after selection");
-                OnLayoutWindow(f=>f.Text=="视觉识别",dialog=>{
-                    var boxes=Children(dialog).OfType<TextBox>().ToArray();
-                    boxes.Single(b=>b.Text.StartsWith("http")).Text="http://127.0.0.1:"+File.ReadAllText(Path.Combine(output,"port.txt")).Trim()+"/v1/chat/completions";
-                    boxes.Single(b=>!b.Multiline && !b.UseSystemPasswordChar && b.Text=="").Text="layout-translation";
-                    Children(dialog).OfType<Button>().Single(b=>b.Text=="发送截图并识别").PerformClick();
-                    OnLayoutWindow(f=>f==dialog && boxes.Any(b=>b.Multiline && b.Text=="绿色星空"),f=>f.Close());
+                InstallYoudaoFixture();
+                OnLayoutWindow(f=>f.Text=="截图翻译 · 有道",dialog=>{
+                    HitButton(dialog,"sendTranslation");
+                    OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>f.Close());
                 });
                 using(var expected=new Bitmap(348,110))
                 {

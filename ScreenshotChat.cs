@@ -33,6 +33,7 @@ internal partial class Workbench
         if (prefs.VisionEndpoint == endpoint && prefs.VisionModel == model && prefs.ChatInstructions == instructions)
             return;
         var next = prefs.Copy();
+        if (next.VisionEndpoint != endpoint) next.ProtectedVisionKey = "";
         next.VisionEndpoint = endpoint;
         next.VisionModel = model;
         next.ChatInstructions = instructions;
@@ -69,12 +70,14 @@ internal sealed class ScreenshotChat : AuroraWindow
     int sequence;
     string failed;
     Turn pasted;
+    Preferences pendingSettings;
     bool running, automatic, closed;
 
     public ScreenshotChat(Preferences settings, Action capture, System.Action<string, string, string> persist)
     {
         endpoint = settings.VisionEndpoint;
         model = settings.VisionModel;
+        secret = settings.VisionKey();
         save = persist;
         Text = "FlyPin · 截图问答";
         TopMost = true;
@@ -176,6 +179,27 @@ internal sealed class ScreenshotChat : AuroraWindow
                 JadeDialog.Show(this, ex.Message, "统一要求保存失败");
             }
         };
+        RefreshState();
+    }
+
+    internal void ApplyConnection(Preferences settings)
+    {
+        string newKey = settings.VisionKey();
+        if (endpoint == settings.VisionEndpoint && model == settings.VisionModel && secret == newKey) return;
+        if (running)
+        {
+            pendingSettings = settings;
+            automatic = false;
+            return;
+        }
+        endpoint = settings.VisionEndpoint;
+        model = settings.VisionModel;
+        secret = newKey;
+        history.Clear();
+        transcript.Clear();
+        foreach (var turn in waiting) turn.DisplayedQuestion = null;
+        automatic = false;
+        failed = null;
         RefreshState();
     }
 
@@ -438,7 +462,7 @@ internal sealed class ScreenshotChat : AuroraWindow
         failed = null;
         try
         {
-            while (waiting.Count > 0 && !closed)
+            while (waiting.Count > 0 && !closed && pendingSettings == null)
             {
                 RefreshState();
                 var turn = waiting.Peek();
@@ -490,6 +514,12 @@ internal sealed class ScreenshotChat : AuroraWindow
         finally
         {
             running = false;
+            if (!closed && pendingSettings != null)
+            {
+                var settings = pendingSettings;
+                pendingSettings = null;
+                ApplyConnection(settings);
+            }
             if (!closed)
                 RefreshState();
         }

@@ -722,7 +722,7 @@ internal partial class Workbench : Form
                         RecognizeImage(pixels,false,true);
                         break;
                     case CaptureAction.Translate:
-                        VisionImage(fresh);
+                        TranslateImage(fresh);
                         break;
                     }
                 }
