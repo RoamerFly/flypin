@@ -67,18 +67,16 @@ internal partial class Selector
         if (toolbar == null)
         {
             toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
-            int x = 5;
-            AddAction("编辑", 81, ref x, CaptureAction.Edit);
-            AddAction("复制", 81, ref x, CaptureAction.Copy);
-            AddAction("保存", 81, ref x, CaptureAction.Save);
-            AddAction("贴图", 81, ref x, CaptureAction.Pin);
-            AddAction("长截图", 90, ref x, CaptureAction.Long);
-            AddAction("录屏", 81, ref x, CaptureAction.Record);
-            AddAction("问答", 90, ref x, CaptureAction.Ask);
-            var cancel = new SoftButton { Text = "×", AccessibleName = "取消截图", Bounds = new Rectangle(x, 4, 36, 36),
-                                          TabStop = false };
-            cancel.Click += (s, e) => DialogResult = DialogResult.Cancel;
-            toolbar.Controls.Add(cancel);
+            AddAction("编辑", CaptureAction.Edit, "\uE70F", primary==CaptureAction.Edit ? "Enter" : "");
+            AddAction("复制", CaptureAction.Copy, "\uE8C8", "Ctrl+C");
+            AddAction("保存", CaptureAction.Save, "\uE74E", "Ctrl+S");
+            AddAction("贴图", CaptureAction.Pin, "\uE718", "Ctrl+T");
+            AddAction("长截图", CaptureAction.Long, "\uE8CB", "L");
+            AddAction("录屏", CaptureAction.Record, "\uE714", "G");
+            AddAction("问答", CaptureAction.Ask, "\uE8BD", primary==CaptureAction.Ask ? "Enter" : "");
+            AddToolbarButton("取消", "cancel", "\uE711", "取消截图（Esc）", () => DialogResult=DialogResult.Cancel);
+            var more=AddToolbarButton("更多", "toolbarOptions", "\uE712", "切换工具栏样式", ShowToolbarMenu);
+            BuildToolbarMenu(more);
             Controls.Add(toolbar);
         }
         toolbar.Controls["actionRecord"].Enabled = !Masked;
@@ -87,20 +85,12 @@ internal partial class Selector
         Invalidate();
     }
 
-    void AddAction(string title, int width, ref int x, CaptureAction action)
+    void AddAction(string title,CaptureAction action,string glyph,string shortcut)
     {
-        var b = new SoftButton { Text = title,
-                                 AccessibleName = title,
-                                 Name = "action" + action,
-                                 Primary = action == CaptureAction.Ask,
-                                 Glyph = new[] { "\uE70F", "\uE8C8", "\uE74E", "\uE718", "\uE714", "\uE8BD", "\uE8CB" }[(int)action],
-                                 TabStop = false,
-                                 Bounds = new Rectangle(x, 4, width, 36) };
-        b.Click += (s, e) => Complete(action);
-        toolbar.Controls.Add(b);
-        x += width + 3;
+        var button=AddToolbarButton(title,"action"+action,glyph,
+            shortcut.Length==0 ? title : title+"（"+shortcut+"）", () => Complete(action));
+        button.Primary=action==CaptureAction.Ask;
     }
-
     void PlaceToolbar()
     {
         var center = PointToScreen(Desktop.Center(selected));
@@ -166,6 +156,16 @@ internal partial class Selector
             if (key == (Keys.Control | Keys.T))
             {
                 Complete(CaptureAction.Pin);
+                return true;
+            }
+            if (key == Keys.Apps || key == (Keys.Shift | Keys.F10))
+            {
+                ShowToolbarMenu();
+                return true;
+            }
+            if (key == Keys.G && !Masked)
+            {
+                Complete(CaptureAction.Record);
                 return true;
             }
             if (key == Keys.L && !Masked)

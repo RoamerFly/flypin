@@ -65,6 +65,7 @@ internal class SoftButton : Button
         }
     }
     public string Glyph;
+    public string CenterGlyph;
     public Color? Swatch;
     static readonly Font IconFont = new Font("Segoe MDL2 Assets", 13);
     public SoftButton()
@@ -120,6 +121,21 @@ internal class SoftButton : Button
         g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var bounds = new RectangleF(1, down ? 2 : 1, Math.Max(2, Width - 3), Math.Max(2, Height - 4));
+        if (CenterGlyph != null)
+        {
+            var tint = Primary ? Aurora.Field : (Parent == null ? Aurora.Night : Parent.BackColor);
+            using (var path = Aurora.Rounded(bounds,8))
+            using (var fill = new SolidBrush(Aurora.Mix(tint, Aurora.Edge, amount * .7f)))
+            {
+                g.FillPath(fill,path);
+                if (Focused && ShowFocusCues)
+                    using (var pen=new Pen(Aurora.Mint)) g.DrawPath(pen,path);
+            }
+            TextRenderer.DrawText(g,CenterGlyph,IconFont,ClientRectangle,
+                !Enabled ? Aurora.Edge : Primary ? Aurora.Mint : Aurora.Light,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            return;
+        }
         var top = Primary    ? Color.FromArgb(155, 247, 204)
                   : Selected ? Color.FromArgb(42, 107, 93)
                              : Color.FromArgb(29, 68, 67);

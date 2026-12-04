@@ -70,6 +70,16 @@ internal static partial class PinSmoke
             Key(form,Keys.Shift | Keys.Left);
             Key(form,Keys.Control | Keys.Down);
             WindowImage(form,"selection.png");
+            var edit=(Button)form.Controls.Find("actionEdit",true).Single();
+            var more=(Button)form.Controls.Find("toolbarOptions",true).Single();
+            int compact=more.Parent.Width;
+            Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)!=null && edit.AccessibleName=="编辑","default icon mode");
+            more.PerformClick();
+            Check(((ToolStripMenuItem)more.ContextMenuStrip.Items[0]).Checked,"icon mode checkmark");
+            more.ContextMenuStrip.Items[1].PerformClick();
+            more.ContextMenuStrip.Close();
+            Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)==null && more.Parent.Width>compact,"text mode layout");
+            WindowImage(form,"selection-text.png");
             Key(form,Keys.Control | Keys.S);
             var expected=Rectangle.FromLTRB(385,37,813,396);
             var actual=(Rectangle)selectorType.GetField("Result").GetValue(form);
@@ -80,6 +90,70 @@ internal static partial class PinSmoke
             using(var pixels=(Bitmap)Call(form,"Cut"))
             using(var source=frame.Clone(expected,frame.PixelFormat)) Match(source,pixels,"capture excludes badge, grips and toolbar");
         }
+    }
+    static void CheckCaptureMode(bool expectedText, bool? changeTo)
+    {
+        using(var timer=new Timer {Interval=80})
+        {
+            Exception failure=null;
+            bool visited=false;
+            timer.Tick+=(s,e)=>{
+                var f=Application.OpenForms.Cast<Form>().FirstOrDefault(w=>w.GetType().Name=="Selector" && w.Visible);
+                if(f==null) return;
+                timer.Stop();
+                try
+                {
+                    Drag(f,0x201,1,new Point(120,120),new Point(420,320));
+                    var b=(Button)f.Controls.Find("actionEdit",true).Single();
+                    bool text=b.GetType().GetField("CenterGlyph").GetValue(b)==null;
+                    Check(text==expectedText,"toolbar mode at normal capture");
+                    var more=(Button)f.Controls.Find("toolbarOptions",true).Single();
+                    if(changeTo.HasValue)
+                    {
+                        more.PerformClick();
+                        more.ContextMenuStrip.Items[changeTo.Value ? 1 : 0].PerformClick();
+                        more.ContextMenuStrip.Close();
+                        string settings=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/settings.xml"));
+                        Check(settings.Contains("<CaptureTextButtons>"+(changeTo.Value ? "true" : "false")+"</CaptureTextButtons>"),"mode not written");
+                        Check(settings.Contains("<Hotkeys>false</Hotkeys>"),"unrelated preference lost");
+                    }
+                    visited=true;
+                }
+                catch(Exception ex) { failure=ex; }
+                finally { f.DialogResult=DialogResult.Cancel; }
+            };
+            timer.Start();
+            Call(app,"CaptureNew");
+            if(failure!=null) throw failure;
+            Check(visited,"capture toolbar not shown");
+        }
+    }
+    static void ChangeSettingsMode(bool expectedText, bool apply)
+    {
+        Exception failure=null;
+        bool visited=false;
+        using(var timer=new Timer { Interval=80 })
+        {
+            timer.Tick+=(sender,e)=>{
+                var dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.GetType().Name=="SettingsWindow");
+                if(dialog==null) return;
+                timer.Stop();
+                try
+                {
+                    Children(dialog).OfType<Button>().Single(b=>b.Text=="截图").PerformClick();
+                    var mode=Children(dialog).OfType<Button>().Single(b=>b.AccessibleName=="选区工具栏样式");
+                    Check(mode.Text==(expectedText ? "文本按钮模式" : "图标模式"),"settings mode");
+                    mode.GetType().GetProperty("SelectedIndex").SetValue(mode,expectedText ? 0 : 1,null);
+                    Children(dialog).OfType<Button>().Single(b=>b.Text==(apply ? "应用设置" : "取消")).PerformClick();
+                    visited=true;
+                }
+                catch(Exception ex) { failure=ex; dialog.DialogResult=DialogResult.Cancel; }
+            };
+            timer.Start();
+            Call(app,"Settings");
+        }
+        if(failure!=null) throw failure;
+        Check(visited,"capture settings not shown");
     }
     static void WriteContents(Assembly assembly)
     {
@@ -118,6 +192,9 @@ internal static partial class PinSmoke
         Check(FileList(files, true).SequenceEqual(paths), "full file list and original order");
         WindowImage(files, "files-pin.png");
         SelectionKeys(assembly);
+        CheckCaptureMode(false,true);
+        CheckCaptureMode(true,false);
+        CheckCaptureMode(false,null);
         using (var settings=(Form)Activator.CreateInstance(assembly.GetType("SettingsWindow"),
             new object[] { app.GetType().GetField("prefs",Members).GetValue(app),false }))
         {
@@ -171,9 +248,15 @@ internal static partial class PinSmoke
         Find(menu.Items, "删除").PerformClick();
         Check(edit.Text == "", "edit menu delete");
         menu.Close();
+        ChangeSettingsMode(false,true);
     }
     static void ReadContents()
     {
+        ChangeSettingsMode(true,false);
+        CheckCaptureMode(true,null);
+        File.WriteAllText(Path.Combine(output,"toolbar.txt"),
+            "PASS: old settings default to icons; live menu switches both ways and preserves other preferences; " +
+            "settings Apply and Cancel, relocated second process and next capture; toolbar render in both modes; exact cropped pixels.");
         var color = Pins().Single(p => p.Text.StartsWith("颜色贴图"));
         var files = Pins().Single(p => p.Text == "文件贴图");
         var plain = Pins().Single(p => p.Text == "文字贴图");

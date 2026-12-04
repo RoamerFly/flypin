@@ -594,6 +594,13 @@ internal partial class Workbench : Form
                 Rectangle d = SystemInformation.VirtualScreen;
                 using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset, copyOnly, action))
                 {
+                    sel.TextButtons=prefs.CaptureTextButtons;
+                    sel.ToolbarModeChanged+=text=>{
+                        var updated=prefs.Copy();
+                        updated.CaptureTextButtons=text;
+                        updated.Write(Preferences.FilePath);
+                        prefs=updated;
+                    };
                     if (sel.ShowDialog() != DialogResult.OK)
                         return;
                     action = sel.ActionTaken;

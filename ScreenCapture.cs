@@ -487,6 +487,7 @@ internal partial class Selector : Form
         if (!selected.IsEmpty)
         {
             PaintSelection(g);
+            PaintKeyGuide(g);
             return;
         }
         if ((mode == 2 || mode == 3) && path.Count > 0)
@@ -521,9 +522,9 @@ internal partial class Selector : Form
         if (previous == null)
         {
             var rgb = ClientRectangle.Contains(mouse) ? frame.GetPixel(mouse.X, mouse.Y) : Color.Black;
-            hint = ModeNames[mode] + (elements ? " · 元素吸附" : "") + "  · Tab 换形状  · F2 元素  · M 放大镜  · " +
-                   (mode == 3 || mode == 4 ? "Enter 完成  · " : "") + "C 复制 #" +
-                   (rgb.ToArgb() & 0xffffff).ToString("X6") + "  · Esc 取消";
+            hint = ModeNames[mode] + (elements ? " · 元素吸附" : "") +
+                   (mode == 3 || mode == 4 ? "  · Enter 完成" : "") + "  ·  #" +
+                   (rgb.ToArgb() & 0xffffff).ToString("X6");
         }
         if (magnifier && ClientRectangle.Contains(mouse))
         {
@@ -544,6 +545,7 @@ internal partial class Selector : Form
             g.Restore(state);
         }
         int tipWidth = Math.Min(Width, TextRenderer.MeasureText(hint, Font).Width + 16);
+        PaintKeyGuide(g);
         var pos = new Point(Math.Max(0, Math.Min(Width - tipWidth, mouse.X + 14)),
                             Math.Max(0, Math.Min(Height - 34, mouse.Y + 22)));
         using (var shape = Aurora.Rounded(new RectangleF(pos.X+.5f,pos.Y+.5f,tipWidth-1,28),8))
