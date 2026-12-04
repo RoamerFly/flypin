@@ -38,7 +38,7 @@ internal static class Program
                 {
                     MediaChecks.Recording(folder);
                     File.WriteAllText(Path.Combine(folder, "recording.txt"),
-                                      "PASS: WASAPI loopback recording and four picture-in-picture exports.");
+                                      "PASS: WASAPI loopback, four camera positions, pause/resume/restart, trimmed and retimed audio/video, timers, progress overlay and quick MP4.");
                     return 0;
                 }
                 MediaChecks.Run(folder);

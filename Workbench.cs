@@ -652,6 +652,9 @@ internal partial class Workbench : Form
                     case CaptureAction.Save:
                         Export(fresh);
                         break;
+                    case CaptureAction.Record:
+                        RecordRegion(fresh.Info.Anchor);
+                        break;
                     case CaptureAction.Ask:
                         AskScreenshot(fresh.Before);
                         break;

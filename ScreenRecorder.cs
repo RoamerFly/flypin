@@ -14,6 +14,8 @@ internal sealed class ScreenRecorder : IDisposable
     readonly StringBuilder log = new StringBuilder();
     bool started;
     DateTime videoStartUtc;
+    internal string VideoEncoder { get; private set; }
+    public int Frames { get; private set; }
     public bool Exited
     {
         get {
@@ -21,7 +23,7 @@ internal sealed class ScreenRecorder : IDisposable
         }
     }
 
-    internal static string VideoOutput(Rectangle area, string ext, bool camera, int corner)
+    internal static string VideoOutput(Rectangle area, string ext, bool camera, int corner, string h264 = "libx264")
     {
         string filter = "";
         if (camera)
@@ -39,9 +41,13 @@ internal sealed class ScreenRecorder : IDisposable
         string codec;
         switch (ext)
         {
+        case ".mkv":
+            filter += "format=bgr0";
+            codec = "-c:v ffv1 -level 3 -g 12 -r 12 -fps_mode cfr";
+            break;
         case ".mp4":
             filter += "pad=ceil(iw/2)*2:ceil(ih/2)*2";
-            codec = "-c:v libx264 -preset ultrafast -crf 18 -pix_fmt yuv420p -movflags +faststart";
+            codec = EncoderArguments(h264) + " -pix_fmt yuv420p -movflags +faststart";
             break;
         case ".gif":
             filter += "split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1";
@@ -55,6 +61,43 @@ internal sealed class ScreenRecorder : IDisposable
             throw new ArgumentException("选择 MP4、GIF 或 WebP 格式。");
         }
         return " -filter_complex \"" + filter + "[v]\" -map \"[v]\" -an " + codec;
+    }
+
+    static string EncoderArguments(string encoder)
+    {
+        switch (encoder)
+        {
+        case "h264_nvenc":
+            return "-c:v h264_nvenc -preset p3 -cq 20";
+        case "h264_qsv":
+            return "-c:v h264_qsv -preset veryfast -global_quality 20";
+        case "h264_amf":
+            return "-c:v h264_amf -quality speed -rc cqp -qp_i 20 -qp_p 22";
+        default:
+            return "-c:v libx264 -preset ultrafast -crf 18";
+        }
+    }
+    static string QuickEncoder(Rectangle area)
+    {
+        string size = ((area.Width + 1) / 2 * 2) + "x" + ((area.Height + 1) / 2 * 2);
+        foreach (string id in new[] { "h264_nvenc", "h264_qsv", "h264_amf" })
+        {
+            using (var probe = Process.Start(Encoder("-nostdin -f lavfi -i color=s=" + size +
+                                                     ":r=12 -frames:v 2 -pix_fmt yuv420p " + EncoderArguments(id) +
+                                                     " -f null -")))
+            {
+                probe.BeginErrorReadLine();
+                if (!probe.WaitForExit(5000))
+                {
+                    probe.Kill();
+                    probe.WaitForExit();
+                    continue;
+                }
+                if (probe.ExitCode == 0)
+                    return id;
+            }
+        }
+        return "libx264";
     }
 
     static ProcessStartInfo Encoder(string args)
@@ -73,14 +116,14 @@ internal sealed class ScreenRecorder : IDisposable
             throw new ArgumentException("录制区域超出可见屏幕。");
         options = options ?? new RecordingOptions();
         string ext = Path.GetExtension(output).ToLowerInvariant();
-        if (ext != ".mp4" && (options.SystemAudio || options.Microphone))
+        if (ext != ".mp4" && ext != ".mkv" && (options.SystemAudio || options.Microphone))
             throw new ArgumentException("声音需要 MP4 格式。");
         finalPath = Path.GetFullPath(output);
         temp = Path.Combine(Path.GetDirectoryName(finalPath), ".flypin-" + Guid.NewGuid().ToString("N") + ext);
-        string args =
-            string.Format("-nostats -loglevel info -probesize 32 -thread_queue_size 128 -f gdigrab -framerate 12 " +
-                          "-draw_mouse 1 -offset_x {0} -offset_y {1} -video_size {2}x{3} -i desktop",
-                          area.X, area.Y, area.Width, area.Height);
+        string args = string.Format(
+            "-progress pipe:1 -nostats -loglevel info -probesize 32 -thread_queue_size 128 -f gdigrab -framerate 12 " +
+                "-draw_mouse 1 -offset_x {0} -offset_y {1} -video_size {2}x{3} -i desktop",
+            area.X, area.Y, area.Width, area.Height);
         bool camera = !String.IsNullOrEmpty(options.Camera);
         if (camera)
         {
@@ -88,8 +131,17 @@ internal sealed class ScreenRecorder : IDisposable
                 throw new ArgumentException("设备名称无效。");
             args += " -thread_queue_size 128 -rtbufsize 128M -f dshow -i \"video=" + options.Camera + "\"";
         }
-        args += VideoOutput(area, ext, camera, options.Corner) + " \"" + temp + "\"";
+        VideoEncoder = options.Quick && ext == ".mp4" ? QuickEncoder(area) : "libx264";
+        args += VideoOutput(area, ext, camera, options.Corner, VideoEncoder) + " \"" + temp + "\"";
         process = new Process { StartInfo = Encoder(args) };
+        process.StartInfo.RedirectStandardOutput = true;
+        process.OutputDataReceived += (sender, e) =>
+        {
+            int count;
+            if (e.Data != null && e.Data.StartsWith("frame=", StringComparison.Ordinal) &&
+                int.TryParse(e.Data.Substring(6), out count))
+                Frames = count;
+        };
         bool desktopHeader = false;
         process.ErrorDataReceived += (s, e) =>
         {
@@ -126,6 +178,7 @@ internal sealed class ScreenRecorder : IDisposable
             process.Start();
             started = true;
             process.BeginErrorReadLine();
+            process.BeginOutputReadLine();
         }
         catch
         {
@@ -167,8 +220,8 @@ internal sealed class ScreenRecorder : IDisposable
             Publish(temp);
             return;
         }
-        string mixed =
-            Path.Combine(Path.GetDirectoryName(finalPath), ".flypin-" + Guid.NewGuid().ToString("N") + ".mp4");
+        string mixed = Path.Combine(Path.GetDirectoryName(finalPath),
+                                    ".flypin-" + Guid.NewGuid().ToString("N") + Path.GetExtension(finalPath));
         try
         {
             var args = new StringBuilder("-i \"").Append(temp).Append("\"");
@@ -182,7 +235,9 @@ internal sealed class ScreenRecorder : IDisposable
             string filter = audio.Count == 1 ? "[1:a]apad[a]" : "[1:a][2:a]amix=inputs=2:duration=longest,apad[a]";
             args.Append(" -filter_complex \"")
                 .Append(filter)
-                .Append("\" -map 0:v -map \"[a]\" -c:v copy -c:a aac -b:a 160k -shortest -movflags +faststart \"")
+                .Append("\" -map 0:v -map \"[a]\" -c:v copy -shortest ")
+                .Append(Path.GetExtension(finalPath) == ".mkv" ? "-c:a pcm_s16le -ar 48000 -ac 2 \""
+                                                               : "-c:a aac -b:a 160k -movflags +faststart \"")
                 .Append(mixed)
                 .Append("\"");
             using (var mux = Process.Start(Encoder(args.ToString())))

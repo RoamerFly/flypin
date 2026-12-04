@@ -78,6 +78,8 @@ internal static class MediaChecks
                 recorder.Finish();
             }
         }
+        CheckTimeline(output);
+        CheckQuick(output);
         var pcm = DecodeRecording(Path.Combine(output, "system.mp4"), "-map 0:a -ar 8000 -ac 1 -f s16le");
         int toneWindows = 0;
         for (int i = 0; i + 1600 <= pcm.Length; i += 1600)
@@ -91,12 +93,11 @@ internal static class MediaChecks
         {
             string dest = Path.Combine(output, "pip-" + corner + ".mp4");
             string graph = ScreenRecorder.VideoOutput(new Rectangle(0, 0, 320, 180), ".mp4", true, corner);
-            var info = new ProcessStartInfo(Portable.Tool("ffmpeg"),
-                                            "-hide_banner -loglevel error -y -f lavfi -i " +
-                                            "color=blue:size=320x180:rate=12 -f lavfi -i color=red:size=80x44:rate=12" +
-                                                graph + " -t 0.5 \"" + dest + "\"") { UseShellExecute = false,
-                                                                                      CreateNoWindow = true,
-                                                                                      RedirectStandardError = true };
+            var info = new ProcessStartInfo(
+                Portable.Tool("ffmpeg"),
+                "-hide_banner -loglevel error -y -f lavfi -i " +
+                    "color=blue:size=320x180:rate=12 -f lavfi -i color=red:size=80x44:rate=12" + graph + " -t 0.5 \"" +
+                    dest + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
             Portable.ConfigureProcess(info);
             using (var proc = Process.Start(info))
             {
@@ -112,6 +113,259 @@ internal static class MediaChecks
                 int offset = 3 * (320 * y + x);
                 int redMinusBlue = pixels[offset] - pixels[offset + 2];
                 Check(j == corner ? redMinusBlue > 150 : redMinusBlue < -150, "画中画像素位置错误");
+            }
+        }
+    }
+    static bool IsMint(Color c)
+    {
+        return c.G > c.R + 45 && c.B > c.R + 25 && c.G > c.B + 20 && c.B > 100;
+    }
+    static void CheckQuick(string output)
+    {
+        using (var target = new Form {
+            ClientSize = new Size(320, 180), StartPosition = FormStartPosition.CenterScreen, TopMost = true,
+            BackColor = Color.Maroon
+        }) using (var drive = new System.Windows.Forms.Timer { Interval = 80 })
+        {
+            target.Show();
+            DrawFor(200);
+            var elapsed = new Stopwatch();
+            string encoder = "";
+            string dest = Path.Combine(output, "quick.mp4");
+            drive.Tick += (s, e) =>
+            {
+                Form bar = null;
+                foreach (Form f in Application.OpenForms)
+                    if (f.Text == "FlyPin · 快速 MP4")
+                        bar = f;
+                if (bar == null)
+                    return;
+                if (!elapsed.IsRunning)
+                    elapsed.Start();
+                foreach (Control c in bar.Controls)
+                    if (c is Label && c.Text.Contains("   "))
+                        encoder = c.Text.Split(' ')[0];
+                if (elapsed.ElapsedMilliseconds > 950 && target.BackColor != Color.DodgerBlue)
+                {
+                    target.BackColor = Color.DodgerBlue;
+                    target.Refresh();
+                }
+                if (elapsed.ElapsedMilliseconds > 1900)
+                {
+                    drive.Stop();
+                    ((Button)bar.Controls["save"]).PerformClick();
+                }
+            };
+            drive.Start();
+            Check(Workbench.QuickRecord(target.RectangleToScreen(target.ClientRectangle), dest,
+                                        new RecordingOptions { Quick = true }),
+                  "快速录制没有完成");
+            var colors = DecodeRecording(dest, "-vf scale=1:1 -fps_mode passthrough -pix_fmt rgb24 -f rawvideo");
+            Check(colors.Length >= 30 && colors[0] > colors[2] + 64 &&
+                      colors[colors.Length - 1] > colors[colors.Length - 3] + 64,
+                  "快速 MP4 画面错误");
+            Check(encoder.StartsWith("h264_") || encoder == "libx264", "没有报告实际编码器");
+            File.WriteAllText(Path.Combine(output, "quick.txt"),
+                              "PASS: " + encoder + ", " + colors.Length / 3 + " decoded frames.");
+        }
+    }
+    static void CheckTimeline(string output)
+    {
+        string movie = Path.Combine(output, "edited.mp4");
+        using (var win = new Form { StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(240, 136),
+                                    TopMost = true, Text = "FlyPin 剪辑测试" }) using (var player =
+                                                                                           new NAudio.Wave.WasapiOut())
+        {
+            var tone = new NAudio.Wave.SampleProviders.SignalGenerator(
+                48000, 2) { Frequency = 997, Gain = 0.08, Type = NAudio.Wave.SampleProviders.SignalGeneratorType.Sin };
+            player.Init(new NAudio.Wave.SampleProviders.SampleToWaveProvider(tone));
+            win.BackColor = Color.Yellow;
+            win.Show();
+            DrawFor(180);
+            using (var session = new RecordingSession(win.RectangleToScreen(win.ClientRectangle),
+                                                      new RecordingOptions { SystemAudio = true }))
+            {
+                session.Resume();
+                DrawFor(820);
+                win.BackColor = Color.Maroon;
+                win.Refresh();
+                session.Restart();
+                player.Play();
+                int cut = 0, step = 0;
+                var pauseTime = new Stopwatch();
+                using (var drive = new System.Windows.Forms.Timer { Interval = 90 })
+                {
+                    drive.Tick += (s, e) =>
+                    {
+                        Form bar = null;
+                        foreach (Form f in Application.OpenForms)
+                            if (f.Text == "FlyPin · 录屏")
+                                bar = f;
+                        if (bar == null)
+                            return;
+                        var pause = (Button)bar.Controls["pause"];
+                        var stop = (Button)bar.Controls["stop"];
+                        if (!pause.Enabled)
+                            return;
+                        if (step == 0 && session.CurrentFrame >= 14)
+                        {
+                            step++;
+                            pause.PerformClick();
+                        }
+                        else if (step == 1 && !session.Active)
+                        {
+                            step++;
+                            cut = session.Frames;
+                            win.BackColor = Color.Blue;
+                            win.Refresh();
+                            pauseTime.Start();
+                        }
+                        else if (step == 2 && pauseTime.ElapsedMilliseconds >= 700)
+                        {
+                            step++;
+                            win.BackColor = Color.Green;
+                            win.Refresh();
+                            pause.PerformClick();
+                        }
+                        else if (step == 3 && session.CurrentFrame >= cut + 14)
+                        {
+                            step++;
+                            pause.PerformClick();
+                        }
+                        else if (step == 4 && !session.Active)
+                        {
+                            step++;
+                            stop.PerformClick();
+                        }
+                    };
+                    drive.Start();
+                    Check(Workbench.RecordSegments(win.RectangleToScreen(win.ClientRectangle), session),
+                          "没有停止录屏");
+                    Check(step == 5 && cut >= 8, "控制器暂停/续录失败");
+                }
+                player.Stop();
+                int total = session.Frames;
+                Check(total - cut >= 8, "续录没有有效画面");
+                using (var left = session.Preview(2, System.Threading.CancellationToken.None)) using (
+                    var right = session.Preview(total - 2, System.Threading.CancellationToken.None))
+                {
+                    Check(left.GetPixel(20, 20).R > 100 && right.GetPixel(20, 20).G > 100, "分段预览错误");
+                }
+                win.Hide();
+                // Use the editor's actual controls to trim three frames from each end and export at double speed.
+                using (var editor = new RecordingEdit(session, owner => movie))
+                {
+                    using (var driveEditor = new System.Windows.Forms.Timer { Interval = 80 })
+                    {
+                        var head = (RecordingRange)editor.Controls.Find("playhead", true)[0];
+                        var view = (PictureBox)editor.Controls.Find("framePreview", true)[0];
+                        int state = 0;
+                        Image before = null;
+                        driveEditor.Tick += (s, e) =>
+                        {
+                            if (state == 0 && view.Image != null)
+                            {
+                                state++;
+                                before = view.Image;
+                                head.Value = 3;
+                                ((Button)editor.Controls.Find("setStart", true)[0]).PerformClick();
+                                head.Value = total - 4;
+                                ((Button)editor.Controls.Find("setEnd", true)[0]).PerformClick();
+                                ((JadeSelect)editor.Controls.Find("speed", true)[0]).SelectedIndex = 4;
+                            }
+                            else if (state == 1 && before != view.Image)
+                            {
+                                driveEditor.Stop();
+                                using (var shot = new Bitmap(editor.ClientSize.Width, editor.ClientSize.Height)) using (
+                                    var g = Graphics.FromImage(shot))
+                                {
+                                    g.CopyFromScreen(editor.PointToScreen(Point.Empty), Point.Empty, shot.Size);
+                                    shot.Save(Path.Combine(output, "editor.png"));
+                                }
+                                ((Button)editor.Controls.Find("export", true)[0]).PerformClick();
+                            }
+                        };
+                        driveEditor.Start();
+                        Check(editor.ShowDialog() == DialogResult.OK, "剪辑窗口导出失败");
+                    }
+                }
+                byte[] colors =
+                    DecodeRecording(movie, "-map 0:v -vf scale=1:1 -fps_mode passthrough -pix_fmt rgb24 -f rawvideo");
+                Check(colors.Length == 3 * (total - 6), "裁剪帧数错误：" + colors.Length / 3 + " / " + (total - 6));
+                for (int frame = 0; frame < colors.Length / 3; frame++)
+                {
+                    int pos = frame * 3;
+                    bool red = colors[pos] > colors[pos + 1] + 65 && colors[pos] > colors[pos + 2] + 65;
+                    bool green = colors[pos + 1] > colors[pos] + 65 && colors[pos + 1] > colors[pos + 2] + 65;
+                    Check(frame < cut - 3 ? red : green, "暂停或重录前的画面进入成品，帧 " + frame);
+                }
+                var samples = DecodeRecording(movie, "-map 0:a -ar 8000 -ac 1 -f s16le");
+                Check(Math.Abs(samples.Length / 16000.0 - (total - 6) / 24.0) < 0.12, "变速后的音视频长度不符");
+                bool found = false;
+                for (int offset = 0; offset + 1600 <= samples.Length; offset += 1600)
+                    if (Magnitude(samples, offset, 997) > Math.Max(1, 8 * Magnitude(samples, offset, 1100)))
+                        found = true;
+                Check(found, "加速丢失音轨或改变音高");
+                session.Export(Path.Combine(output, "edited.gif"), cut - 3, cut + 3, 0.5,
+                               System.Threading.CancellationToken.None);
+                session.Export(Path.Combine(output, "edited.webp"), cut - 3, cut + 3, 0.5,
+                               System.Threading.CancellationToken.None);
+                session.Export(Path.Combine(output, "single.mp4"), cut, cut + 1, 4,
+                               System.Threading.CancellationToken.None);
+                Check(DecodeRecording(Path.Combine(output, "single.mp4"),
+                                      "-map 0:v -vf scale=1:1 -fps_mode passthrough -pix_fmt rgb24 -f rawvideo")
+                              .Length == 3,
+                      "末端短片导出错误");
+                var decorations = RecordingOverlay.Clock | RecordingOverlay.Progress;
+                string decorated = Path.Combine(output, "decorated.mp4");
+                using (var mid =
+                           session.Preview(cut, System.Threading.CancellationToken.None, decorations, 0, total, 1))
+                {
+                    mid.Save(Path.Combine(output, "edit-preview.png"), ImageFormat.Png);
+                    Check(IsMint(mid.GetPixel(2, mid.Height - 1)) &&
+                              !IsMint(mid.GetPixel(mid.Width - 3, mid.Height - 1)),
+                          "预览进度位置不符");
+                }
+                session.Export(decorated, 0, total, 1, System.Threading.CancellationToken.None, decorations);
+                var strip = DecodeRecording(
+                    decorated, "-map 0:v -vf crop=240:2:0:134 -fps_mode passthrough -pix_fmt rgb24 -f rawvideo");
+                int stride = 240 * 2 * 3;
+                Func<int, bool> minted = p => IsMint(Color.FromArgb(strip[p], strip[p + 1], strip[p + 2]));
+                Check(strip.Length == total * stride && minted(0) && !minted(239 * 3) &&
+                          minted((total - 1) * stride + 233 * 3),
+                      "进度条首尾位置不符");
+                var clockPixels =
+                    DecodeRecording(decorated, "-map 0:v -vf crop=95:18:4:4 -frames:v 1 -pix_fmt rgb24 -f rawvideo");
+                bool textFound = false;
+                for (int i = 0; i < clockPixels.Length; i += 3)
+                    if (clockPixels[i] > 185 && clockPixels[i + 1] > 185 && clockPixels[i + 2] > 185)
+                        textFound = true;
+                Check(textFound, "成品中缺少计时文字");
+                var later = DecodeRecording(decorated,
+                                            "-ss 1 -map 0:v -vf crop=95:18:4:4 -frames:v 1 -pix_fmt rgb24 -f rawvideo");
+                int changedGlyphs = 0;
+                for (int i = 0; i < clockPixels.Length; i += 3)
+                {
+                    bool a = clockPixels[i] > 185 && clockPixels[i + 1] > 185 && clockPixels[i + 2] > 185;
+                    bool b = later[i] > 185 && later[i + 1] > 185 && later[i + 2] > 185;
+                    if (a != b)
+                        changedGlyphs++;
+                }
+                Check(changedGlyphs >= 3, "录制时间未推进");
+                long previousLength = new FileInfo(decorated).Length;
+                try
+                {
+                    session.Export(decorated, 0, total, 1, new System.Threading.CancellationToken(true));
+                    throw new Exception("导出未取消");
+                }
+                catch (OperationCanceledException)
+                {
+                    Check(new FileInfo(decorated).Length == previousLength, "取消时覆盖了文件");
+                }
+                File.WriteAllText(Path.Combine(output, "timeline.txt"),
+                                  "PASS: first segment " + cut + " frames, second " + (total - cut) + ", edited " +
+                                      (total - 6) + " frames at 24 fps; decoded audio " + samples.Length / 16000.0 +
+                                      " s.");
             }
         }
     }

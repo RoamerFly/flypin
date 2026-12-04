@@ -404,7 +404,7 @@ internal class SettingsWindow : Form
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.4  ·  Windows x64");
+            Info("FlyPin  0.5  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

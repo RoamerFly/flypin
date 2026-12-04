@@ -9,6 +9,7 @@ internal enum CaptureAction
     Copy,
     Save,
     Pin,
+    Record,
     Ask
 }
 
@@ -64,7 +65,7 @@ internal partial class Selector
         }
         if (toolbar == null)
         {
-            toolbar = new Panel { Size = new Size(398, 44), BackColor = Aurora.Night, TabStop = false };
+            toolbar = new Panel { Size = new Size(459, 44), BackColor = Aurora.Night, TabStop = false };
             using (var rounded = Aurora.Rounded(new RectangleF(0, 0, toolbar.Width, toolbar.Height), 12))
                 toolbar.Region = new Region(rounded);
             int x = 5;
@@ -72,6 +73,7 @@ internal partial class Selector
             AddAction("复制", 58, ref x, CaptureAction.Copy);
             AddAction("保存", 58, ref x, CaptureAction.Save);
             AddAction("贴图", 58, ref x, CaptureAction.Pin);
+            AddAction("录屏", 58, ref x, CaptureAction.Record);
             AddAction("问答", 90, ref x, CaptureAction.Ask);
             var cancel = new SoftButton { Text = "×", AccessibleName = "取消截图", Bounds = new Rectangle(x, 4, 36, 36),
                                           TabStop = false };
@@ -79,6 +81,7 @@ internal partial class Selector
             toolbar.Controls.Add(cancel);
             Controls.Add(toolbar);
         }
+        toolbar.Controls["actionRecord"].Enabled = !Masked;
         PlaceToolbar();
         Invalidate();
     }

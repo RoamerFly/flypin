@@ -54,7 +54,7 @@ internal partial class Workbench
         var menu = new ContextMenuStrip { Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
         Item(menu.Items, "向下滚动长截图", () => StartLongCapture(false));
         Item(menu.Items, "向右滚动长截图", () => StartLongCapture(true));
-        Item(menu.Items, "录制 MP4 / GIF / WebP", RecordRegion);
+        Item(menu.Items, "录制 MP4 / GIF / WebP", () => RecordRegion(review.Info.Anchor));
         Item(menu.Items, "实时窗口贴图",
              () =>
              {
@@ -260,81 +260,187 @@ internal partial class Workbench
         if (result != null)
             OpenImage(result, "长截图");
     }
-    void RecordRegion()
+    void RecordRegion(Anchor anchor)
     {
-        var anchor = review.Info.Anchor;
         using (var save = new SaveFileDialog { Filter = "MP4 视频|*.mp4|GIF 动图|*.gif|WebP 动图|*.webp",
                                                InitialDirectory = prefs.ExportDirectory,
                                                FileName = "录屏-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") })
         {
-            if (save.ShowDialog(this) != DialogResult.OK)
-                return;
-            var options = RecordingOptions.Choose(
-                this, Path.GetExtension(save.FileName).Equals(".mp4", StringComparison.OrdinalIgnoreCase));
+            var options = RecordingOptions.Choose(this);
             if (options == null)
                 return;
-            NoOverlay(() =>
-                      {
-                          var area = anchor.Resolve();
-                          if (anchor.Handle != 0)
-                              using (var check = GrabAgain(anchor))
-                              {
-                                  area = anchor.Resolve();
-                              }
-                          using (var bar = ControlsOutside(area, "FlyPin · 正在录制")) using (
-                              var recorder = new ScreenRecorder(
-                                  area, save.FileName, options)) using (var tick = new Timer { Interval = 250 })
-                          {
-                              var elapsed = Stopwatch.StartNew();
-                              var label = new Label { Dock = DockStyle.Top, Height = 26, Text = "正在录制所选区域…" };
-                              var stop = new SoftButton { Text = "停止并保存", Primary = true, Top = 28, Left = 145,
-                                                          Size = new Size(155, 35) };
-                              bar.Controls.AddRange(new Control[] { label, stop });
-                              bool finishing = false;
-                              Exception error = null;
-                              bar.FormClosing += (s, e) =>
-                              {
-                                  if (finishing)
-                                      e.Cancel = true;
-                              };
-                              stop.Click += async (s, e) =>
-                              {
-                                  if (finishing)
-                                      return;
-                                  finishing = true;
-                                  tick.Stop();
-                                  stop.Enabled = false;
-                                  label.Text = "正在保存录制文件…";
-                                  try
-                                  {
-                                      await Task.Run(() => recorder.Finish());
-                                  }
-                                  catch (Exception ex)
-                                  {
-                                      error = ex;
-                                  }
-                                  finally
-                                  {
-                                      finishing = false;
-                                      bar.DialogResult = DialogResult.OK;
-                                  }
-                              };
-                              tick.Tick += (s, e) =>
-                              {
-                                  label.Text = "正在录制   " + elapsed.Elapsed.ToString(@"mm\:ss") + "     " +
-                                               area.Width + " × " + area.Height;
-                                  if (recorder.Exited)
-                                      stop.PerformClick();
-                              };
-                              tick.Start();
-                              var outcome = bar.ShowDialog();
-                              tick.Stop();
-                              if (error != null)
-                                  throw new IOException("录制未能保存。" + error.Message, error);
-                              status.Text =
-                                  outcome == DialogResult.OK ? "录制已保存：" + save.FileName : "录制已取消。";
-                          }
-                      });
+            if (options.Quick)
+            {
+                save.Filter = "MP4 视频|*.mp4";
+                if (save.ShowDialog(this) != DialogResult.OK)
+                    return;
+            }
+            NoOverlay(
+                () =>
+                {
+                    var area = anchor.Resolve();
+                    if (anchor.Handle != 0)
+                        using (var check = GrabAgain(anchor))
+                        {
+                            area = anchor.Resolve();
+                        }
+                    if (options.Quick)
+                    {
+                        status.Text =
+                            QuickRecord(area, save.FileName, options) ? "录制已保存：" + save.FileName : "录制已取消。";
+                        return;
+                    }
+                    using (var session = new RecordingSession(area, options))
+                    {
+                        session.Resume();
+                        if (!RecordSegments(area, session))
+                        {
+                            status.Text = "录制已取消。";
+                            return;
+                        }
+                        using (var editor = new RecordingEdit(
+                                   session, owner => save.ShowDialog(owner) == DialogResult.OK ? save.FileName : null))
+                            status.Text = editor.ShowDialog() == DialogResult.OK ? "录制已保存：" + save.FileName
+                                                                                 : "已放弃本次录制。";
+                    }
+                });
+        }
+    }
+    internal static bool QuickRecord(Rectangle area, string file, RecordingOptions options)
+    {
+        using (var bar = ControlsOutside(area, "FlyPin · 快速 MP4")) using (
+            var recorder = new ScreenRecorder(area, file, options)) using (var tick = new Timer { Interval = 200 })
+        {
+            var info = new Label { Dock = DockStyle.Top, Height = 26 };
+            var stop = new SoftButton { Name = "save", Text = "停止并保存", Primary = true,
+                                        Bounds = new Rectangle(155, 28, 150, 34) };
+            bar.Controls.AddRange(new Control[] { info, stop });
+            bool saving = false;
+            Exception error = null;
+            stop.Click += async (s, e) =>
+            {
+                if (saving)
+                    return;
+                saving = true;
+                stop.Enabled = false;
+                tick.Stop();
+                info.Text = "正在保存 MP4…";
+                try
+                {
+                    await Task.Run(() => recorder.Finish());
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+                finally
+                {
+                    saving = false;
+                    bar.DialogResult = DialogResult.OK;
+                }
+            };
+            bar.FormClosing += (s, e) =>
+            {
+                if (saving)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (bar.DialogResult != DialogResult.OK)
+                    e.Cancel = MessageBox.Show(bar, "放弃本次快速录制？", "退出录屏", MessageBoxButtons.YesNo) !=
+                               DialogResult.Yes;
+            };
+            tick.Tick += (s, e) =>
+            {
+                info.Text = recorder.VideoEncoder + "   " +
+                            TimeSpan.FromSeconds(recorder.Frames / 12.0).ToString(@"hh\:mm\:ss");
+                if (recorder.Exited)
+                    stop.PerformClick();
+            };
+            tick.Start();
+            var outcome = bar.ShowDialog();
+            tick.Stop();
+            if (error != null)
+                throw new IOException("快速录制失败。" + error.Message, error);
+            return outcome == DialogResult.OK;
+        }
+    }
+    internal static bool RecordSegments(Rectangle area, RecordingSession session)
+    {
+        using (var bar = ControlsOutside(area, "FlyPin · 录屏")) using (var tick = new Timer { Interval = 180 })
+        {
+            var label = new Label { Dock = DockStyle.Top, Height = 24 };
+            var pause = new SoftButton { Name = "pause", Text = "暂停", Bounds = new Rectangle(3, 28, 80, 34) };
+            var restart = new SoftButton { Text = "重录", Bounds = new Rectangle(85, 28, 76, 34) };
+            var stop = new SoftButton { Name = "stop", Text = "停止并剪辑", Primary = true,
+                                        Bounds = new Rectangle(165, 28, 138, 34) };
+            bar.Controls.AddRange(new Control[] { label, pause, restart, stop });
+            bool changing = false;
+            bar.FormClosing += (s, e) =>
+            {
+                if (changing)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (bar.DialogResult != DialogResult.OK && (session.Active || session.Frames > 0))
+                    e.Cancel = MessageBox.Show(bar, "放弃本次录制及所有片段？", "退出录屏", MessageBoxButtons.YesNo) !=
+                               DialogResult.Yes;
+            };
+            Func<Action, bool, Task> change = async (action, done) =>
+            {
+                if (changing)
+                    return;
+                changing = true;
+                pause.Enabled = restart.Enabled = stop.Enabled = false;
+                label.Text = "正在处理录制片段…";
+                bool ready = false;
+                try
+                {
+                    await Task.Run(action);
+                    ready = done && session.Frames > 0;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(bar, ex.Message, "录屏");
+                }
+                finally
+                {
+                    changing = false;
+                    pause.Enabled = restart.Enabled = true;
+                    stop.Enabled = session.Active || session.Frames > 0;
+                }
+                if (ready)
+                    bar.DialogResult = DialogResult.OK;
+                pause.Text = session.Active ? "暂停" : "继续";
+            };
+            pause.Click += async (s, e) =>
+            {
+                if (session.Active)
+                    await change(session.Pause, false);
+                else
+                    await change(session.Resume, false);
+            };
+            restart.Click += async (s, e) =>
+            {
+                if (MessageBox.Show(bar, "从头录制并放弃前面的片段？", "重新录制", MessageBoxButtons.YesNo) ==
+                    DialogResult.Yes)
+                    await change(session.Restart, false);
+            };
+            stop.Click += async (s, e) => await change(session.Pause, true);
+            tick.Tick += (s, e) =>
+            {
+                if (changing)
+                    return;
+                label.Text =
+                    (session.Active ? "录制中   " : "已暂停   ") +
+                    TimeSpan.FromSeconds(session.CurrentFrame / (double)RecordingSession.Fps).ToString(@"hh\:mm\:ss") +
+                    "     " + area.Width + " × " + area.Height;
+                if (session.Exited)
+                    stop.PerformClick();
+            };
+            tick.Start();
+            return bar.ShowDialog() == DialogResult.OK;
         }
     }
     void OpenImage(Bitmap b, string label)
