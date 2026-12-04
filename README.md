@@ -4,6 +4,8 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 ![FlyPin 工作台](assets/workbench.png)
 
+[查看实际窗口](assets/design/windows.jpg) · [工作台与设置设计稿](assets/design/workspace.png) · [截图与问答设计稿](assets/design/capture.png) · [录屏与识别设计稿](assets/design/media.png) · [控件与弹窗设计稿](assets/design/details.png)
+
 ## 开始使用
 
 1. 把 Windows x64 便携包完整解压到可写目录，双击 `FlyPin.exe`。搬移或备份时，将同级的 `env` 文件夹一起带走。系统需提供 .NET Framework 4.8。

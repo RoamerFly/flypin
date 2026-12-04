@@ -122,13 +122,14 @@ internal sealed class JadeSelect : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(1, 1, Width - 3, Height - 3);
         if (r.Width < 2 || r.Height < 2)
             return;
         using (var p = Aurora.Rounded(r, 12)) using (
             var fill = new LinearGradientBrush(
-                r, hovered ? Color.FromArgb(40, 87, 76) : Color.FromArgb(31, 68, 62), Aurora.Panel,
+                r, hovered ? Color.FromArgb(40, 87, 76) : Aurora.Field, Aurora.Panel,
                 90f)) using (var pen =
                                  new Pen(popup.Visible || (Focused && ShowFocusCues) ? Aurora.Mint
                                                                                      : Color.FromArgb(79, 122, 108)))
@@ -136,7 +137,7 @@ internal sealed class JadeSelect : Button
             g.FillPath(fill, p);
             g.DrawPath(pen, p);
         }
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(11, 0, Width - 41, Height), Aurora.Light,
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(11, 0, Width - 41, Height), Enabled ? Aurora.Light : Aurora.Muted,
                               TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
                                   TextFormatFlags.NoPrefix);
         int x = Width - 21, y = Height / 2;
@@ -178,7 +179,7 @@ internal sealed class JadeSelect : Button
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             TextRenderer.DrawText(e.Graphics, e.Item.Text, e.Item.Font,
-                                  new Rectangle(10, 0, e.Item.Width - 36, e.Item.Height), Aurora.Light,
+                                  new Rectangle(10, 0, e.Item.Width - 36, e.Item.Height), e.Item.Enabled ? Aurora.Light : Aurora.Muted,
                                   TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             var item = (ToolStripMenuItem)e.Item;
             if (item.Checked)

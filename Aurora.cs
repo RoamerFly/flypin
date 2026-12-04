@@ -5,8 +5,10 @@ using System.Windows.Forms;
 
 internal static class Aurora
 {
-    internal static readonly Color Night = Color.FromArgb(8, 30, 31), Panel = Color.FromArgb(13, 43, 43),
-                                   Light = Color.FromArgb(239, 250, 242), Mint = Color.FromArgb(139, 241, 200);
+    internal static readonly Color Night = Color.FromArgb(7, 29, 32), Panel = Color.FromArgb(16, 46, 48),
+                                   Light = Color.FromArgb(239, 250, 242), Mint = Color.FromArgb(124, 238, 192);
+    internal static readonly Color Field = Color.FromArgb(18, 52, 54), Edge = Color.FromArgb(57, 99, 95),
+                                   Muted = Color.FromArgb(157, 185, 178);
     internal static GraphicsPath Rounded(RectangleF r, float radius)
     {
         float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
@@ -38,7 +40,7 @@ internal class SoftButton : Button
         base.OnSizeChanged(e);
         if (Width < 5 || Height < 5)
             return;
-        using (var outline = Aurora.Rounded(new RectangleF(1, 1, Width - 3, Height - 4), Height / 2 - 1))
+        using (var outline = Aurora.Rounded(new RectangleF(1, 1, Width - 3, Height - 4), Math.Min(11, Height / 2 - 1)))
         {
             var old = Region;
             Region = new Region(outline);
@@ -49,7 +51,7 @@ internal class SoftButton : Button
     readonly Timer animation = new Timer { Interval = 16 };
     bool over, down;
     float amount;
-    public bool Primary, Selected;
+    public bool Primary, Selected, Navigation;
     internal static bool Animate = true;
     void Transition()
     {
@@ -63,6 +65,7 @@ internal class SoftButton : Button
         }
     }
     public string Glyph;
+    public Color? Swatch;
     static readonly Font IconFont = new Font("Segoe MDL2 Assets", 13);
     public SoftButton()
     {
@@ -114,13 +117,20 @@ internal class SoftButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var bounds = new RectangleF(1, down ? 2 : 1, Math.Max(2, Width - 3), Math.Max(2, Height - 4));
         var top = Primary    ? Color.FromArgb(155, 247, 204)
                   : Selected ? Color.FromArgb(42, 107, 93)
-                             : Color.FromArgb(33, 76, 72);
-        var bottom = Primary ? Color.FromArgb(80, 210, 164) : Color.FromArgb(22, 57, 55);
-        using (var path = Aurora.Rounded(bounds, Height / 2 - 1)) using (
+                             : Color.FromArgb(29, 68, 67);
+        var bottom = Primary ? Color.FromArgb(80, 210, 164) : Color.FromArgb(18, 49, 50);
+        if (Navigation && !Primary && !Selected && !Focused && amount < .02f)
+        {
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(15, 0, Width-17, Height),
+                Enabled ? Aurora.Light : Aurora.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            return;
+        }
+        using (var path = Aurora.Rounded(bounds, Math.Min(11, Height / 2 - 1))) using (
             var fill = new LinearGradientBrush(bounds, Aurora.Mix(top, Color.White, amount * .18f),
                                                Aurora.Mix(bottom, top, amount * .65f),
                                                90)) using (var edge = new Pen(Focused && ShowFocusCues ? Color.White
@@ -133,16 +143,25 @@ internal class SoftButton : Button
                 var state = g.Save();
                 g.SetClip(path);
                 var shine = new RectangleF(bounds.X, bounds.Y, bounds.Width, bounds.Height * .42f);
-                using (var gloss = new LinearGradientBrush(shine, Color.FromArgb(74, 255, 255, 255), Color.Transparent,
+                using (var gloss = new LinearGradientBrush(shine, Color.FromArgb(25, 255, 255, 255), Color.Transparent,
                                                            90f)) g.FillRectangle(gloss, shine);
                 g.Restore(state);
             }
             g.DrawPath(edge, path);
         }
         var label = ClientRectangle;
+        if (Swatch.HasValue)
+        {
+            var dot = new Rectangle(12, (Height - 14) / 2, 14, 14);
+            using (var ink = new SolidBrush(Swatch.Value)) g.FillEllipse(ink, dot);
+            using (var line = new Pen(Aurora.Light)) g.DrawEllipse(line, dot);
+            label.X += 18;
+            label.Width -= 18;
+        }
+        if (Navigation) label.Inflate(-15, 0);
         if (Glyph != null)
         {
-            TextRenderer.DrawText(g, Glyph, IconFont, new Rectangle(14, 0, 30, Height),
+            TextRenderer.DrawText(g, Glyph, IconFont, new Rectangle(Width < 125 ? 5 : 14, 0, Width < 125 ? 22 : 30, Height),
                                   Primary ? Aurora.Night : Aurora.Light,
                                   TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
             label.X += 25;
@@ -150,7 +169,7 @@ internal class SoftButton : Button
         }
         TextRenderer.DrawText(
             g, Text, Font, label, Enabled ? (Primary ? Aurora.Night : Aurora.Light) : Color.FromArgb(143, 166, 159),
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            (Navigation ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
     protected override void Dispose(bool disposing)
     {
@@ -190,6 +209,7 @@ internal class SplitBar : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int y = Height / 2, lo = 64, hi = Math.Max(65, Width - 64), x = lo + (hi - lo) * value / 100;
         using (var track = new Pen(Color.FromArgb(60, 99, 96), 4)) g.DrawLine(track, lo, y, hi, y);
@@ -271,6 +291,7 @@ internal class ToggleSwitch : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new RectangleF(Width - 60, (Height - 27) / 2, 54, 27);
         using (var path = Aurora.Rounded(r, 13.5f)) using (

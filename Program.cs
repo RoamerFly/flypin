@@ -25,7 +25,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox.Show("无法创建 FlyPin 的 env 目录，请放到可写目录。\n" + ex.Message);
+            JadeDialog.Show("无法创建 FlyPin 的 env 目录，请放到可写目录。\n" + ex.Message);
             return 1;
         }
         if (args.Length == 2 && (args[0] == "--media-test" || args[0] == "--recording-test"))
@@ -74,7 +74,7 @@ internal static class Program
         {
             if (!first)
             {
-                MessageBox.Show("FlyPin 已在运行，双击托盘图标打开。", "FlyPin");
+                JadeDialog.Show("FlyPin 已在运行，双击托盘图标打开。", "FlyPin");
                 return 0;
             }
             using (var app = new Workbench()) Application.Run(app);

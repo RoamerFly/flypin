@@ -33,17 +33,17 @@ internal partial class Workbench
             string text = DecodeCode(source);
             if (text == null)
             {
-                MessageBox.Show(this, "选区中未识别到二维码或条码。", "条码识别");
+                JadeDialog.Show(this, "选区中未识别到二维码或条码。", "条码识别");
                 return;
             }
-            using (var dialog = new Form { Text = "条码内容", ClientSize = new Size(460, 200),
+            using (var dialog = new AuroraWindow { Banner = "条码内容", Padding = new Padding(10), Text = "条码内容", ClientSize = new Size(460, 200),
                                            StartPosition = FormStartPosition.CenterParent, Icon = Icon })
             {
                 var field = new TextBox { Multiline = true, Text = text, Dock = DockStyle.Fill, ReadOnly = true,
                                           ScrollBars = ScrollBars.Vertical };
                 var copy = new SoftButton { Text = "复制内容", Dock = DockStyle.Bottom, Height = 38, Primary = true };
                 copy.Click += (s, e) => Clipboard.SetText(text);
-                dialog.Controls.Add(field);
+                dialog.Controls.Add(new JadeField(field));
                 dialog.Controls.Add(copy);
                 dialog.ShowDialog(this);
             }
@@ -51,7 +51,7 @@ internal partial class Workbench
     }
     void ChooseLiveTool()
     {
-        var menu = new ContextMenuStrip { Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
+        var menu = new ContextMenuStrip { BackColor = Aurora.Panel, ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
         Item(menu.Items, "向下滚动长截图", () => StartLongCapture(false));
         Item(menu.Items, "向右滚动长截图", () => StartLongCapture(true));
         Item(menu.Items, "录制 MP4 / GIF / WebP", () => RecordRegion(review.Info.Anchor));
@@ -76,7 +76,7 @@ internal partial class Workbench
     void Recognize(bool table)
     {
         using (var src = review.Image(true)) using (
-            var dialog = new Form { Text = table ? "表格识别" : "图片转文字", Icon = Icon,
+            var dialog = new AuroraWindow { Banner = table ? "表格识别" : "图片转文字", Padding = new Padding(10), Text = table ? "表格识别" : "图片转文字", Icon = Icon,
                                     StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(610, 430),
                                     BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = Font })
         {
@@ -89,7 +89,7 @@ internal partial class Workbench
             var save = new SoftButton { Text = "导出文档…", Enabled = false, Size = new Size(115, 37) };
             bar.Controls.Add(copy);
             bar.Controls.Add(save);
-            dialog.Controls.Add(edit);
+            dialog.Controls.Add(new JadeField(edit));
             dialog.Controls.Add(bar);
             copy.Click += (s, e) =>
             {
@@ -116,7 +116,7 @@ internal partial class Workbench
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show(dialog, ex.Message);
+                        JadeDialog.Show(dialog, ex.Message);
                     }
                 }
             };
@@ -149,7 +149,7 @@ internal partial class Workbench
     {
         var b = new Size(330, 108);
         Rectangle work = Screen.FromRectangle(area).WorkingArea;
-        var f = new Form { Text = title,
+        var f = new AuroraWindow { Compact = true, Text = title,
                            Icon = Canvas.BrandIcon,
                            TopMost = true,
                            FormBorderStyle = FormBorderStyle.FixedToolWindow,
@@ -211,7 +211,7 @@ internal partial class Workbench
                         var label = new Label { Dock = DockStyle.Top, Height = 27,
                                                 Text = horizontal ? "请在目标窗口缓慢向右滚动。"
                                                                   : "请在目标窗口缓慢向下滚动。" };
-                        var auto = new CheckBox { Text = "自动滚动", Left = 5, Top = 35, AutoSize = true,
+                        var auto = new JadeCheck { Text = "自动滚动", Left = 5, Top = 35, AutoSize = true,
                                                   Enabled = anchor.Handle != 0 };
                         var done = new SoftButton { Text = "完成长图", Left = 190,  Top = 29,
                                                     Width = 110,       Height = 35, DialogResult = DialogResult.OK,
@@ -347,7 +347,7 @@ internal partial class Workbench
                     return;
                 }
                 if (bar.DialogResult != DialogResult.OK)
-                    e.Cancel = MessageBox.Show(bar, "放弃本次快速录制？", "退出录屏", MessageBoxButtons.YesNo) !=
+                    e.Cancel = JadeDialog.Show(bar, "放弃本次快速录制？", "退出录屏", MessageBoxButtons.YesNo) !=
                                DialogResult.Yes;
             };
             tick.Tick += (s, e) =>
@@ -384,7 +384,7 @@ internal partial class Workbench
                     return;
                 }
                 if (bar.DialogResult != DialogResult.OK && (session.Active || session.Frames > 0))
-                    e.Cancel = MessageBox.Show(bar, "放弃本次录制及所有片段？", "退出录屏", MessageBoxButtons.YesNo) !=
+                    e.Cancel = JadeDialog.Show(bar, "放弃本次录制及所有片段？", "退出录屏", MessageBoxButtons.YesNo) !=
                                DialogResult.Yes;
             };
             Func<Action, bool, Task> change = async (action, done) =>
@@ -402,7 +402,7 @@ internal partial class Workbench
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(bar, ex.Message, "录屏");
+                    JadeDialog.Show(bar, ex.Message, "录屏");
                 }
                 finally
                 {
@@ -423,7 +423,7 @@ internal partial class Workbench
             };
             restart.Click += async (s, e) =>
             {
-                if (MessageBox.Show(bar, "从头录制并放弃前面的片段？", "重新录制", MessageBoxButtons.YesNo) ==
+                if (JadeDialog.Show(bar, "从头录制并放弃前面的片段？", "重新录制", MessageBoxButtons.YesNo) ==
                     DialogResult.Yes)
                     await change(session.Restart, false);
             };
@@ -458,7 +458,7 @@ internal partial class Workbench
         {
             if (choose.ShowDialog() != DialogResult.OK)
                 return;
-            bool vertical = MessageBox.Show("纵向拼接？选择“否”可横向拼接。", "多图拼接", MessageBoxButtons.YesNo) ==
+            bool vertical = JadeDialog.Show("纵向拼接？选择“否”可横向拼接。", "多图拼接", MessageBoxButtons.YesNo) ==
                             DialogResult.Yes;
             int w = 0, h = 0;
             foreach (string f in choose.FileNames)

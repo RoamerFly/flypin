@@ -6,7 +6,6 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
-using Microsoft.VisualBasic;
 
 internal class Canvas : Control
 {
@@ -178,7 +177,7 @@ internal class Canvas : Control
             stroke.Add(first);
         if (Tool == "text")
         {
-            string t = Interaction.InputBox("要写在图上的文字", "添加文字", "", -1, -1);
+            string t = JadeDialog.Ask(FindForm(), "添加文字", "要写在图上的文字");
             if (t.Length > 0 && Added != null)
                 Added(new Mark { Kind = Tool, A = first, B = first, Text = t });
             return;
@@ -272,7 +271,7 @@ internal class Pin : Form
             if (e.KeyCode == Keys.Escape)
                 Close();
         };
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { ShowImageMargin = false, Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = AuroraWindow.UiFont };
         menu.Items.Add("原始大小", null, (s, e) => ClientSize = image.Size);
         menu.Items.Add("复制图片", null, (s, e) => Clipboard.SetImage(image));
         MouseWheel += (s, e) =>
@@ -283,6 +282,7 @@ internal class Pin : Form
         };
         menu.Items.Add("关闭贴图", null, (s, e) => Close());
         ContextMenuStrip = menu;
+        Disposed += (s, e) => menu.Dispose();
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -313,7 +313,7 @@ internal partial class Workbench : Form
     readonly NotifyIcon tray = new NotifyIcon();
     readonly List<Pin> pins = new List<Pin>();
     readonly string baseline = Path.Combine(Portable.Data, "baseline.flypin");
-    readonly FlowLayoutPanel actions = new FlowLayoutPanel();
+    readonly FlowLayoutPanel actions = new FlowLayoutPanel(), tools = new FlowLayoutPanel();
     Review review;
     bool busy, exit, stored;
     readonly List<Button> needsImage = new List<Button>();
@@ -338,7 +338,7 @@ internal partial class Workbench : Form
         }
         catch (Exception e)
         {
-            MessageBox.Show(this, e.Message, "FlyPin", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            JadeDialog.Show(this, e.Message, "FlyPin", MessageBoxButtons.OK);
         }
         finally
         {
@@ -347,12 +347,19 @@ internal partial class Workbench : Form
     }
     Button ButtonFor(string label, Action action, bool image)
     {
-        var b = new SoftButton { Text = label, Width = 154, Height = 31, Margin = new Padding(0, 1, 0, 2) };
+        var b = new SoftButton { Navigation = true, Text = label, Width = 154, Height = 31, Margin = new Padding(0, 1, 0, 2) };
         b.Click += (s, e) => Run(action);
         actions.Controls.Add(b);
         if (image)
             needsImage.Add(b);
         return b;
+    }
+    void ToolButton(string label, string id, Action run)
+    {
+        var button = new SoftButton { Text = label, Tag = id, AutoSize = false, Height = 30,
+            Width = TextRenderer.MeasureText(label, Font).Width + 20, Margin = new Padding(2) };
+        button.Click += (s, e) => Run(run);
+        tools.Controls.Add(button);
     }
     public Workbench()
     {
@@ -376,7 +383,9 @@ internal partial class Workbench : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         Controls.Add(root);
         var header = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Aurora.Night };
-        var brand = new Label { Text = "FlyPin",
+        AuroraWindow.SkyHeader(header);
+        title.BackColor = Color.Transparent;
+        var brand = new Label { Text = "FlyPin", BackColor = Color.Transparent,
                                 Dock = DockStyle.Left,
                                 Width = 170,
                                 Padding = new Padding(54, 0, 0, 0),
@@ -400,6 +409,7 @@ internal partial class Workbench : Form
         actions.FlowDirection = FlowDirection.TopDown;
         actions.WrapContents = false;
         actions.AutoScroll = true;
+        AuroraWindow.DarkScrollbars(actions);
         actions.Padding = new Padding(8, 8, 0, 8);
         root.Controls.Add(actions, 0, 1);
         ((SoftButton)ButtonFor("新截图    F1", CaptureNew, false)).Primary = true;
@@ -414,20 +424,19 @@ internal partial class Workbench : Form
         ButtonFor("复拍原位置", Retake, true).Tag = "live";
         ButtonFor("重新定位复拍", Rebind, true).Tag = "live";
         ButtonFor("复制图文反馈", CopyFeedback, true);
-        ButtonFor("箭头", () => SetTool("arrow", "拖动绘制箭头"), true).Tag = "arrow";
-        ButtonFor("矩形", () => SetTool("box", "拖动绘制矩形"), true).Tag = "box";
-        ButtonFor("文字", () => SetTool("text", "点击图像输入文字"), true).Tag = "text";
+        ToolButton("箭头", "arrow", () => SetTool("arrow", "拖动绘制箭头"));
+        ToolButton("矩形", "box", () => SetTool("box", "拖动绘制矩形"));
+        ToolButton("文字", "text", () => SetTool("text", "点击图像输入文字"));
         foreach (var pair in new[] { new[] { "ellipse", "椭圆" }, new[] { "pen", "画笔" }, new[] { "number", "序号" },
                                      new[] { "highlight", "高亮" }, new[] { "mosaic", "马赛克" },
                                      new[] { "cover", "实色遮挡" } })
         {
             var name = pair[0];
             var label = pair[1];
-            ButtonFor(label, () => SetTool(name, (name == "number" ? "单击添加" : "拖动绘制") + label), true).Tag =
-                name;
+            ToolButton(label, name, () => SetTool(name, (name == "number" ? "单击添加" : "拖动绘制") + label));
         }
-        ButtonFor("忽略差异区域", () => SetTool("ignore", "拖动框选要忽略的动态区域"), true).Tag = "ignore";
-        ButtonFor("撤销标注", Undo, true);
+        ToolButton("忽略差异区域", "ignore", () => SetTool("ignore", "拖动框选要忽略的动态区域"));
+        ToolButton("撤销标注", null, Undo);
         body.Dock = DockStyle.Fill;
         body.RowCount = 4;
         body.ColumnCount = 1;
@@ -439,7 +448,16 @@ internal partial class Workbench : Form
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         body.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
         root.Controls.Add(body, 1, 1);
-        body.Controls.Add(canvas, 0, 0);
+        var stage = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        tools.Dock = DockStyle.Bottom;
+        tools.Padding = new Padding(5, 3, 5, 3);
+        tools.AutoSize = true;
+        tools.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        tools.BackColor = Aurora.Panel;
+        tools.WrapContents = true;
+        stage.Controls.Add(canvas);
+        stage.Controls.Add(tools);
+        body.Controls.Add(stage, 0, 0);
         slider.Dock = DockStyle.Fill;
         slider.ValueChanged += (s, e) =>
         {
@@ -448,6 +466,7 @@ internal partial class Workbench : Form
         };
         body.Controls.Add(slider, 0, 1);
         var notes = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        notes.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         notes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 45));
         notes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         notes.Controls.Add(
@@ -458,7 +477,7 @@ internal partial class Workbench : Form
         note.BorderStyle = BorderStyle.None;
         note.BackColor = Color.FromArgb(26, 62, 60);
         note.ForeColor = Aurora.Light;
-        notes.Controls.Add(note);
+        notes.Controls.Add(new JadeField(note));
         body.Controls.Add(notes, 0, 2);
         keys.Dock = DockStyle.Fill;
         keys.Padding = new Padding(12, 0, 0, 0);
@@ -540,7 +559,7 @@ internal partial class Workbench : Form
         root.RowStyles[2].Height = active ? 36 : 0;
         status.Visible = active;
         root.ColumnStyles[0].Width = active ? 182 : 0;
-        actions.Visible = active;
+        actions.Visible = tools.Visible = active;
         body.RowStyles[1].Height = active && review.After != null ? 38 : 0;
         body.RowStyles[2].Height = active ? 48 : 0;
         body.GetControlFromPosition(0, 2).Visible = active;
@@ -554,7 +573,7 @@ internal partial class Workbench : Form
     }
     void SetTool(string id, string hint)
     {
-        foreach (SoftButton b in actions.Controls)
+        foreach (SoftButton b in tools.Controls)
         {
             b.Selected = b.Tag != null && (string)b.Tag == id;
             b.Invalidate();
@@ -634,7 +653,7 @@ internal partial class Workbench : Form
             }
             catch (IOException ex)
             {
-                MessageBox.Show("截图可继续使用，但历史保存失败：" + ex.Message);
+                JadeDialog.Show("截图可继续使用，但历史保存失败：" + ex.Message);
             }
             if (action != CaptureAction.Edit)
             {

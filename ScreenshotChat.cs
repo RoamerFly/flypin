@@ -40,7 +40,7 @@ internal partial class Workbench
     }
 }
 
-internal sealed class ScreenshotChat : Form
+internal sealed class ScreenshotChat : AuroraWindow
 {
     sealed class Turn
     {
@@ -78,7 +78,7 @@ internal sealed class ScreenshotChat : Form
         MinimumSize = new Size(385, 390);
         BackColor = Aurora.Night;
         ForeColor = Aurora.Light;
-        Font = System.Drawing.SystemFonts.MessageBoxFont;
+        Banner = "截图问答";
         var root =
             new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(12) };
         foreach (int height in new[] { 34, 52, 28, -1, 47, 46, 40 })
@@ -95,8 +95,8 @@ internal sealed class ScreenshotChat : Form
         rules = Field("rules", true);
         rules.MaxLength = 4000;
         rules.Text = settings.ChatInstructions;
-        root.Controls.Add(rules, 0, 1);
-        state = new Label { Name = "state", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+        root.Controls.Add(new JadeField(rules), 0, 1);
+        state = new Label { ForeColor = Aurora.Mint, Name = "state", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
                             AutoEllipsis = true };
         root.Controls.Add(state, 0, 2);
         transcript = new RichTextBox { Name = "conversation",
@@ -107,7 +107,7 @@ internal sealed class ScreenshotChat : Form
                                        ForeColor = Aurora.Light,
                                        BorderStyle = BorderStyle.None,
                                        HideSelection = false };
-        root.Controls.Add(transcript, 0, 3);
+        root.Controls.Add(new JadeField(transcript), 0, 3);
         var attachment = new Panel { Dock = DockStyle.Fill };
         preview = new PictureBox { Name = "lastImage", Dock = DockStyle.Left, Width = 64,
                                    SizeMode = PictureBoxSizeMode.Zoom };
@@ -123,7 +123,7 @@ internal sealed class ScreenshotChat : Form
         input = Field("question", true);
         input.AccessibleName = "补充问题";
         input.MaxLength = 8000;
-        root.Controls.Add(input, 0, 5);
+        root.Controls.Add(new JadeField(input), 0, 5);
         var foot = new Panel { Dock = DockStyle.Fill };
         send = new SoftButton { Name = "send", Text = "发送", Primary = true, Dock = DockStyle.Right, Width = 88 };
         var reset = new SoftButton { Name = "clear", Text = "新对话", Dock = DockStyle.Left, Width = 78 };
@@ -151,7 +151,7 @@ internal sealed class ScreenshotChat : Form
                 return;
             }
             if ((waiting.Count > 0 || history.Count > 0) &&
-                MessageBox.Show(this, "清空本次问答和待发截图？", "新对话", MessageBoxButtons.OKCancel) !=
+                JadeDialog.Show(this, "清空本次问答和待发截图？", "新对话", MessageBoxButtons.OKCancel) !=
                     DialogResult.OK)
                 return;
             Reset();
@@ -164,7 +164,7 @@ internal sealed class ScreenshotChat : Form
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "统一要求保存失败");
+                JadeDialog.Show(this, ex.Message, "统一要求保存失败");
             }
         };
         RefreshState();
@@ -176,7 +176,7 @@ internal sealed class ScreenshotChat : Form
                              AccessibleName = name,
                              Dock = DockStyle.Fill,
                              Multiline = multi,
-                             ScrollBars = multi ? ScrollBars.Vertical : ScrollBars.None,
+                             ScrollBars = ScrollBars.None,
                              BackColor = Aurora.Panel,
                              ForeColor = Aurora.Light,
                              BorderStyle = BorderStyle.FixedSingle };
@@ -233,14 +233,14 @@ internal sealed class ScreenshotChat : Form
 
     void Configure()
     {
-        using (var form = new Form { Text = "问答模型连接", ClientSize = new Size(430, 208),
+        using (var form = new AuroraWindow { Banner = "模型连接", Text = "问答模型连接", ClientSize = new Size(500, 228),
                                      FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false,
                                      MaximizeBox = false, StartPosition = FormStartPosition.CenterParent,
                                      BackColor = Aurora.Night, ForeColor = Aurora.Light, Font = Font, Icon = Icon })
         {
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5,
                                               Padding = new Padding(12) };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             var address = Field("endpoint", false);
             address.Text = endpoint;
@@ -254,11 +254,11 @@ internal sealed class ScreenshotChat : Form
             string[] labels = { "完整接口地址", "视觉模型 ID", "本次 API 密钥" };
             for (int i = 0; i < 3; i++)
             {
-                grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+                grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
                 grid.Controls.Add(
                     new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0,
                     i);
-                grid.Controls.Add(fields[i], 1, i);
+                grid.Controls.Add(new JadeField(fields[i]), 1, i);
             }
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
@@ -277,7 +277,7 @@ internal sealed class ScreenshotChat : Form
                     bool changed =
                         !string.Equals(next, endpoint, StringComparison.Ordinal) || engine.Text.Trim() != model;
                     if (changed && history.Count > 0 &&
-                        MessageBox.Show(form, "切换连接将开启新的对话上下文，保留待发截图。", "切换模型",
+                        JadeDialog.Show(form, "切换连接将开启新的对话上下文，保留待发截图。", "切换模型",
                                         MessageBoxButtons.OKCancel) != DialogResult.OK)
                         return;
                     save(next, engine.Text.Trim(), rules.Text);

@@ -120,7 +120,7 @@ public class Preferences
     }
 }
 
-internal class SettingsWindow : Form
+internal class SettingsWindow : AuroraWindow
 {
     internal Preferences Draft;
     internal bool AutoStart;
@@ -152,6 +152,7 @@ internal class SettingsWindow : Form
         nav.FlowDirection = FlowDirection.TopDown;
         nav.WrapContents = false;
         nav.AutoScroll = true;
+        DarkScrollbars(nav);
         nav.Padding = new Padding(12, 12, 4, 0);
         nav.Dock = DockStyle.Fill;
         nav.Margin = Padding.Empty;
@@ -161,7 +162,7 @@ internal class SettingsWindow : Form
                                      Size = new Size(154, 47), TextAlign = ContentAlignment.MiddleLeft });
         foreach (var item in sections)
         {
-            var b = new SoftButton { Text = item, Size = new Size(150, 34), Margin = new Padding(2) };
+            var b = new SoftButton { Navigation = true, Text = item, Size = new Size(150, 34), Margin = new Padding(2) };
             b.Click += (s, e) => Display(item);
             nav.Controls.Add(b);
         }
@@ -169,7 +170,7 @@ internal class SettingsWindow : Form
         heading.TextAlign = ContentAlignment.MiddleLeft;
         heading.Font = new Font("Microsoft YaHei UI", 21, FontStyle.Bold);
         heading.Padding = new Padding(23, 0, 0, 0);
-        using (var s = typeof(SettingsWindow).Assembly.GetManifestResourceStream("FlyPin.Aurora.jpg")) using (
+        using (var s = typeof(SettingsWindow).Assembly.GetManifestResourceStream("FlyPin.Night.jpg")) using (
             var im = Image.FromStream(s)) heading.BackgroundImage = new Bitmap(im);
         heading.BackgroundImageLayout = ImageLayout.Stretch;
         heading.Margin = Padding.Empty;
@@ -177,6 +178,7 @@ internal class SettingsWindow : Form
         rows.Dock = DockStyle.Fill;
         rows.Padding = new Padding(14);
         rows.AutoScroll = true;
+        DarkScrollbars(rows);
         rows.FlowDirection = FlowDirection.TopDown;
         rows.WrapContents = false;
         rows.SizeChanged += (s, e) => ResizeRows();
@@ -195,7 +197,7 @@ internal class SettingsWindow : Form
         ActionButton(foot, "恢复默认",
                      () =>
                      {
-                         if (MessageBox.Show(this, "恢复 FlyPin 的默认偏好？点击应用设置后生效。", "恢复默认",
+                         if (JadeDialog.Show(this, "恢复 FlyPin 的默认偏好？点击应用设置后生效。", "恢复默认",
                                              MessageBoxButtons.YesNo) == DialogResult.Yes)
                          {
                              Draft = new Preferences();
@@ -222,7 +224,7 @@ internal class SettingsWindow : Form
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "FlyPin 设置");
+                JadeDialog.Show(this, ex.Message, "FlyPin 设置");
             }
         };
         panel.Controls.Add(b);
@@ -264,13 +266,13 @@ internal class SettingsWindow : Form
         var box = new NumericUpDown { Minimum = lo, Maximum = hi, Value = value, BackColor = Aurora.Night,
                                       ForeColor = Aurora.Light };
         box.ValueChanged += (s, e) => apply(box.Value);
-        Row(text, box);
+        Row(text, new JadeStepper(box, text));
     }
     void TextRow(string text, string value, Action<string> apply)
     {
         var box = new TextBox { Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 512 };
         box.TextChanged += (s, e) => apply(box.Text.Trim());
-        Row(text, box);
+        Row(text, new JadeField(box));
     }
     void Info(string t)
     {
@@ -347,7 +349,7 @@ internal class SettingsWindow : Form
             Info(string.IsNullOrEmpty(Draft.SaveFolder) ? "使用 Windows 保存对话框的默认目录。" : Draft.SaveFolder);
             break;
         case "标注":
-            var color = new SoftButton { Text = "#" + (Draft.InkArgb & 0xffffff).ToString("X6") };
+            var color = new SoftButton { Swatch = Color.FromArgb(Draft.InkArgb), Text = "#" + (Draft.InkArgb & 0xffffff).ToString("X6") };
             color.Click += (s, e) =>
             {
                 using (var d = new ColorDialog { Color = Color.FromArgb(Draft.InkArgb) }) if (d.ShowDialog(this) ==
@@ -404,7 +406,7 @@ internal class SettingsWindow : Form
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.5  ·  Windows x64");
+            Info("FlyPin  0.6  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

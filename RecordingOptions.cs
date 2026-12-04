@@ -67,7 +67,7 @@ internal sealed class RecordingOptions
     public static RecordingOptions Choose(Form owner)
     {
         using (var dialog =
-                   new Form { Text = "录制选项", ClientSize = new Size(420, 282),
+                   new AuroraWindow { Banner = "录制选项", Text = "录制选项", ClientSize = new Size(420, 282),
                               FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
                               StartPosition = FormStartPosition.CenterParent, BackColor = Aurora.Night,
                               ForeColor = Aurora.Light, Font = owner.Font, Icon = owner.Icon })
@@ -84,7 +84,7 @@ internal sealed class RecordingOptions
                                          Bounds = new Rectangle(258, 230, 144, 36) };
             var cancel = new SoftButton { Text = "取消", DialogResult = DialogResult.Cancel,
                                           Bounds = new Rectangle(135, 230, 104, 36) };
-            var quick = new CheckBox { Text = "快速 MP4 · 优先硬件编码，停止后直接保存",
+            var quick = new JadeCheck { Text = "快速 MP4 · 优先硬件编码，停止后直接保存",
                                        Bounds = new Rectangle(18, 179, 380, 36) };
             dialog.Controls.Add(quick);
             JadeSelect cameras = null;

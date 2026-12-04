@@ -105,7 +105,7 @@ internal partial class Workbench
     void VisionDialog()
     {
         using (var dialog =
-                   new Form { Text = "视觉识别", Icon = Icon, StartPosition = FormStartPosition.CenterParent,
+                   new AuroraWindow { Banner = "视觉识别", Text = "视觉识别", Icon = Icon, StartPosition = FormStartPosition.CenterParent,
                               ClientSize = new Size(630, 480), BackColor = Aurora.Panel, ForeColor = Aurora.Light,
                               Font = Font }) using (var cancel = new CancellationTokenSource())
         {
@@ -131,15 +131,17 @@ internal partial class Workbench
                     new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0,
                     i);
                 fields[i].Dock = DockStyle.Fill;
-                layout.Controls.Add(fields[i], 1, i);
+                var edit = fields[i] as TextBox;
+                layout.Controls.Add(edit == null ? fields[i] : new JadeField(edit), 1, i);
             }
             mode.SelectedIndexChanged += (s, e) => language.Enabled = mode.SelectedIndex == 0;
             var result =
                 new TextBox { Dock = DockStyle.Fill,        Multiline = true,
                               ScrollBars = ScrollBars.Both, Text = "确认地址后点击发送。接收方将获得当前截图。",
                               BackColor = Aurora.Night,     ForeColor = Aurora.Light };
-            layout.Controls.Add(result, 0, 5);
-            layout.SetColumnSpan(result, 2);
+            var output = new JadeField(result);
+            layout.Controls.Add(output, 0, 5);
+            layout.SetColumnSpan(output, 2);
             var foot = new FlowLayoutPanel { Dock = DockStyle.Fill };
             layout.Controls.Add(foot, 0, 6);
             layout.SetColumnSpan(foot, 2);

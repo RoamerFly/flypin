@@ -45,7 +45,7 @@ internal partial class Workbench
         }
         catch (Exception ex)
         {
-            MessageBox.Show("配置读取失败，本次使用默认值。\n" + ex.Message, "FlyPin");
+            JadeDialog.Show("配置读取失败，本次使用默认值。\n" + ex.Message, "FlyPin");
         }
         ApplyAppearance();
     }
@@ -238,6 +238,7 @@ internal partial class Workbench
         }
         var gm = new ToolStripMenuItem("贴图组");
         a.Add(gm);
+        list.DropDown.Renderer = gm.DropDown.Renderer = menu.Renderer;
         Item(gm.DropDownItems, "将可见贴图存为一组…", SaveGroup, null, pins.Exists(p => p.Visible));
         foreach (var group in groups)
         {
@@ -270,7 +271,7 @@ internal partial class Workbench
     }
     void ClearHistory()
     {
-        if (MessageBox.Show("删除截图历史、保存的基准和上次关闭的贴图？当前编辑画面和设置将保留。", "清除本地记录",
+        if (JadeDialog.Show("删除截图历史、保存的基准和上次关闭的贴图？当前编辑画面和设置将保留。", "清除本地记录",
                             MessageBoxButtons.YesNo) != DialogResult.Yes)
             return;
         if (File.Exists(baseline))
@@ -286,7 +287,7 @@ internal partial class Workbench
     }
     void SaveGroup()
     {
-        string name = Microsoft.VisualBasic.Interaction.InputBox("输入贴图组名称", "保存本次会话的贴图组", "").Trim();
+        string name = JadeDialog.Ask(this, "保存本次会话的贴图组", "输入贴图组名称").Trim();
         if (name.Length == 0)
             return;
         groups[name] = pins.FindAll(p => p.Visible);
@@ -304,7 +305,7 @@ internal partial class Workbench
         if (pins.Count == 0)
             return;
         if (prefs.ConfirmPinClose &&
-            MessageBox.Show("关闭全部贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
+            JadeDialog.Show("关闭全部贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
             return;
         closingAll = true;
         try
@@ -336,7 +337,7 @@ internal partial class Workbench
         p.FormClosing += (s, e) =>
         {
             if (!closingAll && !exit && prefs.ConfirmPinClose &&
-                MessageBox.Show("关闭这张贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                JadeDialog.Show("关闭这张贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
                 e.Cancel = true;
         };
         p.FormClosed += (s, e) =>
@@ -356,7 +357,7 @@ internal partial class Workbench
     static bool Countdown(int seconds)
     {
         var monitor = Screen.FromPoint(Cursor.Position).WorkingArea;
-        using (var prompt = new Form { Text = "延时截图", StartPosition = FormStartPosition.Manual,
+        using (var prompt = new AuroraWindow { Compact = true, Text = "延时截图", StartPosition = FormStartPosition.Manual,
                                        FormBorderStyle = FormBorderStyle.FixedToolWindow, TopMost = true,
                                        ShowInTaskbar = false, BackColor = Aurora.Panel, ForeColor = Aurora.Light,
                                        ClientSize = new Size(225, 54) }) using (var timer =
@@ -392,7 +393,7 @@ internal partial class Workbench
     }
     void CustomCapture()
     {
-        using (var d = new Form { Text = "自定义截图", Icon = Canvas.BrandIcon, Size = new Size(378, 220),
+        using (var d = new AuroraWindow { Banner = "自定义截图", Text = "自定义截图", Icon = Canvas.BrandIcon, Size = new Size(378, 220),
                                   StartPosition = FormStartPosition.CenterScreen,
                                   FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Aurora.Panel,
                                   ForeColor = Aurora.Light, Font = Font, MaximizeBox = false, MinimizeBox = false })
@@ -412,7 +413,7 @@ internal partial class Workbench
                                       Primary = true,
                                       DialogResult = DialogResult.OK };
             d.Controls.AddRange(new Control[] { new Label { Text = "选区尺寸", Left = 22, Top = 24 }, size,
-                                                new Label { Text = "延时（秒）", Left = 22, Top = 70 }, sec, go });
+                                                new Label { Text = "延时（秒）", Left = 22, Top = 70 }, new JadeStepper(sec, "延时秒数") { Bounds = new Rectangle(135, 60, 140, 38) }, go });
             d.AcceptButton = go;
             if (d.ShowDialog() != DialogResult.OK)
                 return;
@@ -454,6 +455,20 @@ internal class JadeMenuRenderer : ToolStripProfessionalRenderer
                 return Color.FromArgb(56, 86, 78);
             }
         }
+    }
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        e.ArrowColor = e.Item.Enabled ? Aurora.Mint : Aurora.Muted;
+        base.OnRenderArrow(e);
+    }
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        int y = e.Item.Height / 2;
+        using (var pen = new Pen(Aurora.Edge)) e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+    }
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+    {
+        using (var brush = new SolidBrush(Aurora.Panel)) e.Graphics.FillRectangle(brush, e.AffectedBounds);
     }
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {

@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-internal sealed class RecordingEdit : Form
+internal sealed class RecordingEdit : AuroraWindow
 {
     readonly RecordingSession session;
     readonly Func<Form, string> chooseOutput;
@@ -28,7 +28,7 @@ internal sealed class RecordingEdit : Form
     {
         session = source;
         chooseOutput = destination;
-        Text = "剪辑录屏";
+        Banner = Text = "剪辑录屏";
         Icon = Canvas.BrandIcon;
         ClientSize = new Size(680, 500);
         MinimumSize = new Size(565, 438);
@@ -67,8 +67,8 @@ internal sealed class RecordingEdit : Form
         reset.Click += (s, e) => cursor.SelectRange(0, session.Frames - 1);
         speed.SelectedIndexChanged += (s, e) => Labels();
         var extras = new FlowLayoutPanel { Dock = DockStyle.Fill };
-        clock = new CheckBox { Text = "显示计时", Name = "clock", AutoSize = true };
-        progress = new CheckBox { Text = "显示进度条", Name = "progress", AutoSize = true };
+        clock = new JadeCheck { Text = "显示计时", Name = "clock", AutoSize = true };
+        progress = new JadeCheck { Text = "显示进度条", Name = "progress", AutoSize = true };
         extras.Controls.AddRange(new Control[] { clock, progress });
         grid.Controls.Add(extras, 0, 4);
         clock.CheckedChanged += (s, e) => Labels();
@@ -105,7 +105,7 @@ internal sealed class RecordingEdit : Form
             }
             if (DialogResult != DialogResult.OK)
                 e.Cancel =
-                    MessageBox.Show(this, "放弃此次录制？", "剪辑录屏", MessageBoxButtons.YesNo) != DialogResult.Yes;
+                    JadeDialog.Show(this, "放弃此次录制？", "剪辑录屏", MessageBoxButtons.YesNo) != DialogResult.Yes;
         };
         update.Tick += async (s, e) => await Preview();
         Labels();
@@ -194,7 +194,7 @@ internal sealed class RecordingEdit : Form
         catch (Exception ex)
         {
             range.Text = "导出失败，可重试。";
-            MessageBox.Show(this, ex.Message, "导出录屏");
+            JadeDialog.Show(this, ex.Message, "导出录屏");
         }
         finally
         {
