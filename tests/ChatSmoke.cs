@@ -317,9 +317,12 @@ static class ChatSmoke
                     PasteFromComposer(chat);
                     if (!horizontal)
                     {
-                        using(var snapshot=new Bitmap(chat.Width,chat.Height))
+                        chat.Update();
+                        var area = chat.RectangleToScreen(chat.ClientRectangle);
+                        using(var snapshot = new Bitmap(area.Width, area.Height))
+                        using(var image = Graphics.FromImage(snapshot))
                         {
-                            chat.DrawToBitmap(snapshot,new Rectangle(Point.Empty,snapshot.Size));
+                            image.CopyFromScreen(area.Location, Point.Empty, area.Size);
                             snapshot.Save(Path.Combine(output,"pasted-chat.png"),ImageFormat.Png);
                         }
                     }

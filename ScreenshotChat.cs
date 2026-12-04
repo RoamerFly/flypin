@@ -266,11 +266,21 @@ internal sealed class ScreenshotChat : AuroraWindow
 
     void ShowPreview(Bitmap bitmap, string label, int tiles)
     {
-        double scale = Math.Min(1, 110.0 / Math.Max(bitmap.Width, bitmap.Height));
-        int w = Math.Max(1, (int)(bitmap.Width * scale)), h = Math.Max(1, (int)(bitmap.Height * scale));
+        var bounds = new Rectangle(Point.Empty, bitmap.Size);
+        bool longImage = Math.Max(bounds.Width, bounds.Height) >= Math.Min(bounds.Width, bounds.Height) * 2.5;
+        if (longImage)
+        {
+            bounds.Width = Math.Min(bounds.Width, bounds.Height * 4 / 3);
+            bounds.Height = Math.Min(bounds.Height, bounds.Width);
+        }
+        double scale = Math.Min(1, 110.0 / Math.Max(bounds.Width, bounds.Height));
+        int w = Math.Max(1, (int)(bounds.Width * scale)), h = Math.Max(1, (int)(bounds.Height * scale));
         caption.Text = label + " · " + bitmap.Width + " × " + bitmap.Height + (tiles > 1 ? " · " + tiles + " 段" : "");
+        var thumbnail = new Bitmap(w, h);
+        using (var g = Graphics.FromImage(thumbnail))
+            g.DrawImage(bitmap, new Rectangle(0, 0, w, h), bounds, GraphicsUnit.Pixel);
         var old = preview.Image;
-        preview.Image = new Bitmap(bitmap, w, h);
+        preview.Image = thumbnail;
         if (old != null)
             old.Dispose();
     }
