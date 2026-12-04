@@ -176,6 +176,15 @@ internal static partial class PinSmoke
                 pixels.Save(Path.Combine(output,"inline-masked-pin.png"),ImageFormat.Png);
             }
             pin.Close();
+            CaptureMarkedFixture(target,"Pin",false);
+            var rectangular=Pins().Except(existing).Single();
+            var inherited=PinMarks(rectangular);
+            Check(inherited.Count==2,"capture mark layers transferred to pin");
+            Key(rectangular,Keys.Space);
+            Key(rectangular,Keys.Control | Keys.Z);
+            using(var pixels=Shot(rectangular))
+                Check(pixels.GetPixel(47,21).ToArgb()==paper.ToArgb(),"remove capture cover on pinned image");
+            rectangular.Close();
             SaveWithPicker(()=>CaptureMarkedFixture(target,"Save",false,true),"cropped-mosaic.png");
             CaptureMarkedFixture(target,"Edit",false,true);
             var cropped=Field(app,"review");

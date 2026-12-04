@@ -422,6 +422,8 @@ internal static partial class PinSmoke
                                      else if (args[0] == "content-write") WriteContents(asm);
                                      else if (args[0] == "content-read") ReadContents();
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
+                                     else if (args[0] == "pin-ink-write") WritePinInk();
+                                     else if (args[0] == "pin-ink-read") ReadPinInk();
                                      else throw new ArgumentException("Unknown phase");
                                      Tray("退出 FlyPin");
                                      code = 0;

@@ -18,6 +18,8 @@ public class PinRecord
     public string ColorText;
     public byte[] TextUtf8;
     public int SelectedFile;
+    public Mark[] Marks;
+    public bool MarksHidden;
     [XmlIgnore]
     public byte[] Photo;
 }

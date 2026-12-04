@@ -58,6 +58,7 @@ internal partial class Workbench
         {
             p.UpdateDefaultOpacity(prefs.PinOpacity / 100.0);
             p.DoubleClickCloses = prefs.DoubleClickPin;
+            p.InkPreferences = prefs;
         }
     }
     static bool StartsOnLogin()
@@ -375,6 +376,7 @@ internal partial class Workbench
     void TrackPin(Pin p)
     {
         p.DoubleClickCloses = prefs.DoubleClickPin;
+        p.InkPreferences = prefs;
         p.IsolateRequested += () => Isolate(p);
         p.SetDefaultOpacity(prefs.PinOpacity / 100.0);
         p.Text = "贴图 " + (++pinNumber) + " · " + p.ClientSize.Width + " × " + p.ClientSize.Height;

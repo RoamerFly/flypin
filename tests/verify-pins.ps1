@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,10 +9,12 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
+if($PinInkOnly){$phases=@()}
+$phases+=@('pin-ink-write','pin-ink-read')
 foreach ($phase in $phases){
     if($phase -eq 'read'){
         $relocated=Join-Path $run '移动后的安装'
@@ -24,12 +26,19 @@ foreach ($phase in $phases){
         Copy-Item -LiteralPath (Split-Path $test) -Destination $copy -Recurse
         $test=Join-Path $copy 'PinSmoke.exe'
     }
+    if($phase -eq 'pin-ink-read'){
+        $copy=Join-Path $run '带标注贴图异地恢复'
+        Copy-Item -LiteralPath (Split-Path $test) -Destination $copy -Recurse
+        $test=Join-Path $copy 'PinSmoke.exe'
+    }
     $p=[Diagnostics.Process]::Start($test,($phase+' "'+$run+'"'))
     try{
         if(!$p.WaitForExit(45000)){$p.Kill();throw "Timed out during $phase in $run"}
         if($p.ExitCode){throw (Get-Content -Raw -Encoding utf8 (Join-Path $run 'error.txt'))}
     }finally{$p.Dispose()}
 }
+Get-Content (Join-Path $run 'pin-ink.txt')
+if($PinInkOnly){$run;return}
 if(!$ContentOnly){
     'PASS: Ctrl+T at the selected screen rectangle, solo, group rename and removal, rotations, flips, luminance, inversion, brightness, region selection, lock, movement, mouse passthrough and tray recovery; native Save As for view and original PNG; relocated two-process image/group/history restoration and original pixel reset; PNG and Bitmap clipboard formats, transformed PNG pixels including alpha.' | Set-Content -Encoding utf8 (Join-Path $run 'pins.txt')
     Get-Content (Join-Path $run 'pins.txt')

@@ -79,8 +79,8 @@ internal partial class Selector
                 overlayInk.EditMarks(overlayInk.Info.Marks.Count, 0, mark);
                 RefreshInkTools();
             };
-            inkCanvas.Moved += (old,next) => {
-                overlayInk.EditMarks(overlayInk.Info.Marks.IndexOf(old), 1, next);
+            inkCanvas.Moved += (old,next,duplicate) => {
+                overlayInk.MoveMark(old,next,duplicate);
                 RefreshInkTools();
             };
             Controls.Add(inkCanvas);
@@ -161,7 +161,7 @@ internal partial class Selector
     {
         // Keep control points in image coordinates, including points clipped by a later resize.
         // Masked captures and direct outputs receive just the composited, clipped pixels.
-        if (ActionTaken != CaptureAction.Edit || Masked || !HasInk)
+        if ((ActionTaken != CaptureAction.Edit && ActionTaken != CaptureAction.Pin) || Masked || !HasInk)
             return new Review { Before=Cut() };
         var review = new Review { Before=Crop(false) };
         foreach (var originalMark in overlayInk.Info.Marks)

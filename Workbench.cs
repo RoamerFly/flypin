@@ -22,6 +22,8 @@ internal partial class Canvas : Control
     readonly SoftButton capture, open;
     public event Action CaptureRequested, OpenRequested;
     readonly bool captureSurface;
+    readonly Pin pinSurface;
+    internal Canvas(Pin pin) : this(true) { pinSurface = pin; }
     public Canvas() : this(false) {}
     internal Canvas(bool captureSurface)
     {
@@ -92,6 +94,15 @@ internal partial class Canvas : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        if (pinSurface != null)
+        {
+            pinSurface.PaintInkBackground(g);
+            var saved = g.Save();
+            using (var transform = pinSurface.InkTransform()) g.Transform = transform;
+            PaintGesture(g,(float)pinSurface.Zoom);
+            g.Restore(saved);
+            return;
+        }
         if (!captureSurface && (Model == null || EditorSky))
             Aurora.Cover(g, sky, ClientRectangle);
         else if (!captureSurface)
@@ -135,19 +146,24 @@ internal partial class Canvas : Control
             using (var p = new Pen(Color.Teal, 2 / z)) g.DrawLine(p, divider, 0, divider, h);
         }
         if (Model.After == null)
-            Model.DrawMarks(g, Model.Before, Selected, preview, captureSurface ? (Rectangle?)Bounds : null);
+            Model.DrawMarkPreview(g, Model.Before, Selected, preview, captureSurface ? (Rectangle?)Bounds : null,duplicating);
         else
         {
             var saved = g.Save();
             int divider = w * Split / 100;
             g.SetClip(new Rectangle(0, 0, divider, h));
-            Model.DrawMarks(g, Model.Before, Selected, preview);
+            Model.DrawMarkPreview(g, Model.Before, Selected, preview,null,duplicating);
             g.Restore(saved);
             saved = g.Save();
             g.SetClip(new Rectangle(divider, 0, w - divider, h));
-            Model.DrawMarks(g, Model.After, Selected, preview);
+            Model.DrawMarkPreview(g, Model.After, Selected, preview,null,duplicating);
             g.Restore(saved);
         }
+        PaintGesture(g,z);
+        g.Restore(state);
+    }
+    void PaintGesture(Graphics g, float z)
+    {
         if (drag)
         {
             using (var pen = new Pen(Color.Teal, 2 / z))
@@ -163,7 +179,6 @@ internal partial class Canvas : Control
             }
         }
         PaintSelection(g,z);
-        g.Restore(state);
     }
     static readonly Font EmptyTitle = new Font("Microsoft YaHei UI", 32, FontStyle.Bold),
                          HeroBody = new Font("Microsoft YaHei UI", 11);
@@ -174,6 +189,7 @@ internal partial class Canvas : Control
     internal static readonly Icon TrayIcon = new Icon(trayArtwork,SystemInformation.SmallIconSize);
     Point Map(Point p)
     {
+        if (pinSurface != null) return pinSurface.InkPoint(p);
         if (captureSurface)
             return new Point(Left + Math.Max(0,Math.Min(Width-1,p.X)), Top + Math.Max(0,Math.Min(Height-1,p.Y)));
         return new Point(Math.Max(0, Math.Min(Model.Before.Width - 1,
@@ -226,7 +242,7 @@ internal partial class Canvas : Control
         if (moving || (Tool == "polyline" && stroke.Count > 0))
         {
             last = Map(e.Location);
-            if (moving) preview = Selected.Shifted(first,last,Model.Before.Size,node);
+            if (moving) preview = Selected.Shifted(first,ConstrainMove(last),Model.Before.Size,node);
             Invalidate();
             return;
         }
@@ -371,7 +387,7 @@ internal partial class Workbench : Form
         canvas.CaptureRequested += () => Run(CaptureNew);
         canvas.OpenRequested += () => Run(OpenBaseline);
         ButtonFor("复制截图", CopyImage, true);
-        ButtonFor("置顶贴图", () => PinImage(review.Image(true)), true);
+        ButtonFor("置顶贴图", () => PinReview(review), true);
         ButtonFor("导出图片…", Export, true);
         AddScreenTools();
         ButtonFor("保存为基准", SaveBaseline, true);
@@ -459,8 +475,8 @@ internal partial class Workbench : Form
                     Changed();
                 });
         canvas.SelectionChanged += RefreshEditButtons;
-        canvas.Moved += (old,next) => Run(() => {
-            review.EditMarks(review.Info.Marks.IndexOf(old),1,next);
+        canvas.Moved += (old,next,duplicate) => Run(() => {
+            review.MoveMark(old,next,duplicate);
             Changed();
         });
         note.TextChanged += (s, e) =>
@@ -646,7 +662,7 @@ internal partial class Workbench : Form
                         status.Text = "截图已复制。";
                         break;
                     case CaptureAction.Pin:
-                        PinImage(new Bitmap(fresh.Before)).Bounds = selectionBounds;
+                        PinReview(fresh).Bounds = selectionBounds;
                         break;
                     case CaptureAction.Save:
                         Export(fresh);
@@ -723,6 +739,15 @@ internal partial class Workbench : Form
         p.Show();
         status.Text = "贴图已置顶，拖动可移动，双击或 Esc 关闭。";
         return p;
+    }
+    Pin PinReview(Review source)
+    {
+        if (source.After != null) return PinImage(source.Image(true));
+        var pin = AddPin(new Bitmap(source.Before));
+        pin.LoadMarks(source.Info.Marks);
+        pin.Show();
+        status.Text = "贴图已置顶。按空格可继续标注。";
+        return pin;
     }
     void PinClipboard()
     {

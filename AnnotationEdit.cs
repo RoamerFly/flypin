@@ -117,6 +117,11 @@ public partial class Review
         undo.Push(step);
         redo.Clear();
     }
+    internal void MoveMark(Mark previous, Mark next, bool duplicate)
+    {
+        if (duplicate) EditMarks(Info.Marks.Count,0,next);
+        else EditMarks(Info.Marks.IndexOf(previous),1,next);
+    }
     internal bool UndoMark()
     {
         if (!CanUndo)

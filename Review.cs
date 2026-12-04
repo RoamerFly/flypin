@@ -112,10 +112,18 @@ public partial class Review : IDisposable
     }
     public void DrawMarks(Graphics g, Bitmap source = null, Mark replaced = null, Mark preview = null, Rectangle? sampleBounds = null)
     {
+        DrawMarkPreview(g,source,replaced,preview,sampleBounds,false);
+    }
+    internal void DrawMarkPreview(Graphics g, Bitmap source, Mark replaced, Mark preview, Rectangle? sampleBounds,
+                                  bool copyPreview)
+    {
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        foreach (var stored in Info.Marks)
+        int count = Info.Marks.Count;
+        bool extra = copyPreview && preview != null;
+        for (int i=0; i<count+(extra ? 1 : 0); i++)
         {
-            var m = stored == replaced && preview != null ? preview : stored;
+            var m = i==count ? preview : Info.Marks[i];
+            if (!extra && m==replaced && preview!=null) m=preview;
             var r = Desktop.Between(m.A, m.B);
             var ink = Color.FromArgb(m.ColorArgb);
             using (var pen = new Pen(m.Kind == "ignore" ? Color.SteelBlue : ink,

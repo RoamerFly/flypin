@@ -63,6 +63,8 @@ internal sealed partial class Pin : Form
         ContextMenuStrip = menu;
         copyImageItem = ActionItem(menu.Items, "复制图片", "Ctrl+C", () => Copy(false));
         ActionItem(menu.Items, "保存图片…", "Ctrl+S", () => Save(false));
+        var annotate = ActionItem(menu.Items, "贴图标注", "Space", TogglePinEditor);
+        var showMarks = ActionItem(menu.Items, "显示标注", "H", ToggleMarkVisibility);
         var freeze = ActionItem(menu.Items, "转为图片贴图", "", Freeze);
         effects = new ToolStripMenuItem("图像处理");
         menu.Items.Add(effects);
@@ -97,11 +99,17 @@ internal sealed partial class Pin : Form
             throughItem.Checked = through;
             thumbnailItem.Checked = !crop.IsEmpty;
             freeze.Visible = live != null;
+            annotate.Visible = CanAnnotate;
+            annotate.Checked = EditingPin;
+            showMarks.Visible = CanAnnotate && ink.Info.Marks.Count != 0;
+            showMarks.Checked = !marksHidden;
             effects.Enabled = thumbnailItem.Enabled = live == null && files == null;
             grayItem.Checked = gray;
             inverseItem.Checked = inverse;
         };
         hover.Tick += (s, e) => PositionExitBar();
+        LocationChanged += (s,e) => PositionInkBar();
+        SizeChanged += (s,e) => PositionInkBar();
     }
     ToolStripMenuItem ActionItem(ToolStripItemCollection items, string label, string hint, Action action)
     {
@@ -149,6 +157,8 @@ internal sealed partial class Pin : Form
                                 Mirror = mirror,   Gray = gray,       Inverse = inverse,       Locked = locked,
                                 Through = through, TopMost = TopMost, Opacity = normalOpacity, Visible = Visible };
         r.Files = files;
+        r.Marks = ink.Info.Marks.Count == 0 ? null : ink.Info.Marks.ConvertAll(m => m.Copy()).ToArray();
+        r.MarksHidden = marksHidden;
         r.SelectedFile = selectedFile;
         r.ColorText = colorText;
         if (plainText != null) r.TextUtf8 = System.Text.Encoding.UTF8.GetBytes(plainText);
@@ -176,7 +186,8 @@ internal sealed partial class Pin : Form
         mirror = r.Mirror;
         gray = r.Gray;
         inverse = r.Inverse;
-        RefreshOrientation();
+        marksHidden = r.MarksHidden;
+        LoadMarks(r.Marks);
         crop = Rectangle.Intersect(new Rectangle(Point.Empty, Source.Size), r.Crop);
         if (crop.Width <= 0 || crop.Height <= 0)
             crop = Rectangle.Empty;
@@ -211,7 +222,7 @@ internal sealed partial class Pin : Form
         defaultOpacity = normalOpacity = opacity;
         Opacity = through ? Math.Min(.5, opacity) : opacity;
     }
-    double Zoom
+    internal double Zoom
     {
         get {
             return ClientSize.Width / (double)View.Width;
@@ -275,14 +286,18 @@ internal sealed partial class Pin : Form
             ResizeView(zoom);
             break;
         }
-        Invalidate();
+        Invalidate(true);
     }
     void RefreshOrientation()
     {
         Bitmap next = null;
+        if (!marksHidden && ink.Info.Marks.Count != 0)
+        {
+            next = ink.Image(false);
+        }
         if (rotation != 0 || mirror)
         {
-            next = (Bitmap)original.Clone();
+            if (next == null) next = (Bitmap)original.Clone();
             next.RotateFlip((RotateFlipType)(rotation + (mirror ? 4 : 0)));
         }
         if (oriented != null)
@@ -490,7 +505,11 @@ internal sealed partial class Pin : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
-        double steps = e.Delta / 120.0;
+        ZoomByWheel(e.Delta);
+    }
+    internal void ZoomByWheel(int delta)
+    {
+        double steps = delta / 120.0;
         if ((ModifierKeys & Keys.Control) != 0)
         {
             normalOpacity = Math.Min(1, Math.Max(.1, normalOpacity + .05 * steps));
@@ -501,6 +520,7 @@ internal sealed partial class Pin : Form
     }
     protected override bool ProcessCmdKey(ref Message msg, Keys keys)
     {
+        if (HandleInkKey(keys)) return true;
         if (keys == (Keys.Control | Keys.C))
         {
             if (files != null) Guard(() => CopyFiles(false));
@@ -567,6 +587,7 @@ internal sealed partial class Pin : Form
     {
         if (through == enabled)
             return;
+        if (enabled) EndPinEditor();
         through = enabled;
         Opacity = through ? Math.Min(.5, normalOpacity) : normalOpacity;
         int style = GetWindowLong(Handle, -20);
@@ -605,6 +626,11 @@ internal sealed partial class Pin : Form
         base.OnVisibleChanged(e);
         if (!Visible && exitBar != null)
             exitBar.Hide();
+        if (inkBar != null)
+        {
+            if (!Visible) inkBar.Hide();
+            else if (!inkBar.Visible) { PositionInkBar(); inkBar.Show(this); }
+        }
     }
     void PositionExitBar()
     {
@@ -645,6 +671,7 @@ internal sealed partial class Pin : Form
     {
         if (disposing)
         {
+            EndPinEditor();
             hover.Dispose();
             if (exitBar != null)
                 exitBar.Dispose();

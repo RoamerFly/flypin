@@ -7,10 +7,10 @@ internal partial class Canvas
 {
     internal Mark Selected { get; private set; }
     internal event Action SelectionChanged;
-    internal event Action<Mark, Mark> Moved;
+    internal event Action<Mark, Mark, bool> Moved;
     Mark preview;
     int node = -1;
-    bool moving;
+    bool moving, duplicating;
     internal void SelectMark(Mark mark)
     {
         Selected = mark;
@@ -29,6 +29,7 @@ internal partial class Canvas
     float HitRadius
     {
         get {
+            if (pinSurface != null) return (float)(5 / pinSurface.Zoom);
             return captureSurface ? 5f : Math.Max(1f, 5f * Model.Before.Width / Math.Max(1, area.Width));
         }
     }
@@ -46,7 +47,8 @@ internal partial class Canvas
     }
     void BeginMove(Point p)
     {
-        node = HitNode(p);
+        duplicating = (ModifierKeys & Keys.Alt) != 0;
+        node = duplicating ? -1 : HitNode(p);
         if (node < 0)
         {
             using (var g = CreateGraphics()) SelectMark(Model.Info.Marks.FindLast(m => m.Hit(p, HitRadius, g)));
@@ -58,16 +60,22 @@ internal partial class Canvas
     void EndMove(Point p)
     {
         var previous = Selected;
+        p = ConstrainMove(p);
         var changed = previous.Shifted(first, p, Model.Before.Size, node);
         moving = false;
         preview = null;
         Capture = false;
         if (p != first && Moved != null)
         {
-            Moved(previous, changed);
+            Moved(previous, changed, duplicating);
             SelectMark(Model.Info.Marks.Contains(changed) ? changed : null);
         }
         Invalidate();
+    }
+    Point ConstrainMove(Point p)
+    {
+        if ((ModifierKeys & Keys.Shift) == 0 || node >= 0) return p;
+        return Math.Abs(p.X-first.X) >= Math.Abs(p.Y-first.Y) ? new Point(p.X,first.Y) : new Point(first.X,p.Y);
     }
     void FinishLine()
     {
@@ -105,6 +113,13 @@ internal partial class Canvas
             stroke.Clear();
             Invalidate();
         }
+    }
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (pinSurface == null) { base.OnMouseWheel(e); return; }
+        var handled=e as HandledMouseEventArgs;
+        if (handled!=null) handled.Handled=true;
+        pinSurface.ZoomByWheel(e.Delta);
     }
     void PaintSelection(Graphics g, float zoom)
     {
