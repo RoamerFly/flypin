@@ -14,7 +14,16 @@ try {
     if (!$ArchivePath) {
         $archive = Join-Path $stage 'ffmpeg.7z'
         $upstream = 'https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-full_build.7z'
-        & curl.exe --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 300 --output $archive $upstream
+        $options = @('--fail','--location','--silent','--show-error','--retry','2',
+            '--connect-timeout','15','--max-time','300','--output',$archive)
+        if (!$env:HTTPS_PROXY -and !$env:ALL_PROXY) {
+            $requestUri = [Uri]$upstream
+            $configuredProxy = [Net.WebRequest]::GetSystemWebProxy().GetProxy($requestUri)
+            if ($configuredProxy -and $configuredProxy -ne $requestUri) {
+                $options += @('--proxy', $configuredProxy.GetLeftPart([UriPartial]::Authority))
+            }
+        }
+        & curl.exe @options $upstream
         if ($LASTEXITCODE) { throw 'Download failed. Obtain the upstream 8.1.1 full .7z archive and pass it with -ArchivePath.' }
     } else {
         $archive = (Resolve-Path -LiteralPath $ArchivePath).Path
