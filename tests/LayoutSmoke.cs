@@ -154,7 +154,7 @@ internal static partial class PinSmoke
                     Check(more.Parent.Controls.Cast<Control>().Count(c=>c.Visible)==1,"editor cancel lost layout");
                     OnLayoutWindow(w=>w.GetType().Name=="CaptureLayoutEditor",editor=>{HitButton(editor,"defaults");HitButton(editor,"apply");});
                     RunOverflow(f,"customize");
-                    Check(more.Parent.Controls.Cast<Control>().All(c=>c.Visible),"restore default layout");
+                    Check(more.Parent.Controls.Cast<Control>().All(c=>c.Visible==(c.Name!="actionQuickSave" && c.Name!="actionPrint")),"restore default layout");
                     f.DialogResult=DialogResult.Cancel;
                 });
             }

@@ -10,7 +10,7 @@ internal sealed class CaptureButton
 {
     public readonly string Id, Title;
     public ButtonPlace Place;
-    CaptureButton(string id,string title) { Id=id; Title=title; }
+    CaptureButton(string id,string title,ButtonPlace place=ButtonPlace.Toolbar) { Id=id; Title=title; Place=place; }
     public override string ToString() { return Title; }
 
     // Keep the installed capture actions in their familiar relative order.
@@ -20,18 +20,20 @@ internal sealed class CaptureButton
         new CaptureButton("actionLong","长截图"), new CaptureButton("actionRecord","录屏"), new CaptureButton("actionPin","贴图"),
         new CaptureButton("actionSave","保存"), new CaptureButton("actionTranslate","翻译"), new CaptureButton("actionCopyText","识字并复制"),
         new CaptureButton("actionCopy","复制"), new CaptureButton("actionAsk","问答"), new CaptureButton("refreshFrame","刷新"),
-        new CaptureButton("cancel","取消")
+        new CaptureButton("cancel","取消"), new CaptureButton("actionQuickSave","快速保存",ButtonPlace.Menu),
+        new CaptureButton("actionPrint","打印",ButtonPlace.Hidden)
     };
     public static string Label(string id) { return id=="toolbarOptions" ? "更多" : defaults.First(item=>item.Id==id).Title; }
     public static List<CaptureButton> Read(string saved)
     {
-        var remaining=defaults.ToDictionary(item=>item.Id,item=>new CaptureButton(item.Id,item.Title));
+        var remaining=defaults.ToDictionary(item=>item.Id,item=>new CaptureButton(item.Id,item.Title,item.Place));
         var items=new List<CaptureButton>();
         foreach(string token in (saved ?? "").Split(','))
         {
             var parts=token.Split(':');
             CaptureButton item;
             if(!remaining.TryGetValue(parts[0],out item)) continue;
+            item.Place=ButtonPlace.Toolbar;
             if(parts.Length==2 && parts[1]=="menu") item.Place=ButtonPlace.Menu;
             if(parts.Length==2 && parts[1]=="hide") item.Place=ButtonPlace.Hidden;
             items.Add(item); remaining.Remove(item.Id);
@@ -41,7 +43,7 @@ internal sealed class CaptureButton
     }
     public static string Save(IEnumerable<CaptureButton> items)
     {
-        if(items.Select(i=>i.Id).SequenceEqual(defaults.Select(i=>i.Id)) && items.All(i=>i.Place==ButtonPlace.Toolbar)) return "";
+        if(items.Select(i=>i.Id).SequenceEqual(defaults.Select(i=>i.Id)) && items.Select(i=>i.Place).SequenceEqual(defaults.Select(i=>i.Place))) return "";
         return string.Join(",",items.Select(item=>item.Id+(item.Place==ButtonPlace.Menu ? ":menu" : item.Place==ButtonPlace.Hidden ? ":hide" : "")));
     }
 }

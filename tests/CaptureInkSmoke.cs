@@ -26,7 +26,7 @@ internal static partial class PinSmoke
               foreach(int index in new[]{1,0})
               {
                   modeButton.PerformClick();
-                  modeButton.ContextMenuStrip.Items[index].PerformClick();
+                  modeButton.ContextMenuStrip.Items[index==1 ? "labels" : "icons"].PerformClick();
                   modeButton.ContextMenuStrip.Close();
                   Check(selection.Equals(Field(f,"selected")),"changing mode moved the selection");
                   using(var after=new Bitmap(layer.Width,layer.Height))

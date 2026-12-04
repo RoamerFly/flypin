@@ -13,7 +13,9 @@ internal enum CaptureAction
     Ask,
     Long,
     Translate,
-    CopyText
+    CopyText,
+    QuickSave,
+    Print
 }
 
 internal partial class Selector
@@ -80,6 +82,8 @@ internal partial class Selector
             AddAction(CaptureAction.Ask, "\uE8BD", primary==CaptureAction.Ask ? "Enter" : "");
             AddAction(CaptureAction.Translate,"\uF2B7","");
             AddAction(CaptureAction.CopyText,"\uE8C1","Shift+C");
+            AddAction(CaptureAction.QuickSave,"\uE74E","Ctrl+Shift+S");
+            AddAction(CaptureAction.Print,"\uE749","Ctrl+P");
             BuildRefreshButton();
             AddToolbarButton("cancel", "\uE711", "取消截图（Esc）", () => DialogResult=DialogResult.Cancel);
             var more=AddToolbarButton("toolbarOptions", "\uE712", "更多操作和工具栏设置", ShowToolbarMenu);
@@ -175,6 +179,8 @@ internal partial class Selector
         if (!selected.IsEmpty)
         {
             if(key==(Keys.Shift|Keys.C)) { Complete(CaptureAction.CopyText); return true; }
+            if(key==(Keys.Control|Keys.Shift|Keys.S)) { Complete(CaptureAction.QuickSave); return true; }
+            if(key==(Keys.Control|Keys.P)) { Complete(CaptureAction.Print); return true; }
             if(key==Keys.Space && grip==Grip.None)
             {
                 toolbarHidden=!toolbarHidden;

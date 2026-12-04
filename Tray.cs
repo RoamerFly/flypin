@@ -186,6 +186,11 @@ internal partial class Workbench
         tray.Text = "FlyPin · 截图与复拍";
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (s, e) => Reveal();
+        tray.BalloonTipClicked+=(s,e)=>{
+            string file=quickSavedPath;
+            if(file!=null && System.IO.File.Exists(file))
+                Run(()=>System.Diagnostics.Process.Start("explorer.exe","/select,\""+file+"\""));
+        };
         fullscreenTimer.Tick += (s, e) =>
         {
             if (prefs.PauseFullscreen && prefs.Hotkeys && !busy && paused != Fullscreen())

@@ -280,6 +280,7 @@ internal partial class Workbench : Form
     readonly SplitBar slider = new SplitBar();
     readonly TableLayoutPanel root = new TableLayoutPanel(), body = new TableLayoutPanel();
     readonly NotifyIcon tray = new NotifyIcon();
+    string quickSavedPath;
     readonly List<Pin> pins = new List<Pin>();
     readonly string baseline = Path.Combine(Portable.Data, "baseline.flypin");
     readonly FlowLayoutPanel actions = new FlowLayoutPanel(), tools = new FlowLayoutPanel();
@@ -389,6 +390,8 @@ internal partial class Workbench : Form
         ButtonFor("复制截图", CopyImage, true);
         ButtonFor("置顶贴图", () => PinReview(review), true);
         ButtonFor("导出图片…", Export, true);
+        ButtonFor("快速保存",()=>OutputReview(false),true);
+        ButtonFor("打印…",()=>OutputReview(true),true);
         AddScreenTools();
         ButtonFor("保存为基准", SaveBaseline, true);
         ButtonFor("打开上次基准", OpenBaseline, false);
@@ -503,6 +506,7 @@ internal partial class Workbench : Form
             {
                 e.Cancel = true;
                 Hide();
+                quickSavedPath=null;
                 tray.ShowBalloonTip(1800, "FlyPin", "已收至托盘，双击图标打开。", ToolTipIcon.Info);
             }
         };
@@ -525,6 +529,8 @@ internal partial class Workbench : Form
                 break;
             case Keys.Control | Keys.C: Run(CopyImage); break;
             case Keys.Control | Keys.S: Run(Export); break;
+            case Keys.Control | Keys.Shift | Keys.S: Run(()=>OutputReview(false)); break;
+            case Keys.Control | Keys.P: Run(()=>OutputReview(true)); break;
             default: return base.ProcessCmdKey(ref message,keys);
         }
         return true;
@@ -675,6 +681,12 @@ internal partial class Workbench : Form
                     case CaptureAction.Save:
                         Export(fresh);
                         break;
+                    case CaptureAction.QuickSave:
+                        SaveQuickImage(fresh.Before);
+                        break;
+                    case CaptureAction.Print:
+                        ImageOutput.Print(this,fresh.Before);
+                        break;
                     case CaptureAction.Record:
                         RecordRegion(fresh.Info.Anchor);
                         break;
@@ -742,6 +754,7 @@ internal partial class Workbench : Form
     Pin AddPin(Bitmap img)
     {
         var p = new Pin(img);
+        p.QuickSaveImage=SaveQuickImage;
         pins.Add(p);
         TrackPin(p);
         p.FormClosed += (s, e) => pins.Remove(p);
@@ -787,6 +800,22 @@ internal partial class Workbench : Form
         }
         status.Text = new[] { "已复制图片与文字，粘贴格式取决于目标应用。", "反馈图已复制。",
                               "反馈文字已复制。" }[prefs.FeedbackFormat];
+    }
+    void OutputReview(bool print)
+    {
+        using(var image=review.Sheet())
+        {
+            if(print) ImageOutput.Print(this,image);
+            else SaveQuickImage(image);
+        }
+    }
+    void SaveQuickImage(Bitmap image)
+    {
+        string file=ImageOutput.QuickSave(image,prefs);
+        status.Text="已保存："+file;
+        if(!prefs.QuickNotify) return;
+        quickSavedPath=file;
+        tray.ShowBalloonTip(2500,"截图已保存，点击定位文件",file,ToolTipIcon.Info);
     }
     void Export()
     {

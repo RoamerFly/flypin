@@ -126,7 +126,9 @@ internal static partial class PinSmoke
     {
         SaveWithPicker(() => Menu(pin,action),filename);
     }
-    static void SaveWithPicker(Action open, string filename, int polls=100)
+    [DllImport("user32",CharSet=CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int capacity);
+    static void SaveWithPicker(Action open, string filename, int polls=100,bool printOutput=false)
     {
         string dest = Path.Combine(output, filename);
         int process = System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -144,6 +146,13 @@ internal static partial class PinSmoke
                                                             GetWindowThreadProcessId(window, out pid);
                                                             if (pid != process || WindowClass(window) != "#32770")
                                                                 return true;
+                                                            if(printOutput)
+                                                            {
+                                                                var title=new System.Text.StringBuilder(160);
+                                                                GetWindowText(window,title,title.Capacity);
+                                                                if(title.ToString().IndexOf("打印输出",StringComparison.Ordinal)<0 &&
+                                                                   title.ToString().IndexOf("Save Print Output",StringComparison.OrdinalIgnoreCase)<0) return true;
+                                                            }
                                                             EnumChildWindows(window,
                                                                              (child, data) =>
                                                                              {
@@ -428,6 +437,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
                                      else if (args[0] == "refresh" || args[0]=="refresh-default") RefreshChecks(args[0]=="refresh-default");
                                      else if (args[0]=="layout-write" || args[0]=="layout-read") LayoutChecks(args[0]=="layout-read");
+                                     else if(args[0]=="output") OutputChecks();
                                      else if (args[0] == "pin-ink-write") WritePinInk();
                                      else if (args[0] == "pin-ink-read") ReadPinInk();
                                      else if (args[0]=="recording-quick" || args[0]=="recording-edited")

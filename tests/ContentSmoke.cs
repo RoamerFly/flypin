@@ -76,8 +76,8 @@ internal static partial class PinSmoke
             int compact=more.Parent.Width;
             Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)!=null && edit.AccessibleName=="编辑","default icon mode");
             more.PerformClick();
-            Check(((ToolStripMenuItem)more.ContextMenuStrip.Items[0]).Checked,"icon mode checkmark");
-            more.ContextMenuStrip.Items[1].PerformClick();
+            Check(((ToolStripMenuItem)more.ContextMenuStrip.Items["icons"]).Checked,"icon mode checkmark");
+            more.ContextMenuStrip.Items["labels"].PerformClick();
             more.ContextMenuStrip.Close();
             Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)==null && more.Parent.Width>compact,"text mode layout");
             WindowImage(form,"selection-text.png");
@@ -112,7 +112,7 @@ internal static partial class PinSmoke
                     if(changeTo.HasValue)
                     {
                         more.PerformClick();
-                        more.ContextMenuStrip.Items[changeTo.Value ? 1 : 0].PerformClick();
+                        more.ContextMenuStrip.Items[changeTo.Value ? "labels" : "icons"].PerformClick();
                         more.ContextMenuStrip.Close();
                         string settings=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/settings.xml"));
                         Check(settings.Contains("<CaptureTextButtons>"+(changeTo.Value ? "true" : "false")+"</CaptureTextButtons>"),"mode not written");

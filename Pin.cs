@@ -63,6 +63,8 @@ internal sealed partial class Pin : Form
         ContextMenuStrip = menu;
         copyImageItem = ActionItem(menu.Items, "复制图片", "Ctrl+C", () => Copy(false));
         ActionItem(menu.Items, "保存图片…", "Ctrl+S", () => Save(false));
+        ActionItem(menu.Items,"快速保存","Ctrl+Shift+S",()=>OutputPin(false));
+        ActionItem(menu.Items,"打印…","Ctrl+P",()=>OutputPin(true));
         var annotate = ActionItem(menu.Items, "贴图标注", "Space", TogglePinEditor);
         var showMarks = ActionItem(menu.Items, "显示标注", "H", ToggleMarkVisibility);
         var freeze = ActionItem(menu.Items, "转为图片贴图", "", Freeze);
@@ -364,6 +366,16 @@ internal sealed partial class Pin : Form
         data.SetData("PNG", false, png);
         return data;
     }
+    internal Action<Bitmap> QuickSaveImage;
+    void OutputPin(bool print)
+    {
+        using(var image=Snapshot())
+        {
+            if(print) ImageOutput.Print(this,image);
+            else if(QuickSaveImage!=null) QuickSaveImage(image);
+            else ImageOutput.QuickSave(image,new Preferences());
+        }
+    }
     void Save(bool raw)
     {
         using (var picker =
@@ -537,6 +549,11 @@ internal sealed partial class Pin : Form
         if (keys == (Keys.Control | Keys.S))
         {
             Guard(() => Save(false));
+            return true;
+        }
+        if(keys==(Keys.Control|Keys.Shift|Keys.S) || keys==(Keys.Control|Keys.P))
+        {
+            Guard(()=>OutputPin(keys==(Keys.Control|Keys.P)));
             return true;
         }
         if (keys >= Keys.NumPad0 && keys <= Keys.NumPad8)

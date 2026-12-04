@@ -16,6 +16,8 @@ public class Preferences
     public int FeedbackFormat;
     public bool CaptureTextButtons, CaptureCursor;
     public string CaptureToolbarLayout="";
+    public string QuickFolder="", QuickName=ImageOutput.DefaultName;
+    public bool QuickOverwrite, QuickNotify=true;
     public int HistoryLimit = 30;
     public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
@@ -85,6 +87,8 @@ public class Preferences
     }
     public void Validate()
     {
+        ImageOutput.Name(QuickName,new Size(320,180),DateTime.Now);
+        ImageOutput.Folder(QuickFolder);
         if (PenWidth < 1 || PenWidth > 128 || MosaicSize < 2 || MosaicSize > 128 || HistoryLimit < 0 ||
             HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 ||
             PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
@@ -380,6 +384,26 @@ internal class SettingsWindow : AuroraWindow
             };
             Row("PNG 默认保存目录", dir);
             Info(string.IsNullOrEmpty(Draft.SaveFolder) ? "使用 Windows 保存对话框的默认目录。" : Draft.SaveFolder);
+            Group("快速保存");
+            var preview=new Label {Height=54,ForeColor=Aurora.Muted,TextAlign=ContentAlignment.MiddleLeft};
+            Action showPath=()=>{
+                try {preview.Text=Path.Combine(ImageOutput.Folder(Draft.QuickFolder),ImageOutput.Name(Draft.QuickName,new Size(320,180),DateTime.Now));}
+                catch(Exception ex){preview.Text=ex.Message;}
+            };
+            TextRow("输出目录（留空使用桌面）",Draft.QuickFolder,v=>{Draft.QuickFolder=v;showPath();});
+            TextRow("文件名模板",Draft.QuickName,v=>{Draft.QuickName=v;showPath();});
+            var quickDir=new SoftButton {Text="浏览文件夹…"};
+            quickDir.Click+=(s,e)=>{
+                using(var picker=new FolderBrowserDialog())
+                    if(picker.ShowDialog(this)==DialogResult.OK) {Draft.QuickFolder=picker.SelectedPath;Display(name);}
+            };
+            Row("选择快速保存目录",quickDir);
+            rows.Controls.Add(preview); showPath();
+            Info("文件名支持日期时间、%width%、%height% 和 %uuid%。相对目录从 FlyPin.exe 所在位置计算。");
+            var duplicate=new JadeSelect("添加数字后缀","覆盖同名文件"){SelectedIndex=Draft.QuickOverwrite?1:0};
+            duplicate.SelectedIndexChanged+=(s,e)=>Draft.QuickOverwrite=duplicate.SelectedIndex==1;
+            Row("遇到同名文件",duplicate);
+            Switch("保存后通知，点击定位文件",Draft.QuickNotify,b=>Draft.QuickNotify=b);
             break;
         case "标注":
             var color = new SoftButton { Swatch = Color.FromArgb(Draft.InkArgb), Text = "#" + (Draft.InkArgb & 0xffffff).ToString("X6") };
@@ -439,7 +463,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.16  ·  Windows x64");
+            Info("FlyPin  0.17  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
@@ -25,6 +25,7 @@ if($RecordingInkOnly){
 }
 if($RefreshOnly){$phases='refresh','refresh-default'}
 if($LayoutOnly){$phases='layout-write','layout-read'}
+if($OutputOnly){$phases='output'}
 foreach ($phase in $phases){
     $fixture=$null
     if($phase -eq 'layout-read'){
@@ -60,6 +61,7 @@ foreach ($phase in $phases){
     }
     try{
         $p=[Diagnostics.Process]::Start($test,($phase+' "'+$run+'"'))
+        if($OutputOnly){& (Join-Path $PSScriptRoot 'verify-pdf-printer.ps1') -TestProcess $p -RunDirectory $run}
         if(!$p.WaitForExit(45000)){$p.Kill();throw "Timed out during $phase in $run"}
         if($p.ExitCode){throw (Get-Content -Raw -Encoding utf8 (Join-Path $run 'error.txt'))}
     }finally{
@@ -72,6 +74,30 @@ foreach ($phase in $phases){
     }
 }
 if($LayoutOnly){Get-Content (Join-Path $run 'layout-*.txt');$run;return}
+if($OutputOnly){
+    $pdf=Join-Path $run '系统打印.pdf'
+    $info=& pdfinfo $pdf
+    if($LASTEXITCODE -or !($info -match '^Pages:\s+1\s*$')){throw 'Expected a one-page PDF'}
+    & pdftoppm -r 72 -png -singlefile $pdf (Join-Path $run '打印页面')
+    if($LASTEXITCODE){throw 'PDF page rasterization failed'}
+    Add-Type -AssemblyName System.Drawing
+    $page=[Drawing.Bitmap]::new((Join-Path $run '打印页面.png'))
+    $original=[Drawing.Bitmap]::new((Join-Path $run '截图成品/选区_185x106.png'))
+    try{
+        if($page.Width -le $page.Height){throw 'Expected landscape page'}
+        $scale=[Math]::Min(($page.Width-72)/185,($page.Height-72)/106)
+        $left=($page.Width-185*$scale)/2
+        $top=($page.Height-106*$scale)/2
+        foreach($point in @(@(10,10),@(28,24),@(118,59),@(96,29),@(172,94))){
+            $a=$original.GetPixel($point[0],$point[1])
+            $b=$page.GetPixel([int]($left+$point[0]*$scale),[int]($top+$point[1]*$scale))
+            if([Math]::Abs($a.R-$b.R)+[Math]::Abs($a.G-$b.G)+[Math]::Abs($a.B-$b.B) -gt 42){throw "Print color mismatch at $point"}
+        }
+        foreach($x in @(10,($page.Width-10))){if($page.GetPixel($x,[int]($page.Height/2)).ToArgb() -ne [Drawing.Color]::White.ToArgb()){throw 'Print margin mismatch'}}
+        "PASS: Microsoft PDF printer, single landscape page, rasterized at 72 DPI ($($page.Width) x $($page.Height)); centered fit, white margins and five image/annotation colors."|Set-Content -Encoding utf8 (Join-Path $run 'print.txt')
+    }finally{$original.Dispose();$page.Dispose()}
+    Get-Content (Join-Path $run 'output.txt'),(Join-Path $run 'print.txt');$run;return
+}
 if($RefreshOnly){Get-Content (Join-Path $run 'refresh*.txt');$run;return}
 if($RecordingInkOnly){Get-Content (Join-Path $run 'recording-*.txt');$run;return}
 Get-Content (Join-Path $run 'pin-ink.txt')

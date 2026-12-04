@@ -55,6 +55,7 @@ internal partial class Selector
         if(toolbarMenu.Items.Count>0) toolbarMenu.Items.Add(new ToolStripSeparator());
         icons=(ToolStripMenuItem)toolbarMenu.Items.Add("图标模式",null,(s,e)=>ChangeToolbarMode(false));
         labels=(ToolStripMenuItem)toolbarMenu.Items.Add("文本按钮模式",null,(s,e)=>ChangeToolbarMode(true));
+        icons.Name="icons"; labels.Name="labels";
         toolbarMenu.Items.Add(new ToolStripSeparator());
         cursorItem=(ToolStripMenuItem)toolbarMenu.Items.Add("在截图中显示鼠标指针",null,(s,e)=>ShowCapturedCursor(!includeCursor));
         toolbarMenu.Items.Add("自定义工具栏…",null,(s,e)=>BeginInvoke((Action)EditToolbarLayout)).Name="customize";
