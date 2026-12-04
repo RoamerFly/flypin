@@ -165,6 +165,11 @@ internal partial class Selector
         if(previous==null && key==Keys.F5) { BeginLiveView(); return true; }
         if(liveView && key==Keys.Escape) { FinishLiveView(false); return true; }
         if(liveView) return true;
+        if(previous==null && (key==Keys.R || key==(Keys.Shift|Keys.R)))
+        {
+            RecallRegion(key==Keys.R ? 1 : -1);
+            return true;
+        }
         if(previous==null && key==Keys.M)
         {
             magnifier=!magnifier;

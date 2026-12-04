@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
@@ -28,6 +28,11 @@ if($LayoutOnly){$phases='layout-write','layout-read'}
 if($OutputOnly){$phases='output'}
 if($GuidesOnly){$phases='guides'}
 if($ArchiveOnly){$phases='archive-write','archive-read'}
+if($HistoryOnly){
+    $phases='history-write','history-read'
+    $history=New-Item -ItemType Directory -Force (Join-Path $data.FullName 'history')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/history-019.flypin') -Destination (Join-Path $history.FullName '2026-11-20_09-12-05-000_12345678.flypin')
+}
 foreach ($phase in $phases){
     $fixture=$null
     if($phase -in 'layout-read','archive-read'){
@@ -40,7 +45,7 @@ foreach ($phase in $phases){
         $test=Join-Path $copy 'PinSmoke.exe'
         $fixture=Start-Process -WindowStyle Hidden -PassThru -FilePath (Join-Path $bin.FullName 'node.exe') -ArgumentList ('"'+(Join-Path $PSScriptRoot 'vision-fixture.cjs')+'" "'+$run+'"')
     }
-    if($phase -eq 'read'){
+    if($phase -in 'read','history-read'){
         $relocated=Join-Path $run '移动后的安装'
         Copy-Item -Recurse -LiteralPath $app -Destination $relocated
         $test=Join-Path $relocated 'PinSmoke.exe'
@@ -75,6 +80,7 @@ foreach ($phase in $phases){
         }
     }
 }
+if($HistoryOnly){Get-Content (Join-Path $run 'history-*.txt');$run;return}
 if($ArchiveOnly){Get-Content (Join-Path $run 'archive*.txt');$run;return}
 if($GuidesOnly){Get-Content (Join-Path $run 'guides.txt');$run;return}
 if($LayoutOnly){Get-Content (Join-Path $run 'layout-*.txt');$run;return}

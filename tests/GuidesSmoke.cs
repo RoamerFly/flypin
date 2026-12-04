@@ -78,7 +78,8 @@ internal static partial class PinSmoke
                             {
                                 using(var alt=GuideScreen(f,f.RectangleToClient(sample)))
                                 {
-                                    Check(ChangedColumn(before,alt,310,103)>8,"Alt center guide");
+                                    Check(ChangedColumn(before,alt,310,103)>8,"Alt center guide: modifiers="+Control.ModifierKeys+
+                                        ", selector active="+(Form.ActiveForm==f)+", focus="+f.ContainsFocus);
                                     Check(ChangedColumn(before,alt,145,40)>8,"Alt edge extension");
                                     Check(ChangedColumn(before,alt,410,102)>8,"Alt pointer guide");
                                     Check(ChangedColumn(before,alt,255,103)==0,"unexpected default grid");

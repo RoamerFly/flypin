@@ -311,7 +311,7 @@ public partial class Review : IDisposable
         var r = new Review();
         try
         {
-            using (var fs = File.OpenRead(path)) using (var z = new ZipArchive(fs, ZipArchiveMode.Read))
+            using (var fs = File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)) using (var z = new ZipArchive(fs, ZipArchiveMode.Read))
             {
                 using (var s = z.GetEntry("review.xml").Open()) r.Info =
                     (ReviewInfo) new XmlSerializer(typeof(ReviewInfo)).Deserialize(s);

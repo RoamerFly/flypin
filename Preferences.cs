@@ -25,7 +25,7 @@ public class Preferences
     public ArchiveEvent AutoEvents=ArchiveEvent.All;
     public string AutoFolder=@"env\data\自动保存", AutoName=ImageOutput.DefaultName;
     internal string ArchiveDirectory {get {return ImageOutput.Folder(string.IsNullOrWhiteSpace(AutoFolder) ? @"env\data\自动保存" : AutoFolder);}}
-    public int HistoryLimit = 30;
+    public int HistoryLimit = 100, RegionHistoryLimit=100;
     public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
     public string ChatInstructions = "回答我截图中的问题，给出答案和简要理由。";
@@ -101,7 +101,7 @@ public class Preferences
         if(AutoCleanDays<1 || AutoCleanDays>365 || (AutoEvents & ~ArchiveEvent.All)!=0)
             throw new InvalidDataException("自动保存设置超出允许范围。");
         if (GuideMode < 0 || GuideMode > 2 || MagnifierZoom < 1 || MagnifierZoom > 100 || PenWidth < 1 || PenWidth > 128 || MosaicSize < 2 || MosaicSize > 128 || HistoryLimit < 0 ||
-            HistoryLimit > 500 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 ||
+            HistoryLimit > 99999 || RegionHistoryLimit < 0 || RegionHistoryLimit > 99999 || FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 ||
             PinOpacity < 20 || PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
             float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
             throw new InvalidDataException("配置值超出允许范围。");
@@ -365,7 +365,8 @@ internal partial class SettingsWindow : AuroraWindow
             };
             Row("工具栏按钮",customize);
             Switch("截图默认包含鼠标指针",Draft.CaptureCursor,b=>Draft.CaptureCursor=b);
-            Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 500, n => Draft.HistoryLimit = (int)n);
+            Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 99999, n => Draft.HistoryLimit = (int)n);
+            Number("历史选区数量（0 关闭）", Draft.RegionHistoryLimit, 0, 99999, n => Draft.RegionHistoryLimit = (int)n);
             Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);
             Info("托盘的「自定义 / 延时截图」可临时调整倒计时，并选择固定尺寸。");
             Group("选区辅助线");
@@ -485,7 +486,7 @@ internal partial class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.19  ·  Windows x64");
+            Info("FlyPin  0.20  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

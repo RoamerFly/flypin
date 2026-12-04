@@ -438,6 +438,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "refresh" || args[0]=="refresh-default") RefreshChecks(args[0]=="refresh-default");
                                      else if (args[0]=="layout-write" || args[0]=="layout-read") LayoutChecks(args[0]=="layout-read");
                                      else if(args[0]=="archive-write" || args[0]=="archive-read") ArchiveChecks(args[0]=="archive-read");
+                                     else if(args[0]=="history-write" || args[0]=="history-read") HistoryChecks(args[0]=="history-read");
                                      else if(args[0]=="guides") GuideChecks();
                                      else if(args[0]=="output") OutputChecks();
                                      else if (args[0] == "pin-ink-write") WritePinInk();

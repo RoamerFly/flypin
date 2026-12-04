@@ -164,8 +164,8 @@ internal partial class Selector
     internal Review CaptureReview()
     {
         // Keep control points in image coordinates, including points clipped by a later resize.
-        // Masked captures and direct outputs receive just the composited, clipped pixels.
-        if ((ActionTaken != CaptureAction.Edit && ActionTaken != CaptureAction.Pin) || Masked || !HasInk)
+        // A shaped capture keeps its clipped, composited pixels. Rectangles keep editable marks in history.
+        if (Masked || !HasInk)
             return new Review { Before=Cut() };
         var review = new Review { Before=Crop(false) };
         foreach (var originalMark in overlayInk.Info.Marks)

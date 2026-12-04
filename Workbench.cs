@@ -641,6 +641,7 @@ internal partial class Workbench : Form
                     };
                     if(prefs.CaptureCursor && preset==null) sel.ShowCapturedCursor(true);
                     sel.InkPreferences=prefs;
+                    sel.RegionLimit=prefs.RegionHistoryLimit;
                     sel.ToolbarModeChanged+=text=>{
                         var updated=prefs.Copy();
                         updated.CaptureTextButtons=text;
@@ -668,15 +669,22 @@ internal partial class Workbench : Form
             {
                 JadeDialog.Show("截图可继续使用，但历史保存失败：" + ex.Message);
             }
+            try { RegionHistory.Remember(selectionBounds,prefs.RegionHistoryLimit); }
+            catch(IOException ex) { JadeDialog.Show("选区位置保存失败："+ex.Message,"截图历史"); }
+            catch(UnauthorizedAccessException ex) { JadeDialog.Show("选区位置保存失败："+ex.Message,"截图历史"); }
             if (action != CaptureAction.Edit)
             {
                 using (fresh)
+                using (var rendered = fresh.Info.Marks.Count!=0 &&
+                    (action==CaptureAction.Copy || action==CaptureAction.QuickSave || action==CaptureAction.Print ||
+                     action==CaptureAction.Ask || action==CaptureAction.CopyText) ? fresh.Image(false) : null)
                 {
+                    var pixels=rendered ?? fresh.Before;
                     switch (action)
                     {
                     case CaptureAction.Copy:
-                        Archive(fresh,ArchiveEvent.Copy,fresh.Before);
-                        Pin.CopyToClipboard(fresh.Before);
+                        Archive(fresh,ArchiveEvent.Copy,pixels);
+                        Pin.CopyToClipboard(pixels);
                         status.Text = "截图已复制。";
                         break;
                     case CaptureAction.Pin:
@@ -686,11 +694,11 @@ internal partial class Workbench : Form
                         Export(fresh);
                         break;
                     case CaptureAction.QuickSave:
-                        Archive(fresh,ArchiveEvent.Save,fresh.Before);
-                        SaveQuickImage(fresh.Before);
+                        Archive(fresh,ArchiveEvent.Save,pixels);
+                        SaveQuickImage(pixels);
                         break;
                     case CaptureAction.Print:
-                        ImageOutput.Print(this,fresh.Before);
+                        ImageOutput.Print(this,pixels);
                         break;
                     case CaptureAction.Record:
                         RecordRegion(fresh.Info.Anchor);
@@ -699,11 +707,11 @@ internal partial class Workbench : Form
                         StartLongCapture(fresh.Info.Anchor,prefs.LongHorizontal);
                         break;
                     case CaptureAction.Ask:
-                        AskScreenshot(fresh.Before);
+                        AskScreenshot(pixels);
                         break;
                     case CaptureAction.CopyText:
-                        Archive(fresh,ArchiveEvent.Ocr,fresh.Before);
-                        RecognizeImage(fresh.Before,false,true);
+                        Archive(fresh,ArchiveEvent.Ocr,pixels);
+                        RecognizeImage(pixels,false,true);
                         break;
                     case CaptureAction.Translate:
                         VisionImage(fresh);

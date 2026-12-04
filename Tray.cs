@@ -301,16 +301,23 @@ internal partial class Workbench
     }
     void ClearHistory()
     {
-        if (JadeDialog.Show("删除截图历史、保存的基准和上次关闭的贴图？当前编辑画面和设置将保留。", "清除本地记录",
-                            MessageBoxButtons.YesNo) != DialogResult.Yes)
-            return;
-        if (File.Exists(baseline))
-            File.Delete(baseline);
-        foreach (var file in CaptureLibrary.Files(CaptureLibrary.Folder))
-            File.Delete(file);
-        stored = false;
-        closedPins.Clear();
-        SavePins();
+        using(var dialog=new AuroraWindow {Text="清除本地记录",Banner="选择要清除的记录",ClientSize=new Size(350,220),
+            StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false})
+        {
+            var box=new FlowLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(14,6,14,10),FlowDirection=FlowDirection.TopDown,WrapContents=false};
+            dialog.Controls.Add(box);
+            var choices=new[]{"截图内容历史","截图范围历史","保存的复拍基准","已关闭的贴图记录"}.Select(label=>
+                new JadeCheck {Text=label,Width=290,Height=29}).ToArray();
+            box.Controls.AddRange(choices);
+            var clear=new SoftButton {Text="清除所选记录",Name="clear",Width=147,Height=36,Enabled=false,DialogResult=DialogResult.OK};
+            foreach(var check in choices) check.CheckedChanged+=(s,e)=>clear.Enabled=choices.Any(c=>c.Checked);
+            box.Controls.Add(clear);
+            if(dialog.ShowDialog(this)!=DialogResult.OK) return;
+            if(choices[0].Checked) foreach(var file in CaptureLibrary.Files(CaptureLibrary.Folder)) File.Delete(file);
+            if(choices[1].Checked) File.Delete(RegionHistory.FilePath);
+            if(choices[2].Checked) {File.Delete(baseline);stored=false;}
+            if(choices[3].Checked) {closedPins.Clear();SavePins();}
+        }
     }
     void SaveGroup()
     {

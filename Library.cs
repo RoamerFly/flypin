@@ -34,79 +34,12 @@ internal partial class Workbench
 {
     void History()
     {
-        string[] files = CaptureLibrary.Files(CaptureLibrary.Folder);
-        if (files.Length == 0)
+        using(var dialog=new HistoryWindow())
         {
-            JadeDialog.Show("尚未保存截图历史。", "截图历史");
-            return;
-        }
-        using (var dialog =
-                   new AuroraWindow { Banner = "截图历史", Padding = new Padding(10), Text = "截图历史", Icon = Icon, ClientSize = new Size(710, 410),
-                              StartPosition = FormStartPosition.CenterScreen, Font = Font, BackColor = Aurora.Panel })
-        {
-            var list =
-                new ListBox { Dock = DockStyle.Left, Width = 210, BackColor = Aurora.Night, ForeColor = Aurora.Light };
-            AuroraWindow.DarkScrollbars(list);
-            list.BorderStyle = BorderStyle.None;
-            list.DrawMode = DrawMode.OwnerDrawFixed;
-            list.ItemHeight = Math.Max(32, list.Font.Height + 12);
-            list.DrawItem += (s, e) =>
-            {
-                if (e.Index < 0) return;
-                bool selected = (e.State & DrawItemState.Selected) != 0;
-                using (var bg = new SolidBrush(selected ? Color.FromArgb(32, 88, 75) : Aurora.Night))
-                    e.Graphics.FillRectangle(bg, e.Bounds);
-                var row = Rectangle.Inflate(e.Bounds, -8, 0);
-                TextRenderer.DrawText(e.Graphics, list.GetItemText(list.Items[e.Index]), list.Font, row, selected ? Aurora.Mint : Aurora.Light, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                e.DrawFocusRectangle();
-            };
-            var preview = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom };
-            var open = new SoftButton { Text = "打开这张截图", Primary = true, Dock = DockStyle.Bottom, Height = 42,
-                                        DialogResult = DialogResult.OK };
-            foreach (var file in files)
-                list.Items.Add(Path.GetFileNameWithoutExtension(file).Split('_')[0] + "   " +
-                               File.GetLastWriteTime(file).ToString("HH:mm:ss"));
-            list.SelectedIndexChanged += (s, e) =>
-            {
-                if (preview.Image != null)
-                {
-                    preview.Image.Dispose();
-                    preview.Image = null;
-                }
-                try
-                {
-                    using (var r = Review.Load(files[list.SelectedIndex])) preview.Image = r.Image(true);
-                    open.Enabled = true;
-                }
-                catch (Exception ex)
-                {
-                    open.Enabled = false;
-                    dialog.Text = "截图历史 · " + ex.Message;
-                }
-            };
-            list.DoubleClick += (s, e) =>
-            {
-                if (open.Enabled)
-                    dialog.DialogResult = DialogResult.OK;
-            };
-            dialog.Controls.Add(preview);
-            dialog.Controls.Add(list);
-            dialog.Controls.Add(open);
-            list.SelectedIndex = 0;
-            try
-            {
-                if (dialog.ShowDialog() == DialogResult.OK)
-                {
-                    Replace(Review.Load(files[list.SelectedIndex]), false);
-                    Reveal();
-                    status.Text = "已从历史恢复，可继续编辑或复拍。";
-                }
-            }
-            finally
-            {
-                if (preview.Image != null)
-                    preview.Image.Dispose();
-            }
+            if(dialog.ShowDialog(this)!=DialogResult.OK) return;
+            Replace(Review.Load(dialog.OpenFile),false);
+            Reveal();
+            status.Text="已从历史恢复，可继续编辑或复拍。";
         }
     }
     static Bitmap TextCard(string text)
