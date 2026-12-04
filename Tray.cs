@@ -1,0 +1,458 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+internal partial class Workbench
+{
+    Preferences prefs = new Preferences();
+    readonly Timer fullscreenTimer = new Timer { Interval = 750 };
+    readonly Dictionary<int, Action> commands = new Dictionary<int, Action>();
+    readonly Dictionary<string, List<Pin>> groups = new Dictionary<string, List<Pin>>();
+    Bitmap lastPin;
+    Point lastLocation;
+    bool paused, closingAll;
+    int pinNumber;
+    string keySummary = "";
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    [DllImport("user32")]
+    static extern IntPtr GetForegroundWindow();
+    bool Fullscreen()
+    {
+        var h = GetForegroundWindow();
+        if (h == IntPtr.Zero || h == Handle)
+            return false;
+        var c = Desktop.ClassName(h);
+        if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd")
+            return false;
+        int pid;
+        Desktop.GetWindowThreadProcessId(h, out pid);
+        if (pid == Process.GetCurrentProcess().Id)
+            return false;
+        return Desktop.Bounds(h).Contains(Screen.FromHandle(h).Bounds);
+    }
+    void LoadPrefs()
+    {
+        try
+        {
+            if (File.Exists(Preferences.FilePath))
+                prefs = Preferences.Read(Preferences.FilePath);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("配置读取失败，本次使用默认值。\n" + ex.Message, "FlyPin");
+        }
+        ApplyAppearance();
+    }
+    void ApplyAppearance()
+    {
+        SoftButton.Animate = prefs.Animations;
+        canvas.EditorSky = prefs.EditorSky;
+        canvas.Invalidate();
+        foreach (var p in pins)
+        {
+            p.Opacity = prefs.PinOpacity / 100.0;
+            p.DoubleClickCloses = prefs.DoubleClickPin;
+        }
+    }
+    static bool StartsOnLogin()
+    {
+        using (var r = Registry.CurrentUser.OpenSubKey(RunKey)) return r != null && r.GetValue("FlyPin") != null;
+    }
+    static void SetLogin(bool on)
+    {
+        using (var r = Registry.CurrentUser.CreateSubKey(RunKey))
+        {
+            if (on)
+                r.SetValue("FlyPin", "\"" + Application.ExecutablePath + "\" --tray");
+            else
+                r.DeleteValue("FlyPin", false);
+        }
+    }
+    void Settings()
+    {
+        bool login = StartsOnLogin();
+        using (var dialog = new SettingsWindow(prefs, login))
+        {
+            var result = Visible ? dialog.ShowDialog(this) : dialog.ShowDialog();
+            if (result != DialogResult.OK)
+                return;
+            if (login != dialog.AutoStart)
+                SetLogin(dialog.AutoStart);
+            try
+            {
+                dialog.Draft.Write(Preferences.FilePath);
+            }
+            catch
+            {
+                if (login != dialog.AutoStart)
+                    SetLogin(login);
+                throw;
+            }
+            prefs = dialog.Draft;
+            ApplyAppearance();
+            Bind();
+            status.Text = "设置已保存。";
+        }
+    }
+    void ReleaseKeys()
+    {
+        foreach (var id in commands.Keys)
+            Desktop.UnregisterHotKey(Handle, id);
+        commands.Clear();
+    }
+    void Bind()
+    {
+        ReleaseKeys();
+        paused = prefs.PauseFullscreen && Fullscreen();
+        if (!prefs.Hotkeys || paused)
+        {
+            keys.Text = paused ? "全屏应用在前台，快捷键已暂停" : "全局快捷键已停用，可使用托盘菜单";
+            return;
+        }
+        string[] bindings = prefs.Bindings();
+        Action[] ops = { CaptureNew, PinClipboard, CustomCapture,
+                         RestorePin, ClosePins,    () => CaptureCore(true, 0, null) };
+        var failed = new List<string>();
+        for (int i = 0; i < bindings.Length; i++)
+        {
+            Keys key = Preferences.KeyValue(bindings[i]);
+            if (key == Keys.None)
+                continue;
+            uint mods = 0x4000;
+            if ((key & Keys.Control) != 0)
+                mods |= 2;
+            if ((key & Keys.Alt) != 0)
+                mods |= 1;
+            if ((key & Keys.Shift) != 0)
+                mods |= 4;
+            if (Desktop.RegisterHotKey(Handle, i + 1, mods, (uint)(key & Keys.KeyCode)))
+                commands.Add(i + 1, ops[i]);
+            else
+                failed.Add(bindings[i]);
+        }
+        keySummary = failed.Count == 0 ? "" : string.Join("、", failed) + " 已被占用，可从托盘操作";
+        keys.Text = failed.Count == 0
+                        ? "截图  " + (string.IsNullOrEmpty(prefs.CaptureKey) ? "未绑定" : prefs.CaptureKey) +
+                              "     ·     贴图  " + (string.IsNullOrEmpty(prefs.PinKey) ? "未绑定" : prefs.PinKey)
+                        : keySummary;
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x312)
+        {
+            Action op;
+            if (commands.TryGetValue(m.WParam.ToInt32(), out op))
+                BeginInvoke((Action)(() => Run(op)));
+        }
+        base.WndProc(ref m);
+    }
+    void ToggleKeys()
+    {
+        var next = prefs.Copy();
+        next.Hotkeys = !next.Hotkeys;
+        next.Write(Preferences.FilePath);
+        prefs = next;
+        Bind();
+    }
+    ToolStripMenuItem Item(ToolStripItemCollection collection, string label, Action act, string hint = null,
+                           bool enabled = true)
+    {
+        var item = new ToolStripMenuItem(label) { ShortcutKeyDisplayString = hint ?? "", Enabled = enabled };
+        item.Click += (s, e) => Run(act);
+        collection.Add(item);
+        return item;
+    }
+    void InstallTray()
+    {
+        var menu = new ContextMenuStrip { ShowImageMargin = false, Font = Font, BackColor = Aurora.Panel,
+                                          ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer() };
+        // NotifyIcon needs a nonempty strip before its first Opening event.
+        menu.Items.Add("FlyPin");
+        menu.Opening += (s, e) =>
+        {
+            FillMenu(menu);
+            e.Cancel = false;
+        };
+        tray.Icon = Icon = Canvas.BrandIcon;
+        tray.Text = "FlyPin · 截图与复拍";
+        tray.ContextMenuStrip = menu;
+        tray.DoubleClick += (s, e) => Reveal();
+        fullscreenTimer.Tick += (s, e) =>
+        {
+            if (prefs.PauseFullscreen && prefs.Hotkeys && !busy && paused != Fullscreen())
+                Bind();
+        };
+        fullscreenTimer.Start();
+    }
+    internal void FillMenu(ContextMenuStrip menu)
+    {
+        while (menu.Items.Count > 0)
+            menu.Items[0].Dispose();
+        var a = menu.Items;
+        Item(a, "截图", CaptureNew, prefs.CaptureKey);
+        Item(a, "自定义 / 延时截图", CustomCapture, prefs.DelayKey);
+        Item(a, "截图并复制", () => CaptureCore(true, 0, null), prefs.CopyKey);
+        Item(a, "贴出剪贴板图片", PinClipboard, prefs.PinKey);
+        Item(a, "恢复上次关闭的贴图", RestorePin, prefs.RestoreKey, lastPin != null);
+        Item(a, "关闭全部贴图", ClosePins, prefs.ClosePinsKey, pins.Count > 0);
+        Item(a, pins.Exists(p => p.Visible) ? "隐藏全部贴图" : "显示全部贴图", TogglePins, null, pins.Count > 0);
+        a.Add(new ToolStripSeparator());
+        Item(a, "禁用全局快捷键", ToggleKeys).Checked = !prefs.Hotkeys;
+        Item(a, "全屏时暂停快捷键",
+             () =>
+             {
+                 var n = prefs.Copy();
+                 n.PauseFullscreen = !n.PauseFullscreen;
+                 n.Write(Preferences.FilePath);
+                 prefs = n;
+                 Bind();
+             })
+            .Checked = prefs.PauseFullscreen;
+        Item(a, "重新注册快捷键", Bind);
+        a.Add(new ToolStripSeparator());
+        var list = new ToolStripMenuItem("当前贴图（" + pins.Count + "）") { Enabled = pins.Count > 0 };
+        a.Add(list);
+        foreach (var pin in pins)
+        {
+            var entry = Item(list.DropDownItems, pin.Text,
+                             () =>
+                             {
+                                 if (pin.Visible)
+                                     pin.Hide();
+                                 else
+                                 {
+                                     pin.Show();
+                                     pin.Activate();
+                                 }
+                             });
+            entry.Checked = pin.Visible;
+        }
+        var gm = new ToolStripMenuItem("贴图组");
+        a.Add(gm);
+        Item(gm.DropDownItems, "将可见贴图存为一组…", SaveGroup, null, pins.Exists(p => p.Visible));
+        foreach (var group in groups)
+        {
+            var name = group.Key;
+            Item(gm.DropDownItems, name,
+                 () =>
+                 {
+                     foreach (var p in pins)
+                     {
+                         if (groups[name].Contains(p))
+                             p.Show();
+                         else
+                             p.Hide();
+                     }
+                 });
+        }
+        Item(a, "清除本地记录…", ClearHistory);
+        Item(a, "打开工作台", Reveal);
+        Item(a, "配置…", Settings);
+        a.Add(new ToolStripSeparator());
+        Item(a, "使用说明",
+             () => Process.Start(
+                 new ProcessStartInfo("https://github.com/RoamerFly/flypin#readme") { UseShellExecute = true }));
+        Item(a, "退出 FlyPin",
+             () =>
+             {
+                 exit = true;
+                 Close();
+             });
+    }
+    void ClearHistory()
+    {
+        if (MessageBox.Show("删除保存的基准和上次关闭的贴图？当前编辑画面和设置将保留。", "清除本地记录",
+                            MessageBoxButtons.YesNo) != DialogResult.Yes)
+            return;
+        if (File.Exists(baseline))
+            File.Delete(baseline);
+        stored = false;
+        if (lastPin != null)
+        {
+            lastPin.Dispose();
+            lastPin = null;
+        }
+    }
+    void SaveGroup()
+    {
+        string name = Microsoft.VisualBasic.Interaction.InputBox("输入贴图组名称", "保存本次会话的贴图组", "").Trim();
+        if (name.Length == 0)
+            return;
+        groups[name] = pins.FindAll(p => p.Visible);
+    }
+    void RestorePin()
+    {
+        if (lastPin == null)
+            return;
+        var position = lastLocation;
+        PinImage(new Bitmap(lastPin));
+        pins[pins.Count - 1].Location = position;
+    }
+    void ClosePins()
+    {
+        if (pins.Count == 0)
+            return;
+        if (prefs.ConfirmPinClose &&
+            MessageBox.Show("关闭全部贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
+            return;
+        closingAll = true;
+        try
+        {
+            foreach (var p in pins.ToArray())
+                p.Close();
+        }
+        finally
+        {
+            closingAll = false;
+        }
+    }
+    void TogglePins()
+    {
+        bool show = !pins.Exists(p => p.Visible);
+        foreach (var p in pins)
+        {
+            if (show)
+                p.Show();
+            else
+                p.Hide();
+        }
+    }
+    void TrackPin(Pin p)
+    {
+        p.DoubleClickCloses = prefs.DoubleClickPin;
+        p.Opacity = prefs.PinOpacity / 100.0;
+        p.Text = "贴图 " + (++pinNumber) + " · " + p.ClientSize.Width + " × " + p.ClientSize.Height;
+        p.FormClosing += (s, e) =>
+        {
+            if (!closingAll && !exit && prefs.ConfirmPinClose &&
+                MessageBox.Show("关闭这张贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                e.Cancel = true;
+        };
+        p.FormClosed += (s, e) =>
+        {
+            if (lastPin != null)
+                lastPin.Dispose();
+            lastPin = p.Snapshot();
+            lastLocation = p.Location;
+            foreach (var name in groups.Keys.ToArray())
+            {
+                groups[name].Remove(p);
+                if (groups[name].Count == 0)
+                    groups.Remove(name);
+            }
+        };
+    }
+    static bool Countdown(int seconds)
+    {
+        var monitor = Screen.FromPoint(Cursor.Position).WorkingArea;
+        using (var prompt = new Form { Text = "延时截图", StartPosition = FormStartPosition.Manual,
+                                       FormBorderStyle = FormBorderStyle.FixedToolWindow, TopMost = true,
+                                       ShowInTaskbar = false, BackColor = Aurora.Panel, ForeColor = Aurora.Light,
+                                       ClientSize = new Size(225, 54) }) using (var timer =
+                                                                                    new Timer { Interval = 100 })
+        {
+            prompt.Location = new Point(monitor.Right - prompt.Width - 18, monitor.Bottom - prompt.Height - 18);
+            var label = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
+            var cancel = new SoftButton { Text = "取消", Dock = DockStyle.Right, Width = 66,
+                                          DialogResult = DialogResult.Cancel };
+            prompt.Controls.Add(label);
+            prompt.Controls.Add(cancel);
+            prompt.CancelButton = cancel;
+            var watch = Stopwatch.StartNew();
+            label.Text = seconds + " 秒后截图";
+            timer.Tick += (s, e) =>
+            {
+                int left = (int)Math.Ceiling(seconds - watch.Elapsed.TotalSeconds);
+                if (left <= 0)
+                {
+                    timer.Stop();
+                    prompt.DialogResult = DialogResult.OK;
+                }
+                else
+                    label.Text = left + " 秒后截图";
+            };
+            timer.Start();
+            var result = prompt.ShowDialog();
+            timer.Stop();
+            if (result == DialogResult.OK)
+                System.Threading.Thread.Sleep(100);
+            return result == DialogResult.OK;
+        }
+    }
+    void CustomCapture()
+    {
+        using (var d = new Form { Text = "自定义截图", Icon = Canvas.BrandIcon, Size = new Size(378, 220),
+                                  StartPosition = FormStartPosition.CenterScreen,
+                                  FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Aurora.Panel,
+                                  ForeColor = Aurora.Light, Font = Font, MaximizeBox = false, MinimizeBox = false })
+        {
+            var size = new JadeSelect("自由选区", "500 × 500", "640 × 480", "1280 × 720",
+                                      "1920 × 1080") { Left = 135, Top = 12, Width = 190, AccessibleName = "选区尺寸" };
+            Size[] choices = { Size.Empty, new Size(500, 500), new Size(640, 480), new Size(1280, 720),
+                               new Size(1920, 1080) };
+
+            size.SelectedIndex = 0;
+            var sec = new NumericUpDown { Left = 135, Top = 66, Width = 100, Maximum = 30, Value = prefs.Delay };
+            var go = new SoftButton { Left = 135,
+                                      Top = 114,
+                                      Width = 165,
+                                      Height = 38,
+                                      Text = "开始截图",
+                                      Primary = true,
+                                      DialogResult = DialogResult.OK };
+            d.Controls.AddRange(new Control[] { new Label { Text = "选区尺寸", Left = 22, Top = 24 }, size,
+                                                new Label { Text = "延时（秒）", Left = 22, Top = 70 }, sec, go });
+            d.AcceptButton = go;
+            if (d.ShowDialog() != DialogResult.OK)
+                return;
+            d.Hide();
+            var selection = choices[size.SelectedIndex];
+            CaptureCore(false, (int)sec.Value,
+                        selection.IsEmpty ? null : new Anchor { Area = new Rectangle(Point.Empty, selection) });
+        }
+    }
+}
+internal class JadeMenuRenderer : ToolStripProfessionalRenderer
+{
+    public JadeMenuRenderer() : base(new JadeColors())
+    {
+    }
+    class JadeColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground
+        {
+            get {
+                return Aurora.Panel;
+            }
+        }
+        public override Color MenuItemSelected
+        {
+            get {
+                return Color.FromArgb(43, 98, 82);
+            }
+        }
+        public override Color MenuItemBorder
+        {
+            get {
+                return Color.FromArgb(90, 150, 124);
+            }
+        }
+        public override Color MenuBorder
+        {
+            get {
+                return Color.FromArgb(56, 86, 78);
+            }
+        }
+    }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled ? Aurora.Light : Color.FromArgb(139, 158, 150);
+        base.OnRenderItemText(e);
+    }
+}

@@ -1,0 +1,264 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using System.Xml.Serialization;
+
+public class Mark
+{
+    public string Kind, Text;
+    public Point A, B;
+    public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
+    public float TextSize = 16.603f;
+}
+public class ReviewInfo
+{
+    public Anchor Anchor;
+    public string Note = "";
+    public DateTime Captured, Repeated;
+    public List<Mark> Marks = new List<Mark>();
+}
+public class Review : IDisposable
+{
+    public Bitmap Before, After;
+    public ReviewInfo Info = new ReviewInfo();
+    public List<Rectangle> Changes = new List<Rectangle>();
+
+    public void Dispose()
+    {
+        if (Before != null)
+            Before.Dispose();
+        if (After != null)
+            After.Dispose();
+    }
+    public void Compare()
+    {
+        Changes.Clear();
+        if (After == null)
+            return;
+        if (After.Size != Before.Size)
+            throw new InvalidDataException("复拍图尺寸不一致。");
+        const int tile = 20;
+        var rect = new Rectangle(Point.Empty, Before.Size);
+        int columns = (rect.Width + tile - 1) / tile;
+        var hits = new int[(rect.Height + tile - 1) / tile, columns];
+        var da = Before.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var db = After.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                var a = new byte[rect.Width * 4];
+                var b = new byte[a.Length];
+                var ignore = new List<Rectangle>();
+                foreach (var m in Info.Marks)
+                    if (m.Kind == "ignore")
+                        ignore.Add(Desktop.Between(m.A, m.B));
+                for (int y = 0; y < rect.Height; y++)
+                {
+                    Marshal.Copy(IntPtr.Add(da.Scan0, y * da.Stride), a, 0, a.Length);
+                    Marshal.Copy(IntPtr.Add(db.Scan0, y * db.Stride), b, 0, b.Length);
+                    for (int x = 0, i = 0; x < rect.Width; x++, i += 4)
+                    {
+                        if (Math.Max(Math.Abs(a[i] - b[i]),
+                                     Math.Max(Math.Abs(a[i + 1] - b[i + 1]), Math.Abs(a[i + 2] - b[i + 2]))) < 20)
+                            continue;
+                        bool skip = false;
+                        foreach (var mask in ignore)
+                            if (mask.Contains(x, y))
+                            {
+                                skip = true;
+                                break;
+                            }
+                        if (!skip)
+                            hits[y / tile, x / tile]++;
+                    }
+                }
+            }
+            finally
+            {
+                After.UnlockBits(db);
+            }
+        }
+        finally
+        {
+            Before.UnlockBits(da);
+        }
+        for (int row = 0; row < hits.GetLength(0); row++)
+        {
+            int x = 0;
+            while (x < columns)
+            {
+                if (hits[row, x] < 3)
+                {
+                    x++;
+                    continue;
+                }
+                int first = x++;
+                while (x < columns && hits[row, x] >= 3)
+                    x++;
+                Changes.Add(
+                    Rectangle.Intersect(rect, new Rectangle(first * tile, row * tile, (x - first) * tile, tile)));
+            }
+        }
+    }
+    public void DrawMarks(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        foreach (var m in Info.Marks)
+        {
+            var r = Desktop.Between(m.A, m.B);
+            var ink = Color.FromArgb(m.ColorArgb);
+            using (var pen = new Pen(m.Kind == "ignore" ? Color.SteelBlue : ink,
+                                     m.Width > 0 ? m.Width : (m.Kind == "arrow" ? 8 : 5)))
+            {
+                if (m.Kind == "arrow")
+                {
+                    pen.EndCap = LineCap.ArrowAnchor;
+                    g.DrawLine(pen, m.A, m.B);
+                }
+                else if (m.Kind == "text")
+                {
+                    using (var f = new Font("Microsoft YaHei UI", m.TextSize, GraphicsUnit.Pixel)) using (
+                        var brush = new SolidBrush(ink)) g.DrawString(m.Text, f, brush, m.A);
+                }
+                else
+                {
+                    if (m.Kind == "ignore")
+                        pen.DashStyle = DashStyle.Dash;
+                    g.DrawRectangle(pen, r);
+                }
+            }
+        }
+    }
+    public void DrawChanges(Graphics g)
+    {
+        using (var fill = new SolidBrush(Color.FromArgb(55, 255, 174, 0))) using (var pen =
+                                                                                      new Pen(Color.DarkOrange, 1))
+        {
+            foreach (var r in Changes)
+            {
+                g.FillRectangle(fill, r);
+                g.DrawRectangle(pen, r.X, r.Y, r.Width - 1, r.Height - 1);
+            }
+        }
+    }
+    public Bitmap Image(bool latest)
+    {
+        var img = new Bitmap(latest && After != null ? After : Before);
+        using (var g = Graphics.FromImage(img))
+        {
+            if (latest && After != null)
+                DrawChanges(g);
+            DrawMarks(g);
+        }
+        return img;
+    }
+    public string Description()
+    {
+        return string.Format("{0}  ·  {1} × {2} px\r\n基准 {3:g}{4}\r\n{5}", After == null ? "截图反馈" : "前后对照",
+                             Before.Width, Before.Height, Info.Captured,
+                             After == null ? ""
+                                           : "  /  复拍 " + Info.Repeated.ToString("g") + "  /  " +
+                                                 (Changes.Count == 0 ? "未检出显著差异" : "橙色区域发生变化"),
+                             Info.Note);
+    }
+    public Bitmap Sheet()
+    {
+        if (After == null)
+            return Image(false);
+        // Scale only large exports. The original captures stay at native resolution.
+        float scale = Math.Min(1f, Math.Min(1900f / Before.Width, 2000f / Before.Height));
+        int w = Math.Max(1, (int)(scale * Before.Width)), h = Math.Max(1, (int)(scale * Before.Height));
+        int width = Math.Max(420, w * 2 + 36);
+        using (var f = new Font("Microsoft YaHei UI", 11))
+        {
+            var caption = Description();
+            int textH = TextRenderer
+                            .MeasureText(caption, f, new Size(width - 24, 0),
+                                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix)
+                            .Height;
+            var result = new Bitmap(width, h + 62 + textH);
+            using (var g = Graphics.FromImage(result)) using (var a = Image(false)) using (var b = Image(true))
+            {
+                g.Clear(Color.White);
+                g.DrawString("基准", f, Brushes.Black, 12, 5);
+                g.DrawString("复拍", f, Brushes.Black, w + 24, 5);
+                g.DrawImage(a, new Rectangle(12, 32, w, h));
+                g.DrawImage(b, new Rectangle(w + 24, 32, w, h));
+                TextRenderer.DrawText(g, caption, f, new Rectangle(12, h + 42, width - 24, textH + 8), Color.Black,
+                                      TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            }
+            return result;
+        }
+    }
+    public DataObject Feedback(int format = 0)
+    {
+        var data = new DataObject();
+        if (format != 1)
+            data.SetText(Description());
+        if (format != 2)
+            data.SetImage(Sheet());
+        return data;
+    }
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var fs = File.Create(tmp)) using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                using (var s = zip.CreateEntry("review.xml").Open()) new XmlSerializer(typeof(ReviewInfo))
+                    .Serialize(s, Info);
+                WritePng(zip, "baseline.png", Before);
+                if (After != null)
+                    WritePng(zip, "retake.png", After);
+            }
+            if (File.Exists(path))
+                File.Replace(tmp, path, null);
+            else
+                File.Move(tmp, path);
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+                File.Delete(tmp);
+        }
+    }
+    static void WritePng(ZipArchive z, string name, Bitmap img)
+    {
+        using (var s = z.CreateEntry(name, CompressionLevel.NoCompression).Open()) img.Save(s, ImageFormat.Png);
+    }
+    static Bitmap ReadPng(ZipArchive z, string name)
+    {
+        using (var s = z.GetEntry(name).Open()) using (var img = new Bitmap(s)) return new Bitmap(img);
+    }
+    public static Review Load(string path)
+    {
+        var r = new Review();
+        try
+        {
+            using (var fs = File.OpenRead(path)) using (var z = new ZipArchive(fs, ZipArchiveMode.Read))
+            {
+                using (var s = z.GetEntry("review.xml").Open()) r.Info =
+                    (ReviewInfo) new XmlSerializer(typeof(ReviewInfo)).Deserialize(s);
+                r.Before = ReadPng(z, "baseline.png");
+                if (z.GetEntry("retake.png") != null)
+                    r.After = ReadPng(z, "retake.png");
+            }
+            r.Compare();
+            return r;
+        }
+        catch
+        {
+            r.Dispose();
+            throw;
+        }
+    }
+}

@@ -1,0 +1,403 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+using System.Xml.Serialization;
+
+public class Preferences
+{
+    public bool CloseToTray = true, Animations = true, EditorSky = true, Hotkeys = true, PauseFullscreen = false,
+                ConfirmPinClose = false;
+    public int Delay = 3, PinOpacity = 100, ArrowWidth = 8, BoxWidth = 5,
+               InkArgb = Color.FromArgb(216, 74, 47).ToArgb();
+    public float TextPixels = 16.603f;
+    public int FeedbackFormat;
+    public bool DoubleClickPin = true;
+    public string SaveFolder = "", CaptureKey = "F1", PinKey = "Ctrl+2", DelayKey = "Alt+1", RestoreKey = "Ctrl+3",
+                  ClosePinsKey = "Alt+2", CopyKey = "";
+    public static string FilePath
+    {
+        get {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FlyPin",
+                                "settings.xml");
+        }
+    }
+    public Preferences Copy()
+    {
+        return (Preferences)MemberwiseClone();
+    }
+    public string[] Bindings()
+    {
+        return new[] { CaptureKey, PinKey, DelayKey, RestoreKey, ClosePinsKey, CopyKey };
+    }
+    public static Keys KeyValue(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+            return Keys.None;
+        Keys key = Keys.None, mods = Keys.None;
+        foreach (string raw in input.Split('+'))
+        {
+            string part = raw.Trim();
+            switch (part.ToUpperInvariant())
+            {
+            case "CTRL":
+            case "CONTROL":
+                mods |= Keys.Control;
+                continue;
+            case "ALT":
+                mods |= Keys.Alt;
+                continue;
+            case "SHIFT":
+                mods |= Keys.Shift;
+                continue;
+            }
+            if (key != Keys.None)
+                throw new InvalidDataException("快捷键只能包含一个主键。");
+            if (part.Length == 1 && part[0] >= '0' && part[0] <= '9')
+                key = (Keys)part[0];
+            else if (!Enum.TryParse<Keys>(part, true, out key) || !Enum.IsDefined(typeof(Keys), key) || (int)key < 8 ||
+                     (int)key > 254 || key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu)
+                throw new InvalidDataException("无法识别快捷键：" + input);
+        }
+        if (key == Keys.None)
+            throw new InvalidDataException("快捷键缺少主键：" + input);
+        return mods | key;
+    }
+    public void Validate()
+    {
+        if (FeedbackFormat < 0 || FeedbackFormat > 2 || Delay < 0 || Delay > 30 || PinOpacity < 20 ||
+            PinOpacity > 100 || ArrowWidth < 1 || ArrowWidth > 48 || BoxWidth < 1 || BoxWidth > 48 ||
+            float.IsNaN(TextPixels) || TextPixels < 8 || TextPixels > 96)
+            throw new InvalidDataException("配置值超出允许范围。");
+        var seen = new HashSet<Keys>();
+        foreach (var s in Bindings())
+        {
+            var k = KeyValue(s);
+            if (k != Keys.None && !seen.Add(k))
+                throw new InvalidDataException("两个动作使用了相同的快捷键：" + s);
+        }
+        if (!string.IsNullOrWhiteSpace(SaveFolder) && !Directory.Exists(SaveFolder))
+            throw new InvalidDataException("PNG 保存目录不存在。");
+    }
+    public static Preferences Read(string path)
+    {
+        var settings = new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+                                                          MaxCharactersInDocument = 65536, XmlResolver = null };
+        using (var reader = System.Xml.XmlReader.Create(path, settings))
+        {
+            var p = (Preferences) new XmlSerializer(typeof(Preferences)).Deserialize(reader);
+            p.Validate();
+            return p;
+        }
+    }
+    public void Write(string path)
+    {
+        Validate();
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var f = File.Create(tmp)) new XmlSerializer(typeof(Preferences)).Serialize(f, this);
+            if (File.Exists(path))
+                File.Replace(tmp, path, null);
+            else
+                File.Move(tmp, path);
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+                File.Delete(tmp);
+        }
+    }
+}
+
+internal class SettingsWindow : Form
+{
+    internal Preferences Draft;
+    internal bool AutoStart;
+    readonly FlowLayoutPanel nav = new FlowLayoutPanel(), rows = new FlowLayoutPanel();
+    readonly Label heading = new Label();
+    string page;
+    static readonly string[] sections = { "系统",         "外观",       "截图", "贴图",       "保存", "标注",
+                                          "快捷键与动作", "内置快捷键", "鼠标", "导入与导出", "关于" };
+    public SettingsWindow(Preferences current, bool autoStart)
+    {
+        Draft = current.Copy();
+        AutoStart = autoStart;
+        Text = "FlyPin 设置";
+        Icon = Canvas.BrandIcon;
+        Font = new Font("Microsoft YaHei UI", 9.5f);
+        ForeColor = Aurora.Light;
+        BackColor = Aurora.Panel;
+        ClientSize = new Size(860, 590);
+        MinimumSize = new Size(740, 540);
+        StartPosition = FormStartPosition.CenterParent;
+        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 2 };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        Controls.Add(shell);
+        nav.BackColor = Aurora.Night;
+        nav.FlowDirection = FlowDirection.TopDown;
+        nav.WrapContents = false;
+        nav.AutoScroll = true;
+        nav.Padding = new Padding(12, 12, 4, 0);
+        nav.Dock = DockStyle.Fill;
+        nav.Margin = Padding.Empty;
+        shell.Controls.Add(nav, 0, 0);
+        shell.SetRowSpan(nav, 3);
+        nav.Controls.Add(new Label { Text = "FlyPin  设置", Font = new Font("Microsoft YaHei UI", 15, FontStyle.Bold),
+                                     Size = new Size(154, 47), TextAlign = ContentAlignment.MiddleLeft });
+        foreach (var item in sections)
+        {
+            var b = new SoftButton { Text = item, Size = new Size(150, 34), Margin = new Padding(2) };
+            b.Click += (s, e) => Display(item);
+            nav.Controls.Add(b);
+        }
+        heading.Dock = DockStyle.Fill;
+        heading.TextAlign = ContentAlignment.MiddleLeft;
+        heading.Font = new Font("Microsoft YaHei UI", 21, FontStyle.Bold);
+        heading.Padding = new Padding(23, 0, 0, 0);
+        using (var s = typeof(SettingsWindow).Assembly.GetManifestResourceStream("FlyPin.Aurora.jpg")) using (
+            var im = Image.FromStream(s)) heading.BackgroundImage = new Bitmap(im);
+        heading.BackgroundImageLayout = ImageLayout.Stretch;
+        heading.Margin = Padding.Empty;
+        shell.Controls.Add(heading, 1, 0);
+        rows.Dock = DockStyle.Fill;
+        rows.Padding = new Padding(14);
+        rows.AutoScroll = true;
+        rows.FlowDirection = FlowDirection.TopDown;
+        rows.WrapContents = false;
+        rows.SizeChanged += (s, e) => ResizeRows();
+        shell.Controls.Add(rows, 1, 1);
+        var foot = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft,
+                                         Padding = new Padding(4) };
+        shell.Controls.Add(foot, 1, 2);
+        ActionButton(foot, "应用设置",
+                     () =>
+                     {
+                         Draft.Validate();
+                         DialogResult = DialogResult.OK;
+                     },
+                     true);
+        ActionButton(foot, "取消", () => DialogResult = DialogResult.Cancel, false);
+        ActionButton(foot, "恢复默认",
+                     () =>
+                     {
+                         if (MessageBox.Show(this, "恢复 FlyPin 的默认偏好？点击应用设置后生效。", "恢复默认",
+                                             MessageBoxButtons.YesNo) == DialogResult.Yes)
+                         {
+                             Draft = new Preferences();
+                             AutoStart = false;
+                             Display(page);
+                         }
+                     },
+                     false);
+        Display(sections[0]);
+    }
+    void ResizeRows()
+    {
+        foreach (Control c in rows.Controls)
+            c.Width = Math.Max(350, rows.ClientSize.Width - 53);
+    }
+    void ActionButton(Control panel, string title, Action action, bool primary)
+    {
+        var b = new SoftButton { Text = title, Primary = primary, Size = new Size(105, 37) };
+        b.Click += (s, e) =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "FlyPin 设置");
+            }
+        };
+        panel.Controls.Add(b);
+    }
+    void Row(string caption, Control choice)
+    {
+        var card = new Panel { Height = 58, BackColor = Color.FromArgb(22, 57, 54), Margin = new Padding(0, 0, 0, 8),
+                               Padding = new Padding(15, 10, 15, 10) };
+        card.SizeChanged += (s, e) =>
+        {
+            using (var path = Aurora.Rounded(card.ClientRectangle, 13))
+            {
+                var old = card.Region;
+                card.Region = new Region(path);
+                if (old != null)
+                    old.Dispose();
+            }
+        };
+        choice.Dock = DockStyle.Right;
+        choice.Width = 188;
+        var label = new Label { Text = caption, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        card.Controls.Add(label);
+        card.Controls.Add(choice);
+        rows.Controls.Add(card);
+    }
+    void Switch(string text, bool initial, Action<bool> apply)
+    {
+        var toggle = new ToggleSwitch { Checked = initial, AccessibleName = text };
+        toggle.CheckedChanged += (s, e) => apply(toggle.Checked);
+        Row(text, toggle);
+    }
+    void Group(string text)
+    {
+        rows.Controls.Add(new Label { Text = text, Height = 32, TextAlign = ContentAlignment.MiddleLeft,
+                                      ForeColor = Aurora.Mint, Font = new Font(Font, FontStyle.Bold) });
+    }
+    void Number(string text, decimal value, int lo, int hi, Action<decimal> apply)
+    {
+        var box = new NumericUpDown { Minimum = lo, Maximum = hi, Value = value, BackColor = Aurora.Night,
+                                      ForeColor = Aurora.Light };
+        box.ValueChanged += (s, e) => apply(box.Value);
+        Row(text, box);
+    }
+    void TextRow(string text, string value, Action<string> apply)
+    {
+        var box = new TextBox { Text = value, BackColor = Aurora.Night, ForeColor = Aurora.Light, MaxLength = 60 };
+        box.TextChanged += (s, e) => apply(box.Text.Trim());
+        Row(text, box);
+    }
+    void Info(string t)
+    {
+        rows.Controls.Add(new Label { Text = t, Height = 54, ForeColor = Color.FromArgb(187, 212, 201),
+                                      TextAlign = ContentAlignment.MiddleLeft });
+    }
+    void Display(string name)
+    {
+        page = name;
+        heading.Text = name;
+        while (rows.Controls.Count > 0)
+            rows.Controls[0].Dispose();
+        foreach (Control c in nav.Controls)
+        {
+            var b = c as SoftButton;
+            if (b != null)
+            {
+                b.Primary = b.Text == name;
+                b.Invalidate();
+            }
+        }
+        switch (name)
+        {
+        case "系统":
+            Group("启动与窗口");
+            Switch("关闭主窗口时收至托盘", Draft.CloseToTray, b => Draft.CloseToTray = b);
+            Switch("登录 Windows 后启动", AutoStart, b => AutoStart = b);
+            Group("全局快捷键");
+            Switch("启用全局快捷键", Draft.Hotkeys, b => Draft.Hotkeys = b);
+            Switch("全屏应用前台时暂停", Draft.PauseFullscreen, b => Draft.PauseFullscreen = b);
+            Group("剪贴板");
+            var mode = new JadeSelect("图片和文字", "仅图片", "仅文字") { AccessibleName = "复制图文反馈时" };
+
+            mode.SelectedIndex = Draft.FeedbackFormat;
+            mode.SelectedIndexChanged += (s, e) => Draft.FeedbackFormat = mode.SelectedIndex;
+            Row("复制图文反馈时", mode);
+            break;
+        case "内置快捷键":
+            Group("工作台");
+            Info("Ctrl+C   复制截图\nCtrl+S   保存 PNG");
+            Info("Ctrl+Z   撤销最后一项标注\nEsc   取消框选或关闭当前贴图");
+            break;
+        case "鼠标":
+            Switch("双击关闭贴图", Draft.DoubleClickPin, b => Draft.DoubleClickPin = b);
+            Info("拖动框选截图，单击选择窗口。按住贴图拖动可调整位置。");
+            break;
+        case "外观":
+            Switch("按钮悬停动画", Draft.Animations, b => Draft.Animations = b);
+            Switch("编辑画布显示极光背景", Draft.EditorSky, b => Draft.EditorSky = b);
+            break;
+        case "截图":
+            Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);
+            Info("托盘的「自定义 / 延时截图」可临时调整倒计时，并选择固定尺寸。");
+            break;
+        case "贴图":
+            Number("置顶贴图不透明度（%）", Draft.PinOpacity, 20, 100, n => Draft.PinOpacity = (int)n);
+            Switch("关闭贴图前询问", Draft.ConfirmPinClose, b => Draft.ConfirmPinClose = b);
+            break;
+        case "保存":
+            var dir = new SoftButton { Text = "选择目录…" };
+            dir.Click += (s, e) =>
+            {
+                using (var d = new FolderBrowserDialog())
+                {
+                    if (d.ShowDialog(this) == DialogResult.OK)
+                    {
+                        Draft.SaveFolder = d.SelectedPath;
+                        Display(name);
+                    }
+                }
+            };
+            Row("PNG 默认保存目录", dir);
+            Info(string.IsNullOrEmpty(Draft.SaveFolder) ? "使用 Windows 保存对话框的默认目录。" : Draft.SaveFolder);
+            break;
+        case "标注":
+            var color = new SoftButton { Text = "#" + (Draft.InkArgb & 0xffffff).ToString("X6") };
+            color.Click += (s, e) =>
+            {
+                using (var d = new ColorDialog { Color = Color.FromArgb(Draft.InkArgb) }) if (d.ShowDialog(this) ==
+                                                                                              DialogResult.OK)
+                {
+                    Draft.InkArgb = d.Color.ToArgb();
+                    Display(name);
+                }
+            };
+            Row("标注颜色", color);
+            Number("箭头线宽（像素）", Draft.ArrowWidth, 1, 48, n => Draft.ArrowWidth = (int)n);
+            Number("矩形线宽（像素）", Draft.BoxWidth, 1, 48, n => Draft.BoxWidth = (int)n);
+            Number("文字大小（像素）", (decimal)Draft.TextPixels, 8, 96, n => Draft.TextPixels = (float)n);
+            break;
+        case "快捷键与动作":
+            Switch("启用全局快捷键", Draft.Hotkeys, b => Draft.Hotkeys = b);
+            Switch("全屏应用前台时暂停快捷键", Draft.PauseFullscreen, b => Draft.PauseFullscreen = b);
+            TextRow("截图", Draft.CaptureKey, x => Draft.CaptureKey = x);
+            TextRow("自定义 / 延时截图", Draft.DelayKey, x => Draft.DelayKey = x);
+            TextRow("截图并复制", Draft.CopyKey, x => Draft.CopyKey = x);
+            TextRow("贴出剪贴板图片", Draft.PinKey, x => Draft.PinKey = x);
+            TextRow("恢复上次贴图", Draft.RestoreKey, x => Draft.RestoreKey = x);
+            TextRow("关闭全部贴图", Draft.ClosePinsKey, x => Draft.ClosePinsKey = x);
+            Info("输入 F1、Ctrl+2 等组合，留空可解除绑定。");
+            break;
+        case "导入与导出":
+            ActionButton(rows, "导出配置…",
+                         () =>
+                         {
+                             using (var d = new SaveFileDialog {
+                                 Filter = "FlyPin 配置|*.xml", FileName = "flypin-settings.xml"
+                             }) if (d.ShowDialog(this) == DialogResult.OK) Draft.Write(d.FileName);
+                         },
+                         false);
+            ActionButton(rows, "导入配置…",
+                         () =>
+                         {
+                             using (var d =
+                                        new OpenFileDialog { Filter = "FlyPin 配置|*.xml" }) if (d.ShowDialog(this) ==
+                                                                                                 DialogResult.OK)
+                             {
+                                 Draft = Preferences.Read(d.FileName);
+                                 Display("系统");
+                             }
+                         },
+                         false);
+            Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
+            break;
+        default:
+            Info("FlyPin  0.1  ·  Windows x64");
+            Info("截图、置顶和复拍对照。");
+            break;
+        }
+        ResizeRows();
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && heading.BackgroundImage != null)
+            heading.BackgroundImage.Dispose();
+        base.Dispose(disposing);
+    }
+}
