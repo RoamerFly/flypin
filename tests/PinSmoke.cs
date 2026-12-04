@@ -425,6 +425,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "content-write") WriteContents(asm);
                                      else if (args[0] == "content-read") ReadContents();
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
+                                     else if (args[0] == "refresh" || args[0]=="refresh-default") RefreshChecks(args[0]=="refresh-default");
                                      else if (args[0] == "pin-ink-write") WritePinInk();
                                      else if (args[0] == "pin-ink-read") ReadPinInk();
                                      else if (args[0]=="recording-quick" || args[0]=="recording-edited")

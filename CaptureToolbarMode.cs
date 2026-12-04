@@ -31,7 +31,9 @@ internal partial class Selector
             BackColor=Aurora.Panel,ForeColor=Aurora.Light,Renderer=new JadeMenuRenderer(),AccessibleName="选区工具栏样式" };
         icons=(ToolStripMenuItem)toolbarMenu.Items.Add("图标模式",null,(s,e)=>ChangeToolbarMode(false));
         labels=(ToolStripMenuItem)toolbarMenu.Items.Add("文本按钮模式",null,(s,e)=>ChangeToolbarMode(true));
-        toolbarMenu.Opening+=(s,e)=>{ icons.Checked=!TextButtons;labels.Checked=TextButtons; };
+        toolbarMenu.Items.Add(new ToolStripSeparator());
+        cursorItem=(ToolStripMenuItem)toolbarMenu.Items.Add("在截图中显示鼠标指针",null,(s,e)=>ShowCapturedCursor(!includeCursor));
+        toolbarMenu.Opening+=(s,e)=>{ icons.Checked=!TextButtons;labels.Checked=TextButtons;cursorItem.Checked=includeCursor; };
         owner.ContextMenuStrip=toolbarMenu;
     }
     void ShowToolbarMenu()
@@ -49,9 +51,9 @@ internal partial class Selector
         PlaceToolbar();
         Invalidate();
     }
-    static readonly string[] BeforeKeys={"Tab","切换选区形状","F2","切换元素吸附","M","显示放大镜","C","复制 HEX 色值","Esc","取消截图"};
-    static readonly string[] AfterKeys={"方向键","微移选区","Ctrl+C","复制截图","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","Esc","取消截图"};
-    static readonly string[] ShapeKeys={"方向键","微移选区","Ctrl+C","复制截图","Ctrl+S","导出截图","Ctrl+T","置顶贴图","Esc","取消截图"};
+    static readonly string[] BeforeKeys={"WASD","微移鼠标","Tab","切换选区形状","F2","切换元素吸附","M","显示放大镜","C","复制 HEX 色值","F5","刷新画面","Esc","取消截图"};
+    static readonly string[] AfterKeys={"方向键","微移选区","Ctrl+C","复制截图","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
+    static readonly string[] ShapeKeys={"方向键","微移选区","Ctrl+C","复制截图","Ctrl+S","导出截图","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
     static readonly string[] InkKeys={"Ctrl+Z","撤销标注","Ctrl+Y","重做标注","Ctrl+C","复制标注图","Ctrl+S","导出标注图","Esc","结束当前操作"};
     void PaintKeyGuide(Graphics g)
     {
@@ -66,7 +68,7 @@ internal partial class Selector
         foreach(var corner in new[]{new Point(l,b),new Point(r,b),new Point(l,t),new Point(r,t)})
         {
             var box=new Rectangle(corner,new Size(w,h));
-            if(staged && (selected.IntersectsWith(box) || (toolbar!=null && toolbar.Bounds.IntersectsWith(box)))) continue;
+            if(staged && (selected.IntersectsWith(box) || (toolbar!=null && toolbar.Visible && toolbar.Bounds.IntersectsWith(box)))) continue;
             if(!staged && box.Contains(PointToClient(point))) continue;
             using(var path=Aurora.Rounded(box,11))
             using(var bg=new SolidBrush(Color.FromArgb(225,Aurora.Night))) g.FillPath(bg,path);
@@ -89,6 +91,7 @@ internal partial class Selector
             toolbarTips.Dispose();
             if (inkMenu!=null) inkMenu.Dispose();
             ResetOverlayInk();
+            DisposeCaptureFrames();
             if(toolbarMenu!=null) toolbarMenu.Dispose();
         }
         base.Dispose(disposing);

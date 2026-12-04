@@ -25,6 +25,10 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 [图标模式实拍](assets/design/toolbar-icons.png) · [文本按钮模式实拍](assets/design/toolbar-text.png) · [两种布局的设计稿](assets/design/capture-toolbar.png)
 
+**等待屏幕内容更新**时，按住 **F5** 查看实时桌面，松开即定格新画面。也可点一下底栏的 **刷新**，或按住该按钮等待合适的时机。刷新保留选区和已画的标注。按 **空格** 可临时收起或恢复工具栏。
+
+**截取鼠标指针**时，按键盘左上角的**反引号键**，或打开 **更多 → 在截图中显示鼠标指针**。指针保留在采集画面时的位置。可在 **设置 → 截图 → 截图默认包含鼠标指针** 中保存偏好。**W / A / S / D** 每次将当前鼠标移动一个屏幕像素。
+
 ## 截图问答
 
 1. 按 **F1** 框住题目，调整选区后点底部带气泡图标的 **问答**。
@@ -193,6 +197,8 @@ Get-Content (Join-Path $qa.FullName 'recording.txt')
 ```powershell
 .\tests\verify-pins.ps1 -OutputDirectory "$env:TEMP\FlyPin-pin-test" -ProgramPath '.\FlyPin.exe'
 ```
+
+同一脚本加 `-RefreshOnly`，可在测试窗口里验证实时预览、刷新定格、导出像素和跨进程的鼠标指针设置。加 `-RecordingInkOnly` 可解码普通与快速 MP4，检查录制中的笔迹。
 
 标注回归使用独立安装目录，验证画布选择、折线节点、样式、序号重排、撤销重做、清空、绘制中保存基准和复拍，以及搬移重启后的像素。也会比对 EXE 的多尺寸图标、窗口和托盘图标。
 

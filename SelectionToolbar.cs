@@ -76,6 +76,7 @@ internal partial class Selector
             AddAction("长截图", CaptureAction.Long, "\uE8CB", "L");
             AddAction("录屏", CaptureAction.Record, "\uE714", "G");
             AddAction("问答", CaptureAction.Ask, "\uE8BD", primary==CaptureAction.Ask ? "Enter" : "");
+            BuildRefreshButton();
             AddToolbarButton("取消", "cancel", "\uE711", "取消截图（Esc）", () => DialogResult=DialogResult.Cancel);
             var more=AddToolbarButton("更多", "toolbarOptions", "\uE712", "切换工具栏样式", ShowToolbarMenu);
             BuildToolbarMenu(more);
@@ -136,7 +137,7 @@ internal partial class Selector
             y = selected.Top - 10 - toolbar.Height >= bounds.Top ? selected.Top - 10 - toolbar.Height
                                                                  : bounds.Bottom - toolbar.Height - 3;
         toolbar.Location = new Point(x, Math.Max(bounds.Top, y));
-        toolbar.Show();
+        toolbar.Visible=!toolbarHidden;
         toolbar.BringToFront();
         toolbar.Invalidate();
     }
@@ -152,8 +153,27 @@ internal partial class Selector
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
+        if(previous==null && key==Keys.F5) { BeginLiveView(); return true; }
+        if(liveView && key==Keys.Escape) { FinishLiveView(false); return true; }
+        if(liveView) return true;
+        if(previous==null && key==Keys.Oemtilde) { ShowCapturedCursor(!includeCursor); return true; }
+        if(previous==null && (key==Keys.W || key==Keys.A || key==Keys.S || key==Keys.D))
+        {
+            Point mouse=Cursor.Position;
+            if(key==Keys.W) mouse.Y--;
+            if(key==Keys.S) mouse.Y++;
+            if(key==Keys.A) mouse.X--;
+            if(key==Keys.D) mouse.X++;
+            Cursor.Position=new Point(Clamp(mouse.X,desktop.Left,desktop.Right-1),Clamp(mouse.Y,desktop.Top,desktop.Bottom-1));
+            return true;
+        }
         if (!selected.IsEmpty)
         {
+            if(key==Keys.Space && grip==Grip.None)
+            {
+                toolbarHidden=!toolbarHidden;
+                PlaceToolbar(); Invalidate(); return true;
+            }
             if (InkKey(key)) return true;
             if (grip == Grip.None && NudgeSelection(key))
             {

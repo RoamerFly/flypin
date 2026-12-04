@@ -187,7 +187,7 @@ public class Anchor
 
 internal partial class Selector : Form
 {
-    readonly Bitmap frame;
+    Bitmap frame;
     readonly Rectangle desktop;
     readonly Anchor previous;
     Point start, current;
@@ -266,9 +266,10 @@ internal partial class Selector : Form
     public Selector(Bitmap image, Rectangle bounds, Anchor previousAnchor = null, bool immediate = false,
                     CaptureAction primary = CaptureAction.Edit)
     {
-        frame = image;
+        cleanFrame = frame = image;
         desktop = bounds;
         previous = previousAnchor;
+        if(previous==null) cursorStamp=CursorStamp.Sample(image,bounds);
         this.immediate = immediate;
         this.primary = primary;
         FormBorderStyle = FormBorderStyle.None;
@@ -281,13 +282,7 @@ internal partial class Selector : Form
         Cursor = Cursors.Cross;
         KeyPreview = true;
         Font = AuroraWindow.UiFont;
-        EnumWindows(delegate(IntPtr h, IntPtr p) {
-            int cloaked;
-            if (Desktop.IsWindowVisible(h) && !Desktop.IsIconic(h) &&
-                (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0))
-                windows.Add(h);
-            return true;
-        }, IntPtr.Zero);
+        CollectWindows();
         KeyDown += (s, e) =>
         {
             if (e.KeyCode == Keys.Escape)
@@ -359,6 +354,18 @@ internal partial class Selector : Form
                 }
             }
         };
+    }
+    void CollectWindows()
+    {
+        var own=IsHandleCreated ? Handle : IntPtr.Zero;
+        windows.Clear();
+        EnumWindows(delegate(IntPtr h, IntPtr p) {
+            int cloaked;
+            if (h!=own && Desktop.IsWindowVisible(h) && !Desktop.IsIconic(h) &&
+                (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0))
+                windows.Add(h);
+            return true;
+        }, IntPtr.Zero);
     }
     protected override bool IsInputKey(Keys k)
     {

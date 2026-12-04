@@ -624,6 +624,7 @@ internal partial class Workbench : Form
                 using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset, copyOnly, action))
                 {
                     sel.TextButtons=prefs.CaptureTextButtons;
+                    if(prefs.CaptureCursor && preset==null) sel.ShowCapturedCursor(true);
                     sel.InkPreferences=prefs;
                     sel.ToolbarModeChanged+=text=>{
                         var updated=prefs.Copy();
