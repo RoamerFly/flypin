@@ -19,10 +19,13 @@ internal sealed partial class Pin : Form
     Rectangle crop, dragRegion;
     Point down;
     Rectangle startCrop;
-    bool panning;
+    Point resizeEdge, resizeOrigin;
+    Rectangle resizeStart;
+    bool panning, moving;
     double normalOpacity = 1, defaultOpacity = 1;
     readonly Timer hover = new Timer { Interval = 130 };
     AuroraWindow exitBar;
+    Label moveThroughPin;
     public bool DoubleClickCloses = true;
     internal event Action IsolateRequested;
     internal bool Through
@@ -445,6 +448,7 @@ internal sealed partial class Pin : Form
     {
         base.OnMouseDown(e);
         down = e.Location;
+        moving = false;
         if (files != null && (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right))
         {
             int y = Pixel(e.Location).Y - PinCards.Header;
@@ -461,6 +465,10 @@ internal sealed partial class Pin : Form
         {
             startCrop = crop;
             panning = !crop.IsEmpty && (ModifierKeys & Keys.Shift) != 0;
+            resizeEdge = panning ? Point.Empty : EdgeAt(e.Location);
+            resizeOrigin = PointToScreen(e.Location);
+            resizeStart = Bounds;
+            moving = true;
             Capture = true;
         }
     }
@@ -468,7 +476,12 @@ internal sealed partial class Pin : Form
     {
         base.OnMouseMove(e);
         if (!Capture)
+        {
+            var edge = EdgeAt(e.Location);
+            Cursor = edge.X == 0 ? (edge.Y == 0 ? Cursors.Default : Cursors.SizeNS)
+                   : edge.Y == 0 ? Cursors.SizeWE : edge.X == edge.Y ? Cursors.SizeNWSE : Cursors.SizeNESW;
             return;
+        }
         if (selecting)
         {
             dragRegion =
@@ -482,8 +495,35 @@ internal sealed partial class Pin : Form
             crop.Y = Math.Max(0, Math.Min(Source.Height - crop.Height, startCrop.Y - (int)((e.Y - down.Y) / Zoom)));
             Invalidate();
         }
-        else if (!locked && e.Button == MouseButtons.Left)
+        else if (!resizeEdge.IsEmpty && !locked)
+        {
+            var screen = PointToScreen(e.Location);
+            var view = View.Size;
+            double dx = (screen.X - resizeOrigin.X) * resizeEdge.X;
+            double dy = (screen.Y - resizeOrigin.Y) * resizeEdge.Y;
+            // Project diagonal drags onto the image diagonal to preserve the aspect ratio.
+            double width = resizeEdge.X == 0 ? 0 : view.Width;
+            double height = resizeEdge.Y == 0 ? 0 : view.Height;
+            double zoom = resizeStart.Width / (double)view.Width + (dx*width + dy*height)/(width*width + height*height);
+            zoom = Math.Max(.1, Math.Min(8, zoom));
+            var size = new Size(Math.Max(1,(int)Math.Round(view.Width*zoom)), Math.Max(1,(int)Math.Round(view.Height*zoom)));
+            var x = resizeEdge.X < 0 ? resizeStart.Right - size.Width : resizeStart.Left;
+            var y = resizeEdge.Y < 0 ? resizeStart.Bottom - size.Height : resizeStart.Top;
+            if (resizeEdge.X == 0) x += (resizeStart.Width-size.Width)/2;
+            if (resizeEdge.Y == 0) y += (resizeStart.Height-size.Height)/2;
+            Bounds = new Rectangle(new Point(x,y),size);
+            Invalidate();
+        }
+        else if (moving && !locked)
             Location = new Point(Left + e.X - down.X, Top + e.Y - down.Y);
+    }
+    Point EdgeAt(Point p)
+    {
+        if (locked || through || EditingPin || files != null || (ModifierKeys & Keys.Shift) != 0)
+            return Point.Empty;
+        int x = Math.Min(6,ClientSize.Width/4), y = Math.Min(6,ClientSize.Height/4);
+        return new Point(p.X < x ? -1 : p.X >= ClientSize.Width-x ? 1 : 0,
+                         p.Y < y ? -1 : p.Y >= ClientSize.Height-y ? 1 : 0);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -502,7 +542,8 @@ internal sealed partial class Pin : Form
                 }
             }
         }
-        panning = Capture = false;
+        moving = panning = Capture = false;
+        resizeEdge = Point.Empty;
         Invalidate();
         base.OnMouseUp(e);
     }
@@ -653,7 +694,7 @@ internal sealed partial class Pin : Form
     }
     void PositionExitBar()
     {
-        if (!Visible || (!Bounds.Contains(Cursor.Position) &&
+        if (!Visible || ((moveThroughPin == null || !moveThroughPin.Capture) && !Bounds.Contains(Cursor.Position) &&
                          (exitBar == null || !exitBar.Visible || !exitBar.Bounds.Contains(Cursor.Position))))
         {
             if (exitBar != null)
@@ -663,11 +704,30 @@ internal sealed partial class Pin : Form
         if (exitBar == null)
         {
             exitBar = new RecoveryBar { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true,
-                                        StartPosition = FormStartPosition.Manual, ClientSize = new Size(132, 34) };
+                                        StartPosition = FormStartPosition.Manual, ClientSize = new Size(156, 34) };
             var done = new SoftButton { Text = "退出鼠标穿透", Dock = DockStyle.Fill };
             done.Click += (s, e) => SetThrough(false);
+            moveThroughPin = new Label { Name = "moveThroughPin", AccessibleName = "拖动贴图", Text = "⠿",
+                Dock = DockStyle.Left, Width = 27, ForeColor = Aurora.Light, BackColor = Aurora.Panel,
+                Cursor = Cursors.SizeAll, TextAlign = ContentAlignment.MiddleCenter };
+            Point dragOffset = Point.Empty;
+            moveThroughPin.MouseDown += (s,e) => {
+                if (locked || e.Button != MouseButtons.Left) return;
+                var screen = moveThroughPin.PointToScreen(e.Location);
+                dragOffset = new Point(screen.X-Left,screen.Y-Top);
+                moveThroughPin.Capture = true;
+            };
+            moveThroughPin.MouseMove += (s,e) => {
+                if (locked || !moveThroughPin.Capture) return;
+                var screen = moveThroughPin.PointToScreen(e.Location);
+                Location = new Point(screen.X-dragOffset.X,screen.Y-dragOffset.Y);
+                PositionExitBar();
+            };
+            moveThroughPin.MouseUp += (s,e) => moveThroughPin.Capture = false;
             exitBar.Controls.Add(done);
+            exitBar.Controls.Add(moveThroughPin);
         }
+        moveThroughPin.Enabled = !locked;
         var work = Screen.FromControl(this).WorkingArea;
         exitBar.Location = new Point(Math.Max(work.Left, Math.Min(Left, work.Right - exitBar.Width)),
                                      Top >= work.Top + exitBar.Height ? Top - exitBar.Height

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
@@ -23,11 +23,23 @@ if($RecordingInkOnly){
     Copy-Item -LiteralPath (Join-Path $runtime 'env/bin/ffmpeg.exe') -Destination $bin.FullName
     Copy-Item -LiteralPath (Join-Path $runtime 'env/lib/NAudio.dll') -Destination $lib.FullName
 }
+if($OcrOnly -or $LegacyOcrOnly -or $OcrDeniedOnly){
+    $phases=if($OcrOnly){"ocr-copy"}elseif($OcrDeniedOnly){"ocr-denied"}else{"ocr-legacy"}
+    $runtime=Split-Path (Resolve-Path -LiteralPath $ProgramPath)
+    $bin=New-Item -ItemType Directory (Join-Path $app "env/bin")
+    Copy-Item -LiteralPath (Join-Path $runtime "env/bin/node.exe") -Destination $bin.FullName
+    Copy-Item -LiteralPath (Join-Path $runtime "env/ocr") -Destination (Join-Path $app "env/ocr") -Recurse
+}
 if($RefreshOnly){$phases='refresh','refresh-default'}
 if($LayoutOnly){$phases='layout-write','layout-read'}
 if($OutputOnly){$phases='output'}
 if($GuidesOnly){$phases='guides'}
 if($ArchiveOnly){$phases='archive-write','archive-read'}
+if($EdgeCodeOnly){
+    $phases="edges","codes"
+    $lib=New-Item -ItemType Directory (Join-Path $app "env/lib")
+    Copy-Item -LiteralPath (Join-Path (Split-Path (Resolve-Path -LiteralPath $ProgramPath)) "env/lib/zxing.dll") -Destination $lib.FullName
+}
 if($HistoryOnly -or $BrowseOnly){
     $phases=if($BrowseOnly){'browse-write','browse-read'}else{'history-write','history-read'}
     $history=New-Item -ItemType Directory -Force (Join-Path $data.FullName 'history')
@@ -113,6 +125,8 @@ if($OutputOnly){
     }finally{$original.Dispose();$page.Dispose()}
     Get-Content (Join-Path $run 'output.txt'),(Join-Path $run 'print.txt');$run;return
 }
+if($EdgeCodeOnly){Get-Content (Join-Path $run "edges.txt"),(Join-Path $run "codes.txt");$run;return}
+if($OcrOnly -or $LegacyOcrOnly -or $OcrDeniedOnly){Get-Content (Join-Path $run "ocr-*.txt");$run;return}
 if($RefreshOnly){Get-Content (Join-Path $run 'refresh*.txt');$run;return}
 if($RecordingInkOnly){Get-Content (Join-Path $run 'recording-*.txt');$run;return}
 Get-Content (Join-Path $run 'pin-ink.txt')

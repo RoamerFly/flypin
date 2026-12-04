@@ -93,17 +93,40 @@ internal partial class Workbench
                                      BackColor = Aurora.Night, ForeColor = Aurora.Light, Text = "正在本机识别…",
                                      ReadOnly = true };
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(5) };
-            var copy = new SoftButton { Text = "复制文字", Enabled = false, Primary = true, Size = new Size(104, 37) };
+            var copy = new SoftButton { Name = "copyOcr", Text = "复制文字", Enabled = false, Primary = true, Size = new Size(104, 37) };
             var save = new SoftButton { Text = "导出文档…", Enabled = false, Size = new Size(115, 37) };
+            var left = new SoftButton { Name = "ocrLeft", Text = "左转 90° 重识", Enabled = false, Size = new Size(126, 37) };
+            var right = new SoftButton { Name = "ocrRight", Text = "右转 90° 重识", Enabled = false, Size = new Size(126, 37) };
             bar.Controls.Add(copy);
             bar.Controls.Add(save);
+            bar.Controls.Add(left);
+            bar.Controls.Add(right);
             dialog.Controls.Add(new JadeField(edit));
             dialog.Controls.Add(bar);
-            copy.Click += (s, e) =>
+            bool busy = true;
+            Action<string> message = value => { dialog.Text = dialog.Banner = value; dialog.Invalidate(); };
+            Action refresh = () =>
             {
-                if (edit.TextLength > 0)
-                    Clipboard.SetText(edit.Text);
+                copy.Enabled = save.Enabled = !busy && !string.IsNullOrWhiteSpace(edit.Text);
+                left.Enabled = right.Enabled = !busy;
             };
+            edit.TextChanged += (s,e) => refresh();
+            Func<string,Task> copyText = async value =>
+            {
+                busy = true;
+                edit.ReadOnly = true;
+                refresh();
+                string error = await OcrClipboard.Copy(dialog, value);
+                if (dialog.IsDisposed || !dialog.Visible) return;
+                busy = false;
+                edit.ReadOnly = false;
+                refresh();
+                if (error != null) { status.Text = error; message(error); return; }
+                status.Text = "已将识别文字复制到剪贴板。";
+                if (copyOnSuccess) dialog.DialogResult = DialogResult.OK;
+                else message("已复制识别文字");
+            };
+            copy.Click += async (s,e) => await copyText(edit.SelectionLength > 0 ? edit.SelectedText : edit.Text);
             save.Click += (s, e) =>
             {
                 using (var picker =
@@ -128,40 +151,51 @@ internal partial class Workbench
                     }
                 }
             };
-            dialog.Shown += async (s, e) =>
+            int turns = 0;
+            Func<int,Task> recognize = async delta =>
             {
+                turns = (turns + delta + 4) % 4;
+                busy = true;
+                edit.ReadOnly = true;
+                refresh();
+                message(table ? "正在识别表格…" : "正在识别文字…");
                 try
                 {
                     var copyOfSource = new Bitmap(src);
                     var result = await Task.Run(() =>
-                                                { using (copyOfSource) return Recognition.Read(copyOfSource, table); });
-                    if (dialog.IsDisposed)
-                        return;
+                    {
+                        using (copyOfSource)
+                        {
+                            if (turns != 0) copyOfSource.RotateFlip((RotateFlipType)turns);
+                            return Recognition.Read(copyOfSource, table);
+                        }
+                    });
+                    if (dialog.IsDisposed || !dialog.Visible) return;
                     edit.Text = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                    edit.Select(0, 0);
                     edit.ReadOnly = false;
-                    copy.Enabled = save.Enabled = true;
+                    busy = false;
+                    refresh();
                     if(copyOnSuccess && !string.IsNullOrWhiteSpace(result))
                     {
-                        try
-                        {
-                            Clipboard.SetText(edit.Text);
-                            status.Text="已将识别文字复制到剪贴板。";
-                            dialog.DialogResult=DialogResult.OK;
-                        }
-                        catch(System.Runtime.InteropServices.ExternalException)
-                        { dialog.Text="剪贴板正忙，可点「复制文字」重试"; }
+                        await copyText(edit.Text);
                         return;
                     }
-                    dialog.Text = table                ? "表格识别 · Tab 分列，回车分行"
-                                  : result.Length == 0 ? "图片转文字 · 未识别到文字"
-                                                       : "图片转文字 · 可编辑";
+                    message(string.IsNullOrWhiteSpace(result) ? "未识别到文字，可调整方向再识别"
+                          : table ? "表格识别 · Tab 分列，回车分行" : "图片转文字 · 可编辑");
                 }
                 catch (Exception ex)
                 {
-                    if (!dialog.IsDisposed)
-                        edit.Text = ex.Message;
+                    if (dialog.IsDisposed || !dialog.Visible) return;
+                    busy = false;
+                    edit.Clear();
+                    refresh();
+                    message(ex.Message);
                 }
             };
+            left.Click += async (s,e) => await recognize(-1);
+            right.Click += async (s,e) => await recognize(1);
+            dialog.Shown += async (s,e) => await recognize(0);
             dialog.ShowDialog(this);
         }
     }

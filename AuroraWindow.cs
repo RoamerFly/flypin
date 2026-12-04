@@ -38,7 +38,13 @@ internal class AuroraWindow : Form
         control.Paint += (s, e) => Sky(e.Graphics, control.ClientRectangle);
     }
 
-    internal string Banner { get; set; }
+    string banner;
+    Label bannerLabel;
+    internal string Banner
+    {
+        get { return banner; }
+        set { banner = value; if (bannerLabel != null) bannerLabel.Text = value; }
+    }
     internal bool Compact { get; set; }
     public AuroraWindow()
     {
@@ -67,9 +73,10 @@ internal class AuroraWindow : Form
             ClientSize = new Size(ClientSize.Width, ClientSize.Height + h);
             var band = new Panel { Dock = DockStyle.Top, Height = h };
             SkyHeader(band);
-            band.Controls.Add(new Label { Dock = DockStyle.Fill, BackColor = Color.Transparent, Text = Banner,
+            bannerLabel = new Label { Dock = DockStyle.Fill, BackColor = Color.Transparent, Text = Banner,
                 ForeColor = Aurora.Light, Font = new Font(Font, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(16, 0, 0, 0) });
+                Padding = new Padding(16, 0, 0, 0) };
+            band.Controls.Add(bannerLabel);
             Controls.Add(band);
             band.SendToBack();
             ResumeLayout(true);

@@ -37,9 +37,9 @@ internal static partial class PinSmoke
     }
     static void Drag(Control f, int down, int state, Point a, Point b)
     {
-        SendMessage(f.Handle, down, (IntPtr)state, (IntPtr)((a.Y << 16) | a.X));
-        SendMessage(f.Handle, 0x200, (IntPtr)state, (IntPtr)((b.Y << 16) | b.X));
-        SendMessage(f.Handle, down + 1, IntPtr.Zero, (IntPtr)((b.Y << 16) | b.X));
+        SendMessage(f.Handle, down, (IntPtr)state, (IntPtr)((a.Y << 16) | (a.X & 0xffff)));
+        SendMessage(f.Handle, 0x200, (IntPtr)state, (IntPtr)((b.Y << 16) | (b.X & 0xffff)));
+        SendMessage(f.Handle, down + 1, IntPtr.Zero, (IntPtr)((b.Y << 16) | (b.X & 0xffff)));
     }
     static ToolStripMenuItem Find(ToolStripItemCollection items, string label)
     {
@@ -405,6 +405,7 @@ internal static partial class PinSmoke
         output = args[1];
         try
         {
+
             var asm = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FlyPin.exe"));
             AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
             {
@@ -415,6 +416,7 @@ internal static partial class PinSmoke
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             asm.GetType("Portable").GetMethod("Prepare",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null);
+            if(args[0].StartsWith("clip-")) return ClipboardPeer(args[0]);
             if(args[0]=="recording-target") { RunRecordingTarget(); return 0; }
             if (args[0] == "payload")
             {
@@ -440,6 +442,10 @@ internal static partial class PinSmoke
                                      else if(args[0]=="archive-write" || args[0]=="archive-read") ArchiveChecks(args[0]=="archive-read");
                                      else if(args[0]=="browse-write" || args[0]=="browse-read") BrowseChecks(args[0]=="browse-read");
                                      else if(args[0]=="history-write" || args[0]=="history-read") HistoryChecks(args[0]=="history-read");
+                                     else if(args[0]=="edges") PinEdgeChecks();
+                                     else if(args[0]=="codes") BarcodeChecks();
+                                     else if(args[0]=="ocr-denied") DeniedOcrChecks();
+                                     else if(args[0]=="ocr-copy" || args[0]=="ocr-legacy") OcrCopyChecks(args[0]=="ocr-legacy");
                                      else if(args[0]=="guides") GuideChecks();
                                      else if(args[0]=="output") OutputChecks();
                                      else if (args[0] == "pin-ink-write") WritePinInk();

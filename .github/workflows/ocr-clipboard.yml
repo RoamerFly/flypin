@@ -1,0 +1,35 @@
+name: Windows OCR clipboard
+on:
+  push:
+    paths:
+      - OcrClipboard.cs
+      - CaptureTools.cs
+      - tests/OcrCopySmoke.cs
+      - tests/verify-pins.ps1
+      - .github/workflows/ocr-clipboard.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build FlyPin
+        shell: pwsh
+        run: ./build.ps1
+      - name: Reproduce empty clipboard with 0.21
+        shell: pwsh
+        run: |
+          git fetch --depth=1 origin 9339c2879c18ea3065e720aaa2f96b94009a9b6c
+          if ($LASTEXITCODE) { throw "Could not fetch baseline" }
+          $baseline=Join-Path $env:RUNNER_TEMP "FlyPin-0.21"
+          git worktree add --detach $baseline FETCH_HEAD
+          if ($LASTEXITCODE) { throw "Could not prepare baseline" }
+          Copy-Item -LiteralPath env -Destination (Join-Path $baseline "env") -Recurse
+          & (Join-Path $baseline "build.ps1")
+          ./tests/verify-pins.ps1 -LegacyOcrOnly -ProgramPath (Join-Path $baseline "FlyPin.exe") -OutputDirectory (Join-Path $env:RUNNER_TEMP "checks")
+      - name: Verify interprocess readback, contention and recovery
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -OcrOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "checks")
