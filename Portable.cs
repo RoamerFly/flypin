@@ -20,6 +20,9 @@ internal static class Portable
     internal static string Tool(string name)
     {
         string file = Path.Combine(Bin, name + ".exe");
+        if (!File.Exists(file) && name == "ffmpeg" &&
+            File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "install-recording.cmd")))
+            throw new FileNotFoundException("请先运行 FlyPin.exe 同级的 install-recording.cmd 安装录屏组件。");
         if (!File.Exists(file))
             throw new FileNotFoundException("需要便携组件：" + file +
                                             "。请将对应的 Windows 可执行文件随程序放入 env\\bin。");

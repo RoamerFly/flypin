@@ -288,8 +288,30 @@ static class ChatSmoke
                           File.Exists(Path.Combine(output,"received-1.png")),"regular shortcut did not continue chat");
                 }, target, chat, 1, false);
                 Check(Object.ReferenceEquals(chat, Window("ScreenshotChat")), "second screenshot opened another chat");
-                var transcript = (RichTextBox)Find(chat, "conversation");
+                var transcript = Find(chat, "conversation");
                 Until(() => transcript.Text.Contains("15"), "missing second answer: " + transcript.Text);
+                var firstQuestion = transcript.Controls.Find("questionBubble",true).First();
+                var firstAnswer = transcript.Controls.Find("answerBubble",true).First();
+                Check(firstQuestion.Right > firstAnswer.Right && firstQuestion.Left > firstAnswer.Left,
+                    "bubble sides are not separated");
+                Check(transcript.Controls.Find("screenshotThumbnail",true).Length==2, "screenshot history thumbnails");
+                Size normal = chat.Size;
+                chat.Width = chat.MinimumSize.Width;
+                Application.DoEvents();
+                Check(transcript.Controls.Cast<Control>().All(c => c.Left >= 0 && c.Right <= transcript.ClientSize.Width),
+                    "narrow bubble layout clips columns");
+                chat.Size = normal;
+                chat.Location = Screen.PrimaryScreen.WorkingArea.Location + new Size(20,20);
+                chat.Activate();
+                chat.Refresh();
+                Application.DoEvents();
+                var bubbleArea = chat.RectangleToScreen(chat.ClientRectangle);
+                using (var shot=new Bitmap(bubbleArea.Width,bubbleArea.Height))
+                using (var g=Graphics.FromImage(shot))
+                {
+                    g.CopyFromScreen(bubbleArea.Location,Point.Empty,bubbleArea.Size);
+                    shot.Save(Path.Combine(output,"bubble-chat.png"),ImageFormat.Png);
+                }
                 var box = (TextBox)Find(chat, "question");
                 box.Text = "把两次答案相加";
                 ((Button)Find(chat, "send")).PerformClick();
@@ -408,7 +430,7 @@ static class ChatSmoke
         ask("38 + 47 = ?");
         var chat=Window("ScreenshotChat");
         ((Button)Find(chat,"send")).PerformClick();
-        var transcript=(RichTextBox)Find(chat,"conversation");
+        var transcript=Find(chat,"conversation");
         Until(() => transcript.Text.Contains("\n85\n"),"DeepSeek did not return the first expected answer");
         Find(chat,"question").Text="把当前图片里的算式结果加上上一题的答案。";
         ask("17 x 4 = ?");
@@ -449,9 +471,56 @@ static class ChatSmoke
                 var result=Find(dialog,"translationResult").Text;
                 if(!Find(dialog,"copyTranslation").Enabled && wait.ElapsedMilliseconds<16000)return;
                 timer.Stop();
-                if(!result.Contains("博物馆") || !result.Contains("上午") || !result.Contains("票"))
-                    failure=new Exception("Unexpected Youdao result: "+result);
-                else File.WriteAllText(Path.Combine(output,"chat-test.txt"),"PASS: actual Youdao image translation from FlyPin. "+result);
+                try
+                {
+                    Check(result.Contains("博物馆") && result.Contains("上午") && result.Contains("票"),
+                          "Unexpected Youdao result: "+result);
+                    var preview=(PictureBox)Find(dialog,"translationPreview");
+                    var mapped=(Bitmap)preview.Image;
+                    var selector=Find(dialog,"translationLayer");
+                    var selection=selector.GetType().GetProperty("SelectedIndex");
+                    Check((int)selection.GetValue(selector,null)==1 && mapped.Size==bitmap.Size,"overlay not active");
+                    mapped.Save(Path.Combine(output,"overlay.png"),ImageFormat.Png);
+                    selection.SetValue(selector,0,null);
+                    var original=(Bitmap)preview.Image;
+                    original.Save(Path.Combine(output,"source.png"),ImageFormat.Png);
+                    Check(!ReferenceEquals(mapped,original),"original comparison not available");
+                    int changes=0;
+                    for(int y=0;y<original.Height;y++) for(int x=0;x<original.Width;x++)
+                    {
+                        if(mapped.GetPixel(x,y)==original.GetPixel(x,y))continue;
+                        changes++;
+                        Check(x<590 && y>5 && y<145,"overlay changed pixels outside document text");
+                    }
+                    Check(changes>200,"overlay did not replace the source text");
+                    selection.SetValue(selector,1,null);
+                    var read=(Button)Find(dialog,"readTranslation");
+                    read.PerformClick();
+                    Check(read.Text=="停止朗读","reading button did not start Windows speech");
+                    read.PerformClick();
+                    Check(read.Text=="朗读","reading button did not stop");
+                    var speechType=app.GetType().Assembly.GetType("WindowsSpeech");
+                    var wave=Path.Combine(output,"translation.wav");
+                    using(var speaker=(IDisposable)Activator.CreateInstance(speechType, Methods, null, new object[]{"zh-CHS"}, null))
+                        speechType.GetMethod("SaveWave",Methods).Invoke(speaker,new object[]{result,wave});
+                    byte[] pcm=File.ReadAllBytes(wave);
+                    Check(pcm.Length>16000 && System.Text.Encoding.ASCII.GetString(pcm,0,4)=="RIFF" &&
+                        pcm.Skip(100).Any(value=>value!=0),"voice output is silent/invalid");
+                    dialog.Activate();
+                    dialog.Refresh();
+                    Application.DoEvents();
+                    var area=dialog.RectangleToScreen(dialog.ClientRectangle);
+                    using(var shot=new Bitmap(area.Width,area.Height))
+                    using(var g=Graphics.FromImage(shot))
+                    {
+                        g.CopyFromScreen(area.Location,Point.Empty,area.Size);
+                        shot.Save(Path.Combine(output,"translation-window.png"),ImageFormat.Png);
+                    }
+                    File.WriteAllText(Path.Combine(output,"chat-test.txt"),
+                        "PASS: actual Youdao translation, toggled and pixel-verified overlay ("+changes+
+                        " changed pixels), real Windows voice start/stop and "+pcm.Length+" synthesized WAV bytes. "+result);
+                }
+                catch(Exception error){failure=error;}
                 dialog.Close();
             };
             timer.Start();

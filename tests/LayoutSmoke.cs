@@ -118,7 +118,21 @@ internal static partial class PinSmoke
                 InstallYoudaoFixture();
                 OnLayoutWindow(f=>f.Text=="截图翻译 · 有道",dialog=>{
                     HitButton(dialog,"sendTranslation");
-                    OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>f.Close());
+                    OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>{
+                        var preview=(PictureBox)f.Controls.Find("translationPreview",true).Single();
+                        var layer=f.Controls.Find("translationLayer",true).Single();
+                        var selected=layer.GetType().GetProperty("SelectedIndex");
+                        Check((int)selected.GetValue(layer,null)==1,"translation overlay not shown");
+                        var translated=preview.Image;
+                        selected.SetValue(layer,0,null);
+                        Check(!ReferenceEquals(translated,preview.Image) && translated.Size==preview.Image.Size,
+                              "switch from translated image to original");
+                        selected.SetValue(layer,1,null);
+                        SaveWithPicker(()=>HitButton(f,"saveOverlay"),"translation-overlay.png",100,false,"译文覆盖");
+                        using(var png=new Bitmap(Path.Combine(output,"translation-overlay.png")))
+                        using(var displayed=new Bitmap(translated)) Match(displayed,png,"saved translation overlay");
+                        f.Close();
+                    });
                 });
                 using(var expected=new Bitmap(348,110))
                 {

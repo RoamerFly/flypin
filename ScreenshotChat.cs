@@ -47,6 +47,7 @@ internal sealed class ScreenshotChat : AuroraWindow
     sealed class Turn
     {
         public string[] Images;
+        public byte[] Thumbnail;
         public string Text, DisplayedQuestion;
         public bool Vertical;
         public int Number;
@@ -61,7 +62,7 @@ internal sealed class ScreenshotChat : AuroraWindow
     readonly List<Exchange> history = new List<Exchange>();
     readonly CancellationTokenSource lifetime = new CancellationTokenSource();
     readonly TextBox rules, input;
-    readonly RichTextBox transcript;
+    readonly ChatTranscript transcript;
     readonly Label state, caption;
     readonly PictureBox preview;
     readonly SoftButton send, connect, removePasted;
@@ -81,41 +82,37 @@ internal sealed class ScreenshotChat : AuroraWindow
         save = persist;
         Text = "FlyPin · 截图问答";
         TopMost = true;
-        ClientSize = new Size(506, 534);
-        MinimumSize = new Size(385, 390);
+        ClientSize = new Size(520, 630);
+        MinimumSize = new Size(385, 450);
         BackColor = Aurora.Night;
         ForeColor = Aurora.Light;
-        Banner = "截图问答";
+
         var root =
-            new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(12) };
-        foreach (int height in new[] { 34, 56, -1, 28, 47, 54, 42 })
+            new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new Padding(12) };
+        foreach (int height in new[] { 46, 28, 58, -1, 28, 47, 54, 42 })
             root.RowStyles.Add(height < 0 ? new RowStyle(SizeType.Percent, 100)
                                           : new RowStyle(SizeType.Absolute, height));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Controls.Add(root);
-        var header = new Panel { Dock = DockStyle.Fill };
+        var header = new Panel { Dock = DockStyle.Fill, Padding = new Padding(9, 4, 8, 4) };
+        AuroraWindow.SkyHeader(header);
         header.Controls.Add(
-            new Label { Text = "统一要求", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+            new Label { Text = "截图问答", BackColor = Color.Transparent, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
                         Padding = new Padding(4, 0, 0, 0) });
         connect = new SoftButton { Name = "connection", Text = "模型连接", Width = 94, Dock = DockStyle.Right };
         header.Controls.Add(connect);
         root.Controls.Add(header, 0, 0);
+        root.Controls.Add(new Label { Text = "统一要求", Dock = DockStyle.Fill, ForeColor = Aurora.Mint,
+            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(4, 0, 0, 0) }, 0, 1);
         rules = Field("rules", true);
         rules.MaxLength = 4000;
         rules.Text = settings.ChatInstructions;
-        root.Controls.Add(new JadeField(rules), 0, 1);
+        root.Controls.Add(new JadeField(rules), 0, 2);
         state = new Label { ForeColor = Aurora.Mint, Name = "state", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
                             AutoEllipsis = true };
-        root.Controls.Add(state, 0, 3);
-        transcript = new RichTextBox { Name = "conversation",
-                                       Dock = DockStyle.Fill,
-                                       ReadOnly = true,
-                                       DetectUrls = false,
-                                       BackColor = Aurora.Panel,
-                                       ForeColor = Aurora.Light,
-                                       BorderStyle = BorderStyle.None,
-                                       HideSelection = false };
-        root.Controls.Add(new JadeField(transcript), 0, 2);
+        root.Controls.Add(state, 0, 4);
+        transcript = new ChatTranscript { Dock = DockStyle.Fill, Font = Font };
+        root.Controls.Add(transcript, 0, 3);
         var attachment = new Panel { Dock = DockStyle.Fill };
         preview = new PictureBox { Name = "lastImage", Dock = DockStyle.Left, Width = 64,
                                    SizeMode = PictureBoxSizeMode.Zoom };
@@ -128,11 +125,11 @@ internal sealed class ScreenshotChat : AuroraWindow
         captureButton.AccessibleDescription = string.IsNullOrEmpty(settings.CaptureKey)
             ? "开始截图" : "开始截图，快捷键 " + settings.CaptureKey;
         captureButton.Click += (s, e) => capture();
-        root.Controls.Add(attachment, 0, 4);
+        root.Controls.Add(attachment, 0, 5);
         input = new PasteBox(PastePicture) { Name = "question", Dock = DockStyle.Fill, Multiline = true };
         input.AccessibleName = "补充问题";
         input.MaxLength = 8000;
-        root.Controls.Add(new JadeField(input), 0, 5);
+        root.Controls.Add(new JadeField(input), 0, 6);
         removePasted = new SoftButton { Name = "removePasted", Text = "移除", Width = 64, Dock = DockStyle.Right };
         removePasted.Click += (s, e) => { pasted = null; ClearPreview(); RefreshState(); input.Focus(); };
         attachment.Controls.Add(removePasted);
@@ -144,7 +141,7 @@ internal sealed class ScreenshotChat : AuroraWindow
         foot.Controls.Add(reset, 0, 0);
         foot.Controls.Add(captureButton, 2, 0);
         foot.Controls.Add(send, 3, 0);
-        root.Controls.Add(foot, 0, 6);
+        root.Controls.Add(foot, 0, 7);
         send.Click += (s, e) => Submit();
         input.KeyDown += (s, e) =>
         {
@@ -285,28 +282,37 @@ internal sealed class ScreenshotChat : AuroraWindow
 
     static Turn ImageTurn(Bitmap bitmap)
     {
-        return new Turn { Images = Vision.EncodeAttachment(bitmap), Vertical = bitmap.Height > bitmap.Width };
+        using (var thumbnail = Thumbnail(bitmap, 256))
+        using (var memory = new System.IO.MemoryStream())
+        {
+            thumbnail.Save(memory, System.Drawing.Imaging.ImageFormat.Png);
+            return new Turn { Images = Vision.EncodeAttachment(bitmap), Thumbnail = memory.ToArray(),
+                              Vertical = bitmap.Height > bitmap.Width };
+        }
     }
 
     void ShowPreview(Bitmap bitmap, string label, int tiles)
     {
+        caption.Text = label + " · " + bitmap.Width + " × " + bitmap.Height + (tiles > 1 ? " · " + tiles + " 段" : "");
+        var old = preview.Image;
+        preview.Image = Thumbnail(bitmap, 110);
+        if (old != null) old.Dispose();
+    }
+
+    static Bitmap Thumbnail(Bitmap bitmap, int limit)
+    {
         var bounds = new Rectangle(Point.Empty, bitmap.Size);
-        bool longImage = Math.Max(bounds.Width, bounds.Height) >= Math.Min(bounds.Width, bounds.Height) * 2.5;
-        if (longImage)
+        if (Math.Max(bounds.Width, bounds.Height) >= Math.Min(bounds.Width, bounds.Height) * 2.5)
         {
             bounds.Width = Math.Min(bounds.Width, bounds.Height * 4 / 3);
             bounds.Height = Math.Min(bounds.Height, bounds.Width);
         }
-        double scale = Math.Min(1, 110.0 / Math.Max(bounds.Width, bounds.Height));
+        double scale = Math.Min(1, limit / (double)Math.Max(bounds.Width, bounds.Height));
         int w = Math.Max(1, (int)(bounds.Width * scale)), h = Math.Max(1, (int)(bounds.Height * scale));
-        caption.Text = label + " · " + bitmap.Width + " × " + bitmap.Height + (tiles > 1 ? " · " + tiles + " 段" : "");
         var thumbnail = new Bitmap(w, h);
         using (var g = Graphics.FromImage(thumbnail))
             g.DrawImage(bitmap, new Rectangle(0, 0, w, h), bounds, GraphicsUnit.Pixel);
-        var old = preview.Image;
-        preview.Image = thumbnail;
-        if (old != null)
-            old.Dispose();
+        return thumbnail;
     }
 
     void RefreshState()
@@ -488,7 +494,8 @@ internal sealed class ScreenshotChat : AuroraWindow
                 messages.Add(user);
                 if (turn.DisplayedQuestion != question)
                 {
-                    AddLine(turn.Images == null ? "追问" : "截图 " + turn.Number, question);
+                    transcript.Add(ChatTranscript.Side.Question, turn.Images == null ? "追问" : "截图 " + turn.Number,
+                                   question, turn.Thumbnail);
                     turn.DisplayedQuestion = question;
                 }
                 string answer = await Vision.Complete(endpoint, model, secret, messages, lifetime.Token);
@@ -499,7 +506,8 @@ internal sealed class ScreenshotChat : AuroraWindow
                     history.RemoveRange(0, first);
                 history.Add(new Exchange { User = user, Answer = new { role = "assistant", content = answer },
                                            Size = cost + answer.Length });
-                AddLine(turn.Images == null ? "回答" : "截图 " + turn.Number + " 的回答", answer);
+                transcript.Add(ChatTranscript.Side.Answer, turn.Images == null ? "回答" : "截图 " + turn.Number + " 的回答",
+                               answer, null);
             }
         }
         catch (Exception ex)
@@ -508,7 +516,7 @@ internal sealed class ScreenshotChat : AuroraWindow
             {
                 automatic = false;
                 failed = ex is OperationCanceledException ? "请求超时，可以重试。" : ex.Message;
-                AddLine("发送失败 · 可重试", failed);
+                transcript.Add(ChatTranscript.Side.Error, "发送失败 · 可重试", failed, null);
             }
         }
         finally
@@ -525,15 +533,6 @@ internal sealed class ScreenshotChat : AuroraWindow
         }
     }
 
-    void AddLine(string label, string text)
-    {
-        transcript.SelectionStart = transcript.TextLength;
-        transcript.SelectionColor = Aurora.Mint;
-        transcript.AppendText(label + "\n");
-        transcript.SelectionColor = Aurora.Light;
-        transcript.AppendText(text + "\n\n");
-        transcript.ScrollToCaret();
-    }
     protected override void Dispose(bool disposing)
     {
         if (disposing && !closed)

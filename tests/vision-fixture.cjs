@@ -26,7 +26,9 @@ const server = http.createServer(async (req, res) => {
             assert.equal([...form.values()].includes("masked-test-password"),false);
             fs.writeFileSync(path.join(dir,"translation-input.png"),Buffer.from(q,"base64"));
             res.setHeader("Content-Type","application/json; charset=utf-8");
-            res.end(JSON.stringify({errorCode:"0", resRegions:[{tranContent:"绿色星空"},{tranContent:"第二段译文"}]}));
+            res.end(JSON.stringify({errorCode:"0", orientation:"Up", textAngle:"0",
+                resRegions:[{tranContent:"绿色星空",boundingBox:"30,20,170,34"},
+                            {tranContent:"第二段译文",boundingBox:"30,58,170,34"}]}));
             return;
         }
         const {model, messages} = JSON.parse(body);

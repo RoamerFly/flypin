@@ -16,13 +16,13 @@ internal static class YoudaoTranslation
 {
     internal static readonly string[] Names = { "简体中文", "繁體中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语" };
     internal static readonly string[] Languages = { "zh-CHS", "zh-CHT", "en", "ja", "ko", "fr", "de", "es", "ru" };
-    static readonly Uri Service = new Uri("https://openapi.youdao.com/ocrtransapi/v2");
-    internal static Task<string> Translate(Bitmap bitmap, string appId, string key, string language, CancellationToken cancel)
+    internal static readonly Uri Service = new Uri("https://openapi.youdao.com/ocrtransapi/v2");
+    internal static Task<TranslationResult> Translate(Bitmap bitmap, string appId, string key, string language, CancellationToken cancel)
     {
         return Request(Service, bitmap, appId, key, language, cancel);
     }
 
-    internal static async Task<string> Request(Uri service, Bitmap bitmap, string appId, string key,
+    internal static async Task<TranslationResult> Request(Uri service, Bitmap bitmap, string appId, string key,
                                                string language, CancellationToken cancel)
     {
         if (string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(key))
@@ -56,35 +56,46 @@ internal static class YoudaoTranslation
             var detail = int.TryParse(parsed.errorCode, out code) ? code.ToString(CultureInfo.InvariantCulture) : "未知";
             throw new IOException("有道图片翻译失败，错误码 " + detail + "。请核对应用密钥和图片翻译权限。");
         }
-        var lines = (parsed.resRegions ?? new TranslationRegion[0]).Where(r => r != null)
-            .Select(r => r.tranContent).Where(line => !string.IsNullOrWhiteSpace(line));
-        var text = string.Join(Environment.NewLine + Environment.NewLine, lines);
-        if (text.Length == 0) throw new InvalidDataException("有道未在图中返回可翻译的文字。");
-        return text;
+        var regions = (parsed.resRegions ?? new ServiceRegion[0])
+            .Where(r => r != null && !string.IsNullOrWhiteSpace(r.tranContent))
+            .Select(r => new TranslationRegion(r.tranContent, r.boundingBox)).ToArray();
+        if (regions.Length == 0) throw new InvalidDataException("有道未在图中返回可翻译的文字。");
+        double tilt;
+        double.TryParse(parsed.textAngle, NumberStyles.Float, CultureInfo.InvariantCulture, out tilt);
+        bool upright = (string.IsNullOrEmpty(parsed.orientation) || parsed.orientation == "Up") && Math.Abs(tilt) < 1.0;
+        return new TranslationResult(Vision.EncodedSize(bitmap.Size), regions, upright);
     }
 
     sealed class TranslationResponse
     {
         public string errorCode { get; set; }
-        public TranslationRegion[] resRegions { get; set; }
+        public ServiceRegion[] resRegions { get; set; }
+        public string orientation { get; set; }
+        public string textAngle { get; set; }
     }
-    sealed class TranslationRegion
+    sealed class ServiceRegion
     {
         public string tranContent { get; set; }
+        public string boundingBox { get; set; }
     }
 }
 
 internal partial class Workbench
 {
-    internal Func<Bitmap, string, string, string, CancellationToken, Task<string>> TranslationRequest =
-        YoudaoTranslation.Translate;
+    internal Uri TranslationEndpoint = YoudaoTranslation.Service;
 
     void TranslateImage(Review source)
     {
         using (var dialog = new AuroraWindow { Banner = "截图翻译 · 有道", Text = "截图翻译 · 有道",
-            ClientSize = new Size(555, 370), StartPosition = FormStartPosition.CenterParent, Padding = new Padding(12) })
+            ClientSize = new Size(810, 465), MinimumSize = new Size(670, 380),
+            StartPosition = FormStartPosition.CenterParent, Padding = new Padding(12) })
         using (var cancel = new CancellationTokenSource())
+        using (var original = source.Image(true))
+        using (var speechTimer = new System.Windows.Forms.Timer { Interval = 180 })
         {
+            Bitmap overlay = null;
+            WindowsSpeech speech = null;
+            string translatedLanguage = null;
             var result = new TextBox { Name = "translationResult", Multiline = true, Dock = DockStyle.Fill,
                 ScrollBars = ScrollBars.Vertical, ReadOnly = true, Text = "选择目标语言。发送后，有道将收到当前截图。" };
             var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46 };
@@ -95,32 +106,102 @@ internal partial class Workbench
             var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48 };
             var send = new SoftButton { Name = "sendTranslation", Text = "发送给有道", Width = 126, Height = 36, Primary = true };
             var copy = new SoftButton { Name = "copyTranslation", Text = "复制译文", Width = 105, Height = 36, Enabled = false };
+            var read = new SoftButton { Name = "readTranslation", Text = "朗读", Width = 89, Height = 36, Enabled = false };
+            var saveImage = new SoftButton { Name = "saveOverlay", Text = "保存覆盖图…", Width = 128, Height = 36, Enabled = false };
             footer.Controls.Add(send);
             footer.Controls.Add(copy);
-            dialog.Controls.Add(new JadeField(result));
+            footer.Controls.Add(read);
+            footer.Controls.Add(saveImage);
+            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 57));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
+            var preview = new PictureBox { Name = "translationPreview", Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom,
+                Image = original, BackColor = Aurora.Night, AccessibleName = "翻译图片预览" };
+            var layer = new JadeSelect("原图", "译文覆盖") { Name = "translationLayer", Dock = DockStyle.Bottom,
+                Height = 35, SelectedIndex = 0, Enabled = false };
+            layer.SelectedIndexChanged += (s,e) => preview.Image = layer.SelectedIndex == 1 && overlay != null ? overlay : original;
+            var images = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0,0,8,0) };
+            images.Controls.Add(preview);
+            images.Controls.Add(layer);
+            body.Controls.Add(images,0,0);
+            body.Controls.Add(new JadeField(result),1,0);
+            dialog.Controls.Add(body);
             dialog.Controls.Add(footer);
             dialog.Controls.Add(header);
             send.Click += async (s,e) =>
             {
-                send.Enabled = copy.Enabled = false;
+                send.Enabled = copy.Enabled = read.Enabled = saveImage.Enabled = layer.Enabled = false;
+                StopSpeech(ref speech);
+                read.Text = "朗读";
+                speechTimer.Stop();
+                preview.Image = original;
+                layer.SelectedIndex = 0;
+                if (overlay != null) { overlay.Dispose(); overlay = null; }
                 try
                 {
                     var settings = prefs;
-                    using (var image = source.Image(true))
+                    translatedLanguage = YoudaoTranslation.Languages[language.SelectedIndex];
+                    result.Text = "正在翻译…";
+                    var translation = await YoudaoTranslation.Request(TranslationEndpoint, original, settings.YoudaoAppId,
+                        settings.YoudaoKey(), translatedLanguage, cancel.Token);
+                    if (dialog.IsDisposed) return;
+                    result.Text = translation.Text;
+                    copy.Enabled = read.Enabled = true;
+                    int regions;
+                    overlay = TranslationOverlay.Render(original, translation, out regions);
+                    layer.Enabled = saveImage.Enabled = overlay != null;
+                    if (overlay != null) layer.SelectedIndex = 1;
+                    dialog.Banner = overlay != null ? "截图翻译 · 有道" : "有道已返回译文，当前图片缺少可靠的覆盖位置";
+                    Archive(source, ArchiveEvent.Translate, original);
+                }
+                catch (Exception ex)
+                {
+                    if (!dialog.IsDisposed)
                     {
-                        var key = settings.YoudaoKey();
-                        var request = TranslationRequest(image, settings.YoudaoAppId, key,
-                            YoudaoTranslation.Languages[language.SelectedIndex], cancel.Token);
-                        result.Text = "正在翻译…";
-                        var text = await request;
-                        if (dialog.IsDisposed) return;
-                        result.Text = text;
-                        copy.Enabled = true;
-                        Archive(source, ArchiveEvent.Translate, image);
+                        if (copy.Enabled) dialog.Banner = "译文可用，覆盖图生成失败";
+                        else result.Text = ex.Message;
                     }
                 }
-                catch (Exception ex) { if (!dialog.IsDisposed) result.Text = ex.Message; }
                 finally { if (!dialog.IsDisposed) send.Enabled = true; }
+            };
+            saveImage.Click += (s,e) =>
+            {
+                using (var picker = new SaveFileDialog { Filter = "PNG 图片|*.png", FileName = "译文覆盖" })
+                    if (overlay != null && picker.ShowDialog(dialog) == DialogResult.OK)
+                    {
+                        try { overlay.Save(picker.FileName, System.Drawing.Imaging.ImageFormat.Png); }
+                        catch (Exception ex) { JadeDialog.Show(dialog, ex.Message, "保存覆盖图失败"); }
+                    }
+            };
+            read.Click += (s,e) =>
+            {
+                if (speech != null)
+                {
+                    StopSpeech(ref speech);
+                    speechTimer.Stop();
+                    read.Text = "朗读";
+                    return;
+                }
+                try
+                {
+                    speech = new WindowsSpeech(translatedLanguage);
+                    speech.Play(result.Text);
+                    read.Text = "停止朗读";
+                    speechTimer.Start();
+                }
+                catch (Exception ex)
+                {
+                    StopSpeech(ref speech);
+                    JadeDialog.Show(dialog, ex.Message, "Windows 朗读");
+                }
+            };
+            speechTimer.Tick += (s,e) =>
+            {
+                try { if (speech != null && speech.Playing) return; }
+                catch (System.Runtime.InteropServices.COMException) { dialog.Banner = "Windows 语音播放已中断"; }
+                StopSpeech(ref speech);
+                read.Text = "朗读";
+                speechTimer.Stop();
             };
             copy.Click += async (s,e) =>
             {
@@ -128,7 +209,20 @@ internal partial class Workbench
                 if (!dialog.IsDisposed) dialog.Banner = error ?? "译文已复制";
             };
             dialog.FormClosing += (s,e) => cancel.Cancel();
-            dialog.ShowDialog(this);
+            try { dialog.ShowDialog(this); }
+            finally
+            {
+                preview.Image = null;
+                if (overlay != null) overlay.Dispose();
+                StopSpeech(ref speech);
+            }
         }
+    }
+    static void StopSpeech(ref WindowsSpeech speech)
+    {
+        if (speech == null) return;
+        try { speech.Dispose(); }
+        catch (System.Runtime.InteropServices.COMException) { }
+        finally { speech = null; }
     }
 }

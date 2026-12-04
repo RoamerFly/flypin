@@ -2,7 +2,9 @@
 
 <img src="assets/flypin.png" width="80" height="80" alt="FlyPin 软件图标">
 
-FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出需要关注的位置，保存基准。界面更新后再拍一次，用滑杆查看前后变化，连同备注一起复制给同事。
+FlyPin 是一个 Windows 截图与复拍工作台，支持标注、置顶贴图、长截图、录屏、本地 OCR、截图问答和有道图片翻译。可保存截图作为基准，在界面更新后复拍同一区域，用滑杆对比变化并复制图文反馈。
+
+**[下载 Windows x64 便携版](https://github.com/RoamerFly/flypin/releases/latest)** · [首个公开版本 v0.27.0](https://github.com/RoamerFly/flypin/releases/tag/v0.27.0)
 
 ![FlyPin 工作台](assets/workbench.png)
 
@@ -10,7 +12,7 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 ## 开始使用
 
-1. 把 Windows x64 便携包完整解压到可写目录，双击 `FlyPin.exe`。搬移或备份时，将同级的 `env` 文件夹一起带走。系统需提供 .NET Framework 4.8。
+1. 把 Windows x64 便携包完整解压到可写目录，双击 `FlyPin.exe`。搬移或备份时，将同级的 `env` 文件夹一起带走。系统需提供 .NET Framework 4.8。首次用到录屏时，双击同目录的 `install-recording.cmd`，它会从 Gyan 的发布页下载并校验 FFmpeg 8.1.1，再放入 `env/bin`。也可将兼容的 `ffmpeg.exe` 手动放入该目录。[FFmpeg 上游发布](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.1)
 2. 点 **开始截图** 或按 **F1**。拖动框选区域，单击选取整个窗口。F2 切换原生控件吸附，Ctrl+A 选取整个桌面，M 显示像素放大镜；C 复制 HEX 色值，Shift+C 复制 RGB 色值。用 Tab 切换椭圆、自由选区、多边形或多区域模式。多边形及多区域按 Enter 完成，Esc 取消。
 3. 松开鼠标后，拖动选区内部可移动，拖动边或角可调整大小。方向键每次移动 1 像素，Shift 加方向键向内收对应的边，Ctrl 加方向键向外扩。选区上方显示屏幕坐标和尺寸，Ctrl+S 打开导出。点底部的 **编辑** 打开工作台，**问答** 将选区交给对话浮窗。底部也可以直接复制、导出为 PNG、JPEG、BMP、TIFF、静态 GIF 或单页 PDF，或将图片置顶。按住贴图拖动，双击或按 Esc 关闭。全局 **Ctrl+2** 可将剪贴板里的图片、文字、颜色或文件贴到桌面上。
 4. 点 **保存为基准**。保持目标窗口可见，完成修改后点 **复拍原位置**。窗口平移后选区会随之移动。原应用重新打开时，可用 **重新定位复拍** 指向相同尺寸、相同 DPI 的窗口。
@@ -78,11 +80,13 @@ FlyPin 是一个 Windows 截图与复拍工作台。框选一块屏幕，标出�
 
 统一要求、接口地址和模型 ID 保存在 `env/data/settings.xml`。设置中的密钥由当前 Windows 账户保护，配置导出时排除密钥；浮窗内临时填写的密钥随会话关闭而清除。模型请求包含当前统一要求和近期上下文，最多回传前 12 轮，图片较大时会减少回传轮数。浮窗内可向上查看更早的记录。
 
-[问答浮窗设计稿](assets/design/screenshot-chat-v2.png)
+已发送的截图在右侧气泡中保留缩略图，回答和错误提示显示在左侧。消息区可以单独滚动，顶部「统一要求」和底部输入区始终可用。[问答浮窗实拍](assets/design/chat-bubbles.png) · [GPT 设计稿](assets/design/screenshot-chat-v2.png)
 
 ## 有道截图翻译
 
 在 **设置 → 视觉识别 → 截图翻译 · 有道** 填写有道智云的 **App ID** 和 **应用密钥**，选好默认目标语言，点击 **验证 → 应用设置**。框选后点底栏的 **翻译**，或从工作台点 **翻译图片**，即可在独立窗口选择目标语言、发送给有道并复制译文。申请的应用需开通图片翻译服务。公式和版面提取仍可使用已配置的视觉模型。[有道图片翻译接口](https://ai.youdao.com/DOCSIRMA/html/trans/api/tpfy/index.html)
+
+翻译完成后，可在「原图」与「译文覆盖」之间切换，并把覆盖图另存为 PNG。覆盖位置来自有道返回的文字区域。明显旋转或缺少可靠坐标的结果保留在译文栏。点「朗读」使用对应语言的 Windows 已安装语音，点「停止朗读」即可结束。[有道翻译窗口实拍](assets/design/translation-overlay.png)
 
 ## 标注编辑
 
@@ -209,7 +213,7 @@ env/
 .\package.ps1 -OutputPath '..\FlyPin-Windows-x64-portable.zip'
 ```
 
-打包脚本只收录运行文件和许可，并提供空的 `env/data` 和 `env/temp`。如果工具供应方单独分发许可，请将文件放到 `env/licenses/Node-LICENSE.txt` 和 `env/licenses/FFmpeg-LICENSE.txt` 后打包。
+打包脚本只收录运行文件和许可，并提供空的 `env/data` 和 `env/temp`。如果工具供应方单独分发许可，请将文件放到 `env/licenses/Node-LICENSE.txt` 和 `env/licenses/FFmpeg-LICENSE.txt`。公开发布使用 `package.ps1 -PublicRelease -OutputPath <zip>`，包中提供录屏组件安装脚本。开发时可用默认打包模式生成带本机 FFmpeg 的完整测试包。
 
 ## 桌面验证
 

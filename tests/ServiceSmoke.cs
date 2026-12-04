@@ -18,11 +18,7 @@ internal static partial class PinSmoke
         Call(prefs,"SaveYoudaoKey","masked-test-password");
         var port = File.ReadAllText(Path.Combine(output,"port.txt")).Trim();
         var address = new Uri("http://127.0.0.1:" + port + "/ocrtransapi/v2");
-        var service = app.GetType().Assembly.GetType("YoudaoTranslation").GetMethod("Request",
-            BindingFlags.NonPublic | BindingFlags.Static);
-        Func<Bitmap,string,string,string,CancellationToken,Task<string>> send = (image,id,key,language,cancel) =>
-            (Task<string>)service.Invoke(null,new object[]{address,image,id,key,language,cancel});
-        app.GetType().GetField("TranslationRequest",Members).SetValue(app,send);
+        app.GetType().GetField("TranslationEndpoint",Members).SetValue(app,address);
     }
 
     static void ServiceSettingsCheck()

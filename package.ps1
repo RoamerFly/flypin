@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputPath)
+param([Parameter(Mandatory=$true)][string]$OutputPath,[switch]$PublicRelease)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -9,6 +9,10 @@ $files = @(
     'env/licenses/FFmpeg-LICENSE.txt', 'env/licenses/Node-LICENSE.txt',
     'env/licenses/OCR-LICENSE.txt', 'env/licenses/ZXing-LICENSE.txt'
 )
+if ($PublicRelease) {
+    $files = @($files | Where-Object { $_ -notin 'env/bin/ffmpeg.exe','env/licenses/FFmpeg-LICENSE.txt' })
+    $files += @('install-recording.cmd','install-recording.ps1')
+}
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 foreach ($file in $files) {

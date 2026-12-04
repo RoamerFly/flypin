@@ -30,12 +30,16 @@ internal static class Vision
     {
         using (var stream = new MemoryStream())
         {
-            double f = Math.Min(1, 2048.0 / Math.Max(source.Width, source.Height));
-            using (var small = f==1 ? (Bitmap)source.Clone() : new Bitmap(
-                       source, new Size(Math.Max(1, (int)(source.Width * f)), Math.Max(1, (int)(source.Height * f)))))
+            Size size = EncodedSize(source.Size);
+            using (var small = size == source.Size ? (Bitmap)source.Clone() : new Bitmap(source, size))
                 small.Save(stream, ImageFormat.Png);
             return "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
         }
+    }
+    internal static Size EncodedSize(Size original)
+    {
+        double f = Math.Min(1, 2048.0 / Math.Max(original.Width, original.Height));
+        return new Size(Math.Max(1, (int)(original.Width * f)), Math.Max(1, (int)(original.Height * f)));
     }
 
     internal static string[] EncodeAttachment(Bitmap source)

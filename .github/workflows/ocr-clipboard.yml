@@ -6,11 +6,14 @@ on:
       - CaptureTools.cs
       - Recognition.cs
       - ScreenshotChat.cs
+      - ChatTranscript.cs
       - Vision.cs
       - ServiceHttp.cs
       - ServiceSettings.cs
       - ServiceCredentials.cs
       - YoudaoTranslation.cs
+      - TranslationOverlay.cs
+      - WindowsSpeech.cs
       - tests/ServiceSmoke.cs
       - tests/ChatSmoke.cs
       - tests/verify-chat.ps1
