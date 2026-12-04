@@ -9,9 +9,10 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-& (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" (Join-Path $PSScriptRoot 'PinSmoke.cs') (Join-Path $PSScriptRoot 'ContentSmoke.cs')
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+& (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
-$phases=if($ContentOnly){'payload','content-write','content-read'}else{'write','read','payload','content-write','content-read'}
+$phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
 foreach ($phase in $phases){
     if($phase -eq 'read'){
         $relocated=Join-Path $run '移动后的安装'
@@ -34,4 +35,6 @@ if(!$ContentOnly){
     Get-Content (Join-Path $run 'pins.txt')
 }
 Get-Content (Join-Path $run 'content.txt')
+Get-Content (Join-Path $run 'capture-ink.txt')
+Get-Content (Join-Path $run 'clipboard.txt')
 $run

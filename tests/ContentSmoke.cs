@@ -70,6 +70,7 @@ internal static partial class PinSmoke
             Key(form,Keys.Shift | Keys.Left);
             Key(form,Keys.Control | Keys.Down);
             WindowImage(form,"selection.png");
+            ExerciseInkTools(form);
             var edit=(Button)form.Controls.Find("actionEdit",true).Single();
             var more=(Button)form.Controls.Find("toolbarOptions",true).Single();
             int compact=more.Parent.Width;

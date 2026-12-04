@@ -9,6 +9,14 @@ internal partial class Workbench
         var original = canvas.Selected;
         if (original == null || original.Kind == "ignore")
             return;
+        var mark = ChooseMarkStyle(this, original);
+        if (mark == null) return;
+        review.EditMarks(review.Info.Marks.IndexOf(original), 1, mark);
+        canvas.SelectMark(mark);
+        Changed();
+    }
+    internal static Mark ChooseMarkStyle(Form owner, Mark original)
+    {
         var mark = original.Copy();
         using (var dialog = new AuroraWindow { Text = "编辑标注", Banner = "编辑标注", ClientSize = new Size(402, 200),
                                                FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false,
@@ -85,15 +93,13 @@ internal partial class Workbench
             dialog.AcceptButton = ok;
             dialog.CancelButton = cancel;
             dialog.ClientSize = new Size(402, y + 50);
-            if (dialog.ShowDialog(this) != DialogResult.OK)
-                return;
+            if (dialog.ShowDialog(owner) != DialogResult.OK)
+                return null;
         }
         if (mark.Width == original.Width && mark.BlockSize == original.BlockSize &&
             mark.TextSize == original.TextSize && mark.Text == original.Text && mark.ColorArgb == original.ColorArgb &&
             mark.CustomFill == original.CustomFill)
-            return;
-        review.EditMarks(review.Info.Marks.IndexOf(original), 1, mark);
-        canvas.SelectMark(mark);
-        Changed();
+            return null;
+        return mark;
     }
 }

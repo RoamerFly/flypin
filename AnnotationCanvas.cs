@@ -29,7 +29,7 @@ internal partial class Canvas
     float HitRadius
     {
         get {
-            return Math.Max(1f, 5f * Model.Before.Width / Math.Max(1, area.Width));
+            return captureSurface ? 5f : Math.Max(1f, 5f * Model.Before.Width / Math.Max(1, area.Width));
         }
     }
     int HitNode(Point p)

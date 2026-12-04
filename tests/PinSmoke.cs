@@ -35,7 +35,7 @@ internal static partial class PinSmoke
         var msg = Message.Create(f.Handle, 0x100, (IntPtr)(int)(key & Keys.KeyCode), IntPtr.Zero);
         Call(f, "ProcessCmdKey", msg, key);
     }
-    static void Drag(Form f, int down, int state, Point a, Point b)
+    static void Drag(Control f, int down, int state, Point a, Point b)
     {
         SendMessage(f.Handle, down, (IntPtr)state, (IntPtr)((a.Y << 16) | a.X));
         SendMessage(f.Handle, 0x200, (IntPtr)state, (IntPtr)((b.Y << 16) | b.X));
@@ -124,6 +124,10 @@ internal static partial class PinSmoke
     }
     static void SaveWithPicker(Form pin, string action, string filename)
     {
+        SaveWithPicker(() => Menu(pin,action),filename);
+    }
+    static void SaveWithPicker(Action open, string filename)
+    {
         string dest = Path.Combine(output, filename);
         int process = System.Diagnostics.Process.GetCurrentProcess().Id;
         var choose =
@@ -163,7 +167,7 @@ internal static partial class PinSmoke
                                                 }
                                                 throw new Exception("Save As controls missing");
                                             });
-        Menu(pin, action);
+        open();
         choose.GetAwaiter().GetResult();
         Check(File.Exists(dest), "PNG not saved: " + filename);
     }
@@ -373,9 +377,10 @@ internal static partial class PinSmoke
                         (DataObject)pinType.GetMethod("CopyFormats", BindingFlags.NonPublic | BindingFlags.Static)
                             .Invoke(null, new object[] { image, png });
                     Check(data.GetDataPresent(DataFormats.Bitmap, false), "portable bitmap missing");
+                    expected.RotateFlip(RotateFlipType.Rotate90FlipNone);
+                    VerifyNativePng(data,expected);
                     using (var decoded = new Bitmap((Stream)data.GetData("PNG", false)))
                     {
-                        expected.RotateFlip(RotateFlipType.Rotate90FlipNone);
                         Match(expected, decoded, "PNG clipboard payload including alpha", 1);
                     }
                 }
@@ -416,6 +421,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "read") Read();
                                      else if (args[0] == "content-write") WriteContents(asm);
                                      else if (args[0] == "content-read") ReadContents();
+                                     else if (args[0] == "capture-ink") CaptureInkChecks();
                                      else throw new ArgumentException("Unknown phase");
                                      Tray("退出 FlyPin");
                                      code = 0;

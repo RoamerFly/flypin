@@ -52,13 +52,14 @@ internal partial class Selector
     static readonly string[] BeforeKeys={"Tab","切换选区形状","F2","切换元素吸附","M","显示放大镜","C","复制 HEX 色值","Esc","取消截图"};
     static readonly string[] AfterKeys={"方向键","微移选区","Ctrl+C","复制截图","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","Esc","取消截图"};
     static readonly string[] ShapeKeys={"方向键","微移选区","Ctrl+C","复制截图","Ctrl+S","导出截图","Ctrl+T","置顶贴图","Esc","取消截图"};
+    static readonly string[] InkKeys={"Ctrl+Z","撤销标注","Ctrl+Y","重做标注","Ctrl+C","复制标注图","Ctrl+S","导出标注图","Esc","结束当前操作"};
     void PaintKeyGuide(Graphics g)
     {
         if(previous!=null || dragging || grip!=Grip.None) return;
         bool staged=!selected.IsEmpty;
         var point=staged ? PointToScreen(Desktop.Center(selected)) : Cursor.Position;
         var monitor=Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(point).Bounds));
-        var rows=staged ? (Masked ? ShapeKeys : AfterKeys) : BeforeKeys;
+        var rows=staged ? (CurrentInkTool.Length != 0 ? InkKeys : Masked ? ShapeKeys : AfterKeys) : BeforeKeys;
         int rowHeight=Math.Max(24,Font.Height+6),w=Math.Max(174,TextRenderer.MeasureText("Ctrl+T　　长截图 / 录屏",Font).Width+26),h=rowHeight*(rows.Length/2)+12;
         if(monitor.Width<w+24 || monitor.Height<h+24) return;
         int l=monitor.Left+12,r=monitor.Right-12-w,t=monitor.Top+12,b=monitor.Bottom-12-h;
@@ -86,6 +87,8 @@ internal partial class Selector
         if(disposing)
         {
             toolbarTips.Dispose();
+            if (inkMenu!=null) inkMenu.Dispose();
+            ResetOverlayInk();
             if(toolbarMenu!=null) toolbarMenu.Dispose();
         }
         base.Dispose(disposing);

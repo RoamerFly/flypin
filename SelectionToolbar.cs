@@ -67,7 +67,8 @@ internal partial class Selector
         if (toolbar == null)
         {
             toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
-            AddAction("编辑", CaptureAction.Edit, "\uE70F", primary==CaptureAction.Edit ? "Enter" : "");
+            BuildInkTools();
+            AddAction("编辑", CaptureAction.Edit, "\uE8A7", primary==CaptureAction.Edit ? "Enter" : "");
             AddAction("复制", CaptureAction.Copy, "\uE8C8", "Ctrl+C");
             AddAction("保存", CaptureAction.Save, "\uE74E", "Ctrl+S");
             AddAction("贴图", CaptureAction.Pin, "\uE718", "Ctrl+T");
@@ -93,6 +94,7 @@ internal partial class Selector
     }
     void PlaceToolbar()
     {
+        PositionInkCanvas();
         var center = PointToScreen(Desktop.Center(selected));
         var bounds = Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(center).Bounds));
         int available=Math.Max(96,bounds.Width-4), left=5, top=4, longest=0;
@@ -137,6 +139,7 @@ internal partial class Selector
     {
         if (!selected.IsEmpty)
         {
+            if (InkKey(key)) return true;
             if (grip == Grip.None && NudgeSelection(key))
             {
                 PlaceToolbar();
@@ -289,6 +292,7 @@ internal partial class Selector
             var state = g.Save();
             g.SetClip(mask);
             g.DrawImageUnscaled(frame, 0, 0);
+            if (HasInk && !inkCanvas.Visible) overlayInk.DrawMarks(g, frame, sampleBounds:selected);
             g.Restore(state);
         }
         using (var pen = new Pen(Aurora.Mint, 2)) g.DrawRectangle(pen, selected);

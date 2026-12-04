@@ -207,9 +207,13 @@ internal partial class Selector : Form
     }
     public Bitmap Cut()
     {
+        return Crop(true);
+    }
+    Bitmap Crop(bool includeInk)
+    {
         var r = Result;
         r.Offset(-desktop.X, -desktop.Y);
-        if (!Masked)
+        if (!Masked && !(includeInk && HasInk))
             return frame.Clone(r, PixelFormat.Format32bppArgb);
         var image = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(image)) using (var mask = Shape(r))
@@ -217,6 +221,7 @@ internal partial class Selector : Form
             g.TranslateTransform(-r.X, -r.Y);
             g.SetClip(mask);
             g.DrawImageUnscaled(frame, 0, 0);
+            if (includeInk && HasInk) overlayInk.DrawMarks(g, frame, sampleBounds:r);
         }
         return image;
     }
@@ -401,9 +406,12 @@ internal partial class Selector : Form
                 original = selected;
                 Capture = true;
                 toolbar.Hide();
+                if (inkCanvas != null) inkCanvas.Hide();
                 return;
             }
+            if (HasInk) return;
             selected = Rectangle.Empty;
+            ResetOverlayInk();
             toolbar.Hide();
             path.Clear();
             blocks.Clear();
@@ -445,6 +453,7 @@ internal partial class Selector : Form
             Adjust(e.Location);
             grip = Grip.None;
             Capture = false;
+            if (CurrentInkTool.Length != 0) inkCanvas.Show();
             PlaceToolbar();
             Invalidate();
             return;

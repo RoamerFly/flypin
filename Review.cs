@@ -110,7 +110,7 @@ public partial class Review : IDisposable
             }
         }
     }
-    public void DrawMarks(Graphics g, Bitmap source = null, Mark replaced = null, Mark preview = null)
+    public void DrawMarks(Graphics g, Bitmap source = null, Mark replaced = null, Mark preview = null, Rectangle? sampleBounds = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         foreach (var stored in Info.Marks)
@@ -138,14 +138,19 @@ public partial class Review : IDisposable
                 else if (m.Kind == "mosaic")
                 {
                     var src = source ?? Before;
+                    var bounds = sampleBounds ?? new Rectangle(Point.Empty,src.Size);
+                    var visible = Rectangle.Intersect(bounds,r);
+                    if (visible.IsEmpty || visible.Width == 0 || visible.Height == 0) continue;
                     int block = Math.Max(2, Math.Min(128, m.BlockSize));
-                    for (int y = r.Top; y < r.Bottom; y += block)
-                        for (int x = r.Left; x < r.Right; x += block)
+                    int firstY = r.Top + (visible.Top-r.Top)/block*block;
+                    int firstX = r.Left + (visible.Left-r.Left)/block*block;
+                    for (int y = firstY; y < visible.Bottom; y += block)
+                        for (int x = firstX; x < visible.Right; x += block)
                         {
                             var b = Rectangle.Intersect(r, new Rectangle(x, y, block, block));
                             using (var brush =
-                                       new SolidBrush(src.GetPixel(Math.Min(src.Width - 1, b.X + b.Width / 2),
-                                                                   Math.Min(src.Height - 1, b.Y + b.Height / 2))))
+                                       new SolidBrush(src.GetPixel(Math.Max(bounds.Left,Math.Min(bounds.Right-1, b.X + b.Width / 2)),
+                                                                   Math.Max(bounds.Top,Math.Min(bounds.Bottom-1, b.Y + b.Height / 2)))))
                                 g.FillRectangle(brush, b);
                         }
                 }

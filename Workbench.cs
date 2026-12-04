@@ -19,13 +19,19 @@ internal partial class Canvas : Control
     bool drag;
     readonly List<Point> stroke = new List<Point>();
     readonly Image sky;
-    readonly SoftButton capture = new SoftButton(), open = new SoftButton();
+    readonly SoftButton capture, open;
     public event Action CaptureRequested, OpenRequested;
-    public Canvas()
+    readonly bool captureSurface;
+    public Canvas() : this(false) {}
+    internal Canvas(bool captureSurface)
     {
+        this.captureSurface = captureSurface;
         DoubleBuffered = true;
         ResizeRedraw = true;
         BackColor = Aurora.Night;
+        if (captureSurface) return;
+        capture = new SoftButton();
+        open = new SoftButton();
         Dock = DockStyle.Fill;
         using (var stream = typeof(Canvas).Assembly.GetManifestResourceStream("FlyPin.Aurora.jpg")) using (
             var original = Image.FromStream(stream)) sky = new Bitmap(original);
@@ -86,9 +92,9 @@ internal partial class Canvas : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        if (Model == null || EditorSky)
+        if (!captureSurface && (Model == null || EditorSky))
             Aurora.Cover(g, sky, ClientRectangle);
-        else
+        else if (!captureSurface)
             g.Clear(Aurora.Night);
         if (Model == null)
         {
@@ -99,14 +105,22 @@ internal partial class Canvas : Control
                 g.DrawString("框选屏幕或点选窗口，留下第一张基准图。", HeroBody, ink, HeroLeft, HeroTop + 67);
             return;
         }
-        using (var shade = new SolidBrush(Color.FromArgb(210, 8, 27, 29))) g.FillRectangle(shade, ClientRectangle);
         int w = Model.Before.Width, h = Model.Before.Height;
-        float z = Math.Min((Width - 32f) / w, (Height - 32f) / h);
+        float z = captureSurface ? 1 : Math.Min((Width - 32f) / w, (Height - 32f) / h);
         if (z <= 0)
             return;
-        area = new Rectangle((Width - (int)(w * z)) / 2, (Height - (int)(h * z)) / 2, Math.Max(1, (int)(w * z)),
+        if (captureSurface)
+        {
+            area = new Rectangle(-Left,-Top,w,h);
+            g.DrawImageUnscaled(Model.Before,area.Location);
+        }
+        else
+        {
+            using (var shade = new SolidBrush(Color.FromArgb(210, 8, 27, 29))) g.FillRectangle(shade, ClientRectangle);
+            area = new Rectangle((Width - (int)(w * z)) / 2, (Height - (int)(h * z)) / 2, Math.Max(1, (int)(w * z)),
                              Math.Max(1, (int)(h * z)));
-        g.DrawImage(Model.Before, area);
+            g.DrawImage(Model.Before, area);
+        }
         var state = g.Save();
         g.TranslateTransform(area.X, area.Y);
         g.ScaleTransform((float)area.Width / w, (float)area.Height / h);
@@ -121,7 +135,7 @@ internal partial class Canvas : Control
             using (var p = new Pen(Color.Teal, 2 / z)) g.DrawLine(p, divider, 0, divider, h);
         }
         if (Model.After == null)
-            Model.DrawMarks(g, Model.Before, Selected, preview);
+            Model.DrawMarks(g, Model.Before, Selected, preview, captureSurface ? (Rectangle?)Bounds : null);
         else
         {
             var saved = g.Save();
@@ -160,6 +174,8 @@ internal partial class Canvas : Control
     internal static readonly Icon TrayIcon = new Icon(trayArtwork,SystemInformation.SmallIconSize);
     Point Map(Point p)
     {
+        if (captureSurface)
+            return new Point(Left + Math.Max(0,Math.Min(Width-1,p.X)), Top + Math.Max(0,Math.Min(Height-1,p.Y)));
         return new Point(Math.Max(0, Math.Min(Model.Before.Width - 1,
                                               (p.X - area.X) * Model.Before.Width / Math.Max(1, area.Width))),
                          Math.Max(0, Math.Min(Model.Before.Height - 1,
@@ -172,7 +188,8 @@ internal partial class Canvas : Control
             FinishLine();
             return;
         }
-        if (Model == null || Tool == "" || e.Button != MouseButtons.Left || !area.Contains(e.Location))
+        var hitArea = captureSurface ? ClientRectangle : area;
+        if (Model == null || Tool == "" || e.Button != MouseButtons.Left || !hitArea.Contains(e.Location))
             return;
         first = last = Map(e.Location);
         Focus();
@@ -437,11 +454,7 @@ internal partial class Workbench : Form
         canvas.Added += m =>
             Run(() =>
                 {
-                    m.ColorArgb = prefs.InkArgb;
-                    m.Width = m.Kind == "arrow" ? prefs.ArrowWidth : m.Kind == "pen" ? prefs.PenWidth : prefs.BoxWidth;
-                    if (m.Kind == "mosaic")
-                        m.BlockSize = prefs.MosaicSize;
-                    m.TextSize = prefs.TextPixels;
+                    prefs.StyleMark(m);
                     review.EditMarks(review.Info.Marks.Count,0,m);
                     Changed();
                 });
@@ -595,6 +608,7 @@ internal partial class Workbench : Form
                 using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset, copyOnly, action))
                 {
                     sel.TextButtons=prefs.CaptureTextButtons;
+                    sel.InkPreferences=prefs;
                     sel.ToolbarModeChanged+=text=>{
                         var updated=prefs.Copy();
                         updated.CaptureTextButtons=text;
@@ -605,7 +619,7 @@ internal partial class Workbench : Form
                         return;
                     action = sel.ActionTaken;
                     selectionBounds = sel.Result;
-                    fresh = new Review { Before = sel.Cut() };
+                    fresh = sel.CaptureReview();
                     fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
                     fresh.Info.Captured = DateTime.Now;
                 }
@@ -628,7 +642,7 @@ internal partial class Workbench : Form
                     switch (action)
                     {
                     case CaptureAction.Copy:
-                        Clipboard.SetImage(fresh.Before);
+                        Pin.CopyToClipboard(fresh.Before);
                         status.Text = "截图已复制。";
                         break;
                     case CaptureAction.Pin:
@@ -716,7 +730,7 @@ internal partial class Workbench : Form
     }
     void CopyImage()
     {
-        using (var img = review.Image(true)) Clipboard.SetImage(img);
+        using (var img = review.Image(true)) Pin.CopyToClipboard(img);
         status.Text = "截图已复制。";
     }
     void CopyFeedback()

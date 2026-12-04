@@ -333,10 +333,12 @@ internal sealed partial class Pin : Form
     }
     void Copy(bool raw)
     {
-        using (var image = raw ? (Bitmap)original.Clone() : Snapshot()) using (var png = new MemoryStream())
-        {
+        using (var image = raw ? (Bitmap)original.Clone() : Snapshot()) CopyToClipboard(image);
+    }
+    internal static void CopyToClipboard(Bitmap image)
+    {
+        using (var png = new MemoryStream())
             Clipboard.SetDataObject(CopyFormats(image, png), true, 5, 70);
-        }
     }
     internal static DataObject CopyFormats(Bitmap image, Stream png)
     {

@@ -91,6 +91,13 @@ static class ChatSmoke
                     Check(button.Visible, "question button missing");
                     if (n == 0)
                     {
+                        ((Button)Find(f,"ink-box")).PerformClick();
+                        var surface=Find(f,"captureInkCanvas");
+                        foreach(int message in new[] {0x201,0x200,0x202})
+                        {
+                            var p=message==0x201 ? new Point(12,12) : new Point(48,42);
+                            SendMessage(surface.Handle,message,(IntPtr)(message==0x202 ? 0 : 1),(IntPtr)((p.Y<<16)|p.X));
+                        }
                         // Save only the test window's own pixels and the toolbar drawn over that window.
                         var crop = target.RectangleToScreen(target.ClientRectangle);
                         f.Update();
@@ -222,6 +229,8 @@ static class ChatSmoke
                     using (var img = new Bitmap(Path.Combine(output, "received-" + i + ".png")))
                     {
                         Check(img.Size == new Size(184, 94), "wrong adjusted size: " + img.Size);
+                        if(i==0) Check(img.GetPixel(30,12).ToArgb()==Color.FromArgb(216,74,47).ToArgb(),
+                                      "received screenshot lost inline annotation");
                         Color expected = i == 0 ? Color.FromArgb(40, 98, 120) : Color.FromArgb(119, 75, 54);
                         var actual = img.GetPixel(2, 2);
                         Check(actual.ToArgb() == expected.ToArgb(), "incorrect crop/overlay present: " + actual);
@@ -236,7 +245,7 @@ static class ChatSmoke
             }
             File.WriteAllText(Path.Combine(output, "chat-test.txt"),
                               "PASS: resize corner, edge, move, toolbar, chat excluded from captures, queue, two " +
-                                  "images, history, shared prompt, follow-up, retry and cancellation.");
+                                  "images, pixel-checked inline rectangle in received PNG, history, shared prompt, follow-up, retry and cancellation.");
             return 0;
         }
         catch (Exception ex)

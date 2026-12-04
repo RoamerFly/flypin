@@ -123,7 +123,7 @@ internal class SoftButton : Button
         var bounds = new RectangleF(1, down ? 2 : 1, Math.Max(2, Width - 3), Math.Max(2, Height - 4));
         if (CenterGlyph != null)
         {
-            var tint = Primary ? Aurora.Field : (Parent == null ? Aurora.Night : Parent.BackColor);
+            var tint = Selected ? Aurora.Edge : Primary ? Aurora.Field : (Parent == null ? Aurora.Night : Parent.BackColor);
             using (var path = Aurora.Rounded(bounds,8))
             using (var fill = new SolidBrush(Aurora.Mix(tint, Aurora.Edge, amount * .7f)))
             {
@@ -132,7 +132,7 @@ internal class SoftButton : Button
                     using (var pen=new Pen(Aurora.Mint)) g.DrawPath(pen,path);
             }
             TextRenderer.DrawText(g,CenterGlyph,IconFont,ClientRectangle,
-                !Enabled ? Aurora.Edge : Primary ? Aurora.Mint : Aurora.Light,
+                !Enabled ? Aurora.Edge : (Primary || Selected) ? Aurora.Mint : Aurora.Light,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
             return;
         }

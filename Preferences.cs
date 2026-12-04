@@ -22,6 +22,13 @@ public class Preferences
     public bool DoubleClickPin = true, RestoreSession = true;
     public string SaveFolder = "", CaptureKey = "F1", PinKey = "Ctrl+2", DelayKey = "Alt+1", RestoreKey = "Ctrl+3",
                   ClosePinsKey = "Alt+2", CopyKey = "";
+    internal void StyleMark(Mark mark)
+    {
+        mark.ColorArgb = InkArgb;
+        mark.Width = mark.Kind == "arrow" ? ArrowWidth : mark.Kind == "pen" ? PenWidth : BoxWidth;
+        mark.TextSize = TextPixels;
+        if (mark.Kind == "mosaic") mark.BlockSize = MosaicSize;
+    }
     public static string FilePath
     {
         get {
@@ -424,7 +431,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.11  ·  Windows x64");
+            Info("FlyPin  0.12  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }
