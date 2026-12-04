@@ -493,7 +493,11 @@ internal static class MediaChecks
                             for (int y = 0; y < 420; y++)
                                 for (int x = 0; x < 360; x++)
                                     if (composite.GetPixel(x, y).ToArgb() != expected.GetPixel(x, y).ToArgb())
-                                        throw new Exception("长图与屏幕原始像素不符。");
+                                    {
+                                        composite.Save(Path.Combine(output,"long-actual.png"),ImageFormat.Png);
+                                        expected.Save(Path.Combine(output,"long-expected.png"),ImageFormat.Png);
+                                        throw new Exception("长图与屏幕原始像素不符："+x+", "+y);
+                                    }
                             composite.Save(Path.Combine(output, "long.png"), ImageFormat.Png);
                             ImagePdf.Save(Path.Combine(output, "long.pdf"), composite);
                         }

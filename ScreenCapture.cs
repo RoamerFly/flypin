@@ -79,6 +79,15 @@ internal static class Desktop
     {
         return GetAncestor(WindowFromPoint(p), 2);
     }
+    internal static bool RegionVisible(Rectangle r,long window)
+    {
+        if (window==0) return true;
+        int dx=Math.Min(16,r.Width/3),dy=Math.Min(16,r.Height/3);
+        foreach(var p in new[]{Center(r),new Point(r.Left+dx,r.Top+dy),new Point(r.Right-1-dx,r.Top+dy),
+            new Point(r.Left+dx,r.Bottom-1-dy),new Point(r.Right-1-dx,r.Bottom-1-dy)})
+            if (At(p).ToInt64()!=window) return false;
+        return true;
+    }
     internal static string ClassName(IntPtr h)
     {
         var s = new StringBuilder(256);

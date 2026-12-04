@@ -10,7 +10,8 @@ internal enum CaptureAction
     Save,
     Pin,
     Record,
-    Ask
+    Ask,
+    Long
 }
 
 internal partial class Selector
@@ -65,14 +66,13 @@ internal partial class Selector
         }
         if (toolbar == null)
         {
-            toolbar = new Panel { Size = new Size(560, 44), BackColor = Aurora.Night, TabStop = false };
-            using (var rounded = Aurora.Rounded(new RectangleF(0, 0, toolbar.Width, toolbar.Height), 12))
-                toolbar.Region = new Region(rounded);
+            toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
             int x = 5;
             AddAction("编辑", 81, ref x, CaptureAction.Edit);
             AddAction("复制", 81, ref x, CaptureAction.Copy);
             AddAction("保存", 81, ref x, CaptureAction.Save);
             AddAction("贴图", 81, ref x, CaptureAction.Pin);
+            AddAction("长截图", 90, ref x, CaptureAction.Long);
             AddAction("录屏", 81, ref x, CaptureAction.Record);
             AddAction("问答", 90, ref x, CaptureAction.Ask);
             var cancel = new SoftButton { Text = "×", AccessibleName = "取消截图", Bounds = new Rectangle(x, 4, 36, 36),
@@ -82,6 +82,7 @@ internal partial class Selector
             Controls.Add(toolbar);
         }
         toolbar.Controls["actionRecord"].Enabled = !Masked;
+        toolbar.Controls["actionLong"].Enabled = !Masked;
         PlaceToolbar();
         Invalidate();
     }
@@ -92,7 +93,7 @@ internal partial class Selector
                                  AccessibleName = title,
                                  Name = "action" + action,
                                  Primary = action == CaptureAction.Ask,
-                                 Glyph = new[] { "\uE70F", "\uE8C8", "\uE74E", "\uE718", "\uE714", "\uE8BD" }[(int)action],
+                                 Glyph = new[] { "\uE70F", "\uE8C8", "\uE74E", "\uE718", "\uE714", "\uE8BD", "\uE8CB" }[(int)action],
                                  TabStop = false,
                                  Bounds = new Rectangle(x, 4, width, 36) };
         b.Click += (s, e) => Complete(action);
@@ -103,7 +104,26 @@ internal partial class Selector
     void PlaceToolbar()
     {
         var center = PointToScreen(Desktop.Center(selected));
-        var bounds = RectangleToClient(Screen.FromPoint(center).Bounds);
+        var bounds = Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(center).Bounds));
+        int available=Math.Max(96,bounds.Width-4), left=5, top=4, longest=0;
+        foreach(Control button in toolbar.Controls)
+        {
+            if(left>5 && left+button.Width+5>available){ left=5; top+=40; }
+            button.Location=new Point(left,top);
+            left+=button.Width+3;
+            longest=Math.Max(longest,left+2);
+        }
+        var size=new Size(longest,top+40);
+        if(toolbar.Region==null || toolbar.Size!=size)
+        {
+            toolbar.Size=size;
+            using(var shape=Aurora.Rounded(toolbar.ClientRectangle,12))
+            {
+                var previous=toolbar.Region;
+                toolbar.Region=new Region(shape);
+                if(previous!=null) previous.Dispose();
+            }
+        }
         int x = Math.Max(bounds.Left, Math.Min(selected.Right - toolbar.Width, bounds.Right - toolbar.Width));
         int y = selected.Bottom + 10;
         if (y + toolbar.Height > bounds.Bottom)
@@ -146,6 +166,11 @@ internal partial class Selector
             if (key == (Keys.Control | Keys.T))
             {
                 Complete(CaptureAction.Pin);
+                return true;
+            }
+            if (key == Keys.L && !Masked)
+            {
+                Complete(CaptureAction.Long);
                 return true;
             }
             if (key == (Keys.Control | Keys.C))

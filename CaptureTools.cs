@@ -52,8 +52,8 @@ internal partial class Workbench
     void ChooseLiveTool()
     {
         var menu = new ContextMenuStrip { BackColor = Aurora.Panel, ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
-        Item(menu.Items, "向下滚动长截图", () => StartLongCapture(false));
-        Item(menu.Items, "向右滚动长截图", () => StartLongCapture(true));
+        Item(menu.Items, "向下滚动长截图", () => StartLongCapture(review.Info.Anchor,false));
+        Item(menu.Items, "向右滚动长截图", () => StartLongCapture(review.Info.Anchor,true));
         Item(menu.Items, "录制 MP4 / GIF / WebP", () => RecordRegion(review.Info.Anchor));
         Item(menu.Items, "实时窗口贴图",
              () =>
@@ -145,9 +145,9 @@ internal partial class Workbench
             dialog.ShowDialog(this);
         }
     }
-    static Form ControlsOutside(Rectangle area, string title)
+    static Form ControlsOutside(Rectangle area, string title, Size? size = null)
     {
-        var b = new Size(330, 108);
+        var b = size ?? new Size(330, 108);
         Rectangle work = Screen.FromRectangle(area).WorkingArea;
         var f = new AuroraWindow { Compact = true, Text = title,
                            Icon = Canvas.BrandIcon,
@@ -181,85 +181,6 @@ internal partial class Workbench
     [DllImport("user32", SetLastError = true)]
     static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms,
                                             out IntPtr result);
-    static void ScrollOnce(Rectangle area, Anchor anchor, bool horizontal)
-    {
-        var p = Desktop.Center(area);
-        if (anchor.Handle == 0 || Desktop.At(p).ToInt64() != anchor.Handle)
-            return;
-        IntPtr result;
-        SendMessageTimeout(Desktop.WindowFromPoint(p), horizontal ? 0x20eu : 0x20au,
-                           new IntPtr((horizontal ? 120 : -120) << 16), new IntPtr((p.X & 65535) | (p.Y << 16)), 2, 120,
-                           out result);
-    }
-    void StartLongCapture(bool horizontal)
-    {
-        var anchor = review.Info.Anchor;
-        Bitmap result = null;
-        NoOverlay(
-            () =>
-            {
-                var area = anchor.Resolve();
-                using (var first = GrabAgain(anchor))
-                {
-                    if (horizontal)
-                        first.RotateFlip(RotateFlipType.Rotate90FlipNone);
-                    using (var join = new LongCapture(first)) using (
-                        var bar = ControlsOutside(
-                            area, horizontal ? "长截图 · 向右滚动"
-                                             : "长截图 · 向下滚动")) using (var tick = new Timer { Interval = 400 })
-                    {
-                        var label = new Label { Dock = DockStyle.Top, Height = 27,
-                                                Text = horizontal ? "请在目标窗口缓慢向右滚动。"
-                                                                  : "请在目标窗口缓慢向下滚动。" };
-                        var auto = new JadeCheck { Text = "自动滚动", Left = 5, Top = 35, AutoSize = true,
-                                                  Enabled = anchor.Handle != 0 };
-                        var done = new SoftButton { Text = "完成长图", Left = 190,  Top = 29,
-                                                    Width = 110,       Height = 35, DialogResult = DialogResult.OK,
-                                                    Primary = true };
-                        bar.Controls.AddRange(new Control[] { label, auto, done });
-                        tick.Tick += (s, e) =>
-                        {
-                            try
-                            {
-                                area = anchor.Resolve();
-                                if (anchor.Handle != 0 && Desktop.At(Desktop.Center(area)).ToInt64() != anchor.Handle)
-                                {
-                                    label.Text = "请移开遮挡目标的窗口。";
-                                    return;
-                                }
-                                using (var frame = Desktop.Grab(area))
-                                {
-                                    if (horizontal)
-                                        frame.RotateFlip(RotateFlipType.Rotate90FlipNone);
-                                    int n = join.Append(frame);
-                                    label.Text =
-                                        n < 0 ? "画面重叠不足，请回退一些。" : "已拼接 " + join.TotalHeight + " px";
-                                    if (n < 0)
-                                        auto.Checked = false;
-                                }
-                                if (auto.Checked)
-                                    ScrollOnce(area, anchor, horizontal);
-                            }
-                            catch (Exception ex)
-                            {
-                                tick.Stop();
-                                label.Text = ex.Message;
-                            }
-                        };
-                        tick.Start();
-                        if (bar.ShowDialog() == DialogResult.OK)
-                        {
-                            result = join.Finish();
-                            if (horizontal)
-                                result.RotateFlip(RotateFlipType.Rotate270FlipNone);
-                        }
-                        tick.Stop();
-                    }
-                }
-            });
-        if (result != null)
-            OpenImage(result, "长截图");
-    }
     void RecordRegion(Anchor anchor)
     {
         using (var save = new SaveFileDialog { Filter = "MP4 视频|*.mp4|GIF 动图|*.gif|WebP 动图|*.webp",

@@ -15,6 +15,7 @@ public class Preferences
     public int PenWidth = 62, MosaicSize = 28;
     public int FeedbackFormat;
     public int HistoryLimit = 30;
+    public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
     public string ChatInstructions = "回答我截图中的问题，给出答案和简要理由。";
     public bool DoubleClickPin = true, RestoreSession = true;
@@ -333,6 +334,12 @@ internal class SettingsWindow : AuroraWindow
             Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 500, n => Draft.HistoryLimit = (int)n);
             Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);
             Info("托盘的「自定义 / 延时截图」可临时调整倒计时，并选择固定尺寸。");
+            Group("长截图");
+            var axis=new JadeSelect("向下滚动","向右滚动") { AccessibleName="默认拼接方向", SelectedIndex=Draft.LongHorizontal ? 1 : 0 };
+            axis.SelectedIndexChanged+=(s,e)=>Draft.LongHorizontal=axis.SelectedIndex==1;
+            Row("默认拼接方向",axis);
+            Switch("反向滚动时裁去末端",Draft.LongTrimReverse,b=>Draft.LongTrimReverse=b);
+            Switch("控制窗响应 A、E 快捷键",Draft.LongShortcuts,b=>Draft.LongShortcuts=b);
             break;
         case "贴图":
             Number("置顶贴图不透明度（%）", Draft.PinOpacity, 20, 100, n => Draft.PinOpacity = (int)n);
@@ -413,7 +420,7 @@ internal class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.9  ·  Windows x64");
+            Info("FlyPin  0.10  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

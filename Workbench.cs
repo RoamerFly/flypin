@@ -633,6 +633,9 @@ internal partial class Workbench : Form
                     case CaptureAction.Record:
                         RecordRegion(fresh.Info.Anchor);
                         break;
+                    case CaptureAction.Long:
+                        StartLongCapture(fresh.Info.Anchor,prefs.LongHorizontal);
+                        break;
                     case CaptureAction.Ask:
                         AskScreenshot(fresh.Before);
                         break;
@@ -815,13 +818,8 @@ internal partial class Workbench : Form
             Desktop.SetForegroundWindow(h);
             Thread.Sleep(180);
             r = a.Resolve();
-            int dx = Math.Min(16, r.Width / 3), dy = Math.Min(16, r.Height / 3);
-            foreach (var p in new[] { Desktop.Center(r), new Point(r.Left + dx, r.Top + dy),
-                                      new Point(r.Right - 1 - dx, r.Bottom - 1 - dy),
-                                      new Point(r.Left + dx, r.Bottom - 1 - dy),
-                                      new Point(r.Right - 1 - dx, r.Top + dy) })
-                if (Desktop.At(p) != h)
-                    throw new Exception("原窗口被遮挡，请将它移到前台后再复拍。");
+            if (!Desktop.RegionVisible(r,a.Handle))
+                throw new Exception("原窗口被遮挡，请将它移到前台后再复拍。");
         }
         return Desktop.Grab(r);
     }
