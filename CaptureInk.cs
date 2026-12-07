@@ -17,6 +17,7 @@ internal partial class Selector
         AddInkButton("box", "\uE739");
         AddInkButton("arrow", "\uE72A");
         AddInkButton("pen", "\uE70F");
+        AddInkButton("eraser", "\uE75C");
         inkOptions = AddToolbarButton("inkOptions", "\uE790", "选择标注工具或调整选区",()=>{
             var owner=inkOptions.Visible ? inkOptions : toolbar.Controls["toolbarOptions"];
             inkMenu.Show(owner,new Point(0,owner.Height));
@@ -44,6 +45,7 @@ internal partial class Selector
         AddInkOption("高亮", "highlight");
         AddInkOption("马赛克", "mosaic");
         AddInkOption("实色遮挡", "cover");
+        AddInkOption("橡皮擦", "eraser");
         inkMenu.Items.Add(new ToolStripSeparator());
         var redo = inkMenu.Items.Add("重做", null, (s,e) => InkKey(Keys.Control | Keys.Y));
         var clear = inkMenu.Items.Add("清空标注", null, (s,e) => InkKey(Keys.Control | Keys.Shift | Keys.Z));
@@ -97,6 +99,7 @@ internal partial class Selector
                 overlayInk.MoveMark(old,next,duplicate);
                 RefreshInkTools();
             };
+            inkCanvas.Erased += RefreshInkTools;
             Controls.Add(inkCanvas);
         }
         if (inkCanvas != null)

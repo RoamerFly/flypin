@@ -183,6 +183,7 @@ internal partial class Canvas : Control
             }
         }
         PaintSelection(g,z);
+        PaintEraser(g,z);
     }
     static readonly Font EmptyTitle = new Font("Microsoft YaHei UI", 32, FontStyle.Bold),
                          HeroBody = new Font("Microsoft YaHei UI", 11);
@@ -213,6 +214,7 @@ internal partial class Canvas : Control
             return;
         first = last = Map(e.Location);
         Focus();
+        if (Tool == "eraser") { BeginErase(e.Location); return; }
         if (Tool == "select") { BeginMove(first); return; }
         if (Tool == "polyline")
         {
@@ -243,6 +245,7 @@ internal partial class Canvas : Control
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (erasing) { SweepErase(e.Location); return; }
         if (moving || (Tool == "polyline" && stroke.Count > 0))
         {
             last = Map(e.Location);
@@ -260,6 +263,7 @@ internal partial class Canvas : Control
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (erasing && e.Button == MouseButtons.Left) { EndErase(e.Location); return; }
         if (moving && e.Button == MouseButtons.Left) { EndMove(Map(e.Location)); return; }
         if (!drag)
             return;
@@ -416,6 +420,7 @@ internal partial class Workbench : Form
             ToolButton(label, name, () => SetTool(name, (name == "number" ? "单击添加" : "拖动绘制") + label));
         }
         ToolButton("忽略差异区域", "ignore", () => SetTool("ignore", "拖动框选要忽略的动态区域"));
+        ToolButton("橡皮擦", "eraser", () => SetTool("eraser", "单击擦除标注，拖动可擦除多项，按 Esc 取消本次擦除。"));
         styleButton = ToolButton("编辑样式", null, EditSelected);
         deleteButton = ToolButton("删除选中", null, DeleteSelected);
         undoButton = ToolButton("撤销标注", null, Undo);
@@ -486,6 +491,7 @@ internal partial class Workbench : Form
             review.MoveMark(old,next,duplicate);
             Changed();
         });
+        canvas.Erased += () => Run(Changed);
         note.TextChanged += (s, e) =>
         {
             if (review != null)

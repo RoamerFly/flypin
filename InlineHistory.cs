@@ -93,6 +93,7 @@ internal partial class Selector
         historyCanvas=new Canvas {Name="historyCanvas",AccessibleName="历史截图标注画布",EditorSky=false,NativeSizePreview=true};
         historyCanvas.Added+=m=>{InkPreferences.StyleMark(m);historyPage.EditMarks(historyPage.Info.Marks.Count,0,m);RefreshInkTools();};
         historyCanvas.Moved+=(a,b,duplicate)=>{historyPage.MoveMark(a,b,duplicate);RefreshInkTools();};
+        historyCanvas.Erased+=RefreshInkTools;
         historyPanel.Controls.Add(historyCanvas);historyPanel.Controls.Add(header);
         Controls.Add(historyPanel);
     }

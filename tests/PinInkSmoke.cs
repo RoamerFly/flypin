@@ -135,6 +135,11 @@ internal static partial class PinSmoke
             }
             Check((int)Field(PinMarks(pin)[1],"Width")==12,"edit pin arrow style");
             var undo=bar.Controls.OfType<Button>().Single(b=>b.Text=="撤销");
+            var eraser=PinTool(pin,"橡皮擦");
+            Drag(eraser,0x201,1,new Point(119,96),new Point(119,96));
+            Check(PinMarks(pin).Count==1 && (string)Field(PinMarks(pin)[0],"Kind")=="cover","erase pinned arrow");
+            undo.PerformClick();
+            Check(PinMarks(pin).Count==2 && (int)Field(PinMarks(pin)[1],"Width")==12,"undo pinned erasure");
             undo.PerformClick();
             undo.PerformClick();
             bar.Controls.OfType<Button>().Single(b=>b.Text=="完成").PerformClick();

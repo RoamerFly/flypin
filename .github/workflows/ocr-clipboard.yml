@@ -4,6 +4,10 @@ on:
     paths:
       - OcrClipboard.cs
       - CaptureTools.cs
+      - CaptureInk.cs
+      - AnnotationCanvas.cs
+      - AnnotationEdit.cs
+      - tests/CaptureInkSmoke.cs
       - Recognition.cs
       - ScreenshotChat.cs
       - ChatTranscript.cs
@@ -99,3 +103,6 @@ jobs:
       - name: Verify that an interrupted encoder leaves an editable clip
         shell: pwsh
         run: ./tests/verify-pins.ps1 -EncoderRecoveryOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "recovery-checks")
+      - name: Verify selection annotation and eraser export
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -CaptureInkOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "capture-ink-checks")

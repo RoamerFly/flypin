@@ -158,6 +158,57 @@ internal static partial class PinSmoke
             scene.Save(Path.Combine(output,file),ImageFormat.Png);
         }
     }
+    static void CaptureEraserChecks(Form target, Color paper)
+    {
+        SaveWithPicker(() => {
+            OnLayoutWindow(f => f.GetType().Name == "Selector", f => {
+                var origin = f.PointToClient(target.PointToScreen(new Point(350,40)));
+                Drag(f,0x201,1,origin,new Point(origin.X+300,origin.Y+140));
+                InkOption(f,"实色遮挡");
+                var canvas = f.Controls.Find("captureInkCanvas",true).Single();
+                var model = Field(f,"overlayInk");
+                var marks = BrowseMarks(model);
+                Drag(canvas,0x201,1,new Point(30,40),new Point(80,74));
+                InkOption(f,"序号");
+                Drag(canvas,0x201,1,new Point(144,56),new Point(144,56));
+                Drag(canvas,0x201,1,new Point(144,112),new Point(144,112));
+                InkOption(f,"实色遮挡");
+                Drag(canvas,0x201,1,new Point(204,33),new Point(237,76));
+                InkOption(f,"高亮");
+                Drag(canvas,0x201,1,new Point(31,41),new Point(77,72));
+                HitButton(f,"ink-eraser");
+                var first = new Point(55,56);
+                Drag(canvas,0x201,1,first,first);
+                Check(marks.Count==4 && (string)Field(marks[0],"Kind")=="cover","eraser did not target only the top layer");
+                Key(f,Keys.Control|Keys.Z);
+                Check(marks.Count==5 && (string)Field(marks[4],"Kind")=="highlight","single erasure did not undo");
+                Key(f,Keys.Control|Keys.Y);
+                SendMessage(canvas.Handle,0x201,(IntPtr)1,(IntPtr)((56<<16)|55));
+                SendMessage(canvas.Handle,0x200,(IntPtr)1,(IntPtr)((56<<16)|223));
+                Key(f,Keys.Escape);
+                Check(marks.Count==4 && !canvas.Capture,"Esc committed or did not cancel the sweep");
+                var last = new Point(223,56);
+                Drag(canvas,0x201,1,first,last);
+                Check(marks.Count==1 && (string)Field(marks[0],"Text")=="1","sweep missed marks or did not renumber");
+                Key(f,Keys.Control|Keys.Z);
+                Check(marks.Count==4 && (string)Field(marks[2],"Text")=="2","sweep did not undo as one action");
+                var empty = new Point(285,115);
+                Drag(canvas,0x201,1,empty,empty);
+                Key(f,Keys.Control|Keys.Y);
+                Check(marks.Count==1,"clicking blank space cleared redo");
+                RenderFixtureArea(f,target,"eraser-toolbar.png");
+                HitButton(f,"actionSave");
+            });
+            Call(app,"CaptureNew");
+        },"erased.png");
+        using (var png = new Bitmap(Path.Combine(output,"erased.png")))
+        {
+            Check(png.Size==new Size(300,140),"eraser export dimensions");
+            Check(png.GetPixel(55,56).ToArgb()==paper.ToArgb() && png.GetPixel(223,56).ToArgb()==paper.ToArgb(),
+                "erased cover pixels remained in PNG");
+            Check(png.GetPixel(144,112).ToArgb()!=paper.ToArgb(),"retained number missing from PNG");
+        }
+    }
     static void CaptureInkChecks()
     {
         var work=Screen.PrimaryScreen.WorkingArea;
@@ -214,10 +265,12 @@ internal static partial class PinSmoke
                 Check(image.Size==new Size(182,120) && image.GetPixel(1,86).ToArgb()==Color.Gold.ToArgb(),"mosaic edge sample");
                 Match(png,image,"partially clipped marks across edit and export");
             }
+            CaptureEraserChecks(target,paper);
         }
         File.WriteAllText(Path.Combine(output,"capture-ink.txt"),
             "PASS: desktop selection, direct rectangle and menu cover, undo and redo, resize left edge, native PNG Save As, " +
             "full pixel comparison with editable workbench output, editing undo and redo, ellipse mask and marked pin, " +
-            "cropped mosaic retaining editable geometry and sampling inside the final crop.");
+            "cropped mosaic retaining editable geometry, topmost erasure, drag across multiple marks, Esc cancellation, " +
+            "single-step undo/redo, numbering, and restored original PNG pixels.");
     }
 }

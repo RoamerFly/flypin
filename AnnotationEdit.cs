@@ -124,6 +124,15 @@ public partial class Review
         if (duplicate) EditMarks(Info.Marks.Count,0,next);
         else EditMarks(Info.Marks.IndexOf(previous),1,next);
     }
+    internal bool EraseMarks(HashSet<Mark> erased)
+    {
+        int start = Info.Marks.FindIndex(erased.Contains);
+        if (start < 0) return false;
+        int count = Info.Marks.FindLastIndex(erased.Contains) - start + 1;
+        var kept = Info.Marks.GetRange(start, count).FindAll(mark => !erased.Contains(mark));
+        EditMarks(start, count, kept.ToArray());
+        return true;
+    }
     internal bool UndoMark()
     {
         if (!CanUndo)

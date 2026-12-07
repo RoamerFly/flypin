@@ -62,6 +62,11 @@ internal static partial class PinSmoke
                 Check(BrowseMarks(page).Count==2,"draw on history page");
                 Key(f,Keys.Control|Keys.Z);Check(BrowseMarks(page).Count==1,"undo history ink");
                 Key(f,Keys.Control|Keys.Y);Check(BrowseMarks(page).Count==2,"redo history ink");
+                HitButton(f,"ink-eraser");
+                var edge=new Point(area.Left+area.Width/8,area.Top+area.Height/4);
+                Drag(canvas,0x201,1,edge,edge);
+                Check(BrowseMarks(page).Count==1,"erase history annotation");
+                Key(f,Keys.Control|Keys.Z);Check(BrowseMarks(page).Count==2,"undo historical erasure");
                 PageKey(canvas,Keys.OemPeriod);Check(BrowseMarks(Field(f,"historyPage")).Count==1,"draft contaminated neighbor");
                 Key(f,Keys.Oemcomma);Check(BrowseMarks(Field(f,"historyPage")).Count==2,"draft lost across paging");
                 var panel=f.Controls.Find("historyPage",true).Single();

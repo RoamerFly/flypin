@@ -198,6 +198,11 @@ internal static class AnnotationSmoke
         Press("撤销标注");
         Check(Model.Info.Marks.Count == 4 && Model.Info.Marks[3].Text == "3", "undo numbering");
         Press("重做");
+        Press("橡皮擦");
+        Click(120, 120);
+        Check(Model.Info.Marks.All(mark => mark.Kind == "number"),"workbench eraser missed the resized line");
+        Key(Keys.Control | Keys.Z);
+        Check(Model.Info.Marks[0].Kind == "polyline" && Model.Info.Marks[0].Width == 12,"undo workbench erasure");
         using (var before = Model.Image(true))
         {
             var pixel = before.GetPixel(120, 120);

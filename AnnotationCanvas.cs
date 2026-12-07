@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -8,9 +9,14 @@ internal partial class Canvas
     internal Mark Selected { get; private set; }
     internal event Action SelectionChanged;
     internal event Action<Mark, Mark, bool> Moved;
+    internal event Action Erased;
     Mark preview;
     int node = -1;
     bool moving, duplicating;
+    const int EraserRadius = 8;
+    readonly HashSet<Mark> erased = new HashSet<Mark>();
+    bool erasing;
+    Point eraseLast;
     internal void SelectMark(Mark mark)
     {
         Selected = mark;
@@ -21,10 +27,66 @@ internal partial class Canvas
     internal void ResetGesture()
     {
         moving = drag = false;
+        erasing = false;
+        erased.Clear();
         preview = null;
         stroke.Clear();
         Capture = false;
         SelectMark(null);
+    }
+    void BeginErase(Point client)
+    {
+        eraseLast = client;
+        erasing = Capture = true;
+        using (var g = CreateGraphics()) TrackErase(client, g);
+        Invalidate();
+    }
+    void TrackErase(Point client, Graphics graphics)
+    {
+        if (!(captureSurface ? ClientRectangle : area).Contains(client) ||
+            (Region != null && !Region.IsVisible(client))) return;
+        var image = Map(client);
+        float tolerance = HitRadius * EraserRadius / 5f;
+        var mark = Model.Info.Marks.FindLast(item => item.Hit(image, tolerance, graphics));
+        if (mark != null) erased.Add(mark);
+    }
+    void SweepErase(Point client)
+    {
+        if (client == eraseLast) return;
+        int dx = client.X - eraseLast.X, dy = client.Y - eraseLast.Y;
+        int steps = Math.Max(1, (Math.Max(Math.Abs(dx), Math.Abs(dy)) + 3) / 4);
+        using (var g = CreateGraphics())
+            for (int i = 1; i <= steps; i++)
+                TrackErase(new Point(eraseLast.X + dx * i / steps, eraseLast.Y + dy * i / steps), g);
+        eraseLast = client;
+        Invalidate();
+    }
+    void EndErase(Point client)
+    {
+        SweepErase(client);
+        erasing = false;
+        Capture = false;
+        bool changed = erased.Count > 0 && Model.EraseMarks(erased);
+        erased.Clear();
+        if (changed && Erased != null) Erased();
+        Invalidate();
+    }
+    void PaintEraser(Graphics graphics, float zoom)
+    {
+        if (!erasing) return;
+        float radius = EraserRadius / zoom;
+        var p = Map(eraseLast);
+        using (var pen = new Pen(Aurora.Mint, 1.5f / zoom))
+        {
+            graphics.DrawEllipse(pen, p.X - radius, p.Y - radius, 2 * radius, 2 * radius);
+            pen.DashStyle = DashStyle.Dash;
+            foreach (var mark in erased)
+            {
+                var bounds = mark.Bounds(graphics);
+                bounds.Inflate(3 / zoom, 3 / zoom);
+                graphics.DrawRectangle(pen, bounds.X, bounds.Y, bounds.Width, bounds.Height);
+            }
+        }
     }
     float HitRadius
     {
@@ -87,7 +149,7 @@ internal partial class Canvas
     }
     internal bool DraftKey(Keys keys)
     {
-        if (keys == Keys.Escape && (Selected != null || stroke.Count > 0 || drag))
+        if (keys == Keys.Escape && (Selected != null || stroke.Count > 0 || drag || erasing))
         {
             ResetGesture();
             return true;
@@ -106,9 +168,10 @@ internal partial class Canvas
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         base.OnMouseCaptureChanged(e);
-        if (!Capture && (drag || moving))
+        if (!Capture && (drag || moving || erasing))
         {
-            drag = moving = false;
+            drag = moving = erasing = false;
+            erased.Clear();
             preview = null;
             stroke.Clear();
             Invalidate();

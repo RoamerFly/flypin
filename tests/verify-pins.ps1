@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -47,6 +47,7 @@ if($HistoryOnly -or $BrowseOnly){
 }
 if($ServicesOnly){$phases="services"}
 if($RecordingInputOnly){$phases="recording-input"}
+if($CaptureInkOnly){$phases="capture-ink"}
 foreach ($phase in $phases){
     $fixture=$null
     if($phase -in 'layout-read','archive-read'){
@@ -149,6 +150,7 @@ if($RecordingInputOnly){Get-Content (Join-Path $run "recording-input.txt");$run;
 if($RecordingRecoveryOnly -or $CameraRecoveryOnly -or $EncoderRecoveryOnly){Get-Content (Join-Path $run "*-recovery.txt");$run;return}
 if($RecordingHardwareOnly){Get-Content (Join-Path $run "hardware-recording.txt");$run;return}
 if($RecordingInkOnly){Get-Content (Join-Path $run 'recording-*.txt');$run;return}
+if($CaptureInkOnly){Get-Content (Join-Path $run 'capture-ink.txt');$run;return}
 Get-Content (Join-Path $run 'pin-ink.txt')
 if($PinInkOnly){$run;return}
 if(!$ContentOnly){
