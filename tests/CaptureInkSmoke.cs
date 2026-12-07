@@ -200,7 +200,7 @@ internal static partial class PinSmoke
                 HitButton(f,"actionSave");
             });
             Call(app,"CaptureNew");
-        },"erased.png");
+        },"erased.png",100,false,"FlyPin-");
         using (var png = new Bitmap(Path.Combine(output,"erased.png")))
         {
             Check(png.Size==new Size(300,140),"eraser export dimensions");
@@ -218,7 +218,7 @@ internal static partial class PinSmoke
         {
             target.Paint+=(s,e)=>e.Graphics.FillRectangle(Brushes.Gold,518,118,4,33);
             target.Show();
-            SaveWithPicker(()=>CaptureMarkedFixture(target,"Save",false),"inline-export.png");
+            SaveWithPicker(()=>CaptureMarkedFixture(target,"Save",false),"inline-export.png",100,false,"FlyPin-");
             using(var png=new Bitmap(Path.Combine(output,"inline-export.png")))
             {
                 Check(png.Size==new Size(204,120),"resized export "+png.Size);
@@ -254,7 +254,7 @@ internal static partial class PinSmoke
             using(var pixels=Shot(rectangular))
                 Check(pixels.GetPixel(47,21).ToArgb()==paper.ToArgb(),"remove capture cover on pinned image");
             rectangular.Close();
-            SaveWithPicker(()=>CaptureMarkedFixture(target,"Save",false,true),"cropped-mosaic.png");
+            SaveWithPicker(()=>CaptureMarkedFixture(target,"Save",false,true),"cropped-mosaic.png",100,false,"FlyPin-");
             CaptureMarkedFixture(target,"Edit",false,true);
             var cropped=Field(app,"review");
             var kept=(System.Collections.IList)Field(Field(cropped,"Info"),"Marks");
