@@ -160,10 +160,14 @@ internal static partial class PinSmoke
     }
     static void CaptureEraserChecks(Form target, Color paper)
     {
+        target.Activate();
+        target.Refresh();
+        Application.DoEvents();
         SaveWithPicker(() => {
             OnLayoutWindow(f => f.GetType().Name == "Selector", f => {
                 var origin = f.PointToClient(target.PointToScreen(new Point(350,40)));
                 Drag(f,0x201,1,origin,new Point(origin.X+300,origin.Y+140));
+                Check((Rectangle)Field(f,"selected")==new Rectangle(origin,new Size(300,140)),"eraser selection size");
                 InkOption(f,"实色遮挡");
                 var canvas = f.Controls.Find("captureInkCanvas",true).Single();
                 var model = Field(f,"overlayInk");
@@ -203,7 +207,7 @@ internal static partial class PinSmoke
         },"erased.png",100,false,"FlyPin-");
         using (var png = new Bitmap(Path.Combine(output,"erased.png")))
         {
-            Check(png.Size==new Size(300,140),"eraser export dimensions");
+            Check(png.Size==new Size(300,140),"eraser export dimensions "+png.Size);
             Check(png.GetPixel(55,56).ToArgb()==paper.ToArgb() && png.GetPixel(223,56).ToArgb()==paper.ToArgb(),
                 "erased cover pixels remained in PNG");
             Check(png.GetPixel(144,112).ToArgb()!=paper.ToArgb(),"retained number missing from PNG");

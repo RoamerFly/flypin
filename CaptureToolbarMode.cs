@@ -12,14 +12,29 @@ internal partial class Selector
     internal event Action<string> ToolbarLayoutChanged;
     readonly Dictionary<string,Action> toolbarActions=new Dictionary<string,Action>();
     readonly List<Control> primaryButtons=new List<Control>();
-    readonly ToolTip toolbarTips = new ToolTip { ShowAlways=true,InitialDelay=320,ReshowDelay=100 };
+    readonly ToolTip toolbarTips = new ToolTip { ShowAlways=true, OwnerDraw=true, InitialDelay=280, ReshowDelay=80 };
+    void StyleToolbarTips()
+    {
+        toolbarTips.Popup += (s,e) => {
+            var text = toolbarTips.GetToolTip(e.AssociatedControl);
+            var label = TextRenderer.MeasureText(text,Font,Size.Empty,TextFormatFlags.NoPadding);
+            e.ToolTipSize = new Size(label.Width + 22,label.Height + 12);
+        };
+        toolbarTips.Draw += (s,e) => {
+            e.Graphics.Clear(Aurora.Night);
+            using (var edge = new Pen(Aurora.Edge))
+                e.Graphics.DrawRectangle(edge,0,0,e.Bounds.Width-1,e.Bounds.Height-1);
+            TextRenderer.DrawText(e.Graphics,e.ToolTipText,Font,e.Bounds,Aurora.Light,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        };
+    }
     ContextMenuStrip toolbarMenu;
     ToolStripMenuItem icons, labels;
     SoftButton AddToolbarButton(string name,string glyph,string description,Action action)
     {
         string text=CaptureButton.Label(name);
         var button=new SoftButton { Text=text,AccessibleName=text,AccessibleDescription=description,Name=name,
-            Tag=glyph,Height=36,TabStop=false };
+            Tag=glyph,Height=34,TabStop=false,TextScanGlyph=name=="actionCopyText" };
         StyleToolbarButton(button);
         button.Click+=(s,e)=>action();
         toolbarActions[name]=action;
@@ -30,7 +45,7 @@ internal partial class Selector
     void StyleToolbarButton(SoftButton button)
     {
         button.CenterGlyph=TextButtons ? null : (string)button.Tag;
-        button.Width=TextButtons ? Math.Max(58,TextRenderer.MeasureText(button.Text,Font).Width+20) : 37;
+        button.Width=TextButtons ? Math.Max(58,TextRenderer.MeasureText(button.Text,Font).Width+20) : 34;
         button.Invalidate();
     }
     void BuildToolbarMenu(Button owner)

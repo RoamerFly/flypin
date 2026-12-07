@@ -75,11 +75,20 @@ internal static partial class PinSmoke
             var more=(Button)form.Controls.Find("toolbarOptions",true).Single();
             int compact=more.Parent.Width;
             Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)!=null && edit.AccessibleName=="编辑","default icon mode");
+            var pinButton=form.Controls.Find("actionPin",true).Single();
+            var copyText=form.Controls.Find("actionCopyText",true).Single();
+            var tips=(ToolTip)Field(form,"toolbarTips");
+            Check(pinButton.Width==34 && pinButton.Height==34 && tips.OwnerDraw,"compact icon dimensions or tooltip style");
+            Check(tips.GetToolTip(pinButton)=="固定到屏幕（Ctrl+T）" &&
+                tips.GetToolTip(copyText)=="识别文字并复制（Shift+C）" && (bool)Field(copyText,"TextScanGlyph"),
+                "icon meanings and shortcuts");
+            CheckPinHover(form,pinButton,tips);
             more.PerformClick();
             Check(((ToolStripMenuItem)more.ContextMenuStrip.Items["icons"]).Checked,"icon mode checkmark");
             more.ContextMenuStrip.Items["labels"].PerformClick();
             more.ContextMenuStrip.Close();
             Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)==null && more.Parent.Width>compact,"text mode layout");
+            Check(tips.GetToolTip(pinButton)=="固定到屏幕（Ctrl+T）","text mode lost tooltip");
             WindowImage(form,"selection-text.png");
             Key(form,Keys.Control | Keys.S);
             var expected=Rectangle.FromLTRB(385,37,813,396);
@@ -90,6 +99,44 @@ internal static partial class PinSmoke
             Check(selectorType.GetProperty("ActionTaken",Members).GetValue(form,null).ToString()=="Save","keyboard export");
             using(var pixels=(Bitmap)Call(form,"Cut"))
             using(var source=frame.Clone(expected,frame.PixelFormat)) Match(source,pixels,"capture excludes badge, grips and toolbar");
+        }
+    }
+    static void CheckPinHover(Form selector, Control pinButton, ToolTip tips)
+    {
+        var cursor = Cursor.Position;
+        bool shown = false;
+        DrawToolTipEventHandler detect = (s,e) => {
+            if (e.AssociatedControl==pinButton && e.ToolTipText=="固定到屏幕（Ctrl+T）") shown=true;
+        };
+        tips.Draw += detect;
+        try
+        {
+            selector.Activate();
+            Cursor.Position=selector.PointToScreen(new Point(1,1));
+            Application.DoEvents();
+            Cursor.Position=pinButton.PointToScreen(new Point(pinButton.Width/2,pinButton.Height/2));
+            var wait=System.Diagnostics.Stopwatch.StartNew();
+            while (!shown && wait.ElapsedMilliseconds<1600)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(15);
+            }
+            Check(shown,"real cursor hover did not open the pin tooltip");
+            var toolbar=pinButton.Parent;
+            var crop=Rectangle.Intersect(selector.ClientRectangle,
+                new Rectangle(toolbar.Left,toolbar.Top,toolbar.Width,toolbar.Height+42));
+            using (var image=new Bitmap(crop.Width,crop.Height))
+            using (var graphics=Graphics.FromImage(image))
+            {
+                graphics.CopyFromScreen(selector.PointToScreen(crop.Location),Point.Empty,crop.Size);
+                image.Save(Path.Combine(output,"toolbar-pin-tooltip.png"),ImageFormat.Png);
+            }
+        }
+        finally
+        {
+            tips.Draw -= detect;
+            tips.Hide(pinButton);
+            Cursor.Position=cursor;
         }
     }
     static void CheckCaptureMode(bool expectedText, bool? changeTo)
@@ -124,7 +171,7 @@ internal static partial class PinSmoke
                 finally { f.DialogResult=DialogResult.Cancel; }
             };
             timer.Start();
-            Call(app,"CaptureNew");
+            Tray("截图");
             if(failure!=null) throw failure;
             Check(visited,"capture toolbar not shown");
         }

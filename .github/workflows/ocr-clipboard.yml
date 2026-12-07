@@ -5,6 +5,8 @@ on:
       - OcrClipboard.cs
       - CaptureTools.cs
       - CaptureInk.cs
+      - CaptureToolbarMode.cs
+      - SelectionToolbar.cs
       - AnnotationCanvas.cs
       - AnnotationEdit.cs
       - tests/CaptureInkSmoke.cs

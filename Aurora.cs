@@ -66,6 +66,7 @@ internal class SoftButton : Button
     }
     public string Glyph;
     public string CenterGlyph;
+    internal bool TextScanGlyph;
     public Color? Swatch;
     static readonly Font IconFont = new Font("Segoe MDL2 Assets", 13);
     public SoftButton()
@@ -131,8 +132,9 @@ internal class SoftButton : Button
                 if (Focused && ShowFocusCues)
                     using (var pen=new Pen(Aurora.Mint)) g.DrawPath(pen,path);
             }
-            TextRenderer.DrawText(g,CenterGlyph,IconFont,ClientRectangle,
-                !Enabled ? Aurora.Edge : (Primary || Selected) ? Aurora.Mint : Aurora.Light,
+            var color = !Enabled ? Aurora.Edge : (Primary || Selected) ? Aurora.Mint : Aurora.Light;
+            if (TextScanGlyph) DrawTextScan(g,color);
+            else TextRenderer.DrawText(g,CenterGlyph,IconFont,ClientRectangle,color,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
             return;
         }
@@ -186,6 +188,19 @@ internal class SoftButton : Button
         TextRenderer.DrawText(
             g, Text, Font, label, Enabled ? (Primary ? Aurora.Night : Aurora.Light) : Color.FromArgb(143, 166, 159),
             (Navigation ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+    void DrawTextScan(Graphics g, Color color)
+    {
+        int x = Width / 2, y = Height / 2;
+        using (var pen = new Pen(color,1.5f))
+        {
+            foreach (int side in new[] { -1, 1 })
+                foreach (int vertical in new[] { -1, 1 })
+                    g.DrawLines(pen,new[] { new Point(x+9*side,y+5*vertical), new Point(x+9*side,y+9*vertical),
+                        new Point(x+5*side,y+9*vertical) });
+            g.DrawLines(pen,new[] { new Point(x-4,y+5), new Point(x,y-5), new Point(x+4,y+5) });
+            g.DrawLine(pen,x-2,y+1,x+2,y+1);
+        }
     }
     protected override void Dispose(bool disposing)
     {

@@ -162,7 +162,10 @@ internal static partial class PinSmoke
                     if(state==5 && (quick || ((Button)bar.Controls["pause"]).Text=="继续"))
                     {
                         HitButton(bar,"inkClear");
-                        Check(OpenForm("RecordingInkSurface")==null,"clear left surface blocking desktop");
+                        var painted=OpenForm("RecordingInkSurface");
+                        Check(!(bool)surface.GetType().GetProperty("HasMarks",Members).GetValue(surface,null) &&
+                            (painted==null || (GetWindowLong(painted.Handle,-20)&0x20)!=0),
+                            "clear left marks or blocked desktop while cues were still visible");
                         HitButton(bar,"inkUndo");
                         Check(OpenForm("RecordingInkSurface")!=null,"undo clear did not restore visible annotations");
                         HitButton(bar,"inkRedo");

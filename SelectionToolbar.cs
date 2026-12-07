@@ -77,19 +77,20 @@ internal partial class Selector
     {
         if (toolbar == null)
         {
-            toolbar = new Panel { Size = new Size(653, 44), BackColor = Aurora.Night, TabStop = false };
+            toolbar = new Panel { BackColor = Aurora.Night, TabStop = false };
             toolbar.Paint += PaintToolbarDividers;
+            StyleToolbarTips();
             BuildInkTools();
-            AddAction(CaptureAction.Edit, "\uE8A7", primary==CaptureAction.Edit ? "Enter" : "");
-            AddAction(CaptureAction.Copy, "\uE8C8", "Ctrl+C");
-            AddAction(CaptureAction.Save, "\uE74E", "Ctrl+S");
-            AddAction(CaptureAction.Pin, "\uE718", "Ctrl+T");
-            AddAction(CaptureAction.Long, "\uE8CB", "L");
-            AddAction(CaptureAction.Record, "\uE714", "G");
-            AddAction(CaptureAction.Ask, "\uE8BD", primary==CaptureAction.Ask ? "Enter" : "");
-            AddAction(CaptureAction.Translate,"\uF2B7","");
-            AddAction(CaptureAction.CopyText,"\uE8C1","Shift+C");
-            AddAction(CaptureAction.QuickSave,"\uE74E","Ctrl+Shift+S");
+            AddAction(CaptureAction.Edit,"\uE8A7",primary==CaptureAction.Edit ? "Enter" : "","在工作台编辑");
+            AddAction(CaptureAction.Copy,"\uE8C8","Ctrl+C","复制截图");
+            AddAction(CaptureAction.Save,"\uE896","Ctrl+S","保存截图");
+            AddAction(CaptureAction.Pin,"\uE718","Ctrl+T","固定到屏幕");
+            AddAction(CaptureAction.Long,"\uEC8F","L","滚动长截图");
+            AddAction(CaptureAction.Record,"\uE714","G","录制选区");
+            AddAction(CaptureAction.Ask,"\uE8BD",primary==CaptureAction.Ask ? "Enter" : "","截图问答");
+            AddAction(CaptureAction.Translate,"\uF2B7","","有道截图翻译");
+            AddAction(CaptureAction.CopyText,"\uE8C1","Shift+C","识别文字并复制");
+            AddAction(CaptureAction.QuickSave,"\uE74E","Ctrl+Shift+S","快速保存截图");
             AddAction(CaptureAction.Print,"\uE749","Ctrl+P");
             BuildRefreshButton();
             AddToolbarButton("cancel", "\uE711", "取消截图（Esc）", () => {if(Browsing) LeaveCaptureHistory();else DialogResult=DialogResult.Cancel;});
@@ -103,12 +104,14 @@ internal partial class Selector
         toolbar.Controls["actionRecord"].Enabled = toolbar.Controls["actionLong"].Enabled = !Browsing && !Masked;
         toolbar.Controls["refreshFrame"].Enabled=!Browsing;
         cursorItem.Enabled=!Browsing;
-        toolbarTips.SetToolTip(toolbar.Controls["cancel"],Browsing ? "返回本次截图（Esc）" : "取消截图（Esc）");
+        var cancel = toolbar.Controls["cancel"];
+        cancel.AccessibleDescription = Browsing ? "返回本次截图（Esc）" : "取消截图（Esc）";
+        toolbarTips.SetToolTip(cancel,cancel.AccessibleDescription);
     }
 
-    void AddAction(CaptureAction action,string glyph,string shortcut)
+    void AddAction(CaptureAction action,string glyph,string shortcut,string purpose=null)
     {
-        string id="action"+action, title=CaptureButton.Label(id);
+        string id="action"+action, title=purpose ?? CaptureButton.Label(id);
         var button=AddToolbarButton(id,glyph,
             shortcut.Length==0 ? title : title+"（"+shortcut+"）", () => Complete(action));
         button.Primary=action==CaptureAction.Ask;
@@ -134,13 +137,13 @@ internal partial class Selector
         foreach(Control button in primaryButtons)
         {
             int gap=StartsIconGroup(button) ? 7 : 0;
-            if(left>5 && left+gap+button.Width+5>available){ left=5; top+=40; }
+            if(left>5 && left+gap+button.Width+5>available){ left=5; top+=37; }
             else if(left>5) left+=gap;
             button.Location=new Point(left,top);
-            left+=button.Width+3;
+            left+=button.Width+2;
             longest=Math.Max(longest,left+2);
         }
-        var size=new Size(longest,top+40);
+        var size=new Size(longest,top+37);
         if(toolbar.Region==null || toolbar.Size!=size)
         {
             toolbar.Size=size;
