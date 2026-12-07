@@ -374,8 +374,12 @@ internal partial class Selector
         {
             var state = g.Save();
             g.SetClip(mask);
-            g.DrawImageUnscaled(frame, 0, 0);
-            if (HasInk && !inkCanvas.Visible) overlayInk.DrawMarks(g, frame, sampleBounds:selected);
+            if (HasInk && !inkCanvas.Visible)
+            {
+                overlayInk.DrawSource(g,frame,new Rectangle(Point.Empty,frame.Size));
+                overlayInk.DrawMarks(g, frame, sampleBounds:selected);
+            }
+            else g.DrawImageUnscaled(frame, 0, 0);
             g.Restore(state);
         }
         using (var pen = new Pen(Aurora.Mint, 2)) g.DrawRectangle(pen, selected);

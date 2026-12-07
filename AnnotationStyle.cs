@@ -7,7 +7,7 @@ internal partial class Workbench
     void EditSelected()
     {
         var original = canvas.Selected;
-        if (original == null || original.Kind == "ignore")
+        if (original == null || !original.CanEditStyle)
             return;
         var mark = ChooseMarkStyle(this, original);
         if (mark == null) return;

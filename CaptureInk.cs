@@ -45,6 +45,7 @@ internal partial class Selector
         AddInkOption("高亮", "highlight");
         AddInkOption("马赛克", "mosaic");
         AddInkOption("实色遮挡", "cover");
+        AddInkOption("聚光灯", "spotlight");
         AddInkOption("橡皮擦", "eraser");
         inkMenu.Items.Add(new ToolStripSeparator());
         var redo = inkMenu.Items.Add("重做", null, (s,e) => InkKey(Keys.Control | Keys.Y));
@@ -54,7 +55,7 @@ internal partial class Selector
                 if (item.Tag is string) ((ToolStripMenuItem)item).Checked = (string)item.Tag == CurrentInkTool;
             redo.Enabled = ActiveReview != null && ActiveReview.CanRedo;
             clear.Enabled = ActiveReview!=null && ActiveReview.Info.Marks.Count!=0;
-            style.Enabled = ActiveCanvas != null && ActiveCanvas.Selected != null;
+            style.Enabled = ActiveCanvas != null && ActiveCanvas.Selected != null && ActiveCanvas.Selected.CanEditStyle;
         };
         inkOptions.ContextMenuStrip = inkMenu;
         undoInk = AddToolbarButton("undoInk", "\uE7A7", "撤销标注（Ctrl+Z）", () => InkKey(Keys.Control | Keys.Z));

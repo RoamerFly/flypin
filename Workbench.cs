@@ -126,15 +126,15 @@ internal partial class Canvas : Control
         if (captureSurface)
         {
             area = new Rectangle(-Left,-Top,w,h);
-            g.DrawImageUnscaled(Model.Before,area.Location);
         }
         else
         {
             using (var shade = new SolidBrush(Color.FromArgb(210, 8, 27, 29))) g.FillRectangle(shade, ClientRectangle);
             area = new Rectangle((Width - (int)(w * z)) / 2, (Height - (int)(h * z)) / 2, Math.Max(1, (int)(w * z)),
                              Math.Max(1, (int)(h * z)));
-            g.DrawImage(Model.Before, area);
         }
+        var spotDraft = drag && Tool == "spotlight" ? new Mark { Kind = Tool, A = first, B = last } : null;
+        Model.DrawSource(g,Model.Before,area,Selected,spotDraft ?? preview,spotDraft != null || duplicating);
         var state = g.Save();
         g.TranslateTransform(area.X, area.Y);
         g.ScaleTransform((float)area.Width / w, (float)area.Height / h);
@@ -143,7 +143,7 @@ internal partial class Canvas : Control
             var saved = g.Save();
             int divider = w * Split / 100;
             g.SetClip(new Rectangle(divider, 0, w - divider, h));
-            g.DrawImage(Model.After, new Rectangle(0, 0, w, h));
+            Model.DrawSource(g,Model.After,new Rectangle(0,0,w,h),Selected,spotDraft ?? preview,spotDraft != null || duplicating);
             Model.DrawChanges(g);
             g.Restore(saved);
             using (var p = new Pen(Color.Teal, 2 / z)) g.DrawLine(p, divider, 0, divider, h);
@@ -270,6 +270,7 @@ internal partial class Canvas : Control
         last = Map(e.Location);
         drag = false;
         Capture = false;
+        if (Tool == "spotlight" && (last.X == first.X || last.Y == first.Y)) { Invalidate(); return; }
         if (Added != null && (last != first || stroke.Count > 1))
         {
             if (Tool == "pen")
@@ -421,6 +422,7 @@ internal partial class Workbench : Form
         }
         ToolButton("忽略差异区域", "ignore", () => SetTool("ignore", "拖动框选要忽略的动态区域"));
         ToolButton("橡皮擦", "eraser", () => SetTool("eraser", "单击擦除标注，拖动可擦除多项，按 Esc 取消本次擦除。"));
+        ToolButton("聚光灯", "spotlight", () => SetTool("spotlight", "拖动框选需要保留亮度的区域。"));
         styleButton = ToolButton("编辑样式", null, EditSelected);
         deleteButton = ToolButton("删除选中", null, DeleteSelected);
         undoButton = ToolButton("撤销标注", null, Undo);
@@ -778,7 +780,7 @@ internal partial class Workbench : Form
         redoButton.Enabled = review != null && review.CanRedo;
         clearButton.Enabled = review != null && review.Info.Marks.Count > 0;
         deleteButton.Enabled = canvas.Selected != null;
-        styleButton.Enabled = canvas.Selected != null && canvas.Selected.Kind != "ignore";
+        styleButton.Enabled = canvas.Selected != null && canvas.Selected.CanEditStyle;
     }
     Pin AddPin(Bitmap img)
     {

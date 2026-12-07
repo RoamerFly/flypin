@@ -6,6 +6,7 @@ using System.Linq;
 
 public partial class Mark
 {
+    internal bool CanEditStyle { get { return Kind != "ignore" && Kind != "spotlight"; } }
     internal Mark Copy()
     {
         var copy = (Mark)MemberwiseClone();
@@ -31,7 +32,7 @@ public partial class Mark
     {
         var rect = Bounds(graphics);
         if (Kind == "text" || Kind == "number" || Kind == "cover" || Kind == "mosaic" || Kind == "highlight" ||
-            Kind == "ignore")
+            Kind == "ignore" || Kind == "spotlight")
         {
             rect.Inflate(tolerance, tolerance);
             return rect.Contains(point);

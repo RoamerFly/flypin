@@ -141,8 +141,25 @@ internal static class AnnotationSmoke
             "PASS: Windows extracted and pixel-checked all 10 executable icon sizes. The HWND large icon and " +
             "installed NotifyIcon bitmap match the branded ICO in a separately named host executable.");
     }
+    static void CheckSpotlightTransparency()
+    {
+        using (var image = new Review {Before = new Bitmap(32,24,PixelFormat.Format32bppArgb)})
+        {
+            image.Before.SetPixel(6,8,Color.FromArgb(128,200,100,80));
+            image.Before.SetPixel(26,8,Color.FromArgb(128,200,100,80));
+            image.Info.Marks.Add(new Mark {Kind="spotlight", A=new Point(4,4), B=new Point(16,16)});
+            using (var output = image.Image(false))
+            {
+                Check(output.GetPixel(6,8).A==128 && Math.Abs(output.GetPixel(6,8).R-200)<=1,"bright alpha changed");
+                Check(output.GetPixel(26,8).A==128 && output.GetPixel(26,8).R>=82 && output.GetPixel(26,8).R<=85,
+                      "dimmed alpha changed");
+                Check(output.GetPixel(21,8).A==0 && output.GetPixel(8,8).A==0,"spotlight added opacity");
+            }
+        }
+    }
     static void Write()
     {
+        CheckSpotlightTransparency();
         var source = new Bitmap(320, 180);
         using (var g = Graphics.FromImage(source)) g.Clear(Color.FromArgb(238, 243, 240));
         Call(app, "OpenImage", source, "测试图");
@@ -203,6 +220,15 @@ internal static class AnnotationSmoke
         Check(Model.Info.Marks.All(mark => mark.Kind == "number"),"workbench eraser missed the resized line");
         Key(Keys.Control | Keys.Z);
         Check(Model.Info.Marks[0].Kind == "polyline" && Model.Info.Marks[0].Width == 12,"undo workbench erasure");
+        Press("聚光灯");
+        Drag(200,30,275,102);
+        Check(Model.Info.Marks.Last().Kind=="spotlight","workbench spotlight gesture");
+        using (var spot = Model.Image(false))
+        {
+            Check(source.GetPixel(225,46).ToArgb()==spot.GetPixel(225,46).ToArgb() && spot.GetPixel(226,129).G<130,
+                "workbench spotlight export pixels");
+        }
+        Key(Keys.Control | Keys.Z);
         using (var before = Model.Image(true))
         {
             var pixel = before.GetPixel(120, 120);
@@ -234,11 +260,18 @@ internal static class AnnotationSmoke
             Press("保存为基准");
             canvas.Refresh();
         }
+        Press("聚光灯");
+        Drag(200,30,275,102);
+        using (var expected = Model.Image(false)) expected.Save(Path.Combine(output,"spotlight-baseline.png"),ImageFormat.Png);
     }
     static void Read()
     {
         var opener = Children(app).OfType<Button>().First(b => b.Visible && b.Text == "打开上次基准");
         opener.PerformClick();
+        Check(Model.Info.Marks.Count==4 && Model.Info.Marks[3].Kind=="spotlight","relocated spotlight missing");
+        using (var expected = new Bitmap(Path.Combine(output,"spotlight-baseline.png")))
+        using (var actual = Model.Image(false)) AssertSame(expected,actual);
+        Press("撤销标注");
         Check(Model.Info.Marks.Count == 3 && Model.Info.Marks[0].Stroke[1] == new Point(120, 120) &&
                   Model.Info.Marks[0].Width == 12,
               "relocated stored annotations");
@@ -257,7 +290,8 @@ internal static class AnnotationSmoke
         File.WriteAllText(Path.Combine(output, "annotation.txt"),
                           "PASS: canvas pointer input; three-point polyline, node and object move, width dialog, " +
                           "deletion and contiguous numbering, undo/redo, reversible clear, redo invalidation on new " +
-                          "edit, PNG pixel equality, stored baseline autosave and relocated second-process reopening.");
+                          "edit, PNG pixel equality, spotlight alpha and brightness, baseline autosave and " +
+                          "relocated second-process reopening with editable spotlight pixels.");
     }
     [STAThread]
     public static int Main(string[] args)

@@ -220,8 +220,12 @@ internal partial class Selector : Form
         {
             g.TranslateTransform(-r.X, -r.Y);
             g.SetClip(mask);
-            g.DrawImageUnscaled(frame, 0, 0);
-            if (includeInk && HasInk) overlayInk.DrawMarks(g, frame, sampleBounds:r);
+            if (includeInk && HasInk)
+            {
+                overlayInk.DrawSource(g,frame,new Rectangle(Point.Empty,frame.Size));
+                overlayInk.DrawMarks(g, frame, sampleBounds:r);
+            }
+            else g.DrawImageUnscaled(frame, 0, 0);
         }
         return image;
     }

@@ -97,8 +97,8 @@ internal sealed partial class Pin
         Controls.Add(inkLayer);
         inkLayer.BringToFront();
         inkBar = new PinPalette(this);
-        string[] tools = { "box","select","arrow","pen","ellipse","polyline","text","number","highlight","mosaic","cover","eraser" };
-        var choice = new JadeSelect("矩形","选择标注","箭头","画笔","椭圆","折线","文字","序号","高亮","马赛克","实色遮挡","橡皮擦") {
+        string[] tools = { "box","select","arrow","pen","ellipse","polyline","text","number","highlight","mosaic","cover","spotlight","eraser" };
+        var choice = new JadeSelect("矩形","选择标注","箭头","画笔","椭圆","折线","文字","序号","高亮","马赛克","实色遮挡","聚光灯","橡皮擦") {
             Name="pinInkTool", AccessibleName="贴图标注工具", Bounds=new Rectangle(5,4,114,34) };
         choice.SelectedIndexChanged += (s,e) => {
             inkLayer.ResetGesture();
@@ -137,7 +137,7 @@ internal sealed partial class Pin
         if (inkBar == null || deleteInk == null) return;
         undoInk.Enabled=ink.CanUndo;
         redoInk.Enabled=ink.CanRedo;
-        styleInk.Enabled=inkLayer.Selected!=null && inkLayer.Selected.Kind!="ignore";
+        styleInk.Enabled=inkLayer.Selected!=null && inkLayer.Selected.CanEditStyle;
         deleteInk.Enabled=inkLayer.Selected!=null;
     }
     void EditPinStyle()

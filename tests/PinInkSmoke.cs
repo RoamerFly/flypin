@@ -135,6 +135,19 @@ internal static partial class PinSmoke
             }
             Check((int)Field(PinMarks(pin)[1],"Width")==12,"edit pin arrow style");
             var undo=bar.Controls.OfType<Button>().Single(b=>b.Text=="撤销");
+            using (var unlit=Shot(pin))
+            {
+                var spotlight=PinTool(pin,"聚光灯");
+                Drag(spotlight,0x201,1,new Point(9,10),new Point(47,38));
+                Check((string)Field(PinMarks(pin)[2],"Kind")=="spotlight","missing pin spotlight geometry");
+                using (var lit=Shot(pin))
+                {
+                    Check(lit.GetPixel(20,20).ToArgb()==unlit.GetPixel(20,20).ToArgb(),"pin bright area altered");
+                    Check(lit.GetPixel(170,25).GetBrightness()<unlit.GetPixel(170,25).GetBrightness(),"pin dim area unchanged");
+                }
+                undo.PerformClick();
+                using (var restoredPixels=Shot(pin)) Match(unlit,restoredPixels,"undo pin spotlight pixels");
+            }
             var eraser=PinTool(pin,"橡皮擦");
             Drag(eraser,0x201,1,new Point(119,96),new Point(119,96));
             Check(PinMarks(pin).Count==1 && (string)Field(PinMarks(pin)[0],"Kind")=="cover","erase pinned arrow");

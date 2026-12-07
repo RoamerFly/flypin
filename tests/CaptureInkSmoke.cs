@@ -213,6 +213,50 @@ internal static partial class PinSmoke
             Check(png.GetPixel(144,112).ToArgb()!=paper.ToArgb(),"retained number missing from PNG");
         }
     }
+    static void CaptureSpotlightChecks(Form target, Color paper)
+    {
+        target.Activate();
+        target.Refresh();
+        Application.DoEvents();
+        SaveWithPicker(() => {
+            OnLayoutWindow(f => f.GetType().Name == "Selector", f => {
+                var origin = f.PointToClient(target.PointToScreen(new Point(350,40)));
+                var size = new Size(300,140);
+                Drag(f,0x201,1,origin,origin+size);
+                Check((Rectangle)Field(f,"selected")==new Rectangle(origin,size),"spotlight selection size");
+                InkOption(f,"聚光灯");
+                var canvas = f.Controls.Find("captureInkCanvas",true).Single();
+                var marks = BrowseMarks(Field(f,"overlayInk"));
+                Drag(canvas,0x201,1,new Point(25,22),new Point(100,99));
+                Drag(canvas,0x201,1,new Point(84,50),new Point(185,119));
+                Check(marks.Count==2,"spotlight regions missing");
+                Key(f,Keys.Control|Keys.Z);
+                Check(marks.Count==1,"undo second spotlight");
+                Key(f,Keys.Control|Keys.Y);
+                Check(marks.Count==2,"redo second spotlight");
+                using (var preview = new Bitmap(canvas.Width,canvas.Height))
+                {
+                    canvas.DrawToBitmap(preview,canvas.ClientRectangle);
+                    Check(preview.GetPixel(90,72).ToArgb()==paper.ToArgb() && preview.GetPixel(14,110).G<paper.G,
+                        "overlapping spotlights did not preview as one bright area");
+                }
+                InkOption(f,"调整选区");
+                RenderFixtureArea(f,target,"spotlight-selector.png");
+                HitButton(f,"actionSave");
+            });
+            Call(app,"CaptureNew");
+        },"spotlight.png",100,false,"FlyPin-");
+        using (var png = new Bitmap(Path.Combine(output,"spotlight.png")))
+        {
+            Check(png.Size==new Size(300,140),"spotlight PNG dimensions");
+            foreach (var p in new[] { new Point(63,70),new Point(90,72),new Point(145,100) })
+                Check(png.GetPixel(p.X,p.Y).ToArgb()==paper.ToArgb(),"spotlight altered bright pixel " + p);
+            Check(png.GetPixel(169,88).ToArgb()==Color.Gold.ToArgb(),"spotlight changed the target stripe");
+            var dark = png.GetPixel(14,110);
+            Check(dark.A==255 && dark.G>=43 && dark.G<=45 && dark.ToArgb()==png.GetPixel(234,45).ToArgb(),
+                "spotlight dim pixels " + dark);
+        }
+    }
     static void CaptureInkChecks()
     {
         var work=Screen.PrimaryScreen.WorkingArea;
@@ -270,11 +314,13 @@ internal static partial class PinSmoke
                 Match(png,image,"partially clipped marks across edit and export");
             }
             CaptureEraserChecks(target,paper);
+            CaptureSpotlightChecks(target,paper);
         }
         File.WriteAllText(Path.Combine(output,"capture-ink.txt"),
             "PASS: desktop selection, direct rectangle and menu cover, undo and redo, resize left edge, native PNG Save As, " +
             "full pixel comparison with editable workbench output, editing undo and redo, ellipse mask and marked pin, " +
             "cropped mosaic retaining editable geometry, topmost erasure, drag across multiple marks, Esc cancellation, " +
-            "single-step undo/redo, numbering, and restored original PNG pixels.");
+            "single-step undo/redo, numbering and restored original PNG pixels; live overlap of two spotlights, " +
+            "undo/redo and exact original and dimmed pixels in native PNG output.");
     }
 }

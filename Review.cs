@@ -115,6 +115,64 @@ public partial class Review : IDisposable
     {
         DrawMarkPreview(g,source,replaced,preview,sampleBounds,false);
     }
+    internal void DrawSource(Graphics g, Bitmap source, Rectangle target, Mark selected = null,
+                             Mark preview = null, bool copyPreview = false)
+    {
+        if ((preview == null || preview.Kind != "spotlight") && !Info.Marks.Exists(mark => mark.Kind == "spotlight"))
+        {
+            DrawImage(g,source,target);
+            return;
+        }
+        var image = new Rectangle(Point.Empty, source.Size);
+        using (var holes = new Region())
+        {
+            holes.MakeEmpty();
+            bool dim = false;
+            foreach (var mark in Info.Marks)
+                dim |= AddSpotlight(holes, !copyPreview && mark == selected && preview != null ? preview : mark);
+            if (copyPreview && preview != null) dim |= AddSpotlight(holes, preview);
+            if (!dim)
+            {
+                DrawImage(g,source,target);
+                return;
+            }
+            using (var transform = new Matrix(image, new[] { target.Location,
+                new Point(target.Right, target.Top), new Point(target.Left, target.Bottom) }))
+                holes.Transform(transform);
+            var state = g.Save();
+            try
+            {
+                g.IntersectClip(holes);
+                DrawImage(g,source,target);
+            }
+            finally { g.Restore(state); }
+            state = g.Save();
+            try
+            {
+                g.ExcludeClip(holes);
+                using (var dark = new ImageAttributes())
+                {
+                    dark.SetColorMatrix(new ColorMatrix { Matrix00 = .42f, Matrix11 = .42f, Matrix22 = .42f });
+                    dark.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(source, target, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, dark);
+                }
+            }
+            finally { g.Restore(state); }
+        }
+    }
+    static void DrawImage(Graphics g, Bitmap source, Rectangle target)
+    {
+        if (target.Size == source.Size) g.DrawImageUnscaled(source, target.Location);
+        else g.DrawImage(source, target);
+    }
+    static bool AddSpotlight(Region holes, Mark mark)
+    {
+        if (mark.Kind != "spotlight") return false;
+        var rect = Desktop.Between(mark.A, mark.B);
+        if (rect.Width < 1 || rect.Height < 1) return false;
+        holes.Union(rect);
+        return true;
+    }
     internal void DrawMarkPreview(Graphics g, Bitmap source, Mark replaced, Mark preview, Rectangle? sampleBounds,
                                   bool copyPreview)
     {
@@ -125,6 +183,7 @@ public partial class Review : IDisposable
         {
             var m = i==count ? preview : Info.Marks[i];
             if (!extra && m==replaced && preview!=null) m=preview;
+            if (m.Kind == "spotlight") continue;
             var r = Desktop.Between(m.A, m.B);
             var ink = Color.FromArgb(m.ColorArgb);
             using (var pen = new Pen(m.Kind == "ignore" ? Color.SteelBlue : ink,
@@ -210,12 +269,15 @@ public partial class Review : IDisposable
     }
     public Bitmap Image(bool latest)
     {
-        var img = new Bitmap(latest && After != null ? After : Before);
+        var source = latest && After != null ? After : Before;
+        bool spotlight = Info.Marks.Exists(mark => mark.Kind == "spotlight");
+        var img = spotlight ? new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb) : new Bitmap(source);
         using (var g = Graphics.FromImage(img))
         {
+            if (spotlight) DrawSource(g,source,new Rectangle(Point.Empty,source.Size));
             if (latest && After != null)
                 DrawChanges(g);
-            DrawMarks(g, latest && After != null ? After : Before);
+            DrawMarks(g, source);
         }
         return img;
     }
