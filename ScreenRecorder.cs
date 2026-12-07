@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 internal sealed class ScreenRecorder : IDisposable
@@ -13,9 +14,25 @@ internal sealed class ScreenRecorder : IDisposable
     readonly List<AudioTrack> audio = new List<AudioTrack>();
     readonly StringBuilder log = new StringBuilder();
     bool started;
+    readonly bool hasCamera, expectsAudio, mp4;
+    readonly Stopwatch progressClock = new Stopwatch();
+    long lastFrameAt;
+    internal bool RecoveredInput { get; private set; }
+    internal string InterruptedInput
+    {
+        get
+        {
+            if (audio.Any(track => track.Interrupted)) return "音频设备";
+            if (Exited) return hasCamera ? "摄像头或编码器" : "编码器";
+            if (hasCamera && progressClock.ElapsedMilliseconds - System.Threading.Interlocked.Read(ref lastFrameAt) > 12000)
+                return "摄像头画面";
+            return null;
+        }
+    }
     DateTime videoStartUtc;
     internal string VideoEncoder { get; private set; }
-    public int Frames { get; private set; }
+    volatile int frames;
+    public int Frames { get { return frames; } }
     public bool Exited
     {
         get {
@@ -23,7 +40,8 @@ internal sealed class ScreenRecorder : IDisposable
         }
     }
 
-    internal static string VideoOutput(Rectangle area, string ext, bool camera, int corner, string h264 = "libx264")
+    internal static string VideoOutput(Rectangle area, string ext, bool camera, int corner, string h264 = "libx264",
+                                       bool fragmented = false)
     {
         string filter = "";
         if (camera)
@@ -43,11 +61,12 @@ internal sealed class ScreenRecorder : IDisposable
         {
         case ".mkv":
             filter += "format=bgr0";
-            codec = "-c:v ffv1 -level 3 -g 12 -r 12 -fps_mode cfr";
+            codec = "-c:v ffv1 -level 3 -g 12 -r 12 -fps_mode cfr -cluster_time_limit 1000 -flush_packets 1";
             break;
         case ".mp4":
             filter += "pad=ceil(iw/2)*2:ceil(ih/2)*2";
-            codec = EncoderArguments(h264) + " -pix_fmt yuv420p -movflags +faststart";
+            codec = EncoderArguments(h264) + " -pix_fmt yuv420p " +
+                (fragmented ? "-g 12 -flush_packets 1 -movflags +empty_moov+default_base_moof+frag_keyframe" : "-movflags +faststart");
             break;
         case ".gif":
             filter += "split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1";
@@ -74,7 +93,7 @@ internal sealed class ScreenRecorder : IDisposable
         case "h264_amf":
             return "-c:v h264_amf -quality speed -rc cqp -qp_i 20 -qp_p 22";
         default:
-            return "-c:v libx264 -preset ultrafast -crf 18";
+            return "-c:v libx264 -preset ultrafast -tune zerolatency -crf 18";
         }
     }
     static string QuickEncoder(Rectangle area)
@@ -116,6 +135,8 @@ internal sealed class ScreenRecorder : IDisposable
             throw new ArgumentException("录制区域超出可见屏幕。");
         options = options ?? new RecordingOptions();
         string ext = Path.GetExtension(output).ToLowerInvariant();
+        expectsAudio = options.SystemAudio || options.Microphone;
+        mp4 = ext == ".mp4";
         if (ext != ".mp4" && ext != ".mkv" && (options.SystemAudio || options.Microphone))
             throw new ArgumentException("声音需要 MP4 格式。");
         finalPath = Path.GetFullPath(output);
@@ -124,15 +145,17 @@ internal sealed class ScreenRecorder : IDisposable
             "-progress pipe:1 -nostats -loglevel info -probesize 32 -thread_queue_size 128 -f gdigrab -framerate 12 " +
                 "-draw_mouse 1 -offset_x {0} -offset_y {1} -video_size {2}x{3} -i desktop",
             area.X, area.Y, area.Width, area.Height);
-        bool camera = !String.IsNullOrEmpty(options.Camera);
-        if (camera)
+        hasCamera = !String.IsNullOrEmpty(options.Camera);
+        if (hasCamera)
         {
             if (options.Camera.Contains("\""))
                 throw new ArgumentException("设备名称无效。");
-            args += " -thread_queue_size 128 -rtbufsize 128M -f dshow -i \"video=" + options.Camera + "\"";
+            args += " -filter_complex_threads 2 -thread_queue_size 128 -probesize 32 -rtbufsize 128M " +
+                    "-f dshow -use_video_device_timestamps false -i \"video=" +
+                    options.Camera + "\"";
         }
         VideoEncoder = options.Quick && ext == ".mp4" ? QuickEncoder(area) : "libx264";
-        args += VideoOutput(area, ext, camera, options.Corner, VideoEncoder) + " \"" + temp + "\"";
+        args += VideoOutput(area, ext, hasCamera, options.Corner, VideoEncoder, mp4) + " \"" + temp + "\"";
         process = new Process { StartInfo = Encoder(args) };
         process.StartInfo.RedirectStandardOutput = true;
         process.OutputDataReceived += (sender, e) =>
@@ -140,7 +163,10 @@ internal sealed class ScreenRecorder : IDisposable
             int count;
             if (e.Data != null && e.Data.StartsWith("frame=", StringComparison.Ordinal) &&
                 int.TryParse(e.Data.Substring(6), out count))
-                Frames = count;
+            {
+                if (count > Frames) System.Threading.Interlocked.Exchange(ref lastFrameAt, progressClock.ElapsedMilliseconds);
+                frames = count;
+            }
         };
         bool desktopHeader = false;
         process.ErrorDataReceived += (s, e) =>
@@ -175,6 +201,7 @@ internal sealed class ScreenRecorder : IDisposable
             if (options.Microphone)
                 audio.Add(AudioTrack.Open(false, options.MicrophoneId));
             videoStartUtc = DateTime.UtcNow;
+            progressClock.Start();
             process.Start();
             started = true;
             process.BeginErrorReadLine();
@@ -197,6 +224,7 @@ internal sealed class ScreenRecorder : IDisposable
 
     public void Finish()
     {
+        RecoveredInput = InterruptedInput != null;
         if (!Exited)
         {
             try
@@ -208,14 +236,32 @@ internal sealed class ScreenRecorder : IDisposable
             {
             }
         }
+        var tracks = new List<AudioTrack>();
         foreach (var track in audio)
-            track.Finish();
-        if (!process.WaitForExit(20000))
-            throw new TimeoutException("编码器未及时完成。");
+        {
+            try { track.Finish(); }
+            catch (IOException) { RecoveredInput = true; }
+            if (track.HasSamples) tracks.Add(track);
+            else RecoveredInput = true;
+        }
+        if (!process.WaitForExit(RecoveredInput ? 4500 : 20000))
+        {
+            if (!RecoveredInput) throw new TimeoutException("编码器未及时完成。");
+            try { process.Kill(); }
+            catch (InvalidOperationException) { if (!process.HasExited) throw; }
+            if (!process.WaitForExit(5000)) throw new TimeoutException("无法结束已中断的录制。");
+        }
         process.WaitForExit();
-        if (process.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 32)
+        if (!File.Exists(temp) || new FileInfo(temp).Length < 32)
             lock (log) throw new IOException("录制失败，原文件已保留。\n" + log);
-        if (audio.Count == 0)
+        if (process.ExitCode != 0)
+        {
+            int usable = ReadableFrames(temp);
+            if (usable == 0) lock (log) throw new IOException("录制中断，当前片段没有可恢复的画面。\n" + log);
+            frames = usable;
+            RecoveredInput = true;
+        }
+        if (!expectsAudio && !mp4 && !RecoveredInput)
         {
             Publish(temp);
             return;
@@ -225,21 +271,23 @@ internal sealed class ScreenRecorder : IDisposable
         try
         {
             var args = new StringBuilder("-i \"").Append(temp).Append("\"");
-            foreach (var track in audio)
+            foreach (var track in tracks)
                 args.Append(" -ss ")
                     .Append(Math.Max(0, (videoStartUtc - track.StartUtc).TotalSeconds)
                                 .ToString("F6", CultureInfo.InvariantCulture))
                     .Append(" -i \"")
                     .Append(track.PathName)
                     .Append("\"");
-            string filter = audio.Count == 1 ? "[1:a]apad[a]" : "[1:a][2:a]amix=inputs=2:duration=longest,apad[a]";
-            args.Append(" -filter_complex \"")
-                .Append(filter)
-                .Append("\" -map 0:v -map \"[a]\" -c:v copy -shortest ")
-                .Append(Path.GetExtension(finalPath) == ".mkv" ? "-c:a pcm_s16le -ar 48000 -ac 2 \""
-                                                               : "-c:a aac -b:a 160k -movflags +faststart \"")
-                .Append(mixed)
-                .Append("\"");
+            args.Append(" -map 0:v -c:v copy");
+            if (expectsAudio)
+            {
+                string filter = tracks.Count == 0 ? "anullsrc=r=48000:cl=stereo[a]"
+                    : tracks.Count == 1 ? "[1:a]apad[a]" : "[1:a][2:a]amix=inputs=2:duration=longest,apad[a]";
+                args.Append(" -filter_complex \"").Append(filter).Append("\" -map \"[a]\" -shortest ")
+                    .Append(mp4 ? "-c:a aac -b:a 160k " : "-c:a pcm_s16le -ar 48000 -ac 2 ");
+            }
+            if (mp4) args.Append(" -movflags +faststart");
+            args.Append(" \"").Append(mixed).Append("\"");
             using (var mux = Process.Start(Encoder(args.ToString())))
             {
                 var error = mux.StandardError.ReadToEndAsync();
@@ -253,6 +301,33 @@ internal sealed class ScreenRecorder : IDisposable
         {
             if (File.Exists(mixed))
                 File.Delete(mixed);
+        }
+    }
+
+    static int ReadableFrames(string path)
+    {
+        var info = Encoder("-nostdin -i \"" + path + "\" -map 0:v:0 -an -progress pipe:1 -nostats -f null NUL");
+        info.RedirectStandardOutput = true;
+        using (var scan = Process.Start(info))
+        {
+            var read = scan.StandardOutput.ReadToEndAsync();
+            var error = scan.StandardError.ReadToEndAsync();
+            if (!scan.WaitForExit(20000))
+            {
+                scan.Kill();
+                scan.WaitForExit();
+                return 0;
+            }
+            if (scan.ExitCode != 0) return 0;
+            int result = 0;
+            foreach (var line in read.GetAwaiter().GetResult().Split('\n'))
+            {
+                int value;
+                if (line.StartsWith("frame=", StringComparison.Ordinal) && int.TryParse(line.Substring(6), out value))
+                    result = value;
+            }
+            error.GetAwaiter().GetResult();
+            return result;
         }
     }
 

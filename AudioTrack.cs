@@ -16,6 +16,9 @@ internal sealed class AudioTrack : IDisposable
     readonly ManualResetEvent ended = new ManualResetEvent(false);
     Exception failure;
     bool started;
+    long recordedBytes;
+    internal bool Interrupted { get { return started && ended.WaitOne(0); } }
+    internal bool HasSamples { get { return Interlocked.Read(ref recordedBytes) > 0; } }
 
     public static AudioTrack Open(bool system, string deviceId = null)
     {
@@ -41,7 +44,11 @@ internal sealed class AudioTrack : IDisposable
                 keepAlive.Play();
             }
             writer = new WaveFileWriter(PathName, capture.WaveFormat);
-            capture.DataAvailable += (s, e) => writer.Write(e.Buffer, 0, e.BytesRecorded);
+            capture.DataAvailable += (s, e) =>
+            {
+                writer.Write(e.Buffer, 0, e.BytesRecorded);
+                Interlocked.Add(ref recordedBytes, e.BytesRecorded);
+            };
             capture.RecordingStopped += (s, e) =>
             {
                 failure = e.Exception;
@@ -62,7 +69,7 @@ internal sealed class AudioTrack : IDisposable
     {
         if (!started)
             return;
-        capture.StopRecording();
+        if (!ended.WaitOne(0)) capture.StopRecording();
         if (!ended.WaitOne(8000))
             throw new TimeoutException("音频设备未及时停止。");
         started = false;

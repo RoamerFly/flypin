@@ -30,17 +30,12 @@ internal sealed class RecordingSession : IDisposable
     ScreenRecorder live;
     string livePath;
     public int Frames { get; private set; }
+    internal string InterruptedInput { get { return live == null ? null : live.InterruptedInput; } }
     internal bool InputCues { get { return options.InputCues; } }
     public bool Active
     {
         get {
             return live != null;
-        }
-    }
-    public bool Exited
-    {
-        get {
-            return Active && live.Exited;
         }
     }
     public int CurrentFrame

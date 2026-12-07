@@ -366,7 +366,7 @@ internal partial class Workbench
             {
                 info.Text = recorder.VideoEncoder + "   " +
                             TimeSpan.FromSeconds(recorder.Frames / 12.0).ToString(@"hh\:mm\:ss");
-                if (recorder.Exited)
+                if (recorder.InterruptedInput != null)
                     stop.PerformClick();
             };
             tick.Start();
@@ -374,6 +374,8 @@ internal partial class Workbench
             tick.Stop();
             if (error != null)
                 throw new IOException("快速录制失败。" + error.Message, error);
+            if (outcome == DialogResult.OK && recorder.RecoveredInput)
+                JadeDialog.Show("录制设备或编码器中断。已保存仍可读取的画面和声音。", "快速 MP4");
             return outcome == DialogResult.OK;
         }
     }
@@ -390,6 +392,7 @@ internal partial class Workbench
             var ink=new RecordingInkToolbar(bar,area,prefs);
             bar.Shown += (s,e) => ink.SetInputCues(session.InputCues && session.Active);
             bool changing = false;
+            string inputNotice = null;
             bar.FormClosing += (s, e) =>
             {
                 if (changing)
@@ -413,6 +416,7 @@ internal partial class Workbench
                 try
                 {
                     await Task.Run(action);
+                    if (session.Active) inputNotice = null;
                     ready = done && session.Frames > 0;
                 }
                 catch (Exception ex)
@@ -447,16 +451,21 @@ internal partial class Workbench
                 }
             };
             stop.Click += async (s, e) => await change(session.Pause, true);
-            tick.Tick += (s, e) =>
+            tick.Tick += async (s, e) =>
             {
                 if (changing)
                     return;
                 label.Text =
+                    !session.Active && inputNotice != null ? inputNotice :
                     (session.Active ? "录制中   " : "已暂停   ") +
                     TimeSpan.FromSeconds(session.CurrentFrame / (double)RecordingSession.Fps).ToString(@"hh\:mm\:ss") +
                     "     " + area.Width + " × " + area.Height;
-                if (session.Exited)
-                    stop.PerformClick();
+                var interrupted = session.InterruptedInput;
+                if (interrupted != null)
+                {
+                    inputNotice = interrupted + "中断 · 重连后点继续，也可停止并剪辑";
+                    await change(session.Pause, false);
+                }
             };
             tick.Start();
             return bar.ShowDialog() == DialogResult.OK;

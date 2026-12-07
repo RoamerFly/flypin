@@ -96,3 +96,6 @@ jobs:
         run: |
           ./install-recording.ps1
           ./tests/verify-pins.ps1 -RecordingInkOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "recording-checks")
+      - name: Verify that an interrupted encoder leaves an editable clip
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -EncoderRecoveryOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "recovery-checks")

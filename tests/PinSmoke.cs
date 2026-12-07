@@ -465,6 +465,7 @@ internal static partial class PinSmoke
                                      else if(args[0]=="archive-write" || args[0]=="archive-read") ArchiveChecks(args[0]=="archive-read");
                                      else if(args[0]=="browse-write" || args[0]=="browse-read") BrowseChecks(args[0]=="browse-read");
                                      else if(args[0]=="history-write" || args[0]=="history-read") HistoryChecks(args[0]=="history-read");
+                                     else if(args[0]=="recording-recovery" || args[0]=="camera-recovery" || args[0]=="encoder-recovery") RecordRecovery(args[0]);
                                      else if(args[0]=="recording-input") RecordNativeInputChecks();
                                      else if(args[0]=="recording-hardware") RecordRealHardware();
                                      else if(args[0]=="services") ServiceSettingsCheck();
