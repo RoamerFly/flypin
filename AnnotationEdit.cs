@@ -7,6 +7,11 @@ using System.Linq;
 public partial class Mark
 {
     internal bool CanEditStyle { get { return Kind != "ignore" && Kind != "spotlight"; } }
+    internal bool IsRedaction { get { return Kind == "cover" || Kind == "mosaic"; } }
+    internal Font TextFont()
+    {
+        return new Font("Microsoft YaHei UI",TextSize,Kind == "watermark" ? FontStyle.Bold : FontStyle.Regular,GraphicsUnit.Pixel);
+    }
     internal Mark Copy()
     {
         var copy = (Mark)MemberwiseClone();
@@ -18,9 +23,9 @@ public partial class Mark
     {
         if (Kind == "number")
             return new RectangleF(A.X - 14, A.Y - 14, 28, 28);
-        if (Kind == "text")
+        if (Kind == "text" || Kind == "watermark")
         {
-            using (var font = new Font("Microsoft YaHei UI", TextSize, GraphicsUnit.Pixel)) return new RectangleF(
+            using (var font = TextFont()) return new RectangleF(
                 A, graphics.MeasureString(Text ?? "", font));
         }
         if (Stroke != null && Stroke.Length > 0)
@@ -31,8 +36,8 @@ public partial class Mark
     internal bool Hit(Point point, float tolerance, Graphics graphics)
     {
         var rect = Bounds(graphics);
-        if (Kind == "text" || Kind == "number" || Kind == "cover" || Kind == "mosaic" || Kind == "highlight" ||
-            Kind == "ignore" || Kind == "spotlight")
+        if (Kind == "text" || Kind == "watermark" || Kind == "number" || IsRedaction || Kind == "highlight" ||
+            Kind == "ignore" || Kind == "spotlight" || Kind == "magnify")
         {
             rect.Inflate(tolerance, tolerance);
             return rect.Contains(point);

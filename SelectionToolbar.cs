@@ -377,7 +377,8 @@ internal partial class Selector
             if (HasInk && !inkCanvas.Visible)
             {
                 overlayInk.DrawSource(g,frame,new Rectangle(Point.Empty,frame.Size));
-                overlayInk.DrawMarks(g, frame, sampleBounds:selected);
+                using (var sourceMask = Masked ? new Region(mask) : null)
+                    overlayInk.DrawMarks(g,frame,sampleBounds:selected,sourceMask:sourceMask);
             }
             else g.DrawImageUnscaled(frame, 0, 0);
             g.Restore(state);

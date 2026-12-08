@@ -46,6 +46,8 @@ internal partial class Selector
         AddInkOption("马赛克", "mosaic");
         AddInkOption("实色遮挡", "cover");
         AddInkOption("聚光灯", "spotlight");
+        AddInkOption("水印", "watermark");
+        AddInkOption("局部放大", "magnify");
         AddInkOption("橡皮擦", "eraser");
         inkMenu.Items.Add(new ToolStripSeparator());
         var redo = inkMenu.Items.Add("重做", null, (s,e) => InkKey(Keys.Control | Keys.Y));

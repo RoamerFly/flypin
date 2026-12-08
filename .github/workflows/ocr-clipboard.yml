@@ -9,6 +9,7 @@ on:
       - SelectionToolbar.cs
       - AnnotationCanvas.cs
       - AnnotationEdit.cs
+      - AnnotationMagnification.cs
       - Review.cs
       - tests/AnnotationSmoke.cs
       - tests/verify-annotations.ps1
@@ -108,9 +109,9 @@ jobs:
       - name: Verify that an interrupted encoder leaves an editable clip
         shell: pwsh
         run: ./tests/verify-pins.ps1 -EncoderRecoveryOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "recovery-checks")
-      - name: Verify selection annotation and eraser export
+      - name: Verify selection annotation and PNG export
         shell: pwsh
         run: ./tests/verify-pins.ps1 -CaptureInkOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "capture-ink-checks")
-      - name: Verify spotlight transparency and saved baseline reopening
+      - name: Verify annotation styles, transparency and saved baseline reopening
         shell: pwsh
         run: ./tests/verify-annotations.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP "annotation-checks")

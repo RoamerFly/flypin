@@ -16,6 +16,8 @@ public partial class Mark
     public Point[] Stroke;
     public int BlockSize = 12;
     public bool CustomFill;
+    public int OpacityPercent = 45;
+    public int Magnification = 2;
     public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
     public float TextSize = 16.603f;
 }
@@ -111,9 +113,10 @@ public partial class Review : IDisposable
             }
         }
     }
-    public void DrawMarks(Graphics g, Bitmap source = null, Mark replaced = null, Mark preview = null, Rectangle? sampleBounds = null)
+    public void DrawMarks(Graphics g, Bitmap source = null, Mark replaced = null, Mark preview = null,
+                          Rectangle? sampleBounds = null, Region sourceMask = null)
     {
-        DrawMarkPreview(g,source,replaced,preview,sampleBounds,false);
+        DrawMarkPreview(g,source,replaced,preview,sampleBounds,false,sourceMask);
     }
     internal void DrawSource(Graphics g, Bitmap source, Rectangle target, Mark selected = null,
                              Mark preview = null, bool copyPreview = false)
@@ -174,17 +177,29 @@ public partial class Review : IDisposable
         return true;
     }
     internal void DrawMarkPreview(Graphics g, Bitmap source, Mark replaced, Mark preview, Rectangle? sampleBounds,
-                                  bool copyPreview)
+                                  bool copyPreview, Region sourceMask = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int count = Info.Marks.Count;
         bool extra = copyPreview && preview != null;
+        var bitmap = source ?? Before;
         for (int i=0; i<count+(extra ? 1 : 0); i++)
         {
             var m = i==count ? preview : Info.Marks[i];
             if (!extra && m==replaced && preview!=null) m=preview;
             if (m.Kind == "spotlight") continue;
             var r = Desktop.Between(m.A, m.B);
+            if (m.Kind == "magnify")
+            {
+                DrawMagnification(g,bitmap,m,sampleBounds ?? new Rectangle(Point.Empty,bitmap.Size),sourceMask,
+                                  extra ? null : replaced,preview);
+                continue;
+            }
+            if (m.IsRedaction)
+            {
+                DrawRedaction(g,bitmap,m,sampleBounds ?? (bitmap == null ? r : new Rectangle(Point.Empty,bitmap.Size)));
+                continue;
+            }
             var ink = Color.FromArgb(m.ColorArgb);
             using (var pen = new Pen(m.Kind == "ignore" ? Color.SteelBlue : ink,
                                      m.Width > 0 ? m.Width : (m.Kind == "arrow" ? 8 : 5)))
@@ -201,31 +216,10 @@ public partial class Review : IDisposable
                     pen.LineJoin = LineJoin.Round;
                     g.DrawLines(pen, m.Stroke);
                 }
-                else if (m.Kind == "highlight" || m.Kind == "cover")
+                else if (m.Kind == "highlight")
                 {
-                    using (var brush =
-                               new SolidBrush(m.Kind == "cover" ? (m.CustomFill ? Color.FromArgb(255,ink) : Color.Black)
-                                   : Color.FromArgb(94,m.CustomFill ? ink : Color.FromArgb(85,255,127))))
+                    using (var brush = new SolidBrush(Color.FromArgb(94,m.CustomFill ? ink : Color.FromArgb(85,255,127))))
                         g.FillRectangle(brush, r);
-                }
-                else if (m.Kind == "mosaic")
-                {
-                    var src = source ?? Before;
-                    var bounds = sampleBounds ?? new Rectangle(Point.Empty,src.Size);
-                    var visible = Rectangle.Intersect(bounds,r);
-                    if (visible.IsEmpty || visible.Width == 0 || visible.Height == 0) continue;
-                    int block = Math.Max(2, Math.Min(128, m.BlockSize));
-                    int firstY = r.Top + (visible.Top-r.Top)/block*block;
-                    int firstX = r.Left + (visible.Left-r.Left)/block*block;
-                    for (int y = firstY; y < visible.Bottom; y += block)
-                        for (int x = firstX; x < visible.Right; x += block)
-                        {
-                            var b = Rectangle.Intersect(r, new Rectangle(x, y, block, block));
-                            using (var brush =
-                                       new SolidBrush(src.GetPixel(Math.Max(bounds.Left,Math.Min(bounds.Right-1, b.X + b.Width / 2)),
-                                                                   Math.Max(bounds.Top,Math.Min(bounds.Bottom-1, b.Y + b.Height / 2)))))
-                                g.FillRectangle(brush, b);
-                        }
                 }
                 else if (m.Kind == "number")
                 {
@@ -241,10 +235,12 @@ public partial class Review : IDisposable
                     pen.EndCap = LineCap.ArrowAnchor;
                     g.DrawLine(pen, m.A, m.B);
                 }
-                else if (m.Kind == "text")
+                else if (m.Kind == "text" || m.Kind == "watermark")
                 {
-                    using (var f = new Font("Microsoft YaHei UI", m.TextSize, GraphicsUnit.Pixel)) using (
-                        var brush = new SolidBrush(ink)) g.DrawString(m.Text, f, brush, m.A);
+                    using (var f = m.TextFont())
+                    using (var brush = new SolidBrush(m.Kind == "watermark"
+                        ? Color.FromArgb((int)Math.Round(255 * Math.Max(5,Math.Min(100,m.OpacityPercent)) / 100d),ink) : ink))
+                        g.DrawString(m.Text, f, brush, m.A);
                 }
                 else
                 {

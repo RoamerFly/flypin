@@ -157,9 +157,41 @@ internal static class AnnotationSmoke
             }
         }
     }
+    static void CheckMaskedLens()
+    {
+        using (var review = new Review {Before=new Bitmap(40,30,PixelFormat.Format32bppArgb)})
+        using (var output = new Bitmap(40,30,PixelFormat.Format32bppArgb))
+        using (var graphics = Graphics.FromImage(output))
+        using (var mask = new Region(new Rectangle(0,0,20,30)))
+        {
+            review.Before.SetPixel(19,12,Color.Gold);
+            review.Before.SetPixel(20,12,Color.Magenta);
+            review.Info.Marks.Add(new Mark { Kind="magnify", A=new Point(6,5), B=new Point(34,25), Width=1 });
+            review.DrawMarks(graphics,sourceMask:mask);
+            Check(output.GetPixel(18,9).ToArgb()==Color.Gold.ToArgb(),"magnified source pixel missing");
+            Check(output.GetPixel(20,9).A==0,"magnifier drew pixels from outside the selection shape");
+        }
+    }
+
+    static void EditMarkNumber(string text, decimal value)
+    {
+        using (var timer=new Timer {Interval=60})
+        {
+            timer.Tick += (s,e) => {
+                var editor=Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text=="编辑标注");
+                if (editor==null) return;
+                timer.Stop();
+                Children(editor).OfType<NumericUpDown>().Single(field=>field.AccessibleName==text).Value=value;
+                ((Button)editor.AcceptButton).PerformClick();
+            };
+            timer.Start();
+            Press("编辑样式");
+        }
+    }
     static void Write()
     {
         CheckSpotlightTransparency();
+        CheckMaskedLens();
         var source = new Bitmap(320, 180);
         using (var g = Graphics.FromImage(source)) g.Clear(Color.FromArgb(238, 243, 240));
         Call(app, "OpenImage", source, "测试图");
@@ -262,16 +294,41 @@ internal static class AnnotationSmoke
         }
         Press("聚光灯");
         Drag(200,30,275,102);
-        using (var expected = Model.Image(false)) expected.Save(Path.Combine(output,"spotlight-baseline.png"),ImageFormat.Png);
+        Press("局部放大");
+        Drag(202,56,270,106);
+        Press("选择");
+        Click(220,65);
+        EditMarkNumber("放大倍率",3);
+        Press("水印");
+        using (var timer=new Timer {Interval=60})
+        {
+            timer.Tick += (s,e) => {
+                var dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text=="添加水印");
+                if (dialog==null) return;
+                timer.Stop();
+                Children(dialog).OfType<TextBox>().Single().Text="FlyPin";
+                ((Button)dialog.AcceptButton).PerformClick();
+            };
+            timer.Start();
+            Click(10,15);
+        }
+        Press("选择");
+        Click(23,27);
+        EditMarkNumber("不透明度（%）",65);
+        Check(Model.Info.Marks[4].Magnification==3 && Model.Info.Marks[5].OpacityPercent==65,
+            "workbench lens or watermark style was not applied");
+        using (var expected = Model.Image(false)) expected.Save(Path.Combine(output,"effects-baseline.png"),ImageFormat.Png);
     }
     static void Read()
     {
         var opener = Children(app).OfType<Button>().First(b => b.Visible && b.Text == "打开上次基准");
         opener.PerformClick();
-        Check(Model.Info.Marks.Count==4 && Model.Info.Marks[3].Kind=="spotlight","relocated spotlight missing");
-        using (var expected = new Bitmap(Path.Combine(output,"spotlight-baseline.png")))
+        Check(Model.Info.Marks.Count==6 && Model.Info.Marks[3].Kind=="spotlight" &&
+            Model.Info.Marks[4].Kind=="magnify" && Model.Info.Marks[4].Magnification==3 &&
+            Model.Info.Marks[5].Kind=="watermark" && Model.Info.Marks[5].OpacityPercent==65,"relocated mark styles missing");
+        using (var expected = new Bitmap(Path.Combine(output,"effects-baseline.png")))
         using (var actual = Model.Image(false)) AssertSame(expected,actual);
-        Press("撤销标注");
+        for(int i=0;i<3;i++) Press("撤销标注");
         Check(Model.Info.Marks.Count == 3 && Model.Info.Marks[0].Stroke[1] == new Point(120, 120) &&
                   Model.Info.Marks[0].Width == 12,
               "relocated stored annotations");
@@ -291,7 +348,8 @@ internal static class AnnotationSmoke
                           "PASS: canvas pointer input; three-point polyline, node and object move, width dialog, " +
                           "deletion and contiguous numbering, undo/redo, reversible clear, redo invalidation on new " +
                           "edit, PNG pixel equality, spotlight alpha and brightness, baseline autosave and " +
-                          "relocated second-process reopening with editable spotlight pixels.");
+                          "relocated second-process reopening with identical spotlight, watermark and magnifier pixels; " +
+                          "edited watermark opacity and magnification, with shaped-source sampling clipped.");
     }
     [STAThread]
     public static int Main(string[] args)

@@ -149,7 +149,15 @@ internal partial class Canvas : Control
             using (var p = new Pen(Color.Teal, 2 / z)) g.DrawLine(p, divider, 0, divider, h);
         }
         if (Model.After == null)
-            Model.DrawMarkPreview(g, Model.Before, Selected, preview, captureSurface ? (Rectangle?)Bounds : null,duplicating);
+        {
+            using (var sourceMask = captureSurface && Region != null && Model.Info.Marks.Exists(mark => mark.Kind == "magnify")
+                ? Region.Clone() : null)
+            {
+                if (sourceMask != null) sourceMask.Translate(Left,Top);
+                Model.DrawMarkPreview(g,Model.Before,Selected,preview,captureSurface ? (Rectangle?)Bounds : null,
+                                      duplicating,sourceMask);
+            }
+        }
         else
         {
             var saved = g.Save();
@@ -233,10 +241,12 @@ internal partial class Canvas : Control
         stroke.Clear();
         if (Tool == "pen")
             stroke.Add(first);
-        if (Tool == "text")
+        if (Tool == "text" || Tool == "watermark")
         {
-            string t = JadeDialog.Ask(FindForm(), "添加文字", "要写在图上的文字");
-            if (t.Length > 0 && Added != null)
+            bool watermark = Tool == "watermark";
+            string t = JadeDialog.Ask(FindForm(),watermark ? "添加水印" : "添加文字",
+                                      watermark ? "输入水印文字" : "要写在图上的文字");
+            if (!string.IsNullOrWhiteSpace(t) && Added != null)
                 Added(new Mark { Kind = Tool, A = first, B = first, Text = t });
             return;
         }
@@ -270,7 +280,12 @@ internal partial class Canvas : Control
         last = Map(e.Location);
         drag = false;
         Capture = false;
-        if (Tool == "spotlight" && (last.X == first.X || last.Y == first.Y)) { Invalidate(); return; }
+        int minimumSide = Tool == "magnify" ? 2 : Tool == "spotlight" ? 1 : 0;
+        if (Math.Abs(last.X-first.X) < minimumSide || Math.Abs(last.Y-first.Y) < minimumSide)
+        {
+            Invalidate();
+            return;
+        }
         if (Added != null && (last != first || stroke.Count > 1))
         {
             if (Tool == "pen")
@@ -423,6 +438,8 @@ internal partial class Workbench : Form
         ToolButton("忽略差异区域", "ignore", () => SetTool("ignore", "拖动框选要忽略的动态区域"));
         ToolButton("橡皮擦", "eraser", () => SetTool("eraser", "单击擦除标注，拖动可擦除多项，按 Esc 取消本次擦除。"));
         ToolButton("聚光灯", "spotlight", () => SetTool("spotlight", "拖动框选需要保留亮度的区域。"));
+        ToolButton("水印", "watermark", () => SetTool("watermark", "单击图像以放置半透明文字水印。"));
+        ToolButton("局部放大", "magnify", () => SetTool("magnify", "拖动绘制放大框，默认将框中心放大两倍。"));
         styleButton = ToolButton("编辑样式", null, EditSelected);
         deleteButton = ToolButton("删除选中", null, DeleteSelected);
         undoButton = ToolButton("撤销标注", null, Undo);

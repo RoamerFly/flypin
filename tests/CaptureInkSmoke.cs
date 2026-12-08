@@ -257,6 +257,72 @@ internal static partial class PinSmoke
                 "spotlight dim pixels " + dark);
         }
     }
+    static void CaptureWatermarkAndLens(Form target, Color paper)
+    {
+        target.Activate();
+        target.Refresh();
+        Application.DoEvents();
+        SaveWithPicker(() => {
+            OnLayoutWindow(f => f.GetType().Name == "Selector", f => {
+                var origin = f.PointToClient(target.PointToScreen(new Point(350,40)));
+                var size = new Size(300,140);
+                Drag(f,0x201,1,origin,origin+size);
+                InkOption(f,"实色遮挡");
+                var layer = f.Controls.Find("captureInkCanvas",true).Single();
+                Drag(layer,0x201,1,new Point(168,88),new Point(172,100));
+                InkOption(f,"局部放大");
+                Drag(layer,0x201,1,new Point(120,49),new Point(220,129));
+                InkOption(f,"水印");
+                using (var timer = new Timer {Interval=55})
+                {
+                    timer.Tick += (s,e) => {
+                        var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(w => w.Text=="添加水印");
+                        if (dialog==null) return;
+                        timer.Stop();
+                        Children(dialog).OfType<TextBox>().Single().Text="FlyPin";
+                        ((Button)dialog.AcceptButton).PerformClick();
+                    };
+                    timer.Start();
+                    Drag(layer,0x201,1,new Point(22,27),new Point(22,27));
+                }
+                var marks = BrowseMarks(Field(f,"overlayInk"));
+                Check(marks.Count==3 && (string)Field(marks[2],"Text")=="FlyPin","watermark dialog did not place text");
+                Key(f,Keys.Control|Keys.Z);
+                Check(marks.Count==2,"undo watermark");
+                Key(f,Keys.Control|Keys.Y);
+                Check(marks.Count==3,"redo watermark");
+                using (var preview = new Bitmap(layer.Width,layer.Height))
+                {
+                    layer.DrawToBitmap(preview,layer.ClientRectangle);
+                    preview.Save(Path.Combine(output,"watermark-and-lens-preview.png"),ImageFormat.Png);
+                    Check(preview.GetPixel(166,72).ToArgb()==Color.Gold.ToArgb(),"lens preview did not enlarge the stripe");
+                }
+                HitButton(f,"actionSave");
+            });
+            Call(app,"CaptureNew");
+        },"watermark-and-lens.png",100,false,"FlyPin-");
+        using (var png = new Bitmap(Path.Combine(output,"watermark-and-lens.png")))
+        using (var preview = new Bitmap(Path.Combine(output,"watermark-and-lens-preview.png")))
+        {
+            Check(png.Size==new Size(300,140),"watermark/lens PNG dimensions");
+            for (int x=166; x<174; x++)
+                Check(png.GetPixel(x,73).ToArgb()==Color.Gold.ToArgb(),"magnification did not double the 4-pixel stripe: "+x);
+            Check(png.GetPixel(165,73).ToArgb()==paper.ToArgb() && png.GetPixel(174,73).ToArgb()==paper.ToArgb(),
+                "magnified neighboring pixels changed");
+            Check(png.GetPixel(166,96).ToArgb()==Color.Black.ToArgb(),"magnification exposed a covered pixel");
+            bool textFound = false;
+            for (int y=27; y<60; y++)
+                for (int x=22; x<85; x++)
+                {
+                    var pixel = png.GetPixel(x,y);
+                    if (pixel.ToArgb()==paper.ToArgb()) continue;
+                    Check(pixel.G>=paper.G && pixel.G<200 && pixel.ToArgb()==preview.GetPixel(x,y).ToArgb(),
+                        "watermark did not match the translucent preview");
+                    textFound |= pixel.G>paper.G+30;
+                }
+            Check(textFound,"watermark missing in PNG");
+        }
+    }
     static void CaptureInkChecks()
     {
         var work=Screen.PrimaryScreen.WorkingArea;
@@ -315,12 +381,14 @@ internal static partial class PinSmoke
             }
             CaptureEraserChecks(target,paper);
             CaptureSpotlightChecks(target,paper);
+            CaptureWatermarkAndLens(target,paper);
         }
         File.WriteAllText(Path.Combine(output,"capture-ink.txt"),
             "PASS: desktop selection, direct rectangle and menu cover, undo and redo, resize left edge, native PNG Save As, " +
             "full pixel comparison with editable workbench output, editing undo and redo, ellipse mask and marked pin, " +
             "cropped mosaic retaining editable geometry, topmost erasure, drag across multiple marks, Esc cancellation, " +
             "single-step undo/redo, numbering and restored original PNG pixels; live overlap of two spotlights, " +
-            "undo/redo and exact original and dimmed pixels in native PNG output.");
+            "undo/redo and exact original and dimmed pixels in native PNG output; watermark preview and PNG opacity, " +
+            "pixel doubling of a 4-pixel stripe, with cover preserved inside the magnifier.");
     }
 }

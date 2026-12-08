@@ -223,7 +223,8 @@ internal partial class Selector : Form
             if (includeInk && HasInk)
             {
                 overlayInk.DrawSource(g,frame,new Rectangle(Point.Empty,frame.Size));
-                overlayInk.DrawMarks(g, frame, sampleBounds:r);
+                using (var sourceMask = Masked ? new Region(mask) : null)
+                    overlayInk.DrawMarks(g,frame,sampleBounds:r,sourceMask:sourceMask);
             }
             else g.DrawImageUnscaled(frame, 0, 0);
         }

@@ -56,7 +56,8 @@ internal partial class Workbench
                 };
                 row("颜色", ink);
             }
-            bool text = mark.Kind == "text", mosaic = mark.Kind == "mosaic";
+            bool watermark = mark.Kind == "watermark", magnify = mark.Kind == "magnify";
+            bool text = mark.Kind == "text" || watermark, mosaic = mark.Kind == "mosaic";
             if (!fill && mark.Kind != "number")
             {
                 int min = text ? 8 : mosaic ? 2 : 1;
@@ -79,6 +80,19 @@ internal partial class Workbench
                 };
                 row(label, new JadeStepper(number, label));
             }
+            if (watermark || magnify)
+            {
+                string label = watermark ? "不透明度（%）" : "放大倍率";
+                int minimum = watermark ? 5 : 2, maximum = watermark ? 100 : 5;
+                int value = watermark ? mark.OpacityPercent : mark.Magnification;
+                var number = new NumericUpDown { Minimum=minimum, Maximum=maximum,
+                    Value=Math.Max(minimum,Math.Min(maximum,value)) };
+                number.ValueChanged += (s,e) => {
+                    if (watermark) mark.OpacityPercent=(int)number.Value;
+                    else mark.Magnification=(int)number.Value;
+                };
+                row(label,new JadeStepper(number,label));
+            }
             if (text)
             {
                 var value = new TextBox { Text = mark.Text, Multiline = true, ScrollBars = ScrollBars.Vertical };
@@ -98,7 +112,8 @@ internal partial class Workbench
         }
         if (mark.Width == original.Width && mark.BlockSize == original.BlockSize &&
             mark.TextSize == original.TextSize && mark.Text == original.Text && mark.ColorArgb == original.ColorArgb &&
-            mark.CustomFill == original.CustomFill)
+            mark.CustomFill == original.CustomFill && mark.OpacityPercent == original.OpacityPercent &&
+            mark.Magnification == original.Magnification)
             return null;
         return mark;
     }
