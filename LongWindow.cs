@@ -43,7 +43,8 @@ internal partial class Workbench
                 new SoftButton { Name = "restart", Text = "重新开始", Bounds = new Rectangle(10, 198, 108, 34) };
             var done = new SoftButton { Name = "done", Text = "完成长图", Primary = true,
                                         Bounds = new Rectangle(212, 198, 128, 34), DialogResult = DialogResult.OK };
-            bar.Controls.AddRange(new Control[] { direction, auto, preview, status, restart, done });
+            var pdf = new SoftButton { Name="splitPdf", Text="分片 PDF…", Bounds=new Rectangle(122,198,86,34) };
+            bar.Controls.AddRange(new Control[] { direction, auto, preview, status, restart, done, pdf });
             LongCapture stitch = null;
             int steady = 0;
             bool sent = false, hasScroll = false, recovering = false;
@@ -185,6 +186,24 @@ internal partial class Workbench
                 }
             };
             bar.KeyPreview = true;
+            pdf.Click += (s,e) => {
+                tick.Stop();
+                try
+                {
+                    using (var save = new SaveFileDialog { Filter="PDF 文档|*.pdf",FileName="长截图" })
+                    {
+                        if (save.ShowDialog(bar)!=DialogResult.OK) return;
+                        using (var image = stitch.Finish())
+                        {
+                            if (horizontal) image.RotateFlip(RotateFlipType.Rotate270FlipNone);
+                            SaveLongPdf(save.FileName,image,horizontal);
+                        }
+                        status.Text="已保存分片 PDF";
+                    }
+                }
+                catch (Exception error) { JadeDialog.Show(bar,error.Message,"保存长截图"); }
+                finally { tick.Start(); }
+            };
             bar.KeyDown += (s, e) =>
             {
                 if (prefs.LongShortcuts && e.KeyData == Keys.A && auto.Enabled)
@@ -213,6 +232,16 @@ internal partial class Workbench
                     preview.Image.Dispose();
             }
         }
+    }
+    internal static void SaveLongPdf(string path, Bitmap image, bool horizontal)
+    {
+        const int pageSpan = 1600;
+        int length = horizontal ? image.Width : image.Height;
+        ImagePdf.SavePages(path,(length+pageSpan-1)/pageSpan,index=>{
+            int offset=index*pageSpan, span=Math.Min(pageSpan,length-offset);
+            var rect=horizontal ? new Rectangle(offset,0,span,image.Height) : new Rectangle(0,offset,image.Width,span);
+            return image.Clone(rect,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        });
     }
     Bitmap FinishLongResult(LongCapture stitch,bool horizontal,bool hasScroll,bool accepted)
     {

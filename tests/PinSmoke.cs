@@ -203,7 +203,13 @@ internal static partial class PinSmoke
                                             });
         open();
         choose.GetAwaiter().GetResult();
-        if(dest!=null) Check(File.Exists(dest), "File not saved: " + dest + " (" + ((Control)Field(app,"status")).Text + ")");
+        if(dest!=null)
+        {
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            while(!File.Exists(dest) && wait.ElapsedMilliseconds<3000)
+            { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            Check(File.Exists(dest), "File not saved: " + dest + " (" + ((Control)Field(app,"status")).Text + ")");
+        }
     }
     static Form CapturePin(Bitmap pattern)
     {
@@ -472,6 +478,9 @@ internal static partial class PinSmoke
                                      else if(args[0]=="table-merged") MergedTableChecks();
                                      else if(args[0]=="table-edit") RecognizedTableChecks();
                                      else if(args[0]=="edges") PinEdgeChecks();
+                                     else if(args[0]=="crash-write") CrashPinWriter();
+                                     else if(args[0]=="crash-read") CrashPinReader();
+                                     else if(args[0]=="accessible-capture") AccessibleCaptureChecks(asm);
                                      else if(args[0]=="codes") BarcodeChecks();
                                      else if(args[0]=="ocr-denied") DeniedOcrChecks();
                                      else if(args[0]=="ocr-copy" || args[0]=="ocr-legacy") OcrCopyChecks(args[0]=="ocr-legacy");

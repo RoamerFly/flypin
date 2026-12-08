@@ -156,6 +156,8 @@ internal sealed partial class Pin : Form
             return live != null;
         }
     }
+    Bitmap savedOriginal;
+    byte[] savedPhoto;
     internal PinRecord Record()
     {
         var r = new PinRecord { Bounds = Bounds,   Crop = crop,       Rotation = rotation,     Brightness = brightness,
@@ -167,11 +169,17 @@ internal sealed partial class Pin : Form
         r.SelectedFile = selectedFile;
         r.ColorText = colorText;
         if (plainText != null) r.TextUtf8 = System.Text.Encoding.UTF8.GetBytes(plainText);
-        using (var stream = new MemoryStream())
+        if (savedOriginal != original)
         {
-            original.Save(stream, ImageFormat.Png);
-            r.Photo = stream.ToArray();
+            using (var stream = new MemoryStream())
+            using (var copy = (Bitmap)original.Clone())
+            {
+                copy.Save(stream, ImageFormat.Png);
+                savedPhoto = stream.ToArray();
+            }
+            savedOriginal = original;
         }
+        r.Photo = savedPhoto;
         return r;
     }
     internal void Restore(PinRecord r)

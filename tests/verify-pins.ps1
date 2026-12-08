@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs','TableSmoke.cs','MergedTableSmoke.cs','ServiceSmoke.cs','RecordingHardwareSmoke.cs','RecordingRecoverySmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs','TableSmoke.cs','MergedTableSmoke.cs','ServiceSmoke.cs','RecordingHardwareSmoke.cs','RecordingRecoverySmoke.cs','DesktopExtensionsSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll "/r:$repo/env/lib/NAudio.dll" "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
@@ -48,6 +48,8 @@ if($HistoryOnly -or $BrowseOnly){
 if($ServicesOnly){$phases="services"}
 if($RecordingInputOnly){$phases="recording-input"}
 if($CaptureInkOnly){$phases="capture-ink"}
+if($PinCrashOnly){$phases='crash-write','crash-read'}
+if($AccessibleOnly){$phases='accessible-capture'}
 foreach ($phase in $phases){
     $fixture=$null
     if($phase -in 'layout-read','archive-read'){
@@ -80,6 +82,15 @@ foreach ($phase in $phases){
         $test=Join-Path $copy 'PinSmoke.exe'
     }
     $source=$null
+    if($AccessibleOnly){
+        $chrome=Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+        if(!(Test-Path -LiteralPath $chrome)){throw 'Chrome required for the accessible capture fixture'}
+        $html=Join-Path $run 'accessible.html'
+        Set-Content -LiteralPath $html -Value '<!doctype html><title>FlyPin Accessible Capture Fixture</title><button style="position:absolute;left:110px;top:30px;width:185px;height:98px">FlyPin sample</button>' -Encoding utf8
+        $profile=Join-Path $run 'chrome-test-profile'
+        $args='--user-data-dir="'+$profile+'" --force-renderer-accessibility --no-first-run --no-default-browser-check --disable-background-networking --disable-features=ChromeWhatsNewUI --window-position=30,30 --window-size=720,440 --app="'+([Uri]$html).AbsoluteUri+'"'
+        $source=Start-Process -FilePath $chrome -ArgumentList $args -PassThru
+    }
     if($RecordingInkOnly){
         $ready=Join-Path $run 'target.txt'
         if(Test-Path -LiteralPath $ready){Remove-Item -LiteralPath $ready}
@@ -87,6 +98,19 @@ foreach ($phase in $phases){
     }
     try{
         $p=[Diagnostics.Process]::Start($test,($phase+' "'+$run+'"'))
+        if($phase -eq 'crash-write'){
+            $ready=Join-Path $run 'kill-ready.txt'
+            $timeout=[Diagnostics.Stopwatch]::StartNew()
+            while(!(Test-Path -LiteralPath $ready) -and !$p.HasExited -and $timeout.Elapsed.TotalSeconds -lt 14){Start-Sleep -Milliseconds 100}
+            if(!(Test-Path -LiteralPath $ready)){
+                if(!$p.HasExited){$p.Kill();$p.WaitForExit()}
+                $report=Join-Path $run 'error.txt'
+                if(Test-Path -LiteralPath $report){throw (Get-Content -LiteralPath $report -Raw)}
+                throw 'Crash checkpoint did not arrive'
+            }
+            $p.Kill();$p.WaitForExit()
+            continue
+        }
         if($OutputOnly){& (Join-Path $PSScriptRoot 'verify-pdf-printer.ps1') -TestProcess $p -RunDirectory $run}
         if(!$p.WaitForExit(45000)){$p.Kill();throw "Timed out during $phase in $run"}
         if($p.ExitCode){throw (Get-Content -Raw -Encoding utf8 (Join-Path $run 'error.txt'))}
@@ -150,6 +174,8 @@ if($RecordingInputOnly){Get-Content (Join-Path $run "recording-input.txt");$run;
 if($RecordingRecoveryOnly -or $CameraRecoveryOnly -or $EncoderRecoveryOnly){Get-Content (Join-Path $run "*-recovery.txt");$run;return}
 if($RecordingHardwareOnly){Get-Content (Join-Path $run "hardware-recording.txt");$run;return}
 if($RecordingInkOnly){Get-Content (Join-Path $run 'recording-*.txt');$run;return}
+if($PinCrashOnly){Get-Content -LiteralPath (Join-Path $run 'crash-pins.txt');$run;return}
+if($AccessibleOnly){Get-Content -LiteralPath (Join-Path $run 'accessible-capture.txt');$run;return}
 if($CaptureInkOnly){Get-Content (Join-Path $run 'capture-ink.txt');$run;return}
 Get-Content (Join-Path $run 'pin-ink.txt')
 if($PinInkOnly){$run;return}

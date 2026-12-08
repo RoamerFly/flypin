@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 internal static class ScrollSmoke
@@ -13,6 +14,14 @@ internal static class ScrollSmoke
     const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     [DllImport("user32")]
     static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+    delegate bool ScanWindow(IntPtr window,IntPtr state);
+    [DllImport("user32")] static extern bool EnumWindows(ScanWindow scan,IntPtr state);
+    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr window,ScanWindow scan,IntPtr state);
+    [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr window,out int pid);
+    [DllImport("user32")] static extern int GetDlgCtrlID(IntPtr window);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window,StringBuilder text,int length);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr w,string text);
+    [DllImport("user32")] static extern bool PostMessage(IntPtr window,int message,IntPtr w,IntPtr l);
     static string output;
     static void Check(bool result, string text)
     {
@@ -27,6 +36,46 @@ internal static class ScrollSmoke
             Application.DoEvents();
             System.Threading.Thread.Sleep(10);
         }
+    }
+    static void SaveSplitPdf(Form controller, string path)
+    {
+        int pid=Process.GetCurrentProcess().Id;
+        var watch=Stopwatch.StartNew();
+        using (var timer=new Timer {Interval=90})
+        {
+            timer.Tick+=(s,e)=>{
+                IntPtr field=IntPtr.Zero,save=IntPtr.Zero;
+                EnumWindows((h,l)=>{
+                    int owner;
+                    GetWindowThreadProcessId(h,out owner);
+                    if(owner!=pid) return true;
+                    EnumChildWindows(h,(child,state)=>{
+                        int id=GetDlgCtrlID(child);
+                        if(id==1001)
+                        {
+                            var value=new StringBuilder(128);
+                            GetWindowText(child,value,value.Capacity);
+                            if(value.ToString().StartsWith("长截图",StringComparison.Ordinal)) field=child;
+                        }
+                        if(id==1) save=child;
+                        return field==IntPtr.Zero || save==IntPtr.Zero;
+                    },IntPtr.Zero);
+                    if(field!=IntPtr.Zero && save!=IntPtr.Zero) return false;
+                    field=save=IntPtr.Zero;
+                    return true;
+                },IntPtr.Zero);
+                Check(watch.ElapsedMilliseconds<4000,"long PDF saved-file dialog missing");
+                if(field==IntPtr.Zero || save==IntPtr.Zero) return;
+                timer.Stop();
+                SendMessage(field,0xC,IntPtr.Zero,path);
+                SendMessage(field,0xB1,(IntPtr)(path.Length-1),(IntPtr)path.Length);
+                SendMessage(field,0x102,(IntPtr)path[path.Length-1],(IntPtr)1);
+                PostMessage(save,0xF5,IntPtr.Zero,IntPtr.Zero);
+            };
+            timer.Start();
+            ((Button)controller.Controls.Find("splitPdf",true).Single()).PerformClick();
+        }
+        Check(File.Exists(path) && controller.Visible,"long PDF did not save or closed its controller");
     }
     // A real window scrolls a document behind leading and trailing fixed bands.
     // The source bitmap is the independent oracle for every output pixel.
@@ -229,6 +278,7 @@ internal static class ScrollSmoke
                     }
                     state++;
                     driver.Stop();
+                    if(!horizontal) SaveSplitPdf(form,Path.Combine(output,"vertical-controller.pdf"));
                     ((Button)form.Controls.Find("done", true).Single()).PerformClick();
                 }
                 if (state == 4 && form.Controls.Find("progress", true)

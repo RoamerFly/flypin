@@ -34,7 +34,7 @@ internal sealed class HistoryWindow : AuroraWindow
     readonly PictureBox preview=new PictureBox {Name="preview",Dock=DockStyle.Fill,BackColor=Aurora.Night,SizeMode=PictureBoxSizeMode.Zoom};
     readonly Label detail=new Label {Name="detail",AutoEllipsis=true,Dock=DockStyle.Fill,ForeColor=Aurora.Muted,TextAlign=ContentAlignment.MiddleLeft};
     readonly Label count=new Label {Name="count",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
-    readonly SoftButton open,rename,export,remove;
+    readonly SoftButton open,rename,export,exportPdf,remove;
     Entry[] entries;
     bool filtering,exporting;
     readonly Timer thumbTimer=new Timer {Interval=65};
@@ -69,6 +69,7 @@ internal sealed class HistoryWindow : AuroraWindow
         open=Button(bar,"打开截图","open",()=>{OpenFile=Selection()[0].PathName;DialogResult=DialogResult.OK;});
         open.Primary=true;
         export=Button(bar,"导出 PNG…","export",ChooseExport);
+        exportPdf=Button(bar,"导出 PDF…","exportPdf",ChoosePdf);
         rename=Button(bar,"重命名","rename",Rename);
         remove=Button(bar,"删除…","delete",Delete);
         list.DoubleClick+=(s,e)=>{if(open.Enabled) open.PerformClick();};
@@ -160,7 +161,7 @@ internal sealed class HistoryWindow : AuroraWindow
         int n=list.SelectedItems.Count;
         count.Text=string.Format("{0} / {1} 张　已选 {2} 张",list.Items.Count,entries.Length,n);
         rename.Enabled=open.Enabled=n==1;
-        remove.Enabled=export.Enabled=n>0;
+        remove.Enabled=export.Enabled=exportPdf.Enabled=n>0;
         if(n==0)
         {
             detail.Text=entries.Length==0 ? "截图完成后会出现在这里" : "没有符合条件的截图";
@@ -206,6 +207,30 @@ internal sealed class HistoryWindow : AuroraWindow
     {
         using(var picker=new FolderBrowserDialog {Description="选择截图 PNG 的导出目录"})
             if(picker.ShowDialog(this)==DialogResult.OK) ExportTo(picker.SelectedPath);
+    }
+    async void ChoosePdf()
+    {
+        var selected=Selection();
+        string path;
+        using(var picker=new SaveFileDialog { Filter="PDF 文档|*.pdf",FileName="截图历史" })
+        {
+            if(picker.ShowDialog(this)!=DialogResult.OK) return;
+            path=picker.FileName;
+        }
+        exporting=true;Controls[0].Enabled=false;
+        try
+        {
+            await Task.Run(()=>ExportPdf(path,selected.Select(item=>item.PathName).ToArray()));
+            detail.Text="已导出 "+selected.Length+" 页 PDF";
+        }
+        catch(Exception ex){ JadeDialog.Show(this,ex.Message,"导出截图 PDF"); }
+        finally { exporting=false;Controls[0].Enabled=true; }
+    }
+    internal static void ExportPdf(string path, string[] sources)
+    {
+        ImagePdf.SavePages(path,sources.Length,index=>{
+            using(var review=Review.Load(sources[index])) return review.Sheet();
+        });
     }
     async void ExportTo(string dir)
     {

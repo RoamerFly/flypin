@@ -196,6 +196,41 @@ internal static class AnnotationSmoke
         using (var g = Graphics.FromImage(source)) g.Clear(Color.FromArgb(238, 243, 240));
         Call(app, "OpenImage", source, "测试图");
         canvas.Refresh();
+        Press("曲线");
+        Click(32,80);Click(106,40);Click(162,114);
+        Key(Keys.Enter);
+        Check(Model.Info.Marks.Single().Kind=="curve","curve signoff");
+        Press("选择");
+        Click(106,40);Drag(106,40,106,65);
+        Check(Model.Info.Marks.Single().Stroke[1]==new Point(106,65),"editable curve node");
+        Key(Keys.Control|Keys.Z);Key(Keys.Control|Keys.Z);
+        Press("箭头");
+        Drag(30,68,108,68);
+        Press("选择");Click(65,68);
+        using(var solid=Model.Image(false))
+        using(var timer=new Timer {Interval=60})
+        {
+            timer.Tick+=(s,e)=>{
+                var editor=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="编辑标注");
+                if(editor==null) return;
+                timer.Stop();
+                var choice=Children(editor).Single(c=>c.AccessibleName=="箭头样式");
+                choice.GetType().GetProperty("SelectedIndex").SetValue(choice,2,null);
+                ((Button)editor.AcceptButton).PerformClick();
+            };
+            timer.Start();
+            Press("编辑样式");
+            Check(Model.Info.Marks.Single().ArrowStyle==2,"double-ended arrow style");
+            using(var both=Model.Image(false))
+            {
+                int differences=0;
+                for(int y=50;y<85;y++) for(int x=15;x<52;x++)
+                    if(both.GetPixel(x,y).ToArgb()!=solid.GetPixel(x,y).ToArgb()) differences++;
+                Check(differences>10,"second arrowhead did not render");
+                both.Save(Path.Combine(output,"arrow-style.png"),ImageFormat.Png);
+            }
+        }
+        Key(Keys.Control|Keys.Z);Key(Keys.Control|Keys.Z);
         Press("折线");
         Click(30, 40);
         Click(100, 75);
@@ -349,7 +384,8 @@ internal static class AnnotationSmoke
                           "deletion and contiguous numbering, undo/redo, reversible clear, redo invalidation on new " +
                           "edit, PNG pixel equality, spotlight alpha and brightness, baseline autosave and " +
                           "relocated second-process reopening with identical spotlight, watermark and magnifier pixels; " +
-                          "edited watermark opacity and magnification, with shaped-source sampling clipped.");
+                          "edited watermark opacity and magnification, with shaped-source sampling clipped; " +
+                          "created and moved a curve node and verified the second arrowhead pixels.");
     }
     [STAThread]
     public static int Main(string[] args)

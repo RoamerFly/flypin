@@ -377,7 +377,7 @@ internal partial class Selector : Form
         var h = Find(current);
         var win = Desktop.Bounds(h);
         if (elements && previous == null)
-            win = Desktop.ElementAt(h, new Point(desktop.X + current.X, desktop.Y + current.Y));
+            win = ElementBounds(h, new Point(desktop.X + current.X, desktop.Y + current.Y));
         var r = Rectangle.Intersect(desktop, win);
         if (previous != null)
         {

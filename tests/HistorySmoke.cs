@@ -32,7 +32,7 @@ internal static partial class PinSmoke
             Drag(f.Controls.Find("captureInkCanvas",true).Single(),0x201,1,new Point(25,18),new Point(93,68));
             HitButton(f,save ? "actionSave" : "actionEdit");
         });
-        if(save) SaveWithPicker(()=>Call(app,"CaptureNew"),"history-source.png");
+        if(save) SaveWithPicker(()=>Call(app,"CaptureNew"),"history-source.png",100,false,"FlyPin-");
         else Call(app,"CaptureNew");
     }
     static void HistoryManager(Action<Form> inspect)
@@ -108,6 +108,8 @@ internal static partial class PinSmoke
                 WindowImage(w,"history-window.png");
                 list.Focus();Key(w,Keys.Control|Keys.A);
                 Check(list.SelectedItems.Count==3,"select filtered records");
+                SaveWithPicker(()=>HitButton(w,"exportPdf"),"history-pages.pdf",100,false,"截图历史");
+                HistoryPump(()=>!(bool)Field(w,"exporting") && w.Controls.Find("detail",true).Single().Text.Contains("3 页"));
                 string dest=Directory.CreateDirectory(Path.Combine(output,"批量导出")).FullName;
                 HistoryExport(w,dest);HistoryExport(w,dest);
                 Check(Directory.GetFiles(dest,"*.png").Length==6 && Directory.GetFiles(dest,"*_1.png").Length==3,"batch export collisions");
@@ -123,6 +125,17 @@ internal static partial class PinSmoke
             SetHistoryLimits(0,2);
             HistoryCapture(c,false);
             Check(Directory.GetFiles(dir,"*.flypin").Length==3 && File.ReadAllLines(regions).Length==2,"independent retention");
+            var save=app.GetType().GetMethod("SaveLongPdf",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
+            foreach(bool horizontal in new[]{false,true})
+            using(var longImage=new Bitmap(horizontal ? 3400 : 160,horizontal ? 160 : 3400))
+            {
+                using(var graphics=Graphics.FromImage(longImage))
+                    for(int i=0;i<3;i++)
+                        graphics.FillRectangle(new[]{Brushes.Maroon,Brushes.Green,Brushes.Navy}[i],
+                            horizontal ? new Rectangle(i*1600,0,1600,160) : new Rectangle(0,i*1600,160,1600));
+                string name=horizontal ? "long-horizontal.pdf" : "long-vertical.pdf";
+                save.Invoke(null,new object[]{Path.Combine(output,name),longImage,horizontal});
+            }
             File.WriteAllText(Path.Combine(output,"history-write.txt"),"PASS: original 0.19 fixture preview/rename/date and name searches; annotated direct-save history restored as editable; two native batch exports produced six PNGs; independent image and region retention.");
             return;
         }

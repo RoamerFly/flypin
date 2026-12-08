@@ -8,6 +8,7 @@ public partial class Mark
 {
     internal bool CanEditStyle { get { return Kind != "ignore" && Kind != "spotlight"; } }
     internal bool IsRedaction { get { return Kind == "cover" || Kind == "mosaic"; } }
+    internal bool HasNodes { get { return Kind == "polyline" || Kind == "curve"; } }
     internal Font TextFont()
     {
         return new Font("Microsoft YaHei UI",TextSize,Kind == "watermark" ? FontStyle.Bold : FontStyle.Regular,GraphicsUnit.Pixel);
@@ -27,6 +28,14 @@ public partial class Mark
         {
             using (var font = TextFont()) return new RectangleF(
                 A, graphics.MeasureString(Text ?? "", font));
+        }
+        if (Kind == "curve" && Stroke != null && Stroke.Length > 2)
+        {
+            using (var path = new GraphicsPath())
+            {
+                path.AddCurve(Stroke);
+                return path.GetBounds();
+            }
         }
         if (Stroke != null && Stroke.Length > 0)
             return Rectangle.FromLTRB(Stroke.Min(p => p.X), Stroke.Min(p => p.Y), Stroke.Max(p => p.X),
@@ -48,8 +57,11 @@ public partial class Mark
             pen.LineJoin = LineJoin.Round;
             if (Kind == "arrow")
                 path.AddLine(A, B);
-            else if ((Kind == "polyline" || Kind == "pen") && Stroke != null && Stroke.Length > 1)
-                path.AddLines(Stroke);
+            else if ((HasNodes || Kind == "pen") && Stroke != null && Stroke.Length > 1)
+            {
+                if (Kind == "curve" && Stroke.Length > 2) path.AddCurve(Stroke);
+                else path.AddLines(Stroke);
+            }
             else if (rect.Width <= 0 || rect.Height <= 0)
                 path.AddLine(A, B);
             else if (Kind == "ellipse")

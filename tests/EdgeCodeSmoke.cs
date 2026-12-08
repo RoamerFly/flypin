@@ -47,9 +47,11 @@ internal static partial class PinSmoke
         var zxing=Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/lib/zxing.dll"));
         Type writerType=zxing.GetType("ZXing.BarcodeWriter");
         foreach(var item in new[]{new[]{"CODE_128","FLYPIN-2026"},new[]{"EAN_13","5901234123457"},
-                                 new[]{"DATA_MATRIX","FlyPin-42"},new[]{"QR_CODE","FlyPin-42"}})
+                                 new[]{"DATA_MATRIX","FlyPin-42"},new[]{"QR_CODE","FlyPin-42"},
+                                 new[]{"AZTEC","FLYPIN-AZTEC"},new[]{"PDF_417","FLYPIN-PDF417"},
+                                 new[]{"MSI","1234566"},new[]{"MSI","1234567"}})
         {
-            bool linear=item[0]=="CODE_128" || item[0]=="EAN_13";
+            bool linear=item[0]=="CODE_128" || item[0]=="EAN_13" || item[0]=="MSI";
             var writer=Activator.CreateInstance(writerType);
             var format=writerType.GetProperty("Format");
             format.SetValue(writer,Enum.Parse(format.PropertyType,item[0]),null);
@@ -67,7 +69,19 @@ internal static partial class PinSmoke
                     review.GetType().GetField("Before").SetValue(review,new Bitmap(padded));
                     Call(app,"Replace",review,true);
                     OnLayoutWindow(f=>f.Text=="条码内容",f=>{
-                        Check(Children(f).OfType<TextBox>().Single().Text==item[1],"decoded "+item[0]);
+                        var field=Children(f).OfType<TextBox>().Single();
+                        if(item[0]=="MSI")
+                        {
+                            var mode=f.Controls.Find("barcodeMode",true).Single();
+                            var selected=mode.GetType().GetProperty("SelectedIndex");
+                            selected.SetValue(mode,1,null);
+                            Check(field.Text==item[1],"decoded MSI including check digit");
+                            selected.SetValue(mode,2,null);
+                            Check(field.Text==(item[1]=="1234566" ? item[1] : ""),"MSI verification result for "+item[1]);
+                            if(item[1]=="1234567"){f.Close();return;}
+                        }
+                        else Check(field.Text==item[1],"decoded "+item[0]+" as "+field.Text);
+                        Check(f.Controls.Find("barcodeFormat",true).Single().Text==item[0],"displayed incorrect barcode type");
                         f.Close();
                     });
                     Call(app,"ReadCode");
@@ -75,6 +89,6 @@ internal static partial class PinSmoke
                 }
             }
         }
-        File.WriteAllText(Path.Combine(output,"codes.txt"),"PASS: workbench barcode dialog returned independently specified strings from rotated CODE_128, EAN_13, DATA_MATRIX and QR_CODE images.");
+        File.WriteAllText(Path.Combine(output,"codes.txt"),"PASS: format and text from rotated Code 128, EAN-13, Data Matrix, QR, Aztec, PDF417 and MSI, including MSI raw and verified Mod 10 modes.");
     }
 }

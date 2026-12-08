@@ -18,6 +18,7 @@ public partial class Mark
     public bool CustomFill;
     public int OpacityPercent = 45;
     public int Magnification = 2;
+    public int ArrowStyle;
     public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
     public float TextSize = 16.603f;
 }
@@ -211,10 +212,11 @@ public partial class Review : IDisposable
                     using (var dot = new SolidBrush(ink))
                         g.FillEllipse(dot,m.A.X-pen.Width/2,m.A.Y-pen.Width/2,pen.Width,pen.Width);
                 }
-                else if ((m.Kind == "pen" || m.Kind == "polyline") && m.Stroke != null && m.Stroke.Length > 1)
+                else if ((m.Kind == "pen" || m.HasNodes) && m.Stroke != null && m.Stroke.Length > 1)
                 {
                     pen.LineJoin = LineJoin.Round;
-                    g.DrawLines(pen, m.Stroke);
+                    if (m.Kind == "curve" && m.Stroke.Length > 2) g.DrawCurve(pen,m.Stroke);
+                    else g.DrawLines(pen,m.Stroke);
                 }
                 else if (m.Kind == "highlight")
                 {
@@ -233,7 +235,16 @@ public partial class Review : IDisposable
                 else if (m.Kind == "arrow")
                 {
                     pen.EndCap = LineCap.ArrowAnchor;
-                    g.DrawLine(pen, m.A, m.B);
+                    if (m.ArrowStyle == 2) pen.StartCap=LineCap.ArrowAnchor;
+                    if (m.ArrowStyle == 1)
+                    {
+                        using (var open = new AdjustableArrowCap(3,4,false))
+                        {
+                            pen.CustomEndCap=open;
+                            g.DrawLine(pen,m.A,m.B);
+                        }
+                    }
+                    else g.DrawLine(pen,m.A,m.B);
                 }
                 else if (m.Kind == "text" || m.Kind == "watermark")
                 {

@@ -17,6 +17,7 @@ internal partial class Canvas
     readonly HashSet<Mark> erased = new HashSet<Mark>();
     bool erasing;
     Point eraseLast;
+    bool NodeTool { get { return Tool == "polyline" || Tool == "curve"; } }
     internal void SelectMark(Mark mark)
     {
         Selected = mark;
@@ -97,7 +98,7 @@ internal partial class Canvas
     }
     int HitNode(Point p)
     {
-        if (Selected == null || Selected.Kind != "polyline" || Selected.Stroke == null)
+        if (Selected == null || !Selected.HasNodes || Selected.Stroke == null)
             return -1;
         for (int i = 0; i < Selected.Stroke.Length; i++)
         {
@@ -143,7 +144,7 @@ internal partial class Canvas
     {
         if (stroke.Count >= 2 && Added != null)
             Added(
-                new Mark { Kind = "polyline", A = stroke[0], B = stroke[stroke.Count - 1], Stroke = stroke.ToArray() });
+                new Mark { Kind = Tool, A = stroke[0], B = stroke[stroke.Count - 1], Stroke = stroke.ToArray() });
         stroke.Clear();
         Invalidate();
     }
@@ -154,7 +155,7 @@ internal partial class Canvas
             ResetGesture();
             return true;
         }
-        if (Tool != "polyline" || stroke.Count == 0)
+        if (!NodeTool || stroke.Count == 0)
             return false;
         if (keys == Keys.Enter)
             FinishLine();
@@ -186,11 +187,13 @@ internal partial class Canvas
     }
     void PaintSelection(Graphics g, float zoom)
     {
-        if (Tool == "polyline" && stroke.Count > 0)
+        if (NodeTool && stroke.Count > 0)
         {
             using (var pen = new Pen(Aurora.Mint, 2 / zoom))
             {
-                if (stroke.Count > 1)
+                if (Tool == "curve" && stroke.Count > 2)
+                    g.DrawCurve(pen,stroke.ToArray());
+                else if (stroke.Count > 1)
                     g.DrawLines(pen, stroke.ToArray());
                 g.DrawLine(pen, stroke[stroke.Count - 1], last);
             }
@@ -202,7 +205,7 @@ internal partial class Canvas
         bounds.Inflate(4 / zoom, 4 / zoom);
         using (var pen = new Pen(Aurora.Mint, 1 / zoom) { DashStyle = DashStyle.Dash })
             g.DrawRectangle(pen, bounds.X, bounds.Y, bounds.Width, bounds.Height);
-        if (mark.Kind == "polyline" && mark.Stroke != null)
+        if (mark.HasNodes && mark.Stroke != null)
             using (var fill = new SolidBrush(Aurora.Mint)) foreach (var p in mark.Stroke)
                 g.FillRectangle(fill, p.X - 3 / zoom, p.Y - 3 / zoom, 6 / zoom, 6 / zoom);
     }

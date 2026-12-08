@@ -14,6 +14,14 @@ on:
       - tests/AnnotationSmoke.cs
       - tests/verify-annotations.ps1
       - tests/CaptureInkSmoke.cs
+      - AccessibleCapture.cs
+      - LongWindow.cs
+      - HistoryWindow.cs
+      - ImagePdf.cs
+      - PinSession.cs
+      - tests/DesktopExtensionsSmoke.cs
+      - tests/EdgeCodeSmoke.cs
+      - tests/HistorySmoke.cs
       - Recognition.cs
       - ScreenshotChat.cs
       - ChatTranscript.cs
@@ -115,3 +123,10 @@ jobs:
       - name: Verify annotation styles, transparency and saved baseline reopening
         shell: pwsh
         run: ./tests/verify-annotations.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP "annotation-checks")
+      - name: Verify pin checkpoints, barcode formats and PDF export
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "desktop-extensions"
+          ./tests/verify-pins.ps1 -PinCrashOnly -OutputDirectory $out
+          ./tests/verify-pins.ps1 -EdgeCodeOnly -OutputDirectory $out
+          ./tests/verify-pins.ps1 -HistoryOnly -OutputDirectory $out

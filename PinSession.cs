@@ -27,6 +27,9 @@ public class PinRecord
 internal partial class Workbench
 {
     readonly List<PinRecord> closedPins = new List<PinRecord>();
+    static readonly XmlSerializer pinSerializer = new XmlSerializer(typeof(List<PinRecord>));
+    byte[] savedPinMetadata;
+    byte[][] savedPinPhotos;
     static string PinSessionPath
     {
         get {
@@ -92,36 +95,36 @@ internal partial class Workbench
         {
             if (File.Exists(path))
                 File.Delete(path);
+            savedPinMetadata = null;
+            savedPinPhotos = null;
             return;
         }
+        var records = pins.Where(pin=>!pin.IsLive).Select(RecordPin).Concat(closedPins).ToList();
+        byte[] metadata;
+        using (var xml = new MemoryStream())
+        {
+            pinSerializer.Serialize(xml,records);
+            metadata=xml.ToArray();
+        }
+        var photos = records.Select(record=>record.Photo).ToArray();
+        if (savedPinMetadata!=null && savedPinMetadata.SequenceEqual(metadata) && savedPinPhotos.SequenceEqual(photos) &&
+            File.Exists(path)) return;
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var records = new List<PinRecord>();
             using (var file = File.Create(temp)) using (var zip = new ZipArchive(file, ZipArchiveMode.Create))
             {
-                Action<PinRecord> write = record =>
-                {
-                    using (var s = zip.CreateEntry(records.Count + ".png", CompressionLevel.NoCompression).Open())
-                        s.Write(record.Photo, 0, record.Photo.Length);
-                    records.Add(record);
-                };
-                foreach (var pin in pins)
-                    if (!pin.IsLive)
-                    {
-                        var r = RecordPin(pin);
-                        write(r);
-                        r.Photo = null;
-                    }
-                foreach (var record in closedPins)
-                    write(record);
-                using (var s = zip.CreateEntry("pins.xml").Open()) new XmlSerializer(typeof(List<PinRecord>))
-                    .Serialize(s, records);
+                for (int i=0;i<photos.Length;i++)
+                    using (var s = zip.CreateEntry(i + ".png", CompressionLevel.NoCompression).Open())
+                        s.Write(photos[i],0,photos[i].Length);
+                using (var s = zip.CreateEntry("pins.xml").Open()) s.Write(metadata,0,metadata.Length);
             }
             if (File.Exists(path))
                 File.Replace(temp, path, null);
             else
                 File.Move(temp, path);
+            savedPinMetadata=metadata;
+            savedPinPhotos=photos;
         }
         finally
         {
@@ -140,7 +143,7 @@ internal partial class Workbench
             {
                 List<PinRecord> records;
                 using (var s = zip.GetEntry("pins.xml").Open()) records =
-                    (List<PinRecord>)new XmlSerializer(typeof(List<PinRecord>)).Deserialize(s);
+                    (List<PinRecord>)pinSerializer.Deserialize(s);
                 for (int i = 0; i < records.Count; i++)
                 {
                     var record = records[i];
@@ -177,11 +180,19 @@ internal partial class Workbench
     internal void EnablePinSession()
     {
         bool loaded = true;
+        var checkpoint = new Timer { Interval=3000 };
+        checkpoint.Tick += (s,e) => {
+            if (!loaded || busy || exit || pins.Any(pin=>pin.Capture || pin.Controls.Cast<Control>().Any(c=>c.Capture))) return;
+            try { SavePins(); }
+            catch (Exception error) { status.Text="贴图恢复点保存失败："+error.Message; }
+        };
+        Disposed += (s,e) => checkpoint.Dispose();
         Shown += (s, e) =>
         {
             try
             {
                 LoadPins();
+                checkpoint.Start();
             }
             catch (Exception ex)
             {

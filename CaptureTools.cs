@@ -22,30 +22,46 @@ internal partial class Workbench
     }
     static internal string DecodeCode(Bitmap image)
     {
+        var result = ScanCode(image,0);
+        return result == null ? null : result.Text;
+    }
+    static ZXing.Result ScanCode(Bitmap image,int mode)
+    {
         var reader = new ZXing.BarcodeReader { AutoRotate = true };
         reader.Options.TryHarder = true;
-        var result = reader.Decode(image);
-        return result == null ? null : result.Text;
+        if(mode!=0)
+        {
+            reader.Options.PossibleFormats = new[] { ZXing.BarcodeFormat.MSI };
+            reader.Options.AssumeMSICheckDigit=mode==2;
+        }
+        return reader.Decode(image);
     }
     void ReadCode()
     {
         using (var source = review.Image(true))
         {
-            string text = DecodeCode(source);
-            if (text == null)
-            {
-                JadeDialog.Show(this, "选区中未识别到二维码或条码。", "条码识别");
-                return;
-            }
-            using (var dialog = new AuroraWindow { Banner = "条码内容", Padding = new Padding(10), Text = "条码内容", ClientSize = new Size(460, 200),
+            using (var dialog = new AuroraWindow { Banner = "条码内容", Padding = new Padding(10), Text = "条码内容", ClientSize = new Size(460, 250),
                                            StartPosition = FormStartPosition.CenterParent, Icon = Icon })
             {
-                var field = new TextBox { Multiline = true, Text = text, Dock = DockStyle.Fill, ReadOnly = true,
+                var field = new TextBox { Multiline = true, Dock = DockStyle.Fill, ReadOnly = true,
                                           ScrollBars = ScrollBars.Vertical };
+                var mode = new JadeSelect("自动检测常见码制","MSI（校验位作为内容）","MSI（验证 Mod 10）") {
+                    Name="barcodeMode", AccessibleName="条码识别模式",Dock=DockStyle.Top,Height=34 };
+                var info = new Label { Name="barcodeFormat",Dock=DockStyle.Top,Height=25 };
                 var copy = new SoftButton { Text = "复制内容", Dock = DockStyle.Bottom, Height = 38, Primary = true };
-                copy.Click += (s, e) => Clipboard.SetText(text);
+                Action read = () => {
+                    var result = ScanCode(source,mode.SelectedIndex);
+                    field.Text=result==null ? "" : result.Text;
+                    info.Text=result==null ? "未识别到匹配的二维码或条码" : result.BarcodeFormat.ToString();
+                    copy.Enabled=result!=null && result.Text.Length>0;
+                };
+                copy.Click += (s, e) => Clipboard.SetText(field.Text);
+                mode.SelectedIndexChanged += (s,e) => read();
                 dialog.Controls.Add(new JadeField(field));
                 dialog.Controls.Add(copy);
+                dialog.Controls.Add(info);
+                dialog.Controls.Add(mode);
+                read();
                 dialog.ShowDialog(this);
             }
         }

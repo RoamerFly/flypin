@@ -39,6 +39,7 @@ internal partial class Selector
         AddInkOption("椭圆", "ellipse");
         AddInkOption("箭头", "arrow");
         AddInkOption("折线", "polyline");
+        AddInkOption("曲线", "curve");
         AddInkOption("画笔", "pen");
         AddInkOption("文字", "text");
         AddInkOption("序号", "number");

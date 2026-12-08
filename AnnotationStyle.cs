@@ -93,6 +93,13 @@ internal partial class Workbench
                 };
                 row(label,new JadeStepper(number,label));
             }
+            if (mark.Kind == "arrow")
+            {
+                var style = new JadeSelect("实心箭头","线形箭头","双向箭头") {
+                    AccessibleName="箭头样式", SelectedIndex=Math.Max(0,Math.Min(2,mark.ArrowStyle)) };
+                style.SelectedIndexChanged += (s,e) => mark.ArrowStyle=style.SelectedIndex;
+                row("箭头样式",style);
+            }
             if (text)
             {
                 var value = new TextBox { Text = mark.Text, Multiline = true, ScrollBars = ScrollBars.Vertical };
@@ -113,7 +120,7 @@ internal partial class Workbench
         if (mark.Width == original.Width && mark.BlockSize == original.BlockSize &&
             mark.TextSize == original.TextSize && mark.Text == original.Text && mark.ColorArgb == original.ColorArgb &&
             mark.CustomFill == original.CustomFill && mark.OpacityPercent == original.OpacityPercent &&
-            mark.Magnification == original.Magnification)
+            mark.Magnification == original.Magnification && mark.ArrowStyle == original.ArrowStyle)
             return null;
         return mark;
     }

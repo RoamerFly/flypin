@@ -212,7 +212,7 @@ internal partial class Canvas : Control
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (Tool == "polyline" && e.Button == MouseButtons.Right)
+        if (NodeTool && e.Button == MouseButtons.Right)
         {
             FinishLine();
             return;
@@ -224,7 +224,7 @@ internal partial class Canvas : Control
         Focus();
         if (Tool == "eraser") { BeginErase(e.Location); return; }
         if (Tool == "select") { BeginMove(first); return; }
-        if (Tool == "polyline")
+        if (NodeTool)
         {
             if (stroke.Count == 0 || stroke[stroke.Count-1] != first) stroke.Add(first);
             if (e.Clicks >= 2) FinishLine();
@@ -256,7 +256,7 @@ internal partial class Canvas : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         if (erasing) { SweepErase(e.Location); return; }
-        if (moving || (Tool == "polyline" && stroke.Count > 0))
+        if (moving || (NodeTool && stroke.Count > 0))
         {
             last = Map(e.Location);
             if (moving) preview = Selected.Shifted(first,ConstrainMove(last),Model.Before.Size,node);
@@ -425,6 +425,7 @@ internal partial class Workbench : Form
         ToolButton("选择", "select", () => SetTool("select", "单击选择标注，拖动可移动；选中折线后可拖动节点。"));
         ToolButton("箭头", "arrow", () => SetTool("arrow", "拖动绘制箭头"));
         ToolButton("折线", "polyline", () => SetTool("polyline", "单击添加节点，双击、右键或 Enter 完成，Esc 取消。"));
+        ToolButton("曲线", "curve", () => SetTool("curve", "单击添加节点，双击、右键或 Enter 完成，Esc 取消。"));
         ToolButton("矩形", "box", () => SetTool("box", "拖动绘制矩形"));
         ToolButton("文字", "text", () => SetTool("text", "点击图像输入文字"));
         foreach (var pair in new[] { new[] { "ellipse", "椭圆" }, new[] { "pen", "画笔" }, new[] { "number", "序号" },
