@@ -70,17 +70,28 @@ internal static class Program
             }
         }
         bool first;
+        string pinFile = args.Length==2 && args[0]=="--pin-file" ? args[1] : null;
         using (var mutex = new Mutex(true, "Local\\FlyPin.Desktop", out first))
         {
             if (!first)
             {
+                if(pinFile!=null)
+                {
+                    if(PinFileReceiver.Forward(pinFile)) return 0;
+                    JadeDialog.Show("未能将图片发送给正在运行的 FlyPin。","FlyPin 图片贴图");
+                    return 1;
+                }
                 JadeDialog.Show("FlyPin 已在运行，双击托盘图标打开。", "FlyPin");
                 return 0;
             }
             using (var app = new Workbench())
             {
+                if(pinFile!=null) app.Shown+=(s,e)=>{app.Hide();app.QueueImageFile(pinFile);};
                 app.EnablePinSession();
-                Application.Run(app);
+                PinFileReceiver receiver=null;
+                app.Shown+=(s,e)=>receiver=new PinFileReceiver(app.QueueImageFile);
+                try { Application.Run(app); }
+                finally { if(receiver!=null) receiver.Dispose(); }
             }
         }
         return 0;

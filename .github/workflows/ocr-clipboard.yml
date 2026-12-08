@@ -19,6 +19,9 @@ on:
       - HistoryWindow.cs
       - ImagePdf.cs
       - PinSession.cs
+      - PinAnimation.cs
+      - ExplorerIntegration.cs
+      - tests/AnimatedPinSmoke.cs
       - tests/DesktopExtensionsSmoke.cs
       - tests/EdgeCodeSmoke.cs
       - tests/HistorySmoke.cs
@@ -130,3 +133,6 @@ jobs:
           ./tests/verify-pins.ps1 -PinCrashOnly -OutputDirectory $out
           ./tests/verify-pins.ps1 -EdgeCodeOnly -OutputDirectory $out
           ./tests/verify-pins.ps1 -HistoryOnly -OutputDirectory $out
+      - name: Verify GIF playback, session restoration and Explorer command registration
+        shell: pwsh
+        run: ./tests/verify-pins.ps1 -AnimatedOnly -OutputDirectory (Join-Path $env:RUNNER_TEMP "animated-pins")

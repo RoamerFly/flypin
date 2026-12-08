@@ -480,6 +480,7 @@ internal static partial class PinSmoke
                                      else if(args[0]=="edges") PinEdgeChecks();
                                      else if(args[0]=="crash-write") CrashPinWriter();
                                      else if(args[0]=="crash-read") CrashPinReader();
+                                     else if(args[0]=="animated-write" || args[0]=="animated-read") AnimatedPinChecks(args[0]=="animated-read");
                                      else if(args[0]=="accessible-capture") AccessibleCaptureChecks(asm);
                                      else if(args[0]=="codes") BarcodeChecks();
                                      else if(args[0]=="ocr-denied") DeniedOcrChecks();

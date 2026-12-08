@@ -37,7 +37,7 @@ internal sealed partial class Pin : Form
     Bitmap Source
     {
         get {
-            return oriented ?? original;
+            return oriented ?? animationFrame ?? original;
         }
     }
     Rectangle View
@@ -71,6 +71,10 @@ internal sealed partial class Pin : Form
         var annotate = ActionItem(menu.Items, "贴图标注", "Space", TogglePinEditor);
         var showMarks = ActionItem(menu.Items, "显示标注", "H", ToggleMarkVisibility);
         var freeze = ActionItem(menu.Items, "转为图片贴图", "", Freeze);
+        var playback = ActionItem(menu.Items,"暂停动图","",()=>{
+            animationPaused=!animationPaused;
+            UpdateAnimationTimer();
+        });
         effects = new ToolStripMenuItem("图像处理");
         menu.Items.Add(effects);
         effects.DropDown.Renderer = menu.Renderer;
@@ -103,7 +107,9 @@ internal sealed partial class Pin : Form
             lockedItem.Checked = locked;
             throughItem.Checked = through;
             thumbnailItem.Checked = !crop.IsEmpty;
-            freeze.Visible = live != null;
+            freeze.Visible = live != null || animation!=null;
+            playback.Visible=animation!=null;
+            playback.Text=animationPaused ? "播放动图" : "暂停动图";
             annotate.Visible = CanAnnotate;
             annotate.Checked = EditingPin;
             showMarks.Visible = CanAnnotate && ink.Info.Marks.Count != 0;
@@ -141,6 +147,16 @@ internal sealed partial class Pin : Form
     }
     void Freeze()
     {
+        if (animation!=null)
+        {
+            var still = (Bitmap)(animationFrame ?? original).Clone();
+            DisposeAnimation();
+            original.Dispose();
+            original=still;
+            RefreshOrientation();
+            Invalidate();
+            return;
+        }
         if (live == null)
             return;
         var frame = live.CaptureFrame();
@@ -166,6 +182,9 @@ internal sealed partial class Pin : Form
         r.Files = files;
         r.Marks = ink.Info.Marks.Count == 0 ? null : ink.Info.Marks.ConvertAll(m => m.Copy()).ToArray();
         r.MarksHidden = marksHidden;
+        r.Animation = animation==null ? null : animation.Bytes;
+        r.AnimationPaused=animation!=null && animationPaused;
+        if (r.AnimationPaused) r.AnimationFrame=animation.Frame;
         r.SelectedFile = selectedFile;
         r.ColorText = colorText;
         if (plainText != null) r.TextUtf8 = System.Text.Encoding.UTF8.GetBytes(plainText);
@@ -310,7 +329,7 @@ internal sealed partial class Pin : Form
         }
         if (rotation != 0 || mirror)
         {
-            if (next == null) next = (Bitmap)original.Clone();
+            if (next == null) next = (Bitmap)(animationFrame ?? original).Clone();
             next.RotateFlip((RotateFlipType)(rotation + (mirror ? 4 : 0)));
         }
         if (oriented != null)
@@ -363,7 +382,7 @@ internal sealed partial class Pin : Form
     }
     void Copy(bool raw)
     {
-        using (var image = raw ? (Bitmap)original.Clone() : Snapshot()) CopyToClipboard(image);
+        using (var image = raw ? (Bitmap)(animationFrame ?? original).Clone() : Snapshot()) CopyToClipboard(image);
     }
     internal static void CopyToClipboard(Bitmap image)
     {
@@ -394,7 +413,7 @@ internal sealed partial class Pin : Form
         using (var picker =
                    new SaveFileDialog {
                        Filter = "PNG 图片|*.png", FileName = raw ? "贴图原图" : "贴图"
-                   }) if (picker.ShowDialog(this) == DialogResult.OK) using (var image = raw ? (Bitmap)original.Clone()
+                   }) if (picker.ShowDialog(this) == DialogResult.OK) using (var image = raw ? (Bitmap)(animationFrame ?? original).Clone()
                                                                                              : Snapshot())
         {
             string target = picker.FileName, temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -759,6 +778,7 @@ internal sealed partial class Pin : Form
         if (disposing)
         {
             EndPinEditor();
+            DisposeAnimation();
             hover.Dispose();
             if (exitBar != null)
                 exitBar.Dispose();

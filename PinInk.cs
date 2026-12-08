@@ -13,7 +13,7 @@ internal sealed partial class Pin
     SoftButton undoInk, redoInk, styleInk, deleteInk;
     bool marksHidden;
 
-    bool CanAnnotate { get { return live == null && files == null && colorText == null && plainText == null && !through; } }
+    bool CanAnnotate { get { return live == null && animation == null && files == null && colorText == null && plainText == null && !through; } }
     bool EditingPin { get { return inkBar != null; } }
 
     internal void LoadMarks(IEnumerable<Mark> marks)

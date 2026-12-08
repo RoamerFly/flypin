@@ -160,7 +160,7 @@ public class Preferences
 internal partial class SettingsWindow : AuroraWindow
 {
     internal Preferences Draft;
-    internal bool AutoStart;
+    internal bool AutoStart, ExplorerMenu, ExplorerMenuChanged;
     readonly FlowLayoutPanel nav = new FlowLayoutPanel(), rows = new FlowLayoutPanel();
     sealed class SectionHeading : Label
     {
@@ -179,6 +179,7 @@ internal partial class SettingsWindow : AuroraWindow
     {
         Draft = current.Copy();
         AutoStart = autoStart;
+        ExplorerMenu = ExplorerIntegration.Installed();
         Text = "FlyPin 设置";
         Icon = Canvas.BrandIcon;
         Font = new Font("Microsoft YaHei UI", 9.5f);
@@ -245,6 +246,8 @@ internal partial class SettingsWindow : AuroraWindow
                          {
                              Draft = new Preferences();
                              AutoStart = false;
+                             if (ExplorerMenu) ExplorerMenuChanged=true;
+                             ExplorerMenu=false;
                              Display(page);
                          }
                      },
@@ -347,6 +350,10 @@ internal partial class SettingsWindow : AuroraWindow
             Group("启动与窗口");
             Switch("关闭主窗口时收至托盘", Draft.CloseToTray, b => Draft.CloseToTray = b);
             Switch("登录 Windows 后启动", AutoStart, b => AutoStart = b);
+            Switch("在资源管理器右键菜单中显示 FlyPin", ExplorerMenu, b => {
+                ExplorerMenu=b;
+                ExplorerMenuChanged=true;
+            });
             Group("全局快捷键");
             Switch("启用全局快捷键", Draft.Hotkeys, b => Draft.Hotkeys = b);
             Switch("全屏应用前台时暂停", Draft.PauseFullscreen, b => Draft.PauseFullscreen = b);
@@ -503,7 +510,7 @@ internal partial class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.33  ·  Windows x64");
+            Info("FlyPin  0.34  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

@@ -8,10 +8,14 @@ using System.Windows.Forms;
 
 internal partial class Workbench
 {
+    internal static readonly string[] PinImageExtensions = { ".jpg", ".jpeg", ".bmp", ".png", ".gif", ".tif", ".tiff", ".ico" };
+    internal static bool IsPinImagePath(string path)
+    {
+        return PinImageExtensions.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
+    }
     static Bitmap ImageFile(string path)
     {
-        string[] types = { ".jpg", ".jpeg", ".bmp", ".png", ".gif", ".tif", ".tiff", ".ico" };
-        if (!types.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) || !File.Exists(path))
+        if (!IsPinImagePath(path) || !File.Exists(path))
             return null;
         try
         {
@@ -39,6 +43,34 @@ internal partial class Workbench
             return null;
         }
     }
+    internal Pin PinImageFile(string path)
+    {
+        if (string.Equals(Path.GetExtension(path),".gif",StringComparison.OrdinalIgnoreCase))
+        {
+            PinAnimation gif=null;
+            try
+            {
+                var bytes=PinAnimation.Read(path);
+                if (bytes!=null) gif=new PinAnimation(bytes);
+                if (gif!=null)
+                {
+                    var pin=AddPin(gif.Snapshot());
+                    pin.ConfigureAnimation(gif,false);
+                    gif=null;
+                    pin.Show();
+                    status.Text="GIF 已置顶。可从右键菜单暂停或定格。";
+                    return pin;
+                }
+            }
+            catch (ArgumentException) { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            finally { if (gif!=null) gif.Dispose(); }
+        }
+        var image=ImageFile(path);
+        return image==null ? null : PinImage(image);
+    }
     internal Pin PinData(IDataObject data)
     {
         if (data != null && data.GetDataPresent(DataFormats.FileDrop))
@@ -48,9 +80,8 @@ internal partial class Workbench
             {
                 if (paths.Length == 1)
                 {
-                    var image = ImageFile(paths[0]);
-                    if (image != null)
-                        return PinImage(image);
+                    var image = PinImageFile(paths[0]);
+                    if (image != null) return image;
                 }
                 var files = AddPin(PinCards.FilesCard(paths, 0));
                 files.ConfigureFiles(paths, 0);

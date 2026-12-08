@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly,[switch]$AnimatedOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -9,7 +9,7 @@ Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
-$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs','TableSmoke.cs','MergedTableSmoke.cs','ServiceSmoke.cs','RecordingHardwareSmoke.cs','RecordingRecoverySmoke.cs','DesktopExtensionsSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs','TableSmoke.cs','MergedTableSmoke.cs','ServiceSmoke.cs','RecordingHardwareSmoke.cs','RecordingRecoverySmoke.cs','DesktopExtensionsSmoke.cs','AnimatedPinSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll "/r:$repo/env/lib/NAudio.dll" "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
@@ -50,6 +50,7 @@ if($RecordingInputOnly){$phases="recording-input"}
 if($CaptureInkOnly){$phases="capture-ink"}
 if($PinCrashOnly){$phases='crash-write','crash-read'}
 if($AccessibleOnly){$phases='accessible-capture'}
+if($AnimatedOnly){$phases='animated-write','animated-read'}
 foreach ($phase in $phases){
     $fixture=$null
     if($phase -in 'layout-read','archive-read'){
@@ -76,7 +77,7 @@ foreach ($phase in $phases){
         Copy-Item -LiteralPath (Split-Path $test) -Destination $copy -Recurse
         $test=Join-Path $copy 'PinSmoke.exe'
     }
-    if($phase -eq 'pin-ink-read'){
+    if($phase -in 'pin-ink-read','animated-read'){
         $copy=Join-Path $run '带标注贴图异地恢复'
         Copy-Item -LiteralPath (Split-Path $test) -Destination $copy -Recurse
         $test=Join-Path $copy 'PinSmoke.exe'
@@ -174,6 +175,7 @@ if($RecordingInputOnly){Get-Content (Join-Path $run "recording-input.txt");$run;
 if($RecordingRecoveryOnly -or $CameraRecoveryOnly -or $EncoderRecoveryOnly){Get-Content (Join-Path $run "*-recovery.txt");$run;return}
 if($RecordingHardwareOnly){Get-Content (Join-Path $run "hardware-recording.txt");$run;return}
 if($RecordingInkOnly){Get-Content (Join-Path $run 'recording-*.txt');$run;return}
+if($AnimatedOnly){Get-Content -LiteralPath (Join-Path $run 'animation.txt'),(Join-Path $run 'explorer-registration.txt');$run;return}
 if($PinCrashOnly){Get-Content -LiteralPath (Join-Path $run 'crash-pins.txt');$run;return}
 if($AccessibleOnly){Get-Content -LiteralPath (Join-Path $run 'accessible-capture.txt');$run;return}
 if($CaptureInkOnly){Get-Content (Join-Path $run 'capture-ink.txt');$run;return}

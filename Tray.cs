@@ -98,6 +98,7 @@ internal partial class Workbench
             var changedVision = prefs.VisionEndpoint != dialog.Draft.VisionEndpoint ||
                 prefs.VisionModel != dialog.Draft.VisionModel || prefs.ProtectedVisionKey != dialog.Draft.ProtectedVisionKey;
             prefs = dialog.Draft;
+            if(dialog.ExplorerMenuChanged) ExplorerIntegration.Apply(dialog.ExplorerMenu);
             if (changedVision && chat != null) chat.ApplyConnection(prefs);
             ApplyAppearance();
             Bind();
