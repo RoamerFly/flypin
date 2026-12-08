@@ -146,7 +146,7 @@ internal static partial class PinSmoke
             Key(f,Keys.Shift|Keys.R);Check((Rectangle)Field(f,"selected")==c,"reverse region");
             Key(f,Keys.R);HitButton(f,"actionSave");
         });
-        SaveWithPicker(()=>Call(app,"CaptureNew"),"recalled.png");
+        SaveWithPicker(()=>Call(app,"CaptureNew"),"recalled.png",100,false,"FlyPin-");
         using(var png=new Bitmap(Path.Combine(output,"recalled.png")))
             Check(png.Size==b.Size && png.GetPixel(20,20).ToArgb()==Color.Turquoise.ToArgb(),"restored region captured current pixels");
         SetHistoryLimits(3,0);

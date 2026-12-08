@@ -35,6 +35,7 @@ internal static partial class PinSmoke
     static void AccessibleCaptureChecks(Assembly assembly)
     {
         const string title="FlyPin Accessible Capture Fixture";
+        app.Hide();
         IntPtr window=IntPtr.Zero;
         HistoryPump(()=>{
             EnumWindows((h,p)=>{
@@ -46,6 +47,7 @@ internal static partial class PinSmoke
         });
         File.WriteAllText(Path.Combine(output,"browser-probe.txt"),"Fixture window found.");
         SetForegroundWindow(window);
+        Application.DoEvents();
         var desktop=assembly.GetType("Desktop");
         var flags=BindingFlags.Static|BindingFlags.NonPublic;
         var bounds=(Rectangle)desktop.GetMethod("Bounds",flags).Invoke(null,new object[]{window});
@@ -65,7 +67,13 @@ internal static partial class PinSmoke
             SendMessage(f.Handle,0x100,(IntPtr)Keys.F2,IntPtr.Zero);
             var packed=(IntPtr)((point.Y<<16)|(point.X&65535));
             SendMessage(f.Handle,0x200,IntPtr.Zero,packed);
-            HistoryPump(()=>((Rectangle)Call(f,"Hover")).Size==button.Size);
+            var hover=Rectangle.Empty;
+            HistoryPump(()=>{
+                hover=(Rectangle)Call(f,"Hover");
+                File.WriteAllText(Path.Combine(output,"browser-hover.txt"),"F2="+Field(f,"elements")+
+                    " window matches="+((IntPtr)Call(f,"Find",point)==window)+" hover="+hover+" expected="+button);
+                return hover.Size==button.Size;
+            });
             SendMessage(f.Handle,0x201,(IntPtr)1,packed);
             SendMessage(f.Handle,0x202,IntPtr.Zero,packed);
             var selected=(Rectangle)Field(f,"selected");

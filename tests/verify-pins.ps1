@@ -88,7 +88,7 @@ foreach ($phase in $phases){
         $html=Join-Path $run 'accessible.html'
         Set-Content -LiteralPath $html -Value '<!doctype html><title>FlyPin Accessible Capture Fixture</title><button style="position:absolute;left:110px;top:30px;width:185px;height:98px">FlyPin sample</button>' -Encoding utf8
         $profile=Join-Path $run 'chrome-test-profile'
-        $args='--user-data-dir="'+$profile+'" --force-renderer-accessibility --no-first-run --no-default-browser-check --disable-background-networking --disable-features=ChromeWhatsNewUI --window-position=30,30 --window-size=720,440 --app="'+([Uri]$html).AbsoluteUri+'"'
+        $args='--user-data-dir="'+$profile+'" --force-renderer-accessibility=complete --enable-features=UiaProvider --no-first-run --no-default-browser-check --disable-background-networking --disable-features=ChromeWhatsNewUI --window-position=30,30 --window-size=720,440 --app="'+([Uri]$html).AbsoluteUri+'"'
         $source=Start-Process -FilePath $chrome -ArgumentList $args -PassThru
     }
     if($RecordingInkOnly){
