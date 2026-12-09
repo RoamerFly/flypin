@@ -540,8 +540,6 @@ internal partial class Workbench : Form
             {
                 e.Cancel = true;
                 Hide();
-                quickSavedPath=null;
-                tray.ShowBalloonTip(1800, "FlyPin", "已收至托盘，双击图标打开。", ToolTipIcon.Info);
             }
         };
         RefreshView();
