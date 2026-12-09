@@ -152,8 +152,12 @@ internal partial class Workbench
         if (m.Msg == 0x312)
         {
             Action op;
-            if (commands.TryGetValue(m.WParam.ToInt32(), out op))
-                BeginInvoke((Action)(() => Run(op)));
+            int id=m.WParam.ToInt32();
+            if(commands.TryGetValue(id,out op))
+                BeginInvoke((Action)(()=>{
+                    if(id==1 && activeSelector!=null) activeSelector.RequestCaptureLayer();
+                    else Run(op);
+                }));
         }
         base.WndProc(ref m);
     }
@@ -189,7 +193,9 @@ internal partial class Workbench
         tray.Icon = Canvas.TrayIcon;
         tray.Text = "FlyPin · 截图与复拍";
         tray.ContextMenuStrip = menu;
-        tray.DoubleClick += (s, e) => Reveal();
+        tray.MouseClick += (s,e)=>{
+            if(e.Button==MouseButtons.Left) BeginInvoke((Action)(()=>Run(CaptureNew)));
+        };
         tray.BalloonTipClicked+=(s,e)=>{
             string file=quickSavedPath;
             if(file!=null && System.IO.File.Exists(file))

@@ -77,7 +77,9 @@ internal partial class Selector
     }
     void RegionHint(string text)
     {
-        var at=PointToClient(Cursor.Position);
-        toolbarTips.Show(text,this,Math.Max(0,at.X-65),Math.Max(0,at.Y-32),1500);
+        var anchor=new Rectangle(PointToClient(Cursor.Position),new Size(1,14));
+        ClearToolbarTip();
+        ShowCaptureCaption(text,toolbar!=null && toolbar.Visible ? toolbar.Bounds : anchor,anchor);
+        captionExpiry.Start();
     }
 }

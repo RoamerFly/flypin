@@ -218,7 +218,7 @@ internal partial class Workbench
             catch (Exception error) { status.Text="贴图恢复点保存失败："+error.Message; }
         };
         Disposed += (s,e) => checkpoint.Dispose();
-        Shown += (s, e) =>
+        DesktopStarted += () =>
         {
             try
             {

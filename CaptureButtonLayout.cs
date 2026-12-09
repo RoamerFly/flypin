@@ -17,7 +17,7 @@ internal sealed class CaptureButton
     static readonly CaptureButton[] defaults={
         new CaptureButton("ink-box","矩形"), new CaptureButton("ink-arrow","箭头"), new CaptureButton("ink-pen","画笔"),
         new CaptureButton("ink-eraser","橡皮擦"),
-        new CaptureButton("inkOptions","标注工具"), new CaptureButton("undoInk","撤销"), new CaptureButton("actionEdit","编辑"),
+        new CaptureButton("inkOptions","标注工具"), new CaptureButton("undoInk","撤销"), new CaptureButton("actionEdit","送到工作台"),
         new CaptureButton("actionLong","长截图"), new CaptureButton("actionRecord","录屏"), new CaptureButton("actionPin","贴图"),
         new CaptureButton("actionSave","保存"), new CaptureButton("actionTranslate","翻译"), new CaptureButton("actionCopyText","识字并复制"),
         new CaptureButton("actionCopy","复制"), new CaptureButton("actionAsk","问答"), new CaptureButton("refreshFrame","刷新"),

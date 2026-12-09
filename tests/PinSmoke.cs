@@ -466,6 +466,7 @@ internal static partial class PinSmoke
                                      else if (args[0] == "content-write") WriteContents(asm);
                                      else if (args[0] == "content-read") ReadContents();
                                      else if (args[0] == "capture-ink") CaptureInkChecks();
+                                     else if (args[0] == "capture-layers") CaptureLayerChecks();
                                      else if (args[0] == "refresh" || args[0]=="refresh-default") RefreshChecks(args[0]=="refresh-default");
                                      else if (args[0]=="layout-write" || args[0]=="layout-read") LayoutChecks(args[0]=="layout-read");
                                      else if(args[0]=="archive-write" || args[0]=="archive-read") ArchiveChecks(args[0]=="archive-read");

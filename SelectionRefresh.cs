@@ -109,7 +109,7 @@ internal partial class Selector
     {
         if(liveView || previous!=null || dragging || grip!=Grip.None || (inkCanvas!=null && inkCanvas.Capture)) return;
         liveView=true;
-        toolbarTips.Active=false;
+        ClearToolbarTip();
         Opacity=0;
         DwmFlush();
     }
@@ -147,7 +147,7 @@ internal partial class Selector
         Exception failure=null;
         try { if(sample) ResampleDesktop(); }
         catch(Exception ex) { failure=ex; }
-        finally { Opacity=1; toolbarTips.Active=true; Invalidate(true); }
+        finally { Opacity=1; Invalidate(true); }
         if(failure!=null) JadeDialog.Show(this,failure.Message,"刷新截图");
     }
     protected override void OnKeyUp(KeyEventArgs e)

@@ -527,13 +527,7 @@ internal partial class Workbench : Form
                 Run(() => review.Save(baseline));
         };
         InstallTray();
-        Shown += (s, e) =>
-        {
-            tray.Visible = true;
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--tray") >= 0)
-                BeginInvoke((Action)Hide);
-            Bind();
-        };
+        Shown += (s,e) => StartDesktop();
         FormClosing += (s, e) =>
         {
             if (prefs.CloseToTray && !exit && e.CloseReason == CloseReason.UserClosing)
@@ -544,6 +538,16 @@ internal partial class Workbench : Form
         };
         RefreshView();
         status.Text = "拖动选择区域   ·   单击截取窗口   ·   Esc 取消";
+    }
+    bool desktopStarted;
+    internal event Action DesktopStarted;
+    internal void StartDesktop()
+    {
+        if(desktopStarted) return;
+        desktopStarted=true;
+        tray.Visible=true;
+        Bind();
+        if(DesktopStarted!=null) DesktopStarted();
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
@@ -619,9 +623,8 @@ internal partial class Workbench : Form
         slider.Value = 50;
         RefreshView();
     }
-    void NoOverlay(Action action, Func<bool> restoreWorkbench = null)
+    void NoOverlay(Action action)
     {
-        bool wasVisible = Visible;
         var previousChat = chat != null && chat.Visible ? chat : null;
         if (previousChat != null)
             previousChat.Hide();
@@ -638,17 +641,15 @@ internal partial class Workbench : Form
         {
             foreach (var p in shown)
                 p.Show();
-            if (wasVisible && (restoreWorkbench == null || restoreWorkbench()))
-                Reveal();
             if (previousChat != null && !previousChat.IsDisposed)
                 previousChat.Show();
         }
     }
     void CaptureNew()
     {
-        CaptureCore(false, 0, null, chat != null && chat.Visible ? CaptureAction.Ask : CaptureAction.Edit);
+        CaptureCore(false,0,null,chat!=null && chat.Visible ? CaptureAction.Ask : CaptureAction.Copy);
     }
-    void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Edit)
+    void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Copy)
     {
         Review fresh = null;
         bool fromHistory=false,editedHistory=false;
@@ -660,41 +661,14 @@ internal partial class Workbench : Form
                 if (seconds > 0 && !Countdown(seconds))
                     return;
                 Rectangle d = SystemInformation.VirtualScreen;
-                using (var frame = Desktop.Grab(d)) using (var sel = new Selector(frame, d, preset, copyOnly, action))
-                {
-                    sel.TextButtons=prefs.CaptureTextButtons;
-                    sel.LayoutSetting=prefs.CaptureToolbarLayout;
-                    sel.ToolbarLayoutChanged+=layout=>{
-                        var updated=prefs.Copy();
-                        updated.CaptureToolbarLayout=layout;
-                        updated.Write(Preferences.FilePath);
-                        prefs=updated;
-                    };
-                    if(prefs.CaptureCursor && preset==null) sel.ShowCapturedCursor(true);
-                    sel.InkPreferences=prefs;
-                    sel.RegionLimit=prefs.RegionHistoryLimit;
-                    sel.ToolbarModeChanged+=text=>{
-                        var updated=prefs.Copy();
-                        updated.CaptureTextButtons=text;
-                        updated.Write(Preferences.FilePath);
-                        prefs=updated;
-                    };
-                    if (sel.ShowDialog() != DialogResult.OK)
-                        return;
-                    action = sel.ActionTaken;
-                    selectionBounds = sel.Result;
-                    fromHistory=sel.Browsing;
-                    editedHistory=fromHistory && sel.HistoryEdited;
-                    fresh = sel.CaptureReview();
-                    fresh.PendingArchive=true;
-                    if(!fromHistory)
-                    {
-                        fresh.Info.Anchor = sel.Masked ? null : global::Anchor.Create(sel.Result, sel.Target);
-                        fresh.Info.Captured = DateTime.Now;
-                    }
-                }
-            },
-            () => fresh == null || action != CaptureAction.Ask);
+                var result=SelectCapture(d,preset,copyOnly,action,null,1);
+                if(result==null) return;
+                action=result.Action;
+                selectionBounds=result.Bounds;
+                fromHistory=result.FromHistory;
+                editedHistory=result.EditedHistory;
+                fresh=result.Review;
+            });
         if (fresh != null)
         {
             try
@@ -758,8 +732,7 @@ internal partial class Workbench : Form
             }
             Archive(fresh,ArchiveEvent.Edit);
             Replace(fresh, false);
-            Reveal();
-            status.Text = "已截图。可标注、复制或保存为基准，稍后复拍。";
+            status.Text = "截图已送到工作台。";
         }
     }
     void Changed()

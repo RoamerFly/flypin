@@ -81,17 +81,23 @@ internal static class Program
                     JadeDialog.Show("未能将图片发送给正在运行的 FlyPin。","FlyPin 图片贴图");
                     return 1;
                 }
-                JadeDialog.Show("FlyPin 已在运行，双击托盘图标打开。", "FlyPin");
+                JadeDialog.Show("FlyPin 已在运行，可单击托盘图标截图。", "FlyPin");
                 return 0;
             }
             using (var app = new Workbench())
+            using (var context = new ApplicationContext())
             {
-                if(pinFile!=null) app.Shown+=(s,e)=>{app.Hide();app.QueueImageFile(pinFile);};
                 app.EnablePinSession();
-                PinFileReceiver receiver=null;
-                app.Shown+=(s,e)=>receiver=new PinFileReceiver(app.QueueImageFile);
-                try { Application.Run(app); }
-                finally { if(receiver!=null) receiver.Dispose(); }
+                app.FormClosed+=(s,e)=>context.ExitThread();
+                var handle=app.Handle;
+                using(var receiver=new PinFileReceiver(app.QueueImageFile))
+                {
+                    app.BeginInvoke((Action)(()=>{
+                        app.StartDesktop();
+                        if(pinFile!=null) app.QueueImageFile(pinFile);
+                    }));
+                    Application.Run(context);
+                }
             }
         }
         return 0;

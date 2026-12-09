@@ -79,10 +79,11 @@ internal partial class Selector
         {
             toolbar = new Panel { BackColor = Aurora.Night, TabStop = false };
             toolbar.Paint += PaintToolbarDividers;
+            toolbar.VisibleChanged += (s,e)=>{if(!toolbar.Visible && !Disposing) ClearToolbarTip();};
             StyleToolbarTips();
             BuildInkTools();
-            AddAction(CaptureAction.Edit,"\uE8A7",primary==CaptureAction.Edit ? "Enter" : "","在工作台编辑");
-            AddAction(CaptureAction.Copy,"\uE8C8","Ctrl+C","复制截图");
+            AddAction(CaptureAction.Edit,"\uE8A7",primary==CaptureAction.Edit ? "Enter" : "");
+            AddAction(CaptureAction.Copy,"\uE8C8",primary==CaptureAction.Copy ? "Enter / Ctrl+C" : "Ctrl+C","复制截图");
             AddAction(CaptureAction.Save,"\uE896","Ctrl+S","保存截图");
             AddAction(CaptureAction.Pin,"\uE718","Ctrl+T","固定到屏幕");
             AddAction(CaptureAction.Long,"\uEC8F","L","滚动长截图");
@@ -101,12 +102,11 @@ internal partial class Selector
     }
     void SetPageActions()
     {
-        toolbar.Controls["actionRecord"].Enabled = toolbar.Controls["actionLong"].Enabled = !Browsing && !Masked;
-        toolbar.Controls["refreshFrame"].Enabled=!Browsing;
+        toolbar.Controls["actionRecord"].Enabled = toolbar.Controls["actionLong"].Enabled = !Browsing && !Masked && !NestedLayer;
+        toolbar.Controls["refreshFrame"].Enabled=!Browsing && !NestedLayer;
         cursorItem.Enabled=!Browsing;
         var cancel = toolbar.Controls["cancel"];
         cancel.AccessibleDescription = Browsing ? "返回本次截图（Esc）" : "取消截图（Esc）";
-        toolbarTips.SetToolTip(cancel,cancel.AccessibleDescription);
     }
 
     void AddAction(CaptureAction action,string glyph,string shortcut,string purpose=null)
@@ -129,6 +129,7 @@ internal partial class Selector
     }
     void PlaceToolbar()
     {
+        ClearToolbarTip();
         if(!Browsing) PositionInkCanvas();
         var at=Browsing ? historyPanel.Bounds : selected;
         var center = PointToScreen(Desktop.Center(at));
@@ -182,14 +183,21 @@ internal partial class Selector
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
+        if(LocalCaptureKey!=Keys.None && key==LocalCaptureKey)
+        {
+            if((msg.LParam.ToInt64() & (1L<<30))==0) RequestCaptureLayer();
+            return true;
+        }
         if(!liveView && previous==null && (key==Keys.Oemcomma || key==Keys.OemPeriod))
         { BrowseCapture(key==Keys.Oemcomma ? 1 : -1);return true; }
         if(Browsing && (key==Keys.R || key==(Keys.Shift|Keys.R))) LeaveCaptureHistory();
         if(Browsing && HistoryCommand(key)) return true;
         if(Browsing && (key==Keys.F5 || key==Keys.Oemtilde || key==Keys.L || key==Keys.G)) return true;
-        if(previous==null && key==Keys.F5) { BeginLiveView(); return true; }
+        if(previous==null && !NestedLayer && key==Keys.F5) { BeginLiveView(); return true; }
         if(liveView && key==Keys.Escape) { FinishLiveView(false); return true; }
         if(liveView) return true;
+        if(key==Keys.Escape && !Browsing && selected.IsEmpty)
+        { DialogResult=DialogResult.Cancel; return true; }
         if(previous==null && (key==Keys.R || key==(Keys.Shift|Keys.R)))
         {
             RecallRegion(key==Keys.R ? 1 : -1);
@@ -249,12 +257,12 @@ internal partial class Selector
                 ShowToolbarMenu();
                 return true;
             }
-            if (key == Keys.G && !Masked)
+            if (key == Keys.G && !Masked && !NestedLayer)
             {
                 Complete(CaptureAction.Record);
                 return true;
             }
-            if (key == Keys.L && !Masked)
+            if (key == Keys.L && !Masked && !NestedLayer)
             {
                 Complete(CaptureAction.Long);
                 return true;

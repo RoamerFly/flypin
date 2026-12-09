@@ -38,7 +38,6 @@ internal partial class Workbench
         {
             if(dialog.ShowDialog(this)!=DialogResult.OK) return;
             Replace(Review.Load(dialog.OpenFile),false);
-            Reveal();
             status.Text="已从历史恢复，可继续编辑或复拍。";
         }
     }

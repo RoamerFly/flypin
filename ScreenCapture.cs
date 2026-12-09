@@ -277,6 +277,7 @@ internal partial class Selector : Form
         if(previous==null) cursorStamp=CursorStamp.Sample(image,bounds);
         this.immediate = immediate;
         this.primary = primary;
+        Text = "FlyPin · 截图选区";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
@@ -292,8 +293,6 @@ internal partial class Selector : Form
         KeyDown += (s, e) =>
         {
             if(Browsing) return;
-            if (e.KeyCode == Keys.Escape)
-                DialogResult = DialogResult.Cancel;
             if (!selected.IsEmpty)
             {
                 if (e.KeyCode == Keys.Enter)

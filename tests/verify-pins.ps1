@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly,[switch]$AnimatedOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$CaptureLayersOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly,[switch]$AnimatedOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -48,6 +48,7 @@ if($HistoryOnly -or $BrowseOnly){
 if($ServicesOnly){$phases="services"}
 if($RecordingInputOnly){$phases="recording-input"}
 if($CaptureInkOnly){$phases="capture-ink"}
+if($CaptureLayersOnly){$phases="capture-layers"}
 if($PinCrashOnly){$phases='crash-write','crash-read'}
 if($AccessibleOnly){$phases='accessible-capture'}
 if($AnimatedOnly){$phases='animated-write','animated-read'}
@@ -179,6 +180,7 @@ if($AnimatedOnly){Get-Content -LiteralPath (Join-Path $run 'animation.txt'),(Joi
 if($PinCrashOnly){Get-Content -LiteralPath (Join-Path $run 'crash-pins.txt');$run;return}
 if($AccessibleOnly){Get-Content -LiteralPath (Join-Path $run 'accessible-capture.txt');$run;return}
 if($CaptureInkOnly){Get-Content (Join-Path $run 'capture-ink.txt');$run;return}
+if($CaptureLayersOnly){Get-Content (Join-Path $run 'capture-layers.txt');$run;return}
 Get-Content (Join-Path $run 'pin-ink.txt')
 if($PinInkOnly){$run;return}
 if(!$ContentOnly){

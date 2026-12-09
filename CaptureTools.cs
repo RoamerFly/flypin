@@ -492,7 +492,6 @@ internal partial class Workbench
         var r = new Review { Before = b };
         r.Info.Captured = DateTime.Now;
         Replace(r, false);
-        Reveal();
         status.Text = label + "已打开，可继续标注或导出。";
     }
     void JoinFiles()

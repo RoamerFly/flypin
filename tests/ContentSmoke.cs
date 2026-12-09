@@ -74,21 +74,19 @@ internal static partial class PinSmoke
             var edit=(Button)form.Controls.Find("actionEdit",true).Single();
             var more=(Button)form.Controls.Find("toolbarOptions",true).Single();
             int compact=more.Parent.Width;
-            Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)!=null && edit.AccessibleName=="编辑","default icon mode");
+            Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)!=null && edit.AccessibleName=="送到工作台","default icon mode");
             var pinButton=form.Controls.Find("actionPin",true).Single();
             var copyText=form.Controls.Find("actionCopyText",true).Single();
-            var tips=(ToolTip)Field(form,"toolbarTips");
-            Check(pinButton.Width==34 && pinButton.Height==34 && tips.OwnerDraw,"compact icon dimensions or tooltip style");
-            Check(tips.GetToolTip(pinButton)=="固定到屏幕（Ctrl+T）" &&
-                tips.GetToolTip(copyText)=="识别文字并复制（Shift+C）" && (bool)Field(copyText,"TextScanGlyph"),
+            Check(pinButton.Width==34 && pinButton.Height==34,"compact icon dimensions");
+            Check(pinButton.AccessibleDescription=="固定到屏幕（Ctrl+T）" &&
+                copyText.AccessibleDescription=="识别文字并复制（Shift+C）" && (bool)Field(copyText,"TextScanGlyph"),
                 "icon meanings and shortcuts");
-            CheckPinHover(form,pinButton,tips);
             more.PerformClick();
             Check(((ToolStripMenuItem)more.ContextMenuStrip.Items["icons"]).Checked,"icon mode checkmark");
             more.ContextMenuStrip.Items["labels"].PerformClick();
             more.ContextMenuStrip.Close();
             Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)==null && more.Parent.Width>compact,"text mode layout");
-            Check(tips.GetToolTip(pinButton)=="固定到屏幕（Ctrl+T）","text mode lost tooltip");
+            Check(pinButton.AccessibleDescription=="固定到屏幕（Ctrl+T）","text mode lost tooltip");
             WindowImage(form,"selection-text.png");
             Key(form,Keys.Control | Keys.S);
             var expected=Rectangle.FromLTRB(385,37,813,396);
@@ -101,43 +99,100 @@ internal static partial class PinSmoke
             using(var source=frame.Clone(expected,frame.PixelFormat)) Match(source,pixels,"capture excludes badge, grips and toolbar");
         }
     }
-    static void CheckPinHover(Form selector, Control pinButton, ToolTip tips)
+    static Control ShowPinHover(Form selector, Control pinButton)
     {
-        var cursor = Cursor.Position;
-        bool shown = false;
-        DrawToolTipEventHandler detect = (s,e) => {
-            if (e.AssociatedControl==pinButton && e.ToolTipText=="固定到屏幕（Ctrl+T）") shown=true;
-        };
-        tips.Draw += detect;
+        var tip=(Control)Field(selector,"toolbarTip");
+        selector.Activate();
+        Cursor.Position=selector.PointToScreen(new Point(1,1));
+        Application.DoEvents();
+        Cursor.Position=pinButton.PointToScreen(new Point(pinButton.Width/2,pinButton.Height/2));
+        HistoryPump(()=>tip.Visible && tip.Text=="固定到屏幕（Ctrl+T）");
+        var toolbar=pinButton.Parent;
+        var area=selector.RectangleToClient(Screen.FromPoint(Cursor.Position).Bounds);
+        Check(Rectangle.Intersect(selector.ClientRectangle,area).Contains(tip.Bounds) && !tip.Bounds.IntersectsWith(toolbar.Bounds),
+            "hover caption is clipped or covers the toolbar");
+        Check(WindowFromPoint(Cursor.Position)==pinButton.Handle,"topmost hover hint blocked mouse input");
+        return tip;
+    }
+    static void CaptureLayerChecks()
+    {
+        var area=Screen.PrimaryScreen.Bounds;
+        var cursor=Cursor.Position;
+        var tray=(NotifyIcon)Field(app,"tray");
+        Func<Form,bool> selector=f=>f.GetType().Name=="Selector";
+        var phase=0;
+        using(var fixture=new Form {Bounds=area,TopMost=true,ShowInTaskbar=false,BackColor=Color.SteelBlue,
+            FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual})
         try
         {
-            selector.Activate();
-            Cursor.Position=selector.PointToScreen(new Point(1,1));
-            Application.DoEvents();
-            Cursor.Position=pinButton.PointToScreen(new Point(pinButton.Width/2,pinButton.Height/2));
-            var wait=System.Diagnostics.Stopwatch.StartNew();
-            while (!shown && wait.ElapsedMilliseconds<1600)
-            {
-                Application.DoEvents();
-                System.Threading.Thread.Sleep(15);
-            }
-            Check(shown,"real cursor hover did not open the pin tooltip");
-            var toolbar=pinButton.Parent;
-            var crop=Rectangle.Intersect(selector.ClientRectangle,
-                new Rectangle(toolbar.Left,toolbar.Top,toolbar.Width,toolbar.Height+42));
-            using (var image=new Bitmap(crop.Width,crop.Height))
-            using (var graphics=Graphics.FromImage(image))
-            {
-                graphics.CopyFromScreen(selector.PointToScreen(crop.Location),Point.Empty,crop.Size);
-                image.Save(Path.Combine(output,"toolbar-pin-tooltip.png"),ImageFormat.Png);
-            }
+            fixture.Show();
+            fixture.Refresh();
+            app.Hide();
+            OnLayoutWindow(selector,f=>{
+                phase=1;
+                Check(!app.Visible && Field(f,"primary").ToString()=="Copy","tray click must go straight to standard capture");
+                Key(f,Keys.Escape);
+            });
+            Call(tray,"OnMouseClick",new MouseEventArgs(MouseButtons.Left,1,0,0,0));
+            HistoryPump(()=>phase==1 && Field(app,"activeSelector")==null);
+            Check(!app.Visible,"tray capture cancellation reopened workbench");
+
+            Tray("打开工作台");
+            Check(app.Visible,"tray menu failed to show workbench");
+            OnLayoutWindow(selector,parent=>{
+                Check(!app.Visible,"capture did not hide the already open workbench");
+                var monitor=parent.RectangleToClient(area);
+                Call(parent,"Stage",monitor);
+                var button=parent.Controls.Find("actionPin",true).Single();
+                var tip=ShowPinHover(parent,button);
+                var bar=button.Parent.Bounds;
+                Check(tip.Bottom<=bar.Top,"bottom-edge toolbar caption should flip above the buttons");
+
+                var crop=Rectangle.Union(tip.Bounds,bar);
+                using(var expected=new Bitmap(crop.Width,crop.Height))
+                {
+                    using(var g=Graphics.FromImage(expected))
+                        g.CopyFromScreen(parent.PointToScreen(crop.Location),Point.Empty,crop.Size);
+                    expected.Save(Path.Combine(output,"toolbar-pin-tooltip.png"),ImageFormat.Png);
+                    OnLayoutWindow(f=>selector(f) && f!=parent,child=>{
+                        Check(parent.Visible && child.Owner==parent,"the previous capture layer should remain visible");
+                        using(var snapshot=((Bitmap)Field(child,"frame")).Clone(crop,expected.PixelFormat))
+                            Match(expected,snapshot,"nested snapshot included the toolbar and hover caption");
+                        Key(child,Keys.Escape);
+                    });
+                    Key(parent,Keys.F1);
+                    Check(parent.Visible && (Rectangle)Field(parent,"selected")==monitor,
+                        "cancelling nested capture should restore the original selection");
+
+                    // Exercise the registered-hotkey route via its Windows message as well as the local key handler.
+                    var commands=(System.Collections.IDictionary)Field(app,"commands");
+                    commands.Add(1,(Action)(()=>Call(app,"CaptureNew")));
+                    OnLayoutWindow(f=>selector(f) && f!=parent,child=>{
+                        bool sawThird=false;
+                        OnLayoutWindow(f=>selector(f) && f!=child && f!=parent,third=>{
+                            sawThird=true;
+                            Key(third,Keys.Escape);
+                        });
+                        PostMessage(app.Handle,0x312,(IntPtr)1,IntPtr.Zero);
+                        HistoryPump(()=>sawThird && Equals(Field(app,"activeSelector"),child));
+                        Call(child,"Stage",crop);
+                        HitButton(child,"actionEdit");
+                    });
+                    PostMessage(app.Handle,0x312,(IntPtr)1,IntPtr.Zero);
+                    phase=2;
+                }
+            });
+            Tray("截图");
+            var review=Field(app,"review");
+            Check(phase==2 && Field(app,"activeSelector")==null && !app.Visible && review!=null,
+                "completing a nested capture should close its overlays and leave the workbench hidden");
+            Check(Field(Field(review,"Info"),"Anchor")==null,"nested evidence has an invalid live window anchor");
+            Tray("打开工作台");
+            Check(app.Visible,"the explicitly requested workbench did not open after capture");
+            File.WriteAllText(Path.Combine(output,"capture-layers.txt"),
+                "PASS: tray left-click starts capture; cancellation and completion stay in the tray; an edge tooltip flips above the toolbar and remains clickable; nested pixels match the actual toolbar and hint; Esc restores the original selection; tray right-click reopens the workbench.");
         }
-        finally
-        {
-            tips.Draw -= detect;
-            tips.Hide(pinButton);
-            Cursor.Position=cursor;
-        }
+        finally { Cursor.Position=cursor; }
     }
     static void CheckCaptureMode(bool expectedText, bool? changeTo)
     {
@@ -243,6 +298,7 @@ internal static partial class PinSmoke
         CheckCaptureMode(false,true);
         CheckCaptureMode(true,false);
         CheckCaptureMode(false,null);
+        Tray("打开工作台");
         using (var settings=(Form)Activator.CreateInstance(assembly.GetType("SettingsWindow"),
             new object[] { app.GetType().GetField("prefs",Members).GetValue(app),false }))
         {

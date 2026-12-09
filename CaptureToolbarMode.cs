@@ -12,21 +12,84 @@ internal partial class Selector
     internal event Action<string> ToolbarLayoutChanged;
     readonly Dictionary<string,Action> toolbarActions=new Dictionary<string,Action>();
     readonly List<Control> primaryButtons=new List<Control>();
-    readonly ToolTip toolbarTips = new ToolTip { ShowAlways=true, OwnerDraw=true, InitialDelay=280, ReshowDelay=80 };
+    readonly Timer toolbarTipTimer = new Timer { Interval=280 };
+    readonly Timer captionExpiry = new Timer { Interval=1500 };
+    readonly HoverCaption toolbarTip=new HoverCaption();
+    Control toolbarTipTarget;
     void StyleToolbarTips()
     {
-        toolbarTips.Popup += (s,e) => {
-            var text = toolbarTips.GetToolTip(e.AssociatedControl);
-            var label = TextRenderer.MeasureText(text,Font,Size.Empty,TextFormatFlags.NoPadding);
-            e.ToolTipSize = new Size(label.Width + 22,label.Height + 12);
+        Controls.Add(toolbarTip);
+        captionExpiry.Tick+=(s,e)=>ClearToolbarTip();
+        toolbarTipTimer.Tick += (s,e) => {
+            toolbarTipTimer.Stop();
+            var target=toolbarTipTarget;
+            if(target==null || !target.Visible || !toolbar.Visible || liveView ||
+                !target.ClientRectangle.Contains(target.PointToClient(Cursor.Position))) return;
+            var button=RectangleToClient(target.RectangleToScreen(target.ClientRectangle));
+            ShowCaptureCaption(target.AccessibleDescription,toolbar.Bounds,button);
         };
-        toolbarTips.Draw += (s,e) => {
-            e.Graphics.Clear(Aurora.Night);
-            using (var edge = new Pen(Aurora.Edge))
-                e.Graphics.DrawRectangle(edge,0,0,e.Bounds.Width-1,e.Bounds.Height-1);
-            TextRenderer.DrawText(e.Graphics,e.ToolTipText,Font,e.Bounds,Aurora.Light,
+    }
+    void ShowCaptureCaption(string caption, Rectangle avoid, Rectangle anchor)
+    {
+        var monitor=Screen.FromPoint(PointToScreen(Desktop.Center(anchor))).Bounds;
+        var limit=Rectangle.Intersect(ClientRectangle,RectangleToClient(monitor));
+        var size=TextRenderer.MeasureText(caption,Font,Size.Empty,TextFormatFlags.NoPadding);
+        var bounds=ToolbarTipPosition(avoid,anchor,limit,new Size(size.Width+22,size.Height+12));
+        if(bounds.IsEmpty) return;
+        toolbarTip.Text=caption;
+        toolbarTip.Bounds=bounds;
+        toolbarTip.BringToFront();
+        toolbarTip.Show();
+        toolbarTip.Invalidate();
+    }
+    internal static Rectangle ToolbarTipPosition(Rectangle bar,Rectangle button,Rectangle limit,Size size)
+    {
+        const int gap=6;
+        if(size.Width>limit.Width || size.Height>limit.Height) return Rectangle.Empty;
+        int x=Math.Max(limit.Left,Math.Min(button.Left+(button.Width-size.Width)/2,limit.Right-size.Width));
+        if(bar.Bottom+gap+size.Height<=limit.Bottom) return new Rectangle(x,bar.Bottom+gap,size.Width,size.Height);
+        if(bar.Top-gap-size.Height>=limit.Top) return new Rectangle(x,bar.Top-gap-size.Height,size.Width,size.Height);
+        return Rectangle.Empty;
+    }
+    void ClearToolbarTip()
+    {
+        toolbarTipTimer.Stop();
+        captionExpiry.Stop();
+        toolbarTipTarget=null;
+        toolbarTip.Hide();
+    }
+    sealed class HoverCaption : Control
+    {
+        internal HoverCaption()
+        {
+            Visible=false;
+            TabStop=false;
+            BackColor=Aurora.Night;
+            SetStyle(ControlStyles.Selectable,false);
+        }
+        protected override void WndProc(ref Message message)
+        {
+            if(message.Msg==0x84) message.Result=new IntPtr(-1); // HTTRANSPARENT passes the hit to the control below.
+            else base.WndProc(ref message);
+        }
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if(Width<2 || Height<2) return;
+            using(var shape=Aurora.Rounded(ClientRectangle,7))
+            {
+                var previous=Region;
+                Region=new Region(shape);
+                if(previous!=null) previous.Dispose();
+            }
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using(var path=Aurora.Rounded(new Rectangle(0,0,Width-1,Height-1),7))
+            using(var edge=new Pen(Aurora.Edge)) e.Graphics.DrawPath(edge,path);
+            TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Aurora.Light,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        };
+        }
     }
     ContextMenuStrip toolbarMenu;
     ToolStripMenuItem icons, labels;
@@ -38,7 +101,9 @@ internal partial class Selector
         StyleToolbarButton(button);
         button.Click+=(s,e)=>action();
         toolbarActions[name]=action;
-        toolbarTips.SetToolTip(button,description);
+        button.MouseEnter+=(s,e)=>{ClearToolbarTip(); toolbarTipTarget=button; toolbarTipTimer.Start();};
+        button.MouseLeave+=(s,e)=>ClearToolbarTip();
+        button.MouseDown+=(s,e)=>ClearToolbarTip();
         toolbar.Controls.Add(button);
         return button;
     }
@@ -97,6 +162,7 @@ internal partial class Selector
     }
     void ShowToolbarMenu()
     {
+        ClearToolbarTip();
         var more=toolbar.Controls["toolbarOptions"];
         toolbarMenu.Show(more,new Point(0,more.Height));
     }
@@ -120,9 +186,17 @@ internal partial class Selector
         bool staged=!selected.IsEmpty;
         var point=staged ? PointToScreen(Desktop.Center(selected)) : Cursor.Position;
         var monitor=Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(point).Bounds));
-        var rows=staged ? (CurrentInkTool.Length != 0 ? InkKeys : Masked ? ShapeKeys : AfterKeys) : BeforeKeys;
+        var baseRows=staged ? (CurrentInkTool.Length != 0 ? InkKeys : Masked ? ShapeKeys : AfterKeys) : BeforeKeys;
+        var rows=new List<string>();
+        if(!string.IsNullOrEmpty(CaptureKeyLabel)) rows.AddRange(new[]{CaptureKeyLabel,"截取当前层"});
+        for(int i=0;i<baseRows.Length;i+=2)
+        {
+            if(NestedLayer && (baseRows[i]=="F5" || baseRows[i]=="L / G")) continue;
+            rows.Add(baseRows[i]);
+            rows.Add(NestedLayer && baseRows[i]=="Esc" && baseRows[i+1]=="取消截图" ? "返回上一层" : baseRows[i+1]);
+        }
         int rowHeight=Math.Max(24,Font.Height+6),capWidth=62,labelWidth=0,visibleRows=0;
-        for(int i=0;i<rows.Length;i+=2)
+        for(int i=0;i<rows.Count;i+=2)
         {
             if(rows[i]=="Alt" && InkPreferences.GuideMode!=0) continue;
             visibleRows++;
@@ -140,7 +214,7 @@ internal partial class Selector
             using(var path=Aurora.Rounded(box,11))
             using(var bg=new SolidBrush(Color.FromArgb(225,Aurora.Night))) g.FillPath(bg,path);
             int y=box.Top+6;
-            for(int i=0;i<rows.Length;i+=2)
+            for(int i=0;i<rows.Count;i+=2)
             {
                 if(rows[i]=="Alt" && InkPreferences.GuideMode!=0) continue;
                 var cap=new Rectangle(box.Left+8,y+2,capWidth,rowHeight-4);
@@ -158,7 +232,8 @@ internal partial class Selector
         if(disposing)
         {
             if(guideTimer!=null) guideTimer.Dispose();
-            toolbarTips.Dispose();
+            toolbarTipTimer.Dispose();
+            captionExpiry.Dispose();
             if (inkMenu!=null) inkMenu.Dispose();
             DisposeHistoryPage();
             ResetOverlayInk();
