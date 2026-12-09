@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -11,10 +12,20 @@ internal class AuroraWindow : Form
     static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     static extern int SetWindowTheme(IntPtr window, string theme, string classes);
+    static readonly ConditionalWeakTable<Control,object> themedScrollbars=new ConditionalWeakTable<Control,object>();
     internal static void DarkScrollbars(Control control)
     {
-        control.HandleCreated += (s,e) => SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
-        if (control.IsHandleCreated) SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+        themedScrollbars.GetValue(control,c=>{
+            c.HandleCreated+=(s,e)=>RefreshScrollbars(c);
+            return new object();
+        });
+        RefreshScrollbars(control);
+    }
+    internal static void RefreshScrollbars(Control control)
+    {
+        object tracked;
+        if(control.IsHandleCreated && themedScrollbars.TryGetValue(control,out tracked))
+            SetWindowTheme(control.Handle,Aurora.IsDark ? "DarkMode_Explorer" : "Explorer",null);
     }
     internal static readonly Font UiFont = new Font("Microsoft YaHei UI", 9);
     static readonly Lazy<Bitmap> sky = new Lazy<Bitmap>(() =>
@@ -31,6 +42,11 @@ internal class AuroraWindow : Form
         float height = bounds.Height / scale, width = bounds.Width / scale;
         float y = Math.Min(image.Height - height, Math.Max(0, image.Height * .29f - height / 2));
         g.DrawImage(image, bounds, (image.Width - width) / 2, y, width, height, GraphicsUnit.Pixel);
+        if(!Aurora.IsDark)
+        {
+            using(var veil=new LinearGradientBrush(bounds,Color.FromArgb(245,Aurora.Night),Color.FromArgb(210,Aurora.Panel),0f))
+                g.FillRectangle(veil,bounds);
+        }
     }
 
     internal static void SkyHeader(Control control)
@@ -57,10 +73,15 @@ internal class AuroraWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        int dark = 1, caption = ColorTranslator.ToWin32(Aurora.Night), ink = ColorTranslator.ToWin32(Aurora.Light);
-        DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-        DwmSetWindowAttribute(Handle, 35, ref caption, 4);
-        DwmSetWindowAttribute(Handle, 36, ref ink, 4);
+        ApplyCaption(this);
+    }
+    internal static void ApplyCaption(Form form)
+    {
+        if(!form.IsHandleCreated) return;
+        int dark=Aurora.IsDark ? 1 : 0, caption=ColorTranslator.ToWin32(Aurora.Night), ink=ColorTranslator.ToWin32(Aurora.Light);
+        DwmSetWindowAttribute(form.Handle,20,ref dark,4);
+        DwmSetWindowAttribute(form.Handle,35,ref caption,4);
+        DwmSetWindowAttribute(form.Handle,36,ref ink,4);
     }
     protected override void OnLoad(EventArgs e)
     {
@@ -193,7 +214,7 @@ internal sealed class JadeCheck : CheckBox
             g.DrawPath(border, p);
         }
         if (Checked)
-            using (var pen = new Pen(Aurora.Night, 2))
+            using (var pen = new Pen(Aurora.AccentText, 2))
                 g.DrawLines(pen, new[] { new PointF(5,y+8), new PointF(9,y+12), new PointF(16,y+5) });
         TextRenderer.DrawText(g, Text, Font, new Rectangle(25, 0, Math.Max(0, Width-25), Height),
             Enabled ? Aurora.Light : Aurora.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);

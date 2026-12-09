@@ -7,6 +7,7 @@ using System.Xml.Serialization;
 
 public class Preferences
 {
+    public FlyPinTheme Theme = FlyPinTheme.System;
     public bool CloseToTray = true, Animations = true, EditorSky = true, Hotkeys = true, PauseFullscreen = false,
                 ConfirmPinClose = false;
     public int Delay = 3, PinOpacity = 100, ArrowWidth = 8, BoxWidth = 5,
@@ -15,6 +16,7 @@ public class Preferences
     public int PenWidth = 62, MosaicSize = 28;
     public int FeedbackFormat;
     public bool CaptureTextButtons, CaptureCursor;
+    public bool NestedCaptureCursor=true, OcrDirectCopy;
     public int GuideMode, MagnifierZoom=11;
     public bool GuideCursor=true, GuideCenter=true, GuideEdges=true, GuideMagnifier=true, GuideThirds;
     public string CaptureToolbarLayout="";
@@ -29,14 +31,18 @@ public class Preferences
     public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
     public string ProtectedVisionKey = "", ProtectedYoudaoKey = "", YoudaoAppId = "", YoudaoLanguage = "zh-CHS";
+    public bool CustomTranslation;
+    public string TranslationAddress="", TranslationModel="", ProtectedTranslationKey="";
     internal string VisionKey() { return ServiceCredentials.Read(ProtectedVisionKey, "FlyPin.Vision:" + VisionEndpoint); }
     internal string YoudaoKey() { return ServiceCredentials.Read(ProtectedYoudaoKey, "FlyPin.Youdao:" + YoudaoAppId); }
+    internal string TranslationKey() { return ServiceCredentials.Read(ProtectedTranslationKey,"FlyPin.Translation:"+TranslationAddress); }
     internal void SaveVisionKey(string value) { ProtectedVisionKey = ServiceCredentials.Protect(value, "FlyPin.Vision:" + VisionEndpoint); }
     internal void SaveYoudaoKey(string value) { ProtectedYoudaoKey = ServiceCredentials.Protect(value, "FlyPin.Youdao:" + YoudaoAppId); }
+    internal void SaveTranslationKey(string value) { ProtectedTranslationKey=ServiceCredentials.Protect(value,"FlyPin.Translation:"+TranslationAddress); }
     internal Preferences ForExport()
     {
         var copy = Copy();
-        copy.ProtectedVisionKey = copy.ProtectedYoudaoKey = "";
+        copy.ProtectedVisionKey = copy.ProtectedYoudaoKey = copy.ProtectedTranslationKey = "";
         return copy;
     }
     public string ChatInstructions = "回答我截图中的问题，给出答案和简要理由。";
@@ -277,7 +283,7 @@ internal partial class SettingsWindow : AuroraWindow
     }
     void Row(string caption, Control choice)
     {
-        var card = new Panel { Height = 58, BackColor = Color.FromArgb(22, 57, 54), Margin = new Padding(0, 0, 0, 8),
+        var card = new Panel { Height = 58, BackColor = Aurora.Panel, Margin = new Padding(0, 0, 0, 8),
                                Padding = new Padding(15, 10, 15, 10) };
         card.SizeChanged += (s, e) =>
         {
@@ -326,7 +332,7 @@ internal partial class SettingsWindow : AuroraWindow
     }
     void Info(string t)
     {
-        rows.Controls.Add(new Label { Text = t, Height = 54, ForeColor = Color.FromArgb(187, 212, 201),
+        rows.Controls.Add(new Label { Text = t, Height = 54, ForeColor = Aurora.Muted,
                                       TextAlign = ContentAlignment.MiddleLeft });
     }
     void Display(string name)
@@ -374,6 +380,9 @@ internal partial class SettingsWindow : AuroraWindow
             Info("拖动框选截图，单击选择窗口。按住贴图拖动可调整位置。");
             break;
         case "外观":
+            var theme=new JadeSelect("跟随系统","浅色","深色") {AccessibleName="界面主题",SelectedIndex=(int)Draft.Theme};
+            theme.SelectedIndexChanged+=(s,e)=>Draft.Theme=(FlyPinTheme)theme.SelectedIndex;
+            Row("界面主题",theme);
             Switch("按钮悬停动画", Draft.Animations, b => Draft.Animations = b);
             Switch("编辑画布显示极光背景", Draft.EditorSky, b => Draft.EditorSky = b);
             break;
@@ -388,6 +397,8 @@ internal partial class SettingsWindow : AuroraWindow
             };
             Row("工具栏按钮",customize);
             Switch("截图默认包含鼠标指针",Draft.CaptureCursor,b=>Draft.CaptureCursor=b);
+            Switch("多层截图包含鼠标指针",Draft.NestedCaptureCursor,b=>Draft.NestedCaptureCursor=b);
+            Switch("识字后直接复制",Draft.OcrDirectCopy,b=>Draft.OcrDirectCopy=b);
             Number("历史截图数量（0 关闭）", Draft.HistoryLimit, 0, 99999, n => Draft.HistoryLimit = (int)n);
             Number("历史选区数量（0 关闭）", Draft.RegionHistoryLimit, 0, 99999, n => Draft.RegionHistoryLimit = (int)n);
             Number("默认延时（秒）", Draft.Delay, 0, 30, n => Draft.Delay = (int)n);

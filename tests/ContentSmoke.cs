@@ -78,15 +78,19 @@ internal static partial class PinSmoke
             var pinButton=form.Controls.Find("actionPin",true).Single();
             var copyText=form.Controls.Find("actionCopyText",true).Single();
             Check(pinButton.Width==34 && pinButton.Height==34,"compact icon dimensions");
-            Check(pinButton.AccessibleDescription=="固定到屏幕（Ctrl+T）" &&
-                copyText.AccessibleDescription=="识别文字并复制（Shift+C）" && (bool)Field(copyText,"TextScanGlyph"),
+            Check(pinButton.AccessibleDescription=="贴图（Ctrl+T）" &&
+                copyText.AccessibleDescription=="识字（Shift+C）" && (bool)Field(copyText,"TextScanGlyph"),
                 "icon meanings and shortcuts");
+            var copy=form.Controls.Find("actionCopy",true).Single();
+            var cancel=form.Controls.Find("cancel",true).Single();
+            Check(copy.Right+2==cancel.Left && copy.Top==cancel.Top,"copy should be immediately left of cancel");
+            Check(form.Controls.Find("actionTranslate",true).Single().AccessibleDescription=="翻译","translation tooltip names a provider");
             more.PerformClick();
             Check(((ToolStripMenuItem)more.ContextMenuStrip.Items["icons"]).Checked,"icon mode checkmark");
             more.ContextMenuStrip.Items["labels"].PerformClick();
             more.ContextMenuStrip.Close();
             Check(edit.GetType().GetField("CenterGlyph").GetValue(edit)==null && more.Parent.Width>compact,"text mode layout");
-            Check(pinButton.AccessibleDescription=="固定到屏幕（Ctrl+T）","text mode lost tooltip");
+            Check(pinButton.AccessibleDescription=="贴图（Ctrl+T）","text mode lost tooltip");
             WindowImage(form,"selection-text.png");
             Key(form,Keys.Control | Keys.S);
             var expected=Rectangle.FromLTRB(385,37,813,396);
@@ -106,7 +110,7 @@ internal static partial class PinSmoke
         Cursor.Position=selector.PointToScreen(new Point(1,1));
         Application.DoEvents();
         Cursor.Position=pinButton.PointToScreen(new Point(pinButton.Width/2,pinButton.Height/2));
-        HistoryPump(()=>tip.Visible && tip.Text=="固定到屏幕（Ctrl+T）");
+        HistoryPump(()=>tip.Visible && tip.Text=="贴图（Ctrl+T）");
         var toolbar=pinButton.Parent;
         var area=selector.RectangleToClient(Screen.FromPoint(Cursor.Position).Bounds);
         Check(Rectangle.Intersect(selector.ClientRectangle,area).Contains(tip.Bounds) && !tip.Bounds.IntersectsWith(toolbar.Bounds),
@@ -154,31 +158,52 @@ internal static partial class PinSmoke
                     using(var g=Graphics.FromImage(expected))
                         g.CopyFromScreen(parent.PointToScreen(crop.Location),Point.Empty,crop.Size);
                     expected.Save(Path.Combine(output,"toolbar-pin-tooltip.png"),ImageFormat.Png);
-                    OnLayoutWindow(f=>selector(f) && f!=parent,child=>{
-                        Check(parent.Visible && child.Owner==parent,"the previous capture layer should remain visible");
-                        using(var snapshot=((Bitmap)Field(child,"frame")).Clone(crop,expected.PixelFormat))
-                            Match(expected,snapshot,"nested snapshot included the toolbar and hover caption");
-                        Key(child,Keys.Escape);
-                    });
                     Key(parent,Keys.F1);
-                    Check(parent.Visible && (Rectangle)Field(parent,"selected")==monitor,
+                    var child=(Form)Field(app,"activeSelector");
+                    Check(parent.Visible && child!=parent && child.Owner==parent,"the previous capture layer should remain visible");
+                    var clean=(Bitmap)Field(child,"cleanFrame");
+                    var stamped=(Bitmap)Field(child,"frame");
+                    using(var snapshot=clean.Clone(crop,expected.PixelFormat))
+                        Match(expected,snapshot,"nested snapshot included the toolbar and hover caption");
+                    Check((bool)Field(child,"includeCursor") && !ReferenceEquals(clean,stamped),"nested cursor was not sampled");
+                    var pointer=child.PointToClient(Cursor.Position);
+                    bool changed=false;
+                    var around=Rectangle.Intersect(new Rectangle(Point.Empty,clean.Size),new Rectangle(pointer.X-12,pointer.Y-12,36,36));
+                    for(int y=around.Top;y<around.Bottom;y++) for(int x=around.Left;x<around.Right;x++)
+                        if(clean.GetPixel(x,y)!=stamped.GetPixel(x,y)) changed=true;
+                    Check(changed,"nested screenshot did not contain pointer pixels at trigger position");
+                    Key(child,Keys.Escape);
+                    Check(parent.Visible && parent.Enabled && (Rectangle)Field(parent,"selected")==monitor,
                         "cancelling nested capture should restore the original selection");
 
-                    // Exercise the registered-hotkey route via its Windows message as well as the local key handler.
                     var commands=(System.Collections.IDictionary)Field(app,"commands");
                     commands.Add(1,(Action)(()=>Call(app,"CaptureNew")));
-                    OnLayoutWindow(f=>selector(f) && f!=parent,child=>{
-                        bool sawThird=false;
-                        OnLayoutWindow(f=>selector(f) && f!=child && f!=parent,third=>{
-                            sawThird=true;
-                            Key(third,Keys.Escape);
-                        });
+                    var stack=new System.Collections.Generic.List<Form> { parent };
+                    for(int i=0;i<7;i++)
+                    {
+                        var previous=stack.Last();
+                        var settings=Field(app,"prefs");
+                        if(i==0) settings.GetType().GetField("NestedCaptureCursor").SetValue(settings,false);
                         PostMessage(app.Handle,0x312,(IntPtr)1,IntPtr.Zero);
-                        HistoryPump(()=>sawThird && Equals(Field(app,"activeSelector"),child));
-                        Call(child,"Stage",crop);
-                        HitButton(child,"actionEdit");
-                    });
-                    PostMessage(app.Handle,0x312,(IntPtr)1,IntPtr.Zero);
+                        HistoryPump(()=>!Equals(Field(app,"activeSelector"),previous));
+                        var next=(Form)Field(app,"activeSelector");
+                        Check(next.Owner==previous && next.Visible && !previous.Enabled,"capture stack failed at layer "+(i+2));
+                        if(i==0)
+                        {
+                            Check(!(bool)Field(next,"includeCursor") && ReferenceEquals(Field(next,"cleanFrame"),Field(next,"frame")),
+                                "the nested cursor remained enabled after opting out");
+                            settings.GetType().GetField("NestedCaptureCursor").SetValue(settings,true);
+                        }
+                        Call(next,"Stage",crop);
+                        stack.Add(next);
+                    }
+                    for(int i=stack.Count-1;i>1;i--)
+                    {
+                        Key(stack[i],Keys.Escape);
+                        Check(Equals(Field(app,"activeSelector"),stack[i-1]) && stack[i-1].Enabled,
+                            "Escape did not unwind layer "+(i+1));
+                    }
+                    HitButton(stack[1],"actionEdit");
                     phase=2;
                 }
             });
@@ -189,10 +214,64 @@ internal static partial class PinSmoke
             Check(Field(Field(review,"Info"),"Anchor")==null,"nested evidence has an invalid live window anchor");
             Tray("打开工作台");
             Check(app.Visible,"the explicitly requested workbench did not open after capture");
+            app.Hide();
+            OnLayoutWindow(f=>f.GetType().Name=="HistoryWindow",history=>{
+                Check((bool)Field(app,"busy"),"history did not hold the workbench command lock");
+                int visits=0;
+                Action dismiss=()=>OnLayoutWindow(selector,capture=>{
+                    Check(history.Visible && !app.Visible,"capture hid the history or showed the workbench");
+                    visits++;
+                    Key(capture,Keys.Escape);
+                });
+                dismiss();
+                PostMessage(app.Handle,0x312,(IntPtr)1,IntPtr.Zero);
+                HistoryPump(()=>visits==1 && Field(app,"activeSelector")==null);
+                dismiss();
+                Call(tray,"OnMouseClick",new MouseEventArgs(MouseButtons.Left,1,0,0,0));
+                HistoryPump(()=>visits==2 && Field(app,"activeSelector")==null);
+                dismiss();
+                Tray("截图");
+                Check(visits==3 && history.Visible && Field(app,"activeSelector")==null,"history was lost after capture");
+                bool customOpened=false;
+                OnLayoutWindow(w=>w.Text=="自定义截图",w=>{customOpened=true;w.Close();});
+                Tray("自定义 / 延时截图");
+                Check(customOpened && history.Visible,"history blocked custom capture");
+                history.Close();
+            });
+            Tray("截图历史…");
+            ThemeChecks();
             File.WriteAllText(Path.Combine(output,"capture-layers.txt"),
-                "PASS: tray left-click starts capture; cancellation and completion stay in the tray; an edge tooltip flips above the toolbar and remains clickable; nested pixels match the actual toolbar and hint; Esc restores the original selection; tray right-click reopens the workbench.");
+                "PASS: eight capture layers through the hotkey, Escape unwinds each layer; nested pixels match the toolbar and caption; with modal history open, global capture hotkey, tray left click and tray capture menu all open the capture selector without losing history.");
         }
         finally { Cursor.Position=cursor; }
+    }
+    static void ThemeChecks()
+    {
+        var assembly=app.GetType().Assembly;
+        var palette=assembly.GetType("Aurora");
+        var systemDark=(bool)palette.GetMethod("SystemDark",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null);
+        var active=palette.GetProperty("IsDark",BindingFlags.Static|BindingFlags.NonPublic);
+        Check((bool)active.GetValue(null,null)==systemDark,"launch appearance does not follow Windows");
+        foreach(int expected in new[]{1,2,0})
+        {
+            OnLayoutWindow(f=>f.GetType().Name=="SettingsWindow",settings=>{
+                Children(settings).OfType<Button>().Single(b=>b.Text=="外观").PerformClick();
+                var theme=Children(settings).Single(c=>c.AccessibleName=="界面主题");
+                theme.GetType().GetProperty("SelectedIndex").SetValue(theme,expected,null);
+                Children(settings).OfType<Button>().Single(b=>b.Text=="应用设置").PerformClick();
+            });
+            Tray("配置…");
+            bool dark=expected==2 || expected==0 && systemDark;
+            Check((bool)active.GetValue(null,null)==dark,"theme override was not applied");
+            Check((int)Field(Field(app,"prefs"),"Theme")==expected,"theme choice did not persist");
+            OnLayoutWindow(f=>f.GetType().Name=="HistoryWindow",history=>{
+                var open=history.Controls.Find("open",true).Single();
+                Check((history.BackColor.GetBrightness()<.5f)==dark && open.Region==null,"history surface or antialiased button");
+                if(expected!=0) WindowImage(history,dark ? "history-dark.png" : "history-light.png");
+                history.Close();
+            });
+            Tray("截图历史…");
+        }
     }
     static void CheckCaptureMode(bool expectedText, bool? changeTo)
     {

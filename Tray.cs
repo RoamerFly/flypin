@@ -16,7 +16,7 @@ internal partial class Workbench
     readonly Dictionary<string, List<Pin>> groups = new Dictionary<string, List<Pin>>();
     Pin isolatedPin;
     List<Pin> previouslyVisible;
-    bool paused, closingAll;
+    bool paused, closingAll, customCaptureOpen;
     int pinNumber;
     string keySummary = "";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -51,6 +51,7 @@ internal partial class Workbench
     }
     void ApplyAppearance()
     {
+        Aurora.ApplyTheme(prefs.Theme,this);
         SoftButton.Animate = prefs.Animations;
         canvas.EditorSky = prefs.EditorSky;
         canvas.Invalidate();
@@ -60,6 +61,12 @@ internal partial class Workbench
             p.DoubleClickCloses = prefs.DoubleClickPin;
             p.InkPreferences = prefs;
         }
+    }
+    void SystemAppearanceChanged(object sender,UserPreferenceChangedEventArgs e)
+    {
+        if(!IsHandleCreated || IsDisposed || Disposing) return;
+        try { BeginInvoke((Action)(()=>{if(!IsDisposed && prefs.Theme==FlyPinTheme.System) Aurora.ApplyTheme(prefs.Theme,this);})); }
+        catch(InvalidOperationException) { }
     }
     static bool StartsOnLogin()
     {
@@ -121,7 +128,7 @@ internal partial class Workbench
             return;
         }
         string[] bindings = prefs.Bindings();
-        Action[] ops = { CaptureNew, PinClipboard, CustomCapture,
+        Action[] ops = { CaptureNew, PinClipboard, RequestCustomCapture,
                          RestorePin, ClosePins,    () => CaptureCore(true, 0, null) };
         var failed = new List<string>();
         for (int i = 0; i < bindings.Length; i++)
@@ -155,7 +162,7 @@ internal partial class Workbench
             int id=m.WParam.ToInt32();
             if(commands.TryGetValue(id,out op))
                 BeginInvoke((Action)(()=>{
-                    if(id==1 && activeSelector!=null) activeSelector.RequestCaptureLayer();
+                    if(id==1 || id==3 || id==6) op();
                     else Run(op);
                 }));
         }
@@ -170,10 +177,10 @@ internal partial class Workbench
         Bind();
     }
     ToolStripMenuItem Item(ToolStripItemCollection collection, string label, Action act, string hint = null,
-                           bool enabled = true)
+                           bool enabled = true, bool capture = false)
     {
         var item = new ToolStripMenuItem(label) { ShortcutKeyDisplayString = hint ?? "", Enabled = enabled };
-        item.Click += (s, e) => Run(act);
+        item.Click += (s, e) => { if(capture) act(); else Run(act); };
         collection.Add(item);
         return item;
     }
@@ -186,6 +193,8 @@ internal partial class Workbench
         menu.Items.Add("FlyPin");
         menu.Opening += (s, e) =>
         {
+            menu.BackColor=Aurora.Panel;
+            menu.ForeColor=Aurora.Light;
             FillMenu(menu);
             e.Cancel = false;
         };
@@ -194,7 +203,7 @@ internal partial class Workbench
         tray.Text = "FlyPin · 截图与复拍";
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (s,e)=>{
-            if(e.Button==MouseButtons.Left) BeginInvoke((Action)(()=>Run(CaptureNew)));
+            if(e.Button==MouseButtons.Left) BeginInvoke((Action)CaptureNew);
         };
         tray.BalloonTipClicked+=(s,e)=>{
             string file=quickSavedPath;
@@ -203,7 +212,7 @@ internal partial class Workbench
         };
         fullscreenTimer.Tick += (s, e) =>
         {
-            if (prefs.PauseFullscreen && prefs.Hotkeys && !busy && paused != Fullscreen())
+            if (prefs.PauseFullscreen && prefs.Hotkeys && !capturing && paused != Fullscreen())
                 Bind();
         };
         fullscreenTimer.Start();
@@ -213,9 +222,9 @@ internal partial class Workbench
         while (menu.Items.Count > 0)
             menu.Items[0].Dispose();
         var a = menu.Items;
-        Item(a, "截图", CaptureNew, prefs.CaptureKey);
-        Item(a, "自定义 / 延时截图", CustomCapture, prefs.DelayKey);
-        Item(a, "截图并复制", () => CaptureCore(true, 0, null), prefs.CopyKey);
+        Item(a, "截图", CaptureNew, prefs.CaptureKey,capture:true);
+        Item(a, "自定义 / 延时截图", RequestCustomCapture, prefs.DelayKey,capture:true);
+        Item(a, "截图并复制", () => CaptureCore(true, 0, null), prefs.CopyKey,capture:true);
         Item(a, "打开图片 / 多图拼接…", JoinFiles);
         Item(a, "截图历史…", History);
         Item(a, "贴出剪贴板内容", PinClipboard, prefs.PinKey);
@@ -460,6 +469,14 @@ internal partial class Workbench
             return result == DialogResult.OK;
         }
     }
+    void RequestCustomCapture()
+    {
+        if(capturing || customCaptureOpen) return;
+        customCaptureOpen=true;
+        try { CustomCapture(); }
+        catch(Exception ex) { JadeDialog.Show(ex.Message,"自定义截图"); }
+        finally { customCaptureOpen=false; }
+    }
     void CustomCapture()
     {
         using (var d = new AuroraWindow { Banner = "自定义截图", Text = "自定义截图", Icon = Canvas.BrandIcon, Size = new Size(378, 220),
@@ -509,19 +526,19 @@ internal class JadeMenuRenderer : ToolStripProfessionalRenderer
         public override Color MenuItemSelected
         {
             get {
-                return Color.FromArgb(43, 98, 82);
+                return Aurora.Mix(Aurora.Panel,Aurora.Mint,.22f);
             }
         }
         public override Color MenuItemBorder
         {
             get {
-                return Color.FromArgb(90, 150, 124);
+                return Aurora.Edge;
             }
         }
         public override Color MenuBorder
         {
             get {
-                return Color.FromArgb(56, 86, 78);
+                return Aurora.Edge;
             }
         }
     }
@@ -539,7 +556,7 @@ internal class JadeMenuRenderer : ToolStripProfessionalRenderer
         if (!e.Item.Enabled || !e.Item.Selected || e.Item.Width < 9 || e.Item.Height < 6) return;
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         using (var shape = Aurora.Rounded(new RectangleF(3,1,e.Item.Width-7,e.Item.Height-2),7))
-        using (var fill = new SolidBrush(Color.FromArgb(36,86,73)))
+        using (var fill = new SolidBrush(Aurora.Mix(Aurora.Panel,Aurora.Mint,.2f)))
             e.Graphics.FillPath(fill,shape);
     }
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
@@ -561,7 +578,7 @@ internal class JadeMenuRenderer : ToolStripProfessionalRenderer
     }
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        e.TextColor = e.Item.Enabled ? Aurora.Light : Color.FromArgb(139, 158, 150);
+        e.TextColor = e.Item.Enabled ? Aurora.Light : Aurora.Muted;
         base.OnRenderItemText(e);
     }
 }

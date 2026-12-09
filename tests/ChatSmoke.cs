@@ -394,17 +394,56 @@ static class ChatSmoke
                 Check(!File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "env/data/settings.xml"))
                            .Contains("fixture-only"),
                       "secret persisted");
+                CustomTranslation(app,assembly);
             }
             File.WriteAllText(Path.Combine(output, "chat-test.txt"),
                               "PASS: configured global capture hotkey continued the existing chat; Enter asked, Ctrl+C copied. " +
                               "Actual clipboard Ctrl+V staged an image, removal and original text paste worked. Native pixels across all vertical and horizontal " +
-                              "long screenshot tiles matched the source, including overlap and tail. Shared rules, resize/move/queue, annotation, retry and cancellation passed.");
+                              "long screenshot tiles matched the source, including overlap and tail. Shared rules, resize/move/queue, annotation, retry and cancellation passed. " +
+                              "Custom screenshot translation sent the screenshot and configured credential to its fixture endpoint and displayed the returned text.");
             return 0;
         }
         catch (Exception ex)
         {
             File.WriteAllText(Path.Combine(output, "chat-test.txt"), ex.ToString());
             return 1;
+        }
+    }
+
+    static void CustomTranslation(Form app,System.Reflection.Assembly assembly)
+    {
+        var work=app.GetType();
+        var prefs=work.GetField("prefs",Methods).GetValue(app);
+        var type=prefs.GetType();
+        type.GetField("CustomTranslation").SetValue(prefs,true);
+        type.GetField("TranslationAddress").SetValue(prefs,type.GetField("VisionEndpoint").GetValue(prefs));
+        type.GetField("TranslationModel").SetValue(prefs,"custom-translation-fixture");
+        type.GetMethod("SaveTranslationKey",Methods).Invoke(prefs,new object[]{"translation-fixture"});
+        using(var review=(IDisposable)Activator.CreateInstance(assembly.GetType("Review")))
+        using(var timer=new System.Windows.Forms.Timer { Interval=50 })
+        {
+            var image=new Bitmap(204,83);
+            using(var g=Graphics.FromImage(image)) g.Clear(Color.CadetBlue);
+            review.GetType().GetField("Before").SetValue(review,image);
+            Form dialog=null;
+            string result=null;
+            var deadline=System.Diagnostics.Stopwatch.StartNew();
+            timer.Tick+=(s,e)=>{
+                if(dialog==null)
+                {
+                    dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Visible && f.Text=="翻译");
+                    if(dialog!=null) ((Button)Find(dialog,"sendTranslation")).PerformClick();
+                    return;
+                }
+                if(!Find(dialog,"copyTranslation").Enabled && deadline.ElapsedMilliseconds<5500) return;
+                result=Find(dialog,"translationResult").Text;
+                timer.Stop(); dialog.Close();
+            };
+            timer.Start();
+            work.GetMethod("TranslateImage",Methods).Invoke(app,new object[]{review});
+            Check(result=="自定义译文","custom translation response: "+result);
+            using(var sent=new Bitmap(Path.Combine(output,"custom-translation-input.png")))
+                Check(sent.Size==image.Size && sent.GetPixel(0,0).ToArgb()==Color.CadetBlue.ToArgb(),"custom translation input changed");
         }
     }
 
@@ -465,7 +504,7 @@ static class ChatSmoke
             bool sent=false;
             var wait=Stopwatch.StartNew();
             timer.Tick+=(s,e)=>{
-                var dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="截图翻译 · 有道");
+                var dialog=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="翻译");
                 if(dialog==null)return;
                 if(!sent){sent=true;((Button)Find(dialog,"sendTranslation")).PerformClick();return;}
                 var result=Find(dialog,"translationResult").Text;

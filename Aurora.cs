@@ -3,12 +3,8 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-internal static class Aurora
+internal static partial class Aurora
 {
-    internal static readonly Color Night = Color.FromArgb(7, 29, 32), Panel = Color.FromArgb(16, 46, 48),
-                                   Light = Color.FromArgb(239, 250, 242), Mint = Color.FromArgb(124, 238, 192);
-    internal static readonly Color Field = Color.FromArgb(18, 52, 54), Edge = Color.FromArgb(57, 99, 95),
-                                   Muted = Color.FromArgb(157, 185, 178);
     internal static GraphicsPath Rounded(RectangleF r, float radius)
     {
         float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
@@ -35,19 +31,6 @@ internal static class Aurora
 }
 internal class SoftButton : Button
 {
-    protected override void OnSizeChanged(EventArgs e)
-    {
-        base.OnSizeChanged(e);
-        if (Width < 5 || Height < 5)
-            return;
-        using (var outline = Aurora.Rounded(new RectangleF(1, 1, Width - 3, Height - 4), Math.Min(11, Height / 2 - 1)))
-        {
-            var old = Region;
-            Region = new Region(outline);
-            if (old != null)
-                old.Dispose();
-        }
-    }
     readonly Timer animation = new Timer { Interval = 16 };
     bool over, down;
     float amount;
@@ -119,29 +102,27 @@ internal class SoftButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
+        g.Clear(Parent==null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var bounds = new RectangleF(1, down ? 2 : 1, Math.Max(2, Width - 3), Math.Max(2, Height - 4));
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var bounds = new RectangleF(1.5f, down ? 2.5f : 1.5f, Math.Max(2, Width - 3), Math.Max(2, Height - 4));
         if (CenterGlyph != null)
         {
-            var tint = Selected ? Aurora.Edge : Primary ? Aurora.Field : (Parent == null ? Aurora.Night : Parent.BackColor);
-            using (var path = Aurora.Rounded(bounds,8))
-            using (var fill = new SolidBrush(Aurora.Mix(tint, Aurora.Edge, amount * .7f)))
+            var tint = Selected || Primary ? Aurora.Mix(Aurora.Field,Aurora.Mint,.2f) : Aurora.Panel;
+            using (var path = Aurora.Rounded(bounds,9))
+            using (var fill = new SolidBrush(Aurora.Mix(tint, Aurora.Mint, amount * .18f)))
             {
-                g.FillPath(fill,path);
+                if(Selected || Primary || amount>.01f) g.FillPath(fill,path);
                 if (Focused && ShowFocusCues)
                     using (var pen=new Pen(Aurora.Mint)) g.DrawPath(pen,path);
             }
-            var color = !Enabled ? Aurora.Edge : (Primary || Selected) ? Aurora.Mint : Aurora.Light;
+            var color = !Enabled ? Aurora.Muted : (Primary || Selected) ? Aurora.Mint : Aurora.Light;
             if (TextScanGlyph) DrawTextScan(g,color);
-            else TextRenderer.DrawText(g,CenterGlyph,IconFont,ClientRectangle,color,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+            else DrawGlyph(g,CenterGlyph,ClientRectangle,color);
             return;
         }
-        var top = Primary    ? Color.FromArgb(155, 247, 204)
-                  : Selected ? Color.FromArgb(42, 107, 93)
-                             : Color.FromArgb(29, 68, 67);
-        var bottom = Primary ? Color.FromArgb(80, 210, 164) : Color.FromArgb(18, 49, 50);
+        var top = Primary && Enabled ? Aurora.Mint : Aurora.Mix(Aurora.Field,Aurora.Mint,Selected ? .21f : .06f);
+        var bottom = Primary && Enabled ? Aurora.Mix(top,Aurora.Night,Aurora.IsDark ? .15f : .03f) : Aurora.Panel;
         if (Navigation && !Primary && !Selected && !Focused && amount < .02f)
         {
             TextRenderer.DrawText(g, Text, Font, new Rectangle(15, 0, Width-17, Height),
@@ -149,11 +130,10 @@ internal class SoftButton : Button
             return;
         }
         using (var path = Aurora.Rounded(bounds, Math.Min(11, Height / 2 - 1))) using (
-            var fill = new LinearGradientBrush(bounds, Aurora.Mix(top, Color.White, amount * .18f),
+            var fill = new LinearGradientBrush(bounds, Aurora.Mix(top, Primary ? Aurora.Field : Aurora.Mint, amount * .12f),
                                                Aurora.Mix(bottom, top, amount * .65f),
-                                               90)) using (var edge = new Pen(Focused && ShowFocusCues ? Color.White
-                                                                              : Primary ? Aurora.Mint
-                                                                                        : Color.FromArgb(65, 105, 96)))
+                                               90)) using (var edge = new Pen((Focused && ShowFocusCues) || Primary && Enabled
+                                                   ? Aurora.Mint : Aurora.Edge))
         {
             g.FillPath(fill, path);
             if (Glyph != null)
@@ -179,15 +159,21 @@ internal class SoftButton : Button
         if (Navigation) label.Inflate(-15, 0);
         if (Glyph != null)
         {
-            TextRenderer.DrawText(g, Glyph, IconFont, new Rectangle(Width < 125 ? 5 : 14, 0, Width < 125 ? 22 : 30, Height),
-                                  Primary ? Aurora.Night : Aurora.Light,
-                                  TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+            DrawGlyph(g,Glyph,new Rectangle(Width < 125 ? 5 : 14,0,Width < 125 ? 22 : 30,Height),
+                Enabled ? (Primary ? Aurora.AccentText : Aurora.Light) : Aurora.Muted);
             label.X += 25;
             label.Width -= 27;
         }
         TextRenderer.DrawText(
-            g, Text, Font, label, Enabled ? (Primary ? Aurora.Night : Aurora.Light) : Color.FromArgb(143, 166, 159),
+            g, Text, Font, label, Enabled ? (Primary ? Aurora.AccentText : Aurora.Light) : Aurora.Muted,
             (Navigation ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+    static void DrawGlyph(Graphics graphics,string glyph,Rectangle bounds,Color color)
+    {
+        graphics.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        using(var ink=new SolidBrush(color))
+        using(var align=new StringFormat(StringFormat.GenericTypographic) { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center })
+            graphics.DrawString(glyph,IconFont,ink,bounds,align);
     }
     void DrawTextScan(Graphics g, Color color)
     {

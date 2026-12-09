@@ -270,11 +270,13 @@ internal partial class Selector : Form
     }
     public Selector(Bitmap image, Rectangle bounds, Anchor previousAnchor = null, bool immediate = false,
                     CaptureAction primary = CaptureAction.Edit)
+        : this(image,bounds,previousAnchor,immediate,primary,CursorStamp.Current()) { }
+    internal Selector(Bitmap image,Rectangle bounds,Anchor previousAnchor,bool immediate,CaptureAction primary,CursorStamp.State cursor)
     {
         cleanFrame = frame = image;
         desktop = bounds;
         previous = previousAnchor;
-        if(previous==null) cursorStamp=CursorStamp.Sample(image,bounds);
+        if(previous==null) cursorStamp=CursorStamp.Sample(image,bounds,cursor);
         this.immediate = immediate;
         this.primary = primary;
         Text = "FlyPin · 截图选区";
@@ -350,7 +352,7 @@ internal partial class Selector : Form
                     var color = frame.GetPixel(p.X, p.Y);
                     Clipboard.SetText(string.Format(e.Shift ? "rgb({0}, {1}, {2})" : "#{0:X2}{1:X2}{2:X2}", color.R,
                                                     color.G, color.B));
-                    DialogResult = DialogResult.Cancel;
+                    FinishSelection(DialogResult.Cancel);
                 }
             }
         };
@@ -402,7 +404,7 @@ internal partial class Selector : Form
         if(Browsing) return;
         if (e.Button != MouseButtons.Left)
         {
-            DialogResult = DialogResult.Cancel;
+            FinishSelection(DialogResult.Cancel);
             return;
         }
         if (!selected.IsEmpty)

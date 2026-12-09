@@ -106,15 +106,19 @@ internal partial class Canvas : Control
             return;
         }
         if (!captureSurface && (Model == null || EditorSky))
+        {
             Aurora.Cover(g, sky, ClientRectangle);
+            if(!Aurora.IsDark)
+                using(var veil=new SolidBrush(Color.FromArgb(226,Aurora.Night))) g.FillRectangle(veil,ClientRectangle);
+        }
         else if (!captureSurface)
             g.Clear(Aurora.Night);
         if (Model == null)
         {
-            using (var shade = new LinearGradientBrush(ClientRectangle, Color.FromArgb(144, 5, 24, 26),
+            using (var shade = new LinearGradientBrush(ClientRectangle, Color.FromArgb(144,Aurora.Night),
                                                        Color.Transparent, 0f)) g.FillRectangle(shade, ClientRectangle);
-            g.DrawString("截图与复拍", EmptyTitle, Brushes.White, HeroLeft - 3, HeroTop);
-            using (var ink = new SolidBrush(Color.FromArgb(204, 231, 220)))
+            using (var ink = new SolidBrush(Aurora.Light)) g.DrawString("截图与复拍", EmptyTitle, ink, HeroLeft - 3, HeroTop);
+            using (var ink = new SolidBrush(Aurora.Muted))
                 g.DrawString("框选屏幕或点选窗口，留下第一张基准图。", HeroBody, ink, HeroLeft, HeroTop + 67);
             return;
         }
@@ -129,7 +133,7 @@ internal partial class Canvas : Control
         }
         else
         {
-            using (var shade = new SolidBrush(Color.FromArgb(210, 8, 27, 29))) g.FillRectangle(shade, ClientRectangle);
+            using (var shade = new SolidBrush(Color.FromArgb(210,Aurora.Night))) g.FillRectangle(shade, ClientRectangle);
             area = new Rectangle((Width - (int)(w * z)) / 2, (Height - (int)(h * z)) / 2, Math.Max(1, (int)(w * z)),
                              Math.Max(1, (int)(h * z)));
         }
@@ -313,18 +317,14 @@ internal partial class Workbench : Form
     readonly List<Button> needsImage = new List<Button>();
     readonly SoftButton undoButton, redoButton, clearButton, deleteButton, styleButton;
 
-    [System.Runtime.InteropServices.DllImport("dwmapi")]
-    static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        int dark = 1, caption = ColorTranslator.ToWin32(Aurora.Night);
-        DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-        DwmSetWindowAttribute(Handle, 35, ref caption, 4);
+        AuroraWindow.ApplyCaption(this);
     }
     void Run(Action act)
     {
-        if (busy)
+        if (busy || capturing)
             return;
         busy = true;
         try
@@ -390,7 +390,7 @@ internal partial class Workbench : Form
         brand.Paint += (s, e) =>
             e.Graphics.DrawIcon(Canvas.BrandIcon, new Rectangle(17, (brand.Height - 28) / 2, 28, 28));
         title.Dock = DockStyle.Fill;
-        title.ForeColor = Color.FromArgb(190, 221, 207);
+        title.ForeColor = Aurora.Muted;
         title.Font = new Font(Font.FontFamily, 10);
         title.Padding = new Padding(10, 0, 20, 0);
         title.TextAlign = ContentAlignment.MiddleRight;
@@ -488,13 +488,13 @@ internal partial class Workbench : Form
         note.MaxLength = 800;
         note.Dock = DockStyle.Fill;
         note.BorderStyle = BorderStyle.None;
-        note.BackColor = Color.FromArgb(26, 62, 60);
+        note.BackColor = Aurora.Field;
         note.ForeColor = Aurora.Light;
         notes.Controls.Add(new JadeField(note));
         body.Controls.Add(notes, 0, 2);
         keys.Dock = DockStyle.Fill;
         keys.Padding = new Padding(12, 0, 0, 0);
-        keys.ForeColor = Color.FromArgb(176, 211, 197);
+        keys.ForeColor = Aurora.Muted;
         keys.TextAlign = ContentAlignment.MiddleLeft;
         body.Controls.Add(keys, 0, 3);
         status.Dock = DockStyle.Fill;
@@ -545,6 +545,7 @@ internal partial class Workbench : Form
     {
         if(desktopStarted) return;
         desktopStarted=true;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged+=SystemAppearanceChanged;
         tray.Visible=true;
         Bind();
         if(DesktopStarted!=null) DesktopStarted();
@@ -647,9 +648,22 @@ internal partial class Workbench : Form
     }
     void CaptureNew()
     {
+        if(activeSelector!=null)
+        {
+            activeSelector.RequestCaptureLayer();
+            return;
+        }
         CaptureCore(false,0,null,chat!=null && chat.Visible ? CaptureAction.Ask : CaptureAction.Copy);
     }
     void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Copy)
+    {
+        if(capturing) return;
+        capturing=true;
+        try { CaptureAndDeliver(copyOnly,seconds,preset,primary); }
+        catch(Exception ex) { JadeDialog.Show(ex.Message,"截图"); }
+        finally { capturing=false; }
+    }
+    void CaptureAndDeliver(bool copyOnly, int seconds, Anchor preset, CaptureAction primary)
     {
         Review fresh = null;
         bool fromHistory=false,editedHistory=false;
@@ -661,7 +675,7 @@ internal partial class Workbench : Form
                 if (seconds > 0 && !Countdown(seconds))
                     return;
                 Rectangle d = SystemInformation.VirtualScreen;
-                var result=SelectCapture(d,preset,copyOnly,action,null,1);
+                var result=SelectCapture(d,preset,copyOnly,action);
                 if(result==null) return;
                 action=result.Action;
                 selectionBounds=result.Bounds;
@@ -948,6 +962,7 @@ internal partial class Workbench : Form
         {
             if (chat != null)
                 chat.Close();
+            if(desktopStarted) Microsoft.Win32.SystemEvents.UserPreferenceChanged-=SystemAppearanceChanged;
             fullscreenTimer.Dispose();
             if (tray.ContextMenuStrip != null)
                 tray.ContextMenuStrip.Dispose();

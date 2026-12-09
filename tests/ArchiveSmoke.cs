@@ -141,7 +141,7 @@ internal static partial class PinSmoke
             Call(app,"Recognize",false);
             Check(count()==7,"OCR result/backup");
             InstallYoudaoFixture();
-                OnLayoutWindow(f=>f.Text=="截图翻译 · 有道",dialog=>{
+                OnLayoutWindow(f=>f.Text=="翻译",dialog=>{
                     HitButton(dialog,"sendTranslation");
                     OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>f.Close());
             });

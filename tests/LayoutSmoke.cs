@@ -26,7 +26,7 @@ internal static partial class PinSmoke
         Check(list.Items[0].ToString()=="画笔","drag did not reorder");
         list.SelectedIndex=0;
         HitButton(editor,"down");HitButton(editor,"up");
-        foreach(var label in new[]{"标注工具","录屏","翻译","识字并复制","撤销","贴图","长截图","取消"})
+        foreach(var label in new[]{"标注工具","录屏","翻译","识字","撤销","贴图","长截图","取消"})
         {
             list.SelectedIndex=list.FindStringExact(label);
             Check(list.SelectedIndex>=0,label);
@@ -104,6 +104,8 @@ internal static partial class PinSmoke
                     Children(settings).OfType<Button>().Single(b=>b.Text=="取消").PerformClick();
                 });
                 Call(app,"Settings");
+                var prefs=Field(app,"prefs");
+                prefs.GetType().GetField("OcrDirectCopy").SetValue(prefs,true);
                 capture(f=>{
                     var pen=(Button)f.Controls.Find("ink-pen",true).Single();
                     Check(pen.Left==5 && Field(pen,"CenterGlyph")==null,"relocated order/text mode");
@@ -116,7 +118,7 @@ internal static partial class PinSmoke
                 capture(f=>Key(f,Keys.Shift|Keys.C));
                 Check(Clipboard.GetText().Trim()=="FLYPIN 6789","Shift+C after selection");
                 InstallYoudaoFixture();
-                OnLayoutWindow(f=>f.Text=="截图翻译 · 有道",dialog=>{
+                OnLayoutWindow(f=>f.Text=="翻译",dialog=>{
                     HitButton(dialog,"sendTranslation");
                     OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>{
                         var preview=(PictureBox)f.Controls.Find("translationPreview",true).Single();
@@ -136,9 +138,14 @@ internal static partial class PinSmoke
                 });
                 using(var expected=new Bitmap(348,110))
                 {
-                    fixture.Refresh();
-                    using(var g=Graphics.FromImage(expected)) g.CopyFromScreen(fixture.PointToScreen(new Point(4,5)),Point.Empty,expected.Size);
-                    capture(f=>RunOverflow(f,"actionTranslate"));
+                    capture(f=>{
+                        var selected=(Rectangle)Field(f,"selected");
+                        Check(selected.Size==expected.Size,"translation selection size");
+                        var frame=(Bitmap)Field(f,"frame");
+                        using(var pixels=frame.Clone(selected,frame.PixelFormat))
+                        using(var g=Graphics.FromImage(expected)) g.DrawImageUnscaled(pixels,Point.Empty);
+                        RunOverflow(f,"actionTranslate");
+                    });
                     using(var png=new Bitmap(Path.Combine(output,"translation-input.png"))) Match(expected,png,"selected translation input");
                 }
                 OnLayoutWindow(f=>f.GetType().Name=="Selector",f=>{

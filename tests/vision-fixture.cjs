@@ -32,6 +32,16 @@ const server = http.createServer(async (req, res) => {
             return;
         }
         const {model, messages} = JSON.parse(body);
+        if(model==="custom-translation-fixture"){
+            assert.equal(req.url,"/v1/chat/completions");
+            assert.equal(req.headers.authorization,"Bearer translation-fixture");
+            const [prompt,image]=messages[0].content;
+            assert.match(prompt.text,/翻译成简体中文/);
+            assert.equal(image.type,"image_url");
+            fs.writeFileSync(path.join(dir,"custom-translation-input.png"),Buffer.from(image.image_url.url.split(",")[1],"base64"));
+            res.setHeader("Content-Type","application/json; charset=utf-8");
+            res.end(JSON.stringify({choices:[{message:{content:"自定义译文"}}]}));return;
+        }
         if(model==="history-vision"){
             assert.equal(req.url,"/v1/chat/completions");
             assert.equal(messages[0].content,"只核对截图");

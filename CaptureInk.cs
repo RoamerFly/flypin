@@ -18,7 +18,7 @@ internal partial class Selector
         AddInkButton("arrow", "\uE72A");
         AddInkButton("pen", "\uE70F");
         AddInkButton("eraser", "\uE75C");
-        inkOptions = AddToolbarButton("inkOptions", "\uE790", "选择标注工具或调整选区",()=>{
+        inkOptions = AddToolbarButton("inkOptions", "\uE790", "标注工具",()=>{
             var owner=inkOptions.Visible ? inkOptions : toolbar.Controls["toolbarOptions"];
             inkMenu.Show(owner,new Point(0,owner.Height));
         });

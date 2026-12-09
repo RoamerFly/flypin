@@ -83,19 +83,19 @@ internal partial class Selector
             StyleToolbarTips();
             BuildInkTools();
             AddAction(CaptureAction.Edit,"\uE8A7",primary==CaptureAction.Edit ? "Enter" : "");
-            AddAction(CaptureAction.Copy,"\uE8C8",primary==CaptureAction.Copy ? "Enter / Ctrl+C" : "Ctrl+C","复制截图");
-            AddAction(CaptureAction.Save,"\uE896","Ctrl+S","保存截图");
-            AddAction(CaptureAction.Pin,"\uE718","Ctrl+T","固定到屏幕");
-            AddAction(CaptureAction.Long,"\uEC8F","L","滚动长截图");
-            AddAction(CaptureAction.Record,"\uE714","G","录制选区");
-            AddAction(CaptureAction.Ask,"\uE8BD",primary==CaptureAction.Ask ? "Enter" : "","截图问答");
-            AddAction(CaptureAction.Translate,"\uF2B7","","有道截图翻译");
-            AddAction(CaptureAction.CopyText,"\uE8C1","Shift+C","识别文字并复制");
-            AddAction(CaptureAction.QuickSave,"\uE74E","Ctrl+Shift+S","快速保存截图");
+            AddAction(CaptureAction.Copy,"\uE8C8","Ctrl+C");
+            AddAction(CaptureAction.Save,"\uE896","Ctrl+S");
+            AddAction(CaptureAction.Pin,"\uE718","Ctrl+T");
+            AddAction(CaptureAction.Long,"\uEC8F","L");
+            AddAction(CaptureAction.Record,"\uE714","G");
+            AddAction(CaptureAction.Ask,"\uE8BD",primary==CaptureAction.Ask ? "Enter" : "");
+            AddAction(CaptureAction.Translate,"\uF2B7","");
+            AddAction(CaptureAction.CopyText,"\uE8C1","Shift+C");
+            AddAction(CaptureAction.QuickSave,"\uE74E","Ctrl+Shift+S");
             AddAction(CaptureAction.Print,"\uE749","Ctrl+P");
             BuildRefreshButton();
-            AddToolbarButton("cancel", "\uE711", "取消截图（Esc）", () => {if(Browsing) LeaveCaptureHistory();else DialogResult=DialogResult.Cancel;});
-            var more=AddToolbarButton("toolbarOptions", "\uE712", "更多操作和工具栏设置", ShowToolbarMenu);
+            AddToolbarButton("cancel", "\uE711", "取消（Esc）", () => {if(Browsing) LeaveCaptureHistory();else FinishSelection(DialogResult.Cancel);});
+            var more=AddToolbarButton("toolbarOptions", "\uE712", "更多", ShowToolbarMenu);
             BuildToolbarMenu(more);
             Controls.Add(toolbar);
         }
@@ -106,12 +106,12 @@ internal partial class Selector
         toolbar.Controls["refreshFrame"].Enabled=!Browsing && !NestedLayer;
         cursorItem.Enabled=!Browsing;
         var cancel = toolbar.Controls["cancel"];
-        cancel.AccessibleDescription = Browsing ? "返回本次截图（Esc）" : "取消截图（Esc）";
+        cancel.AccessibleDescription = Browsing || NestedLayer ? "返回（Esc）" : "取消（Esc）";
     }
 
-    void AddAction(CaptureAction action,string glyph,string shortcut,string purpose=null)
+    void AddAction(CaptureAction action,string glyph,string shortcut)
     {
-        string id="action"+action, title=purpose ?? CaptureButton.Label(id);
+        string id="action"+action, title=CaptureButton.Label(id);
         var button=AddToolbarButton(id,glyph,
             shortcut.Length==0 ? title : title+"（"+shortcut+"）", () => Complete(action));
         button.Primary=action==CaptureAction.Ask;
@@ -135,10 +135,13 @@ internal partial class Selector
         var center = PointToScreen(Desktop.Center(at));
         var bounds = Rectangle.Intersect(ClientRectangle,RectangleToClient(Screen.FromPoint(center).Bounds));
         int available=Math.Max(96,bounds.Width-4), left=5, top=4, longest=0;
-        foreach(Control button in primaryButtons)
+        for(int i=0;i<primaryButtons.Count;i++)
         {
+            var button=primaryButtons[i];
             int gap=StartsIconGroup(button) ? 7 : 0;
-            if(left>5 && left+gap+button.Width+5>available){ left=5; top+=37; }
+            int together=i+1<primaryButtons.Count && button.Name=="actionCopy" && primaryButtons[i+1].Name=="cancel"
+                ? primaryButtons[i+1].Width+2 : 0;
+            if(left>5 && left+gap+button.Width+together+5>available){ left=5; top+=37; }
             else if(left>5) left+=gap;
             button.Location=new Point(left,top);
             left+=button.Width+2;
@@ -168,17 +171,25 @@ internal partial class Selector
 
     void Complete(CaptureAction action)
     {
+        if(action==CaptureAction.CopyText && PreviewText!=null && !InkPreferences.OcrDirectCopy)
+        {
+            ClearToolbarTip();
+            Result=selected;
+            Result.Offset(desktop.Location);
+            using(var source=Browsing ? historyPage.Image(true) : Cut()) PreviewText(source);
+            return;
+        }
         ActionTaken = action;
         if(Browsing)
         {
             Result=HistoryPinBounds();
-            DialogResult=DialogResult.OK;
+            FinishSelection(DialogResult.OK);
             return;
         }
         Result = selected;
         Result.Offset(desktop.Location);
         Target = selected == ClientRectangle ? IntPtr.Zero : Find(Desktop.Center(selected));
-        DialogResult = DialogResult.OK;
+        FinishSelection(DialogResult.OK);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
@@ -197,7 +208,7 @@ internal partial class Selector
         if(liveView && key==Keys.Escape) { FinishLiveView(false); return true; }
         if(liveView) return true;
         if(key==Keys.Escape && !Browsing && selected.IsEmpty)
-        { DialogResult=DialogResult.Cancel; return true; }
+        { FinishSelection(DialogResult.Cancel); return true; }
         if(previous==null && (key==Keys.R || key==(Keys.Shift|Keys.R)))
         {
             RecallRegion(key==Keys.R ? 1 : -1);
@@ -244,7 +255,7 @@ internal partial class Selector
             }
             if (key == Keys.Escape)
             {
-                DialogResult = DialogResult.Cancel;
+                FinishSelection(DialogResult.Cancel);
                 return true;
             }
             if (key == (Keys.Control | Keys.T))
@@ -333,18 +344,18 @@ internal partial class Selector
         {
         case Grip.Left:
         case Grip.Right:
-            return Cursors.SizeWE;
+            return SelectionCursor.Horizontal;
         case Grip.Top:
         case Grip.Bottom:
-            return Cursors.SizeNS;
+            return SelectionCursor.Vertical;
         case Grip.Left | Grip.Top:
         case Grip.Right | Grip.Bottom:
-            return Cursors.SizeNWSE;
+            return SelectionCursor.Away;
         case Grip.Right | Grip.Top:
         case Grip.Left | Grip.Bottom:
-            return Cursors.SizeNESW;
+            return SelectionCursor.Across;
         case Grip.Move:
-            return Cursors.SizeAll;
+            return SelectionCursor.Move;
         default:
             return Cursors.Cross;
         }

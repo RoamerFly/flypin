@@ -188,7 +188,44 @@ internal static partial class PinSmoke
             }
             string afterBlank=Clipboard.GetText();
             Check(blankDialog && afterBlank==beforeBlank,"blank dialog="+blankDialog+"; clipboard before="+beforeBlank+"; after="+afterBlank);
+            CheckCaptureOcrPreview(beforeBlank);
             File.WriteAllText(Path.Combine(output,"ocr-copy.txt"),"PASS: real portable OCR, independent process cleared just-written text, retry retained result, independent CF_UNICODETEXT readback, long lock with recoverable error and short lock with successful retry, sideways image corrected and recognized, Unicode multiline partial copy, blank image preserved prior clipboard.");
         }
     }
+    static void CheckCaptureOcrPreview(string before)
+    {
+        var region=new Rectangle(100,100,350,100);
+        Action<Form> stage=f=>{
+            using(var graphics=Graphics.FromImage((Bitmap)Field(f,"frame")))
+            using(var font=new Font("Arial",30,FontStyle.Bold))
+            {
+                graphics.FillRectangle(Brushes.White,region);
+                graphics.DrawString(ReadableText,font,Brushes.Black,region.X+8,region.Y+18);
+            }
+            Call(f,"Stage",region);
+        };
+        OnLayoutWindow(f=>f.GetType().Name=="Selector",selector=>{
+            stage(selector);
+            OnLayoutWindow(f=>f.Name=="captureOcrPreview" && FindOcr(f).Enabled,dialog=>{
+                var text=(TextBox)dialog.Controls.Find("ocrText",true).Single();
+                Check(dialog.Owner==selector && selector.Visible && text.Text.Trim()==ReadableText && Clipboard.GetText()==before,
+                    "preview OCR should retain the selection and wait before copying");
+                WindowImage(dialog,"capture-ocr-preview.png");
+                ((CheckBox)dialog.Controls.Find("ocrDirectNext",true).Single()).Checked=true;
+                HitButton(dialog,"copyOcr");
+                OnLayoutWindow(f=>f==dialog && f.Text=="已复制识别文字",w=>w.Close());
+            });
+            Key(selector,Keys.Shift|Keys.C);
+            Check((Rectangle)Field(selector,"selected")==region && Clipboard.GetText()==ReadableText,"OCR preview lost result or selection");
+            Key(selector,Keys.Escape);
+        });
+        Call(app,"CaptureNew");
+        Check((bool)Field(Field(app,"prefs"),"OcrDirectCopy"),"direct-copy preference was not recorded");
+        Clipboard.SetText(before);
+        OnLayoutWindow(f=>f.GetType().Name=="Selector",selector=>{stage(selector);Key(selector,Keys.Shift|Keys.C);});
+        Call(app,"CaptureNew");
+        Check(Clipboard.GetText()==ReadableText,"opt-in direct OCR copy failed");
+        File.WriteAllText(Path.Combine(output,"ocr-preview.txt"),"PASS: selected capture stays visible behind editable OCR; clipboard waits for Copy; opt-in remembered and the next capture copies directly.");
+    }
+    static Control FindOcr(Form dialog) { return dialog.Controls.Find("copyOcr",true).Single(); }
 }

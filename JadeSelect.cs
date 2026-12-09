@@ -124,15 +124,16 @@ internal sealed class JadeSelect : Button
         var g = e.Graphics;
         g.Clear(Parent == null ? Aurora.Night : Parent.BackColor);
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         var r = new RectangleF(1, 1, Width - 3, Height - 3);
         if (r.Width < 2 || r.Height < 2)
             return;
         using (var p = Aurora.Rounded(r, 12)) using (
             var fill = new LinearGradientBrush(
-                r, hovered ? Color.FromArgb(40, 87, 76) : Aurora.Field, Aurora.Panel,
+                r, hovered ? Aurora.Mix(Aurora.Field,Aurora.Mint,.17f) : Aurora.Field, Aurora.Panel,
                 90f)) using (var pen =
                                  new Pen(popup.Visible || (Focused && ShowFocusCues) ? Aurora.Mint
-                                                                                     : Color.FromArgb(79, 122, 108)))
+                                                                                     : Aurora.Edge))
         {
             g.FillPath(fill, p);
             g.DrawPath(pen, p);
@@ -165,7 +166,7 @@ internal sealed class JadeSelect : Button
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var p = Aurora.Rounded(new RectangleF(1, 1, e.ToolStrip.Width - 3, e.ToolStrip.Height - 3),
-                                          11)) using (var edge = new Pen(Color.FromArgb(61, 105, 89)))
+                                          11)) using (var edge = new Pen(Aurora.Edge))
                 e.Graphics.DrawPath(edge, p);
         }
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
@@ -174,7 +175,7 @@ internal sealed class JadeSelect : Button
                 return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var p = Aurora.Rounded(new RectangleF(0, 0, e.Item.Width - 1, e.Item.Height - 1), 8)) using (
-                var fill = new SolidBrush(Color.FromArgb(36, 91, 73))) e.Graphics.FillPath(fill, p);
+                var fill = new SolidBrush(Aurora.Mix(Aurora.Panel,Aurora.Mint,.2f))) e.Graphics.FillPath(fill, p);
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {

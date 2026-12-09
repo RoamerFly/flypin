@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -90,8 +91,13 @@ internal sealed class HistoryWindow : AuroraWindow
     {
         if(e.Index<0) return;
         bool selected=(e.State & DrawItemState.Selected)!=0;
-        using(var fill=new SolidBrush(selected ? Aurora.Field : Aurora.Panel)) e.Graphics.FillRectangle(fill,e.Bounds);
-        if(selected) using(var line=new SolidBrush(Aurora.Mint)) e.Graphics.FillRectangle(line,e.Bounds.Left,e.Bounds.Top+7,3,e.Bounds.Height-14);
+        using(var fill=new SolidBrush(Aurora.Panel)) e.Graphics.FillRectangle(fill,e.Bounds);
+        if(selected && e.Bounds.Width>8)
+        {
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var shape=Aurora.Rounded(Rectangle.Inflate(e.Bounds,-3,-2),9))
+            using(var fill=new SolidBrush(Aurora.Mix(Aurora.Panel,Aurora.Mint,.17f))) e.Graphics.FillPath(fill,shape);
+        }
         var entry=(Entry)list.Items[e.Index];
         Bitmap thumb;
         if(thumbs.TryGetValue(entry.PathName,out thumb) && thumb!=null)

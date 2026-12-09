@@ -100,24 +100,36 @@ internal partial class Workbench
     }
     void RecognizeImage(Bitmap src,bool table,bool copyOnSuccess)
     {
+        ShowRecognition(src,table,copyOnSuccess,this,null);
+    }
+    void ShowRecognition(Bitmap src,bool table,bool copyOnSuccess,Form owner,Action rememberDirectCopy)
+    {
+        bool preview=rememberDirectCopy!=null;
         using (
-            var dialog = new AuroraWindow { Banner = table ? "表格识别" : "图片转文字", Padding = new Padding(10), Text = table ? "表格识别" : "图片转文字", Icon = Icon,
-                                    StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(610, 430),
+            var dialog = new AuroraWindow { Banner = table ? "表格识别" : preview ? "识别文字" : "图片转文字", Padding = new Padding(10), Text = table ? "表格识别" : preview ? "识别文字" : "图片转文字", Icon = Icon,
+                                    Name=preview ? "captureOcrPreview" : "ocrResult", TopMost=preview,
+                                    StartPosition = FormStartPosition.CenterParent, ClientSize = preview ? new Size(572,315) : new Size(610,430),
                                     BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = Font })
         {
-            var edit = new TextBox { Dock = DockStyle.Fill,    Multiline = true,         ScrollBars = ScrollBars.Both,
+            var edit = new TextBox { Name="ocrText",Dock = DockStyle.Fill,    Multiline = true,         ScrollBars = ScrollBars.Both,
                                      WordWrap = !table,        AcceptsTab = table,       AcceptsReturn = true,
                                      BackColor = Aurora.Night, ForeColor = Aurora.Light, Text = "正在本机识别…",
                                      ReadOnly = true };
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(5) };
-            var copy = new SoftButton { Name = "copyOcr", Text = "复制文字", Enabled = false, Primary = true, Size = new Size(104, 37) };
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(5),
+                FlowDirection=preview ? FlowDirection.RightToLeft : FlowDirection.LeftToRight };
+            var copy = new SoftButton { Name = "copyOcr", Text = preview ? "复制" : "复制文字", Enabled = false, Primary = true, Size = new Size(104, 37) };
             var save = new SoftButton { Text = "导出文档…", Enabled = false, Size = new Size(115, 37) };
             var left = new SoftButton { Name = "ocrLeft", Text = "左转 90° 重识", Enabled = false, Size = new Size(126, 37) };
             var right = new SoftButton { Name = "ocrRight", Text = "右转 90° 重识", Enabled = false, Size = new Size(126, 37) };
+            var direct=new JadeCheck {Name="ocrDirectNext",Text="下次直接复制文本",Width=152,Height=37};
+            var format=new JadeSelect("保留换行","合并成段") {Name="ocrFormat",AccessibleName="排版",Width=118,Height=37,Enabled=false};
             bar.Controls.Add(copy);
-            bar.Controls.Add(save);
-            bar.Controls.Add(left);
-            bar.Controls.Add(right);
+            bar.Controls.AddRange(preview ? new Control[]{format,direct} : new Control[]{save,left,right});
+            string scanned="";
+            format.SelectedIndexChanged+=(s,e)=>{
+                edit.Text=format.SelectedIndex==0 ? scanned : System.Text.RegularExpressions.Regex.Replace(
+                    scanned.Trim(),@"(?<=\S)[ \t]*\r?\n[ \t]*(?=\S)"," ");
+            };
             var grid = table ? new RecognizedTable() : null;
             dialog.Controls.Add(new JadeField(edit) { Visible = !table });
             if (table) dialog.Controls.Add(grid);
@@ -127,6 +139,7 @@ internal partial class Workbench
             Action refresh = () =>
             {
                 copy.Enabled = save.Enabled = !busy && (table ? grid.RowCount != 0 : !string.IsNullOrWhiteSpace(edit.Text));
+                format.Enabled=copy.Enabled && preview;
                 if (table) grid.ReadOnly = busy;
                 left.Enabled = right.Enabled = !busy;
             };
@@ -143,6 +156,11 @@ internal partial class Workbench
                 refresh();
                 if (error != null) { status.Text = error; message(error); return; }
                 status.Text = "已将识别文字复制到剪贴板。";
+                if(preview && direct.Checked)
+                {
+                    try { rememberDirectCopy(); }
+                    catch(Exception ex) { message("已复制。偏好保存失败："+ex.Message);return; }
+                }
                 if (copyOnSuccess) dialog.DialogResult = DialogResult.OK;
                 else message("已复制识别文字");
             };
@@ -207,7 +225,7 @@ internal partial class Workbench
                         }
                     });
                     if (dialog.IsDisposed || !dialog.Visible) return;
-                    edit.Text = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                    edit.Text = scanned = result.Replace("\r\n", "\n").Replace("\n", "\r\n");
                     if (table) grid.LoadResult(tableResult);
                     edit.Select(0, 0);
                     edit.ReadOnly = false;
@@ -220,7 +238,7 @@ internal partial class Workbench
                     }
                     message(table ? "表格识别 · 双击编辑，右键编辑多行文字"
                                   : string.IsNullOrWhiteSpace(result) ? "未识别到文字，可调整方向再识别"
-                                                                    : "图片转文字 · 可编辑");
+                                                                    : preview ? "识别文字 · 可编辑" : "图片转文字 · 可编辑");
                 }
                 catch (Exception ex)
                 {
@@ -235,7 +253,8 @@ internal partial class Workbench
             left.Click += async (s,e) => await recognize(-1);
             right.Click += async (s,e) => await recognize(1);
             dialog.Shown += async (s,e) => await recognize(0);
-            dialog.ShowDialog(this);
+            dialog.ShowDialog(owner);
+            if(!preview) { format.Dispose(); direct.Dispose(); }
         }
     }
     static Form ControlsOutside(Rectangle area, string title, Size? size = null)

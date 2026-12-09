@@ -17,11 +17,6 @@ internal static class YoudaoTranslation
     internal static readonly string[] Names = { "简体中文", "繁體中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语" };
     internal static readonly string[] Languages = { "zh-CHS", "zh-CHT", "en", "ja", "ko", "fr", "de", "es", "ru" };
     internal static readonly Uri Service = new Uri("https://openapi.youdao.com/ocrtransapi/v2");
-    internal static Task<TranslationResult> Translate(Bitmap bitmap, string appId, string key, string language, CancellationToken cancel)
-    {
-        return Request(Service, bitmap, appId, key, language, cancel);
-    }
-
     internal static async Task<TranslationResult> Request(Uri service, Bitmap bitmap, string appId, string key,
                                                string language, CancellationToken cancel)
     {
@@ -80,13 +75,27 @@ internal static class YoudaoTranslation
     }
 }
 
+internal static class ScreenshotTranslation
+{
+    internal static async Task<TranslationResult> Translate(Bitmap bitmap,Preferences settings,Uri youdao,string language,CancellationToken cancel)
+    {
+        if(!settings.CustomTranslation)
+            return await YoudaoTranslation.Request(youdao,bitmap,settings.YoudaoAppId,settings.YoudaoKey(),language,cancel);
+        var index=Array.IndexOf(YoudaoTranslation.Languages,language);
+        if(index<0) throw new ArgumentException("请选择受支持的目标语言。");
+        string text=await Vision.Request(bitmap,settings.TranslationAddress,settings.TranslationModel,settings.TranslationKey(),
+            "识别图中可读文字，按原阅读顺序翻译成"+YoudaoTranslation.Names[index]+"。只返回译文，保留有意义的分段。",cancel);
+        return new TranslationResult(bitmap.Size,new[]{new TranslationRegion(text.Trim(),null)},false);
+    }
+}
+
 internal partial class Workbench
 {
     internal Uri TranslationEndpoint = YoudaoTranslation.Service;
 
     void TranslateImage(Review source)
     {
-        using (var dialog = new AuroraWindow { Banner = "截图翻译 · 有道", Text = "截图翻译 · 有道",
+        using (var dialog = new AuroraWindow { Banner = "翻译", Text = "翻译",
             ClientSize = new Size(810, 465), MinimumSize = new Size(670, 380),
             StartPosition = FormStartPosition.CenterParent, Padding = new Padding(12) })
         using (var cancel = new CancellationTokenSource())
@@ -97,14 +106,14 @@ internal partial class Workbench
             WindowsSpeech speech = null;
             string translatedLanguage = null;
             var result = new TextBox { Name = "translationResult", Multiline = true, Dock = DockStyle.Fill,
-                ScrollBars = ScrollBars.Vertical, ReadOnly = true, Text = "选择目标语言。发送后，有道将收到当前截图。" };
+                ScrollBars = ScrollBars.Vertical, ReadOnly = true, Text = "选择目标语言。开始翻译后会将当前截图发送至已配置的服务。" };
             var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46 };
             var language = new JadeSelect(YoudaoTranslation.Names) { Name = "translationLanguage", Width = 150,
                 Height = 34, SelectedIndex = Math.Max(0, Array.IndexOf(YoudaoTranslation.Languages, prefs.YoudaoLanguage)) };
             header.Controls.Add(new Label { Text = "目标语言", AutoSize = true, Padding = new Padding(0,9,0,0) });
             header.Controls.Add(language);
             var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48 };
-            var send = new SoftButton { Name = "sendTranslation", Text = "发送给有道", Width = 126, Height = 36, Primary = true };
+            var send = new SoftButton { Name = "sendTranslation", Text = "开始翻译", Width = 126, Height = 36, Primary = true };
             var copy = new SoftButton { Name = "copyTranslation", Text = "复制译文", Width = 105, Height = 36, Enabled = false };
             var read = new SoftButton { Name = "readTranslation", Text = "朗读", Width = 89, Height = 36, Enabled = false };
             var saveImage = new SoftButton { Name = "saveOverlay", Text = "保存覆盖图…", Width = 128, Height = 36, Enabled = false };
@@ -142,8 +151,7 @@ internal partial class Workbench
                     var settings = prefs;
                     translatedLanguage = YoudaoTranslation.Languages[language.SelectedIndex];
                     result.Text = "正在翻译…";
-                    var translation = await YoudaoTranslation.Request(TranslationEndpoint, original, settings.YoudaoAppId,
-                        settings.YoudaoKey(), translatedLanguage, cancel.Token);
+                    var translation = await ScreenshotTranslation.Translate(original,settings,TranslationEndpoint,translatedLanguage,cancel.Token);
                     if (dialog.IsDisposed) return;
                     result.Text = translation.Text;
                     copy.Enabled = read.Enabled = true;
@@ -151,7 +159,7 @@ internal partial class Workbench
                     overlay = TranslationOverlay.Render(original, translation, out regions);
                     layer.Enabled = saveImage.Enabled = overlay != null;
                     if (overlay != null) layer.SelectedIndex = 1;
-                    dialog.Banner = overlay != null ? "截图翻译 · 有道" : "有道已返回译文，当前图片缺少可靠的覆盖位置";
+                    dialog.Banner = overlay != null ? "翻译 · 已覆盖原图" : "翻译 · 译文已就绪";
                     Archive(source, ArchiveEvent.Translate, original);
                 }
                 catch (Exception ex)

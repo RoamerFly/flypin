@@ -177,7 +177,7 @@ internal partial class Selector
         Invalidate();
     }
     static readonly string[] BeforeKeys={"WASD","微移鼠标","Tab","切换选区形状","F2","切换元素吸附",", / .","翻阅历史截图","R / ⇧R","切换历史选区","Alt","显示辅助线","M","切换放大镜","C","复制 HEX 色值","F5","刷新画面","Esc","取消截图"};
-    static readonly string[] AfterKeys={", / .","翻阅历史截图","方向键","微移选区","Shift+C","识字并复制","Alt","显示辅助线","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
+    static readonly string[] AfterKeys={", / .","翻阅历史截图","方向键","微移选区","Shift+C","识字","Alt","显示辅助线","L / G","长截图 / 录屏","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
     static readonly string[] ShapeKeys={"方向键","微移选区","Ctrl+C","复制截图","Ctrl+S","导出截图","Ctrl+T","置顶贴图","F5","刷新画面","空格","显隐工具栏","Esc","取消截图"};
     static readonly string[] InkKeys={"Ctrl+Z","撤销标注","Ctrl+Y","重做标注","Ctrl+Shift+Z","清除所有标注","Ctrl+C","复制标注图","Ctrl+S","导出标注图","Esc","结束当前操作"};
     void PaintKeyGuide(Graphics g)

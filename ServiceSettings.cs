@@ -28,21 +28,38 @@ internal partial class SettingsWindow
                 "Read the exact text in the supplied image. Return only the text.", cancel);
             if (!text.Contains("FLYPIN 8246")) throw new InvalidOperationException("服务已响应，但图片文字回读未通过。");
         });
-        Group("截图翻译 · 有道");
-        var appId = TextRow("有道 App ID", Draft.YoudaoAppId, x => Draft.YoudaoAppId = x, false, 310);
-        var youdaoKey = TextRow("有道应用密钥", Draft.YoudaoKey(), x => Draft.SaveYoudaoKey(x), true, 310);
-        appId.TextChanged += (s,e) => { Draft.ProtectedYoudaoKey = ""; youdaoKey.Clear(); };
+        Group("截图翻译");
+        var provider=new JadeSelect("有道图片翻译","自定义视觉接口") {AccessibleName="翻译服务",SelectedIndex=Draft.CustomTranslation ? 1 : 0};
+        provider.SelectedIndexChanged+=(s,e)=>{
+            Draft.CustomTranslation=provider.SelectedIndex==1;
+            BeginInvoke((Action)(()=>{if(!IsDisposed && page=="视觉识别") Display(page);}));
+        };
+        Row("翻译服务",provider);
+        if(Draft.CustomTranslation)
+        {
+            var endpoint=TextRow("翻译接口完整地址",Draft.TranslationAddress,x=>Draft.TranslationAddress=x,false,310);
+            TextRow("翻译模型名",Draft.TranslationModel,x=>Draft.TranslationModel=x,false,310);
+            var key=TextRow("翻译 API Key",Draft.TranslationKey(),x=>Draft.SaveTranslationKey(x),true,310);
+            endpoint.TextChanged+=(s,e)=>{Draft.ProtectedTranslationKey="";key.Clear();};
+            Info("接口须兼容 Chat Completions，模型须支持图片输入。");
+        }
+        else AddYoudaoCredentials();
         var language = new JadeSelect(YoudaoTranslation.Names) {
             SelectedIndex = Math.Max(0, Array.IndexOf(YoudaoTranslation.Languages, Draft.YoudaoLanguage))
         };
         language.SelectedIndexChanged += (s,e) => Draft.YoudaoLanguage = YoudaoTranslation.Languages[language.SelectedIndex];
         Row("默认目标语言", language);
-        ServiceProbe("验证有道连接", async (settings, picture, cancel) =>
+        ServiceProbe(Draft.CustomTranslation ? "验证翻译连接" : "验证有道连接", async (settings, picture, cancel) =>
         {
-            await YoudaoTranslation.Translate(picture, settings.YoudaoAppId, settings.YoudaoKey(),
-                                              settings.YoudaoLanguage, cancel);
+            await ScreenshotTranslation.Translate(picture,settings,YoudaoTranslation.Service,settings.YoudaoLanguage,cancel);
         });
         Info("验证会发送内置测试图片。密钥受当前 Windows 账户保护，导出配置时会排除密钥。");
+    }
+    void AddYoudaoCredentials()
+    {
+        var appId = TextRow("有道 App ID", Draft.YoudaoAppId, x => Draft.YoudaoAppId = x, false, 310);
+        var youdaoKey = TextRow("有道应用密钥", Draft.YoudaoKey(), x => Draft.SaveYoudaoKey(x), true, 310);
+        appId.TextChanged += (s,e) => { Draft.ProtectedYoudaoKey = ""; youdaoKey.Clear(); };
     }
 
     void ServiceProbe(string label, Func<Preferences, Bitmap, CancellationToken, Task> check)

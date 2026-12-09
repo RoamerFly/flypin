@@ -84,7 +84,7 @@ internal sealed class ChatTranscript : Panel
         readonly Label label;
         readonly TextBox content;
         readonly PictureBox image;
-        readonly Color fill;
+        Color Fill { get { return Kind==Side.Question ? Aurora.ChatQuestion : Kind==Side.Answer ? Aurora.Field : Aurora.ErrorSurface; } }
         internal readonly Side Kind;
         internal string Caption { get { return label.Text; } }
         internal string Body { get { return content.Text.Replace("\r\n", "\n"); } }
@@ -94,14 +94,12 @@ internal sealed class ChatTranscript : Panel
             Kind = kind;
             Name = kind == Side.Question ? "questionBubble" : kind == Side.Answer ? "answerBubble" : "errorBubble";
             AccessibleName = title;
-            fill = kind == Side.Question ? Color.FromArgb(19, 80, 69) :
-                   kind == Side.Answer ? Color.FromArgb(20, 57, 61) : Color.FromArgb(72, 44, 43);
             Font = font;
             DoubleBuffered = true;
-            label = new Label { Text = title, ForeColor = kind == Side.Error ? Color.PeachPuff : Aurora.Mint,
-                BackColor = fill, TextAlign = ContentAlignment.MiddleLeft };
+            label = new Label { Text = title, ForeColor = kind == Side.Error ? Aurora.ErrorInk : Aurora.Mint,
+                BackColor = Fill, TextAlign = ContentAlignment.MiddleLeft };
             content = new TextBox { ReadOnly = true, Multiline = true, WordWrap = true,
-                Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n"), BackColor = fill, ForeColor = Aurora.Light,
+                Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n"), BackColor = Fill, ForeColor = Aurora.Light,
                 BorderStyle = BorderStyle.None, AccessibleName = title };
             Controls.Add(label);
             Controls.Add(content);
@@ -110,7 +108,7 @@ internal sealed class ChatTranscript : Panel
                 using (var bytes = new System.IO.MemoryStream(thumbnail))
                 using (var decoded = Image.FromStream(bytes))
                     image = new PictureBox { Name = "screenshotThumbnail", Image = new Bitmap(decoded),
-                        BackColor = fill, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "已发送截图预览" };
+                        BackColor = Fill, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "已发送截图预览" };
                 Controls.Add(image);
             }
         }
@@ -146,7 +144,7 @@ internal sealed class ChatTranscript : Panel
             base.OnPaintBackground(e);
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using (var shape = Aurora.Rounded(new Rectangle(1, 1, Width - 2, Height - 2), 14))
-            using (var brush = new SolidBrush(fill))
+            using (var brush = new SolidBrush(Fill))
             using (var edge = new Pen(Aurora.Edge))
             {
                 e.Graphics.FillPath(brush, shape);

@@ -18,11 +18,21 @@ internal sealed class CursorStamp : IDisposable
     readonly Bitmap pixels;
     readonly Point at;
     CursorStamp(Bitmap pixels,Point at) { this.pixels=pixels; this.at=at; }
+    internal struct State { internal IntPtr Handle; internal Point Position; }
+    internal static State Current()
+    {
+        var info=new CursorInfo { Size=Marshal.SizeOf(typeof(CursorInfo)) };
+        if(!GetCursorInfo(ref info) || (info.Flags&1)==0) return new State();
+        return new State { Handle=info.Handle, Position=info.Position };
+    }
     internal static CursorStamp Sample(Bitmap desktop,Rectangle bounds)
     {
-        var cursor=new CursorInfo { Size=Marshal.SizeOf(typeof(CursorInfo)) };
+        return Sample(desktop,bounds,Current());
+    }
+    internal static CursorStamp Sample(Bitmap desktop,Rectangle bounds,State cursor)
+    {
         IconInfo icon;
-        if(!GetCursorInfo(ref cursor) || (cursor.Flags&1)==0 || !GetIconInfo(cursor.Handle,out icon)) return null;
+        if(cursor.Handle==IntPtr.Zero || !GetIconInfo(cursor.Handle,out icon)) return null;
         try
         {
             var handle=icon.Color!=IntPtr.Zero ? icon.Color : icon.Mask;
@@ -87,7 +97,7 @@ internal partial class Selector
     void BuildRefreshButton()
     {
         bool mouseDown=false;
-        var refreshButton=AddToolbarButton("refreshFrame","\uE72C","刷新截图（按住预览，松开定格，F5）",()=>{
+        var refreshButton=AddToolbarButton("refreshFrame","\uE72C","刷新（F5）",()=>{
             if(!mouseDown) { BeginLiveView(); FinishLiveView(true); }
         });
         refreshButton.MouseDown+=(s,e)=>{
