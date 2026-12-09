@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -61,6 +62,32 @@ internal static partial class PinSmoke
         }
         finally {Registry.CurrentUser.DeleteSubKeyTree(scope,false);}
         File.WriteAllText(Path.Combine(output,"explorer-registration.txt"),"PASS: per-user file association verb installed and removed in isolated registry scope, using quoted EXE and file arguments.");
+        PickerChecks();
+    }
+
+    static void PickerChecks()
+    {
+        string png=Path.Combine(output,"静态 样本.png"), gif=Path.Combine(output,"动态 样本.gif");
+        using(var image=new Bitmap(40,30))
+        {
+            using(var graphics=Graphics.FromImage(image)) graphics.Clear(Color.Gold);
+            image.Save(png,System.Drawing.Imaging.ImageFormat.Png);
+        }
+        File.WriteAllBytes(gif,Convert.FromBase64String(TwoFrames));
+        var existing=Pins();
+        app.Hide();
+        var menu=(ContextMenuStrip)app.GetType().GetProperty("TrayMenu",Members).GetValue(app,null);
+        Call(app,"FillMenu",menu);
+        var pickerAction=Find(menu.Items,"打开图片为贴图…");
+        Check(pickerAction!=null && pickerAction.Enabled,"hidden workbench lost the tray file picker");
+        Call(app,"PinImageFiles",(object)new[]{png,gif});
+        var opened=Pins().Except(existing).ToArray();
+        Check(!app.Visible && opened.Length==2,"tray picker did not open both files with workbench hidden");
+        Check(opened[0].Location!=opened[1].Location,"batch pins overlapped at their origin");
+        var still=opened.Single(pin=>Field(pin,"animation")==null);
+        Check(FrameColor(still).ToArgb()==Color.Gold.ToArgb(),"PNG pixel from multi-file picker");
+        foreach(var pin in opened) pin.Close();
+        File.WriteAllText(Path.Combine(output,"image-picker.txt"),"PASS: hidden workbench exposes the file picker tray action; batch import of GIF and PNG with spaces produced separate offset pins and exact PNG pixels.");
     }
 
     static void WaitAnimation(int milliseconds)

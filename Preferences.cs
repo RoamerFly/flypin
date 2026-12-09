@@ -510,7 +510,7 @@ internal partial class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.34  ·  Windows x64");
+            Info("FlyPin  0.35  ·  Windows x64");
             Info("截图、置顶和复拍对照。");
             break;
         }

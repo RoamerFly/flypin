@@ -396,7 +396,11 @@ internal partial class Workbench : Form
         title.TextAlign = ContentAlignment.MiddleRight;
         var settingsButton = new SoftButton { Text = "设置", Width = 76, Dock = DockStyle.Right };
         settingsButton.Click += (s, e) => Run(Settings);
+        var openPins = new SoftButton { Text = "打开图片为贴图…", AccessibleName = "打开图片为贴图",
+                                        Width = 156, Dock = DockStyle.Right };
+        openPins.Click += (s,e) => Run(ChooseImagePins);
         header.Controls.Add(title);
+        header.Controls.Add(openPins);
         header.Controls.Add(settingsButton);
         header.Controls.Add(brand);
         root.Controls.Add(header, 0, 0);

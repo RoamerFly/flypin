@@ -71,6 +71,48 @@ internal partial class Workbench
         var image=ImageFile(path);
         return image==null ? null : PinImage(image);
     }
+    void ChooseImagePins()
+    {
+        string patterns=string.Join(";",PinImageExtensions.Select(extension=>"*"+extension));
+        using (var picker = new OpenFileDialog { Title="选择要置顶的图片", Filter="图片文件|"+patterns,
+                                                Multiselect=true, CheckFileExists=true, RestoreDirectory=true })
+        {
+            if (picker.ShowDialog(Visible ? this : null)==DialogResult.OK)
+                PinImageFiles(picker.FileNames);
+        }
+    }
+
+    void PinImageFiles(string[] paths)
+    {
+        var work=Screen.FromPoint(Cursor.Position).WorkingArea;
+        var anchor=Point.Empty;
+        int opened=0;
+        string firstUnreadable=null;
+        foreach (string path in paths)
+        {
+            var pin=PinImageFile(path);
+            if (pin==null)
+            {
+                if(firstUnreadable==null) firstUnreadable=Path.GetFileName(path);
+                continue;
+            }
+            if(opened==0) anchor=pin.Location;
+            else
+            {
+                int offset=(opened%8)*28;
+                int right=Math.Max(work.Left,work.Right-pin.Width);
+                int bottom=Math.Max(work.Top,work.Bottom-pin.Height);
+                pin.Location=new Point(Math.Max(work.Left,Math.Min(right,anchor.X+offset)),
+                                       Math.Max(work.Top,Math.Min(bottom,anchor.Y+offset)));
+            }
+            opened++;
+        }
+        status.Text="已置顶 "+opened+" 张图片。";
+        if(firstUnreadable!=null)
+            JadeDialog.Show(Visible ? this : null,status.Text+"\n有 "+(paths.Length-opened)+
+                            " 个文件无法读取。\n"+firstUnreadable,"图片贴图");
+    }
+
     internal Pin PinData(IDataObject data)
     {
         if (data != null && data.GetDataPresent(DataFormats.FileDrop))

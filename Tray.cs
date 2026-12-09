@@ -213,6 +213,7 @@ internal partial class Workbench
         Item(a, "打开图片 / 多图拼接…", JoinFiles);
         Item(a, "截图历史…", History);
         Item(a, "贴出剪贴板内容", PinClipboard, prefs.PinKey);
+        Item(a, "打开图片为贴图…", ChooseImagePins);
         Item(a, "恢复上次关闭的贴图", RestorePin, prefs.RestoreKey, closedPins.Count > 0);
         Item(a, "关闭全部贴图", ClosePins, prefs.ClosePinsKey, pins.Count > 0);
         Item(a, pins.Exists(p => p.Visible) ? "隐藏全部贴图" : "显示全部贴图", TogglePins, null, pins.Count > 0);
