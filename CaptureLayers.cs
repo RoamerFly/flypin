@@ -32,20 +32,42 @@ internal partial class Workbench
         }
     }
 
-    Selector CreateSelector(Rectangle desktop, Anchor preset, bool immediate, CaptureAction primary, Selector parent)
+    CaptureSelection CopyCaptureRegion(Rectangle region)
+    {
+        var cursor=CursorStamp.Current();
+        var review=new Review { PendingArchive=true };
+        try
+        {
+            review.Before=Desktop.Grab(region);
+            if(prefs.CaptureCursor)
+                using(var stamp=CursorStamp.Sample(review.Before,region,cursor))
+                    if(stamp!=null)
+                    {
+                        var composed=stamp.Composite(review.Before);
+                        review.Before.Dispose();
+                        review.Before=composed;
+                    }
+            review.Info.Anchor=global::Anchor.Create(region,Desktop.At(Desktop.Center(region)));
+            review.Info.Captured=DateTime.Now;
+            return new CaptureSelection {Review=review,Bounds=region,Action=CaptureAction.Copy};
+        }
+        catch { review.Dispose();throw; }
+    }
+
+    Selector CreateSelector(Rectangle desktop, bool immediate, CaptureAction primary, Selector parent)
     {
         var cursor=CursorStamp.Current();
         var frame=parent==null ? Desktop.Grab(desktop) : parent.SnapshotLayer();
         Selector selector=null;
         try
         {
-            selector=new Selector(frame,desktop,preset,immediate,primary,cursor) { NestedLayer=parent!=null };
+            selector=new Selector(frame,desktop,null,immediate,primary,cursor) { NestedLayer=parent!=null };
             selector.OwnCaptureFrame();
             selector.TextButtons=prefs.CaptureTextButtons;
             selector.LayoutSetting=prefs.CaptureToolbarLayout;
             selector.InkPreferences=prefs;
             selector.RegionLimit=prefs.RegionHistoryLimit;
-            if(preset==null && (parent==null ? prefs.CaptureCursor : prefs.NestedCaptureCursor)) selector.ShowCapturedCursor(true);
+            if(parent==null ? prefs.CaptureCursor : prefs.NestedCaptureCursor) selector.ShowCapturedCursor(true);
             selector.PreviewText=source=>{
                 if(WantsArchive(ArchiveEvent.Ocr))
                     using(var snapshot=new Review { Before=(Bitmap)source.Clone(),PendingArchive=true })
@@ -80,9 +102,9 @@ internal partial class Workbench
         }
     }
 
-    CaptureSelection SelectCapture(Rectangle desktop, Anchor preset, bool immediate, CaptureAction primary)
+    CaptureSelection SelectCapture(Rectangle desktop, Rectangle initial, bool lockRatio, bool immediate, CaptureAction primary)
     {
-        using(var root=CreateSelector(desktop,preset,immediate,primary,null))
+        using(var root=CreateSelector(desktop,immediate,primary,null))
         {
             var layers=new Stack<Selector>();
             layers.Push(root);
@@ -108,7 +130,7 @@ internal partial class Workbench
                 Selector child=null;
                 try
                 {
-                    child=CreateSelector(desktop,null,false,primary,parent);
+                    child=CreateSelector(desktop,false,primary,parent);
                     BindCaptureLayer(child,push);
                     child.FormClosed+=leaveLayer;
                     layers.Push(child);
@@ -132,7 +154,8 @@ internal partial class Workbench
                     JadeDialog.Show(parent,ex.Message,"再次截图");
                 }
             };
-            if(!immediate && preset==null) BindCaptureLayer(root,push);
+            if(!immediate) BindCaptureLayer(root,push);
+            if(!initial.IsEmpty) root.Shown+=(s,e)=>root.SeedRegion(initial,lockRatio);
             activeSelector=root;
             try
             {
@@ -180,6 +203,13 @@ internal partial class Selector
     }
 
     internal void OwnCaptureFrame() { ownsCleanFrame=true; }
+    internal void SeedRegion(Rectangle absolute, bool lockRatio)
+    {
+        var local=absolute;
+        local.Offset(-desktop.X,-desktop.Y);
+        aspectRatio=lockRatio ? absolute.Width/(double)absolute.Height : 0;
+        Stage(local);
+    }
 
     internal void FinishLayerDrag()
     {

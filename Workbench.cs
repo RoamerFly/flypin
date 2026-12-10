@@ -655,15 +655,15 @@ internal partial class Workbench : Form
         }
         CaptureCore(false,0,null,chat!=null && chat.Visible ? CaptureAction.Ask : CaptureAction.Copy);
     }
-    void CaptureCore(bool copyOnly, int seconds, Anchor preset, CaptureAction primary = CaptureAction.Copy)
+    void CaptureCore(bool copyOnly, decimal seconds, CaptureSetup setup, CaptureAction primary = CaptureAction.Copy)
     {
         if(capturing) return;
         capturing=true;
-        try { CaptureAndDeliver(copyOnly,seconds,preset,primary); }
+        try { CaptureAndDeliver(copyOnly,seconds,setup,primary); }
         catch(Exception ex) { JadeDialog.Show(ex.Message,"截图"); }
         finally { capturing=false; }
     }
-    void CaptureAndDeliver(bool copyOnly, int seconds, Anchor preset, CaptureAction primary)
+    void CaptureAndDeliver(bool copyOnly, decimal seconds, CaptureSetup setup, CaptureAction primary)
     {
         Review fresh = null;
         bool fromHistory=false,editedHistory=false;
@@ -675,7 +675,9 @@ internal partial class Workbench : Form
                 if (seconds > 0 && !Countdown(seconds))
                     return;
                 Rectangle d = SystemInformation.VirtualScreen;
-                var result=SelectCapture(d,preset,copyOnly,action);
+                var region=setup==null ? Rectangle.Empty : setup.Region(Cursor.Position);
+                var result=copyOnly && !region.IsEmpty ? CopyCaptureRegion(region) :
+                    SelectCapture(d,region,setup!=null && setup.LockRatio,copyOnly,action);
                 if(result==null) return;
                 action=result.Action;
                 selectionBounds=result.Bounds;

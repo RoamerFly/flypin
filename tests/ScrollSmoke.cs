@@ -37,7 +37,7 @@ internal static class ScrollSmoke
             System.Threading.Thread.Sleep(10);
         }
     }
-    static void SaveSplitPdf(Form controller, string path)
+    static void SaveFromControl(Form controller, string path, string button)
     {
         int pid=Process.GetCurrentProcess().Id;
         var watch=Stopwatch.StartNew();
@@ -64,7 +64,7 @@ internal static class ScrollSmoke
                     field=save=IntPtr.Zero;
                     return true;
                 },IntPtr.Zero);
-                Check(watch.ElapsedMilliseconds<4000,"long PDF saved-file dialog missing");
+                Check(watch.ElapsedMilliseconds<4000,"long capture saved-file dialog missing");
                 if(field==IntPtr.Zero || save==IntPtr.Zero) return;
                 timer.Stop();
                 SendMessage(field,0xC,IntPtr.Zero,path);
@@ -73,9 +73,10 @@ internal static class ScrollSmoke
                 PostMessage(save,0xF5,IntPtr.Zero,IntPtr.Zero);
             };
             timer.Start();
-            ((Button)controller.Controls.Find("splitPdf",true).Single()).PerformClick();
+            ((Button)controller.Controls.Find(button,true).Single()).PerformClick();
         }
-        Check(File.Exists(path) && controller.Visible,"long PDF did not save or closed its controller");
+        Check(File.Exists(path),"long capture file was not saved");
+        if(button=="splitPdf") Check(controller.Visible,"PDF closed the long capture controller");
     }
     // A real window scrolls a document behind leading and trailing fixed bands.
     // The source bitmap is the independent oracle for every output pixel.
@@ -197,6 +198,7 @@ internal static class ScrollSmoke
     static void Run(Form app, bool horizontal, bool trim = false)
     {
         string name = horizontal ? "horizontal" : "vertical";
+        string directFile=Path.Combine(output,"vertical-direct.png");
         using (var target = Process.Start(Application.ExecutablePath,
                                           "fixture " + name + " " + Process.GetCurrentProcess().Id + " \"" + output +
                                               "\"")) using (var driver = new Timer { Interval = 75 })
@@ -278,8 +280,12 @@ internal static class ScrollSmoke
                     }
                     state++;
                     driver.Stop();
-                    if(!horizontal) SaveSplitPdf(form,Path.Combine(output,"vertical-controller.pdf"));
-                    ((Button)form.Controls.Find("done", true).Single()).PerformClick();
+                    if(!horizontal)
+                    {
+                        SaveFromControl(form,Path.Combine(output,"vertical-controller.pdf"),"splitPdf");
+                        SaveFromControl(form,directFile,"saveLong");
+                    }
+                    else ((Button)form.Controls.Find("copyLong", true).Single()).PerformClick();
                 }
                 if (state == 4 && form.Controls.Find("progress", true)
                                       .Single()
@@ -287,38 +293,45 @@ internal static class ScrollSmoke
                 {
                     state = 3;
                     driver.Stop();
-                    ((Button)form.Controls.Find("done", true).Single()).PerformClick();
+                    ((Button)form.Controls.Find("pinLong", true).Single()).PerformClick();
                 }
             };
             driver.Start();
             app.GetType().GetMethod("CaptureNew", Members).Invoke(app, null);
             driver.Stop();
             Check(state == 3, "incomplete " + name);
-            var review = (Review)app.GetType().GetField("review", Members).GetValue(app);
-            var actual = review.Before;
-            actual.Save(Path.Combine(output, name + ".png"), ImageFormat.Png);
-            var backup=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/archives",actual.Width+"x"+actual.Height+".png");
-            using(var archived=new Bitmap(backup))
+            Check(!app.Visible,"direct long capture showed the workbench");
+            var pin=trim ? Application.OpenForms.Cast<Form>().Single(f=>f.GetType().Name=="Pin") : null;
+            using(var actual=!horizontal ? new Bitmap(directFile) : trim ?
+                (Bitmap)pin.GetType().GetMethod("Snapshot",Members).Invoke(pin,null) : (Bitmap)Clipboard.GetImage())
             {
-                Check(archived.Size==actual.Size,"archive size");
-                for(int y=0;y<actual.Height;y++) for(int x=0;x<actual.Width;x++)
-                    Check(archived.GetPixel(x,y).ToArgb()==actual.GetPixel(x,y).ToArgb(),"long archive differs");
+                Check(actual!=null,"direct long capture did not deliver output");
+                actual.Save(Path.Combine(output, name + ".png"), ImageFormat.Png);
+                var backup=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/archives",actual.Width+"x"+actual.Height+".png");
+                using(var archived=new Bitmap(backup))
+                {
+                    Check(archived.Size==actual.Size,"archive size");
+                    for(int y=0;y<actual.Height;y++) for(int x=0;x<actual.Width;x++)
+                        Check(archived.GetPixel(x,y).ToArgb()==actual.GetPixel(x,y).ToArgb(),"long archive differs");
+                }
+                using (var expected = new Bitmap(Artifact(horizontal, "-expected.png")))
+                {
+                    Check(actual.Size == new Size(expected.Width - (trim ? 37 : 0), expected.Height),
+                          "size " + actual.Size + " vs " + expected.Size);
+                    for (int y = 0; y < actual.Height; y++)
+                        for (int x = 0; x < actual.Width; x++)
+                            Check(actual.GetPixel(x, y).ToArgb() ==
+                                      expected.GetPixel(trim && x >= actual.Width - Document.Back ? x + 37 : x, y).ToArgb(),
+                                  "pixel mismatch " + name + " at " + x + "," + y);
+                }
+                File.AppendAllText(Path.Combine(output, "scroll.txt"),
+                                   name + " PASS: " + actual.Width + " x " + actual.Height + ", " +
+                                       (actual.Width * actual.Height) + " pixels, " + wheels +
+                                       " forward wheel events to automatic stop, fixed bands" +
+                                       (trim ? ", then manual reverse by 37 px and direct pin.\r\n" :
+                                        horizontal ? ", direct clipboard image.\r\n" : ", direct PNG and paged PDF.\r\n"));
             }
-            using (var expected = new Bitmap(Artifact(horizontal, "-expected.png")))
-            {
-                Check(actual.Size == new Size(expected.Width - (trim ? 37 : 0), expected.Height),
-                      "size " + actual.Size + " vs " + expected.Size);
-                for (int y = 0; y < actual.Height; y++)
-                    for (int x = 0; x < actual.Width; x++)
-                        Check(actual.GetPixel(x, y).ToArgb() ==
-                                  expected.GetPixel(trim && x >= actual.Width - Document.Back ? x + 37 : x, y).ToArgb(),
-                              "pixel mismatch " + name + " at " + x + "," + y);
-            }
-            File.AppendAllText(Path.Combine(output, "scroll.txt"),
-                               name + " PASS: " + actual.Width + " x " + actual.Height + ", " +
-                                   (actual.Width * actual.Height) + " pixels, " + wheels +
-                                   " forward wheel events to automatic stop, fixed bands" +
-                                   (trim ? ", then manual reverse by 37 px.\r\n" : ".\r\n"));
+            if(pin!=null) pin.Close();
         }
         finally
         {

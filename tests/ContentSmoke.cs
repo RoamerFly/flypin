@@ -240,10 +240,63 @@ internal static partial class PinSmoke
             });
             Tray("截图历史…");
             ThemeChecks();
+            CustomRegionChecks(area);
             File.WriteAllText(Path.Combine(output,"capture-layers.txt"),
                 "PASS: eight capture layers through the hotkey, Escape unwinds each layer; nested pixels match the toolbar and caption; with modal history open, global capture hotkey, tray left click and tray capture menu all open the capture selector without losing history.");
         }
         finally { Cursor.Position=cursor; }
+    }
+    static void CustomRegionChecks(Rectangle monitor)
+    {
+        var request=new Rectangle(monitor.Left+100,monitor.Top+120,320,160);
+        bool configured=false, staged=false;
+        OnLayoutWindow(f=>f.GetType().Name=="CaptureSetupWindow",setup=>{
+            var placement=setup.Controls.Find("capturePlacement",true).Single();
+            var index=placement.GetType().GetProperty("SelectedIndex");
+            Check(!setup.Controls.Find("copyCustomCapture",true).Single().Enabled,"direct copy available without a region");
+            index.SetValue(placement,2,null);
+            ((NumericUpDown)setup.Controls.Find("captureX",true).Single()).Value=request.X;
+            ((NumericUpDown)setup.Controls.Find("captureY",true).Single()).Value=request.Y;
+            ((NumericUpDown)setup.Controls.Find("captureWidth",true).Single()).Value=request.Width;
+            ((NumericUpDown)setup.Controls.Find("captureHeight",true).Single()).Value=request.Height;
+            ((NumericUpDown)setup.Controls.Find("captureDelay",true).Single()).Value=.2m;
+            ((CheckBox)setup.Controls.Find("captureRatio",true).Single()).Checked=true;
+            configured=true;
+            WindowImage(setup,"custom-region-settings.png");
+            HitButton(setup,"beginCustomCapture");
+        });
+        OnLayoutWindow(f=>f.GetType().Name=="Selector",selector=>{
+            var initial=selector.RectangleToClient(request);
+            Check((Rectangle)Field(selector,"selected")==initial,"selector changed the requested pixel rectangle");
+            var corner=new Point(initial.Right,initial.Bottom);
+            Drag(selector,0x201,1,corner,new Point(corner.X+72,corner.Y+10));
+            var resized=(Rectangle)Field(selector,"selected");
+            Check(resized.Location==initial.Location && resized.Size==new Size(392,196),"drag did not retain exact 2:1 ratio");
+            Key(selector,Keys.Control|Keys.Down);
+            var nudged=(Rectangle)Field(selector,"selected");
+            Check(nudged.Size==new Size(394,197),"keyboard resize did not retain exact 2:1 ratio");
+            staged=true;
+            Key(selector,Keys.Escape);
+        });
+        Tray("自定义 / 延时截图");
+        Check(configured && staged && !app.Visible,"custom capture start did not return to the tray");
+
+        var settings=Field(app,"prefs");
+        var read=settings.GetType().GetMethod("Read",BindingFlags.Public|BindingFlags.Static);
+        var file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/settings.xml");
+        var last=Field(read.Invoke(null,new object[]{file}),"CaptureSetup");
+        Check((decimal)Field(last,"DelaySeconds")==.2m && (int)Field(last,"Width")==320,"custom setup was not persisted");
+        OnLayoutWindow(f=>f.GetType().Name=="CaptureSetupWindow",setup=>{
+            Check(((NumericUpDown)setup.Controls.Find("captureWidth",true).Single()).Value==320,"custom size was not recalled");
+            HitButton(setup,"copyCustomCapture");
+        });
+        Tray("自定义 / 延时截图");
+        Check(Field(app,"activeSelector")==null && !app.Visible,"direct copy opened a selector or workbench");
+        using(var bitmap=Clipboard.GetImage())
+            Check(bitmap!=null && bitmap.Size==request.Size && ((Bitmap)bitmap).GetPixel(10,10).ToArgb()==Color.SteelBlue.ToArgb(),
+                "direct copy did not use exact screen pixels");
+        File.WriteAllText(Path.Combine(output,"custom-region.txt"),
+            "PASS: exact 320 x 160 region, 0.2-second delay persisted, side/corner keyboard and drag resize retained 2:1, direct clipboard output matched actual screen color and dimensions.");
     }
     static void ThemeChecks()
     {

@@ -36,6 +36,7 @@ internal partial class Selector
     Rectangle selected, original, shapeBounds;
     Panel toolbar;
     Grip grip;
+    double aspectRatio;
 
     GraphicsPath Shape(Rectangle destination)
     {
@@ -316,7 +317,8 @@ internal partial class Selector
         if (dx > 0) r = Clamp(r + sign,l+2,Width);
         if (dy < 0) t = Clamp(t - sign,0,b-2);
         if (dy > 0) b = Clamp(b + sign,t+2,Height);
-        selected = Rectangle.FromLTRB(l,t,r,b);
+        var edge=dx<0 ? Grip.Left : dx>0 ? Grip.Right : dy<0 ? Grip.Top : Grip.Bottom;
+        selected = WithAspectRatio(selected,Rectangle.FromLTRB(l,t,r,b),edge);
         return true;
     }
 
@@ -382,9 +384,31 @@ internal partial class Selector
                 t = Clamp(t + dy, 0, b - 2);
             if ((grip & Grip.Bottom) != 0)
                 b = Clamp(b + dy, t + 2, ClientSize.Height);
-            selected = Rectangle.FromLTRB(l, t, r, b);
+            selected = WithAspectRatio(original,Rectangle.FromLTRB(l,t,r,b),grip);
         }
         Invalidate();
+    }
+
+    Rectangle WithAspectRatio(Rectangle before,Rectangle candidate,Grip edges)
+    {
+        if(aspectRatio<=0 || Masked) return candidate;
+        bool left=(edges&Grip.Left)!=0, right=(edges&Grip.Right)!=0;
+        bool top=(edges&Grip.Top)!=0, bottom=(edges&Grip.Bottom)!=0;
+        bool changesWidth=left || right, changesHeight=top || bottom;
+        var center=Desktop.Center(before);
+        int availableWidth=left ? before.Right : right ? Width-before.Left : 2*Math.Min(center.X,Width-center.X);
+        int availableHeight=top ? before.Bottom : bottom ? Height-before.Top : 2*Math.Min(center.Y,Height-center.Y);
+        double widthChange=Math.Abs(candidate.Width/(double)before.Width-1);
+        double heightChange=Math.Abs(candidate.Height/(double)before.Height-1);
+        bool useWidth=changesWidth && (!changesHeight || widthChange>=heightChange);
+        int min=(int)Math.Ceiling(Math.Max(2,2*aspectRatio));
+        int max=Math.Min(availableWidth,(int)Math.Floor(availableHeight*aspectRatio));
+        if(max<min) return before;
+        int w=Clamp((int)Math.Round(useWidth ? candidate.Width : candidate.Height*aspectRatio),min,max);
+        int h=Clamp((int)Math.Round(w/aspectRatio),2,availableHeight);
+        int x=left ? before.Right-w : right ? before.Left : center.X-w/2;
+        int y=top ? before.Bottom-h : bottom ? before.Top : center.Y-h/2;
+        return new Rectangle(x,y,w,h);
     }
 
     void PaintSelection(Graphics g)

@@ -8,6 +8,7 @@ using System.Xml.Serialization;
 public class Preferences
 {
     public FlyPinTheme Theme = FlyPinTheme.System;
+    public CaptureSetup CaptureSetup = new CaptureSetup();
     public bool CloseToTray = true, Animations = true, EditorSky = true, Hotkeys = true, PauseFullscreen = false,
                 ConfirmPinClose = false;
     public int Delay = 3, PinOpacity = 100, ArrowWidth = 8, BoxWidth = 5,
@@ -418,7 +419,7 @@ internal partial class SettingsWindow : AuroraWindow
             axis.SelectedIndexChanged+=(s,e)=>Draft.LongHorizontal=axis.SelectedIndex==1;
             Row("默认拼接方向",axis);
             Switch("反向滚动时裁去末端",Draft.LongTrimReverse,b=>Draft.LongTrimReverse=b);
-            Switch("控制窗响应 A、E 快捷键",Draft.LongShortcuts,b=>Draft.LongShortcuts=b);
+            Switch("长截图控制窗启用快捷键",Draft.LongShortcuts,b=>Draft.LongShortcuts=b);
             break;
         case "贴图":
             Number("置顶贴图不透明度（%）", Draft.PinOpacity, 20, 100, n => Draft.PinOpacity = (int)n);

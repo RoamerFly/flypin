@@ -26,7 +26,7 @@ internal partial class Workbench
         var area = anchor.Resolve();
         using (var first = GrabAgain(anchor)) using (
             var bar = ControlsOutside(area, "FlyPin · 长截图",
-                                      new Size(364, 282))) using (var tick = new Timer { Interval = 400 })
+                                      new Size(364, 324))) using (var tick = new Timer { Interval = 400 })
         {
             var direction = new JadeSelect(
                 "向下滚动", "向右滚动") { Name = "direction", Bounds = new Rectangle(10, 8, 134, 34),
@@ -44,7 +44,10 @@ internal partial class Workbench
             var done = new SoftButton { Name = "done", Text = "完成长图", Primary = true,
                                         Bounds = new Rectangle(212, 198, 128, 34), DialogResult = DialogResult.OK };
             var pdf = new SoftButton { Name="splitPdf", Text="分片 PDF…", Bounds=new Rectangle(122,198,86,34) };
-            bar.Controls.AddRange(new Control[] { direction, auto, preview, status, restart, done, pdf });
+            var copy=new SoftButton {Name="copyLong",Text="复制长图",Bounds=new Rectangle(10,240,108,34)};
+            var saveImage=new SoftButton {Name="saveLong",Text="保存 PNG…",Bounds=new Rectangle(122,240,104,34)};
+            var pin=new SoftButton {Name="pinLong",Text="贴图",Bounds=new Rectangle(230,240,110,34)};
+            bar.Controls.AddRange(new Control[] { direction, auto, preview, status, restart, done, pdf, copy, saveImage, pin });
             LongCapture stitch = null;
             int steady = 0;
             bool sent = false, hasScroll = false, recovering = false;
@@ -186,6 +189,34 @@ internal partial class Workbench
                 }
             };
             bar.KeyPreview = true;
+            bool delivered=false;
+            Action<CaptureAction> deliver=action=>{
+                tick.Stop();
+                try
+                {
+                    string path=null;
+                    if(action==CaptureAction.Save)
+                        using(var save=new SaveFileDialog {Filter="PNG 图片|*.png",FileName="长截图",DefaultExt="png"})
+                        {
+                            if(save.ShowDialog(bar)!=DialogResult.OK) return;
+                            path=save.FileName;
+                        }
+                    using(var image=LongImage(stitch,horizontal))
+                    {
+                        if(action==CaptureAction.Copy) Pin.CopyToClipboard(image);
+                        else if(action==CaptureAction.Pin) PinImage((Bitmap)image.Clone());
+                        else ImageOutput.SavePng(image,path);
+                        if(WantsArchive(ArchiveEvent.Long)) SaveArchive(image);
+                    }
+                    delivered=true;
+                    bar.DialogResult=DialogResult.OK;
+                }
+                catch(Exception error) { JadeDialog.Show(bar,error.Message,"长截图"); }
+                finally { if(!delivered) tick.Start(); }
+            };
+            copy.Click+=(s,e)=>deliver(CaptureAction.Copy);
+            saveImage.Click+=(s,e)=>deliver(CaptureAction.Save);
+            pin.Click+=(s,e)=>deliver(CaptureAction.Pin);
             pdf.Click += (s,e) => {
                 tick.Stop();
                 try
@@ -193,11 +224,7 @@ internal partial class Workbench
                     using (var save = new SaveFileDialog { Filter="PDF 文档|*.pdf",FileName="长截图" })
                     {
                         if (save.ShowDialog(bar)!=DialogResult.OK) return;
-                        using (var image = stitch.Finish())
-                        {
-                            if (horizontal) image.RotateFlip(RotateFlipType.Rotate270FlipNone);
-                            SaveLongPdf(save.FileName,image,horizontal);
-                        }
+                        using (var image = LongImage(stitch,horizontal)) SaveLongPdf(save.FileName,image,horizontal);
                         status.Text="已保存分片 PDF";
                     }
                 }
@@ -210,6 +237,12 @@ internal partial class Workbench
                     auto.Checked = !auto.Checked;
                 else if (prefs.LongShortcuts && e.KeyData == Keys.E)
                     bar.DialogResult = DialogResult.OK;
+                else if(prefs.LongShortcuts && e.KeyData==(Keys.Control|Keys.C))
+                    deliver(CaptureAction.Copy);
+                else if(prefs.LongShortcuts && e.KeyData==(Keys.Control|Keys.S))
+                    deliver(CaptureAction.Save);
+                else if(prefs.LongShortcuts && e.KeyData==(Keys.Control|Keys.T))
+                    deliver(CaptureAction.Pin);
                 else if (e.KeyData == Keys.Escape)
                     bar.DialogResult = DialogResult.Cancel;
                 else
@@ -221,7 +254,7 @@ internal partial class Workbench
                 reset(first);
                 tick.Start();
                 bool accepted=bar.ShowDialog()==DialogResult.OK;
-                return FinishLongResult(stitch,horizontal,hasScroll,accepted);
+                return delivered ? null : FinishLongResult(stitch,horizontal,hasScroll,accepted);
             }
             finally
             {
@@ -247,11 +280,16 @@ internal partial class Workbench
     {
         bool archive=WantsArchive(ArchiveEvent.Long);
         if(!accepted && !(archive && hasScroll)) return null;
-        var result=stitch.Finish();
-        if(horizontal) result.RotateFlip(RotateFlipType.Rotate270FlipNone);
+        var result=LongImage(stitch,horizontal);
         if(archive) SaveArchive(result);
         if(accepted) return result;
         result.Dispose();
         return null;
+    }
+    static Bitmap LongImage(LongCapture stitch,bool horizontal)
+    {
+        var image=stitch.Finish();
+        if(horizontal) image.RotateFlip(RotateFlipType.Rotate270FlipNone);
+        return image;
     }
 }

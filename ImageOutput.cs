@@ -54,6 +54,17 @@ internal static class ImageOutput
     {
         return SaveFile(image,Folder(prefs.QuickFolder),prefs.QuickName,prefs.QuickOverwrite);
     }
+    internal static void SavePng(Bitmap image,string path)
+    {
+        string temp=Path.Combine(Path.GetDirectoryName(path),".flypin-"+Guid.NewGuid().ToString("N")+".tmp");
+        try
+        {
+            image.Save(temp,ImageFormat.Png);
+            if(File.Exists(path)) File.Replace(temp,path,null);
+            else File.Move(temp,path);
+        }
+        finally { if(File.Exists(temp)) File.Delete(temp); }
+    }
     internal static string SaveFile(Bitmap image,string dir,string template,bool overwrite)
     {
         string name=Name(template,image.Size,DateTime.Now);

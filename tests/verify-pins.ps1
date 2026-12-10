@@ -180,7 +180,7 @@ if($AnimatedOnly){Get-Content -LiteralPath (Join-Path $run 'animation.txt'),(Joi
 if($PinCrashOnly){Get-Content -LiteralPath (Join-Path $run 'crash-pins.txt');$run;return}
 if($AccessibleOnly){Get-Content -LiteralPath (Join-Path $run 'accessible-capture.txt');$run;return}
 if($CaptureInkOnly){Get-Content (Join-Path $run 'capture-ink.txt');$run;return}
-if($CaptureLayersOnly){Get-Content (Join-Path $run 'capture-layers.txt');$run;return}
+if($CaptureLayersOnly){Get-Content (Join-Path $run 'capture-layers.txt'),(Join-Path $run 'custom-region.txt');$run;return}
 Get-Content (Join-Path $run 'pin-ink.txt')
 if($PinInkOnly){$run;return}
 if(!$ContentOnly){

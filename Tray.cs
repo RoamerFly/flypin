@@ -432,14 +432,14 @@ internal partial class Workbench
             }
         };
     }
-    static bool Countdown(int seconds)
+    static bool Countdown(decimal seconds)
     {
         var monitor = Screen.FromPoint(Cursor.Position).WorkingArea;
         using (var prompt = new AuroraWindow { Compact = true, Text = "延时截图", StartPosition = FormStartPosition.Manual,
                                        FormBorderStyle = FormBorderStyle.FixedToolWindow, TopMost = true,
                                        ShowInTaskbar = false, BackColor = Aurora.Panel, ForeColor = Aurora.Light,
                                        ClientSize = new Size(225, 54) }) using (var timer =
-                                                                                    new Timer { Interval = 100 })
+                                                                                    new Timer { Interval = 50 })
         {
             prompt.Location = new Point(monitor.Right - prompt.Width - 18, monitor.Bottom - prompt.Height - 18);
             var label = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
@@ -452,14 +452,14 @@ internal partial class Workbench
             label.Text = seconds + " 秒后截图";
             timer.Tick += (s, e) =>
             {
-                int left = (int)Math.Ceiling(seconds - watch.Elapsed.TotalSeconds);
+                double left = (double)seconds-watch.Elapsed.TotalSeconds;
                 if (left <= 0)
                 {
                     timer.Stop();
                     prompt.DialogResult = DialogResult.OK;
                 }
                 else
-                    label.Text = left + " 秒后截图";
+                    label.Text = (Math.Ceiling(left*10)/10).ToString("0.#") + " 秒后截图";
             };
             timer.Start();
             var result = prompt.ShowDialog();
@@ -479,34 +479,16 @@ internal partial class Workbench
     }
     void CustomCapture()
     {
-        using (var d = new AuroraWindow { Banner = "自定义截图", Text = "自定义截图", Icon = Canvas.BrandIcon, Size = new Size(378, 220),
-                                  StartPosition = FormStartPosition.CenterScreen,
-                                  FormBorderStyle = FormBorderStyle.FixedDialog, BackColor = Aurora.Panel,
-                                  ForeColor = Aurora.Light, Font = Font, MaximizeBox = false, MinimizeBox = false })
+        using (var d = new CaptureSetupWindow(prefs))
         {
-            var size = new JadeSelect("自由选区", "500 × 500", "640 × 480", "1280 × 720",
-                                      "1920 × 1080") { Left = 135, Top = 12, Width = 190, AccessibleName = "选区尺寸" };
-            Size[] choices = { Size.Empty, new Size(500, 500), new Size(640, 480), new Size(1280, 720),
-                               new Size(1920, 1080) };
-
-            size.SelectedIndex = 0;
-            var sec = new NumericUpDown { Left = 135, Top = 66, Width = 100, Maximum = 30, Value = prefs.Delay };
-            var go = new SoftButton { Left = 135,
-                                      Top = 114,
-                                      Width = 165,
-                                      Height = 38,
-                                      Text = "开始截图",
-                                      Primary = true,
-                                      DialogResult = DialogResult.OK };
-            d.Controls.AddRange(new Control[] { new Label { Text = "选区尺寸", Left = 22, Top = 24 }, size,
-                                                new Label { Text = "延时（秒）", Left = 22, Top = 70 }, new JadeStepper(sec, "延时秒数") { Bounds = new Rectangle(135, 60, 140, 38) }, go });
-            d.AcceptButton = go;
             if (d.ShowDialog() != DialogResult.OK)
                 return;
-            d.Hide();
-            var selection = choices[size.SelectedIndex];
-            CaptureCore(false, (int)sec.Value,
-                        selection.IsEmpty ? null : new Anchor { Area = new Rectangle(Point.Empty, selection) });
+            var setup=d.Setup;
+            var updated=prefs.Copy();
+            updated.CaptureSetup=setup;
+            updated.Write(Preferences.FilePath);
+            prefs=updated;
+            CaptureCore(d.CopyImmediately,setup.DelaySeconds ?? prefs.Delay,setup);
         }
     }
 }
