@@ -549,6 +549,7 @@ internal partial class Workbench : Form
         tray.Visible=true;
         Bind();
         if(DesktopStarted!=null) DesktopStarted();
+        StartUpdateChecks();
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
@@ -966,6 +967,7 @@ internal partial class Workbench : Form
                 chat.Close();
             if(desktopStarted) Microsoft.Win32.SystemEvents.UserPreferenceChanged-=SystemAppearanceChanged;
             fullscreenTimer.Dispose();
+            updateTimer.Dispose();
             if (tray.ContextMenuStrip != null)
                 tray.ContextMenuStrip.Dispose();
             tray.Visible = false;

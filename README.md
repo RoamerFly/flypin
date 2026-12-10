@@ -19,6 +19,14 @@ FlyPin 是一个 Windows 截图与复拍工作台，支持标注、置顶贴图�
 5. 复拍后，从托盘右键菜单打开工作台。拖动滑杆，左边是基准，右边是复拍。橙色标出了有明显像素变化的区域。要排除时钟等动态内容，用 **忽略差异区域** 框住它，结果会重新计算。
 6. 写下备注，选 **复制图文反馈**。剪贴板同时包含图片和纯文本，目标应用决定粘贴哪种格式。复拍后用 **保存 PNG** 可导出带备注的并排对照图。
 
+## 版本更新
+
+从 0.36.0 起，FlyPin 启动后会检查 GitHub 上的稳定版本。可以在 **设置 → 系统** 关闭启动检查，或从 **托盘右键 → 检查更新…** 和 **设置 → 关于** 主动检查。发现新版时，窗口会显示版本号和更新内容。点 **跳过此版本** 可停止启动提醒，之后仍可手动检查。
+
+点 **下载更新** 查看进度，下载完成并通过校验后，点 **安装并重启**。更新只替换 `FlyPin.exe`，原目录的 `env` 继续存放设置、历史、贴图和运行组件。新版启动失败时，FlyPin 会尝试还原并启动旧版。
+
+从 0.35.0 及更早版本升级，或发布说明要求更新运行组件时，请下载新版 Windows x64 便携 ZIP。升级前退出 FlyPin，备份原来的 `env/data`，将新版覆盖解压到原安装目录，再启动程序。
+
 ## 选区工具栏
 
 按 **F1** 框选并松开鼠标，选区下方默认显示紧凑的图标工具栏。**复制** 放在取消（×）左侧。悬停可查看用途和快捷键，例如「贴图（Ctrl+T）」「识字（Shift+C）」和「翻译」。矩形选区可按 **L** 开始长截图、按 **G** 进入录屏。
@@ -250,6 +258,14 @@ env/
 ```
 
 打包脚本只收录运行文件和许可，并提供空的 `env/data` 和 `env/temp`。如果工具供应方单独分发许可，请将文件放到 `env/licenses/Node-LICENSE.txt` 和 `env/licenses/FFmpeg-LICENSE.txt`。公开发布使用 `package.ps1 -PublicRelease -OutputPath <zip>`，包中提供录屏组件安装脚本。开发时可用默认打包模式生成带本机 FFmpeg 的完整测试包。
+
+### 维护版本更新
+
+`build.ps1` 默认从 `app.manifest` 读取版本，发布流水线可用 `-Version` 传入标签对应的三段版本号。运行 `pwsh -File tests/verify-update.ps1` 可验证签名下载、安装、回退和 `env` 保留。
+
+GitHub Actions 的 **Windows portable release** 支持手动构建和 `v*.*.*` 标签发布。发布前添加对应的 `release-notes/v<版本>.md`，并在仓库 Actions secrets 配置 `FLYPIN_UPDATE_SIGNING_KEY`，值为与 `assets/update-public-key.xml` 配对的 Base64 PKCS#8 私钥。仓库只保存公钥。应妥善保管原私钥，已发布的客户端通过内置公钥验证后续更新。
+
+发布包含 Windows x64 便携 ZIP、`SHA256SUMS.txt`、更新用 EXE 和签名清单 `latest.json`。需要升级 `env` 中的运行组件时，将 `release-notes/update-minimum-version.txt` 改成首个附带这些组件的版本。更早的客户端会引导用户下载便携 ZIP。
 
 ## 桌面验证
 

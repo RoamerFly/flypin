@@ -87,6 +87,7 @@ internal partial class Workbench
         bool login = StartsOnLogin();
         using (var dialog = new SettingsWindow(prefs, login))
         {
+            dialog.RequestUpdate = () => CheckForUpdates(dialog);
             var result = Visible ? dialog.ShowDialog(this) : dialog.ShowDialog();
             if (result != DialogResult.OK)
                 return;
@@ -110,6 +111,12 @@ internal partial class Workbench
             ApplyAppearance();
             Bind();
             status.Text = "设置已保存。";
+            if (dialog.PendingUpdate != null)
+            {
+                var update = dialog.PendingUpdate;
+                BeginInvoke((Action)(() => InstallUpdate(update)));
+                dialog.PendingUpdate = null;
+            }
         }
     }
     void ReleaseKeys()
@@ -309,6 +316,7 @@ internal partial class Workbench
         Item(a, "打开工作台", Reveal);
         Item(a, "配置…", Settings);
         a.Add(new ToolStripSeparator());
+        Item(a, "检查更新…", () => CheckForUpdates(), capture: true);
         Item(a, "使用说明",
              () => Process.Start(
                  new ProcessStartInfo("https://github.com/RoamerFly/flypin#readme") { UseShellExecute = true }));

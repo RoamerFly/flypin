@@ -1,0 +1,104 @@
+name: Windows portable release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Three-part version, for example 0.36.0'
+        required: true
+        type: string
+      publish:
+        description: 'Publish this version from its matching tag'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve version and validate release tag
+        id: version
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME.Substring(1) } else { $env:REQUESTED_VERSION }
+          if ($version -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$') { throw 'Invalid release version.' }
+          if ($env:PUBLISH_RELEASE -eq 'true' -and $env:GITHUB_REF -ne "refs/tags/v$version") {
+            throw "Run a publishing build from tag v$version."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Compile and verify the updater
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./build.ps1 -Version $env:RELEASE_VERSION -NodePath (Get-Command node.exe).Source
+          ./tests/verify-update.ps1
+      - name: Build Windows portable ZIP
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory 'release' | Out-Null
+          $name = "FlyPin-$env:RELEASE_VERSION-Windows-x64-portable.zip"
+          ./package.ps1 -PublicRelease -OutputPath "release/$name"
+      - name: Sign the executable and update catalog
+        if: github.event_name == 'push' || inputs.publish
+        shell: pwsh
+        env:
+          FLYPIN_UPDATE_SIGNING_KEY: ${{ secrets.FLYPIN_UPDATE_SIGNING_KEY }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if (!$env:FLYPIN_UPDATE_SIGNING_KEY) { throw 'Configure the FLYPIN_UPDATE_SIGNING_KEY Actions secret before publishing.' }
+          ./scripts/New-UpdateAssets.ps1 -Version $env:RELEASE_VERSION -ProgramPath ./FlyPin.exe -NotesPath "./release-notes/v$env:RELEASE_VERSION.md" -OutputDirectory ./release
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem release -File | Sort-Object Name | ForEach-Object {
+            (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
+          } | Set-Content -Encoding ascii release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlyPin-${{ steps.version.outputs.version }}-Windows-x64
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' || inputs.publish
+    needs: package
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: FlyPin-${{ needs.package.outputs.version }}-Windows-x64
+          path: release
+      - name: Publish the signed Windows release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          $files = @((Get-ChildItem release -File).FullName)
+          gh release create $tag @files --draft --verify-tag --title "FlyPin $tag" --notes-file "release-notes/$tag.md"
+          if ($LASTEXITCODE) { throw "Could not upload the release for $tag." }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE) { throw "Could not publish $tag." }

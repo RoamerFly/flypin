@@ -19,6 +19,9 @@ internal static class Program
         };
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length > 0 && args[0] == "--apply-update")
+            return UpdateInstaller.Apply(args);
+        string updateToken = args.Length == 2 && args[0] == "--update-ready" ? args[1] : null;
         try
         {
             Portable.Prepare();
@@ -75,6 +78,8 @@ internal static class Program
         {
             if (!first)
             {
+                if (updateToken != null)
+                    return 1;
                 if(pinFile!=null)
                 {
                     if(PinFileReceiver.Forward(pinFile)) return 0;
@@ -94,6 +99,7 @@ internal static class Program
                 {
                     app.BeginInvoke((Action)(()=>{
                         app.StartDesktop();
+                        if(updateToken!=null) UpdateInstaller.ConfirmReady(updateToken);
                         if(pinFile!=null) app.QueueImageFile(pinFile);
                     }));
                     Application.Run(context);

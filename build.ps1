@@ -1,4 +1,6 @@
-param([string]$FfmpegPath,[string]$NodePath)
+param([string]$FfmpegPath,[string]$NodePath,[string]$Version,
+      [string]$UpdatePublicKeyPath = (Join-Path $PSScriptRoot 'assets/update-public-key.xml'),
+      [string]$ProgramPath = (Join-Path $PSScriptRoot 'FlyPin.exe'))
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -20,8 +22,25 @@ try {
     Install-Assembly 'naudio' '1.10.0' 'lib/net35/NAudio.dll' 'E4A80EED41DAD794695F9C114432DE4667D20BDFA80825AA94D159708CF29217' 'BC4BACC3B8B28D898F1671B79F216CCA439F95EB60CD32D3E3ECAFBECAC42780' 'NAudio.dll'
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $uiaRefs = 'UIAutomationClient.dll','UIAutomationTypes.dll','WindowsBase.dll' | ForEach-Object { "/r:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\$_" }
-    & $compiler $uiaRefs /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /resource:assets/aurora-night.jpg,FlyPin.Night.jpg /resource:assets/aurora.jpg,FlyPin.Aurora.jpg /resource:assets/flypin.ico,FlyPin.Brand.ico /win32icon:assets/flypin.ico /win32manifest:app.manifest /out:FlyPin.exe /r:env/lib/zxing.dll /r:env/lib/NAudio.dll /r:Microsoft.CSharp.dll /r:System.Security.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.Xml.dll /r:Microsoft.VisualBasic.dll /r:Accessibility.dll *.cs
-    if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)" }
+    [xml]$manifest = Get-Content -LiteralPath 'app.manifest' -Raw
+    $identity = $manifest.DocumentElement.SelectSingleNode("*[local-name()='assemblyIdentity']")
+    if (!$Version) { $Version = ([version]$identity.GetAttribute('version')).ToString(3) }
+    if ($Version -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$' -or
+        @($Version.Split('.') | Where-Object { [int]$_ -ge 65535 }).Count) {
+        throw 'Version must be three numeric components between 0 and 65534.'
+    }
+    $identity.SetAttribute('version', "$Version.0")
+    $publicKey = (Resolve-Path -LiteralPath $UpdatePublicKeyPath).Path
+    $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProgramPath)
+    $prefix = Join-Path $PSScriptRoot ('env/temp/build-'+[guid]::NewGuid().ToString('N'))
+    try {
+        $manifest.Save("$prefix.manifest")
+        [IO.File]::WriteAllText("$prefix.cs", "[assembly:System.Reflection.AssemblyVersion(`"$Version.0`")]`n[assembly:System.Reflection.AssemblyFileVersion(`"$Version.0`")]")
+        & $compiler $uiaRefs /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/resource:$publicKey,FlyPin.UpdatePublicKey.xml" /resource:assets/aurora-night.jpg,FlyPin.Night.jpg /resource:assets/aurora.jpg,FlyPin.Aurora.jpg /resource:assets/flypin.ico,FlyPin.Brand.ico /win32icon:assets/flypin.ico "/win32manifest:$prefix.manifest" "/out:$output" /r:env/lib/zxing.dll /r:env/lib/NAudio.dll /r:Microsoft.CSharp.dll /r:System.Security.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.Xml.dll /r:Microsoft.VisualBasic.dll /r:Accessibility.dll *.cs "$prefix.cs"
+        if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)" }
+    } finally {
+        foreach ($file in "$prefix.cs","$prefix.manifest") { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
+    }
     if ($FfmpegPath) { Copy-Item -LiteralPath $FfmpegPath -Destination 'env/bin/ffmpeg.exe' -Force }
     $licenses = New-Item -ItemType Directory -Force -Path 'env/licenses'
     Copy-Item -Path 'third-party/*.txt' -Destination $licenses.FullName -Force

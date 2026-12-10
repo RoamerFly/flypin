@@ -18,6 +18,8 @@ public class Preferences
     public int FeedbackFormat;
     public bool CaptureTextButtons, CaptureCursor;
     public bool NestedCaptureCursor=true, OcrDirectCopy;
+    public bool CheckUpdatesOnStartup = true;
+    public string SkippedUpdateVersion = "";
     public int GuideMode, MagnifierZoom=11;
     public bool GuideCursor=true, GuideCenter=true, GuideEdges=true, GuideMagnifier=true, GuideThirds;
     public string CaptureToolbarLayout="";
@@ -166,6 +168,8 @@ public class Preferences
 
 internal partial class SettingsWindow : AuroraWindow
 {
+    internal Action RequestUpdate;
+    internal StagedUpdate PendingUpdate;
     internal Preferences Draft;
     internal bool AutoStart, ExplorerMenu, ExplorerMenuChanged;
     readonly FlowLayoutPanel nav = new FlowLayoutPanel(), rows = new FlowLayoutPanel();
@@ -357,6 +361,7 @@ internal partial class SettingsWindow : AuroraWindow
             Group("启动与窗口");
             Switch("关闭主窗口时收至托盘", Draft.CloseToTray, b => Draft.CloseToTray = b);
             Switch("登录 Windows 后启动", AutoStart, b => AutoStart = b);
+            Switch("启动时检查更新", Draft.CheckUpdatesOnStartup, b => Draft.CheckUpdatesOnStartup = b);
             Switch("在资源管理器右键菜单中显示 FlyPin", ExplorerMenu, b => {
                 ExplorerMenu=b;
                 ExplorerMenuChanged=true;
@@ -522,14 +527,32 @@ internal partial class SettingsWindow : AuroraWindow
             Info("配置文件包含快捷键、标注与外观偏好。导入后点击「应用设置」生效。");
             break;
         default:
-            Info("FlyPin  0.35  ·  Windows x64");
-            Info("截图、置顶和复拍对照。");
+            Group("FlyPin  " + FlyPinInfo.Version + "  ·  Windows x64");
+            Info("截图、置顶和复拍对照。开发者 RoamerFly");
+            var update = new SoftButton { Text = "检查更新…", Primary = true, Enabled = RequestUpdate != null };
+            update.Click += (s,e) => { if (RequestUpdate != null) RequestUpdate(); };
+            Row("版本更新", update);
+            AboutLink("开发者", "RoamerFly", FlyPinInfo.Developer);
+            AboutLink("项目主页", "在 GitHub 打开", FlyPinInfo.Repository);
+            AboutLink("问题反馈", "查看与提交问题", FlyPinInfo.Repository + "/issues");
             break;
         }
         ResizeRows();
     }
+    void AboutLink(string label, string text, string url)
+    {
+        var button = new SoftButton { Text = text };
+        button.Click += (s,e) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { JadeDialog.Show(this, ex.Message, "FlyPin 设置"); }
+        };
+        Row(label, button);
+    }
     protected override void Dispose(bool disposing)
     {
+        if (disposing && PendingUpdate != null)
+            PendingUpdate.Cleanup();
         if (disposing && heading.BackgroundImage != null)
             heading.BackgroundImage.Dispose();
         base.Dispose(disposing);
