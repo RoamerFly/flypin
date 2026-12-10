@@ -109,7 +109,7 @@ internal sealed class RecordingCues
         if (click.HasValue)
         {
             var p = click.Value;
-            using (var pen = new Pen(rightButton ? Color.Gold : Aurora.Mint, 3))
+            using (var pen = new Pen(rightButton ? Color.Gold : Aurora.OverlayMint, 3))
                 g.DrawEllipse(pen, p.X-15,p.Y-15,30,30);
         }
         if (shortcut == null || size.Width < 54 || size.Height < 42) return;
@@ -118,7 +118,7 @@ internal sealed class RecordingCues
         var box = new Rectangle((size.Width-width)/2, size.Height-39, width, 29);
         using(var shape = Aurora.Rounded(box,10))
         using(var background = new SolidBrush(Color.FromArgb(232,9,42,41)))
-        using(var outline = new Pen(Aurora.Mint))
+        using(var outline = new Pen(Aurora.OverlayMint))
         using(var format = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center,
             FormatFlags=StringFormatFlags.NoWrap, Trimming=StringTrimming.EllipsisCharacter })
         {

@@ -53,6 +53,10 @@ if($PinCrashOnly){$phases='crash-write','crash-read'}
 if($AccessibleOnly){$phases='accessible-capture'}
 if($AnimatedOnly){$phases='animated-write','animated-read'}
 foreach ($phase in $phases){
+    if($phase -in 'recording-edited','recording-quick'){
+        $theme=if($phase -eq 'recording-edited'){'Light'}else{'Dark'}
+        Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value "<Preferences><Hotkeys>false</Hotkeys><Theme>$theme</Theme></Preferences>" -Encoding utf8
+    }
     $fixture=$null
     if($phase -in 'layout-read','archive-read'){
         $copy=Join-Path $run '布局异地恢复'

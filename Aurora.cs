@@ -5,6 +5,7 @@ using System.Windows.Forms;
 
 internal static partial class Aurora
 {
+    internal static readonly Color OverlayMint=Color.FromArgb(124,238,192);
     internal static GraphicsPath Rounded(RectangleF r, float radius)
     {
         float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));

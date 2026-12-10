@@ -20,7 +20,7 @@ internal sealed class RecordingInkToolbar : Panel
     {
         this.controller=controller;
         surface=new RecordingInkSurface(area,prefs ?? new Preferences());
-        colors=new[]{surface.InkColor,Aurora.Mint,Color.Gold,Color.White,Color.DeepSkyBlue};
+        colors=new[]{surface.InkColor,Aurora.OverlayMint,Color.Gold,Color.White,Color.DeepSkyBlue};
         Name="recordingInkTools";
         Bounds=new Rectangle(3,66,423,75);
         BackColor=Color.Transparent;
