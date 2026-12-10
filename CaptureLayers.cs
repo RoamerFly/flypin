@@ -155,7 +155,7 @@ internal partial class Workbench
                 }
             };
             if(!immediate) BindCaptureLayer(root,push);
-            if(!initial.IsEmpty) root.Shown+=(s,e)=>root.SeedRegion(initial,lockRatio);
+            if(!initial.IsEmpty) root.Load+=(s,e)=>root.SeedRegion(initial,lockRatio);
             activeSelector=root;
             try
             {
