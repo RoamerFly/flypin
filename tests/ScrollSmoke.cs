@@ -67,9 +67,8 @@ internal static class ScrollSmoke
                 Check(watch.ElapsedMilliseconds<4000,"long capture saved-file dialog missing");
                 if(field==IntPtr.Zero || save==IntPtr.Zero) return;
                 timer.Stop();
-                SendMessage(field,0xC,IntPtr.Zero,path);
-                SendMessage(field,0xB1,(IntPtr)(path.Length-1),(IntPtr)path.Length);
-                SendMessage(field,0x102,(IntPtr)path[path.Length-1],(IntPtr)1);
+                SendMessage(field,0xB1,IntPtr.Zero,new IntPtr(-1)); // Select the existing filename.
+                SendMessage(field,0xC2,(IntPtr)1,"\""+path+"\""); // Replace it in one edit notification.
                 PostMessage(save,0xF5,IntPtr.Zero,IntPtr.Zero);
             };
             timer.Start();
