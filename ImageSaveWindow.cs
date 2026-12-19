@@ -106,12 +106,12 @@ internal sealed class ImageSaveWindow : AuroraWindow
         right.Controls.Add(Caption("文件名与格式"),0,3);
         var nameRow=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty};
         nameRow.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,88));
+        nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,110));
         nameRow.Controls.Add(new JadeField(filename),0,0);format.Dock=DockStyle.Fill;nameRow.Controls.Add(format,1,0);right.Controls.Add(nameRow,0,4);
         right.Controls.Add(Caption("调整大小（宽 × 高）"),0,5);
         var sizes=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=3,RowCount=1,Margin=Padding.Empty};
         sizes.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        sizes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));sizes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));sizes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,88));
+        sizes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));sizes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));sizes.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
         width.Dock=height.Dock=units.Dock=DockStyle.Fill;width.AccessibleName="输出宽度";height.AccessibleName="输出高度";
         sizes.Controls.Add(width,0,0);sizes.Controls.Add(height,1,0);sizes.Controls.Add(units,2,0);right.Controls.Add(sizes,0,6);
         right.Controls.Add(aspect,0,7);
