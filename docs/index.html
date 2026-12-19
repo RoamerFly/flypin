@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f4">
+  <meta name="description" content="FlyPin 1.0.0，适用于 Windows x64 的便携截图、贴图与复拍工作台。下载程序，了解标注、长截图、识字和图片导出。">
+  <link rel="icon" href="media/flypin.png">
+  <link rel="stylesheet" href="style.css">
+  <title>FlyPin · Windows 截图与复拍工作台</title>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <header><div class="wrap bar">
+    <a class="brand" href="./"><img src="media/flypin.png" width="36" height="36" alt="">FlyPin</a>
+    <nav aria-label="主导航"><a href="#tools">功能</a><a href="#start">使用指南</a><a href="https://github.com/RoamerFly/flypin">GitHub ↗</a></nav>
+  </div></header>
+  <main id="main">
+    <section class="wrap hero">
+      <div class="intro">
+        <p class="platform"><span aria-hidden="true"></span> Windows x64 <b> / </b> v1.0.0</p>
+        <h1>截图、贴图<br>与原位复拍<span>。</span></h1>
+        <p class="lead">用 FlyPin 框选屏幕，在图上标出重点，把参考资料贴在桌面。界面改过之后，再拍同一处就能对照变化。</p>
+        <div class="actions"><a class="download" href="https://github.com/RoamerFly/flypin/releases/download/v1.0.0/FlyPin-1.0.0-Windows-x64-portable.zip"><span aria-hidden="true">↓</span> 下载便携版</a><a class="textlink" href="#start">快速入门 →</a></div>
+        <p class="require">ZIP 便携包 · 需要 .NET Framework 4.8</p>
+      </div>
+      <figure class="shot">
+        <div class="mat"><img src="media/annotations.webp" alt="FlyPin 框选文件贴图，用橙色方框、箭头和序号标注项目时间表"></div>
+        <figcaption>截图选区与桌面贴图 <span><kbd>F1</kbd> 开始截图</span></figcaption>
+      </figure>
+    </section>
+    <section id="tools" class="section"><div class="wrap">
+      <h2>从一张截图开始</h2>
+      <div class="featuregrid">
+        <article><h3>框选与标注</h3><p>拖动边角调整范围，用箭头、文字、序号或马赛克标出重点。完成后直接复制、打印或打开保存窗口。</p><kbd>Ctrl</kbd> + <kbd>S</kbd> 编辑并保存</article>
+        <article><h3>置顶与复拍</h3><p>把图片贴在原位置，随时缩放和分组。需要核对改版时，保存基准、复拍同一区域，再用滑杆查看差异。</p><kbd>Ctrl</kbd> + <kbd>T</kbd> 贴出选区</article>
+        <article><h3>长截图与录屏</h3><p>纵向或横向滚动拼接，保存整图或分片 PDF。录屏支持系统声音和麦克风，可裁剪片段后导出。</p><kbd>L</kbd> 长截图 <i></i> <kbd>G</kbd> 录屏</article>
+        <article><h3>识字与表格</h3><p>在本机提取中英文，校对后复制。工作台可识别条码，调整识别出的单元格并导出 Excel 工作簿。</p><kbd>Shift</kbd> + <kbd>C</kbd> 识字</article>
+      </div>
+    </div></section>
+    <section id="start" class="wrap guide">
+      <div class="guidehead"><h2>第一次使用</h2><a class="textlink" href="https://github.com/RoamerFly/flypin/blob/main/manual/usage.md">完整操作手册 ↗</a></div>
+      <ol class="steps">
+        <li><div><h3>解压并启动</h3><p>把 ZIP 完整解压到可写目录，保留与 <code>FlyPin.exe</code> 同级的 <code>env</code>。双击程序，右键托盘图标可打开工作台。</p></div></li>
+        <li><div><h3>截取一块屏幕</h3><p>按 <kbd>F1</kbd> 拖出选区，或单击吸附到的窗口。松开后添加标注，按 <kbd>Enter</kbd> 复制。</p></div></li>
+        <li><div><h3>编辑并记住保存位置</h3><p>按 <kbd>Ctrl</kbd> + <kbd>S</kbd>，在预览中裁剪、旋转或翻转。选择尺寸、格式及目录，成功保存后会记住目录和格式。常用文件夹可以加入收藏。</p></div></li>
+      </ol>
+    </section>
+    <section class="details"><div class="wrap detailsgrid">
+      <figure><img src="media/history.webp" alt="截图历史窗口，左侧按时间列出截图，右侧预览带标注的图像" loading="lazy"><figcaption>从托盘打开「截图历史…」找回原图</figcaption></figure>
+      <div><h2>安装与使用问答</h2>
+        <details open><summary>如何升级或搬到另一台电脑？</summary><p>已有用户可从托盘检查更新。手动升级前退出程序，备份 <code>env/data</code> 再覆盖解压 ZIP。迁移时带走整个程序目录，并另行复制导出到其他位置的文件。</p></details>
+        <details><summary>录屏需要安装什么？</summary><p>运行便携包中的 <code>install-recording.cmd</code> 安装 FFmpeg。框选后按 G 开始桌面录屏，可导出 MP4、GIF 或动态 WebP。录制浏览器标签页可从托盘打开「网页录课…」。</p></details>
+        <details><summary>哪些识别功能需要联网？</summary><p>便携包内置中英文 OCR。图片翻译和截图问答使用你在「设置 → 视觉识别」中配置的服务，触发操作后会将选中的图片发送给该服务。</p></details>
+        <details><summary>怎样核对下载文件？</summary><p>用 PowerShell 的 <code>Get-FileHash</code> 计算 ZIP 的 SHA256，与同一版本 <code>SHA256SUMS.txt</code> 中的 ZIP 条目核对。<a href="https://github.com/RoamerFly/flypin/releases/tag/v1.0.0">查看发行文件 ↗</a></p></details>
+      </div>
+    </div></section>
+  </main>
+  <footer class="wrap"><a class="brand" href="./"><img src="media/flypin.png" width="28" height="28" alt="">FlyPin</a><nav aria-label="项目链接"><a href="https://github.com/RoamerFly/flypin/releases/latest">发行说明</a><a href="https://github.com/RoamerFly/flypin/issues">反馈问题 ↗</a></nav></footer>
+</body></html>
