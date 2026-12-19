@@ -13,7 +13,11 @@ internal static class ImageSaveSmoke
     static string output;
     static BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
     static object Field(object obj,string name){return obj.GetType().GetField(name,flags).GetValue(obj);}
-    static Form Window(Bitmap image){return (Form)Activator.CreateInstance(app.GetType("ImageSaveWindow"),flags,null,new object[]{image,"",""},null);}
+    static Form Window(Bitmap image){
+        File.AppendAllText(Path.Combine(output,"progress.txt"),"Construct window\n");
+        var window=(Form)Activator.CreateInstance(app.GetType("ImageSaveWindow"),flags,null,new object[]{image,"",""},null);
+        File.AppendAllText(Path.Combine(output,"progress.txt"),"Constructed\n");return window;
+    }
     static void Check(bool ok,string name){if(!ok)throw new Exception(name);}
     static void Save(Form window)
     {
@@ -24,7 +28,9 @@ internal static class ImageSaveSmoke
     }
     static void Capture(Form window,string name)
     {
+        File.AppendAllText(Path.Combine(output,"progress.txt"),"Show window\n");
         window.Show();Application.DoEvents();Thread.Sleep(150);Application.DoEvents();
+        File.AppendAllText(Path.Combine(output,"progress.txt"),"Draw window\n");
         using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,new Rectangle(Point.Empty,window.Size));image.Save(Path.Combine(output,name));}
     }
     [STAThread]

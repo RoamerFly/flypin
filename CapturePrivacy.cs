@@ -22,7 +22,7 @@ internal static class CapturePrivacy
     [DllImport("kernel32")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32")] static extern uint GetCurrentProcessId();
     [StructLayout(LayoutKind.Sequential)]
-    struct CallMessage { public IntPtr lParam, wParam; public uint message; public IntPtr window; }
+    struct CallMessage { public IntPtr result, lParam, wParam; public uint message; public IntPtr window; }
     static readonly uint processId = GetCurrentProcessId();
     static readonly HookProc callback = BeforeWindowMessage;
     [ThreadStatic] static IntPtr threadHook;
@@ -46,7 +46,9 @@ internal static class CapturePrivacy
         if (threadHook != IntPtr.Zero) return;
         // Native common dialogs and tooltips do not inherit our Form base class.
         // Their modal message loops still run on this UI thread.
-        threadHook = SetWindowsHookEx(4, callback, IntPtr.Zero, GetCurrentThreadId());
+        // Run after the receiving WndProc: querying a partially initialized HWND
+        // during WM_CREATE can reenter native window initialization on Server.
+        threadHook = SetWindowsHookEx(12, callback, IntPtr.Zero, GetCurrentThreadId());
         if (threadHook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 

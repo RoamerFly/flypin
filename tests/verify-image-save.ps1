@@ -14,6 +14,10 @@ if($LASTEXITCODE){
     $code=$LASTEXITCODE
     $errorFile=Join-Path $run 'error.txt'
     if(Test-Path -LiteralPath $errorFile){Get-Content -LiteralPath $errorFile | Write-Host}
+    try {
+        Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction Stop |
+            Where-Object {$_.ProviderName -in '.NET Runtime','Application Error'} | Select-Object -First 3 -ExpandProperty Message | Write-Host
+    } catch {Write-Host 'No additional Windows crash event was available.'}
     throw "Image save test exited with $code in $run"
 }
 Get-Content -LiteralPath (Join-Path $run 'result.txt')
