@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -19,16 +20,36 @@ internal static class CapturePrivacy
     delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32", SetLastError=true)] static extern IntPtr SetWindowsHookEx(int kind, HookProc callback, IntPtr module, uint thread);
     [DllImport("user32")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32")] static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("kernel32")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32")] static extern uint GetCurrentProcessId();
     [StructLayout(LayoutKind.Sequential)]
     struct CallMessage { public IntPtr result, lParam, wParam; public uint message; public IntPtr window; }
     static readonly uint processId = GetCurrentProcessId();
     static readonly HookProc callback = BeforeWindowMessage;
+    static readonly Dictionary<uint,IntPtr> hooks = new Dictionary<uint,IntPtr>();
     [ThreadStatic] static IntPtr threadHook;
     [ThreadStatic] static bool applying;
     static bool enabled = true;
     internal static string LastHookError;
+
+    static CapturePrivacy()
+    {
+        Application.ThreadExit += (s,e) => {
+            lock(hooks) {
+                if(threadHook!=IntPtr.Zero)UnhookWindowsHookEx(threadHook);
+                hooks.Remove(GetCurrentThreadId());threadHook=IntPtr.Zero;
+            }
+        };
+        // Standalone tools can pump DoEvents without Application.Run. Release
+        // their hooks before CLR teardown can invalidate a managed callback.
+        AppDomain.CurrentDomain.ProcessExit += (s,e) => {
+            lock(hooks) {
+                foreach(var hook in hooks.Values)UnhookWindowsHookEx(hook);
+                hooks.Clear();
+            }
+        };
+    }
 
     internal static bool Enabled
     {
@@ -50,6 +71,7 @@ internal static class CapturePrivacy
         // during WM_CREATE can reenter native window initialization on Server.
         threadHook = SetWindowsHookEx(12, callback, IntPtr.Zero, GetCurrentThreadId());
         if (threadHook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        lock(hooks)hooks[GetCurrentThreadId()]=threadHook;
     }
 
     static IntPtr BeforeWindowMessage(int code, IntPtr wParam, IntPtr lParam)
