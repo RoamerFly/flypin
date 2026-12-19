@@ -10,6 +10,11 @@ $test=Join-Path $run 'ImageSaveSmoke.exe'
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:exe /codepage:65001 /r:System.Drawing.dll /r:System.Windows.Forms.dll "/win32manifest:$repo/app.manifest" "/out:$test" (Join-Path $PSScriptRoot 'ImageSaveSmoke.cs')
 if($LASTEXITCODE){throw 'Image save test compilation failed'}
 & $test $run
-if($LASTEXITCODE){throw "Image save test failed in $run"}
+if($LASTEXITCODE){
+    $code=$LASTEXITCODE
+    $errorFile=Join-Path $run 'error.txt'
+    if(Test-Path -LiteralPath $errorFile){Get-Content -LiteralPath $errorFile | Write-Host}
+    throw "Image save test exited with $code in $run"
+}
 Get-Content -LiteralPath (Join-Path $run 'result.txt')
 $run

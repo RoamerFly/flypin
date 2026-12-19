@@ -30,6 +30,18 @@ internal static class ImageSaveSmoke
     [STAThread]
     static int Main(string[] args)
     {
+        try { return Run(args); }
+        catch(Exception ex) {
+            string message="";
+            for(var current=ex;current!=null;current=current.InnerException)
+                message+=current.GetType().FullName+": "+current.Message+Environment.NewLine+current.StackTrace+Environment.NewLine;
+            Console.Error.WriteLine(message);
+            File.WriteAllText(Path.Combine(Path.GetFullPath(args[0]),"error.txt"),message);
+            return 1;
+        }
+    }
+    static int Run(string[] args)
+    {
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         output=Path.GetFullPath(args[0]);Directory.CreateDirectory(output);
         app=Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"FlyPin.exe"));

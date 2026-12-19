@@ -50,6 +50,12 @@ jobs:
           ./build.ps1 -Version $env:RELEASE_VERSION -NodePath (Get-Command node.exe).Source
           ./tests/verify-update.ps1
           ./tests/verify-image-save.ps1
+      - name: Preserve verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checks-${{ steps.version.outputs.version }}
+          path: artifacts/verification/
       - name: Build Windows portable ZIP
         shell: pwsh
         env:
