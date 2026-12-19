@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:">
+<title>网页录课 · FlyPin</title>
+<style>
+:root{color-scheme:dark;--ink:#edfff9;--dim:#a1bfb6;--mint:#80f3c3;--line:#bbeede24;--panel:#0c2726ed;--bg:#051716;--btn:#143934}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif;color:var(--ink);min-height:100vh;background:radial-gradient(ellipse at 20% 0%,#19c58022,transparent 55%),radial-gradient(ellipse at 96% 78%,#00898729,transparent 50%),var(--bg)}
+main{width:min(1120px,92%);margin:auto;padding:32px 0 50px}
+header,.row,button,a,.brand,.group{display:flex;align-items:center;gap:10px}
+header,.row{justify-content:space-between}
+.brand{font-size:21px;letter-spacing:.2px;font-weight:700}
+header{padding-bottom:20px;border-bottom:1px solid var(--line)}
+svg{width:22px;height:22px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.brand svg{width:34px;height:34px}
+h1{font-size:clamp(28px,3vw,38px);margin:34px 0 2px;letter-spacing:.03em}
+h2{font-size:18px;margin:0 0 12px}
+p{margin:0;color:var(--dim)}
+small,.muted{color:var(--dim);font-size:13px}
+.layout{margin-top:25px;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px}
+article,aside{background:var(--panel);border:1px solid var(--line);border-radius:24px;box-shadow:0 12px 40px #0001}
+article{padding:16px;display:flex;flex-direction:column}
+aside{padding:24px;display:flex;flex-direction:column}
+.stage{display:grid;place-items:center;position:relative;overflow:hidden;background:radial-gradient(ellipse at 55% 115%,#0a6b4eaa,transparent 60%),#031311;border-radius:15px;aspect-ratio:16/9;color:#edfff9;text-align:center}
+.stage:before{content:"";position:absolute;inset:0;background:radial-gradient(#acffdc50 1px, transparent 1px) 0 0/31px 31px;mask-image:linear-gradient(#0009,transparent)}
+#empty{position:relative;padding:20px}
+#empty svg{width:70px;height:70px;color:#8afad0;stroke-width:1.1;margin-bottom:6px}
+#empty p{color:#accdc3;font-size:14px}
+video{position:absolute;width:100%;height:100%;object-fit:contain;background:#000}
+.caption{padding:16px 6px 0}
+#status{font-weight:600;display:flex;align-items:center;gap:9px}
+#status:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--dim)}
+body[data-state=recording] #status:before{background:#ff7566;box-shadow:0 0 0 5px #ff75661c}
+body[data-state=paused] #status:before{background:#f2c778}
+body[data-state=done] #status:before{background:var(--mint)}
+time{font:600 20px Consolas,monospace;letter-spacing:1px}
+#hint{padding:8px 6px 2px;font-size:14px;overflow-wrap:anywhere}
+label{display:flex;align-items:center;justify-content:space-between;cursor:pointer;padding:16px 0;border-top:1px solid var(--line)}
+label small{display:block;font-weight:400}
+input{flex:none;appearance:none;border-radius:20px;width:40px;height:24px;background:#71847f;cursor:pointer;margin:0;transition:background .18s}
+input:checked{background:#0cad78}
+input:before{content:"";display:block;background:white;border-radius:50%;width:18px;height:18px;margin:3px;transition:transform .18s}
+input:checked:before{transform:translateX(16px)}
+.actions{margin-top:auto;padding-top:18px;display:grid;gap:10px}
+button,a{cursor:pointer;justify-content:center;color:inherit;font:inherit;font-weight:600;border:1px solid var(--line);text-decoration:none;border-radius:14px;padding:12px;background:var(--btn);transition:filter .15s;flex:1}
+button:hover,a:hover{filter:brightness(1.13)}
+:disabled{opacity:.6;cursor:default}
+.primary{background:var(--mint);color:#032f23;border:none}
+#stop{background:#732e31;color:#fff}
+[hidden]{display:none!important}
+footer{margin-top:20px;font-size:14px;color:var(--dim)}
+@media(min-width:831px) and (max-height:820px){
+main{padding:16px 0}header{padding-bottom:10px}h1{margin-top:12px;font-size:28px}
+.layout{margin-top:14px}.stage{width:100%;height:clamp(240px,calc(100vh - 312px),420px);aspect-ratio:auto}
+aside{padding:18px}label{padding:12px 0}.caption{padding-top:10px}footer{margin-top:12px}
+}
+@media(max-width:830px){.layout{grid-template-columns:1fr}main{padding-top:18px}h1{margin-top:16px}}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f4faf8;--ink:#102f2a;--line:#144e3d22;--panel:#ffffffee;--dim:#526f65;--btn:#e7f5ef;--mint:#7de4bb}}
+</style>
+<main>
+<header>
+  <div class="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" stroke="none" fill="#046550"/><path stroke="white" d="M8 14V9h6m8 18h5v-5M11 21 26 10l-6 15-2-7-7 3Z"/></svg>FlyPin</div>
+  <span class="group muted"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>本地录制 · 无需上传</span>
+</header>
+<h1>网页录课</h1>
+<p>只录制你选择的课件标签页。桌面贴图、问答浮窗和其他窗口留在你的屏幕上。</p>
+<div class="layout">
+<article>
+  <div class="stage">
+    <div id="empty"><svg viewBox="0 0 48 48"><rect x="4" y="7" width="40" height="33" rx="5"/><path d="M4 15h40M10 11h1m3 0h1m5 10 11 6-11 6z"/></svg>
+      <h2>准备好课件了吗？</h2><p>在此浏览器的另一个标签页中打开课件</p>
+    </div>
+    <video id="preview" hidden playsinline muted></video>
+  </div>
+  <div class="row caption"><strong id="status" role="status">未开始</strong><time id="elapsed">00:00:00</time></div>
+  <p id="hint" aria-live="polite">选好标签页后自动开录。回到这里可暂停、结束或回放。</p>
+</article>
+<aside>
+  <h2>声音来源</h2>
+  <label><span>麦克风<small>录入你的讲解</small></span><input id="mic" type="checkbox" role="switch"></label>
+  <label><span>标签页声音<small>在共享面板中也要勾选音频</small></span><input id="audio" type="checkbox" role="switch"></label>
+  <div class="actions">
+    <a id="save" hidden class="primary">下载录像</a>
+    <button id="start" class="primary">选择标签页并录制</button>
+    <div id="controls" class="group" hidden><button id="pause">暂停</button><button id="stop">结束录制</button></div>
+    <small>WebM 视频 · 请在关闭本页前下载</small>
+  </div>
+</aside>
+</div>
+<footer>要让学生看到标注，请使用课件网页内的画笔。录制过程中可随时通过浏览器的「停止共享」结束录制。</footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const preview=$('preview'), start=$('start'), save=$('save');
+let session=null, saved=false, playback=null;
+
+function state(name,label,hint) {
+  document.body.dataset.state=name;
+  $('status').textContent=label;
+  $('hint').textContent=hint;
+  const live=name==='recording'||name==='paused';
+  $('controls').hidden=!live;
+  start.hidden=live||name==='finishing';
+  start.disabled=$('mic').disabled=$('audio').disabled=!!session;
+  save.hidden=!playback||!!session;
+  start.textContent=session?'等待授权…':playback?'再录一段':'选择标签页并录制';
+  start.classList.toggle('primary',!playback);
+  document.title=(live?label+' · ':'')+'网页录课 · FlyPin';
+}
+function update(s) {
+  let n=Math.floor((s.elapsed+(s.since===null?0:performance.now()-s.since))/1000);
+  $('elapsed').textContent=[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':');
+}
+function freeze(s) {
+  if(s.since!==null) s.elapsed+=performance.now()-s.since;
+  s.since=null;
+  update(s);
+}
+function cleanup(s) {
+  clearInterval(s.timer);
+  for(const stream of s.streams) for(const t of stream.getTracks()) t.stop();
+  if(s.ctx && s.ctx.state!=='closed') s.ctx.close().catch(()=>{});
+}
+function stop(s) {
+  if(!s||session!==s||s.stopping) return;
+  s.stopping=true;
+  freeze(s);
+  state('finishing','正在生成录像','请保持页面打开。');
+  if(s.rec.state!=='inactive') s.rec.stop();
+  cleanup(s);
+}
+function finish(s) {
+  if(session!==s) return;
+  freeze(s);
+  cleanup(s);
+  session=null;
+  preview.srcObject=null;
+  const file=new Blob(s.parts,{type:s.rec.mimeType||'video/webm'});
+  if(!file.size){
+    preview.hidden=true;
+    $('empty').hidden=false;
+    return state('idle','没有录到画面','请重新选择标签页，稍等片刻后再停止。');
+  }
+  saved=false;
+  playback=URL.createObjectURL(file);
+  save.href=playback;
+  save.download='FlyPin-'+new Date().toISOString().replace(/[:.]/g,'-')+'.webm';
+  preview.controls=true;
+  preview.muted=false;
+  preview.src=playback;
+  state('done',s.error?'录制中断':'录制完成',(s.error?'请核对已录内容。':'可播放检查画面和声音。')+'请下载后再关闭页面。');
+}
+async function begin(){
+  if(session || (playback&&!saved&&!confirm('上一段还未下载。开始新录制会替换上一段，继续吗？')))return;
+  const s=session={parts:[],streams:[],elapsed:0,since:null};
+  const mic=$('mic').checked, audio=$('audio').checked;
+  preview.pause();
+  state('select','等待选择','请选择另一个浏览器标签页。');
+  try{
+    if(mic&&audio) s.ctx=new AudioContext();
+    const tab=await navigator.mediaDevices.getDisplayMedia({
+      video:{displaySurface:'browser',frameRate:{ideal:30,max:30}},audio,
+      monitorTypeSurfaces:'exclude',selfBrowserSurface:'exclude',surfaceSwitching:'exclude',systemAudio:'exclude'
+    });
+    s.streams.push(tab);
+    const video=tab.getVideoTracks()[0];
+    if(video?.getSettings().displaySurface!=='browser') throw Error('仅支持浏览器标签页，请重新选择课件页。');
+    if(audio&&!tab.getAudioTracks().length) throw Error('未共享标签页音频。请在共享面板勾选音频，或关闭标签页声音。');
+    if(mic){
+      $('hint').textContent='请允许使用麦克风，授权完成后自动开录。';
+      s.streams.push(await navigator.mediaDevices.getUserMedia({audio:true}));
+    }
+    if(s.ctx) await s.ctx.resume();
+    if(video.readyState!=='live') throw Error('课件已停止共享，请重新选择。');
+    const output=new MediaStream([video]);
+    if(s.ctx){
+      const mix=s.ctx.createMediaStreamDestination();
+      for(const input of s.streams) s.ctx.createMediaStreamSource(input).connect(mix);
+      output.addTrack(mix.stream.getAudioTracks()[0]);
+    }else if(mic||audio) output.addTrack(s.streams[s.streams.length-1].getAudioTracks()[0]);
+    s.streams.push(output);
+    const rec=s.rec=new MediaRecorder(output,{mimeType:'video/webm'});
+    rec.ondataavailable=e=>{if(e.data.size)s.parts.push(e.data)};
+    rec.onerror=()=>{s.error=true;stop(s)};
+    rec.onstop=()=>finish(s);
+    video.onended=()=>stop(s);
+    rec.start(1000);
+    $('pause').textContent='暂停';
+    if(playback) URL.revokeObjectURL(playback);
+    playback=null;
+    preview.removeAttribute('src');
+    preview.muted=true;
+    preview.controls=false;
+    preview.srcObject=tab;
+    preview.hidden=false;
+    $('empty').hidden=true;
+    preview.play().catch(()=>{});
+    s.since=performance.now();
+    s.timer=setInterval(()=>update(s),300);
+    update(s);
+    s.info=['仅录所选标签页',mic?'麦克风':'',audio?'网页声音':'',!mic&&!audio?'无声视频':''].filter(Boolean).join(' · ');
+    state('recording','录制中',s.info);
+  }catch(e){
+    cleanup(s);
+    session=null;
+    const msg=e.name==='NotAllowedError'||e.name==='AbortError'?'已取消或未授权，请检查共享和麦克风权限。':e.message;
+    state(playback?'done':'idle','未开始录制',msg);
+  }
+}
+start.onclick=begin;
+$('stop').onclick=()=>stop(session);
+$('pause').onclick=()=>{
+  const s=session;
+  if(!s||s.stopping)return;
+  if(s.rec.state==='recording'){
+    s.rec.pause();freeze(s);
+    $('pause').textContent='继续';
+    state('paused','已暂停','浏览器仍在共享，点「继续」恢复录制。');
+  }else if(s.rec.state==='paused'){
+    s.rec.resume();s.since=performance.now();
+    $('pause').textContent='暂停';
+    state('recording','录制中',s.info);
+  }
+};
+save.onclick=()=>{saved=true};
+window.onbeforeunload=e=>{if(session||playback&&!saved){e.preventDefault();e.returnValue=true}};
+window.onpagehide=()=>{if(session)cleanup(session)};
+if(!navigator.mediaDevices?.getDisplayMedia||!window.MediaRecorder?.isTypeSupported('video/webm')){
+  start.disabled=true;
+  $('hint').textContent='请用新版 Chrome 或 Edge 打开本页。';
+}
+</script>
+</html>

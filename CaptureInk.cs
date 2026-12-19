@@ -22,7 +22,7 @@ internal partial class Selector
             var owner=inkOptions.Visible ? inkOptions : toolbar.Controls["toolbarOptions"];
             inkMenu.Show(owner,new Point(0,owner.Height));
         });
-        inkMenu = new ContextMenuStrip { ShowImageMargin=false, ShowCheckMargin=true, Font=Font,
+        inkMenu = new CapturePrivateMenu { ShowImageMargin=false, ShowCheckMargin=true, Font=Font,
             BackColor=Aurora.Panel, ForeColor=Aurora.Light, Renderer=new JadeMenuRenderer() };
         AddInkOption("调整选区", "");
         AddInkOption("选择标注", "select");
@@ -83,7 +83,7 @@ internal partial class Selector
         {
             historyCanvas.ResetGesture();
             historyCanvas.Tool=tool;
-            historyCanvas.Focus();
+            if(!Passive) historyCanvas.Focus();
             RefreshInkTools();
             return;
         }
@@ -93,6 +93,7 @@ internal partial class Selector
             overlayInk = new Review { Before=frame };
             inkCanvas = new Canvas(true) { Model=overlayInk, Name="captureInkCanvas", AccessibleName="选区标注画布",
                 Cursor=Cursors.Cross, TabStop=false, Visible=false };
+            if(Passive) inkCanvas.PassiveCapture();
             inkCanvas.PaintCaptureGuides += g=>PaintGuides(g,selected);
             inkCanvas.Added += mark => {
                 InkPreferences.StyleMark(mark);
@@ -112,8 +113,8 @@ internal partial class Selector
             inkCanvas.Tool = tool;
             inkCanvas.Visible = tool.Length != 0;
             PositionInkCanvas();
-            if (inkCanvas.Visible) { inkCanvas.BringToFront(); inkCanvas.Focus(); }
-            else Focus();
+            if (inkCanvas.Visible) { inkCanvas.BringToFront(); if(!Passive) inkCanvas.Focus(); }
+            else if(!Passive) Focus();
         }
         toolbar.BringToFront();
         RefreshInkTools();

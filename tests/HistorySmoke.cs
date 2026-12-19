@@ -141,7 +141,10 @@ internal static partial class PinSmoke
         }
         OnLayoutWindow(f=>f.GetType().Name=="Selector",f=>{
             using(var g=Graphics.FromImage((Bitmap)Field(f,"frame"))) g.FillRectangle(Brushes.Turquoise,b);
-            Key(f,Keys.R);Check((Rectangle)Field(f,"selected")==c,"latest moved-install region");
+            Key(f,Keys.R);
+            var selected=(Rectangle)Field(f,"selected");
+            Check(selected==c,"latest moved-install region: expected "+c+", got "+selected+
+                ", virtual desktop "+SystemInformation.VirtualScreen);
             Key(f,Keys.R);Check((Rectangle)Field(f,"selected")==b,"older region");
             Key(f,Keys.Shift|Keys.R);Check((Rectangle)Field(f,"selected")==c,"reverse region");
             Key(f,Keys.R);HitButton(f,"actionSave");

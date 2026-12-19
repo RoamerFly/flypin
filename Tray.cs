@@ -51,6 +51,7 @@ internal partial class Workbench
     }
     void ApplyAppearance()
     {
+        CapturePrivacy.Enabled = prefs.HideFromCapture;
         Aurora.ApplyTheme(prefs.Theme,this);
         SoftButton.Animate = prefs.Animations;
         canvas.EditorSky = prefs.EditorSky;
@@ -82,13 +83,15 @@ internal partial class Workbench
                 r.DeleteValue("FlyPin", false);
         }
     }
-    void Settings()
+    void Settings() { OpenSettings(null); }
+    void OpenSettings(Form owner, Rectangle? translationArea = null)
     {
         bool login = StartsOnLogin();
         using (var dialog = new SettingsWindow(prefs, login))
         {
-            dialog.RequestUpdate = () => CheckForUpdates(dialog);
-            var result = Visible ? dialog.ShowDialog(this) : dialog.ShowDialog();
+            if (translationArea.HasValue) dialog.FocusTranslation(translationArea.Value);
+            if (owner == null) dialog.RequestUpdate = () => CheckForUpdates(dialog);
+            var result = owner != null ? dialog.ShowDialog(owner) : Visible ? dialog.ShowDialog(this) : dialog.ShowDialog();
             if (result != DialogResult.OK)
                 return;
             if (login != dialog.AutoStart)
@@ -128,6 +131,7 @@ internal partial class Workbench
     void Bind()
     {
         ReleaseKeys();
+        keySummary = "";
         paused = prefs.PauseFullscreen && Fullscreen();
         if (!prefs.Hotkeys || paused)
         {
@@ -194,7 +198,7 @@ internal partial class Workbench
     internal ContextMenuStrip TrayMenu { get { return tray.ContextMenuStrip; } }
     void InstallTray()
     {
-        var menu = new ContextMenuStrip { ShowImageMargin = false, Font = Font, BackColor = Aurora.Panel,
+        var menu = new CapturePrivateMenu { ShowImageMargin = false, Font = Font, BackColor = Aurora.Panel,
                                           ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer() };
         // NotifyIcon needs a nonempty strip before its first Opening event.
         menu.Items.Add("FlyPin");
@@ -229,10 +233,15 @@ internal partial class Workbench
         while (menu.Items.Count > 0)
             menu.Items[0].Dispose();
         var a = menu.Items;
+        if (keySummary.Length != 0)
+            Item(a, keySummary, () => { }, enabled: false);
         Item(a, "截图", CaptureNew, prefs.CaptureKey,capture:true);
+        if (cancelLongCapture != null)
+            Item(a, "结束长截图", cancelLongCapture, capture:true);
         Item(a, "自定义 / 延时截图", RequestCustomCapture, prefs.DelayKey,capture:true);
         Item(a, "截图并复制", () => CaptureCore(true, 0, null), prefs.CopyKey,capture:true);
         Item(a, "打开图片 / 多图拼接…", JoinFiles);
+        Item(a, "网页录课…", OpenTabRecorder);
         Item(a, "截图历史…", History);
         Item(a, "贴出剪贴板内容", PinClipboard, prefs.PinKey);
         Item(a, "打开图片为贴图…", ChooseImagePins);
@@ -314,7 +323,11 @@ internal partial class Workbench
         rename.DropDown.Renderer = remove.DropDown.Renderer = menu.Renderer;
         Item(a, "清除本地记录…", ClearHistory);
         Item(a, "打开工作台", Reveal);
-        Item(a, "配置…", Settings);
+        Item(a, "配置…", () =>
+        {
+            if (configureLongCapture != null) configureLongCapture();
+            else Run(Settings);
+        }, capture:true);
         a.Add(new ToolStripSeparator());
         Item(a, "检查更新…", () => CheckForUpdates(), capture: true);
         Item(a, "使用说明",
@@ -417,12 +430,18 @@ internal partial class Workbench
     {
         p.DoubleClickCloses = prefs.DoubleClickPin;
         p.InkPreferences = prefs;
+        p.IsSolo = () => isolatedPin == p;
+        p.FillGroups = item => PopulatePinGroups(p, item);
+        p.Translation = (image, language) => {
+            using (var source = new Review { Before = image })
+                TranslateToPin(source, p.Bounds, language);
+        };
         p.IsolateRequested += () => Isolate(p);
         p.SetDefaultOpacity(prefs.PinOpacity / 100.0);
         p.Text = "贴图 " + (++pinNumber) + " · " + p.ClientSize.Width + " × " + p.ClientSize.Height;
         p.FormClosing += (s, e) =>
         {
-            if (!closingAll && !exit && prefs.ConfirmPinClose &&
+            if (!p.Discard && !closingAll && !exit && prefs.ConfirmPinClose &&
                 JadeDialog.Show("关闭这张贴图？", "FlyPin", MessageBoxButtons.YesNo) != DialogResult.Yes)
                 e.Cancel = true;
         };
@@ -430,7 +449,7 @@ internal partial class Workbench
         {
             if (p == isolatedPin) Isolate(p);
             if (previouslyVisible != null) previouslyVisible.Remove(p);
-            try { Remember(p); }
+            try { if (!p.Discard) Remember(p); else SavePins(); }
             catch (Exception ex) { status.Text = "贴图已关闭，恢复副本保存失败：" + ex.Message; }
             foreach (var name in groups.Keys.ToArray())
             {
@@ -479,7 +498,7 @@ internal partial class Workbench
     }
     void RequestCustomCapture()
     {
-        if(capturing || customCaptureOpen) return;
+        if(RevealLongCapture() || capturing || customCaptureOpen) return;
         customCaptureOpen=true;
         try { CustomCapture(); }
         catch(Exception ex) { JadeDialog.Show(ex.Message,"自定义截图"); }

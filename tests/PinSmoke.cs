@@ -138,6 +138,19 @@ internal static partial class PinSmoke
                                                 for (int i = 0; i < polls; i++)
                                                 {
                                                     System.Threading.Thread.Sleep(80);
+                                                    var modern=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.GetType().Name=="ImageSaveWindow");
+                                                    if(modern!=null && !printOutput){
+                                                        modern.Invoke((Action)(()=>{
+                                                            if(dest==null){modern.DialogResult=DialogResult.Cancel;modern.Close();return;}
+                                                            ((TextBox)modern.Controls.Find("saveFolder",true).Single()).Text=Path.GetDirectoryName(dest);
+                                                            ((TextBox)modern.Controls.Find("saveFilename",true).Single()).Text=Path.GetFileNameWithoutExtension(dest);
+                                                            var selector=modern.GetType().GetField("format",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(modern);
+                                                            string ext=Path.GetExtension(dest).ToLowerInvariant();
+                                                            int index=ext==".jpg"?1:ext==".bmp"?2:ext==".tif"?3:ext==".gif"?4:ext==".pdf"?5:0;
+                                                            selector.GetType().GetProperty("SelectedIndex").SetValue(selector,index,null);
+                                                            ((Button)modern.Controls.Find("saveImage",true).Single()).PerformClick();
+                                                        }));return;
+                                                    }
                                                     IntPtr field = IntPtr.Zero, button = IntPtr.Zero;
                                                     EnumWindows(
                                                         (window, unused) =>
@@ -256,12 +269,113 @@ internal static partial class PinSmoke
             return pin;
         }
     }
+    static void CheckPinnedCapture(Form pin)
+    {
+        bool hidden=false;
+        EventHandler watch=(s,e)=>{ if(!pin.Visible) hidden=true; };
+        pin.VisibleChanged+=watch;
+        foreach(bool cancel in new[]{true,false})
+        using(var timer=new Timer { Interval=140 })
+        {
+            bool checkedFrame=false;
+            timer.Tick+=(s,e)=>{
+                var picker=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.GetType().Name=="Selector" && f.Visible);
+                if(picker==null) return;
+                timer.Stop();
+                var frame=(Bitmap)Field(picker,"frame");
+                var pos=picker.PointToClient(pin.Location);
+                var pixel=frame.GetPixel(pos.X+10,pos.Y+10);
+                checkedFrame=pin.Visible && pin.TopMost && pixel.R>240 && pixel.G<15 && pixel.B<15;
+                if(cancel) Key(picker,Keys.Escape);
+                else
+                {
+                    Drag(picker,0x201,1,pos,new Point(pos.X+pin.Width,pos.Y+pin.Height));
+                    Key(picker,Keys.Control|Keys.C);
+                }
+            };
+            timer.Start();
+            Call(app,"CaptureNew");
+            Check(checkedFrame && !hidden && pin.Visible && pin.TopMost,"pin disappeared during capture");
+            if(!cancel)
+            using(var image=(Bitmap)Clipboard.GetImage())
+                Check(image!=null && image.Size==pin.Size && image.GetPixel(10,10).R>240 &&
+                      image.GetPixel(10,10).G<15,"pin missing in copied screenshot");
+        }
+        pin.VisibleChanged-=watch;
+    }
+    static void AnswerPinDialog(string title, string value, Action open)
+    {
+        using(var timer=new Timer { Interval=60 })
+        {
+            timer.Tick+=(s,e)=>{
+                var f=Application.OpenForms.Cast<Form>().FirstOrDefault(x=>x.Text==title);
+                if(f==null) return;
+                timer.Stop();
+                if(value!=null) Children(f).OfType<TextBox>().Single().Text=value;
+                ((Button)f.AcceptButton).PerformClick();
+            };
+            timer.Start();
+            open();
+            Check(!timer.Enabled,title);
+        }
+    }
+    static void PinActions(Form pin)
+    {
+        var menu=pin.ContextMenuStrip;
+        menu.Show(pin,Point.Empty);
+        Application.DoEvents();
+        Check(Find(menu.Items,"窗口阴影").Checked && Find(menu.Items,"窗口置顶").Checked &&
+              pin.TopMost && Field(pin,"glow")!=null,"default shadow/top");
+        using(var b=new Bitmap(menu.Width,menu.Height))
+        {
+            menu.DrawToBitmap(b,new Rectangle(Point.Empty,b.Size));
+            b.Save(Path.Combine(output,"pin-menu.png"));
+        }
+        menu.Close();
+        using(var background=new Form { TopMost=true, FormBorderStyle=FormBorderStyle.None,
+            StartPosition=FormStartPosition.Manual, Bounds=Rectangle.Inflate(pin.Bounds,24,24),BackColor=Color.White })
+        {
+            background.Show();
+            pin.Activate();
+            pin.BringToFront();
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(180);
+            using(var b=new Bitmap(background.Width,background.Height))
+            {
+                using(var g=Graphics.FromImage(b)) g.CopyFromScreen(background.Location,Point.Empty,b.Size);
+                b.Save(Path.Combine(output,"glow.png"));
+                var inner=b.GetPixel(23,50);
+                Check(inner.G>inner.R+30 && inner.G>inner.B && b.GetPixel(18,50).R>inner.R,"green falloff "+inner);
+            }
+            CheckPinnedCapture(pin);
+        }
+        Key(pin,Keys.Y);
+        Key(pin,Keys.T);
+        Check(!pin.TopMost && Field(pin,"glow")==null,"Y T");
+        Menu(pin,"窗口置顶");
+        AnswerPinDialog("设置标题","验收标题",()=>Key(pin,Keys.F2));
+        AnswerPinDialog("新建贴图组","临时组",()=>Menu(pin,"新建贴图组…"));
+        Menu(pin,"移出所有组");
+        Check(pin.Text=="验收标题" && ((IDictionary)Field(app,"groups")).Count==0,"title and groups");
+        var field=pin.GetType().GetField("Translation",Members);
+        var real=field.GetValue(pin);
+        var targets=new List<string>();
+        field.SetValue(pin,(Action<Bitmap,string>)((b,target)=>{using(b) targets.Add(target);}));
+        Key(pin,Keys.Control|Keys.Q);
+        Menu(pin,"日语");
+        field.SetValue(pin,real);
+        Check(targets.SequenceEqual(new string[]{null,"ja"}),"translation target");
+        var temp=(Form)Call(app,"PinImage",Pattern());
+        AnswerPinDialog("销毁贴图",null,()=>Key(temp,Keys.Shift|Keys.Escape));
+        Check(temp.IsDisposed && ((IList)Field(app,"closedPins")).Count==0,"discard");
+    }
     static void Write()
     {
         using (var expected = Pattern())
         {
             var pin = CapturePin(expected);
             pin.Location = new Point(190, 145);
+            PinActions(pin);
             foreach (var step in new[] { 1, 3, 1, 4, 2, 3 })
             {
                 Key(pin, (Keys)((int)Keys.D0 + step));
@@ -314,7 +428,7 @@ internal static partial class PinSmoke
             }
             Menu(pin, "反色");
             using (var image = Shot(pin)) image.Save(Path.Combine(output, "expected.png"));
-            SaveWithPicker(pin, "保存图片…", "view.png");
+            SaveWithPicker(pin, "当前图像另存为…", "view.png");
             SaveWithPicker(pin, "原图另存为…", "original.png");
             using (var raw = Pattern()) using (var saved = new Bitmap(Path.Combine(output, "original.png")))
                 Match(raw, saved, "original save");
@@ -379,6 +493,7 @@ internal static partial class PinSmoke
         var all = Pins();
         Check(all.Length == 2 && all.Count(p => p.Visible) == 1, "visible and hidden pins across restart");
         var pin = all.Single(p => p.Visible);
+        Check(pin.Text=="验收标题" && Field(pin,"glow")==null,"restored title/shadow");
         Check(pin.Location == new Point(352, 246), "recovered screen position");
         using (var expected = new Bitmap(Path.Combine(output, "expected.png"))) using (var image = Shot(pin))
             Match(expected, image, "restored crop/filters");
@@ -393,7 +508,7 @@ internal static partial class PinSmoke
         Tray("验收新名称");
         GroupAction("移除贴图组", "验收新名称", null);
         Check(Pins().Length == 3 && pin.Visible, "removed group closed a pin");
-        Menu(pin, "关闭贴图");
+        Menu(pin, "关闭");
         Tray("恢复上次关闭的贴图");
         pin = Pins().Last();
         Key(pin, Keys.D0);
@@ -486,6 +601,7 @@ internal static partial class PinSmoke
                                      else if(args[0]=="codes") BarcodeChecks();
                                      else if(args[0]=="ocr-denied") DeniedOcrChecks();
                                      else if(args[0]=="ocr-copy" || args[0]=="ocr-legacy") OcrCopyChecks(args[0]=="ocr-legacy");
+                                     else if(args[0]=="mouse-flow") MouseFlowChecks();
                                      else if(args[0]=="guides") GuideChecks();
                                      else if(args[0]=="output") OutputChecks();
                                      else if (args[0] == "pin-ink-write") WritePinInk();

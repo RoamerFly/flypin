@@ -64,13 +64,12 @@ internal static partial class PinSmoke
         });
         OnLayoutWindow(f=>f.GetType().Name=="Selector",f=>{
             var point=f.PointToClient(from);
-            SendMessage(f.Handle,0x100,(IntPtr)Keys.F2,IntPtr.Zero);
             var packed=(IntPtr)((point.Y<<16)|(point.X&65535));
             SendMessage(f.Handle,0x200,IntPtr.Zero,packed);
             var hover=Rectangle.Empty;
             HistoryPump(()=>{
                 hover=(Rectangle)Call(f,"Hover");
-                File.WriteAllText(Path.Combine(output,"browser-hover.txt"),"F2="+Field(f,"elements")+
+                File.WriteAllText(Path.Combine(output,"browser-hover.txt"),"Element detection="+Field(f,"elements")+
                     " window matches="+((IntPtr)Call(f,"Find",point)==window)+" hover="+hover+" expected="+button);
                 return hover.Size==button.Size;
             });
@@ -81,6 +80,6 @@ internal static partial class PinSmoke
             f.DialogResult=DialogResult.Cancel;
         });
         Call(app,"CaptureNew");
-        File.WriteAllText(Path.Combine(output,"accessible-capture.txt"),"PASS: real Chromium HTML button (no HWND) selected via F2 and click; selected desktop bounds "+button+".");
+        File.WriteAllText(Path.Combine(output,"accessible-capture.txt"),"PASS: default element detection selected an actual Chromium HTML button without its own HWND; selected desktop bounds "+button+".");
     }
 }

@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using System.Windows.Forms;
 
-internal sealed partial class Pin : Form
+internal sealed partial class Pin : CapturePrivateForm
 {
     Bitmap original;
     Bitmap oriented;
@@ -23,6 +23,7 @@ internal sealed partial class Pin : Form
     Rectangle resizeStart;
     bool panning, moving;
     double normalOpacity = 1, defaultOpacity = 1;
+    double? previousZoom, previousOpacity;
     readonly Timer hover = new Timer { Interval = 130 };
     AuroraWindow exitBar;
     Label moveThroughPin;
@@ -60,16 +61,21 @@ internal sealed partial class Pin : Form
         BackColor = Aurora.Night;
         var work = Screen.FromPoint(Cursor.Position).WorkingArea;
         ResizeView(Math.Min(1, Math.Min(work.Width * .85 / image.Width, work.Height * .85 / image.Height)));
-        menu = new ContextMenuStrip { ShowImageMargin = false,           ShowCheckMargin = true,
+        menu = new CapturePrivateMenu { ShowImageMargin = false,           ShowCheckMargin = true,
                                       Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel,
                                       ForeColor = Aurora.Light,          Font = AuroraWindow.UiFont };
         ContextMenuStrip = menu;
-        copyImageItem = ActionItem(menu.Items, "复制图片", "Ctrl+C", () => Copy(false));
-        ActionItem(menu.Items, "保存图片…", "Ctrl+S", () => Save(false));
-        ActionItem(menu.Items,"快速保存","Ctrl+Shift+S",()=>OutputPin(false));
-        ActionItem(menu.Items,"打印…","Ctrl+P",()=>OutputPin(true));
-        var annotate = ActionItem(menu.Items, "贴图标注", "Space", TogglePinEditor);
-        var showMarks = ActionItem(menu.Items, "显示标注", "H", ToggleMarkVisibility);
+        var recognize = Submenu("识别");
+        ActionItem(recognize.DropDownItems, "文字", "Shift+C", RecognizePin);
+        ActionItem(recognize.DropDownItems, "二维码 / 条码", "", ReadPinCode);
+        var translate = ActionItem(menu.Items, "翻译", "Ctrl+Q", () => TranslatePin(null));
+        var languages = Submenu("翻译为");
+        for (int i = 0; i < YoudaoTranslation.Names.Length; i++)
+        {
+            string language = YoudaoTranslation.Languages[i];
+            ActionItem(languages.DropDownItems, YoudaoTranslation.Names[i], "", () => TranslatePin(language));
+        }
+        menu.Items.Add(new ToolStripSeparator());
         var freeze = ActionItem(menu.Items, "转为图片贴图", "", Freeze);
         var playback = ActionItem(menu.Items,"暂停动图","",()=>{
             animationPaused=!animationPaused;
@@ -93,16 +99,34 @@ internal sealed partial class Pin : Form
         effects.DropDownItems.Add(new ToolStripSeparator());
         ActionItem(effects.DropDownItems, "复制原图", "", () => Copy(true));
         ActionItem(effects.DropDownItems, "原图另存为…", "", () => Save(true));
-        ActionItem(menu.Items, "原始大小", "", () => ResizeView(1));
-        thumbnailItem = ActionItem(menu.Items, "缩略图模式", "R", ToggleCrop);
-        top = ActionItem(menu.Items, "窗口置顶", "T", () => TopMost = !TopMost);
-        lockedItem = ActionItem(menu.Items, "锁定位置", "L", () => locked = !locked);
-        throughItem = ActionItem(menu.Items, "鼠标穿透", "", () => SetThrough(true));
-        ActionItem(menu.Items, "仅显示本贴图 / 恢复", "V", Isolate);
+        ActionItem(effects.DropDownItems, "原始大小", "", () => ResizeView(1));
+        var resetView = ActionItem(effects.DropDownItems, "切换原始视图", "中键", ToggleOriginalView);
+        copyImageItem = ActionItem(menu.Items, "复制当前图像", "Ctrl+C", () => Copy(false));
+        ActionItem(menu.Items, "当前图像另存为…", "Ctrl+S", () => Save(false));
+        var output = Submenu("更多操作");
+        ActionItem(output.DropDownItems,"快速保存","Ctrl+Shift+S",()=>OutputPin(false));
+        ActionItem(output.DropDownItems,"打印…","Ctrl+P",()=>OutputPin(true));
+        throughItem = ActionItem(output.DropDownItems, "鼠标穿透", "", () => SetThrough(true));
         menu.Items.Add(new ToolStripSeparator());
-        ActionItem(menu.Items, "关闭贴图", "Esc", Close);
+        var annotate = ActionItem(menu.Items, "标注", "空格", TogglePinEditor);
+        var showMarks = ActionItem(menu.Items, "隐藏标注", "H", ToggleMarkVisibility);
+        var shadowItem = ActionItem(menu.Items, "窗口阴影", "Y", ToggleShadow);
+        top = ActionItem(menu.Items, "窗口置顶", "T", () => TopMost = !TopMost);
+        var solo = ActionItem(menu.Items, "隐藏其他贴图", "V", Isolate);
+        menu.Items.Add(new ToolStripSeparator());
+        var groups = Submenu("移动到贴图组");
+        thumbnailItem = ActionItem(menu.Items, "缩略图模式", "R", ToggleCrop);
+        ActionItem(menu.Items, "设置标题", "F2", RenamePin);
+        lockedItem = ActionItem(menu.Items, "锁定", "L", () => locked = !locked);
+        ActionItem(menu.Items, "关闭", "Esc", Close);
+        ActionItem(menu.Items, "销毁", "Shift+Esc", DestroyPin);
         menu.Opening += (s, e) =>
         {
+            shadowItem.Checked = shadowEnabled;
+            solo.Checked = IsSolo != null && IsSolo();
+            groups.Visible = FillGroups != null;
+            if (FillGroups != null) FillGroups(groups);
+            translate.Visible = languages.Visible = CanRecognize && Translation != null;
             top.Checked = TopMost;
             lockedItem.Checked = locked;
             throughItem.Checked = through;
@@ -111,16 +135,19 @@ internal sealed partial class Pin : Form
             playback.Visible=animation!=null;
             playback.Text=animationPaused ? "播放动图" : "暂停动图";
             annotate.Visible = CanAnnotate;
+            recognize.Visible = CanRecognize;
+            resetView.Enabled = !locked && files == null;
             annotate.Checked = EditingPin;
-            showMarks.Visible = CanAnnotate && ink.Info.Marks.Count != 0;
-            showMarks.Checked = !marksHidden;
+            showMarks.Visible = CanAnnotate;
+            showMarks.Enabled = ink.Info.Marks.Count != 0;
+            showMarks.Checked = marksHidden;
             effects.Enabled = thumbnailItem.Enabled = live == null && files == null;
             grayItem.Checked = gray;
             inverseItem.Checked = inverse;
         };
         hover.Tick += (s, e) => PositionExitBar();
-        LocationChanged += (s,e) => PositionInkBar();
-        SizeChanged += (s,e) => PositionInkBar();
+        LocationChanged += (s,e) => { PositionInkBar(); SyncGlow(); };
+        SizeChanged += (s,e) => { PositionInkBar(); SyncGlow(); };
     }
     ToolStripMenuItem ActionItem(ToolStripItemCollection items, string label, string hint, Action action)
     {
@@ -178,7 +205,7 @@ internal sealed partial class Pin : Form
     {
         var r = new PinRecord { Bounds = Bounds,   Crop = crop,       Rotation = rotation,     Brightness = brightness,
                                 Mirror = mirror,   Gray = gray,       Inverse = inverse,       Locked = locked,
-                                Through = through, TopMost = TopMost, Opacity = normalOpacity, Visible = Visible };
+                                Through = through, TopMost = TopMost, Shadow = shadowEnabled, Title = customTitle, Opacity = normalOpacity, Visible = Visible };
         r.Files = files;
         r.Marks = ink.Info.Marks.Count == 0 ? null : ink.Info.Marks.ConvertAll(m => m.Copy()).ToArray();
         r.MarksHidden = marksHidden;
@@ -224,6 +251,8 @@ internal sealed partial class Pin : Form
         if (crop.Width <= 0 || crop.Height <= 0)
             crop = Rectangle.Empty;
         locked = r.Locked;
+        if (!string.IsNullOrWhiteSpace(r.Title)) Text = customTitle = r.Title;
+        if (shadowEnabled != r.Shadow) ToggleShadow();
         TopMost = r.TopMost;
         normalOpacity = Math.Max(.1, Math.Min(1, r.Opacity));
         Opacity = normalOpacity;
@@ -380,6 +409,35 @@ internal sealed partial class Pin : Form
         }
         return result;
     }
+    internal Action<Pin, Bitmap> TextRecognition;
+    bool CanRecognize { get { return TextRecognition != null && files == null && plainText == null && colorText == null; } }
+
+    void RecognizePin()
+    {
+        if (!CanRecognize) return;
+        // Preserve source resolution when a pin is reduced for viewing.
+        using (var image = PinInput())
+            TextRecognition(this, image);
+    }
+
+    void ToggleOriginalView()
+    {
+        if (locked || files != null) return;
+        if (previousZoom.HasValue)
+        {
+            ResizeView(previousZoom.Value);
+            normalOpacity = previousOpacity.Value;
+            previousZoom = previousOpacity = null;
+        }
+        else
+        {
+            previousZoom = Zoom;
+            previousOpacity = normalOpacity;
+            ResizeView(1);
+            normalOpacity = 1;
+        }
+        Opacity = normalOpacity;
+    }
     void Copy(bool raw)
     {
         using (var image = raw ? (Bitmap)(animationFrame ?? original).Clone() : Snapshot()) CopyToClipboard(image);
@@ -410,28 +468,10 @@ internal sealed partial class Pin : Form
     }
     void Save(bool raw)
     {
-        using (var picker =
-                   new SaveFileDialog {
-                       Filter = "PNG 图片|*.png", FileName = raw ? "贴图原图" : "贴图"
-                   }) if (picker.ShowDialog(this) == DialogResult.OK) using (var image = raw ? (Bitmap)(animationFrame ?? original).Clone()
-                                                                                             : Snapshot())
-        {
-            string target = picker.FileName, temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                image.Save(temp, ImageFormat.Png);
-                if (File.Exists(target))
-                    File.Replace(temp, target, null);
-                else
-                    File.Move(temp, target);
-            }
-            finally
-            {
-                if (File.Exists(temp))
-                    File.Delete(temp);
-            }
-        }
+        using(var image=raw ? (Bitmap)(animationFrame ?? original).Clone() : Snapshot())
+            ImageSaveWindow.Save(this,image,"",raw?"贴图原图":"贴图");
     }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         Draw(e.Graphics, ClientRectangle, 1);
@@ -554,6 +594,7 @@ internal sealed partial class Pin : Form
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Middle) ToggleOriginalView();
         if (selecting)
         {
             selecting = false;
@@ -592,17 +633,46 @@ internal sealed partial class Pin : Form
     internal void ZoomByWheel(int delta)
     {
         double steps = delta / 120.0;
+        if (!crop.IsEmpty && ModifierKeys == Keys.Shift)
+        {
+            crop.Y = Math.Max(0, Math.Min(Source.Height - crop.Height,
+                crop.Y - (int)Math.Round(steps * Math.Max(8, crop.Height / 5))));
+            Invalidate();
+            return;
+        }
+        previousZoom = previousOpacity = null;
         if ((ModifierKeys & Keys.Control) != 0)
         {
             normalOpacity = Math.Min(1, Math.Max(.1, normalOpacity + .05 * steps));
             Opacity = normalOpacity;
         }
         else
+        {
+            var point = PointToClient(Cursor.Position);
+            double x = (double)point.X / Math.Max(1, ClientSize.Width), y = (double)point.Y / Math.Max(1, ClientSize.Height);
+            var before = ClientSize;
             ResizeView(Math.Max(.1, Math.Min(8, Zoom + steps * ((ModifierKeys & Keys.Alt) != 0 ? .01 : .1))));
+            if (!locked && x >= 0 && x <= 1 && y >= 0 && y <= 1)
+                Location = new Point(Left - (int)Math.Round((ClientSize.Width - before.Width) * x),
+                                     Top - (int)Math.Round((ClientSize.Height - before.Height) * y));
+        }
     }
     protected override bool ProcessCmdKey(ref Message msg, Keys keys)
     {
+        if (keys == Keys.Y) { ToggleShadow(); return true; }
+        if (keys == Keys.F2) { Guard(RenamePin); return true; }
+        if (keys == (Keys.Shift | Keys.Escape)) { if (!locked) Guard(DestroyPin); return true; }
+        if (keys == (Keys.Control | Keys.Q) && CanRecognize && Translation != null)
+        {
+            Guard(() => TranslatePin(null));
+            return true;
+        }
         if (HandleInkKey(keys)) return true;
+        if (keys == (Keys.Shift | Keys.C) && CanRecognize)
+        {
+            Guard(RecognizePin);
+            return true;
+        }
         if (keys == (Keys.Control | Keys.C))
         {
             if (files != null) Guard(() => CopyFiles(false));
@@ -711,6 +781,7 @@ internal sealed partial class Pin : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
+        SyncGlow();
         if (!Visible && exitBar != null)
             exitBar.Hide();
         if (inkBar != null)
@@ -762,6 +833,8 @@ internal sealed partial class Pin : Form
         if (!exitBar.Visible)
             exitBar.Show(this);
     }
+    internal bool PassiveShow;
+    protected override bool ShowWithoutActivation { get { return PassiveShow; } }
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x7B && (suppressMenu || (selecting && dragRegion.Width >= 4 && dragRegion.Height >= 4)))
@@ -777,6 +850,7 @@ internal sealed partial class Pin : Form
     {
         if (disposing)
         {
+            ReleaseGlow();
             EndPinEditor();
             DisposeAnimation();
             hover.Dispose();

@@ -9,6 +9,55 @@ internal sealed class ChatTranscript : Panel
     internal enum Side { Question, Answer, Error }
     readonly List<Bubble> bubbles = new List<Bubble>();
     bool arranging;
+    bool follow=true;
+    Bubble activeReply;
+
+    internal void BeginReply(string title)
+    {
+        Add(Side.Answer,title,"正在等待模型回复…",null);
+        activeReply=bubbles[bubbles.Count-1];
+    }
+    internal void UpdateReply(string text,bool complete)
+    {
+        if(activeReply==null) return;
+        activeReply.SetBody(text);
+        if(complete) activeReply=null;
+        Arrange();
+        if(follow) ShowLatest();
+    }
+    internal void InterruptReply()
+    {
+        if(activeReply==null) return;
+        var item=activeReply;
+        activeReply=null;
+        if(item.Body=="正在等待模型回复…")
+        {
+            bubbles.Remove(item);
+            item.Dispose();
+        }
+        else item.MarkIncomplete();
+    }
+    internal void ShowLatest()
+    {
+        follow=true;
+        if(bubbles.Count==0 || !IsHandleCreated) return;
+        // AutoScrollMinSize may change during OnLayout after WinForms measured the scroll range.
+        if(DisplayRectangle.Height!=Math.Max(ClientSize.Height,AutoScrollMinSize.Height)) PerformLayout();
+        var latest=bubbles[bubbles.Count-1];
+        int start=latest.Top-AutoScrollPosition.Y-6;
+        int target=Math.Max(0,Math.Min(start,AutoScrollMinSize.Height-ClientSize.Height));
+        if(-AutoScrollPosition.Y!=target) AutoScrollPosition=new Point(0,target);
+    }
+    protected override void OnScroll(ScrollEventArgs e)
+    {
+        base.OnScroll(e);
+        if(!arranging) follow=e.NewValue+ClientSize.Height>=AutoScrollMinSize.Height-6;
+    }
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        follow=ClientSize.Height-AutoScrollPosition.Y>=AutoScrollMinSize.Height-6;
+    }
 
     internal ChatTranscript()
     {
@@ -28,12 +77,11 @@ internal sealed class ChatTranscript : Panel
 
     internal void Add(Side side, string label, string text, byte[] thumbnail)
     {
-        bool follow = bubbles.Count == 0 || bubbles[bubbles.Count-1].Bottom <= ClientSize.Height + 36;
         var bubble = new Bubble(side, label, text, thumbnail, Font);
         bubbles.Add(bubble);
         Controls.Add(bubble);
         Arrange();
-        if (follow) ScrollControlIntoView(bubble);
+        ShowLatest();
     }
 
     internal void Clear()
@@ -43,6 +91,8 @@ internal sealed class ChatTranscript : Panel
         {
             foreach (var item in bubbles) item.Dispose();
             bubbles.Clear();
+            activeReply=null;
+            follow=true;
             AutoScrollMinSize = Size.Empty;
             AutoScrollPosition = Point.Empty;
         }
@@ -53,6 +103,7 @@ internal sealed class ChatTranscript : Panel
     {
         base.OnResize(e);
         Arrange();
+        if (!arranging && bubbles!=null && follow) ShowLatest();
     }
     protected override void OnLayout(LayoutEventArgs levent)
     {
@@ -113,20 +164,31 @@ internal sealed class ChatTranscript : Panel
             }
         }
 
+        int fittedWidth;
+        internal void SetBody(string text)
+        {
+            var next=text.Replace("\r\n","\n").Replace("\n","\r\n");
+            if(content.Text==next) return;
+            fittedWidth=0;
+            content.Text=next;
+        }
+        internal void MarkIncomplete() { label.Text+="（未完成）"; }
         internal int Fit(int available)
         {
+            if(fittedWidth==available) return Width;
+            fittedWidth=available;
             const int pad = 12;
             const TextFormatFlags measure = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
                 TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
             int cap = Math.Max(125, (int)(available * (Kind == Side.Question ? .83 : .91)));
             int natural = TextRenderer.MeasureText(content.Text, Font).Width + pad*2 + 6;
             if (image != null) natural = Math.Max(natural, image.Image.Width + pad*2);
-            Width = Math.Min(cap, Math.Max(142, natural));
+            Width = Kind==Side.Answer ? cap : Math.Min(cap, Math.Max(142, natural));
             label.SetBounds(pad, 6, Width - pad*2, Font.Height + 6);
             int y = label.Bottom + 5;
             if (image != null)
             {
-                double zoom = Math.Min(1, (Width - pad*2) / (double)image.Image.Width);
+                double zoom = Math.Min(1, Math.Min(128d/image.Image.Height,(Width - pad*2) / (double)image.Image.Width));
                 image.SetBounds(pad, y, (int)(image.Image.Width*zoom), Math.Max(16, (int)(image.Image.Height*zoom)));
                 y = image.Bottom + 8;
             }

@@ -19,6 +19,67 @@ public partial class Mark
     public int OpacityPercent = 45;
     public int Magnification = 2;
     public int ArrowStyle;
+    public int NumberStyle, NumberShape, NumberOrientation, NumberSize = 14;
+
+    internal string NumberLabel()
+    {
+        int value;
+        if ((NumberStyle != 1 && NumberStyle != 2) || !int.TryParse(Text,out value) || value < 1)
+            return Text ?? "";
+        string label = "";
+        while (value > 0)
+        {
+            value--;
+            label = (char)((NumberStyle == 1 ? 'A' : 'a') + value % 26) + label;
+            value /= 26;
+        }
+        return label;
+    }
+    internal Rectangle NumberBounds()
+    {
+        int size = Math.Max(8,Math.Min(96,NumberSize));
+        int width = Math.Max(size*2,(int)Math.Ceiling(size*(.8*NumberLabel().Length+.6)));
+        return (NumberOrientation&1)==0 ? new Rectangle(A.X-width/2,A.Y-size,width,size*2)
+            : new Rectangle(A.X-size,A.Y-width/2,size*2,width);
+    }
+    internal void PaintNumber(Graphics g)
+    {
+        var state=g.Save();
+        try
+        {
+            // Counter the view transform at creation so newly placed labels read upright.
+            var bounds=NumberBounds();
+            g.TranslateTransform(A.X,A.Y);
+            g.RotateTransform(-90*(NumberOrientation&3));
+            if ((NumberOrientation&4)!=0) g.ScaleTransform(-1,1);
+            int h=Math.Min(bounds.Width,bounds.Height), w=Math.Max(bounds.Width,bounds.Height);
+            PaintNumberBadge(g,new Rectangle(-w/2,-h/2,w,h));
+        }
+        finally { g.Restore(state); }
+    }
+    void PaintNumberBadge(Graphics g, Rectangle box)
+    {
+        var color = Color.FromArgb(ColorArgb);
+        var contrast = color.R*299+color.G*587+color.B*114 > 152000 ? Color.FromArgb(27,35,33) : Color.White;
+        using (var fill = new SolidBrush(NumberShape==1 ? contrast : color))
+        using (var text = new SolidBrush(NumberShape==1 ? color : contrast))
+        using (var font = new Font("Segoe UI",box.Height/2,FontStyle.Bold,GraphicsUnit.Pixel))
+        using (var align = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center,
+                                             FormatFlags=StringFormatFlags.NoWrap })
+        {
+            if (NumberShape==2)
+            {
+                using (var path=Aurora.Rounded(box,box.Height*.2f)) g.FillPath(fill,path);
+            }
+            else
+            {
+                g.FillEllipse(fill,box);
+                if (NumberShape==1)
+                    using (var edge=new Pen(color,Math.Max(1,box.Height/14f))) g.DrawEllipse(edge,box);
+            }
+            g.DrawString(NumberLabel(),font,text,box,align);
+        }
+    }
     public int ColorArgb = Color.FromArgb(216, 74, 47).ToArgb(), Width;
     public float TextSize = 16.603f;
 }
@@ -225,12 +286,7 @@ public partial class Review : IDisposable
                 }
                 else if (m.Kind == "number")
                 {
-                    var disk = new Rectangle(m.A.X - 14, m.A.Y - 14, 28, 28);
-                    using (var brush = new SolidBrush(ink)) g.FillEllipse(brush, disk);
-                    using (var font = new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel)) using (
-                        var align = new StringFormat { Alignment = StringAlignment.Center,
-                                                       LineAlignment = StringAlignment.Center })
-                        g.DrawString(m.Text, font, Brushes.White, disk, align);
+                    m.PaintNumber(g);
                 }
                 else if (m.Kind == "arrow")
                 {

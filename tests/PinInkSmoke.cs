@@ -35,11 +35,17 @@ internal static partial class PinSmoke
     }
     static Control PinTool(Form pin, string tool)
     {
-        var picker=(Button)Palette(pin).Controls.Find("pinInkTool",true).Single();
-        picker.PerformClick();
-        var popup=(ContextMenuStrip)Field(picker,"popup");
-        Find(popup.Items,tool).PerformClick();
-        popup.Close();
+        var buttons=Palette(pin).Controls.OfType<Button>().ToArray();
+        var direct=buttons.FirstOrDefault(b=>b.Text==tool);
+        if(direct!=null) direct.PerformClick();
+        else
+        {
+            var button=buttons.First(b=>b.ContextMenuStrip!=null && Find(b.ContextMenuStrip.Items,tool)!=null);
+            buttons.Single(b=>b.Left==button.Right+1).PerformClick();
+            Check(button.ContextMenuStrip.Visible,"group popup "+tool);
+            Find(button.ContextMenuStrip.Items,tool).PerformClick();
+            button.ContextMenuStrip.Close();
+        }
         return pin.Controls.Find("pinInkCanvas",true).Single();
     }
     static Bitmap PinInkSource()
@@ -60,6 +66,45 @@ internal static partial class PinSmoke
         }
         return bmp;
     }
+    static void NumberOptions(Form pin)
+    {
+        var bar=Palette(pin);
+        foreach(var tool in new[]{"选择标注","矩形","椭圆","局部放大","画笔","高亮","箭头","折线","曲线","文字",
+                                   "水印","马赛克","实色遮挡","聚光灯","橡皮擦","序号"})
+        {
+            PinTool(pin,tool);
+            var panel=bar.Controls.OfType<Panel>().Single();
+            Check(panel.Controls.Cast<Control>().All(c=>panel.ClientRectangle.Contains(c.Bounds)), "clipped options: "+tool);
+        }
+        var layer=PinTool(pin,"序号");
+        var code=bar.Controls.Find("编号",true).Single();
+        var shape=bar.Controls.Find("外形",true).Single();
+        code.GetType().GetProperty("SelectedIndex").SetValue(code,1,null);
+        shape.GetType().GetProperty("SelectedIndex").SetValue(shape,2,null);
+        ((NumericUpDown)bar.Controls.Find("大小",true).Single()).Value=20;
+        ((Button)bar.Controls.Find("#4688ED",true).Single()).PerformClick();
+        Drag(layer,0x201,1,new Point(45,62),new Point(45,62));
+        Drag(layer,0x201,1,new Point(143,62),new Point(143,62));
+        var marks=PinMarks(pin);
+        Check(marks.Count==2 && (string)Call(marks[0],"NumberLabel")=="A" && (string)Call(marks[1],"NumberLabel")=="B" &&
+              (int)Field(marks[1],"NumberShape")==2 && (int)Field(marks[1],"NumberSize")==20 &&
+              (int)Field(marks[1],"ColorArgb")==Color.FromArgb(70,136,237).ToArgb(),"pin numbering options");
+        using(var b=new Bitmap(bar.Width,bar.Height))
+        {
+            bar.DrawToBitmap(b,bar.ClientRectangle);
+            b.Save(Path.Combine(output,"number-toolbar.png"));
+        }
+        using(var snap=Shot(pin)) snap.Save(Path.Combine(output,"numbers.png"));
+        PinTool(pin,"选择标注");
+        Drag(layer,0x201,1,new Point(45,62),new Point(45,62));
+        ((Button)bar.Controls.Find("#D84A2F",true).Single()).PerformClick();
+        Check((int)Field(marks[0],"ColorArgb")!=(int)Field(marks[1],"ColorArgb"),"edit only selected label");
+        Key(pin,Keys.Control|Keys.Z);
+        Check((int)Field(marks[0],"ColorArgb")== (int)Field(marks[1],"ColorArgb"),"undo label recolor");
+        Key(pin,Keys.Control|Keys.Z);
+        Key(pin,Keys.Control|Keys.Z);
+        Check(marks.Count==0,"undo pin labels");
+    }
     static void WritePinInk()
     {
         using(var source=PinInkSource())
@@ -67,6 +112,26 @@ internal static partial class PinSmoke
             var pin=(Form)Call(app,"PinImage",new Bitmap(source));
             var work=Screen.FromControl(pin).WorkingArea;
             pin.Location=new Point(work.Left+110,work.Top+90);
+            Key(pin,Keys.Space);
+            var numberLayer=PinTool(pin,"序号");
+            for(int i=0;i<3;i++)
+            {
+                var location=new Point(42+i*65,65);
+                Drag(numberLayer,0x201,1,location,location);
+            }
+            var numberBar=Palette(pin);
+            using(var sample=new Bitmap(numberBar.Width+20,pin.Height+numberBar.Height+32))
+            using(var g=Graphics.FromImage(sample))
+            using(var view=Shot(pin))
+            {
+                g.Clear(Color.FromArgb(230,238,236));
+                g.DrawImageUnscaled(view,sample.Width-10-view.Width,10);
+                numberBar.DrawToBitmap(sample,new Rectangle(10,pin.Height+20,numberBar.Width,numberBar.Height));
+                sample.Save(Path.Combine(output,"number-example.png"));
+            }
+            Key(pin,Keys.Control|Keys.Shift|Keys.Z);
+            Check(PinMarks(pin).Count==0,"clear all numbers");
+            Key(pin,Keys.Space);
             Key(pin,Keys.D1);
             Key(pin,Keys.D3); // A clockwise quarter turn then a horizontal mirror transposes the image.
             Drag(pin,0x204,2,new Point(20,32),new Point(108,163));
@@ -75,6 +140,7 @@ internal static partial class PinSmoke
             Check(pin.ClientSize==new Size(176,262),"wheel zoom of rotated cropped pin: "+pin.ClientSize);
             Key(pin,Keys.Space);
             Check(!pin.Bounds.IntersectsWith(Palette(pin).Bounds),"palette covers pin");
+            NumberOptions(pin);
             var layer=PinTool(pin,"实色遮挡");
             SendMessage(layer.Handle,0x20A,(IntPtr)(120<<16),(IntPtr)((mouse.Y<<16)|(mouse.X&65535)));
             Check(pin.ClientSize.Width==185,"wheel inside annotation canvas");
@@ -100,12 +166,12 @@ internal static partial class PinSmoke
                     g.FillRectangle(Brushes.Black,57,33,32,28);
                 }
                 using(var snap=Shot(pin)) Match(expected,snap,"full image with source-space mark");
-                SaveWithPicker(pin,"保存图片…","pin-annotated.png");
+                SaveWithPicker(pin,"当前图像另存为…","pin-annotated.png");
                 SaveWithPicker(pin,"原图另存为…","pin-original.png");
                 using(var file=new Bitmap(Path.Combine(output,"pin-annotated.png"))) Match(expected,file,"marked native save");
                 using(var file=new Bitmap(Path.Combine(output,"pin-original.png"))) Match(source,file,"unmarked native save");
             }
-            Menu(pin,"贴图标注");
+            Menu(pin,"标注");
             var actor=PinTool(pin,"箭头");
             Drag(actor,0x201,1,new Point(143,116),new Point(95,77));
             var bar=Palette(pin);
@@ -193,7 +259,7 @@ internal static partial class PinSmoke
             Check(PinMarks(pin).Count==1,"undo restored edit");
         }
         File.WriteAllText(Path.Combine(output,"pin-ink.txt"),
-            "PASS: Space and context menu; tool picker and mouse input; rotated, mirrored, cropped, 200% view to original " +
+            "PASS: all 16 tools, number formatting, selected label recolor and undo; Space and context menu; tool picker and mouse input; rotated, mirrored, cropped, 200% view to original " +
             "pixel coordinates; native marked/original PNGs; hidden layer, undo/redo, closed-pin recovery, relocated " +
             "second process, editable restored object, constrained Alt+Shift drag-copy, move/delete and undo.");
     }

@@ -23,7 +23,7 @@ public partial class Mark
     internal RectangleF Bounds(Graphics graphics)
     {
         if (Kind == "number")
-            return new RectangleF(A.X - 14, A.Y - 14, 28, 28);
+            return NumberBounds();
         if (Kind == "text" || Kind == "watermark")
         {
             using (var font = TextFont()) return new RectangleF(

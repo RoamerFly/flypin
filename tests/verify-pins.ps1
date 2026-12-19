@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$CaptureLayersOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly,[switch]$AnimatedOnly)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$ProgramPath,[switch]$ContentOnly,[switch]$CaptureInkOnly,[switch]$CaptureLayersOnly,[switch]$PinInkOnly,[switch]$RecordingInkOnly,[switch]$RefreshOnly,[switch]$LayoutOnly,[switch]$OutputOnly,[switch]$GuidesOnly,[switch]$ArchiveOnly,[switch]$HistoryOnly,[switch]$BrowseOnly,[switch]$OcrOnly,[switch]$LegacyOcrOnly,[switch]$OcrDeniedOnly,[switch]$EdgeCodeOnly,[switch]$TableOnly,[switch]$MergedOnly,[switch]$ServicesOnly,[switch]$RecordingHardwareOnly,[switch]$RecordingInputOnly,[switch]$RecordingRecoveryOnly,[switch]$CameraRecoveryOnly,[switch]$EncoderRecoveryOnly,[switch]$PinCrashOnly,[switch]$AccessibleOnly,[switch]$AnimatedOnly,[switch]$MouseFlowOnly)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 if (!$ProgramPath) { $ProgramPath=Join-Path $repo 'FlyPin.exe' }
@@ -7,7 +7,7 @@ $run=(New-Item -ItemType Directory (Join-Path $out ('pins-'+[guid]::NewGuid().To
 $app=(New-Item -ItemType Directory (Join-Path $run 'app')).FullName
 Copy-Item -LiteralPath $ProgramPath -Destination (Join-Path $app 'FlyPin.exe')
 $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
-Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
+Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><HideFromCapture>false</HideFromCapture><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
 $sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs','TableSmoke.cs','MergedTableSmoke.cs','ServiceSmoke.cs','RecordingHardwareSmoke.cs','RecordingRecoverySmoke.cs','DesktopExtensionsSmoke.cs','AnimatedPinSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll "/r:$repo/env/lib/NAudio.dll" "/win32manifest:$repo/app.manifest" "/out:$test" $sources
@@ -23,8 +23,8 @@ if($RecordingInkOnly -or $RecordingHardwareOnly -or $RecordingRecoveryOnly -or $
     Copy-Item -LiteralPath (Join-Path $runtime 'env/bin/ffmpeg.exe') -Destination $bin.FullName
     Copy-Item -LiteralPath (Join-Path $runtime 'env/lib/NAudio.dll') -Destination $lib.FullName
 }
-if($OcrOnly -or $LegacyOcrOnly -or $OcrDeniedOnly -or $TableOnly -or $MergedOnly){
-    $phases=if($MergedOnly){"table-merged"}elseif($TableOnly){"table-edit"}elseif($OcrOnly){"ocr-copy"}elseif($OcrDeniedOnly){"ocr-denied"}else{"ocr-legacy"}
+if($OcrOnly -or $LegacyOcrOnly -or $OcrDeniedOnly -or $TableOnly -or $MergedOnly -or $MouseFlowOnly){
+    $phases=if($MouseFlowOnly){"mouse-flow"}elseif($MergedOnly){"table-merged"}elseif($TableOnly){"table-edit"}elseif($OcrOnly){"ocr-copy"}elseif($OcrDeniedOnly){"ocr-denied"}else{"ocr-legacy"}
     $runtime=Split-Path (Resolve-Path -LiteralPath $ProgramPath)
     $bin=New-Item -ItemType Directory (Join-Path $app "env/bin")
     Copy-Item -LiteralPath (Join-Path $runtime "env/bin/node.exe") -Destination $bin.FullName
@@ -55,7 +55,7 @@ if($AnimatedOnly){$phases='animated-write','animated-read'}
 foreach ($phase in $phases){
     if($phase -in 'recording-edited','recording-quick'){
         $theme=if($phase -eq 'recording-edited'){'Light'}else{'Dark'}
-        Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value "<Preferences><Hotkeys>false</Hotkeys><Theme>$theme</Theme></Preferences>" -Encoding utf8
+        Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value "<Preferences><HideFromCapture>false</HideFromCapture><Hotkeys>false</Hotkeys><Theme>$theme</Theme></Preferences>" -Encoding utf8
     }
     $fixture=$null
     if($phase -in 'layout-read','archive-read'){
@@ -175,6 +175,7 @@ if($TableOnly){
 }
 if($EdgeCodeOnly){Get-Content (Join-Path $run "edges.txt"),(Join-Path $run "codes.txt");$run;return}
 if($OcrOnly -or $LegacyOcrOnly -or $OcrDeniedOnly){Get-Content (Join-Path $run "ocr-*.txt");$run;return}
+if($MouseFlowOnly){Get-Content -LiteralPath (Join-Path $run "mouse-flow.txt");$run;return}
 if($RefreshOnly){Get-Content (Join-Path $run 'refresh*.txt');$run;return}
 if($RecordingInputOnly){Get-Content (Join-Path $run "recording-input.txt");$run;return}
 if($RecordingRecoveryOnly -or $CameraRecoveryOnly -or $EncoderRecoveryOnly){Get-Content (Join-Path $run "*-recovery.txt");$run;return}

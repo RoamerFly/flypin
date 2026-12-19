@@ -141,11 +141,9 @@ internal static partial class PinSmoke
             Call(app,"Recognize",false);
             Check(count()==7,"OCR result/backup");
             InstallYoudaoFixture();
-                OnLayoutWindow(f=>f.Text=="翻译",dialog=>{
-                    HitButton(dialog,"sendTranslation");
-                    OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>f.Close());
-            });
-            capture("Translate");Check(count()==8,"translation archive");
+            capture("Translate");
+            CheckTranslationPin(new Point(SystemInformation.VirtualScreen.X+80,SystemInformation.VirtualScreen.Y+100),source.Size);
+            Check(count()==8,"translation archive");
             using(var sent=new Bitmap(Path.Combine(output,"translation-input.png")))
             using(var saved=new Bitmap(Path.Combine(dir,"图340x110_7.png"))) Match(saved,sent,"translation pixels");
             ArchiveSettings(w=>{
@@ -159,10 +157,18 @@ internal static partial class PinSmoke
             string obstacle=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/block");
             File.WriteAllText(obstacle,"test file");
             ArchiveSettings(w=>Setting(w,"自动保存目录").Text="env/data/block/no-folder");
-            capture("Pin");
-            var remaining=Pins().Single();
-            using(var image=Shot(remaining)) Check(image.GetPixel(0,0).ToArgb()==Color.DarkViolet.ToArgb(),"failed archive blocked pin");
-            Application.DoEvents();
+            var notification=(NotifyIcon)Field(app,"tray");
+            bool trayVisible=notification.Visible;
+            notification.Visible=false;
+            Form remaining;
+            try
+            {
+                capture("Pin");
+                remaining=Pins().Single();
+                using(var image=Shot(remaining)) Check(image.GetPixel(0,0).ToArgb()==Color.DarkViolet.ToArgb(),"failed archive blocked pin");
+                Application.DoEvents();
+            }
+            finally { notification.Visible=trayVisible; }
             Check(((Control)Field(app,"status")).Text.Contains("自动保存失败"),"archive failure invisible");
             remaining.Close();
             File.WriteAllText(Path.Combine(output,"archive-read.txt"),"PASS: moved EXE and sibling env, event filters persisted; OCR dialog contents, local translation request equals archived PNG, overwrite, and pin plus warning after a filesystem error. Two synthetic overlapping frames: no archive on empty cancel or append, complete vertical PNG on close, oriented horizontal PNG on finish, all pixels match.");

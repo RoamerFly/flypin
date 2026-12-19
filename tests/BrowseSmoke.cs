@@ -109,7 +109,6 @@ internal static partial class PinSmoke
         Call(app,"SaveChatSettings",endpoint,"history-vision","只核对截图");
         capture(f=>{Key(f,Keys.Oemcomma);HitButton(f,"actionAsk");});
         var chat=(Form)Field(app,"chat");
-        HitButton(chat,"send");
         HistoryPump(()=>chat.Controls.Find("conversation",true).Single().Text.Contains("已收到历史截图"));
         using(var expected=new Bitmap(Path.Combine(output,"history-edited.png")))
         using(var actual=new Bitmap(Path.Combine(output,"history-vision.png"))) Match(expected,actual,"history Q&A image");

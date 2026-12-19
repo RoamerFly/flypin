@@ -49,6 +49,7 @@ jobs:
         run: |
           ./build.ps1 -Version $env:RELEASE_VERSION -NodePath (Get-Command node.exe).Source
           ./tests/verify-update.ps1
+          ./tests/verify-image-save.ps1
       - name: Build Windows portable ZIP
         shell: pwsh
         env:

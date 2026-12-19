@@ -68,7 +68,7 @@ internal partial class Selector
             historyCaption.Text=string.Format("截图历史　{0} / {1}　　{2} × {3} px",next+1,historyFiles.Length,loaded.Before.Width,loaded.Before.Height);
             historyPanel.BringToFront();
             SetPageActions();PlaceToolbar();RefreshInkTools();
-            historyCanvas.Focus();
+            if(!Passive) historyCanvas.Focus();
             if(skipped>0) RegionHint("已跳过 "+skipped+" 条无法读取的记录");
             return;
         }
@@ -91,6 +91,7 @@ internal partial class Selector
         PageButton(nav,"返回选区","return",LeaveCaptureHistory);
         header.Controls.Add(historyCaption);header.Controls.Add(nav);
         historyCanvas=new Canvas {Name="historyCanvas",AccessibleName="历史截图标注画布",EditorSky=false,NativeSizePreview=true};
+        if(Passive) historyCanvas.PassiveCapture();
         historyCanvas.Added+=m=>{InkPreferences.StyleMark(m);historyPage.EditMarks(historyPage.Info.Marks.Count,0,m);RefreshInkTools();};
         historyCanvas.Moved+=(a,b,duplicate)=>{historyPage.MoveMark(a,b,duplicate);RefreshInkTools();};
         historyCanvas.Erased+=RefreshInkTools;
@@ -104,9 +105,10 @@ internal partial class Selector
         historyPanel.Bounds=new Rectangle(historyMonitor.Left+(historyMonitor.Width-width)/2,
             historyMonitor.Top+Math.Max(0,(historyMonitor.Height-height-54)/2),width,height);
     }
-    static SoftButton PageButton(Control parent,string name,string id,Action action)
+    SoftButton PageButton(Control parent,string name,string id,Action action)
     {
         var button=new SoftButton {Text=name,Name=id,Size=new Size(Math.Min(88,Math.Max(32,(parent.Width-12)/3)),30),Margin=new Padding(2)};
+        if(Passive) button.KeepMouseFocus();
         button.Click+=(s,e)=>action();parent.Controls.Add(button);return button;
     }
     void StorePageDraft()
@@ -145,7 +147,8 @@ internal partial class Selector
             if(inkCanvas!=null && inkCanvas.Tool.Length!=0) inkCanvas.Show();
             PlaceToolbar();RefreshInkTools();
         }
-        Focus();Invalidate(true);
+        if(!Passive) Focus();
+        Invalidate(true);
     }
     bool HistoryCommand(Keys key)
     {

@@ -53,6 +53,7 @@ internal class SoftButton : Button
     internal bool TextScanGlyph;
     public Color? Swatch;
     static readonly Font IconFont = new Font("Segoe MDL2 Assets", 13);
+    internal void KeepMouseFocus(bool passive=true) { SetStyle(ControlStyles.Selectable,!passive); }
     public SoftButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |

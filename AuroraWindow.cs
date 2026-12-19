@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 // The same artwork is embedded in the executable so detached windows also work after moving the app.
-internal class AuroraWindow : Form
+internal class AuroraWindow : CapturePrivateForm
 {
     [DllImport("dwmapi")]
     static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
@@ -136,7 +136,7 @@ internal sealed class JadeField : Panel
     static void InstallEditMenu(TextBoxBase field)
     {
         if (field.ContextMenuStrip != null) return;
-        var menu = new ContextMenuStrip { ShowImageMargin = false, BackColor = Aurora.Panel, ForeColor = Aurora.Light,
+        var menu = new CapturePrivateMenu { ShowImageMargin = false, BackColor = Aurora.Panel, ForeColor = Aurora.Light,
             Renderer = new JadeMenuRenderer(), Font = AuroraWindow.UiFont };
         var undo = menu.Items.Add("撤销",null,(s,e) => field.Undo());
         var rich = field as RichTextBox;

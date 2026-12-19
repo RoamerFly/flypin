@@ -68,9 +68,10 @@ internal partial class Workbench
     }
     void ChooseLiveTool()
     {
-        var menu = new ContextMenuStrip { BackColor = Aurora.Panel, ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
-        Item(menu.Items, "向下滚动长截图", () => StartLongCapture(review.Info.Anchor,false));
-        Item(menu.Items, "向右滚动长截图", () => StartLongCapture(review.Info.Anchor,true));
+        var menu = new CapturePrivateMenu { BackColor = Aurora.Panel, ForeColor = Aurora.Light, Renderer = new JadeMenuRenderer(), ShowImageMargin = false };
+        Item(menu.Items, "向下滚动长截图", async () => { try { await StartLongCapture(review.Info.Anchor,false); } catch (Exception ex) { JadeDialog.Show(ex.Message, "长截图"); } });
+        Item(menu.Items, "向右滚动长截图", async () => { try { await StartLongCapture(review.Info.Anchor,true); } catch (Exception ex) { JadeDialog.Show(ex.Message, "长截图"); } });
+        Item(menu.Items, "网页录课…", OpenTabRecorder);
         Item(menu.Items, "录制 MP4 / GIF / WebP", () => RecordRegion(review.Info.Anchor, null));
         Item(menu.Items, "实时窗口贴图",
              () =>
@@ -102,13 +103,14 @@ internal partial class Workbench
     {
         ShowRecognition(src,table,copyOnSuccess,this,null);
     }
-    void ShowRecognition(Bitmap src,bool table,bool copyOnSuccess,Form owner,Action rememberDirectCopy)
+    void ShowRecognition(Bitmap src,bool table,bool copyOnSuccess,Form owner,Action rememberDirectCopy,bool compareSource=false)
     {
         bool preview=rememberDirectCopy!=null;
         using (
             var dialog = new AuroraWindow { Banner = table ? "表格识别" : preview ? "识别文字" : "图片转文字", Padding = new Padding(10), Text = table ? "表格识别" : preview ? "识别文字" : "图片转文字", Icon = Icon,
                                     Name=preview ? "captureOcrPreview" : "ocrResult", TopMost=preview,
-                                    StartPosition = FormStartPosition.CenterParent, ClientSize = preview ? new Size(572,315) : new Size(610,430),
+                                    StartPosition = FormStartPosition.CenterParent,
+                                    ClientSize = compareSource ? new Size(790,430) : preview ? new Size(572,315) : new Size(610,430),
                                     BackColor = Aurora.Panel, ForeColor = Aurora.Light, Font = Font })
         {
             var edit = new TextBox { Name="ocrText",Dock = DockStyle.Fill,    Multiline = true,         ScrollBars = ScrollBars.Both,
@@ -131,7 +133,18 @@ internal partial class Workbench
                     scanned.Trim(),@"(?<=\S)[ \t]*\r?\n[ \t]*(?=\S)"," ");
             };
             var grid = table ? new RecognizedTable() : null;
-            dialog.Controls.Add(new JadeField(edit) { Visible = !table });
+            var field = new JadeField(edit) { Visible = !table };
+            if (compareSource && !table)
+            {
+                var comparison = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+                comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+                comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+                comparison.Controls.Add(new PictureBox { Name = "ocrSource", AccessibleName = "原始图片",
+                    Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Aurora.Night, Image = src }, 0, 0);
+                comparison.Controls.Add(field, 1, 0);
+                dialog.Controls.Add(comparison);
+            }
+            else dialog.Controls.Add(field);
             if (table) dialog.Controls.Add(grid);
             dialog.Controls.Add(bar);
             bool busy = true;
@@ -270,7 +283,6 @@ internal partial class Workbench
                            BackColor = Aurora.Panel,
                            ForeColor = Aurora.Light,
                            ShowInTaskbar = true };
-        f.HandleCreated += (s, e) => { SetWindowDisplayAffinity(f.Handle, 0x11); };
         foreach (var screen in Screen.AllScreens)
         {
             var w = screen.WorkingArea;
@@ -286,8 +298,6 @@ internal partial class Workbench
         f.Location = new Point(work.Right - b.Width, work.Bottom - b.Height);
         return f;
     }
-    [DllImport("user32")]
-    static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
     [DllImport("user32", SetLastError = true)]
     static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms,
                                             out IntPtr result);

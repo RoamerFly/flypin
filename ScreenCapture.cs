@@ -185,7 +185,7 @@ public class Anchor
     }
 }
 
-internal partial class Selector : Form
+internal partial class Selector : CapturePrivateForm
 {
     Bitmap frame;
     readonly Rectangle desktop;
@@ -196,6 +196,7 @@ internal partial class Selector : Form
     public IntPtr Target;
     int mode;
     bool elements, magnifier;
+    internal bool DetectElements { get { return elements; } set { elements = value; } }
     readonly System.Collections.Generic.List<Point> path = new System.Collections.Generic.List<Point>();
     readonly System.Collections.Generic.List<Rectangle> blocks = new System.Collections.Generic.List<Rectangle>();
     static readonly string[] ModeNames = { "矩形 / 窗口", "椭圆", "自由选区", "多边形", "多区域 / 多窗口" };
@@ -357,13 +358,22 @@ internal partial class Selector : Form
             }
         };
     }
+    [DllImport("user32", EntryPoint = "GetWindowLongW")]
+    static extern int WindowStyle(IntPtr hwnd, int index);
+    static bool ClickThroughSurface(IntPtr hwnd)
+    {
+        const int transparent = 0x20, layered = 0x80000, noActivate = 0x08000000;
+        int style = WindowStyle(hwnd, -20);
+        return (style & transparent) != 0 && (style & (layered | noActivate)) != 0;
+    }
     void CollectWindows()
     {
         var own=IsHandleCreated ? Handle : IntPtr.Zero;
         windows.Clear();
         EnumWindows(delegate(IntPtr h, IntPtr p) {
             int cloaked;
-            if (h!=own && Desktop.IsWindowVisible(h) && !Desktop.IsIconic(h) &&
+            // A transparent pointer overlay can cover the entire monitor but is not the scroll target.
+            if (h!=own && Desktop.IsWindowVisible(h) && !Desktop.IsIconic(h) && !ClickThroughSurface(h) &&
                 (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0))
                 windows.Add(h);
             return true;
@@ -401,6 +411,7 @@ internal partial class Selector : Form
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Middle) return;
         if(Browsing) return;
         if (e.Button != MouseButtons.Left)
         {
@@ -459,6 +470,11 @@ internal partial class Selector : Form
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Middle)
+        {
+            SelectionClick(InkPreferences.CaptureMiddleClick, e.Location);
+            return;
+        }
         if(Browsing) return;
         if (grip != Grip.None)
         {
@@ -498,6 +514,30 @@ internal partial class Selector : Form
             return;
         }
         Stage(r);
+    }
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button == MouseButtons.Left)
+            SelectionClick(InkPreferences.CaptureDoubleClick, e.Location);
+    }
+
+    void SelectionClick(SelectionMouseAction action, Point point)
+    {
+        if (action == SelectionMouseAction.None || previous != null || dragging || liveView ||
+            CurrentInkTool.Length != 0 || (!Browsing && !selected.Contains(point)))
+            return;
+        if (grip != Grip.None)
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0));
+        switch (action)
+        {
+            case SelectionMouseAction.Copy: Complete(CaptureAction.Copy); break;
+            case SelectionMouseAction.Pin: Complete(CaptureAction.Pin); break;
+            case SelectionMouseAction.Save: Complete(CaptureAction.Save); break;
+            case SelectionMouseAction.Recognize: Complete(CaptureAction.CopyText); break;
+            case SelectionMouseAction.QuickSave: Complete(CaptureAction.QuickSave); break;
+            case SelectionMouseAction.Cancel: FinishSelection(DialogResult.Cancel); break;
+        }
     }
     protected override void OnPaint(PaintEventArgs e)
     {

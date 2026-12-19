@@ -11,10 +11,10 @@ internal sealed class LongCapture : IDisposable
     readonly List<Bitmap> pieces = new List<Bitmap>();
     readonly int width, height;
     byte[] previous;
-    Bitmap lastFrame;
-    int lastStart;
+    internal int ViewStart { get; private set; }
+    internal bool MovingBack { get; private set; }
     public int TotalHeight { get; private set; }
-    const int Columns = 40;
+    const int Columns = 96;
     const int RowBytes = Columns * 3;
     public LongCapture(Bitmap first)
     {
@@ -24,7 +24,7 @@ internal sealed class LongCapture : IDisposable
             throw new ArgumentException("长截图选区至少需要 32 × 40 像素。");
         CheckLimit(height);
         previous = Signature(first);
-        lastFrame = new Bitmap(first);
+        pieces.Add(new Bitmap(first));
         TotalHeight = height;
     }
     void CheckLimit(int h)
@@ -134,6 +134,59 @@ internal sealed class LongCapture : IDisposable
         }
         return votes >= 2 && end - top - shift >= 20 ? shift : 0;
     }
+    // A repeating grid can give equally good average errors a whole row apart.
+    // Count only unique scanlines in each band, so repeated icons, stripes and
+    // blank backgrounds have no vote. Verify the winner over the moving body.
+    int DistinctShift(byte[] next, out int top, out int end)
+    {
+        top = 0;
+        end = height;
+        int[] votes = new int[2 * height];
+        int[] first = new int[votes.Length], last = new int[votes.Length];
+        int winner = 0;
+        for (int band = 0; band < 4; band++)
+        {
+            int left = band * RowBytes / 4;
+            var rows = new Dictionary<ulong, int>();
+            for (int y = 0; y < height; y++)
+            {
+                ulong hash = LineKey(previous, y, left);
+                rows[hash] = rows.ContainsKey(hash) ? -1 : y;
+            }
+            var seen = new HashSet<ulong>();
+            for (int y = 0; y < height; y++)
+            {
+                ulong hash = LineKey(next, y, left);
+                int old;
+                if (!rows.TryGetValue(hash, out old) || old < 0 || old == y || !seen.Add(hash)) continue;
+                int slot = height + old - y;
+                if (++votes[slot] == 1) first[slot] = y;
+                last[slot] = y;
+                if (votes[slot] > votes[winner]) winner = slot;
+            }
+        }
+        if (votes[winner] < 8 || last[winner] - first[winner] < Math.Max(12, height / 12)) return 0;
+        for (int i = 1; i < votes.Length; i++)
+            if (i != winner && votes[i] * 2 >= votes[winner]) return 0;
+        int delta = winner - height, distance = Math.Abs(delta);
+        while (top < end && SameRow(previous, next, top, 0, RowBytes)) top++;
+        while (end > top && SameRow(previous, next, end - 1, 0, RowBytes)) end--;
+        if (end - top - distance < Math.Max(20, height / 5)) return 0;
+        var a = delta > 0 ? previous : next;
+        var b = delta > 0 ? next : previous;
+        int good = 0;
+        for (int band = 0; band < 4; band++)
+            if (Error(a, b, distance, top, end, height, band * RowBytes / 4, (band+1) * RowBytes / 4) < 3) good++;
+        return good >= 3 ? delta : 0;
+    }
+    static ulong LineKey(byte[] data, int y, int left)
+    {
+        ulong key = 14695981039346656037UL;
+        int start = y * RowBytes + left;
+        for (int i = start; i < start + RowBytes / 4; i++)
+            key = unchecked((key ^ data[i]) * 1099511628211UL);
+        return key;
+    }
     // Preserve the original API used for forward-only captures.
     public int Append(Bitmap frame)
     {
@@ -148,86 +201,83 @@ internal sealed class LongCapture : IDisposable
         var next = Signature(frame);
         if (Error(previous, next, 0, 0, height, height) < .35)
             return 0;
-        int top, end;
-        int best = Register(previous, next, out top, out end);
-        if (best == 0)
+        int top, end, backTop, backEnd;
+        int signed = DistinctShift(next, out top, out end);
+        int forward = Math.Max(0, signed), backward = Math.Max(0, -signed);
+        backTop = top;
+        backEnd = end;
+        if (signed == 0)
         {
-            if (!trimReverse || TotalHeight == height)
-                return -1;
-            int back = Register(next, previous, out top, out end);
-            if (back == 0 || back > TotalHeight - height)
-                return -1;
-            int newStart = top + back + (end - top - back) / 2;
-            int keep = TotalHeight - height - back + newStart;
-            var replacement = new Bitmap(frame);
-            try
-            {
-                SetPrefixLength(keep);
-            }
-            catch
-            {
-                replacement.Dispose();
-                throw;
-            }
-            lastFrame.Dispose();
-            lastFrame = replacement;
-            previous = next;
-            lastStart = newStart;
-            TotalHeight -= back;
-            shortened = true;
-            return back;
+            forward = Register(previous, next, out top, out end);
+            backward = Register(next, previous, out backTop, out backEnd);
         }
-        CheckLimit(TotalHeight + best);
-        // Commit only up to a seam inside the moving overlap. The final viewport
-        // supplies the trailing fixed bar, and the first viewport supplies the leading one.
-        // Prefer pixels already captured if the overlap repaints between frames.
-        int seam = end;
-        if (lastStart > seam)
-            return -1;
-        var nextFrame = new Bitmap(frame);
+        // Repeated rows can match in both directions. Never guess the sign.
+        if ((forward == 0) == (backward == 0)) return -1;
+        int start = ViewStart + forward - backward;
+        int bottom = start + height;
+        int added = Math.Max(0, -start) + Math.Max(0, bottom - TotalHeight);
+        CheckLimit(TotalHeight + added);
+
+        if (trimReverse && backward > 0 && start >= 0)
+        {
+            ReplaceEdge(frame, false, TotalHeight - bottom + height - backEnd, height - backEnd);
+            shortened = true;
+        }
+        else if (start < 0)
+        {
+            // Retain the leading fixed header once, from the new top viewport.
+            ReplaceEdge(frame, true, backTop, backTop - start);
+            if (pointer.Handle != IntPtr.Zero)
+                pointer.Position.Offset(pointerHorizontal ? -start : 0, pointerHorizontal ? 0 : -start);
+            start = 0;
+        }
+        else if (bottom > TotalHeight)
+        {
+            ReplaceEdge(frame, false, height - end, height - end + added);
+        }
+        // Inside the covered range only the viewport moves. Continue matching
+        // against the latest accepted frame, even when crossing the origin.
+        ViewStart = start;
+        MovingBack = backward > 0;
+        previous = next;
+        return forward + backward;
+    }
+
+    // Prepare both edge slices before changing any committed pixels.
+    void ReplaceEdge(Bitmap frame, bool front, int remove, int insert)
+    {
+        int remaining = remove, count = 0, step = front ? 1 : -1;
+        int index = front ? 0 : pieces.Count - 1;
+        while (remaining > 0 && remaining >= pieces[index].Height)
+        {
+            remaining -= pieces[index].Height;
+            count++;
+            index += step;
+        }
+        Bitmap edge = null, partial = null;
         try
         {
-            if (seam > lastStart)
-                pieces.Add(
-                    lastFrame.Clone(new Rectangle(0, lastStart, width, seam - lastStart), PixelFormat.Format32bppArgb));
+            if (insert > 0)
+                edge = frame.Clone(new Rectangle(0, front ? 0 : height - insert, width, insert), PixelFormat.Format32bppArgb);
+            if (remaining > 0)
+            {
+                var source = pieces[index];
+                partial = source.Clone(new Rectangle(0, front ? remaining : 0, width, source.Height - remaining),
+                                       PixelFormat.Format32bppArgb);
+                count++;
+            }
+            int first = front ? 0 : pieces.Count - count;
+            for (int i = first; i < first + count; i++) pieces[i].Dispose();
+            pieces.RemoveRange(first, count);
+            if (partial != null) { pieces.Insert(first, partial); partial = null; }
+            if (edge != null) { pieces.Insert(front ? 0 : pieces.Count, edge); edge = null; }
+            TotalHeight += insert - remove;
         }
-        catch
+        finally
         {
-            nextFrame.Dispose();
-            throw;
+            if (edge != null) edge.Dispose();
+            if (partial != null) partial.Dispose();
         }
-        lastFrame.Dispose();
-        lastFrame = nextFrame;
-        lastStart = seam - best;
-        TotalHeight += best;
-        previous = next;
-        return best;
-    }
-    // Committed pieces form the prefix before the pending viewport. A backwards
-    // scroll may cut through a piece or move the seam into the pending viewport.
-    void SetPrefixLength(int keep)
-    {
-        int committed = TotalHeight - height + lastStart;
-        if (keep > committed)
-        {
-            pieces.Add(
-                lastFrame.Clone(new Rectangle(0, lastStart, width, keep - committed), PixelFormat.Format32bppArgb));
-            return;
-        }
-        int top = 0, index = 0;
-        while (index < pieces.Count && top + pieces[index].Height <= keep)
-        {
-            top += pieces[index].Height;
-            index++;
-        }
-        Bitmap partial = top < keep
-                             ? pieces[index].Clone(new Rectangle(0, 0, width, keep - top), PixelFormat.Format32bppArgb)
-                             : null;
-        for (int i = index; i < pieces.Count; i++)
-            pieces[i].Dispose();
-        pieces.RemoveRange(index, pieces.Count - index);
-        if (partial != null)
-            pieces.Add(partial);
     }
     void Draw(Graphics g, int drawWidth, int drawHeight)
     {
@@ -242,12 +292,8 @@ internal sealed class LongCapture : IDisposable
                             GraphicsUnit.Pixel);
             y = next;
         }
-        int tail = (int)((long)y * drawHeight / TotalHeight);
-        if (tail < drawHeight)
-            g.DrawImage(lastFrame, new Rectangle(0, tail, drawWidth, drawHeight - tail), 0, lastStart, width,
-                        height - lastStart, GraphicsUnit.Pixel);
     }
-    public Bitmap Preview(Size area, bool horizontal)
+    public Bitmap Preview(Size area, bool horizontal, bool showViewport = true)
     {
         float scale = Math.Min(1f, Math.Min((horizontal ? area.Height : area.Width) / (float)width,
                                             (horizontal ? area.Width : area.Height) / (float)TotalHeight));
@@ -255,12 +301,47 @@ internal sealed class LongCapture : IDisposable
         using (var g = Graphics.FromImage(b))
         {
             Draw(g, b.Width, b.Height);
-            int top = (int)((long)(TotalHeight - height) * b.Height / TotalHeight);
-            using (var pen = new Pen(Aurora.Mint)) g.DrawRectangle(pen, 0, top, b.Width - 1, b.Height - top - 1);
+            using (var outline = new Pen(Color.DodgerBlue, 3)) g.DrawRectangle(outline, 0, 0, b.Width - 1, b.Height - 1);
+            if (showViewport)
+            {
+                int top = (int)((long)ViewStart * b.Height / TotalHeight);
+                int bottom = (int)((long)(ViewStart + height) * b.Height / TotalHeight);
+                using (var pen = new Pen(Color.FromArgb(65, 213, 127), 3)) g.DrawRectangle(pen, 0, top, b.Width - 1, Math.Max(1, bottom - top - 1));
+            }
         }
         if (horizontal)
             b.RotateFlip(RotateFlipType.Rotate270FlipNone);
+
         return b;
+    }
+    bool pointerHorizontal;
+    CursorStamp.State pointer;
+    IntPtr sourceCursor;
+    [DllImport("user32")] static extern IntPtr CopyIcon(IntPtr icon);
+    [DllImport("user32")] static extern bool DestroyIcon(IntPtr icon);
+
+    internal void RememberPointer(CursorStamp.State state, Rectangle viewport, bool horizontal)
+    {
+        if (state.Handle != sourceCursor)
+        {
+            var owned = CopyIcon(state.Handle);
+            if (owned == IntPtr.Zero) return;
+            if (pointer.Handle != IntPtr.Zero) DestroyIcon(pointer.Handle);
+            sourceCursor = state.Handle;
+            pointer.Handle = owned;
+        }
+        pointerHorizontal = horizontal;
+        int scroll = ViewStart;
+        pointer.Position = new Point(state.Position.X - viewport.X + (horizontal ? scroll : 0),
+                                     state.Position.Y - viewport.Y + (horizontal ? 0 : scroll));
+    }
+    internal void DrawPointer(Bitmap output)
+    {
+        if (pointer.Handle == IntPtr.Zero || !new Rectangle(Point.Empty, output.Size).Contains(pointer.Position)) return;
+        var state = pointer;
+
+        using (var stamp = CursorStamp.Sample(output, new Rectangle(Point.Empty, output.Size), state, true))
+            if (stamp != null) stamp.Draw(output);
     }
     public Bitmap Finish()
     {
@@ -279,6 +360,7 @@ internal sealed class LongCapture : IDisposable
         foreach (var p in pieces)
             p.Dispose();
         pieces.Clear();
-        lastFrame.Dispose();
+        if (pointer.Handle != IntPtr.Zero) { DestroyIcon(pointer.Handle); pointer.Handle = IntPtr.Zero; }
+
     }
 }

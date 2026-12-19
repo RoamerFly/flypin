@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Net.Http;
+using System.Net;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -33,14 +33,17 @@ internal static class YoudaoTranslation
         using (var sha = SHA256.Create())
             signature = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(appId + input + salt + time + key)))
                 .Replace("-", "").ToLowerInvariant();
-        string json;
-        using (var form = new FormUrlEncodedContent(new Dictionary<string,string> {
+        // Framework FormUrlEncodedContent uses URI escaping, which rejects large
+        // Base64 fields. Encode the POST body as form data without a URI limit.
+        var fields = new Dictionary<string,string> {
             { "q", image }, { "type", "1" }, { "from", "auto" }, { "to", language },
             { "appKey", appId }, { "salt", salt }, { "curtime", time }, { "signType", "v3" },
             { "sign", signature }, { "docType", "json" }, { "render", "0" }
-        }))
-            json = await ServiceHttp.Post(service, await form.ReadAsByteArrayAsync(), form.Headers.ContentType.ToString(),
-                null, 45, cancel, code => "有道图片翻译返回 HTTP " + code + "。");
+        };
+        cancel.ThrowIfCancellationRequested();
+        var body = string.Join("&", fields.Select(pair => pair.Key + "=" + WebUtility.UrlEncode(pair.Value)));
+        var json = await ServiceHttp.Post(service, Encoding.UTF8.GetBytes(body), "application/x-www-form-urlencoded",
+            null, 45, cancel, code => "有道图片翻译返回 HTTP " + code + "。");
         var parsed = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 }
             .Deserialize<TranslationResponse>(json);
         if (parsed == null || string.IsNullOrEmpty(parsed.errorCode))

@@ -28,7 +28,7 @@ internal sealed class RecognizedTable : DataGridView
         ClipboardCopyMode = DataGridViewClipboardCopyMode.Disable;
         RowHeadersWidth = 52;
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        var actions = new ContextMenuStrip { Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel,
+        var actions = new CapturePrivateMenu { Renderer = new JadeMenuRenderer(), BackColor = Aurora.Panel,
             ForeColor = Aurora.Light, ShowImageMargin = false };
         var editLines = actions.Items.Add("编辑多行文字", null, (s,e) => EditLines(CurrentCellAddress));
         var merge = actions.Items.Add("合并所选单元格", null, (s,e) => MergeSelection());

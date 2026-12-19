@@ -11,10 +11,16 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 // Exercises the shipped binary in a fresh portable installation against a local fixture.
-static class ChatSmoke
+static partial class ChatSmoke
 {
     [DllImport("user32")]
     static extern IntPtr SendMessage(IntPtr h, int message, IntPtr w, IntPtr l);
+    [DllImport("user32")]
+    static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32")]
+    static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")]
+    static extern IntPtr GetAncestor(IntPtr window, uint flag);
     const BindingFlags Methods = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     static string output;
     static Control Find(Control c, string id)
@@ -47,7 +53,7 @@ static class ChatSmoke
             throw new Exception(why);
         }
     }
-    static void Mouse(Form f, int msg, Point screen)
+    static void Mouse(Control f, int msg, Point screen)
     {
         var p = f.PointToClient(screen);
         SendMessage(f.Handle, msg, new IntPtr(msg == 0x202 ? 0 : 1), new IntPtr((p.Y << 16) | (p.X & 65535)));
@@ -90,7 +96,13 @@ static class ChatSmoke
                 try
                 {
                     if (chat != null)
-                        Check(!chat.Visible, "chat must be hidden while acquiring the screen");
+                    {
+                        Check(chat.Visible && chat.TopMost, "chat disappeared during capture");
+                        var frame=(Bitmap)f.GetType().GetField("frame",Methods).GetValue(f);
+                        var point=f.PointToClient(chat.PointToScreen(new Point(10,122)));
+                        var color=frame.GetPixel(point.X,point.Y);
+                        Check(color.ToArgb()==chat.BackColor.ToArgb(),"frozen desktop lost chat: "+color+" vs "+chat.BackColor);
+                    }
                     var a = target.PointToScreen(new Point(315, 60));
                     var b = Offset(a, 150, 78);
                     Drag(f, a, b);
@@ -197,6 +209,7 @@ static class ChatSmoke
     [STAThread]
     public static int Main(string[] args)
     {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         int code = 1;
         EventHandler run = null;
@@ -216,6 +229,92 @@ static class ChatSmoke
         Application.Run();
         return code;
     }
+    static void StartFromTray(Form app)
+    {
+        var work=app.GetType();
+        var handle=app.Handle;
+        work.GetMethod("EnablePinSession",Methods).Invoke(app,null);
+        work.GetMethod("StartDesktop",Methods).Invoke(app,null);
+        var bounds=Screen.PrimaryScreen.WorkingArea;
+        using(var surface=new Form { FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual,
+            Bounds=bounds,TopMost=true,ShowInTaskbar=false })
+        using(var sample=new Bitmap(bounds.Width,bounds.Height,PixelFormat.Format32bppRgb))
+        {
+            var pixels=sample.LockBits(new Rectangle(Point.Empty,sample.Size),ImageLockMode.WriteOnly,sample.PixelFormat);
+            var bytes=new byte[pixels.Stride*sample.Height];
+            new Random(41).NextBytes(bytes);
+            Marshal.Copy(bytes,0,pixels.Scan0,bytes.Length);
+            sample.UnlockBits(pixels);
+            surface.BackgroundImage=sample;
+            surface.Show();
+            surface.Refresh();
+            Application.DoEvents();
+            Check(IsWindowVisible(surface.Handle),"test surface is hidden");
+            var report=new System.Text.StringBuilder();
+            var history=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/history");
+            var shell=(Form)work.GetField("preparedChat",Methods).GetValue(app);
+            Check(shell!=null && shell.IsHandleCreated && !shell.Visible,"chat was not prepared invisibly");
+            for(int round=0;round<5;round++)
+            {
+                if(round==2) Window("ScreenshotChat").WindowState=FormWindowState.Minimized;
+                if(round==3) Window("ScreenshotChat").Location=new Point(SystemInformation.VirtualScreen.Right+120,bounds.Top);
+                if(round==4)
+                {
+                    Until(()=>Directory.Exists(history) && Directory.GetFiles(history,"*.flypin").Length==4,"missing history");
+                    Window("ScreenshotChat").Close();
+                    Check(Path.GetFullPath(history).StartsWith(Path.GetFullPath(output)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase),"isolated history only");
+                    Directory.Move(history,Path.Combine(output,"saved-history"));
+                    File.WriteAllText(history,"simulate a history folder blocked by a file");
+                }
+                var clock=new Stopwatch();
+                Exception error=null;
+                var area=new Size(Math.Min(1006,bounds.Width-75),Math.Min(393,bounds.Height-150));
+                using(var tick=new System.Windows.Forms.Timer {Interval=45})
+                {
+                    tick.Tick+=(s,e)=>{
+                        var selector=Window("Selector");
+                        if(selector==null || !selector.Visible) return;
+                        tick.Stop();
+                        try
+                        {
+                            var a=Offset(bounds.Location,32,48);
+                            Drag(selector,a,Offset(a,area.Width,area.Height));
+                            var ask=(Button)Find(selector,"actionAsk");
+                            Check(ask.Visible,"missing ask");
+                            Application.DoEvents();
+                            var center=ask.PointToScreen(new Point(ask.Width/2,ask.Height/2));
+                            Check(WindowFromPoint(center)==ask.Handle,"ask is covered");
+                            clock.Start();
+                            Mouse(ask,0x201,center);
+                            Mouse(ask,0x202,center);
+                            if(selector.DialogResult!=DialogResult.OK) throw new Exception("first click ignored");
+                        }
+                        catch(Exception ex){error=ex;selector.DialogResult=DialogResult.Cancel;}
+                    };
+                    tick.Start();
+                    SendMessage(handle,0x0312,(IntPtr)1,(IntPtr)(((int)Keys.F10 << 16) | 6));
+                    Until(()=>error!=null || clock.IsRunning,"hotkey did not reach selector");
+                    if(error!=null) throw error;
+                }
+                var chat=Window("ScreenshotChat");
+                Check(chat!=null && chat.Visible && !app.Visible,"no chat on click "+round);
+                Check(IsWindowVisible(chat.Handle),"WinForms Visible is true but Windows hid the chat on click "+(round+1));
+                var elapsed=clock.ElapsedMilliseconds;
+                var preview=(PictureBox)Find(chat,"lastImage");
+                report.AppendLine("click "+(round+1)+" to UI "+elapsed+"ms; state "+chat.WindowState+"; topmost "+chat.TopMost);
+                File.WriteAllText(Path.Combine(output,"chat-test.txt"),report.ToString());
+                Check(chat.TopMost && chat.WindowState!=FormWindowState.Minimized && Screen.AllScreens.Any(m=>m.WorkingArea.IntersectsWith(chat.Bounds)),"chat not visible on screen, click "+(round+1)+" "+report);
+                Until(()=>preview.Image!=null && Find(chat,"state").Text.Contains((round==4 ? 1 : round+1)+" 条"),"attachment not ready");
+                var point=preview.PointToScreen(new Point(preview.Width/2,preview.Height/2));
+                Until(()=>GetAncestor(WindowFromPoint(point),2)==chat.Handle,"another window covered the chat");
+                if(round==4) Until(()=>((Control)work.GetField("status",Methods).GetValue(app)).Text.Contains("历史保存失败"),"history write failure not observed");
+                report.AppendLine("ready "+clock.ElapsedMilliseconds+"ms");
+            }
+            Window("ScreenshotChat").Close();
+            File.WriteAllText(Path.Combine(output,"chat-test.txt"),report+"PASS: hidden workbench, first click, repeat, minimized and offscreen recovery, 4 saved, fresh window with blocked history.");
+        }
+    }
+
     static int Run(string[] args)
     {
         output = args[0];
@@ -223,6 +322,16 @@ static class ChatSmoke
         {
             var assembly = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FlyPin.exe"));
             var work = assembly.GetType("Workbench", true);
+            if(args.Length==4 && args[1]=="fullscreen")
+            {
+                using(var app=(Form)Activator.CreateInstance(work,true)) FullscreenTest(app,args[2],args[3]);
+                return 0;
+            }
+            if(args.Length==2 && args[1]=="startup")
+            {
+                using(var app=(Form)Activator.CreateInstance(work,true)) StartFromTray(app);
+                return 0;
+            }
             if (args.Length == 2)
             {
                 using (var live = (Form)Activator.CreateInstance(work,true)) LiveDeepSeek(live,args[1]);
@@ -241,6 +350,8 @@ static class ChatSmoke
                 AutoSize = true, Location = new Point(336, 91), ForeColor = Color.White, Text = "6 × 7 = ?"
             })
             {
+                var prefs=work.GetField("prefs",Methods).GetValue(app);
+                prefs.GetType().GetMethod("SaveVisionKey",Methods).Invoke(prefs,new object[]{"fixture-only"});
                 app.Show();
                 var commands=(System.Collections.IDictionary)work.GetField("commands",Methods).GetValue(app);
                 Until(() => commands.Contains(1),"capture shortcut did not register");
@@ -257,28 +368,24 @@ static class ChatSmoke
                     target, null, 0, false);
                 var chat = Window("ScreenshotChat");
                 Check(chat != null && chat.Visible, "question did not open");
-                using (var configure = new System.Windows.Forms.Timer { Interval = 60 })
-                {
-                    configure.Tick += (sender, evt) =>
-                    {
-                        var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text == "问答模型连接");
-                        if (dialog == null)
-                            return;
-                        configure.Stop();
-                        Find(dialog, "key").Text = "fixture-only";
-                        ((Button)dialog.AcceptButton).PerformClick();
-                    };
-                    configure.Start();
-                    ((Button)Find(chat, "connection")).PerformClick();
-                }
-                ((TextBox)Find(chat, "rules")).Text = "只给出答案";
-                ((Button)Find(chat, "send")).PerformClick();
+                Check(!Find(chat,"send").Enabled,"first click did not start the request");
                 string file = Path.Combine(output, "received-0.png");
                 Until(() => File.Exists(file), "first screenshot not sent");
+                var early=Find(chat,"conversation");
+                Until(()=>early.Text.Contains("\n4\n"),"first token was not drawn");
+                var active=early.Controls.Find("answerBubble",true).Single();
+                Check(!File.Exists(Path.Combine(output,"first-finished.txt")) && !early.Text.Contains("hidden") &&
+                      active.Top>=0 && active.Bottom<=early.ClientSize.Height,"first token hidden or late");
+                var box = (TextBox)Find(chat, "question");
+                using(var draft=new Bitmap(32,24)) Clipboard.SetImage(draft);
+                PasteFromComposer(chat);
+                box.Text = "把两次答案相加";
                 question.Text = "9 + 6 = ?";
                 target.BackColor = Color.FromArgb(119, 75, 54);
                 target.Refresh();
-                chat.Location = target.PointToScreen(new Point(90, 50));
+                var workArea=Screen.FromControl(target).WorkingArea;
+                target.Location=new Point(workArea.Left+15,workArea.Top+50);
+                chat.Location=new Point(workArea.Right-chat.Width-12,workArea.Top+12);
                 chat.Activate();
                 Application.DoEvents();
                 Select(() => {
@@ -290,6 +397,11 @@ static class ChatSmoke
                 Check(Object.ReferenceEquals(chat, Window("ScreenshotChat")), "second screenshot opened another chat");
                 var transcript = Find(chat, "conversation");
                 Until(() => transcript.Text.Contains("15"), "missing second answer: " + transcript.Text);
+                var newest=transcript.Controls.Find("answerBubble",true).Last();
+                Check(newest.Top>=0 && newest.Bottom<=transcript.ClientSize.Height,"latest answer offscreen "+newest.Bounds+" viewport "+transcript.ClientSize+" pos "+((Panel)transcript).AutoScrollPosition+" min "+((Panel)transcript).AutoScrollMinSize+" display "+transcript.DisplayRectangle+" children "+string.Join(",",transcript.Controls.Cast<Control>().Select(c=>c.Top.ToString())));
+                ((Panel)transcript).AutoScrollPosition=Point.Empty;
+                ((Button)Find(chat,"latestAnswer")).PerformClick();
+                Check(newest.Top>=0 && newest.Bottom<=transcript.ClientSize.Height,"latest answer button failed");
                 var firstQuestion = transcript.Controls.Find("questionBubble",true).First();
                 var firstAnswer = transcript.Controls.Find("answerBubble",true).First();
                 Check(firstQuestion.Right > firstAnswer.Right && firstQuestion.Left > firstAnswer.Left,
@@ -312,15 +424,17 @@ static class ChatSmoke
                     g.CopyFromScreen(bubbleArea.Location,Point.Empty,bubbleArea.Size);
                     shot.Save(Path.Combine(output,"bubble-chat.png"),ImageFormat.Png);
                 }
-                var box = (TextBox)Find(chat, "question");
-                box.Text = "把两次答案相加";
+                Check(Find(chat,"removePasted").Visible,"capture consumed a pasted draft");
+                ((Button)Find(chat,"removePasted")).PerformClick();
+                Check(box.Text=="把两次答案相加" && !transcript.Text.Contains(box.Text),"capture consumed a manual draft");
                 ((Button)Find(chat, "send")).PerformClick();
                 Until(() => transcript.Text.Contains("503"), "HTTP failure not displayed");
+                Check(!transcript.Text.Contains("正在等待模型回复"),"failed placeholder remained");
                 ((Button)Find(chat, "send")).PerformClick();
                 Until(() => transcript.Text.Contains("57"), "follow-up lost during retry");
                 Select(() => ((Button)Find(chat, "nextCapture")).PerformClick(), target, chat, 2, true);
                 Check(chat.Visible && transcript.Text.Contains("42"), "cancel lost conversation");
-                chat.Location = Screen.PrimaryScreen.WorkingArea.Location + new Size(20, 20);
+                chat.Location = new Point(workArea.Right-chat.Width-12,workArea.Top+12);
                 chat.Activate();
                 chat.Refresh();
                 Application.DoEvents();
@@ -342,6 +456,11 @@ static class ChatSmoke
                 box.Text="粘贴截图";
                 ((Button)Find(chat,"send")).PerformClick();
                 Until(() => transcript.Text.Contains("已收到粘贴截图"),"clipboard screenshot missing");
+                Check(!Find(chat,"send").Enabled && !transcript.Text.Contains("第20行回复"),"partial text was not live");
+                Until(()=>Find(chat,"send").Enabled && transcript.Text.Contains("第20行回复"),"incomplete long stream");
+                var longAnswer=transcript.Controls.Find("answerBubble",true).Last();
+                Check(longAnswer.Top>=0 && longAnswer.Top<16 && longAnswer.Bottom>transcript.ClientSize.Height,
+                      "long answer did not align to its beginning "+longAnswer.Bounds);
 
                 foreach (bool horizontal in new[]{false,true})
                 {
@@ -395,9 +514,41 @@ static class ChatSmoke
                            .Contains("fixture-only"),
                       "secret persisted");
                 CustomTranslation(app,assembly);
+
+                // A missing model holds the image locally until the connection is accepted.
+                prefs=work.GetField("prefs",Methods).GetValue(app);
+                prefs.GetType().GetField("VisionModel").SetValue(prefs,"");
+                prefs.GetType().GetMethod("SaveVisionKey",Methods).Invoke(prefs,new object[]{""});
+                using(var sample=new Bitmap(31,35))
+                    work.GetMethod("AskScreenshot",Methods).Invoke(app,new object[]{sample});
+                chat=Window("ScreenshotChat");
+                Check(Find(chat,"state").Text.Contains("待发送"),"missing connection did not hold screenshot");
+                Find(chat,"rules").Text="只核对截图";
+                using (var configure = new System.Windows.Forms.Timer { Interval = 60 })
+                {
+                    configure.Tick += (sender, evt) =>
+                    {
+                        var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Text == "问答模型连接");
+                        if (dialog == null)
+                            return;
+                        configure.Stop();
+                        Check(Find(dialog,"endpoint").Visible && Find(dialog,"model").Text=="","custom preset reload");
+                        Find(dialog,"model").Text = "history-vision";
+                        using(var b=new Bitmap(dialog.Width,dialog.Height))
+                        {
+                            dialog.DrawToBitmap(b,new Rectangle(Point.Empty,b.Size));
+                            b.Save(Path.Combine(output,"custom-connection.png"));
+                        }
+                        ((Button)dialog.AcceptButton).PerformClick();
+                    };
+                    configure.Start();
+                    ((Button)Find(chat, "connection")).PerformClick();
+                }
+                Until(()=>Find(chat,"conversation").Text.Contains("已收到历史截图"),"setup did not resume first screenshot");
+                chat.Close();
             }
             File.WriteAllText(Path.Combine(output, "chat-test.txt"),
-                              "PASS: configured global capture hotkey continued the existing chat; Enter asked, Ctrl+C copied. " +
+                              "PASS: automatic first capture, manual draft retained, automatic send after connection setup, visible SSE tokens before completion, split UTF-8, JSON compatibility, visible chat through capture, answer scroll and jump. Configured global capture hotkey continued the existing chat; Enter asked, Ctrl+C copied. " +
                               "Actual clipboard Ctrl+V staged an image, removal and original text paste worked. Native pixels across all vertical and horizontal " +
                               "long screenshot tiles matched the source, including overlap and tail. Shared rules, resize/move/queue, annotation, retry and cancellation passed. " +
                               "Custom screenshot translation sent the screenshot and configured credential to its fixture endpoint and displayed the returned text.");
@@ -452,31 +603,72 @@ static class ChatSmoke
         var work=app.GetType();
         var prefs=work.GetField("prefs",Methods).GetValue(app);
         var type=prefs.GetType();
-        type.GetField("VisionEndpoint").SetValue(prefs,"https://api.deepseek.com/chat/completions");
-        type.GetField("VisionModel").SetValue(prefs,"deepseek-flash");
         type.GetField("ChatInstructions").SetValue(prefs,"只返回数字，不要输出其它文字。");
-        type.GetMethod("SaveVisionKey",Methods).Invoke(prefs,new object[]{File.ReadAllText(path).Trim()});
         Action<string> ask=question=>{
-            using(var image=new Bitmap(475,135))
+            using(var image=new Bitmap(1006,393))
             using(var g=Graphics.FromImage(image))
-            using(var font=new Font("Arial",27,FontStyle.Bold))
+            using(var font=new Font("Arial",48,FontStyle.Bold))
             {
                 g.Clear(Color.White);
-                g.DrawString(question,font,Brushes.Black,18,34);
+                g.DrawString(question,font,Brushes.Black,280,140);
                 work.GetMethod("AskScreenshot",Methods).Invoke(app,new object[]{image});
             }
         };
         ask("38 + 47 = ?");
         var chat=Window("ScreenshotChat");
-        ((Button)Find(chat,"send")).PerformClick();
+        Exception failure=null;
+        using(var timer=new System.Windows.Forms.Timer {Interval=100})
+        {
+            timer.Tick+=(s,e)=>{
+                var f=Application.OpenForms.Cast<Form>().FirstOrDefault(w=>w.Text=="问答模型连接");
+                if(f==null) return;
+                timer.Stop();
+                try
+                {
+                    Check(Find(f,"visionProvider").Text=="DeepSeek" && Find(f,"visionModels").Text=="deepseek-flash","wrong preset");
+                    Check(!Find(f,"endpoint").Visible && ((TextBox)Find(f,"key")).UseSystemPasswordChar,"unexpected address or unmasked key");
+                    Find(f,"key").Text=File.ReadAllText(path).Trim();
+                    var verify=(Button)Find(f,"verifyVision");
+                    verify.PerformClick();
+                    Until(()=>verify.Enabled,"DeepSeek probe timeout");
+                    Check(verify.Text=="验证通过","DeepSeek image validation");
+                    using(var b=new Bitmap(f.Width,f.Height))
+                    {
+                        f.DrawToBitmap(b,new Rectangle(Point.Empty,b.Size));
+                        b.Save(Path.Combine(output,"deepseek-connection.png"));
+                    }
+                    ((Button)f.AcceptButton).PerformClick();
+                }
+                catch(Exception ex) {failure=ex;f.Close();}
+            };
+            timer.Start();
+            ((Button)Find(chat,"connection")).PerformClick();
+        }
+        if(failure!=null) throw failure;
         var transcript=Find(chat,"conversation");
         Until(() => transcript.Text.Contains("\n85\n"),"DeepSeek did not return the first expected answer");
-        Find(chat,"question").Text="把当前图片里的算式结果加上上一题的答案。";
+        Until(()=>Find(chat,"send").Enabled,"first reply still pending");
+        Action<string> checkAnswer=name=>{
+            Application.DoEvents();
+            var last=transcript.Controls.Find("answerBubble",true).Last();
+            Check(last.Top>=0 && last.Bottom<=transcript.ClientSize.Height,"DeepSeek answer offscreen "+last.Bounds);
+            using(var snap=new Bitmap(chat.Width,chat.Height))
+            {
+                chat.DrawToBitmap(snap,new Rectangle(Point.Empty,snap.Size));
+                snap.Save(Path.Combine(output,name+".png"));
+            }
+        };
+        var preview=transcript.Controls.Find("screenshotThumbnail",true).First();
+        checkAnswer("first-reply");
+        Check(preview.Width==256 && preview.Height==100,"wide preview cropped "+preview.Size);
+        Find(chat,"rules").Text="把当前图片里的算式结果加上上一题的答案。只返回数字。";
         ask("17 x 4 = ?");
         Until(() => transcript.Text.Contains("\n153\n"),"DeepSeek did not return the contextual answer");
+        Until(()=>Find(chat,"send").Enabled,"second reply still pending");
+        checkAnswer("second-reply");
         chat.Close();
         File.WriteAllText(Path.Combine(output,"chat-test.txt"),
-            "PASS: actual DeepSeek deepseek-flash via FlyPin screenshot chat. Input 38 + 47 returned 85. Second image 17 x 4 with previous-answer context returned 153. Test used synthetic images.");
+            "PASS: 1006 x 393, visible replies and uncropped preview. Actual DeepSeek deepseek-flash via FlyPin screenshot chat. Input 38 + 47 returned 85. Second image 17 x 4 with previous-answer context returned 153. Test used synthetic images.");
     }
 
     static void LiveYoudao(Form app,string path)

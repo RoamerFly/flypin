@@ -17,9 +17,11 @@ internal partial class Workbench
 
         internal static CaptureSelection Read(Selector selector)
         {
+            // CaptureReview takes ownership of the history page and clears Browsing.
+            bool fromHistory=selector.Browsing, edited=fromHistory && selector.HistoryEdited;
             var review=selector.CaptureReview();
             review.PendingArchive=true;
-            if(!selector.Browsing)
+            if(!fromHistory)
             {
                 review.Info.Anchor=selector.NestedLayer || selector.Masked ? null :
                     global::Anchor.Create(selector.Result,selector.Target);
@@ -27,7 +29,7 @@ internal partial class Workbench
             }
             return new CaptureSelection {
                 Review=review, Bounds=selector.Result, Action=selector.ActionTaken,
-                FromHistory=selector.Browsing, EditedHistory=selector.Browsing && selector.HistoryEdited
+                FromHistory=fromHistory, EditedHistory=edited
             };
         }
     }
@@ -62,10 +64,12 @@ internal partial class Workbench
         try
         {
             selector=new Selector(frame,desktop,null,immediate,primary,cursor) { NestedLayer=parent!=null };
+            if (parent == null ? KeepFullscreenFocus() : parent.Passive) selector.KeepFocusOnSource();
             selector.OwnCaptureFrame();
             selector.TextButtons=prefs.CaptureTextButtons;
             selector.LayoutSetting=prefs.CaptureToolbarLayout;
             selector.InkPreferences=prefs;
+            selector.DetectElements=prefs.CaptureDetectElements;
             selector.RegionLimit=prefs.RegionHistoryLimit;
             if(parent==null ? prefs.CaptureCursor : prefs.NestedCaptureCursor) selector.ShowCapturedCursor(true);
             selector.PreviewText=source=>{
@@ -115,7 +119,7 @@ internal partial class Workbench
                 layers.Pop();
                 activeSelector=layers.Peek();
                 activeSelector.Enabled=true;
-                activeSelector.Activate();
+                if(!activeSelector.Passive) activeSelector.Activate();
                 if(child.DialogResult!=DialogResult.OK) return;
                 try
                 {
@@ -138,7 +142,7 @@ internal partial class Workbench
                     parent.FinishLayerDrag();
                     parent.Enabled=false;
                     child.Show(parent);
-                    child.Activate();
+                    if(!child.Passive) child.Activate();
                 }
                 catch(Exception ex)
                 {
@@ -150,7 +154,7 @@ internal partial class Workbench
                     }
                     activeSelector=parent;
                     parent.Enabled=true;
-                    parent.Activate();
+                    if(!parent.Passive) parent.Activate();
                     JadeDialog.Show(parent,ex.Message,"再次截图");
                 }
             };

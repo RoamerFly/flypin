@@ -15,6 +15,8 @@ public class PinRecord
     public bool Mirror, Gray, Inverse, Locked, Through, TopMost, Visible, Closed;
     public double Opacity;
     public string[] Groups, Files;
+    public bool Shadow = true;
+    public string Title;
     public string ColorText;
     public byte[] TextUtf8;
     public int SelectedFile;
@@ -116,7 +118,7 @@ internal partial class Workbench
             savedPinAnimations = null;
             return;
         }
-        var records = pins.Where(pin=>!pin.IsLive).Select(RecordPin).Concat(closedPins).ToList();
+        var records = pins.Where(pin=>!pin.IsLive && !pin.Discard).Select(RecordPin).Concat(closedPins).ToList();
         byte[] metadata;
         using (var xml = new MemoryStream())
         {

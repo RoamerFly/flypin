@@ -6,28 +6,36 @@ using System.Windows.Forms;
 
 internal partial class SettingsWindow
 {
+    internal void FocusTranslation(Rectangle selection)
+    {
+        Display("视觉识别");
+        StartPosition = FormStartPosition.Manual;
+        var work = Screen.FromRectangle(selection).WorkingArea;
+        Location = new Point(work.Left + Math.Max(0, (work.Width - Width) / 2),
+                             work.Top + Math.Max(0, (work.Height - Height) / 2));
+        TopMost = true;
+        Shown += (s, e) => {
+            BringToFront();
+            Activate();
+            foreach (Control row in rows.Controls)
+                if (row.Text == "截图翻译")
+                {
+                    rows.AutoScrollPosition = new Point(0, Math.Max(0, row.Top - rows.AutoScrollPosition.Y - 8));
+                    break;
+                }
+        };
+    }
+
     void ServiceRows()
     {
         Group("截图问答与视觉识别");
-        ActionButton(rows, "使用 DeepSeek", () =>
-        {
-            if (Draft.VisionEndpoint != "https://api.deepseek.com/chat/completions") Draft.ProtectedVisionKey = "";
-            Draft.VisionEndpoint = "https://api.deepseek.com/chat/completions";
-            Draft.VisionModel = "deepseek-flash";
-            Display("视觉识别");
-        }, false);
-        var address = TextRow("视觉接口完整地址", Draft.VisionEndpoint, x => Draft.VisionEndpoint = x, false, 310);
-        TextRow("视觉模型名", Draft.VisionModel, x => Draft.VisionModel = x, false, 310);
-        var visionKey = TextRow("视觉 API Key", Draft.VisionKey(), x => Draft.SaveVisionKey(x), true, 310);
-        address.TextChanged += (s,e) => { Draft.ProtectedVisionKey = ""; visionKey.Clear(); };
-        ServiceProbe("验证视觉连接", async (settings, picture, cancel) =>
-        {
-            if (settings.VisionEndpoint.StartsWith("https://api.deepseek.com/", StringComparison.OrdinalIgnoreCase)
-                && settings.VisionKey().Length == 0) throw new ArgumentException("请填写 DeepSeek API Key。");
-            var text = await Vision.Request(picture, settings.VisionEndpoint, settings.VisionModel, settings.VisionKey(),
-                "Read the exact text in the supplied image. Return only the text.", cancel);
-            if (!text.Contains("FLYPIN 8246")) throw new InvalidOperationException("服务已响应，但图片文字回读未通过。");
-        });
+        var connection=new VisionConnection(Draft.VisionEndpoint,Draft.VisionModel,Draft.VisionKey());
+        connection.Changed+=()=>{
+            Draft.VisionEndpoint=connection.Endpoint;
+            Draft.VisionModel=connection.Model;
+            Draft.SaveVisionKey(connection.Key);
+        };
+        rows.Controls.Add(connection);
         Group("截图翻译");
         var provider=new JadeSelect("有道图片翻译","自定义视觉接口") {AccessibleName="翻译服务",SelectedIndex=Draft.CustomTranslation ? 1 : 0};
         provider.SelectedIndexChanged+=(s,e)=>{

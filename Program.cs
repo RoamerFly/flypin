@@ -19,12 +19,19 @@ internal static class Program
         };
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        CapturePrivacy.InstallForCurrentThread();
         if (args.Length > 0 && args[0] == "--apply-update")
             return UpdateInstaller.Apply(args);
         string updateToken = args.Length == 2 && args[0] == "--update-ready" ? args[1] : null;
         try
         {
             Portable.Prepare();
+            // Honor the saved choice even for startup/duplicate-instance dialogs.
+            try {
+                if (File.Exists(Preferences.FilePath))
+                    CapturePrivacy.Enabled = Preferences.Read(Preferences.FilePath).HideFromCapture;
+            }
+            catch (Exception) { /* Workbench reports invalid settings on normal startup. */ }
         }
         catch (Exception ex)
         {

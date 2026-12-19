@@ -103,15 +103,48 @@ internal static class Vision
     }
 
     internal static async Task<string> Complete(string endpoint, string model, string token, IList<object> messages,
-                                                CancellationToken cancel)
+                                                CancellationToken cancel, Action<string> onText = null)
     {
         var target = Address(endpoint);
         if (string.IsNullOrWhiteSpace(model))
             throw new ArgumentException("请填写视觉模型名称。");
         var json = new JavaScriptSerializer { MaxJsonLength = 64000000 };
-        var payload = new { model = model, messages = messages };
+        var payload = new Dictionary<string,object> { {"model",model}, {"messages",messages} };
+        var answer=new StringBuilder();
+        bool finished=false;
+        Action<string> receive=null;
+        if(onText!=null)
+        {
+            payload["stream"]=true;
+            receive=record=>{
+                if(record=="[DONE]") { finished=true; return; }
+                var chunk=json.DeserializeObject(record) as Dictionary<string,object>;
+                object value;
+                if(chunk==null || chunk.ContainsKey("error"))
+                    throw new InvalidDataException("模型中断了回答，请重试。");
+                if(!chunk.TryGetValue("choices",out value)) return;
+                var choices=value as object[];
+                if(choices==null || choices.Length==0) return;
+                var choice=choices[0] as Dictionary<string,object>;
+                if(choice==null) return;
+                if(choice.TryGetValue("finish_reason",out value) && value!=null) finished=true;
+                if(!choice.TryGetValue("delta",out value)) return;
+                var delta=value as Dictionary<string,object>;
+                if(delta==null || !delta.TryGetValue("content",out value)) return;
+                var part=value as string;
+                if(string.IsNullOrEmpty(part)) return;
+                answer.Append(part);
+                onText(part);
+            };
+        }
         string response = await ServiceHttp.Post(target, Encoding.UTF8.GetBytes(json.Serialize(payload)),
-            "application/json; charset=utf-8", token, 90, cancel, ServiceError);
+            "application/json; charset=utf-8", token, 90, cancel, ServiceError, receive);
+        if(response==null)
+        {
+            if(!finished) throw new IOException("回答传输中断，请重试。");
+            if(string.IsNullOrWhiteSpace(answer.ToString())) throw new InvalidDataException("模型没有返回可显示的回答。");
+            return answer.ToString();
+        }
         var data = json.DeserializeObject(response) as Dictionary<string, object>;
         try
         {

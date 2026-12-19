@@ -18,6 +18,28 @@ internal static partial class PinSmoke
         };
         timer.Start();
     }
+    static void CheckTranslationPin(Point origin,Size size)
+    {
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<10000)
+        {
+            Application.DoEvents();
+            var windows=Application.OpenForms.Cast<Form>().ToArray();
+            Check(!windows.Any(w=>w.Visible && w.Text=="翻译"),"manual dialog appeared");
+            var pin=windows.FirstOrDefault(w=>w.Visible && w.Name=="translationPin");
+            if(pin==null){System.Threading.Thread.Sleep(20);continue;}
+            Check(pin.TopMost && pin.Location==origin && pin.Width==size.Width && pin.Height>=size.Height,"pin bounds " + pin.Bounds);
+            var text=(string)Field(pin,"plainText");
+            Check(text.Contains("第二段译文"),"missing translation");
+            WindowImage(pin,"translation-pin.png");
+            Key(pin,Keys.Control|Keys.C);
+            Check(Clipboard.GetText()==text,"translation clipboard");
+            Key(pin,Keys.Escape);
+            Check(!pin.Visible,"translation pin remained visible");
+            return;
+        }
+        throw new Exception("no translation pin");
+    }
     static void EditLayout(Form editor)
     {
         var list=(ListBox)editor.Controls["actions"];
@@ -118,35 +140,43 @@ internal static partial class PinSmoke
                 capture(f=>Key(f,Keys.Shift|Keys.C));
                 Check(Clipboard.GetText().Trim()=="FLYPIN 6789","Shift+C after selection");
                 InstallYoudaoFixture();
-                OnLayoutWindow(f=>f.Text=="翻译",dialog=>{
-                    HitButton(dialog,"sendTranslation");
-                    OnLayoutWindow(f=>f==dialog && f.Controls.Find("translationResult",true).Single().Text.Contains("第二段译文"),f=>{
-                        var preview=(PictureBox)f.Controls.Find("translationPreview",true).Single();
-                        var layer=f.Controls.Find("translationLayer",true).Single();
-                        var selected=layer.GetType().GetProperty("SelectedIndex");
-                        Check((int)selected.GetValue(layer,null)==1,"translation overlay not shown");
-                        var translated=preview.Image;
-                        selected.SetValue(layer,0,null);
-                        Check(!ReferenceEquals(translated,preview.Image) && translated.Size==preview.Image.Size,
-                              "switch from translated image to original");
-                        selected.SetValue(layer,1,null);
-                        SaveWithPicker(()=>HitButton(f,"saveOverlay"),"translation-overlay.png",100,false,"译文覆盖");
-                        using(var png=new Bitmap(Path.Combine(output,"translation-overlay.png")))
-                        using(var displayed=new Bitmap(translated)) Match(displayed,png,"saved translation overlay");
-                        f.Close();
-                    });
-                });
                 using(var expected=new Bitmap(348,110))
                 {
                     capture(f=>{
                         var selected=(Rectangle)Field(f,"selected");
                         Check(selected.Size==expected.Size,"translation selection size");
                         var frame=(Bitmap)Field(f,"frame");
+                        // A flat screenshot compresses too well to exercise large form values.
+                        var random = new Random(351);
+                        for(int y=selected.Top; y<selected.Bottom; y++)
+                            for(int x=selected.Left; x<selected.Right; x++)
+                                frame.SetPixel(x,y,Color.FromArgb(random.Next(256),random.Next(256),random.Next(256)));
                         using(var pixels=frame.Clone(selected,frame.PixelFormat))
                         using(var g=Graphics.FromImage(expected)) g.DrawImageUnscaled(pixels,Point.Empty);
                         RunOverflow(f,"actionTranslate");
                     });
-                    using(var png=new Bitmap(Path.Combine(output,"translation-input.png"))) Match(expected,png,"selected translation input");
+                    CheckTranslationPin(fixture.PointToScreen(new Point(4,5)),expected.Size);
+                    var sent=Path.Combine(output,"translation-input.png");
+                    Check(new FileInfo(sent).Length>65536,"large form fixture too small");
+                    using(var png=new Bitmap(sent)) Match(expected,png,"selected translation input");
+                    var settings=Field(app,"prefs");
+                    Call(settings,"SaveYoudaoKey","");
+                    bool reached=false;
+                    OnLayoutWindow(w=>w.Text=="截图翻译",w=>{
+                        OnLayoutWindow(f=>f.GetType().Name=="SettingsWindow",f=>{
+                            var rows=(FlowLayoutPanel)Field(f,"rows");
+                            var group=rows.Controls.Cast<Control>().Single(c=>c.Text=="截图翻译");
+                            Check(f.TopMost && group.Top>=0 && group.Bottom<=rows.ClientSize.Height,"translation section not visible");
+                            reached=true;
+                            f.Close();
+                        });
+                        Children(w).OfType<Button>().Single(b=>b.Text=="是").PerformClick();
+                    });
+                    capture(f=>RunOverflow(f,"actionTranslate"));
+                    var wait=System.Diagnostics.Stopwatch.StartNew();
+                    while(!reached && wait.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(15);}
+                    Check(reached,"translation settings not opened");
+                    InstallYoudaoFixture();
                 }
                 OnLayoutWindow(f=>f.GetType().Name=="Selector",f=>{
                     SendMessage(f.Handle,0x100,(IntPtr)Keys.Tab,IntPtr.Zero); select(f);
@@ -179,7 +209,7 @@ internal static partial class PinSmoke
             }
         }
         File.WriteAllText(Path.Combine(output,relocated?"layout-read.txt":"layout-write.txt"),relocated?
-            "PASS: relocated preferences and outer settings cancel; real OCR clipboard text FLYPIN 6789 from overflow and Shift+C; 38,280 translation-input pixels match the selected screen; ellipse disables recording and long capture; all-hidden layout, cancel and restore defaults.":
+            "PASS: relocated preferences and outer settings cancel; real OCR clipboard text FLYPIN 6789 from overflow and Shift+C; large POST verified pixel-for-pixel; translation pin and error-to-settings navigation; ellipse disables recording and long capture; all-hidden layout, cancel and restore defaults.":
             "PASS: actual drag reordering, up/down, hidden and overflow placement, live text mode, selection unchanged, nested annotation menu, undo and pin pixels.");
     }
 }

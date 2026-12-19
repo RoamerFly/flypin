@@ -1,0 +1,121 @@
+using System;
+using System.Diagnostics;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+// Apply before showing a window, and again whenever WinForms recreates its HWND.
+internal static class CapturePrivacy
+{
+    internal const uint ExcludeFromCapture = 0x11;
+    [DllImport("user32", SetLastError = true)]
+    static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+    [DllImport("user32")] static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    delegate bool WindowVisitor(IntPtr window, IntPtr data);
+    [DllImport("user32")] static extern bool EnumWindows(WindowVisitor visitor, IntPtr data);
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32", SetLastError=true)] static extern IntPtr SetWindowsHookEx(int kind, HookProc callback, IntPtr module, uint thread);
+    [DllImport("user32")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32")] static extern uint GetCurrentProcessId();
+    [StructLayout(LayoutKind.Sequential)]
+    struct CallMessage { public IntPtr lParam, wParam; public uint message; public IntPtr window; }
+    static readonly uint processId = GetCurrentProcessId();
+    static readonly HookProc callback = BeforeWindowMessage;
+    [ThreadStatic] static IntPtr threadHook;
+    [ThreadStatic] static bool applying;
+    static bool enabled = true;
+
+    internal static bool Enabled
+    {
+        get { return enabled; }
+        set {
+            enabled = value;
+            // Include hidden/owned windows so showing an existing dialog cannot
+            // retain the previous setting. Other processes are never changed.
+            EnumWindows((window, data) => { Apply(window); return true; }, IntPtr.Zero);
+        }
+    }
+
+    internal static void InstallForCurrentThread()
+    {
+        if (threadHook != IntPtr.Zero) return;
+        // Native common dialogs and tooltips do not inherit our Form base class.
+        // Their modal message loops still run on this UI thread.
+        threadHook = SetWindowsHookEx(4, callback, IntPtr.Zero, GetCurrentThreadId());
+        if (threadHook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    static IntPtr BeforeWindowMessage(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0 && !applying)
+        {
+            var message = (CallMessage)Marshal.PtrToStructure(lParam, typeof(CallMessage));
+            // Reapply before creation/show/position changes, including modal
+            // dialogs and recreated HWNDs, without waiting for a timer tick.
+            if (message.message == 1 || message.message == 0x18 || message.message == 0x46)
+                Apply(message.window);
+        }
+        return CallNextHookEx(threadHook, code, wParam, lParam);
+    }
+
+    internal static bool Apply(IntPtr window)
+    {
+        if (window == IntPtr.Zero || applying || GetAncestor(window, 2) != window) return false;
+        uint owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (owner != processId) return false;
+        uint current, desired = enabled ? ExcludeFromCapture : 0;
+        if (GetWindowDisplayAffinity(window, out current) && current == desired) return true;
+        applying = true;
+        try {
+            bool ok = SetWindowDisplayAffinity(window, desired);
+            if (!ok) Trace.WriteLine("FlyPin capture exclusion failed: " + Marshal.GetLastWin32Error());
+            return ok;
+        }
+        finally { applying = false; }
+    }
+
+    static readonly ConditionalWeakTable<ToolStripDropDown, object> menus =
+        new ConditionalWeakTable<ToolStripDropDown, object>();
+
+    internal static void ProtectMenu(ToolStripDropDown menu)
+    {
+        menus.GetValue(menu, m => {
+            m.HandleCreated += (s, e) => Apply(m.Handle);
+            m.Opening += (s, e) => {
+                Apply(m.Handle);
+                foreach (ToolStripItem item in m.Items) ProtectSubmenu(item);
+            };
+            m.ItemAdded += (s, e) => ProtectSubmenu(e.Item);
+            return new object();
+        });
+        if (menu.IsHandleCreated) Apply(menu.Handle);
+        foreach (ToolStripItem item in menu.Items) ProtectSubmenu(item);
+    }
+
+    static void ProtectSubmenu(ToolStripItem item)
+    {
+        var parent = item as ToolStripDropDownItem;
+        // Track empty dropdowns too: menu Opening handlers can populate them later.
+        if (parent != null) ProtectMenu(parent.DropDown);
+    }
+}
+
+internal class CapturePrivateForm : Form
+{
+    internal CapturePrivateForm() { CapturePrivacy.InstallForCurrentThread(); }
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        CapturePrivacy.Apply(Handle);
+        base.OnHandleCreated(e);
+    }
+}
+
+internal sealed class CapturePrivateMenu : ContextMenuStrip
+{
+    internal CapturePrivateMenu() { CapturePrivacy.ProtectMenu(this); }
+}

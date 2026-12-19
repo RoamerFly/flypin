@@ -98,6 +98,7 @@ internal partial class Selector
         string text=CaptureButton.Label(name);
         var button=new SoftButton { Text=text,AccessibleName=text,AccessibleDescription=description,Name=name,
             Tag=glyph,Height=34,TabStop=false,TextScanGlyph=name=="actionCopyText" };
+        if (Passive) button.KeepMouseFocus();
         StyleToolbarButton(button);
         button.Click+=(s,e)=>action();
         toolbarActions[name]=action;
@@ -116,7 +117,7 @@ internal partial class Selector
     void BuildToolbarMenu(Button owner)
     {
         if(toolbarMenu!=null) {owner.ContextMenuStrip=null;toolbarMenu.Dispose();}
-        toolbarMenu=new ContextMenuStrip { ShowImageMargin=false,ShowCheckMargin=true,Font=Font,
+        toolbarMenu=new CapturePrivateMenu { ShowImageMargin=false,ShowCheckMargin=true,Font=Font,
             BackColor=Aurora.Panel,ForeColor=Aurora.Light,Renderer=new JadeMenuRenderer(),AccessibleName="更多截图操作" };
         primaryButtons.Clear();
         foreach(var item in CaptureButton.Read(LayoutSetting))

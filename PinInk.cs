@@ -10,7 +10,7 @@ internal sealed partial class Pin
     internal Preferences InkPreferences = new Preferences();
     Canvas inkLayer;
     PinPalette inkBar;
-    SoftButton undoInk, redoInk, styleInk, deleteInk;
+    InkIcon undoInk, redoInk, styleInk, deleteInk;
     bool marksHidden;
 
     bool CanAnnotate { get { return live == null && animation == null && files == null && colorText == null && plainText == null && !through; } }
@@ -61,6 +61,11 @@ internal sealed partial class Pin
         g.Clear(BackColor);
         Draw(g,ClientRectangle,1);
     }
+    readonly Review inkDraft = new Review();
+    internal void PaintInkDraft(Graphics g,Mark mark)
+    {
+        inkDraft.DrawMarkPreview(g,original,null,mark,null,true);
+    }
     void InkChanged()
     {
         RefreshOrientation();
@@ -84,7 +89,7 @@ internal sealed partial class Pin
         inkLayer = new Canvas(this) { Dock=DockStyle.Fill, Model=ink, Name="pinInkCanvas",
             Tool="box", Cursor=Cursors.Cross, AccessibleName="贴图标注画布" };
         inkLayer.Added += mark => {
-            InkPreferences.StyleMark(mark);
+            ApplyInkStyle(mark);
             ink.EditMarks(ink.Info.Marks.Count,0,mark);
             InkChanged();
         };
@@ -97,24 +102,8 @@ internal sealed partial class Pin
         Controls.Add(inkLayer);
         inkLayer.BringToFront();
         inkBar = new PinPalette(this);
-        string[] tools = { "box","select","arrow","pen","ellipse","polyline","curve","text","number","highlight","mosaic","cover","spotlight","watermark","magnify","eraser" };
-        var choice = new JadeSelect("矩形","选择标注","箭头","画笔","椭圆","折线","曲线","文字","序号","高亮","马赛克","实色遮挡","聚光灯","水印","局部放大","橡皮擦") {
-            Name="pinInkTool", AccessibleName="贴图标注工具", Bounds=new Rectangle(5,4,114,34) };
-        choice.SelectedIndexChanged += (s,e) => {
-            inkLayer.ResetGesture();
-            inkLayer.Tool=tools[choice.SelectedIndex];
-            inkLayer.Cursor=inkLayer.Tool=="select" ? Cursors.Hand : Cursors.Cross;
-            FocusInkLayer();
-        };
-        inkBar.Controls.Add(choice);
-        int left=choice.Right+3;
-        undoInk=InkButton("撤销",ref left,()=>HandleInkKey(Keys.Control | Keys.Z));
-        redoInk=InkButton("重做",ref left,()=>HandleInkKey(Keys.Control | Keys.Y));
-        styleInk=InkButton("样式",ref left,EditPinStyle);
-        deleteInk=InkButton("删除",ref left,()=>HandleInkKey(Keys.Delete));
-        InkButton("完成",ref left,EndPinEditor).Primary=true;
-        inkBar.ClientSize=new Size(left+2,42);
-        using(var shape=Aurora.Rounded(inkBar.ClientRectangle,10)) inkBar.Region=new Region(shape);
+        BuildInkBar();
+        using(var shape=Aurora.Rounded(inkBar.ClientRectangle,11)) inkBar.Region=new Region(shape);
         UpdateInkButtons();
         PositionInkBar();
         inkBar.Show(this);
@@ -124,14 +113,6 @@ internal sealed partial class Pin
     {
         if (inkLayer != null) { Activate(); inkLayer.Focus(); }
     }
-    SoftButton InkButton(string name,ref int x,Action click)
-    {
-        var b = new SoftButton { Text=name, AccessibleName=name, Bounds=new Rectangle(x,4,53,34) };
-        x=b.Right+3;
-        b.Click+=(s,e)=>Guard(()=>{ click(); FocusInkLayer(); });
-        inkBar.Controls.Add(b);
-        return b;
-    }
     void UpdateInkButtons()
     {
         if (inkBar == null || deleteInk == null) return;
@@ -139,6 +120,7 @@ internal sealed partial class Pin
         redoInk.Enabled=ink.CanRedo;
         styleInk.Enabled=inkLayer.Selected!=null && inkLayer.Selected.CanEditStyle;
         deleteInk.Enabled=inkLayer.Selected!=null;
+        UpdateInkOptions();
     }
     void EditPinStyle()
     {
@@ -154,9 +136,16 @@ internal sealed partial class Pin
     {
         if (inkBar==null) return;
         var work=Screen.FromControl(this).WorkingArea;
-        int y=Bottom+5;
-        if (y+inkBar.Height>work.Bottom) y=Top-5-inkBar.Height;
-        inkBar.Location=new Point(Math.Max(work.Left,Math.Min(Left,work.Right-inkBar.Width)),
+        if (inkBar.Detached) return;
+        int y=Bottom+9;
+        if (y+inkBar.Height>work.Bottom) y=Top-9-inkBar.Height;
+        if (y<work.Top && (Right+9+inkBar.Width<=work.Right || Left-9-inkBar.Width>=work.Left))
+        {
+            int side=Right+9+inkBar.Width<=work.Right ? Right+9 : Left-9-inkBar.Width;
+            inkBar.Location=new Point(side,Math.Max(work.Top,Math.Min(Top,work.Bottom-inkBar.Height)));
+            return;
+        }
+        inkBar.Location=new Point(Math.Max(work.Left,Math.Min(Right-inkBar.Width,work.Right-inkBar.Width)),
                                   Math.Max(work.Top,Math.Min(y,work.Bottom-inkBar.Height)));
     }
     void EndPinEditor()
@@ -164,6 +153,9 @@ internal sealed partial class Pin
         if (inkBar==null) return;
         var bar=inkBar;
         inkBar=null;
+        inkOptions=null;
+        optionSource=null;
+        inkTools.Clear();
         bar.Dispose();
         inkLayer.Dispose();
         inkLayer=null;
@@ -195,10 +187,30 @@ internal sealed partial class Pin
     sealed class PinPalette : AuroraWindow
     {
         readonly Pin pin;
+        internal bool Detached;
+        internal readonly ToolTip Hints = new ToolTip { InitialDelay=300, ReshowDelay=80, ShowAlways=true };
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Hints.Dispose();
+            base.Dispose(disposing);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g=e.Graphics;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var border=new Pen(Aurora.Edge))
+            using(var round=Aurora.Rounded(new RectangleF(.5f,.5f,Width-1,Height-1),11))
+            {
+                g.DrawPath(border,round);
+                if(Height>48) g.DrawLine(border,12,47,Width-12,47);
+            }
+        }
         protected override bool ShowWithoutActivation { get { return true; } }
         internal PinPalette(Pin pin)
         {
             this.pin=pin;
+            BackColor=Aurora.Field;
             Name="pinInkPalette";
             Text="贴图标注";
             FormBorderStyle=FormBorderStyle.None;
@@ -208,6 +220,8 @@ internal sealed partial class Pin
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys key)
         {
+            if (ActiveControl is NumericUpDown && (key==Keys.Back || key==Keys.Delete || key==Keys.Up || key==Keys.Down))
+                return base.ProcessCmdKey(ref msg,key);
             if (key==(Keys.Control|Keys.S) || key==(Keys.Control|Keys.C))
                 return pin.ProcessCmdKey(ref msg,key);
             return pin.HandleInkKey(key) || base.ProcessCmdKey(ref msg,key);

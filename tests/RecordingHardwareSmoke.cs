@@ -24,11 +24,14 @@ internal static partial class PinSmoke
         var old=Cursor.Position;
         clicks=false; keys=false;
         var point=fixture.PointToScreen(new Point(75,75));
+        var landed=Point.Empty;
+        var sampled=(Point?)null;
         fixture.Activate();
         Application.DoEvents();
+        bool hitFixture=WindowFromPoint(point)==fixture.Handle;
         try
         {
-            if(WindowFromPoint(point)==fixture.Handle)
+            if(hitFixture)
             {
                 Cursor.Position=point;
                 Call(sampler,"Prime");
@@ -37,7 +40,9 @@ internal static partial class PinSmoke
                 {
                     Thread.Sleep(30);
                     Call(sampler,"Sample",area);
-                    clicks=(Point?)Field(sampler,"click")==new Point(75,75);
+                    landed=Cursor.Position;
+                    sampled=(Point?)Field(sampler,"click");
+                    clicks=sampled==new Point(point.X-area.X,point.Y-area.Y);
                 }
                 finally{mouse_event(4,0,0,0,UIntPtr.Zero);}
             }
@@ -55,7 +60,8 @@ internal static partial class PinSmoke
             }
         }
         finally{Cursor.Position=old;}
-        return "Windows input sampler, synthetic click on fixture: "+clicks+", F8 in fixture: "+keys+".";
+        return "Windows input sampler, synthetic click on fixture: "+clicks+", F8 in fixture: "+keys+"."+
+            (clicks ? "" : " Hit fixture: "+hitFixture+", requested "+point+", landed "+landed+", sampled "+sampled+".");
     }
 
     static void RecordNativeInputChecks()

@@ -29,7 +29,7 @@ internal sealed class CursorStamp : IDisposable
     {
         return Sample(desktop,bounds,Current());
     }
-    internal static CursorStamp Sample(Bitmap desktop,Rectangle bounds,State cursor)
+    internal static CursorStamp Sample(Bitmap desktop,Rectangle bounds,State cursor,bool requireWhole=false)
     {
         IconInfo icon;
         if(cursor.Handle==IntPtr.Zero || !GetIconInfo(cursor.Handle,out icon)) return null;
@@ -42,6 +42,7 @@ internal sealed class CursorStamp : IDisposable
             if(icon.Color==IntPtr.Zero) size.Height/=2;
             var at=new Point(cursor.Position.X-icon.HotX-bounds.Left,cursor.Position.Y-icon.HotY-bounds.Top);
             var visible=Rectangle.Intersect(new Rectangle(at,size),new Rectangle(Point.Empty,desktop.Size));
+            if(requireWhole && visible.Size!=size) return null;
             if(visible.IsEmpty || visible.Width<=0 || visible.Height<=0) return null;
             var patch=new Bitmap(visible.Width,visible.Height,PixelFormat.Format24bppRgb);
             try
@@ -66,6 +67,10 @@ internal sealed class CursorStamp : IDisposable
             if(icon.Color!=IntPtr.Zero) DeleteObject(icon.Color);
             if(icon.Mask!=IntPtr.Zero) DeleteObject(icon.Mask);
         }
+    }
+    internal void Draw(Bitmap target)
+    {
+        using(var g=Graphics.FromImage(target)) g.DrawImageUnscaled(pixels,at);
     }
     internal Bitmap Composite(Bitmap desktop)
     {

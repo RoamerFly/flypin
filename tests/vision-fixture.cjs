@@ -68,13 +68,22 @@ const server = http.createServer(async (req, res) => {
         if (i < 2) {
             const turn = messages[messages.length-1];
             assert.equal(turn.role, "user");
+            assert.equal(turn.content[0].text, "请回答这张截图中的问题。");
             const image = turn.content.find(x => x.type === "image_url").image_url.url;
             assert.ok(image.startsWith("data:image/png;base64,"));
             fs.writeFileSync(path.join(dir, "received-"+i+".png"), Buffer.from(image.split(",")[1], "base64"));
         }
+        assert.equal(JSON.parse(body).stream,true);
         if (i === 0) {
             assert.equal(messages.length,2);
-            await new Promise(resolve => setTimeout(resolve,1300));
+            res.setHeader("Content-Type","text/event-stream; charset=utf-8");
+            res.write(": keepalive\r\n\r\n");
+            res.write('data: {"choices":[{"delta":{"reasoning_content":"hidden"}}]}\r\n\r\n');
+            res.write('data: {"choices":[{"delta":{"content":"4"}}]}\r\n\r\n');
+            await new Promise(resolve => setTimeout(resolve,1600));
+            fs.writeFileSync(path.join(dir,"first-finished.txt"),"done");
+            res.end('data: {"choices":[{"delta":{"content":"2"}}]}\n\ndata: [DONE]\n\n');
+            return;
         } else {
             assert.deepEqual(messages[1], requests[0][1]);
             assert.equal(messages[2].content, "42");
@@ -99,6 +108,21 @@ const server = http.createServer(async (req, res) => {
             const label = ["pasted", "long", "wide"][i-4];
             images.forEach((image, index) => fs.writeFileSync(path.join(dir, label+"-"+index+".png"),
                 Buffer.from(image.image_url.url.split(",")[1],"base64")));
+            if(i===4) {
+                res.setHeader("Content-Type","text/event-stream");
+                const frame=Buffer.from('data: {"choices":[{"delta":{"content":"已收到粘贴截图"}}]}\n\ndata: [DONE]\n\n');
+                const point=frame.indexOf(Buffer.from("粘"))+1;
+                res.write(frame.subarray(0,point));
+                await new Promise(resolve=>setTimeout(resolve,70));
+                res.write(frame.subarray(point,frame.indexOf("data: [DONE]")));
+                await new Promise(resolve=>setTimeout(resolve,350));
+                for(let n=0;n<20;n++) {
+                    res.write("data: "+JSON.stringify({choices:[{delta:{content:"第"+(n+1)+"行回复，用于检查滚动位置。\n"}}]})+"\n\n");
+                    await new Promise(resolve=>setTimeout(resolve,20));
+                }
+                res.end("data: [DONE]\n\n");
+                return;
+            }
             res.setHeader("Content-Type","application/json; charset=utf-8");
             res.end(JSON.stringify({choices:[{message:{content:["已收到粘贴截图","已收到纵向长图","已收到横向长图"][i-4]}}]}));
             return;

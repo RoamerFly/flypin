@@ -22,6 +22,7 @@ internal static class ScrollSmoke
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window,StringBuilder text,int length);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr w,string text);
     [DllImport("user32")] static extern bool PostMessage(IntPtr window,int message,IntPtr w,IntPtr l);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
     static string output;
     static void Check(bool result, string text)
     {
@@ -44,6 +45,16 @@ internal static class ScrollSmoke
         using (var timer=new Timer {Interval=90})
         {
             timer.Tick+=(s,e)=>{
+                var modern=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.GetType().Name=="ImageSaveWindow");
+                if(modern!=null){
+                    timer.Stop();
+                    ((TextBox)modern.Controls.Find("saveFolder",true).Single()).Text=Path.GetDirectoryName(path);
+                    ((TextBox)modern.Controls.Find("saveFilename",true).Single()).Text=Path.GetFileNameWithoutExtension(path);
+                    var selector=modern.GetType().GetField("format",Members).GetValue(modern);
+                    selector.GetType().GetProperty("SelectedIndex").SetValue(selector,0,null);
+                    ((Button)modern.Controls.Find("saveImage",true).Single()).PerformClick();
+                    return;
+                }
                 IntPtr field=IntPtr.Zero,save=IntPtr.Zero;
                 EnumWindows((h,l)=>{
                     int owner;
@@ -72,7 +83,13 @@ internal static class ScrollSmoke
                 PostMessage(save,0xF5,IntPtr.Zero,IntPtr.Zero);
             };
             timer.Start();
-            ((Button)controller.Controls.Find(button,true).Single()).PerformClick();
+            var control = (Button)controller.Controls.Find(button,true).Single();
+            control.PerformClick();
+            while (!File.Exists(path) && watch.ElapsedMilliseconds < 9000)
+                Pump(50);
+
+            while (button == "splitPdf" && !control.Enabled && watch.ElapsedMilliseconds < 9000)
+                Pump(50);
         }
         Check(File.Exists(path),"long capture file was not saved");
         if(button=="splitPdf") Check(controller.Visible,"PDF closed the long capture controller");
@@ -87,10 +104,10 @@ internal static class ScrollSmoke
         internal int Wheels;
         internal Action Report;
         internal const int Extra = 167, Front = 25, Back = 17;
-        internal Document(bool horizontal)
+        internal Document(bool horizontal, Size? viewport = null)
         {
             Horizontal = horizontal;
-            Size = new Size(330, 194);
+            Size = viewport ?? new Size(330, 194);
             DoubleBuffered = true;
             Bar = horizontal ? (ScrollBar) new HScrollBar() : new VScrollBar();
             Bar.Minimum = 0;
@@ -108,7 +125,7 @@ internal static class ScrollSmoke
                     using (var pen = new Pen(
                                Color.FromArgb(random.Next(180), random.Next(200), random.Next(174)))) if (horizontal)
                         g.DrawLine(pen, n, 10, n, 65);
-                    else g.DrawLine(pen, 12, n, 112, n);
+                    else g.DrawLine(pen, 12, n, viewport.HasValue ? Width - 12 : 112, n);
                 }
                 for (int n = Front + 3; n < length - Back; n += 56)
                     g.DrawString(n.ToString(), SystemFonts.MessageBoxFont, Brushes.DarkSlateGray, horizontal ? n : 140,
@@ -157,29 +174,123 @@ internal static class ScrollSmoke
     {
         return (IntPtr)((p.X & 65535) | (p.Y << 16));
     }
+    static void SelectRegion(Form selector, Rectangle area)
+    {
+        var a = Coordinates(selector.PointToClient(area.Location));
+        var b = Coordinates(selector.PointToClient(new Point(area.Right, area.Bottom)));
+        SendMessage(selector.Handle, 0x201, (IntPtr)1, a);
+        SendMessage(selector.Handle, 0x200, (IntPtr)1, b);
+        SendMessage(selector.Handle, 0x202, IntPtr.Zero, b);
+    }
+    static void TrayCommand(Form app, string name)
+    {
+        var menu = (ContextMenuStrip)app.GetType().GetProperty("TrayMenu", Members).GetValue(app, null);
+        app.GetType().GetMethod("FillMenu", Members).Invoke(app, new object[] { menu });
+        menu.Items.OfType<ToolStripMenuItem>().Single(item => item.Text == name).PerformClick();
+    }
+    static void WaitForLongClose()
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (Application.OpenForms.Cast<Form>().Any(f => f.Text == "FlyPin · 长截图"))
+        {
+            Check(elapsed.ElapsedMilliseconds < 30000, "modeless long capture did not close");
+            Pump(25);
+        }
+        Pump(25);
+    }
+    static void CloseFromTray(Form app, Rectangle area)
+    {
+        using (var driver = new Timer { Interval = 70 })
+        {
+            var elapsed = Stopwatch.StartNew();
+            int stage = 0;
+            driver.Tick += (s, e) =>
+            {
+                Check(elapsed.ElapsedMilliseconds < 6000, "tray cancellation/reopen timeout");
+                var forms = Application.OpenForms.Cast<Form>().Where(f => f.Visible).ToArray();
+                var picker = forms.FirstOrDefault(f => f.GetType().Name == "Selector");
+                if (stage == 0 && picker != null)
+                {
+                    SelectRegion(picker, area);
+                    stage = 1;
+                    ((Button)picker.Controls.Find("actionLong", true).Single()).PerformClick();
+                }
+                else if (stage == 1 && forms.Any(f => f.Text == "FlyPin · 长截图"))
+                {
+                    stage = 2;
+                    TrayCommand(app, "结束长截图");
+                }
+                else if (stage == 2 && picker != null)
+                {
+                    stage = 3;
+                    driver.Stop();
+                    picker.DialogResult = DialogResult.Cancel;
+                }
+            };
+            driver.Start();
+            var capture = app.GetType().GetMethod("CaptureNew", Members);
+            capture.Invoke(app, null);
+            WaitForLongClose();
+            Check(stage == 2, "tray command did not end the long screenshot");
+            capture.Invoke(app, null);
+            Check(stage == 3, "ordinary capture did not reopen after long capture cancellation");
+        }
+    }
     static string Artifact(bool horizontal, string suffix)
     {
         return Path.Combine(output, (horizontal ? "horizontal" : "vertical") + suffix);
     }
-    static void Fixture(bool horizontal, int driverId)
+    sealed class PointerHighlight : Form
     {
+        internal PointerHighlight()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.DeepSkyBlue;
+            Opacity = .65;
+            TopMost = true;
+            ShowInTaskbar = false;
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get { var p = base.CreateParams; p.ExStyle |= 0x08000020; return p; }
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Cursors.Arrow.Draw(e.Graphics,new Rectangle(6,4,32,32));
+        }
+    }
+    static void Fixture(bool horizontal, int driverId, bool large, bool presentation, bool upward)
+    {
+        var work = Screen.PrimaryScreen.WorkingArea;
+        using (var highlight = new PointerHighlight())
         using (var target = new Form { FormBorderStyle = FormBorderStyle.None, TopMost = true,
                                        StartPosition = FormStartPosition.Manual, AutoScaleMode = AutoScaleMode.None,
-                                       ClientSize = new Size(358, 221),
+                                       ClientSize = large || presentation ? work.Size : new Size(358, 221),
+                                       BackColor = Color.FromArgb(209, 227, 224),
                                        Text = "FlyPin scroll test document" }) using (var supervisor = new Timer {
             Interval = 500
-        }) using (var parent = Process.GetProcessById(driverId)) using (var page = new Document(horizontal))
+        }) using (var parent = Process.GetProcessById(driverId)) using (
+            var page = new Document(horizontal, large ? new Size(work.Width - 25, work.Height - 10) : (Size?)null))
         {
-            var work = Screen.PrimaryScreen.WorkingArea;
-            target.Location = new Point(work.Right - target.Width - 70, work.Bottom - target.Height - 80);
-            page.Location = new Point(3, 3);
-            page.Bar.Bounds = horizontal ? new Rectangle(3, 201, 330, 16) : new Rectangle(337, 3, 16, 194);
+            target.Location = large || presentation ? work.Location : new Point(work.Right - target.Width - 70, work.Bottom - target.Height - 80);
+            page.Location = presentation ? new Point(work.Width / 2 - 180, work.Height / 2 - 125) : new Point(3, 3);
+            page.Bar.Bounds = horizontal ? new Rectangle(page.Left, page.Bottom + 4, page.Width, 16) :
+                                           new Rectangle(page.Right + 4, page.Top, 16, page.Height);
             target.Controls.AddRange(new Control[] { page, page.Bar });
             page.Report = () =>
                 File.WriteAllText(Artifact(horizontal, "-events.txt"), page.Bar.Value + " " + page.Wheels);
             target.Shown += (s, e) =>
             {
                 var area = page.RectangleToScreen(page.ClientRectangle);
+                if (presentation)
+                {
+                    page.Cursor = Cursors.Hand;
+                    highlight.Bounds = new Rectangle(area.X + area.Width / 2 - 27, area.Y + area.Height / 2 - 19, 54, 38);
+                    highlight.Show(target);
+                }
+                if (upward) page.Bar.Value = Document.Extra;
                 page.Expected.Save(Artifact(horizontal, "-expected.png"), ImageFormat.Png);
                 page.Report();
                 File.WriteAllText(Artifact(horizontal, "-region.txt"), area.X + " " + area.Y + " " + area.Width + " " +
@@ -194,12 +305,27 @@ internal static class ScrollSmoke
             Application.Run(target);
         }
     }
-    static void Run(Form app, bool horizontal, bool trim = false)
+    static void RecordPresentation(Form toolbar, Form preview, Rectangle area)
+    {
+        var composed = Rectangle.Union(area, Rectangle.Union(toolbar.Bounds, preview.Bounds));
+        composed.Inflate(18, 18);
+        composed.Intersect(Screen.FromRectangle(area).WorkingArea);
+        DwmFlush();
+        using (var frame = new Bitmap(composed.Width, composed.Height))
+        using (var graphics = Graphics.FromImage(frame))
+        {
+            graphics.CopyFromScreen(composed.Location, Point.Empty, composed.Size);
+            frame.Save(Path.Combine(output, "long-capture-live.png"), ImageFormat.Png);
+        }
+    }
+
+    static void Run(Form app, bool horizontal, bool trim = false, bool large = false, bool quick = false, bool presentation = false, bool upward = false)
     {
         string name = horizontal ? "horizontal" : "vertical";
-        string directFile=Path.Combine(output,"vertical-direct.png");
+        string directFile = quick ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"env/data/quicks/long-330x361.png")
+                                  : Path.Combine(output,"vertical-direct.png");
         using (var target = Process.Start(Application.ExecutablePath,
-                                          "fixture " + name + " " + Process.GetCurrentProcess().Id + " \"" + output +
+                                          "fixture " + (large ? "large" : presentation ? "layout" : upward ? "up" : name) + " " + Process.GetCurrentProcess().Id + " \"" + output +
                                               "\"")) using (var driver = new Timer { Interval = 75 })
         try
         {
@@ -210,6 +336,7 @@ internal static class ScrollSmoke
             Pump(180);
             var values = File.ReadAllText(ready).Split(' ').Select(long.Parse).ToArray();
             var area = new Rectangle((int)values[0], (int)values[1], (int)values[2], (int)values[3]);
+            Cursor.Position = new Point(area.Right + 2, area.Bottom + 2);
             var docWindow = new IntPtr(values[4]);
             int wheels = 0;
             int state = 0;
@@ -218,18 +345,14 @@ internal static class ScrollSmoke
             {
                 var form = Application.OpenForms.Cast<Form>().FirstOrDefault(
                     f => f.Visible && (f.GetType().Name == "Selector" || f.Text == "FlyPin · 长截图"));
-                Check(elapsed.ElapsedMilliseconds < 18000, "UI timeout " + name + " stage " + state);
+                Check(elapsed.ElapsedMilliseconds < 18000, "UI timeout " + name + " stage " + state + " " + (form == null ? "no panel; status="+((Control)app.GetType().GetField("status",Members).GetValue(app)).Text+"; forms="+string.Join(" / ",Application.OpenForms.Cast<Form>().Select(f=>f.Text)) : form.Text + " " + string.Join(",", form.Controls.Find("progress", true).Select(c=>c.Text))));
                 if (form == null)
                     return;
                 if (state == 0 && form.GetType().Name == "Selector")
                 {
                     state++;
-                    var a = Coordinates(form.PointToClient(area.Location));
-                    var b = Coordinates(form.PointToClient(new Point(area.Right, area.Bottom)));
-                    SendMessage(form.Handle, 0x201, (IntPtr)1, a);
-                    SendMessage(form.Handle, 0x200, (IntPtr)1, b);
-                    SendMessage(form.Handle, 0x202, IntPtr.Zero, b);
-                    if (horizontal)
+                    SelectRegion(form, area);
+                    if (horizontal || large)
                         ((Button)form.Controls.Find("actionLong", true).Single()).PerformClick();
                     else
                     {
@@ -243,7 +366,30 @@ internal static class ScrollSmoke
                 var auto = (CheckBox)form.Controls.Find("auto", true).Single();
                 if (state == 1)
                 {
-                    state++;
+                    if (!auto.Enabled)
+                        return;
+                    var shade = Application.OpenForms.Cast<Form>().Single(f => f.Name == "longCaptureShade");
+                    Check(!form.Modal && app.Enabled && shade.Bounds == SystemInformation.VirtualScreen && form.Owner == shade,
+                          "long capture disabled the workbench or covered the desktop");
+                    var view = shade.PointToClient(new Point(area.Left + area.Width / 2, area.Top + area.Height / 2));
+                    Check(shade.Visible && shade.Region != null && !shade.Region.IsVisible(view),
+                          "the dimming layer covered the live selection");
+                    Check(form.Height < 70 && (large || !form.Bounds.IntersectsWith(area)),
+                          "the toolbar did not dock near the selection");
+                    var panel = form.OwnedForms.Single(f => f.Name == "longPreviewWindow");
+                    if (!large)
+                        Check(panel.Visible && !panel.Bounds.IntersectsWith(area) && !panel.Bounds.IntersectsWith(form.Bounds),
+                              "the preview did not dock independently");
+                    if (large)
+                    {
+                        var commands = (System.Collections.IDictionary)app.GetType().GetField("commands", Members).GetValue(app);
+                        Check(commands.Contains(1), "isolated capture hotkey was not registered");
+                        form.Location = new Point(SystemInformation.VirtualScreen.Right + 50, form.Top);
+                        state = 6;
+                        SendMessage(app.Handle, 0x0312, (IntPtr)1, (IntPtr)(((int)Keys.F10 << 16) | 6));
+                        return;
+                    }
+                    state = 5;
                     if (horizontal)
                     {
                         var select = form.Controls.Find("direction", true).Single();
@@ -253,7 +399,44 @@ internal static class ScrollSmoke
                         else
                             index.SetValue(select, 1, null);
                     }
-                    Check(auto.Enabled, "auto unavailable");
+                }
+                if (state == 6 && Screen.AllScreens.Any(screen => screen.WorkingArea.Contains(form.Bounds)))
+                {
+                    state = 7;
+                    TrayCommand(app, "配置…");
+                }
+                if (state == 7)
+                {
+                    var settings = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Visible && f.GetType().Name == "SettingsWindow");
+                    if (settings == null)
+                        return;
+                    settings.Close();
+                    if (Screen.AllScreens.Length == 1)
+                    {
+                        var panel = form.OwnedForms.Single(f => f.Name == "longPreviewWindow");
+                        Check(!panel.Visible, "large selection preview should start collapsed on a single screen");
+                        ((Button)form.Controls.Find("toggleLongPreview", true).Single()).PerformClick();
+                        state = 8;
+                    }
+                    else state = 5;
+                }
+                if (state == 8 && form.OwnedForms.Any(f => f.Name == "longPreviewWindow" && f.Visible))
+                    state = 5;
+                if (state == 5 && auto.Enabled)
+                {
+                    if (upward)
+                    {
+                        state = 9;
+                        SendMessage(docWindow, 0x20a, (IntPtr)(120 << 16), Coordinates(area.Location));
+                        return;
+                    }
+                    if (presentation) Cursor.Position = new Point(area.Left + 142, area.Top + 75);
+                    state = 2;
+                    auto.Checked = true;
+                }
+                if (state == 9 && form.Controls.Find("dimensions",true).Single().Text == "330 × 231")
+                {
+                    state = 2;
                     auto.Checked = true;
                 }
                 if (state == 2 && !auto.Checked)
@@ -262,15 +445,23 @@ internal static class ScrollSmoke
                     var events =
                         File.ReadAllText(Artifact(horizontal, "-events.txt")).Split(' ').Select(int.Parse).ToArray();
                     wheels = events[1];
-                    Check(events[0] == Document.Extra && wheels >= 7 && status.Text.Contains("连续未变"),
+                    Check(events[0] == (upward ? 0 : Document.Extra) && wheels >= 7 && status.Text.Contains("连续未变"),
                           name + " stopped at " + events[0] + " after " + wheels + " wheel events: " + status.Text);
-                    var preview = (PictureBox)form.Controls.Find("preview", true).Single();
+                    var panel = form.OwnedForms.Single(f => f.Name == "longPreviewWindow");
+                    var preview = (PictureBox)panel.Controls.Find("preview", true).Single();
                     Check(preview.Image != null, "missing preview");
                     using (var screen = new Bitmap(form.Width, form.Height))
                     {
                         form.DrawToBitmap(screen, new Rectangle(Point.Empty, screen.Size));
                         screen.Save(Path.Combine(output, name + "-controller.png"));
                     }
+                    if (panel.Visible)
+                        using (var screen = new Bitmap(panel.Width, panel.Height))
+                        {
+                            panel.DrawToBitmap(screen, new Rectangle(Point.Empty, screen.Size));
+                            screen.Save(Path.Combine(output, name + "-preview.png"));
+                        }
+                    if (presentation) RecordPresentation(form, panel, area);
                     if (trim)
                     {
                         state = 4;
@@ -279,10 +470,38 @@ internal static class ScrollSmoke
                     }
                     state++;
                     driver.Stop();
-                    if(!horizontal)
+                    if(!horizontal && !upward)
                     {
-                        SaveFromControl(form,Path.Combine(output,"vertical-controller.pdf"),"splitPdf");
-                        SaveFromControl(form,directFile,"saveLong");
+                        if (quick)
+                        {
+                            var action = (Button)form.Controls.Find("ocrLong", true).Single();
+                            var quickSave = (Button)form.Controls.Find("quickLong", true).Single();
+                            bool observed = false;
+                            using (var observer = new Timer { Interval = 50 })
+                            {
+                                observer.Tick += (sender, args) =>
+                                {
+                                    var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Visible && f.Name == "ocrResult");
+                                    if (dialog == null) return;
+                                    observer.Stop();
+                                    var source = (PictureBox)dialog.Controls.Find("ocrSource", true).Single();
+                                    Check(source.Image.Size == new Size(330,361), "OCR did not receive the composed long image");
+                                    observed = true;
+                                    dialog.Close();
+                                };
+                                observer.Start();
+                                action.PerformClick();
+                                var waiting = Stopwatch.StartNew();
+                                while (!quickSave.Enabled && waiting.ElapsedMilliseconds < 15000) Pump(40);
+                            }
+                            Check(observed && quickSave.Enabled, "long capture did not resume after closing the OCR dialog");
+                            quickSave.PerformClick();
+                        }
+                        else
+                        {
+                            SaveFromControl(form,Path.Combine(output,"vertical-controller.pdf"),"splitPdf");
+                            SaveFromControl(form,directFile,"saveLong");
+                        }
                     }
                     else ((Button)form.Controls.Find("copyLong", true).Single()).PerformClick();
                 }
@@ -297,11 +516,12 @@ internal static class ScrollSmoke
             };
             driver.Start();
             app.GetType().GetMethod("CaptureNew", Members).Invoke(app, null);
+            WaitForLongClose();
             driver.Stop();
             Check(state == 3, "incomplete " + name);
             Check(!app.Visible,"direct long capture showed the workbench");
             var pin=trim ? Application.OpenForms.Cast<Form>().Single(f=>f.GetType().Name=="Pin") : null;
-            using(var actual=!horizontal ? new Bitmap(directFile) : trim ?
+            using(var actual=!horizontal && !upward ? new Bitmap(directFile) : trim ?
                 (Bitmap)pin.GetType().GetMethod("Snapshot",Members).Invoke(pin,null) : (Bitmap)Clipboard.GetImage())
             {
                 Check(actual!=null,"direct long capture did not deliver output");
@@ -317,20 +537,39 @@ internal static class ScrollSmoke
                 {
                     Check(actual.Size == new Size(expected.Width - (trim ? 37 : 0), expected.Height),
                           "size " + actual.Size + " vs " + expected.Size);
+                    var finalCursor = new Rectangle(119, 58 + Document.Extra, 62, 62);
+                    int cursorPixels = 0;
                     for (int y = 0; y < actual.Height; y++)
                         for (int x = 0; x < actual.Width; x++)
-                            Check(actual.GetPixel(x, y).ToArgb() ==
-                                      expected.GetPixel(trim && x >= actual.Width - Document.Back ? x + 37 : x, y).ToArgb(),
-                                  "pixel mismatch " + name + " at " + x + "," + y);
+                        {
+                            if (actual.GetPixel(x, y).ToArgb() ==
+                                expected.GetPixel(trim && x >= actual.Width - Document.Back ? x + 37 : x, y).ToArgb()) continue;
+                            Check(presentation && finalCursor.Contains(x, y), "pixel mismatch " + name + " at " + x + "," + y);
+                            cursorPixels++;
+                        }
+                    if (presentation)
+                    {
+                        Check(cursorPixels > 12, "missing final pointer");
+                        File.AppendAllText(Path.Combine(output, "scroll.txt"),
+                            "PASS: external blue pointer overlay removed; all " + cursorPixels +
+                            " changed pixels confined to the single pointer at its final document position.\r\n");
+                    }
                 }
                 File.AppendAllText(Path.Combine(output, "scroll.txt"),
-                                   name + " PASS: " + actual.Width + " x " + actual.Height + ", " +
+                                   (upward ? "upward manual and automatic" : name) + " PASS: " + actual.Width + " x " + actual.Height + ", " +
                                        (actual.Width * actual.Height) + " pixels, " + wheels +
                                        " forward wheel events to automatic stop, fixed bands" +
                                        (trim ? ", then manual reverse by 37 px and direct pin.\r\n" :
-                                        horizontal ? ", direct clipboard image.\r\n" : ", direct PNG and paged PDF.\r\n"));
+                                       horizontal || upward ? ", direct clipboard image.\r\n" : quick ?
+                                       ", quick save and original-image OCR preview.\r\n" : ", direct PNG and paged PDF.\r\n"));
             }
             if(pin!=null) pin.Close();
+            if (large)
+            {
+                CloseFromTray(app, area);
+                File.AppendAllText(Path.Combine(output, "scroll.txt"),
+                    "PASS: the regular capture hotkey retrieved the off-screen long-capture panel, tray settings opened during the session, and tray cancel released ordinary capture.\r\n");
+            }
         }
         finally
         {
@@ -376,6 +615,46 @@ internal static class ScrollSmoke
         var prefs = Preferences.Read(Preferences.FilePath);
         Check(prefs.LongHorizontal && prefs.LongTrimReverse, "saved settings");
     }
+    static void BidirectionalChecks()
+    {
+        var type = typeof(Review).Assembly.GetType("LongCapture");
+        var append = type.GetMethod("Append", new[] { typeof(Bitmap) });
+        using (var doc = new Document(false))
+        using (var frame = new Bitmap(doc.Width, doc.Height))
+        {
+            int low = 78, high = 78, previous = 78;
+            Action<int> render = offset => {
+                using (var g = Graphics.FromImage(frame))
+                {
+                    g.DrawImageUnscaled(doc.Expected, 0, -offset);
+                    g.SetClip(new Rectangle(0, 0, frame.Width, Document.Front));
+                    g.DrawImageUnscaled(doc.Expected, 0, 0);
+                    g.SetClip(new Rectangle(0, frame.Height - Document.Back, frame.Width, Document.Back));
+                    g.DrawImageUnscaled(doc.Expected, 0, -Document.Extra);
+                }
+            };
+            render(previous);
+            using (var capture = (IDisposable)Activator.CreateInstance(type, frame))
+            {
+                foreach (int offset in new[] { 24, 78, 129, 91, 16, 0, 74, 142, 167, 83, 0, 78 })
+                {
+                    render(offset);
+                    Check((int)append.Invoke(capture, new object[] { frame }) == Math.Abs(offset - previous), "wrong movement");
+                    low = Math.Min(low, offset);
+                    high = Math.Max(high, offset);
+                    Check((int)type.GetProperty("TotalHeight").GetValue(capture, null) == frame.Height + high - low, "duplicate growth");
+                    Check((int)type.GetProperty("ViewStart", Members).GetValue(capture, null) == offset - low, "viewport drift");
+                    previous = offset;
+                }
+                using (var result = (Bitmap)type.GetMethod("Finish").Invoke(capture, null))
+                    for (int y = 0; y < result.Height; y++)
+                        for (int x = 0; x < result.Width; x++)
+                            Check(result.GetPixel(x,y) == doc.Expected.GetPixel(x,y), "bidirectional seam " + x + "," + y);
+            }
+        }
+        File.AppendAllText(Path.Combine(output, "matching.txt"), "\r\nPASS: 12 bidirectional steps, viewport, fixed headers and 119130 output pixels.");
+    }
+
     static void MatchChecks()
     {
         const int w = 180, h = 120, delta = 43;
@@ -433,20 +712,49 @@ internal static class ScrollSmoke
             Application.SetCompatibleTextRenderingDefault(false);
             if (args[0] == "fixture")
             {
-                Fixture(args[1] == "horizontal", int.Parse(args[2]));
+                Fixture(args[1] == "horizontal", int.Parse(args[2]), args[1] == "large", args[1] == "layout", args[1] == "up");
                 return 0;
             }
             MatchChecks();
+            BidirectionalChecks();
             using (var app = (Form)Activator.CreateInstance(typeof(Review).Assembly.GetType("Workbench"), true))
             {
-                app.Show();
-                Pump(100);
-                Run(app, false);
-                Run(app, true);
-                output = Path.Combine(output, "trim");
-                Directory.CreateDirectory(output);
-                ConfigureReverse(app);
-                Run(app, true, true);
+                var handle = app.Handle;
+                app.BeginInvoke((Action)(() =>
+                {
+                    try
+                    {
+                        app.Show();
+                        Pump(100);
+                        if (args[0] == "large") Run(app, false, large: true);
+                        else if (args[0] == "up")
+                        {
+                            using (var pin = (Form)app.GetType().GetMethod("PinImage", Members)
+                                .Invoke(app, new object[] { new Bitmap(80,60) }))
+                            {
+                                var work = Screen.PrimaryScreen.WorkingArea;
+                                pin.Location = new Point(work.Left+25, work.Top+25);
+                                bool hidden = false;
+                                pin.VisibleChanged += (s,e) => { if (!pin.Visible) hidden = true; };
+                                Run(app, false, upward: true);
+                                Check(!hidden && pin.Visible && pin.TopMost, "pin hidden during long capture");
+                            }
+                        }
+                        else if (args[0] == "quick") Run(app, false, quick: true);
+                        else if (args[0] == "layout") Run(app, false, presentation: true);
+                        else
+                        {
+                            Run(app, false);
+                            Run(app, true);
+                            output = Path.Combine(output, "trim");
+                            Directory.CreateDirectory(output);
+                            ConfigureReverse(app);
+                            Run(app, true, true);
+                        }
+                    }
+                    finally { Application.ExitThread(); }
+                }));
+                Application.Run();
             }
             return 0;
         }

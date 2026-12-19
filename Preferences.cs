@@ -5,6 +5,8 @@ using System.IO;
 using System.Windows.Forms;
 using System.Xml.Serialization;
 
+public enum SelectionMouseAction { None, Copy, Pin, Save, Recognize, QuickSave, Cancel }
+
 public class Preferences
 {
     public FlyPinTheme Theme = FlyPinTheme.System;
@@ -16,9 +18,11 @@ public class Preferences
     public float TextPixels = 16.603f;
     public int PenWidth = 62, MosaicSize = 28;
     public int FeedbackFormat;
-    public bool CaptureTextButtons, CaptureCursor;
+    public bool CaptureTextButtons, CaptureCursor, CaptureDetectElements = true;
     public bool NestedCaptureCursor=true, OcrDirectCopy;
+    public SelectionMouseAction CaptureDoubleClick = SelectionMouseAction.Copy, CaptureMiddleClick;
     public bool CheckUpdatesOnStartup = true;
+    public bool HideFromCapture = true;
     public string SkippedUpdateVersion = "";
     public int GuideMode, MagnifierZoom=11;
     public bool GuideCursor=true, GuideCenter=true, GuideEdges=true, GuideMagnifier=true, GuideThirds;
@@ -31,7 +35,7 @@ public class Preferences
     public string AutoFolder=@"env\data\自动保存", AutoName=ImageOutput.DefaultName;
     internal string ArchiveDirectory {get {return ImageOutput.Folder(string.IsNullOrWhiteSpace(AutoFolder) ? @"env\data\自动保存" : AutoFolder);}}
     public int HistoryLimit = 100, RegionHistoryLimit=100;
-    public bool LongHorizontal, LongTrimReverse, LongShortcuts = true;
+    public bool LongHorizontal, LongTrimReverse, LongIncludeCursor = true, LongShortcuts = true;
     public string VisionEndpoint = "http://127.0.0.1:1234/v1/chat/completions", VisionModel = "";
     public string ProtectedVisionKey = "", ProtectedYoudaoKey = "", YoudaoAppId = "", YoudaoLanguage = "zh-CHS";
     public bool CustomTranslation;
@@ -360,6 +364,8 @@ internal partial class SettingsWindow : AuroraWindow
         case "系统":
             Group("启动与窗口");
             Switch("关闭主窗口时收至托盘", Draft.CloseToTray, b => Draft.CloseToTray = b);
+            Switch("录制隐形", Draft.HideFromCapture, b => Draft.HideFromCapture = b);
+            Info("默认开启：整屏录制和共享时隐藏 FlyPin 的全部窗口、问答弹窗、菜单和标注。关闭后允许采集；点击应用设置后生效。");
             Switch("登录 Windows 后启动", AutoStart, b => AutoStart = b);
             Switch("启动时检查更新", Draft.CheckUpdatesOnStartup, b => Draft.CheckUpdatesOnStartup = b);
             Switch("在资源管理器右键菜单中显示 FlyPin", ExplorerMenu, b => {
@@ -382,8 +388,12 @@ internal partial class SettingsWindow : AuroraWindow
             Info("Ctrl+Z 撤销　Ctrl+Y 重做　Ctrl+Shift+Z 清空标注\nDelete 删除选中标注　Esc 取消选择或正在绘制的折线");
             break;
         case "鼠标":
+            Group("截图选区");
+            SelectionMouseRow("左键双击", Draft.CaptureDoubleClick, action => Draft.CaptureDoubleClick = action);
+            SelectionMouseRow("中键单击", Draft.CaptureMiddleClick, action => Draft.CaptureMiddleClick = action);
+            Group("贴图");
             Switch("双击关闭贴图", Draft.DoubleClickPin, b => Draft.DoubleClickPin = b);
-            Info("拖动框选截图，单击选择窗口。按住贴图拖动可调整位置。");
+            Info("中键切换原始大小与之前的视图，Shift + 滚轮可在缩略图内浏览。");
             break;
         case "外观":
             var theme=new JadeSelect("跟随系统","浅色","深色") {AccessibleName="界面主题",SelectedIndex=(int)Draft.Theme};
@@ -402,6 +412,7 @@ internal partial class SettingsWindow : AuroraWindow
                 if(layout!=null) Draft.CaptureToolbarLayout=layout;
             };
             Row("工具栏按钮",customize);
+            Switch("优先吸附到控件（F2 临时切换）", Draft.CaptureDetectElements, b => Draft.CaptureDetectElements = b);
             Switch("截图默认包含鼠标指针",Draft.CaptureCursor,b=>Draft.CaptureCursor=b);
             Switch("多层截图包含鼠标指针",Draft.NestedCaptureCursor,b=>Draft.NestedCaptureCursor=b);
             Switch("识字后直接复制",Draft.OcrDirectCopy,b=>Draft.OcrDirectCopy=b);
@@ -420,10 +431,11 @@ internal partial class SettingsWindow : AuroraWindow
             Switch("光标放大镜",Draft.GuideMagnifier,b=>Draft.GuideMagnifier=b);
             Number("放大倍数",Draft.MagnifierZoom,1,100,n=>Draft.MagnifierZoom=(int)n);
             Group("长截图");
-            var axis=new JadeSelect("向下滚动","向右滚动") { AccessibleName="默认拼接方向", SelectedIndex=Draft.LongHorizontal ? 1 : 0 };
+            var axis=new JadeSelect("垂直","水平") { AccessibleName="默认拼接方向", SelectedIndex=Draft.LongHorizontal ? 1 : 0 };
             axis.SelectedIndexChanged+=(s,e)=>Draft.LongHorizontal=axis.SelectedIndex==1;
             Row("默认拼接方向",axis);
             Switch("反向滚动时裁去末端",Draft.LongTrimReverse,b=>Draft.LongTrimReverse=b);
+            Switch("长图保留一个鼠标指针",Draft.LongIncludeCursor,b=>Draft.LongIncludeCursor=b);
             Switch("长截图控制窗启用快捷键",Draft.LongShortcuts,b=>Draft.LongShortcuts=b);
             break;
         case "贴图":
@@ -538,6 +550,13 @@ internal partial class SettingsWindow : AuroraWindow
             break;
         }
         ResizeRows();
+    }
+    void SelectionMouseRow(string caption, SelectionMouseAction selected, Action<SelectionMouseAction> change)
+    {
+        var options = new JadeSelect("无动作", "复制截图", "置顶贴图", "另存为…", "识字", "快速保存", "取消截图")
+        { AccessibleName = caption, SelectedIndex = (int)selected };
+        options.SelectedIndexChanged += (s, e) => change((SelectionMouseAction)options.SelectedIndex);
+        Row(caption, options);
     }
     void AboutLink(string label, string text, string url)
     {

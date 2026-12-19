@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$OutputPath,[switch]$PublicRelease)
+param([string]$OutputPath,[switch]$PublicRelease)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -13,7 +13,16 @@ if ($PublicRelease) {
     $files = @($files | Where-Object { $_ -notin 'env/bin/ffmpeg.exe','env/licenses/FFmpeg-LICENSE.txt' })
     $files += @('install-recording.cmd','install-recording.ps1')
 }
+if (!$OutputPath) {
+    $version = (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'FlyPin.exe')).VersionInfo.FileVersion
+    $version = ([version]$version).ToString(3)
+    $variant = if ($PublicRelease) { 'portable' } else { 'full' }
+    $folder = Join-Path $PSScriptRoot 'artifacts/releases'
+    [void][IO.Directory]::CreateDirectory($folder)
+    $OutputPath = Join-Path $folder "FlyPin-$version-Windows-x64-$variant.zip"
+}
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($output))
 if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) { throw "Missing $file" }

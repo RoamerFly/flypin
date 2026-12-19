@@ -13,9 +13,9 @@ internal static class JadeDialog
     {
         return Open(owner, title, message, buttons, null);
     }
-    public static string Ask(IWin32Window owner, string title, string label)
+    public static string Ask(IWin32Window owner, string title, string label, string initial = "")
     {
-        using (var edit = new TextBox { AccessibleName = label })
+        using (var edit = new TextBox { AccessibleName = label, Text = initial })
             return Open(owner, title, label, MessageBoxButtons.OKCancel, edit) == DialogResult.OK ? edit.Text : "";
     }
 

@@ -180,7 +180,13 @@ internal partial class Canvas : Control
     }
     void PaintGesture(Graphics g, float z)
     {
-        if (drag)
+        if (drag && pinSurface!=null && Tool!="spotlight" && Tool!="magnify" && Tool!="mosaic")
+        {
+            var draft=new Mark { Kind=Tool,A=first,B=last,Stroke=Tool=="pen" ? stroke.ToArray() : null };
+            pinSurface.ApplyInkStyle(draft);
+            pinSurface.PaintInkDraft(g,draft);
+        }
+        else if (drag)
         {
             using (var pen = new Pen(Color.Teal, 2 / z))
             {
@@ -225,7 +231,7 @@ internal partial class Canvas : Control
         if (Model == null || Tool == "" || e.Button != MouseButtons.Left || !hitArea.Contains(e.Location))
             return;
         first = last = Map(e.Location);
-        Focus();
+        if (GetStyle(ControlStyles.Selectable)) Focus();
         if (Tool == "eraser") { BeginErase(e.Location); return; }
         if (Tool == "select") { BeginMove(first); return; }
         if (NodeTool)
@@ -300,7 +306,7 @@ internal partial class Canvas : Control
     }
 }
 
-internal partial class Workbench : Form
+internal partial class Workbench : CapturePrivateForm
 {
     readonly Canvas canvas = new Canvas();
     readonly TextBox note = new TextBox();
@@ -550,6 +556,7 @@ internal partial class Workbench : Form
         Bind();
         if(DesktopStarted!=null) DesktopStarted();
         StartUpdateChecks();
+        BeginInvoke((Action)PrepareChatWindow);
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
@@ -625,14 +632,11 @@ internal partial class Workbench : Form
         slider.Value = 50;
         RefreshView();
     }
-    void NoOverlay(Action action)
+    void NoOverlay(Action action, bool keepChat=false)
     {
-        var previousChat = chat != null && chat.Visible ? chat : null;
+        var previousChat = !keepChat && chat != null && chat.Visible ? chat : null;
         if (previousChat != null)
             previousChat.Hide();
-        var shown = pins.FindAll(p => p.Visible);
-        foreach (var p in shown)
-            p.Hide();
         Hide();
         try
         {
@@ -641,8 +645,6 @@ internal partial class Workbench : Form
         }
         finally
         {
-            foreach (var p in shown)
-                p.Show();
             if (previousChat != null && !previousChat.IsDisposed)
                 previousChat.Show();
         }
@@ -658,7 +660,7 @@ internal partial class Workbench : Form
     }
     void CaptureCore(bool copyOnly, decimal seconds, CaptureSetup setup, CaptureAction primary = CaptureAction.Copy)
     {
-        if(capturing) return;
+        if(RevealLongCapture() || capturing) return;
         capturing=true;
         try { CaptureAndDeliver(copyOnly,seconds,setup,primary); }
         catch(Exception ex) { JadeDialog.Show(ex.Message,"截图"); }
@@ -685,9 +687,19 @@ internal partial class Workbench : Form
                 fromHistory=result.FromHistory;
                 editedHistory=result.EditedHistory;
                 fresh=result.Review;
-            });
+            },keepChat:true);
         if (fresh != null)
         {
+            if (action == CaptureAction.Long)
+            {
+                CaptureLongSelection(fresh, selectionBounds, !fromHistory || editedHistory, !fromHistory);
+                return;
+            }
+            if (action == CaptureAction.Ask)
+            {
+                AskCapture(fresh, selectionBounds, !fromHistory || editedHistory, !fromHistory);
+                return;
+            }
             try
             {
                 if(!fromHistory || editedHistory) CaptureLibrary.Add(fresh, prefs.HistoryLimit, CaptureLibrary.Folder);
@@ -704,7 +716,7 @@ internal partial class Workbench : Form
                 using (fresh)
                 using (var rendered = (fresh.After!=null || fresh.Info.Marks.Count!=0) &&
                     (action==CaptureAction.Copy || action==CaptureAction.QuickSave || action==CaptureAction.Print ||
-                     action==CaptureAction.Ask || action==CaptureAction.CopyText) ? fresh.Image(true) : null)
+                     action==CaptureAction.CopyText) ? fresh.Image(true) : null)
                 {
                     var pixels=rendered ?? fresh.Before;
                     switch (action)
@@ -730,18 +742,12 @@ internal partial class Workbench : Form
                     case CaptureAction.Record:
                         RecordRegion(fresh.Info.Anchor, selectionBounds);
                         break;
-                    case CaptureAction.Long:
-                        StartLongCapture(fresh.Info.Anchor,prefs.LongHorizontal);
-                        break;
-                    case CaptureAction.Ask:
-                        AskScreenshot(pixels);
-                        break;
                     case CaptureAction.CopyText:
                         Archive(fresh,ArchiveEvent.Ocr,pixels);
                         RecognizeImage(pixels,false,true);
                         break;
                     case CaptureAction.Translate:
-                        TranslateImage(fresh);
+                        TranslateToPin(fresh, selectionBounds);
                         break;
                     }
                 }
@@ -794,8 +800,9 @@ internal partial class Workbench : Form
     }
     Pin AddPin(Bitmap img)
     {
-        var p = new Pin(img);
+        var p = new Pin(img) { PassiveShow=KeepFullscreenFocus() };
         p.QuickSaveImage=SaveQuickImage;
+        p.TextRecognition=(owner,image)=>ShowRecognition(image,false,false,owner,null,true);
         pins.Add(p);
         TrackPin(p);
         p.FormClosed += (s, e) => pins.Remove(p);
@@ -857,7 +864,10 @@ internal partial class Workbench : Form
     }
     void SaveQuickImage(Bitmap image)
     {
-        string file=ImageOutput.QuickSave(image,prefs);
+        NotifyQuickSave(ImageOutput.QuickSave(image,prefs));
+    }
+    void NotifyQuickSave(string file)
+    {
         status.Text="已保存："+file;
         if(!prefs.QuickNotify) return;
         quickSavedPath=file;
@@ -870,24 +880,13 @@ internal partial class Workbench : Form
     void Export(Review source)
     {
         Archive(source,ArchiveEvent.Save);
-        using (var dialog = new SaveFileDialog {
-            InitialDirectory = prefs.ExportDirectory,
-            Filter = "PNG 图片|*.png|JPEG 图片|*.jpg|BMP 位图|*.bmp|TIFF 图片|*.tif|GIF 静态图片|*.gif|PDF 文档|*.pdf",
-            FileName = "FlyPin-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
-        })
+        using(var image=source.Sheet())
         {
-            if (dialog.ShowDialog(this) == DialogResult.OK)
-                using (var image = source.Sheet())
-                {
-                    if (dialog.FilterIndex == 6)
-                        ImagePdf.Save(dialog.FileName, image);
-                    else
-                        image.Save(dialog.FileName, new[] {
-                            ImageFormat.Png, ImageFormat.Jpeg, ImageFormat.Bmp, ImageFormat.Tiff, ImageFormat.Gif
-                        }[dialog.FilterIndex - 1]);
-                }
+            string path=ImageSaveWindow.Save(this,image,prefs.ExportDirectory);
+            if(path!=null)status.Text="已保存："+path;
         }
     }
+
     void SaveBaseline()
     {
         review.Save(baseline);
@@ -963,6 +962,7 @@ internal partial class Workbench : Form
     {
         if (disposing)
         {
+            if (preparedChat != null) preparedChat.Dispose();
             if (chat != null)
                 chat.Close();
             if(desktopStarted) Microsoft.Win32.SystemEvents.UserPreferenceChanged-=SystemAppearanceChanged;

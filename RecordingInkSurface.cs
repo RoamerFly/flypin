@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 // A premultiplied surface lets gdigrab see the same strokes as the user without
 // freezing or copying the desktop underneath. All GDI objects belong to the UI thread.
-internal sealed class RecordingInkSurface : Form
+internal sealed class RecordingInkSurface : CapturePrivateForm
 {
     const int Layered=0x80000, Transparent=0x20, NoActivate=0x08000000;
     [StructLayout(LayoutKind.Sequential)]

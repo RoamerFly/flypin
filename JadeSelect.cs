@@ -42,7 +42,7 @@ internal sealed class JadeSelect : Button
         AccessibleDescription = "空格或 Alt+下箭头展开；上下选择，Enter 确认，Esc 取消。";
         Size = new Size(190, 38);
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        popup = new ContextMenuStrip { ShowImageMargin = false,         ShowCheckMargin = false,
+        popup = new CapturePrivateMenu { ShowImageMargin = false,         ShowCheckMargin = false,
                                        Padding = new Padding(5),        AutoSize = false,
                                        BackColor = Aurora.Panel,        ForeColor = Aurora.Light,
                                        Renderer = new OptionRenderer(), AccessibleName = "选项" };

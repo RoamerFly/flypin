@@ -42,9 +42,13 @@ internal sealed class LivePin : IDisposable
     }
     internal Bitmap CaptureFrame()
     {
-        var area = target.Resolve();
-        var handle = new IntPtr(target.Handle);
+        return CaptureWindow(new IntPtr(target.Handle), target.Resolve());
+    }
+    internal static Bitmap CaptureWindow(IntPtr handle, Rectangle area)
+    {
         var window = Desktop.Bounds(handle);
+        if (!window.Contains(area) || (long)window.Width * window.Height > 32000000)
+            throw new InvalidOperationException("目标窗口的截图范围不可用。");
         area.Offset(-window.Left,-window.Top);
         using (var image = new Bitmap(window.Width,window.Height,System.Drawing.Imaging.PixelFormat.Format32bppRgb))
         {
