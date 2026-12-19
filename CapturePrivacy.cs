@@ -28,6 +28,7 @@ internal static class CapturePrivacy
     [ThreadStatic] static IntPtr threadHook;
     [ThreadStatic] static bool applying;
     static bool enabled = true;
+    internal static string LastHookError;
 
     internal static bool Enabled
     {
@@ -53,25 +54,28 @@ internal static class CapturePrivacy
     {
         if (code >= 0 && !applying)
         {
-            var message = (CallMessage)Marshal.PtrToStructure(lParam, typeof(CallMessage));
-            // Reapply before creation/show/position changes, including modal
-            // dialogs and recreated HWNDs, without waiting for a timer tick.
-            if (message.message == 1 || message.message == 0x18 || message.message == 0x46)
-                Apply(message.window);
+            // A managed exception must never cross an unmanaged hook boundary.
+            try {
+                var message = (CallMessage)Marshal.PtrToStructure(lParam, typeof(CallMessage));
+                if (message.message == 1 || message.message == 0x18 || message.message == 0x46)
+                    Apply(message.window);
+            }
+            catch(Exception ex) { LastHookError=ex.GetType().Name+": "+ex.Message; }
         }
         return CallNextHookEx(threadHook, code, wParam, lParam);
     }
 
     internal static bool Apply(IntPtr window)
     {
-        if (window == IntPtr.Zero || applying || GetAncestor(window, 2) != window) return false;
-        uint owner;
-        GetWindowThreadProcessId(window, out owner);
-        if (owner != processId) return false;
-        uint current, desired = enabled ? ExcludeFromCapture : 0;
-        if (GetWindowDisplayAffinity(window, out current) && current == desired) return true;
+        if (window == IntPtr.Zero || applying) return false;
         applying = true;
         try {
+            if (GetAncestor(window, 2) != window) return false;
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != processId) return false;
+            uint current, desired = enabled ? ExcludeFromCapture : 0;
+            if (GetWindowDisplayAffinity(window, out current) && current == desired) return true;
             bool ok = SetWindowDisplayAffinity(window, desired);
             if (!ok) Trace.WriteLine("FlyPin capture exclusion failed: " + Marshal.GetLastWin32Error());
             return ok;

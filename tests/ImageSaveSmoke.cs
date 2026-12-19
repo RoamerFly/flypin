@@ -96,6 +96,8 @@ internal static class ImageSaveSmoke
             Check(original.Size==new Size(480,320) && original.GetPixel(0,0).A==0,"Original bitmap unchanged");
         }
         Check(!Directory.GetFiles(output,"*.tmp",SearchOption.AllDirectories).Any(),"No temporary files remain");
+        var hookError=app.GetType("CapturePrivacy").GetField("LastHookError",BindingFlags.Static|BindingFlags.NonPublic).GetValue(null);
+        Check(hookError==null,"Native callback error: "+hookError);
         File.WriteAllText(Path.Combine(output,"result.txt"),"PASS: rendered dialog; PNG dimensions, alpha and pixels; JPEG encoding/white background; percent and aspect lock; rotation/crop dimensions; literal filenames; invalid-name error; remembered folder; original unchanged; no temporary files.");
         return 0;
     }
