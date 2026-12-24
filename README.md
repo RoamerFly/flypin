@@ -4,7 +4,7 @@
 
 读教程时，把需要的几行截下来贴在编辑器旁边。反馈界面问题时，在图上画好箭头发给同事。等对方改完，再拍同一处，就能对照前后的变化。
 
-**[下载 FlyPin 1.0.0 · Windows x64 便携版](https://github.com/RoamerFly/flypin/releases/download/v1.0.0/FlyPin-1.0.0-Windows-x64-portable.zip)**
+> **暂停发行**　FlyPin 正在准备 Windows、macOS 和 Linux 三端开发。三端功能对齐、构建和测试全部通过后再恢复下载。以下截图和说明来自已有的 Windows 版。
 
 [界面预览](#界面预览) · [功能亮点](#功能亮点) · [开始使用](#开始使用) · [常见问题](#常见问题) · [完整操作手册](manual/usage.md)
 
@@ -41,7 +41,7 @@
 
 ## 开始使用
 
-1. 下载 Windows x64 便携 ZIP，**完整解压**到可写文件夹，保留与 `FlyPin.exe` 同级的 `env`。系统需要 .NET Framework 4.8。[下载与发行说明](https://github.com/RoamerFly/flypin/releases/latest)
+1. 如果你已保存 Windows x64 便携包，请完整解压到可写目录，保留与 `FlyPin.exe` 同级的 `env`。系统需要 .NET Framework 4.8。
 2. 双击 `FlyPin.exe`。按 **F1** 或单击任务栏右下角的 FlyPin 托盘图标，拖动框选想截取的内容。
 3. 松开鼠标后，用 **Ctrl+C** 复制、**Ctrl+T** 贴到桌面，或 **Ctrl+S** 打开保存窗口。右键托盘图标可打开工作台、截图历史和设置。
 
@@ -59,8 +59,8 @@
 
 单击托盘图标也能截图。在 **设置 → 快捷键与动作** 更换截图键并应用即可。
 
-**怎样升级或搬到另一台电脑？**
+**怎样备份或搬到另一台电脑？**
 
-从托盘选择 **检查更新…** 即可下载并重启。用 ZIP 手动升级前，先退出 FlyPin 并备份 `env/data`。迁移时复制整个程序目录，另存到桌面等位置的图片和录像也要一起带走。
+从托盘退出 FlyPin 后，备份 `env/data`。迁移时复制整个程序目录，另存到桌面等位置的图片和录像也要一起带走。
 
 [产品主页](https://roamerfly.github.io/flypin/) · [完整操作手册](manual/usage.md) · [反馈问题](https://github.com/RoamerFly/flypin/issues)

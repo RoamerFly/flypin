@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f4">
-  <meta name="description" content="FlyPin 1.0.0，适用于 Windows x64 的便携截图、贴图与复拍工作台。下载程序，了解标注、长截图、识字和图片导出。">
+  <meta name="description" content="FlyPin 截图、贴图与复拍工作台。暂停发行，待 Windows、macOS 和 Linux 三端功能对齐、构建与测试通过后恢复下载。">
   <link rel="icon" href="media/flypin.png">
   <link rel="stylesheet" href="style.css">
   <title>FlyPin · Windows 截图与复拍工作台</title>
@@ -18,11 +18,11 @@
   <main id="main">
     <section class="wrap hero">
       <div class="intro">
-        <p class="platform"><span aria-hidden="true"></span> Windows x64 <b> / </b> v1.0.0</p>
+        <p class="platform"><span aria-hidden="true"></span> 暂停发行</p>
         <h1>截图、贴图<br>与原位复拍<span>。</span></h1>
         <p class="lead">用 FlyPin 框选屏幕，在图上标出重点，把参考资料贴在桌面。界面改过之后，再拍同一处就能对照变化。</p>
-        <div class="actions"><a class="download" href="https://github.com/RoamerFly/flypin/releases/download/v1.0.0/FlyPin-1.0.0-Windows-x64-portable.zip"><span aria-hidden="true">↓</span> 下载便携版</a><a class="textlink" href="#start">快速入门 →</a></div>
-        <p class="require">ZIP 便携包 · 需要 .NET Framework 4.8</p>
+        <div class="actions"><a class="download" href="#start">Windows 使用指南</a><a class="textlink" href="#availability">何时恢复下载？</a></div>
+        <p class="require">待 Windows、macOS 和 Linux 三端构建与测试全部通过后恢复下载。</p>
       </div>
       <figure class="shot">
         <div class="mat"><img src="media/capture-python-example.webp" alt="FlyPin 框选 Python 教程中的代码示例，并用箭头指出列表推导式"></div>
@@ -39,7 +39,7 @@
       </div>
     </div></section>
     <section id="start" class="wrap guide">
-      <div class="guidehead"><h2>第一次使用</h2><a class="textlink" href="https://github.com/RoamerFly/flypin/blob/main/manual/usage.md">完整操作手册 ↗</a></div>
+      <div class="guidehead"><h2>已有 Windows 版的使用指南</h2><a class="textlink" href="https://github.com/RoamerFly/flypin/blob/main/manual/usage.md">完整操作手册 ↗</a></div>
       <ol class="steps">
         <li><div><h3>解压并启动</h3><p>把 ZIP 完整解压到可写目录，保留与 <code>FlyPin.exe</code> 同级的 <code>env</code>。双击程序，右键托盘图标可打开工作台。</p></div></li>
         <li><div><h3>截取一块屏幕</h3><p>按 <kbd>F1</kbd> 拖出选区，或单击吸附到的窗口。松开后添加标注，按 <kbd>Enter</kbd> 复制。</p></div></li>
@@ -49,12 +49,11 @@
     <section class="details"><div class="wrap detailsgrid">
       <figure><img src="media/save-study-note.webp" alt="保存图片窗口预览带箭头的代码示例，右侧可选择目录、文件名和格式" loading="lazy"><figcaption>将带标注的截图保存到学习笔记目录</figcaption></figure>
       <div><h2>安装与使用问答</h2>
-        <details open><summary>如何升级或搬到另一台电脑？</summary><p>已有用户可从托盘检查更新。手动升级前退出程序，备份 <code>env/data</code> 再覆盖解压 ZIP。迁移时带走整个程序目录，并另行复制导出到其他位置的文件。</p></details>
+        <details open id="availability"><summary>何时恢复下载？</summary><p>目前已下架旧版。待 Windows、macOS 和 Linux 功能对齐并通过构建与测试后，我们会在这里恢复下载。已有用户可退出程序后备份整个便携目录，另存到其他位置的文件请单独备份。</p></details>
         <details><summary>录屏需要安装什么？</summary><p>运行便携包中的 <code>install-recording.cmd</code> 安装 FFmpeg。框选后按 G 开始桌面录屏，可导出 MP4、GIF 或动态 WebP。录制浏览器标签页可从托盘打开「网页录课…」。</p></details>
         <details><summary>哪些识别功能需要联网？</summary><p>便携包内置中英文 OCR。图片翻译和截图问答使用你在「设置 → 视觉识别」中配置的服务，触发操作后会将选中的图片发送给该服务。</p></details>
-        <details><summary>怎样核对下载文件？</summary><p>用 PowerShell 的 <code>Get-FileHash</code> 计算 ZIP 的 SHA256，与同一版本 <code>SHA256SUMS.txt</code> 中的 ZIP 条目核对。<a href="https://github.com/RoamerFly/flypin/releases/tag/v1.0.0">查看发行文件 ↗</a></p></details>
       </div>
     </div></section>
   </main>
-  <footer class="wrap"><a class="brand" href="./"><img src="media/flypin.png" width="28" height="28" alt="">FlyPin</a><nav aria-label="项目链接"><a href="https://github.com/RoamerFly/flypin/releases/latest">发行说明</a><a href="https://github.com/RoamerFly/flypin/issues">反馈问题 ↗</a></nav></footer>
+  <footer class="wrap"><a class="brand" href="./"><img src="media/flypin.png" width="28" height="28" alt="">FlyPin</a><nav aria-label="项目链接"><a href="https://github.com/RoamerFly/flypin">项目仓库</a><a href="https://github.com/RoamerFly/flypin/issues">反馈问题 ↗</a></nav></footer>
 </body></html>
