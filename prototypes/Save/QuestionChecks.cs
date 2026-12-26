@@ -81,15 +81,66 @@ public partial class QuestionWindow
         QueueDraft(null, new RoutedEventArgs());
         Draft.Text = "独立草稿";
         await result.WaitAsync(TimeSpan.FromSeconds(12));
-        if (messages.Count != 2 || queue.Count != 2 || queue.Peek().Text != "问二" ||
+        if (history.Count != 1 || queue.Count != 2 || queue.Peek().Text != "问二" ||
             !Skip.IsVisible || Draft.Text != "独立草稿" || Status.Text?.Contains("503") != true)
             throw new IOException("Queue did not preserve its failed head");
         await SubmitAsync().WaitAsync(TimeSpan.FromSeconds(12));
-        if (queue.Count != 0 || messages.Count != 6 || Skip.IsVisible || Draft.Text != "独立草稿" ||
+        if (queue.Count != 0 || history.Count != 3 || Skip.IsVisible || Draft.Text != "独立草稿" ||
             !transcript.Contains("答四")) throw new IOException("Queue did not drain exactly once");
-        connection = null;
-        messages.Clear();
+        history.Clear();
         Transcript.Text = transcript = "";
+        await CheckLongQueue(port);
+        connection = null;
+        history.Clear();
+        Transcript.Text = transcript = "";
+    }
+
+    private async Task CheckLongQueue(ushort port)
+    {
+        history.Add(new Exchange("older", "answer", 4));
+        history.Add(new Exchange("newer", "answer", 6));
+        if (ContextStart(15_999_990) != 0 || ContextStart(15_999_991) != 1 ||
+            ContextStart(15_999_995) != 2)
+            throw new IOException("Context budget did not select a contiguous suffix");
+        history.Clear();
+        Draft.Text = "图";
+        if (!FitsDraft(15_999_999, true) || FitsDraft(16_000_000, true))
+            throw new IOException("Incorrect single question limit");
+        // The same immutable string stands in for two pending prompts without rendering either.
+        var large = new Turn(new string('a', 10_000_000), [], []);
+        queue.Enqueue(large);
+        queue.Enqueue(large);
+        if (!FitsDraft(11_999_999, true) || FitsDraft(12_000_000, true))
+            throw new IOException("Incorrect combined queue limit");
+        ClearQueue();
+        using (var pixel = new SKBitmap(1, 1))
+        {
+            for (int i = 0; i < 128; i++)
+                if (!Attach(pixel)) throw new IOException("Premature image limit");
+            if (Attach(pixel) || pending.Count != 128 || Attachments.Children.Count != 128)
+                throw new IOException("Unexpected attachment overflow");
+            Attachments.Children[0].RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            if (pending.Count != 127 || !Attach(pixel) || pending.Count != 128)
+                throw new IOException("Attachment capacity did not recover");
+            ClearImages();
+        }
+        connection = ChatConnection.Create($"http://127.0.0.1:{port}/long", "fixture", "");
+        for (int i = 1; i <= 64; i++)
+        {
+            Draft.Text = $"长队列{i}";
+            AddCurrent(null, new RoutedEventArgs());
+            QueueDraft(null, new RoutedEventArgs());
+        }
+        Draft.Text = "独立草稿";
+        AddCurrent(null, new RoutedEventArgs());
+        QueueDraft(null, new RoutedEventArgs());
+        if (queue.Count != 64 || Draft.Text != "独立草稿" || pending.Count != 1 || Attachments.Children.Count != 1)
+            throw new IOException("Queue overflow lost the editable draft");
+        await SubmitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        if (queue.Count != 0 || history.Count != 12 || pending.Count != 1 || Draft.Text != "独立草稿" ||
+            !transcript.Contains("长队列1\n") || !transcript.Contains("长队列64\n"))
+            throw new IOException("Incorrect long queue history or draft");
+        ClearImages();
     }
 
     internal async Task CheckDialogs()

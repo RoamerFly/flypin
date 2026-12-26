@@ -4,6 +4,7 @@ namespace FlyPin.Desktop;
 
 internal sealed record ChatImage(bool Vertical, IReadOnlyList<string> Tiles)
 {
+    internal int EncodedLength => Tiles.Sum(tile => tile.Length);
     private const int Edge = 2048, Overlap = 96, MaxTiles = 8, MaxEncodedSize = 14_000_000;
 
     internal static ChatImage Encode(SKBitmap image)

@@ -12,7 +12,6 @@ public partial class QuestionWindow : Window
 {
     private readonly SaveWindow? editor;
     private readonly List<(ChatImage Data, Bitmap Preview)> pending = [];
-    private readonly List<object> messages = [];
     private string transcript = "";
     private ChatConnection? connection;
     private CancellationTokenSource? running;
@@ -34,7 +33,7 @@ public partial class QuestionWindow : Window
             running?.Cancel();
             ClearImages();
             ClearQueue();
-            messages.Clear();
+            history.Clear();
             connection = null;
         };
         AddHandler(KeyDownEvent, (_, e) =>
@@ -79,7 +78,6 @@ public partial class QuestionWindow : Window
             buffer.Position = 0;
             using var image = SKBitmap.Decode(buffer) ?? throw new IOException("无法读取图片。");
             Attach(image);
-            Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
         }
         catch (Exception) { Status.Text = "无法粘贴该图片，请重新复制。"; }
         finally
@@ -93,10 +91,11 @@ public partial class QuestionWindow : Window
         }
     }
 
-    private void Attach(SKBitmap source)
+    private bool Attach(SKBitmap source)
     {
-        if (closed) return;
+        if (closed || !FitsDraft(0, true)) return false;
         var image = ChatImage.Encode(source);
+        if (!FitsDraft(image.EncodedLength, true)) return false;
         double ratio = Math.Min(1, Math.Min(115d / source.Width, 58d / source.Height));
         using var thumbnail = ChatImage.EncodePng(source, Math.Max(1,(int)(source.Width * ratio)),
             Math.Max(1,(int)(source.Height * ratio)));
@@ -117,10 +116,13 @@ public partial class QuestionWindow : Window
             if (!pending.Remove(entry)) return;
             Attachments.Children.Remove(button);
             preview.Dispose();
+            Status.Text = $"待发图片 {pending.Count} 张。";
             Draft.Focus();
         };
         pending.Add(entry);
         Attachments.Children.Add(button);
+        if (IsVisible) Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
+        return true;
     }
 
     private void ContinueCapture(object? sender, RoutedEventArgs e) => CaptureNext();
@@ -136,7 +138,9 @@ public partial class QuestionWindow : Window
         try
         {
             int count = pending.Count;
-            await editor.Capture(select: select, attachment: Attach);
+            bool rejected = false;
+            await editor.Capture(select: select, attachment: image => rejected = !Attach(image));
+            if (rejected) return;
             Status.Text = pending.Count == count ? "已取消截图，草稿保留。" : $"待发图片 {pending.Count} 张，点击缩略图可移除。";
         }
         catch (Exception) { Status.Text = "截图未完成，请检查屏幕权限后重试。"; }
@@ -198,7 +202,7 @@ public partial class QuestionWindow : Window
                 try
                 {
                     var next = ChatConnection.Create(address.Text ?? "", model.Text ?? "", secret.Text ?? "");
-                    if (connection != null && next != connection && (messages.Count > 0 || queue.Count > 0))
+                    if (connection != null && next != connection && (transcript.Length > 0 || queue.Count > 0))
                     {
                         var detail = queue.Count > 0
                             ? $"保留 {queue.Count} 条排队内容。点击继续后将按顺序发往新连接。"
@@ -210,7 +214,7 @@ public partial class QuestionWindow : Window
                     catch (Exception) { note.Text = "无法更新模型名称，请检查数据目录写入权限。"; return; }
                     if (next != connection)
                     {
-                        messages.Clear();
+                        history.Clear();
                         Transcript.Text = transcript = "";
                     }
                     connection = next;
@@ -236,7 +240,7 @@ public partial class QuestionWindow : Window
             if (await Confirm(this, "新对话", "清空对话、草稿、排队内容和图片？", "清空") && !closed)
             {
                 ClearImages();
-                messages.Clear();
+                history.Clear();
                 Transcript.Text = transcript = "";
                 Draft.Clear();
                 ClearQueue();

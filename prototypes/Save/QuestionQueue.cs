@@ -10,14 +10,16 @@ public partial class QuestionWindow
     private sealed record Turn(string Text, (ChatImage Data, Bitmap Preview)[] Images, Control[] Buttons)
     {
         internal string Prompt => string.IsNullOrWhiteSpace(Text) ? "请分析这些图片。" : Text.Trim();
+        internal int Cost { get; } = PromptCost(Text)
+            + Images.Sum(i => i.Data.EncodedLength);
         internal string Heading => Images.Length == 0 ? "我" : $"我  ·  {Images.Length} 张图";
 
         internal string Summary
         {
             get
             {
-                var text = Prompt.ReplaceLineEndings(" ");
-                return text.Length > 72 ? text[..72] + "…" : text;
+                var text = Prompt;
+                return (text.Length > 72 ? text[..72] + "…" : text).ReplaceLineEndings(" ");
             }
         }
 
@@ -28,6 +30,37 @@ public partial class QuestionWindow
     }
 
     private readonly Queue<Turn> queue = new();
+    private const int MaxPendingTurns = 64, MaxPendingImages = 128, MaxPendingCharacters = 32_000_000;
+    // Match ScreenshotChat's context window. Never split a turn, or retain thumbnail controls in history.
+    private const int ContextCharacters = 16_000_000, ContextTurns = 12;
+    private sealed record Exchange(object User, object Answer, long Cost);
+    private readonly List<Exchange> history = [];
+
+    private int ContextStart(long cost)
+    {
+        int first = history.Count;
+        while (first > 0 && history.Count - first < ContextTurns &&
+               cost + history[first - 1].Cost <= ContextCharacters)
+            cost += history[--first].Cost;
+        return first;
+    }
+
+    private static int PromptCost(string? text) => string.IsNullOrWhiteSpace(text)
+        ? Math.Max(text?.Length ?? 0, "请分析这些图片。".Length) : text.Length;
+
+    private bool FitsDraft(int extra, bool adding)
+    {
+        int draftImages = pending.Sum(i => i.Data.EncodedLength) + extra;
+        long cost = draftImages + (long)PromptCost(Draft.Text);
+        if (adding && pending.Count + queue.Sum(t => t.Images.Length) >= MaxPendingImages)
+            Status.Text = "待发图片已达 128 张，请移除图片或等待队列发送。";
+        else if (cost > ContextCharacters)
+            Status.Text = "单条问题过大，请减少文字或分次发送图片。";
+        else if (cost + queue.Sum(t => t.Cost) > MaxPendingCharacters)
+            Status.Text = "待发内容过多，请等待队列发送后重试。";
+        else return true;
+        return false;
+    }
 
     private static async Task<bool> Confirm(Window owner, string title, string message, string action)
     {
@@ -74,6 +107,13 @@ public partial class QuestionWindow
             Status.Text = "请先输入问题或添加图片。";
             return;
         }
+
+        if (queue.Count >= MaxPendingTurns)
+        {
+            Status.Text = "已有 64 条待发问题，草稿已保留，请稍后再排队。";
+            return;
+        }
+        if (!FitsDraft(0, false)) return;
 
         // Detach the actual controls so a failed request can return to the editor
         // without copying large bitmaps or losing the attachment removal handlers.
@@ -167,11 +207,20 @@ public partial class QuestionWindow
         });
         try
         {
-            var reply = await ChatClient.Complete(target, [.. messages, user], progress, deadline.Token);
+            int first = ContextStart(turn.Cost);
+            var request = new List<object>();
+            for (int i = first; i < history.Count; i++)
+            {
+                request.Add(history[i].User);
+                request.Add(history[i].Answer);
+            }
+            request.Add(user);
+            var reply = await ChatClient.Complete(target, request.ToArray(), progress, deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
             if (closed) return false;
-            messages.Add(user);
-            messages.Add(new { role = "assistant", content = reply });
+            history.RemoveRange(0, first);
+            history.Add(new Exchange(user, new { role = "assistant", content = reply }, turn.Cost + (long)reply.Length));
+            history.RemoveRange(0, ContextStart(0));
             transcript = prefix + reply + "\n\n";
             Display(transcript);
             return true;

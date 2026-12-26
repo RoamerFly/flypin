@@ -8,6 +8,7 @@ import threading
 
 def run_queue(command):
     requests = []
+    long_requests = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -15,6 +16,14 @@ def run_queue(command):
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/long":
+                long_requests.append(body["messages"])
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                reply = f"reply{len(long_requests)}"
+                self.wfile.write(json.dumps({"choices": [{"message": {"content": reply}}]}).encode())
+                return
             requests.append((self.path, self.headers.get("Authorization"), body))
             n = len(requests)
             if n == 2:
@@ -47,3 +56,14 @@ def run_queue(command):
     assert retry == failed
     assert last == retry + [{"role":"assistant","content":"答三"}, {"role":"user","content":"问三"}]
     print("PASS native FIFO, 503, exact retry, 3 committed turns, unsent draft")
+
+    assert len(long_requests) == 64
+    history = []
+    for index, messages in enumerate(long_requests, 1):
+        assert messages[:-1] == history[-24:], index
+        question = messages[-1]
+        assert question["role"] == "user" and len(question["content"]) == 2
+        assert question["content"][0]["text"] == f"长队列{index}"
+        assert question["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+        history.extend([question, {"role": "assistant", "content": f"reply{index}"}])
+    print("PASS 64 queued images, rolling 12-turn context, overflow draft and transcript")
