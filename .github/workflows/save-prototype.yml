@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [windows-2022, ubuntu-24.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +44,7 @@ jobs:
           python prototypes/Save/verify_drag.py /tmp/save-linux /tmp/flypin-recorder /usr/bin/ffmpeg
           python prototypes/Recording/verify_resume.py /tmp/flypin-recorder/FlyPin.Recording
           FLYPIN_TOOLBAR_APP=/tmp/save-linux bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
+          FLYPIN_BUNDLED_AUDIO=1 FLYPIN_TOOLBAR_APP=/tmp/save-linux bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
           bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify_scroll.py /tmp/save-linux/FlyPin.Save
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture

@@ -40,15 +40,15 @@ bool audio = monitor || mic;
 Microphone? microphone = null;
 bool muted = false;
 string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
-if (desktop && (restoring || audio || !CameraDevices.LocalX11 ||
+if (desktop && (restoring || (audio && !RecordingHost.LocalAudio) || !RecordingHost.LocalX11 ||
     !File.Exists(RecorderProcess.BundledEncoder) || device == "fixture" || (corner >= 0 && device == null)))
     return 2;
 if (!restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
-    (!desktop && (!CameraDevices.Fixture ||
+    (!desktop && (!RecordingHost.Fixture ||
         !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
     return 2;
 
-if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+if (!desktop && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
               Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
               Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
     return 2;
@@ -78,7 +78,8 @@ async Task Drain(Process p)
             Volatile.Write(ref latestFrame, int.Parse(line[6..]));
 }
 var temporary = new List<string>();
-var route = new MonitorRoute();
+var route = new MonitorRoute(desktop);
+string? microphoneName = null;
 CancellationTokenSource? stop = null;
 Task? watcher = null;
 
@@ -100,7 +101,25 @@ try
         if (restoring && command is not ("recover" or "export" or "quit")) return 2;
         if (command == "start" && capture == null)
         {
-            var output = monitor ? await MonitorRoute.DefaultOutput() : "";
+            string output = "";
+            if (monitor)
+            {
+                try { output = await route.DefaultOutput(); }
+                catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                {
+                    Console.WriteLine("NO_MONITOR");
+                    return 3;
+                }
+            }
+            if (mic && microphoneName == null)
+            {
+                try { microphoneName = desktop ? await MonitorRoute.DefaultMicrophone() : "flypin_mic.monitor"; }
+                catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                {
+                    Console.WriteLine("NO_MICROPHONE");
+                    return 3;
+                }
+            }
             var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
@@ -123,7 +142,7 @@ try
             }
             if (mic)
             {
-                microphone = new Microphone();
+                microphone = new Microphone(microphoneName!);
                 microphone.SetMuted(muted);
                 Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
                     "-ar", "48000", "-ac", "1", "-i", microphone.Input);

@@ -22,7 +22,10 @@ if len(sys.argv) == 2 or (len(sys.argv) in (3, 4) and sys.argv[1] != '--child'):
                 (dest/"env/bin").mkdir()
                 shutil.copy2(sys.argv[3], dest/"env/bin/ffmpeg")
                 env["XDG_SESSION_TYPE"] = "x11"
-                for key in ("FLYPIN_XVFB_CAMERA", "FLYPIN_TOOLBAR_APP", "FLYPIN_V4L2"):
+                if not env.get("FLYPIN_BUNDLED_AUDIO"):
+                    env.pop("FLYPIN_TOOLBAR_APP", None)
+                    env["PULSE_SERVER"] = "unix:/nonexistent/flypin-pulse"
+                for key in ("FLYPIN_XVFB_CAMERA", "FLYPIN_V4L2"):
                     env.pop(key, None)
             else:
                 env["FLYPIN_XVFB_TEST"] = "1"
@@ -87,6 +90,20 @@ def stop(p):
     p.wait(4)
 
 if os.getenv("FLYPIN_XVFB_TEST") == "1" or Path("env/bin/ffmpeg").is_file():
+    if os.getenv("FLYPIN_BUNDLED_AUDIO") == "1":
+        assert os.getenv("FLYPIN_XVFB_TEST") is None and Path("env/bin/ffmpeg").is_file()
+        assert os.environ["PULSE_SERVER"] == "unix:" + os.environ["FLYPIN_AUDIO_SESSION"] + "/run/pulse/native"
+        assert sp.check_output(["pactl", "get-default-source"]).strip() == b"flypin_capture"
+        try:
+            sp.check_call(["pactl", "set-default-source", "flypin_test.monitor"])
+            with tempfile.TemporaryDirectory() as failed:
+                refused = sp.run(["env/recorder/FlyPin.Recording", failed, "False", "--x11", "--mic"],
+                                 input=b"start\n", capture_output=True, timeout=10)
+                assert refused.returncode == 3 and b"NO_MICROPHONE" in refused.stdout, refused
+                assert not list(Path(failed).glob("*.mkv"))
+        finally:
+            sp.check_call(["pactl", "set-default-source", "flypin_capture"])
+        print("PASS system monitor rejected as microphone", flush=True)
     # A contrasting border reveals capture outside the chosen odd-sized area.
     panel = x.XCreateSimpleWindow(d, root, 212, 156, 321, 161, 0, 0, 0x20c030)
     x.XMapWindow(d, panel)

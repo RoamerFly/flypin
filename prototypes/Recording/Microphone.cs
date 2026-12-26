@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 
-// Isolated Linux fixture: a second virtual monitor simulates an independent mic.
+// Keep the selected source for the whole session, including reconnects.
 // Maintain the mixer clock when the input disappears; never reopen a default mic.
 internal sealed class Microphone : IAsyncDisposable
 {
@@ -56,22 +56,22 @@ internal sealed class Microphone : IAsyncDisposable
         }
     }
 
-    internal Microphone()
+    internal Microphone(string name)
     {
         listener.Bind(new UnixDomainSocketEndPoint(path));
         listener.Listen(1);
-        pump = Task.WhenAll(Read(stop.Token), Feed(stop.Token));
+        pump = Task.WhenAll(Read(name, stop.Token), Feed(stop.Token));
     }
 
-    private async Task Read(CancellationToken token)
+    private async Task Read(string name, CancellationToken token)
     {
-        bool connected = false;
+        bool connected = false, initial = true;
         while (!token.IsCancellationRequested)
         {
             var info = new ProcessStartInfo("pacat")
             {
                 UseShellExecute = false, RedirectStandardOutput = true,
-                ArgumentList = { "--record", "--raw", "--device=flypin_mic.monitor",
+                ArgumentList = { "--record", "--raw", "--device=" + name,
                     "--property=node.dont-reconnect=true", "--channels=1", "--format=s16le",
                     "--rate=48000", "--latency-msec=20" }
             };
@@ -93,7 +93,8 @@ internal sealed class Microphone : IAsyncDisposable
             }
             catch (Exception e) when (e is EndOfStreamException or TimeoutException)
             {
-                if (connected) Console.Error.WriteLine("MIC_DISCONNECTED");
+                if (initial || connected) Console.Error.WriteLine("MIC_DISCONNECTED");
+                initial = false;
                 connected = false;
                 lock (samples) { samples.Clear(); playing = false; }
             }

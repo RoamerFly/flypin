@@ -13,7 +13,7 @@ internal static class RecordingToolbar
     internal static string Backend => Path.Combine(AppContext.BaseDirectory, "env", "recorder",
         OperatingSystem.IsWindows() ? "FlyPin.Recording.exe" : "FlyPin.Recording");
     internal static bool Available => OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
-        File.Exists(Backend) && (CameraDevices.Fixture || (CameraDevices.LocalX11 &&
+        File.Exists(Backend) && (RecordingHost.Fixture || (RecordingHost.LocalX11 &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg"))));
 
     internal static async Task<string?> Run(PixelRect area, PixelRect region, double scale, string folder)
@@ -21,7 +21,7 @@ internal static class RecordingToolbar
         if (!Available || region.Width < 2 || region.Height < 2)
             throw new IOException("请重新选择录屏区域。");
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
-        bool fixture = CameraDevices.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
+        bool fixture = RecordingHost.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
         string[] cameras = fixture ? ["fixture"] : CameraDevices.List();
         bool hasCamera = cameras.Length > 0 && region.Width >= 64 && region.Height >= 48;
         var choices = new List<string> { "关闭画中画" };
@@ -41,7 +41,7 @@ internal static class RecordingToolbar
         bool compact = placement == null;
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
-        bool hasAudio = CameraDevices.Fixture && Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
+        bool hasAudio = !RecordingHost.Fixture ? RecordingHost.LocalAudio : Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
         string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
@@ -50,7 +50,13 @@ internal static class RecordingToolbar
             Background = Brushes.White, Foreground = Brush.Parse("#153631"), IsVisible = hasAudio };
         ToolTip.SetTip(source, "录音来源 · 开始后可切换麦克风静音");
         var sound = new Button { Width = 138, IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Center };
-        bool muted = false;
+        bool muted = false, micLost = false;
+        void UpdateMic()
+        {
+            sound.Content = muted ? "开启麦克风" : micLost ? "麦克风断开" : "关闭麦克风";
+            sound.Background = Brush.Parse(muted || micLost ? "#FFDDD2" : "#EDF3F2");
+            ToolTip.SetTip(sound, micLost ? "无法读取输入。请检查麦克风权限与连接，正在重试原设备。" : labels[source.SelectedIndex]);
+        }
         var status = new TextBlock { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
             FontSize = 14, Width = hasAudio ? 92 : 242, Text = compact ? "F8 暂停" : $"{region.Width} × {region.Height}" };
         var toggle = new Button { Content = "开始录制", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -93,6 +99,10 @@ internal static class RecordingToolbar
                 reply = command is "export" or "pause" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (reply == "NO_MONITOR")
+                throw new IOException("无法打开系统声音。请检查音频服务、输出设备和 pactl 组件。");
+            if (reply == "NO_MICROPHONE")
+                throw new IOException("无法打开默认麦克风。请检查输入设备和权限，或关闭麦克风重试。");
             if (reply?.Split(' ')[0] != state)
                 throw new IOException($"录制未完成，已保留工作目录 {session}");
         }
@@ -124,8 +134,9 @@ internal static class RecordingToolbar
                     info.ArgumentList.Insert(5, cameras[selected / 4]);
                     info.RedirectStandardError = true;
                 }
+                if (source.SelectedIndex >= 2) info.RedirectStandardError = true;
                 if (source.SelectedIndex > 0) info.ArgumentList.Insert(2, modes[source.SelectedIndex]);
-                if (!CameraDevices.Fixture) info.ArgumentList.Insert(2, "--x11");
+                if (!RecordingHost.Fixture) info.ArgumentList.Insert(2, "--x11");
                 source.IsVisible = false;
                 sound.IsVisible = hasAudio;
                 sound.Content = source.SelectedIndex >= 2 ? "关闭麦克风" : labels[source.SelectedIndex];
@@ -134,6 +145,11 @@ internal static class RecordingToolbar
                 if (info.RedirectStandardError)
                 {
                     child.ErrorDataReceived += (_, e) => {
+                        if (e.Data is "MIC_DISCONNECTED" or "MIC_CONNECTED")
+                            Dispatcher.UIThread.Post(() => {
+                                micLost = e.Data == "MIC_DISCONNECTED";
+                                UpdateMic();
+                            });
                         if (e.Data is "CAMERA_LOST" or "CAMERA_CONNECTED")
                             Dispatcher.UIThread.Post(() => {
                                 bool lost = e.Data == "CAMERA_LOST";
@@ -185,8 +201,7 @@ internal static class RecordingToolbar
                     if (child == null || source.SelectedIndex < 2) return;
                     await Expect(muted ? "UNMUTED" : "MUTED", muted ? "unmute" : "mute");
                     muted = !muted;
-                    sound.Content = muted ? "开启麦克风" : "关闭麦克风";
-                    sound.Background = Brush.Parse(muted ? "#FFDDD2" : "#EDF3F2");
+                    UpdateMic();
                     return;
                 }
                 if (recording) await Pause();

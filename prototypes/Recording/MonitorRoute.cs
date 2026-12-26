@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
-// M1: only the private Pulse test server and only this recording's input.
+// Follow the local output on the desktop, keep fixture routing isolated.
 // Never change another application's stream or the user's default device.
-internal sealed class MonitorRoute
+internal sealed class MonitorRoute(bool desktop)
 {
     private readonly string streamName = "flypin-" + Guid.NewGuid().ToString("N");
     internal string Stream => streamName;
@@ -17,6 +17,7 @@ internal sealed class MonitorRoute
         };
         // An explicit libpulse default would hide the server-side switch.
         info.Environment.Remove("PULSE_SINK");
+        info.Environment.Remove("PULSE_SOURCE");
         info.Environment["LC_ALL"] = "C";
         foreach (string arg in args) info.ArgumentList.Add(arg);
         using var command = Process.Start(info) ?? throw new IOException("Audio server unavailable");
@@ -44,10 +45,20 @@ internal sealed class MonitorRoute
         throw new IOException("Recording monitor disconnected");
     }
 
-    internal static async Task<string> DefaultOutput()
+    internal static async Task<string> DefaultMicrophone()
+    {
+        var name = await Query("get-default-source");
+        if (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl) ||
+            name.EndsWith(".monitor", StringComparison.Ordinal))
+            throw new IOException("没有可用的默认麦克风。");
+        return name;
+    }
+
+    internal async Task<string> DefaultOutput()
     {
         var target = await Query("get-default-sink");
-        if (target is not ("flypin_test" or "flypin_second"))
+        if (string.IsNullOrWhiteSpace(target) || target.Any(char.IsControl) ||
+            (!desktop && target is not ("flypin_test" or "flypin_second")))
             throw new IOException("Unexpected output in isolated session");
         return target;
     }

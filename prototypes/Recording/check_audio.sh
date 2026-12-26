@@ -41,6 +41,14 @@ pactl list short sources | grep -F 'flypin_test.monitor'
 if [[ -n ${FLYPIN_TOOLBAR_APP:-} ]]; then
     pactl load-module module-null-sink sink_name=flypin_mic rate=48000
     sleep .5
+    if [[ ${FLYPIN_BUNDLED_AUDIO:-} == 1 ]]; then
+        pactl load-module module-remap-source master=flypin_mic.monitor source_name=flypin_capture
+        sleep .6
+        pactl set-default-source flypin_capture
+        [[ $(pactl get-default-source) == flypin_capture ]]
+        timeout 155 python3 -B "$(dirname "$0")/../Save/verify_drag.py" "$FLYPIN_TOOLBAR_APP" "$(dirname "$1")" "$(command -v ffmpeg)"
+        exit
+    fi
     export FLYPIN_XVFB_CAMERA=1
     timeout 155 python3 -B "$(dirname "$0")/../Save/verify_drag.py" "$FLYPIN_TOOLBAR_APP" "$(dirname "$1")"
     exit
