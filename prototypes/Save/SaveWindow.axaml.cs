@@ -594,6 +594,11 @@ public partial class SaveWindow : Window
             Console.WriteLine("PASS native portal editor recovery");
             return;
         }
+        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTION_PORTAL") == "1")
+        {
+            await VerifyQuestionPortal();
+            AssertRestored();
+        }
         await Capture(select: _ => throw new IOException("Declined request returned pixels"));
         AssertRestored();
         try

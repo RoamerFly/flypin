@@ -1,6 +1,7 @@
 """Run in a private dbus-run-session. No display or desktop permissions needed."""
 from gi.repository import Gio, GLib
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,8 @@ node = Gio.DBusNodeInfo.new_for_xml("""<node>
 </node>""")
 closed = []
 window = sys.argv[1] == "--window"
-sequence = ["declined", "invalid", "image", "image"]
+questions = window and os.getenv("FLYPIN_TEST_QUESTION_PORTAL")=="1"
+sequence = ["declined", "invalid", "image", "image"] * (2 if questions else 1)
 
 
 def receive(conn, sender, path, interface, method, args, reply):
@@ -76,6 +78,8 @@ with tempfile.TemporaryDirectory() as folder:
                 print((target / "failure.txt").read_text(encoding="utf8"))
             print(out, error)
             assert process.returncode == 0 and not sequence
+            if questions:
+                assert "PASS Wayland question" in out
             assert "PASS 12x24" in (target / "result.txt").read_text()
         elif mode == "invalid":
             assert process.returncode == 1 and "IOException" in error, error

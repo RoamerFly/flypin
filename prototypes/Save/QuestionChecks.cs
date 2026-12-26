@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Interactivity;
 using SkiaSharp;
 
@@ -40,6 +41,56 @@ public partial class QuestionWindow
         if (next+96 != span) throw new IOException("Incomplete strip");
     }
 
+    internal async Task CheckPortalAttachments()
+    {
+        const string text = "继续截图，保留草稿";
+        Draft.Text = text;
+        for (int step = 0; step < 4; step++)
+        {
+            bool received = false;
+            await CollectScreenshot(size =>
+            {
+                received = true;
+                return step == 2 ? null : new PixelRect(3,4,30,16);
+            });
+            if (!IsVisible || selecting || Draft.Text != text || received != (step >= 2) ||
+                pending.Count != (step == 3 ? 2 : 1))
+                throw new IOException($"Question recovery failed at portal step {step}");
+            if (step == 1 && Status.Text?.Contains("未完成") != true)
+                throw new IOException("Invalid portal response was silently accepted");
+        }
+        var uri = pending[1].Data.Tiles.Single();
+        using var image = SKBitmap.Decode(Convert.FromBase64String(uri.Split(',')[1]));
+        if (image.Width != 30 || image.Height != 16)
+            throw new IOException("Pending image does not match portal selection");
+        Console.WriteLine("PASS Wayland question decline, invalid URI, cancelled selection and retry 30x16");
+    }
+
+    private async Task CheckQueue()
+    {
+        if (!ushort.TryParse(Environment.GetEnvironmentVariable("FLYPIN_TEST_QUEUE_PORT"), out var port) || port == 0)
+            throw new IOException("Missing private queue test endpoint");
+        connection = ChatConnection.Create($"http://127.0.0.1:{port}/questions", "fixture", "");
+        Draft.Text = "问一";
+        var result = SubmitAsync();
+        Draft.Text = "问二";
+        AddCurrent(null, new RoutedEventArgs());
+        QueueDraft(null, new RoutedEventArgs());
+        Draft.Text = "问三";
+        QueueDraft(null, new RoutedEventArgs());
+        Draft.Text = "独立草稿";
+        await result.WaitAsync(TimeSpan.FromSeconds(12));
+        if (messages.Count != 2 || queue.Count != 2 || queue.Peek().Text != "问二" ||
+            !Skip.IsVisible || Draft.Text != "独立草稿" || Status.Text?.Contains("503") != true)
+            throw new IOException("Queue did not preserve its failed head");
+        await SubmitAsync().WaitAsync(TimeSpan.FromSeconds(12));
+        if (queue.Count != 0 || messages.Count != 6 || Skip.IsVisible || Draft.Text != "独立草稿" ||
+            !transcript.Contains("答四")) throw new IOException("Queue did not drain exactly once");
+        connection = null;
+        messages.Clear();
+        Transcript.Text = transcript = "";
+    }
+
     internal async Task CheckDialogs()
     {
         foreach (bool vertical in new[] { true, false })
@@ -57,6 +108,11 @@ public partial class QuestionWindow
         if (configuring || connection != null || Draft.Text != text || pending.Count != 2)
             throw new IOException("Dialog cancellation changed draft or connection");
 
+        await CheckQueue();
+        QueueDraft(null, new RoutedEventArgs());
+        Draft.Text = text;
+        AddCurrent(null, new RoutedEventArgs());
+        AddCurrent(null, new RoutedEventArgs());
         foreach (bool confirm in new[] { false, true })
         {
             StartOver(null, new RoutedEventArgs());
@@ -65,7 +121,7 @@ public partial class QuestionWindow
             if (dialog.Title != "新对话") throw new IOException("Missing reset confirmation");
             dialog.Close(confirm);
             await Task.Delay(180);
-            if (configuring || (confirm ? !string.IsNullOrEmpty(Draft.Text) || pending.Count != 0 :
+            if (configuring || queue.Count != (confirm ? 0 : 1) || (confirm ? !string.IsNullOrEmpty(Draft.Text) || pending.Count != 0 :
                 Draft.Text != text || pending.Count != 2))
                 throw new IOException("Unexpected reset result");
         }
@@ -74,6 +130,18 @@ public partial class QuestionWindow
 
 public partial class SaveWindow
 {
+    internal async Task VerifyQuestionPortal()
+    {
+        AskImage(null, new RoutedEventArgs());
+        var window = questions ?? throw new IOException("No chat");
+        try
+        {
+            await Task.Delay(300);
+            await window.CheckPortalAttachments();
+        }
+        finally { window.Close(); }
+    }
+
     internal async Task VerifyQuestions(string output)
     {
         var original = source;

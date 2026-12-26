@@ -38,8 +38,10 @@ jobs:
         name: Test dialogs, legacy folders, IBus and local streaming service
         run: |
           sudo apt-get update -qq
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends fonts-noto-cjk python3-pil dbus-daemon libxtst6 x11-utils xvfb xauth ibus ibus-libpinyin python3-gi gir1.2-ibus-1.0 xdotool xclip
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends fonts-noto-cjk python3-pil dbus-daemon libxtst6 x11-utils xvfb xauth weston ibus ibus-libpinyin python3-gi gir1.2-ibus-1.0 xdotool xclip
           xvfb-run -a dbus-run-session -- /usr/bin/python3 -Bu prototypes/Save/verify.py artifacts/app/FlyPin.Save
           /usr/bin/python3 -Bu prototypes/Save/verify_places.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_ime.py artifacts/app
+          bash prototypes/Save/check_question_wayland.sh artifacts/app/FlyPin.Save
+          /usr/bin/python3 -Bu prototypes/Save/verify_queue.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_chat.py artifacts/app

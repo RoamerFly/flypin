@@ -15,7 +15,11 @@
   </Window.Styles>
   <Grid Margin="20" RowDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowSpacing="12">
     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-      <TextBlock Text="截图问答" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" Foreground="#007563"/>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <TextBlock Text="截图问答" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" Foreground="#007563"/>
+        <TextBlock x:Name="QueueInfo" Foreground="#42605A" VerticalAlignment="Center"/>
+        <Button x:Name="Skip" Click="SkipFirst" IsVisible="False">移除首条</Button>
+      </StackPanel>
       <Button Grid.Column="1" x:Name="Connect" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
       <Button Grid.Column="2" x:Name="Reset" Click="StartOver">新对话</Button>
     </Grid>
@@ -27,12 +31,13 @@
     <TextBlock Grid.Row="3" x:Name="Status" TextWrapping="Wrap" Foreground="#42605A"/>
     <TextBox Grid.Row="4" x:Name="Draft" Height="96" TextWrapping="Wrap" AcceptsReturn="True"
              PlaceholderText="输入问题，Ctrl + Enter 发送"/>
-    <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
       <Button x:Name="Add" Click="AddCurrent">添加原图</Button>
       <Button Grid.Column="1" x:Name="Again" Click="ContinueCapture">继续截图  F1</Button>
       <Button Grid.Column="2" x:Name="PasteImage" Click="PasteAttachment" HotKey="Ctrl+Shift+V" ToolTip.Tip="粘贴剪贴板中的图片  Ctrl+Shift+V">粘贴图片</Button>
       <TextBlock Grid.Column="3" x:Name="Destination" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      <Button Grid.Column="4" x:Name="Send" Click="Submit" Width="88" HorizontalContentAlignment="Center"
+      <Button Grid.Column="4" x:Name="Enqueue" Click="QueueDraft" IsVisible="False">排队</Button>
+      <Button Grid.Column="5" x:Name="Send" Click="Submit" Width="88" HorizontalContentAlignment="Center"
               Background="#007563" Foreground="White">发送</Button>
     </Grid>
   </Grid>

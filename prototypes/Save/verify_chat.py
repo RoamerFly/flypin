@@ -9,7 +9,7 @@ import threading
 import time
 
 from PIL import Image
-from ime_x11 import keys, launch
+from ime_x11 import focus, keys, launch, paste, selected
 import office_x11 as ui
 
 requests = []
@@ -55,23 +55,6 @@ class Model(BaseHTTPRequestHandler):
             return
         event("与第二段")
         self.wfile.write(b"data: [DONE]\n\n")
-
-
-def focus(title):
-    handle,w,h,x,y = ui.window(title)
-    ui.x.XSetInputFocus(ui.d,handle,2,0)
-    ui.flush(.6)
-    return w,h,x,y
-
-
-def paste(value):
-    sp.run(["xclip","-selection","clipboard","-i"],input=value.encode(),check=True)
-    keys("ctrl+a","ctrl+v")
-
-
-def selected():
-    keys("ctrl+a","ctrl+c")
-    return sp.check_output(["xclip","-selection","clipboard","-o"],timeout=3).decode().replace("\r","")
 
 
 def wait_request(n):

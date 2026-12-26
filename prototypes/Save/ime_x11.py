@@ -32,3 +32,20 @@ def launch(*, timeout=145):
     assert bus.set_global_engine("libpinyin")
     assert bus.get_global_engine().get_name()=="libpinyin"
     return home
+
+
+def focus(title):
+    handle,w,h,x,y = ui.window(title)
+    ui.x.XSetInputFocus(ui.d,handle,2,0)
+    ui.flush(.6)
+    return w,h,x,y
+
+
+def paste(value):
+    sp.run(["xclip","-selection","clipboard","-i"],input=value.encode(),check=True)
+    keys("ctrl+a","ctrl+v")
+
+
+def selected():
+    keys("ctrl+a","ctrl+c")
+    return sp.check_output(["xclip","-selection","clipboard","-o"],timeout=3).decode().replace("\r","")

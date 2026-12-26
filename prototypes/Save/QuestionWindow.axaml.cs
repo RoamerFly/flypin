@@ -33,6 +33,7 @@ public partial class QuestionWindow : Window
             closed = true;
             running?.Cancel();
             ClearImages();
+            ClearQueue();
             messages.Clear();
             connection = null;
         };
@@ -41,7 +42,8 @@ public partial class QuestionWindow : Window
             if (Draft.IsFocused && e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control)
             {
                 e.Handled = true;
-                if (running == null) Submit(null, new RoutedEventArgs());
+                if (running != null || queue.Count > 0) QueueDraft(null, new RoutedEventArgs());
+                else Submit(null, new RoutedEventArgs());
             }
             else if (e.Key == Key.F1) { e.Handled = true; CaptureNext(); }
         }, RoutingStrategies.Tunnel);
@@ -63,9 +65,9 @@ public partial class QuestionWindow : Window
 
     private async void PasteAttachment(object? sender, RoutedEventArgs e)
     {
-        if (running != null || selecting || configuring) return;
+        if (selecting || configuring) return;
         selecting = true;
-        Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Send.IsEnabled = false;
+        RefreshActions();
         try
         {
             var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
@@ -85,7 +87,7 @@ public partial class QuestionWindow : Window
             selecting = false;
             if (!closed)
             {
-                Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Send.IsEnabled = true;
+                RefreshActions();
                 Draft.Focus();
             }
         }
@@ -112,7 +114,7 @@ public partial class QuestionWindow : Window
         ToolTip.SetTip(button, $"原图 {source.Width} × {source.Height}，点击移除");
         button.Click += (_, _) =>
         {
-            if (running != null || !pending.Remove(entry)) return;
+            if (!pending.Remove(entry)) return;
             Attachments.Children.Remove(button);
             preview.Dispose();
             Draft.Focus();
@@ -123,22 +125,25 @@ public partial class QuestionWindow : Window
 
     private void ContinueCapture(object? sender, RoutedEventArgs e) => CaptureNext();
 
-    internal async void CaptureNext()
+    internal async void CaptureNext() => await CollectScreenshot();
+
+    private async Task CollectScreenshot(Func<PixelSize, PixelRect?>? select = null)
     {
-        if (editor == null || closed || running != null || selecting || configuring) return;
+        if (editor == null || closed || selecting || configuring) return;
         selecting = true;
+        RefreshActions();
         Hide();
         try
         {
             int count = pending.Count;
-            await editor.Capture(attachment: Attach);
+            await editor.Capture(select: select, attachment: Attach);
             Status.Text = pending.Count == count ? "已取消截图，草稿保留。" : $"待发图片 {pending.Count} 张，点击缩略图可移除。";
         }
         catch (Exception) { Status.Text = "截图未完成，请检查屏幕权限后重试。"; }
         finally
         {
             selecting = false;
-            if (!closed) { Show(); Activate(); Draft.Focus(); }
+            if (!closed) { RefreshActions(); Show(); Activate(); Draft.Focus(); }
         }
     }
 
@@ -162,7 +167,7 @@ public partial class QuestionWindow : Window
 
     private async void Configure(object? sender, RoutedEventArgs e)
     {
-        if (configuring || running != null) return;
+        if (configuring || selecting || running != null) return;
         configuring = true;
         try
         {
@@ -182,17 +187,25 @@ public partial class QuestionWindow : Window
                         new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
                             Children = { apply, cancel } } } } };
             dialog.Opened += (_, _) => address.Focus();
-            address.TextChanged += (_, _) =>
+            address.TextChanging += (_, _) =>
             {
                 if (address.Text != connection?.Address.AbsoluteUri) secret.Clear();
             };
             secret.Text = connection?.Token;
             cancel.Click += (_, _) => dialog.Close();
-            apply.Click += (_, _) =>
+            apply.Click += async (_, _) =>
             {
                 try
                 {
                     var next = ChatConnection.Create(address.Text ?? "", model.Text ?? "", secret.Text ?? "");
+                    if (connection != null && next != connection && (messages.Count > 0 || queue.Count > 0))
+                    {
+                        var detail = queue.Count > 0
+                            ? $"保留 {queue.Count} 条排队内容。点击继续后将按顺序发往新连接。"
+                            : "保留当前草稿和待发图片。";
+                        if (!await Confirm(dialog, "切换模型", $"切换到 {next.Model}（{next.Address.Host}）会清空已完成的对话。{detail}", "切换")) return;
+                        if (closed || !dialog.IsVisible) return;
+                    }
                     try { RememberModel(remember.IsChecked == true ? next.Model : ""); }
                     catch (Exception) { note.Text = "无法更新模型名称，请检查数据目录写入权限。"; return; }
                     if (next != connection)
@@ -203,7 +216,8 @@ public partial class QuestionWindow : Window
                     connection = next;
                     Destination.Text = next.Model + " · " + next.Address.Host;
                     ToolTip.SetTip(Destination, next.Address.GetLeftPart(UriPartial.Authority));
-                    Status.Text = "发送将提交问题、待发图片和当前对话上下文。";
+                    Status.Text = queue.Count > 0 ? "队列已暂停。请核对模型和排队内容，再点击继续。" : "发送将提交问题、待发图片和当前对话上下文。";
+                    RefreshActions();
                     dialog.Close();
                 }
                 catch (ArgumentException ex) { note.Text = ex.Message; }
@@ -215,27 +229,18 @@ public partial class QuestionWindow : Window
 
     private async void StartOver(object? sender, RoutedEventArgs e)
     {
-        if (configuring || running != null) return;
+        if (configuring || selecting || running != null) return;
         configuring = true;
         try
         {
-            var yes = new Button { Content = "清空" };
-            var no = new Button { Content = "保留", IsCancel = true };
-            var dialog = new Window { Title = "新对话", Width = 330, Height = 150,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false,
-                Content = new StackPanel { Margin = new Thickness(20), Spacing = 16, Children = {
-                    new TextBlock { Text = "清空当前对话、草稿和待发图片？" },
-                    new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10, Children = { no, yes } }
-                } }};
-            yes.Click += (_, _) => dialog.Close(true);
-            no.Click += (_, _) => dialog.Close(false);
-            if (await dialog.ShowDialog<bool>(this))
+            if (await Confirm(this, "新对话", "清空对话、草稿、排队内容和图片？", "清空") && !closed)
             {
                 ClearImages();
                 messages.Clear();
                 Transcript.Text = transcript = "";
                 Draft.Clear();
-                Send.Content = "发送";
+                ClearQueue();
+                RefreshActions();
                 Status.Text = "已开始新对话。";
             }
         }
@@ -248,67 +253,4 @@ public partial class QuestionWindow : Window
         Transcript.CaretIndex = value.Length;
     }
 
-    private async void Submit(object? sender, RoutedEventArgs e)
-    {
-        if (selecting || configuring) return;
-        if (running != null) { running.Cancel(); return; }
-        if (connection == null) { Configure(sender, e); return; }
-        string question = Draft.Text?.Trim() ?? "";
-        if (question.Length == 0 && pending.Count == 0) { Status.Text = "请先输入问题或添加图片。"; return; }
-        if (question.Length == 0) question = "请分析这些图片。";
-        var user = ChatClient.User(question, pending.Select(p => p.Data).ToArray());
-        string label = pending.Count == 0 ? "" : $"  ·  {pending.Count} 张图";
-        string prefix = transcript + $"我{label}\n{question}\n\n回答\n";
-        Display(prefix);
-        using var operation = new CancellationTokenSource();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(90));
-        running = operation;
-        Send.Content = "停止";
-        Status.Text = "正在等待回答…";
-        Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Attachments.IsEnabled = false;
-        Draft.IsReadOnly = true;
-        var partial = new System.Text.StringBuilder();
-        long lastRender = Environment.TickCount64 - 50;
-        var progress = new Progress<string>(part =>
-        {
-            if (closed || running != operation || deadline.IsCancellationRequested) return;
-            partial.Append(part);
-            long now = Environment.TickCount64;
-            if (now - lastRender < 40) return;
-            lastRender = now;
-            Display(prefix + partial);
-            Status.Text = "正在接收回答…";
-        });
-        bool success = false;
-        try
-        {
-            var reply = await ChatClient.Complete(connection, [.. messages, user], progress, deadline.Token);
-            deadline.Token.ThrowIfCancellationRequested();
-            if (closed) return;
-            messages.Add(user);
-            messages.Add(new { role = "assistant", content = reply });
-            transcript = prefix + reply + "\n\n";
-            Display(transcript);
-            ClearImages();
-            Draft.Clear();
-            Status.Text = "可以继续截图或输入文字追问。";
-            success = true;
-        }
-        catch (OperationCanceledException) { Status.Text = operation.IsCancellationRequested ? "已停止，草稿保留。" : "请求超时，请重试。"; }
-        catch (InvalidDataException ex) { Status.Text = ex.Message; }
-        catch (Exception) { Status.Text = "无法完成回答，请检查连接和接口格式后重试。"; }
-        finally
-        {
-            running = null;
-            if (!closed)
-            {
-                if (!success) Display(transcript);
-                Send.Content = success ? "发送" : "重试";
-                Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Attachments.IsEnabled = true;
-                Draft.IsReadOnly = false;
-                Draft.Focus();
-            }
-        }
-    }
 }

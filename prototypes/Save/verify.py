@@ -48,7 +48,12 @@ def run(dll, root):
         return
     result = root / "测试 结果"
     try:
-        subprocess.run([*launch, "--smoke", source, result], timeout=58, check=True)
+        command = [*launch, "--smoke", source, result]
+        if os.getenv("FLYPIN_TEST_QUESTIONS")=="1":
+            from queue_fixture import run_queue
+            run_queue(command)
+        else:
+            subprocess.run(command, timeout=58, check=True)
     finally:
         if (result / "failure.txt").exists():
             print((result / "failure.txt").read_text(encoding="utf8"))
