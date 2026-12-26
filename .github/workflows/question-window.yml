@@ -32,6 +32,8 @@ jobs:
       - run: dotnet publish prototypes/Save -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app
       - run: python prototypes/Save/check_publish.py artifacts/app ${{ matrix.rid }}
       - if: runner.os != 'Linux'
+        env:
+          FLYPIN_TEST_CONTEXT_MENU: "1"
         run: python prototypes/Save/verify.py artifacts/app/${{ matrix.app }}
 
       - if: runner.os == 'Linux'

@@ -188,6 +188,8 @@ internal class Program : Application
                     {
                         if (Environment.GetEnvironmentVariable("FLYPIN_TEST_PIN") == "1")
                             await window.VerifyPins(Path.GetFullPath(args[2]));
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_CONTEXT_MENU") == "1")
+                            await window.VerifyEditorMenu(Path.GetFullPath(args[2]));
                         if (Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTIONS") == "1")
                             await window.VerifyQuestions(Path.GetFullPath(args[2]));
                         await ShortcutChecks.VerifyChannel();

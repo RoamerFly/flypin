@@ -61,6 +61,8 @@ def run(dll, root):
         result_text = (result/"questions.txt").read_text(encoding="utf8")
         assert result_text.startswith("PASS two attachments")
         print(result_text)
+        if os.getenv("FLYPIN_TEST_CONTEXT_MENU")=="1":
+            print((result/"native-menu.txt").read_text(encoding="utf8"))
         moved = result/"移动后"/"env"/"data"
         assert not (result/"移动前").exists()
         for path in (moved/"导出 图片"/"迁移前.jpg", moved/"收藏"/"迁移后.jpg"):

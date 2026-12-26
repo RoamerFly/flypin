@@ -1,9 +1,52 @@
 using Avalonia.Interactivity;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input.Platform;
 
 namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    internal async Task VerifyEditorMenu(string output)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()))
+            throw new IOException("Native menu input requires an isolated desktop runner");
+        Activate();
+        await Task.Delay(500);
+        string original = Stem.Text ?? "";
+        var clipboard = Clipboard ?? throw new IOException("No test clipboard");
+        const string marker = "测试替换 图像";
+        await clipboard.SetTextAsync(marker);
+        async Task Choose(string label)
+        {
+            if (!IsActive) throw new IOException("Inactive editor before " + label);
+            var field = Stem.PointToScreen(new Point(24, Stem.Bounds.Height/2));
+            await ShortcutChecks.ClickFixture(field, TryGetPlatformHandle()!.Handle, right: true);
+            var menu = Stem.ContextMenu!;
+            var action = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == label);
+            if (!menu.IsOpen || !action.IsEffectivelyVisible || !action.IsEnabled || action.Bounds.Width <= 0)
+                throw new IOException($"Menu {label} open={menu.IsOpen} visible={action.IsEffectivelyVisible} enabled={action.IsEnabled}");
+            var point = action.PointToScreen(new Point(action.Bounds.Width/2, action.Bounds.Height/2));
+            var popup = TopLevel.GetTopLevel(action) ?? throw new IOException("No menu surface");
+            await ShortcutChecks.ClickFixture(point, popup.TryGetPlatformHandle()!.Handle);
+            if (menu.IsOpen) throw new IOException("Menu stayed open after " + label);
+        }
+        Stem.Focus();
+        Stem.SelectAll();
+        await Choose("粘贴");
+        if (Stem.Text != marker) throw new IOException("Paste did not replace selection");
+        await Choose("全选");
+        if (Stem.SelectedText != marker) throw new IOException("Select all did not select pasted text");
+        await Choose("剪切");
+        if (!string.IsNullOrEmpty(Stem.Text) || await clipboard.TryGetTextAsync() != marker)
+            throw new IOException("Cut did not update field and clipboard");
+        await Choose("撤销");
+        if (Stem.Text != marker) throw new IOException("Undo did not recover text");
+        Stem.Text = original;
+        File.WriteAllText(Path.Combine(output, "native-menu.txt"), "PASS native right click, paste, select all, cut and undo");
+    }
+
     internal static void VerifyMovedPlaces(string source, string output)
     {
         string previous = Portable.Data;

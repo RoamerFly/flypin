@@ -45,24 +45,24 @@ internal static class ShortcutChecks
     [DllImport(CG)] private static extern uint CGMainDisplayID();
     [DllImport(CG)] private static extern nuint CGDisplayPixelsWide(uint display);
 
-    internal static async Task ClickFixture(PixelPoint position, nint expected, bool external = false)
+    internal static async Task ClickFixture(PixelPoint position, nint expected, bool external = false, bool right = false)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             throw new InvalidOperationException("Expected disposable desktop");
         if (OperatingSystem.IsWindows())
         {
             if (!SetCursorPos(position.X, position.Y)) throw new IOException("Cannot point at test window");
-            mouse_event(2, 0, 0, 0, 0);
-            mouse_event(4, 0, 0, 0, 0);
+            mouse_event(right ? 8u : 2u, 0, 0, 0, 0);
+            mouse_event(right ? 16u : 4u, 0, 0, 0, 0);
         }
         else if (OperatingSystem.IsMacOS())
         {
             Console.WriteLine($"Mac event access {CGPreflightPostEventAccess()}");
-            foreach (uint type in new uint[] { 5, 1, 2 })
+            foreach (uint type in right ? new uint[] { 5, 3, 4 } : new uint[] { 5, 1, 2 })
             {
-                var evt = CGEventCreateMouseEvent(0, type, new CursorPoint { X=position.X, Y=position.Y }, 0);
+                var evt = CGEventCreateMouseEvent(0, type, new CursorPoint { X=position.X, Y=position.Y }, right ? 1u : 0u);
                 if (evt == 0) throw new IOException("Cannot create click");
-                if (type is 1 or 2) CGEventSetIntegerValueField(evt, 1, 1); // single click
+                if (type != 5) CGEventSetIntegerValueField(evt, 1, 1); // single click
                 CGEventPost(0, evt);
                 CFRelease(evt);
                 if (type == 5)
@@ -75,7 +75,7 @@ internal static class ShortcutChecks
                     CFRelease(sample);
                     Console.WriteLine($"Mac pointer {actual.X},{actual.Y} targeting {position}");
                 }
-                if (type == 1) await Task.Delay(80);
+                if (type is 1 or 3) await Task.Delay(80);
             }
         }
         await Task.Delay(600);
