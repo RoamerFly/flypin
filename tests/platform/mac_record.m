@@ -1,0 +1,104 @@
+// macOS 15: record only our generated test window and verify capture completion.
+#import <Cocoa/Cocoa.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <AVFoundation/AVFoundation.h>
+
+static void check(BOOL success, NSString *reason) {
+    if (!success) {
+        NSLog(@"P05 FAIL %@", reason);
+        exit(1);
+    }
+}
+
+static void pump(double seconds) {
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+static void waitFor(BOOL (^condition)(void)) {
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:15];
+    while (!condition() && limit.timeIntervalSinceNow > 0) pump(0.02);
+    check(condition(), @"ScreenCaptureKit callback timeout");
+}
+
+@interface Recorder : NSObject <SCRecordingOutputDelegate, SCStreamDelegate>
+@property(atomic) BOOL started;
+@property(atomic) BOOL finished;
+@end
+
+@implementation Recorder
+- (void)recordingOutputDidStartRecording:(SCRecordingOutput *)output {
+    self.started = YES;
+}
+- (void)recordingOutputDidFinishRecording:(SCRecordingOutput *)output {
+    self.finished = YES;
+}
+- (void)recordingOutput:(SCRecordingOutput *)output didFailWithError:(NSError *)error {
+    check(NO, error.localizedDescription);
+}
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    check(NO, error.localizedDescription);
+}
+@end
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc != 2 || !getenv("GITHUB_ACTIONS")) return 2;
+        [NSApplication sharedApplication];
+        [NSApp finishLaunching];
+        check(CGPreflightScreenCaptureAccess(), @"Missing screen permission");
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80,60,320,160)
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        window.hasShadow = NO;
+        window.backgroundColor = NSColor.blackColor;
+        [window orderFrontRegardless];
+        [window display];
+        pump(0.4);
+        NSInteger number = window.windowNumber;
+        __block SCWindow *target = nil;
+        [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+            completionHandler:^(SCShareableContent *list, NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    check(list != nil, error.localizedDescription);
+                    for (SCWindow *item in list.windows)
+                        if (item.windowID == number) target = item;
+                    check(target != nil, @"Test window missing");
+                });
+            }];
+        waitFor(^BOOL{ return target != nil; });
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+        SCStreamConfiguration *config = [SCStreamConfiguration new];
+        config.width = 320;
+        config.height = 160;
+        config.minimumFrameInterval = CMTimeMake(1, 20);
+        config.showsCursor = NO;
+        config.ignoreShadowsSingleWindow = YES;
+        config.capturesAudio = NO;
+        Recorder *delegate = [Recorder new];
+        SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:delegate];
+        SCRecordingOutputConfiguration *file = [SCRecordingOutputConfiguration new];
+        file.outputURL = [NSURL fileURLWithPath:@(argv[1])];
+        file.outputFileType = AVFileTypeMPEG4;
+        file.videoCodecType = AVVideoCodecTypeH264;
+        SCRecordingOutput *output = [[SCRecordingOutput alloc] initWithConfiguration:file delegate:delegate];
+        NSError *error = nil;
+        BOOL added = [stream addRecordingOutput:output error:&error];
+        check(added, error.localizedDescription);
+        [stream startCaptureWithCompletionHandler:^(NSError *failure) {
+            check(failure == nil, failure.localizedDescription);
+        }];
+        waitFor(^BOOL{ return delegate.started; });
+        for (int i = 0; i < 60; ++i) {
+            BOOL bright = (i >= 12 && i < 22) || (i >= 36 && i < 46);
+            CGFloat intensity = (bright ? .90 : .04) + .04 * (i % 2);
+            window.backgroundColor = [NSColor colorWithWhite:intensity alpha:1];
+            [window display];
+            pump(0.05);
+        }
+        [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
+            check(failure == nil, failure.localizedDescription);
+        }];
+        waitFor(^BOOL{ return delegate.finished; });
+        puts("P05 ScreenCaptureKit finished writing single-window MP4");
+    }
+    return 0;
+}

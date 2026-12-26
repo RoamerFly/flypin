@@ -1,0 +1,38 @@
+name: Desktop media probes
+on:
+  push:
+    branches: [ci/media-probes]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          uname -m
+          python -m pip install imageio-ffmpeg
+          clang -fobjc-arc -framework Cocoa -framework AVFoundation -framework CoreMedia -framework ScreenCaptureKit -framework CoreGraphics tests/platform/mac_record.m -o "$RUNNER_TEMP/recorder"
+          "$RUNNER_TEMP/recorder" "$RUNNER_TEMP/recording.mp4"
+          python tests/platform/check_record.py "$RUNNER_TEMP/recording.mp4" --ffmpeg "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-xserver-utils ffmpeg pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon
+          bash tests/platform/run-record.sh --audio
