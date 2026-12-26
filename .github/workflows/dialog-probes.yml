@@ -1,0 +1,44 @@
+name: Native modal probes
+on:
+  push:
+    branches: [ci/dialog-probes]
+permissions:
+  contents: read
+jobs:
+  appkit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          uname -m
+          clang -fobjc-arc -framework Cocoa tests/platform/mac_modal.m -o "$RUNNER_TEMP/modal"
+          "$RUNNER_TEMP/modal"
+  gtk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends weston xvfb xauth gir1.2-gtk-3.0 python3-gi fonts-noto-cjk
+          export FLYPIN_UI_FIXTURE=1
+          xvfb-run -a env GDK_BACKEND=x11 /usr/bin/python3 tests/platform/gtk_modal.py X11
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          export WAYLAND_DISPLAY=wayland-flypin
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 &
+          compositor=$!
+          trap 'kill "$compositor"' EXIT
+          for attempt in {1..50}; do
+            if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+            sleep 0.1
+          done
+          GDK_BACKEND=wayland /usr/bin/python3 tests/platform/gtk_modal.py Wayland
