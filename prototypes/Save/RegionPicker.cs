@@ -96,7 +96,7 @@ internal sealed class RegionPicker : Control
     }
 
     internal static async Task<PixelRect?> Select(SKBitmap frame, PixelRect display,
-        Action<int>? switchScreen = null, bool allowCombined = false, bool combined = false)
+        Action<int>? switchScreen = null, bool allowCombined = false, bool combined = false, CancellationToken revoked = default)
     {
         var origin = display.Position;
         bool manual = OperatingSystem.IsMacOS() || switchScreen != null;
@@ -154,6 +154,9 @@ internal sealed class RegionPicker : Control
         else if (manual) Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
         host.Activate();
         picker.Focus();
+        using var registration = revoked.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (host.IsVisible) host.Close();
+        }));
         return await done.Task;
     }
 }

@@ -29,10 +29,11 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg util-linux x11-xserver-utils pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon python3-gi python3-pil gir1.2-gtk-3.0 fonts-dejavu-core x11-utils libxtst6 openbox xdotool xvfb xauth fonts-noto-cjk libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1
+          sudo apt-get install -y --no-install-recommends ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin x11-xserver-utils pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon python3-gi python3-pil gir1.2-gtk-3.0 fonts-dejavu-core x11-utils libxtst6 openbox xdotool xvfb xauth fonts-noto-cjk libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1
           dbus-run-session -- timeout 30 /usr/bin/python3 prototypes/Save/portal_fixture.py dotnet prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
           dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained true -o /tmp/save-linux
           python prototypes/Save/check_publish.py /tmp/save-linux linux-x64
+          timeout 90 /usr/bin/python3 -Bu prototypes/Save/verify_cast.py /tmp/save-linux/FlyPin.Save
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- python prototypes/Save/verify.py /tmp/save-linux/FlyPin.Save
           python prototypes/Save/verify_rules.py /tmp/save-linux
           python prototypes/Save/verify_pin.py /tmp/save-linux
@@ -143,7 +144,7 @@ jobs:
           if [[ "${{ matrix.desktop }}" == KDE ]]; then
             packages="xvfb xauth xdotool x11-utils kwin-wayland xdg-desktop-portal-kde qtwayland5 plasma-framework plasma-workspace"
           fi
-          sudo apt-get install -y --no-install-recommends $packages python3-gi gir1.2-gtk-3.0 dbus-daemon pipewire wireplumber xdg-desktop-portal fonts-noto-cjk libxkbcommon0
+          sudo apt-get install -y --no-install-recommends $packages gstreamer1.0-plugins-base gstreamer1.0-pipewire python3-gi gir1.2-gtk-3.0 dbus-daemon pipewire wireplumber xdg-desktop-portal fonts-noto-cjk libxkbcommon0
       - name: Exercise the editor on the nested Wayland desktop
         env:
           FLYPIN_RULES: ${{ runner.temp }}/flypin-wayland/env/desktop

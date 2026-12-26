@@ -88,7 +88,7 @@ internal static partial class DesktopCapture
 
     // BGRX capture does not define alpha. Skia may copy those bytes during an
     // unscaled draw even for an opaque source, leaving the entire PNG transparent.
-    private static SKBitmap MakeOpaque(SKBitmap bitmap)
+    internal static SKBitmap MakeOpaque(SKBitmap bitmap)
     {
         var pixels = bitmap.GetPixelSpan();
         for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;

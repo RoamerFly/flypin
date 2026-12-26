@@ -109,6 +109,11 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
         2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard|pointer|surface@.*commit)|set_input_region|set_app_id|Exception|Traceback|Error|Failed' >&2)
     python verify_scroll.py bin/Release/net10.0/FlyPin.Save.dll
     dbus-run-session -- timeout 40 /usr/bin/python3 portal_fixture.py --window dotnet bin/Release/net10.0/FlyPin.Save.dll
+    # Leave the system picker unanswered and verify that the client cancels.
+    result=$(timeout 22 dotnet bin/Release/net10.0/FlyPin.Save.dll --probe-window-cast 2>&1) || { echo "$result"; exit 1; }
+    echo "$result"
+    grep -Fxq 'ScreenCast Start' <<<"$result"
+    grep -Exq 'cancelled|declined' <<<"$result"
     exit
 fi
 /usr/bin/python3 wayland_probe.py

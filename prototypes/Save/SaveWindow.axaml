@@ -28,8 +28,11 @@
       </StackPanel>
       <CheckBox x:Name="GlobalF1" Grid.Column="1" HorizontalAlignment="Right" Margin="0,0,18,0"
                 VerticalAlignment="Center" Content="全局 F1"/>
-      <Button x:Name="CopyCommand" Grid.Column="1" HorizontalAlignment="Right" Margin="0,0,12,0"
-              Click="CopyCaptureCommand" IsVisible="False">复制截图命令</Button>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,12,0" Spacing="10">
+        <CheckBox x:Name="WindowSharing" IsVisible="False" Content="自动长截图"
+                  ToolTip.Tip="开始长截图时由系统选择一个共享窗口，结束后停止共享。取消勾选可逐帧截图。"/>
+        <Button x:Name="CopyCommand" Click="CopyCaptureCommand" IsVisible="False">复制截图命令</Button>
+      </StackPanel>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
         <Button x:Name="RecoverPins" Click="RestoreInteraction" IsVisible="False" Width="100">找回贴图</Button>
         <Button Click="ChooseImage">打开图片</Button>

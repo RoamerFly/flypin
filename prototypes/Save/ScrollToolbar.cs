@@ -23,13 +23,13 @@ internal static class ScrollToolbar
     }
 
     internal static async Task<SKBitmap?> Run(ScrollSession session, PixelRect area, PixelRect region,
-        PixelSize desktop, double scale, bool horizontal)
+        PixelSize desktop, double scale, bool horizontal, WindowCast? cast = null)
     {
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
         var position = Placement(area, target, scale);
-        bool manual = DesktopCapture.UsesPortal || !position.HasValue || desktop != area.Size;
+        bool manual = cast == null && (DesktopCapture.UsesPortal || !position.HasValue || desktop != area.Size);
         var status = new TextBlock {
-            Text = horizontal ? "向左或向右缓慢滚动" : "向上或向下缓慢滚动",
+            Text = cast != null ? "正在共享窗口 · 请慢滚" : horizontal ? "向左或向右缓慢滚动" : "向上或向下缓慢滚动",
             Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
@@ -55,7 +55,7 @@ internal static class ScrollToolbar
             Background = Brush.Parse("#173E3B"), Content = grid,
             Position = position ?? area.Position
         };
-        using var stop = new CancellationTokenSource();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cast?.Revoked ?? default);
         bool accepted = false, take = false, closed = false;
         void Complete() { accepted = true; stop.Cancel(); }
         done.Click += (_, _) => Complete();
@@ -86,8 +86,8 @@ internal static class ScrollToolbar
                     bool cut = trim.IsChecked == true;
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(90));
-                    using var frame = await GrabNext(area, target, desktop, region, timeout.Token);
-                    if (frame == null) { status.Text = "已取消，可重试"; continue; }
+                    using var frame = await GrabNext(area, target, desktop, region, cast, timeout.Token);
+                    if (frame == null) { if (manual) status.Text = "已取消，可重试"; continue; }
                     int previous = session.Position;
                     int? delta = await Task.Run(() => session.Append(frame, cut), token);
                     if (delta is int shift && include.IsChecked == true)
@@ -104,6 +104,7 @@ internal static class ScrollToolbar
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    if (cast != null) throw;
                     status.Text = ex.Message;
                     ToolTip.SetTip(status, ex.Message);
                     manual = true;
@@ -118,6 +119,7 @@ internal static class ScrollToolbar
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally { if (!closed) bar.Close(); }
+        if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束，原图已保留。");
         if (!accepted) return null;
         var result = session.Finish();
         if (include.IsChecked == true) pointer.Draw(result);
@@ -125,11 +127,11 @@ internal static class ScrollToolbar
     }
 
     private static async Task<SKBitmap?> GrabNext(PixelRect area, PixelRect target, PixelSize size,
-        PixelRect region, CancellationToken token)
+        PixelRect region, WindowCast? cast, CancellationToken token)
     {
         if (!OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal && size == area.Size)
             return await DesktopCapture.Grab(target, false, token);
-        using var frame = await DesktopCapture.Grab(area, false, token);
+        using var frame = cast == null ? await DesktopCapture.Grab(area, false, token) : await cast.Read(false,token);
         if (frame == null) return null;
         using var crop = new SKBitmap();
         if (frame.Width != size.Width || frame.Height != size.Height ||

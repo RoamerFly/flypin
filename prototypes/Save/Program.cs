@@ -33,6 +33,13 @@ internal class Program : Application
             }
             return 0;
         }
+        if (OperatingSystem.IsLinux() && args is ["--probe-window-cast"])
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            try { return ProbeCast(timeout.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { Console.WriteLine("cancelled"); return 0; }
+            catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+        }
         if (OperatingSystem.IsLinux() && args is ["--probe-portal"])
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -67,6 +74,15 @@ internal class Program : Application
         return builder.StartWithClassicDesktopLifetime(args);
     }
 
+    private static async Task<int> ProbeCast(CancellationToken cancel)
+    {
+        await using var session = await WindowCast.Open(cancel, () => Console.Error.WriteLine("ScreenCast Start"));
+        if (session == null) { Console.WriteLine("declined"); return 0; }
+        using var frame = await session.Read(true,cancel) ?? throw new IOException("No window frame");
+        Console.WriteLine($"window {frame.Width}x{frame.Height}");
+        return 0;
+    }
+
     public override void Initialize()
     {
         Styles.Add(new FluentTheme());
@@ -78,7 +94,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
+            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -130,6 +146,12 @@ internal class Program : Application
                     if (!smoke) return;
                     long opened = Startup.ElapsedMilliseconds;
                     await Task.Delay(500);
+                    if (args[0] is "--cast-scroll-smoke" or "--cast-revoke-smoke")
+                    {
+                        await window.VerifyWindowScroll(Path.GetFullPath(args[2]), args[0] == "--cast-revoke-smoke");
+                        desktop.Shutdown(0);
+                        return;
+                    }
                     if (args[0] == "--external-smoke")
                     {
                         await window.VerifyExternalDesktop(Path.GetFullPath(args[2]));

@@ -51,7 +51,7 @@ public partial class SaveWindow : Window
         Format.SelectionChanged += (_, _) => UpdatePreview();
         PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
-        CopyCommand.IsVisible = DesktopCapture.UsesPortal;
+        CopyCommand.IsVisible = WindowSharing.IsVisible = DesktopCapture.UsesPortal;
         Closing += (_, _) => {
             shortcut?.Dispose();
             shortcut = null;
@@ -174,12 +174,17 @@ public partial class SaveWindow : Window
                 var display = displays[current];
                 var area = fixture ?? (combined ? DesktopCapture.Combined(displays) : display);
                 using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(90));
-                using var frame = await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token);
+                bool automatic = DesktopCapture.UsesPortal && horizontal.HasValue && WindowSharing.IsChecked == true;
+                await using var cast = automatic ? await WindowCast.Open(timeout.Token) : null;
+                if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
+                using var frame = cast == null ? await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token)
+                    : await cast.Read(true, timeout.Token);
                 if (frame == null || closed) return;
                 int? change = null;
                 var region = select == null ? await RegionPicker.Select(frame, display,
-                    multiple ? step => change = step : null, allowCombined, combined)
+                    multiple ? step => change = step : null, allowCombined, combined, cast?.Revoked ?? default)
                     : select(new PixelSize(frame.Width, frame.Height));
+                if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
                 if ((change != null || region != null) && !DesktopCapture.UsesPortal &&
                     !DesktopCapture.Displays(Screens).Areas.SequenceEqual(displays))
                     throw new IOException("显示器布局已变化，请重新截图。");
@@ -194,7 +199,7 @@ public partial class SaveWindow : Window
                     continue;
                 }
                 if (region is PixelRect r && !closed)
-                    await UseSelection(frame, area, r, horizontal, record);
+                    await UseSelection(frame, area, r, horizontal, record, cast);
                 return;
             }
         }
@@ -205,7 +210,7 @@ public partial class SaveWindow : Window
         }
     }
 
-    private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record)
+    private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record, WindowCast? cast)
     {
         if (record)
         {
@@ -228,7 +233,7 @@ public partial class SaveWindow : Window
             part.Dispose();
             frame.Dispose();
             var result = await ScrollToolbar.Run(session, area, r, size,
-                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across);
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across, cast);
             if (result == null) return;
             SetSource(result, across);
         }
