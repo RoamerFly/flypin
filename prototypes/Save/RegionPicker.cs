@@ -103,19 +103,24 @@ internal sealed class RegionPicker : Control
             new Vector(96,96), pixels.RowBytes);
         var host = new Window {
             Title = "选择截图区域", ShowInTaskbar = false, Topmost = true,
-            WindowDecorations = WindowDecorations.None, Position = origin, WindowState = WindowState.FullScreen
+            WindowDecorations = WindowDecorations.None, Position = origin,
+            // A native macOS fullscreen Space consumes Escape while entering or
+            // leaving fullscreen, keeping the capture task alive behind it.
+            WindowState = OperatingSystem.IsMacOS() ? WindowState.Normal : WindowState.FullScreen
         };
         // Some X11 sessions have no window manager to honor the fullscreen hint.
-        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
+        if ((OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal) &&
             host.Screens.ScreenFromPoint(origin) is { } screen)
         {
+            host.WindowStartupLocation = WindowStartupLocation.Manual;
             host.Width = screen.Bounds.Width / screen.Scaling;
             host.Height = screen.Bounds.Height / screen.Scaling;
         }
         var done = new TaskCompletionSource<PixelRect?>(TaskCreationOptions.RunContinuationsAsynchronously);
         PixelRect? result = null;
         void Accept(PixelRect rect) { result = rect; host.Close(); }
-        host.Content = new RegionPicker(image, Accept);
+        var picker = new RegionPicker(image, Accept) { Focusable = true };
+        host.Content = picker;
         host.Closed += (_, _) => done.TrySetResult(result);
         host.KeyDown += (_, e) => {
             if (e.Key == Key.Escape) host.Close();
@@ -123,6 +128,7 @@ internal sealed class RegionPicker : Control
         };
         host.Show();
         host.Activate();
+        picker.Focus();
         return await done.Task;
     }
 }

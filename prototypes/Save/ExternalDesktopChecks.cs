@@ -11,7 +11,7 @@ public partial class SaveWindow
 {
     // Native CI clients report their own input and foreground state. Never
     // send test events to a user desktop or rely on FlyPin's focus flag alone.
-    internal async Task VerifyExternalDesktop()
+    internal async Task VerifyExternalDesktop(string folder)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()))
@@ -21,6 +21,11 @@ public partial class SaveWindow
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true
         };
+        void Trace(string message)
+        {
+            Console.WriteLine(message);
+            File.AppendAllText(Path.Combine(folder, "external.txt"), message + Environment.NewLine);
+        }
         Hide();
         using var target = Process.Start(launch) ?? throw new IOException("Cannot start native receiver");
         target.StandardInput.AutoFlush = true;
@@ -29,7 +34,7 @@ public partial class SaveWindow
         {
             await target.StandardInput.WriteLineAsync("state");
             string[] data = (await target.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) ?? "").Split(' ');
-            Console.WriteLine("Native receiver PID/window/presses/foreground: " + string.Join(" ", data));
+            Trace("Native receiver PID/window/presses/foreground: " + string.Join(" ", data));
             if (data.Length != 4 || int.Parse(data[0]) != target.Id || int.Parse(data[2]) != expected ||
                 (active && data[3] != "1")) throw new IOException("Unexpected receiver state");
             var id = nint.Parse(data[1]);
@@ -70,7 +75,7 @@ public partial class SaveWindow
             await Press(1, 1, true);
             pin.Recover(0);
             await Press(2, 1, false);
-            Console.WriteLine("PASS cross-process clicks pin / native app / pin");
+            Trace("PASS cross-process clicks pin / native app / pin");
             pin.Close();
 
             GlobalF1.IsChecked = true;
@@ -89,13 +94,17 @@ public partial class SaveWindow
                 ShortcutChecks.TestKey(0x70, 0x3b, 0x7a);
                 await WaitFor(() => lifetime.Windows.Any(w => w.Content is RegionPicker && w.IsActive), "foreground F1 picker");
                 await Task.Delay(650);
+                var picker = lifetime.Windows.Single(w => w.Content is RegionPicker);
+                Trace($"Picker active={picker.IsActive} position={picker.Position} bounds={picker.Bounds} state={picker.WindowState} focus={picker.IsKeyboardFocusWithin}");
+                if (!picker.IsActive) throw new IOException("Picker lost activation");
+                picker.KeyDown += (_, key) => Trace("Picker received " + key.Key);
                 if (cancel) ShortcutChecks.TestKey(0x1b, 0x01, 0x35);
                 else ShortcutChecks.TestKey(0x0d, 0x1c, 0x24);
                 await WaitFor(() => !capturing && IsVisible, "return from picker");
                 if (cancel)
                 {
                     if (source != original) throw new IOException("Escape changed editor content");
-                    Console.WriteLine("PASS foreign foreground F1 and Escape preserved original");
+                    Trace("PASS foreign foreground F1 and Escape preserved original");
                 }
             }
             if (source == null || source == original || source.Width < 640 || source.Height < 360)
@@ -108,7 +117,11 @@ public partial class SaveWindow
                     Math.Abs(color.Blue-170) > 24 || color.Alpha != 255)
                     throw new IOException($"Unexpected foreground color at {x},{y}: {color}");
             }
-            Console.WriteLine($"PASS foreign foreground F1 and Enter captured native target {source.Width}x{source.Height}");
+            Folder.Text = folder;
+            Format.SelectedIndex = 0;
+            Stem.Text = "foreground";
+            WriteImage();
+            Trace($"PASS foreign foreground F1 and Enter captured native target {source.Width}x{source.Height}");
         }
         finally
         {

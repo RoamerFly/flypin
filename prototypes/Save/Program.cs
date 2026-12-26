@@ -124,7 +124,7 @@ internal class Program : Application
                     await Task.Delay(500);
                     if (args[0] == "--external-smoke")
                     {
-                        await window.VerifyExternalDesktop();
+                        await window.VerifyExternalDesktop(Path.GetFullPath(args[2]));
                         desktop.Shutdown(0);
                         return;
                     }
