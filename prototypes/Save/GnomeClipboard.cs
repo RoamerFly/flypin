@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Avalonia.Controls;
 
 namespace FlyPin.Desktop;
 
@@ -7,12 +6,6 @@ namespace FlyPin.Desktop;
 // Only send bytes on stdin. Never put clipboard data in argv or a temporary file.
 internal static class GnomeClipboard
 {
-    internal static bool Required(Window window) =>
-        OperatingSystem.IsLinux() &&
-        window.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland" &&
-        (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "")
-            .Split(':').Contains("GNOME", StringComparer.OrdinalIgnoreCase);
-
     internal static async Task Publish(string mime, byte[] bytes)
     {
         var helper = Path.Combine(AppContext.BaseDirectory, "env", "bin", "wl-copy");

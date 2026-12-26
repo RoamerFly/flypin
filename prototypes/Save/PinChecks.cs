@@ -148,7 +148,7 @@ public partial class SaveWindow
             files.Add(await StorageProvider.TryGetFileFromPathAsync(new Uri(path)) ?? throw new IOException("Missing fixture file"));
         }
         Console.WriteLine($"File sender active={IsActive}");
-        if (GnomeClipboard.Required(this))
+        if (PinInput.IsGnomeWayland(this))
         {
             var uris = string.Concat(files.Select(item => item.Path.AbsoluteUri + "\r\n"));
             await GnomeClipboard.Publish("text/uri-list", System.Text.Encoding.UTF8.GetBytes(uris));

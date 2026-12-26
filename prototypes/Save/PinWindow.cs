@@ -164,13 +164,29 @@ internal sealed class PinWindow : Window
         catch (Exception ex) { report(ex.Message); return; }
         IsHitTestVisible = false;
         Opacity = .8;
+        // Mutter can retain pointer focus on the old mapped surface even
+        // after the empty input region has been committed. Remapping forces
+        // it to pick the window underneath on the next click.
+        if (PinInput.IsGnomeWayland(this))
+        {
+            Hide();
+            Show();
+            try { PinInput.SetPassThrough(this, true); }
+            catch (Exception error)
+            {
+                IsHitTestVisible = true;
+                Opacity = 1;
+                report(error.Message);
+                return;
+            }
+        }
         report("已开启鼠标穿透，点击主窗口的“找回贴图”恢复。");
     }
 
     internal async Task CopyBitmap()
     {
         var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
-        if (GnomeClipboard.Required(this))
+        if (PinInput.IsGnomeWayland(this))
         {
             await GnomeClipboard.Publish("image/png", Png());
             return;

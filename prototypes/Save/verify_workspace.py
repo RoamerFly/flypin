@@ -7,8 +7,6 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
-
 
 def run(*args):
     return sp.check_output(["xdotool", *map(str, args)], text=True, timeout=5).strip()
@@ -28,7 +26,13 @@ def wait_for(check, description):
 
 
 def locate(title):
-    return wait_for(lambda: run("search", "--onlyvisible", "--name", title).splitlines()[-1], title)
+    def find():
+        for line in sp.check_output(["xwininfo", "-root", "-tree"], text=True).splitlines():
+            if title in line:
+                xid = str(int(line.split()[0], 16))
+                if "IsViewable" in sp.check_output(["xwininfo", "-id", xid], text=True):
+                    return xid
+    return wait_for(find, title)
 
 
 def location(pin):
@@ -82,6 +86,7 @@ def check(app):
 
 
 if len(sys.argv) == 2:
+    from PIL import Image
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp) / "独立桌面"
         shutil.copytree(sys.argv[1], dest, ignore=shutil.ignore_patterns("env"))
@@ -108,4 +113,3 @@ elif len(sys.argv) == 3 and sys.argv[1] == "--child" and Path.cwd() == Path(sys.
             wm.wait(timeout=5)
 else:
     sys.exit("Expected a self-contained linux-x64 directory")
-

@@ -21,6 +21,12 @@ internal static class PinInput
     [DllImport("libXext.so.6")] private static extern void XShapeCombineMask(nint d, nint w,
         int kind, int x, int y, nint mask, int operation);
 
+    internal static bool IsGnomeWayland(Window window) =>
+        OperatingSystem.IsLinux() &&
+        window.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland" &&
+        (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "")
+            .Split(':').Contains("GNOME", StringComparer.OrdinalIgnoreCase);
+
     internal static void SetPassThrough(Window pin, bool enabled)
     {
         var native = pin.TryGetPlatformHandle();
