@@ -98,7 +98,8 @@ internal class Program : Application
                     if (shortcut) return;
                     if (smoke && args[0] == "--clipboard-smoke")
                     {
-                        await window.CheckClipboard();
+                        if (args[1] == "files") await window.CheckFiles(Path.GetFullPath(args[2]));
+                        else await window.CheckClipboard();
                         desktop.Shutdown(0);
                         return;
                     }

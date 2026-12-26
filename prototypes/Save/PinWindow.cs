@@ -6,6 +6,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.Platform.Storage;
 
 namespace FlyPin.Desktop;
 
@@ -216,6 +217,16 @@ internal sealed class PinWindow : Window
         Close();
     }
 
+    internal static Bitmap ReadSnapshot(string path)
+    {
+        using var source = DesktopCapture.ReadImage(path);
+        using var png = source.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        using var stream = png.AsStream();
+        return new Bitmap(stream);
+    }
+
+    internal PixelSize SnapshotSize => bitmap.PixelSize;
+
     internal static void Restore(Action<PinWindow> add, Action<string> report)
     {
         if (!Directory.Exists(Store)) return;
@@ -226,8 +237,7 @@ internal sealed class PinWindow : Window
             {
                 if (new FileInfo(path).Length > 4096) throw new IOException("位置记录过大。");
                 var png = Path.ChangeExtension(path, ".png");
-                using var checkedImage = DesktopCapture.ReadImage(png);
-                add(new PinWindow(new Bitmap(png), report, key));
+                add(new PinWindow(ReadSnapshot(png), report, key));
             }
             catch (Exception ex) { report("跳过无法恢复的贴图。" + ex.Message); }
         }
@@ -244,6 +254,49 @@ public partial class SaveWindow
         pins.Add(pin);
         RecoverPins.IsVisible = true;
         pin.Closed += (_, _) => { pins.Remove(pin); RecoverPins.IsVisible = pins.Count != 0; };
+    }
+
+    private async void PastePins(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try { await PasteFromClipboard(); }
+        catch (Exception error) { Report(error.Message); }
+    }
+
+    private async Task PasteFromClipboard(string? testDirectory = null)
+    {
+        var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+        var items = (await clipboard.TryGetFilesAsync())?.ToArray();
+        if (items is { Length: > 0 })
+        {
+            int added = 0;
+            foreach (var item in items)
+            {
+                using (item)
+                {
+                    if (item is not IStorageFile || item.TryGetLocalPath() is not string path) continue;
+                    if (testDirectory != null && Path.GetDirectoryName(path) != testDirectory)
+                        throw new IOException("Unexpected clipboard file location");
+                    if (Path.GetExtension(path).ToLowerInvariant() is not
+                        (".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif")) continue;
+                    try
+                    {
+                        var snapshot = await Task.Run(() => PinWindow.ReadSnapshot(path));
+                        if (closed) { snapshot.Dispose(); return; }
+                        AddPin(new PinWindow(snapshot, Report));
+                        added++;
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            Report(added == 0 ? "没有可读取的图片文件。" : $"已贴出 {added} 张图片，跳过 {items.Length-added} 项。");
+            return;
+        }
+        if (testDirectory != null) throw new IOException("Clipboard did not contain files");
+        var image = await clipboard.TryGetBitmapAsync();
+        if (image == null) { Report("请先复制图片或图片文件。"); return; }
+        if (closed) { image.Dispose(); return; }
+        AddPin(new PinWindow(image, Report));
+        Report("已贴出剪贴板图片。");
     }
 
     private void PinCurrent(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

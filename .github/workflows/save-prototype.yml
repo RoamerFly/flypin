@@ -68,7 +68,7 @@ jobs:
           python -m pip install pillow pypdfium2==5.16.0
           dotnet build prototypes/Save -c Release
           sudo apt-get update -qq
-          packages="gnome-shell xdg-desktop-portal-gnome"
+          packages="gnome-shell xdg-desktop-portal-gnome xvfb xauth xdotool x11-utils"
           if [[ "${{ matrix.desktop }}" == KDE ]]; then
             packages="kwin-wayland xdg-desktop-portal-kde qtwayland5 plasma-framework plasma-workspace"
           fi

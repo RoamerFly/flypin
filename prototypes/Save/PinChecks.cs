@@ -3,6 +3,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using SkiaSharp;
+using Avalonia.Platform.Storage;
 
 namespace FlyPin.Desktop;
 
@@ -28,7 +29,7 @@ public partial class SaveWindow
                 throw new IOException("Clipboard dimensions, channels or alpha changed");
             return;
         }
-        throw new IOException("No bitmap received from pin");
+        throw new IOException($"No bitmap received from pin, reader active={IsActive}");
     }
 
     internal async Task VerifyPins(string output)
@@ -52,13 +53,53 @@ public partial class SaveWindow
         pin = pins.Single();
         pin.Activate();
         await Task.Delay(300);
+        Console.WriteLine($"Pin sender active={pin.IsActive}");
         await pin.CopyBitmap();
+        await ProbeChild(output, "pin");
+        Activate();
+        await Task.Delay(400);
+        string folder = Directory.CreateDirectory(Path.Combine(output, "文件 目录")).FullName;
+        var files = new List<IStorageItem>();
+        foreach (string name in new[] { "样图 一.png", "文档.txt", "样图 二.png" })
+        {
+            string path = Path.Combine(folder, name);
+            if (name.EndsWith(".txt")) File.WriteAllText(path, "skip");
+            else
+            {
+                using var image = new SKBitmap(files.Count == 0 ? 96 : 112, 58);
+                image.Erase(SKColors.Teal);
+                using var bytes = image.Encode(SKEncodedImageFormat.Png, 100);
+                File.WriteAllBytes(path, bytes.ToArray());
+            }
+            files.Add(await StorageProvider.TryGetFileFromPathAsync(new Uri(path)) ?? throw new IOException("Missing fixture file"));
+        }
+        Console.WriteLine($"File sender active={IsActive}");
+        await Clipboard!.SetFilesAsync(files);
+        await ProbeChild(output, "files");
+        Console.WriteLine("PASS external file list, two pins and skipped text file");
+        pin.Close();
+        if (pins.Count != 0 || Directory.EnumerateFiles(store).Any())
+            throw new IOException("Closed pin left saved data");
+        Console.WriteLine("PASS pin restore, cross-process clipboard RGBA and snapshot cleanup");
+    }
+
+    internal async Task CheckFiles(string output)
+    {
+        Activate();
+        await Task.Delay(500);
+        await PasteFromClipboard(Path.Combine(Path.GetDirectoryName(output)!, "文件 目录"));
+        if (!pins.Select(p => p.SnapshotSize.Width).Order().SequenceEqual(new[] { 96, 112 }))
+            throw new IOException($"File list created {pins.Count} pins");
+    }
+
+    private static async Task ProbeChild(string output, string mode)
+    {
         var reader = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
         if (Path.GetFileNameWithoutExtension(reader.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             reader.ArgumentList.Add(typeof(Program).Assembly.Location);
-        string probe = Path.Combine(output, "reader");
+        string probe = Path.Combine(output, "reader-" + mode);
         reader.ArgumentList.Add("--clipboard-smoke");
-        reader.ArgumentList.Add("pin");
+        reader.ArgumentList.Add(mode);
         reader.ArgumentList.Add(probe);
         using var client = Process.Start(reader) ?? throw new IOException("Clipboard reader failed to start");
         await client.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(16));
@@ -67,9 +108,5 @@ public partial class SaveWindow
             var log = Path.Combine(probe, "failure.txt");
             throw new IOException(File.Exists(log) ? File.ReadAllText(log) : "Clipboard reader exited with error");
         }
-        pin.Close();
-        if (pins.Count != 0 || Directory.EnumerateFiles(store).Any())
-            throw new IOException("Closed pin left saved data");
-        Console.WriteLine("PASS pin restore, cross-process clipboard RGBA and snapshot cleanup");
     }
 }

@@ -25,7 +25,24 @@ start pipewire
 start wireplumber
 if [[ $1 == GNOME ]]; then
     gnome-shell --version
-    start gnome-shell --headless --wayland --virtual-monitor 1280x720 --wayland-display "$WAYLAND_DISPLAY"
+    if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+        # A headless Mutter session has no physical keyboard. Nest only the
+        # compositor in a private X server to supply focus/keyboard events.
+        # Clients still have no DISPLAY and cannot fall back to X11.
+        Xvfb -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3>"$XDG_RUNTIME_DIR/display" &
+        pids+=("$!")
+        for i in {1..50}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .1; done
+        host=:$(cat "$XDG_RUNTIME_DIR/display")
+        [[ $host =~ ^:[0-9]+$ ]]
+        for i in {1..50}; do
+            if DISPLAY=$host xdpyinfo >/dev/null 2>&1; then break; fi
+            sleep .1
+        done
+        gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0' || true
+        start env DISPLAY="$host" GDK_BACKEND=x11 gnome-shell --nested --wayland --wayland-display "$WAYLAND_DISPLAY"
+    else
+        start gnome-shell --headless --wayland --virtual-monitor 1280x720 --wayland-display "$WAYLAND_DISPLAY"
+    fi
 else
     kwin_wayland --version
     start kwin_wayland --virtual --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
@@ -39,6 +56,18 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
     test -z "${DISPLAY:-}"
     cd ../../prototypes/Save
     gdbus wait --session --activate=org.freedesktop.portal.Desktop --timeout 25 org.freedesktop.portal.Desktop
+    if [[ $1 == GNOME ]]; then
+        sleep 2
+        host_window=$(DISPLAY=$host xdotool search --onlyvisible --class 'gnome-shell' | head -1 || true)
+        if [[ -z $host_window ]]; then
+            host_window=$(DISPLAY=$host xdotool search --onlyvisible --name 'Mutter|GNOME Shell' | head -1 || true)
+        fi
+        if [[ -n $host_window ]]; then DISPLAY=$host xdotool windowfocus "$host_window"; fi
+        DISPLAY=$host xdotool key Escape
+        # Deliver plain modifier events while the test windows gain focus.
+        (for i in {1..35}; do DISPLAY=$host xdotool key Control_L; sleep .5; done) &
+        pids+=("$!")
+    fi
     python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery
     python verify_scroll.py bin/Release/net10.0/FlyPin.Save.dll
     dbus-run-session -- timeout 40 /usr/bin/python3 portal_fixture.py --window dotnet bin/Release/net10.0/FlyPin.Save.dll

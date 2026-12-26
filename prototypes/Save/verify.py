@@ -16,7 +16,7 @@ def run(dll, root):
     original = source.read_bytes()
     result = root / "测试 结果"
     try:
-        subprocess.run(["dotnet", dll, "--smoke", source, result], timeout=35, check=True)
+        subprocess.run(["dotnet", dll, "--smoke", source, result], timeout=58, check=True)
     finally:
         if (result / "failure.txt").exists():
             print((result / "failure.txt").read_text(encoding="utf8"))
