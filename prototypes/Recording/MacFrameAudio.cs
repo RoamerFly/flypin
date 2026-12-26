@@ -11,6 +11,30 @@ internal sealed class MacFrameAudio : IDisposable
     private readonly MacMicrophone? microphone;
     private readonly bool system;
 
+    // Correlate the same 45 windows checked by the disposable desktop test.
+    // No PCM, device names or paths are included in this report.
+    private sealed class Peaks
+    {
+        private int offset;
+        private readonly int[] input = new int[45], mixed = new int[45];
+
+        internal void Observe(byte[] block, bool beforeMix)
+        {
+            if (offset >= 62400) return;
+            var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(block.AsSpan());
+            var values = beforeMix ? input : mixed;
+            for (int i = Math.Max(0, 19200 - offset); i < samples.Length && offset + i < 62400; i++)
+            {
+                int index = (offset + i - 19200) / 960;
+                values[index] = Math.Max(values[index], Math.Abs((int)samples[i]));
+            }
+            if (beforeMix) return;
+            offset += samples.Length;
+            if (offset >= 62400)
+                Console.Error.WriteLine($"AUDIO_PEAKS {string.Join(',', input)} {string.Join(',', mixed)}");
+        }
+    }
+
     internal MacFrameAudio(MacMicrophone? microphone = null, bool system = true)
     {
         this.microphone = microphone;
@@ -28,6 +52,8 @@ internal sealed class MacFrameAudio : IDisposable
         var block = new byte[Math.Min(frameBytes, 131072)];
         var pcm = new byte[48000 * 2 / RecordingExport.Fps];
         NetworkStream? sound = null;
+        var peaks = audio != null && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("FLYPIN_TEST_PEAKS") == "1" ? new Peaks() : null;
         try
         {
             while (true)
@@ -48,7 +74,9 @@ internal sealed class MacFrameAudio : IDisposable
                 if (audio == null) continue;
                 if (audio.system) await source.ReadExactlyAsync(pcm);
                 else Array.Clear(pcm);
+                peaks?.Observe(pcm, beforeMix: true);
                 if (audio.microphone != null) await audio.microphone.Mix(pcm, audio.system);
+                peaks?.Observe(pcm, beforeMix: false);
                 if (sound == null)
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
