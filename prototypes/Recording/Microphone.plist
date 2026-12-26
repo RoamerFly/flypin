@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>app.flypin.microphone</string>
+    <key>CFBundleName</key><string>FlyPin</string>
+    <key>NSMicrophoneUsageDescription</key><string>选用麦克风录屏时，FlyPin 需要录制你的声音。</string>
+</dict>
+</plist>

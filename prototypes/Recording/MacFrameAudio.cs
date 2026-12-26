@@ -8,8 +8,13 @@ internal sealed class MacFrameAudio : IDisposable
     private readonly Socket server = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
     internal string Input => "unix:" + Path.Combine(folder.FullName, "a");
 
-    internal MacFrameAudio()
+    private readonly MacMicrophone? microphone;
+    private readonly bool system;
+
+    internal MacFrameAudio(MacMicrophone? microphone = null, bool system = true)
     {
+        this.microphone = microphone;
+        this.system = system;
         try
         {
             server.Bind(new UnixDomainSocketEndPoint(Input[5..]));
@@ -39,7 +44,9 @@ internal sealed class MacFrameAudio : IDisposable
                     await video.WriteAsync(block.AsMemory(0, count));
                     remaining -= count;
                 }
-                await source.ReadExactlyAsync(pcm);
+                if (system) await source.ReadExactlyAsync(pcm);
+                else Array.Clear(pcm);
+                microphone?.Mix(pcm, system);
                 if (sound == null)
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));

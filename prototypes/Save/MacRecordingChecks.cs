@@ -73,6 +73,7 @@ public partial class SaveWindow
                 }
             }
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            string? mode = Environment.GetEnvironmentVariable("FLYPIN_TEST_MODE");
             foreach (var title in new[] { "开始录制", "继续录制" })
             {
                 var start = await Find(title);
@@ -81,8 +82,7 @@ public partial class SaveWindow
                 {
                     var audio = bar.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsVisible);
                     if (audio.SelectedIndex != 0) throw new IOException("Audio should be off initially");
-                    if (Environment.GetEnvironmentVariable("FLYPIN_TEST_SYSTEM_AUDIO") == "1")
-                        audio.SelectedIndex = 1;
+                    audio.SelectedIndex = mode switch { "--monitor" => 1, "--mic" => 2, "--mix" => 3, _ => 0 };
                 }
                 Click(start);
                 while (!start.IsEnabled)
@@ -97,6 +97,11 @@ public partial class SaveWindow
                 await Find("继续录制");
                 if (title == "开始录制")
                 {
+                    if (mode is "--mix" or "--mic")
+                    {
+                        Click(await Find("关闭麦克风"));
+                        await Find("开启麦克风");
+                    }
                     marker.Background = Brushes.Red;
                     await Task.Delay(900);
                     marker.Background = Brushes.Blue;

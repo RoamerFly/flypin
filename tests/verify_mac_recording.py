@@ -20,7 +20,7 @@ tool = app/"env/bin/ffmpeg"
 tool.parent.mkdir(exist_ok=True)
 shutil.copy2(get_ffmpeg_exe(), tool)
 tool.chmod(0o755)
-def check_tone(samples, offset):
+def check_tone(samples, offset, voiced=False):
     segment = samples[offset+32000:offset+51200]
     assert len(segment)==19200
     def amplitude(hz):
@@ -28,14 +28,24 @@ def check_tone(samples, offset):
                                      for f in (math.sin,math.cos))) / len(segment))
     a,b=amplitude(800),amplitude(1300)
     print("system tone 800 Hz and control 1300 Hz",a,b)
-    assert a>200 and a>10*b
+    voice=amplitude(1200)
+    print("mic tone 1200 Hz",voice,"expected",voiced)
+    assert (voice>1500 and voice>8*b) if voiced else voice<150
+    if system:
+        assert a>200 and a>10*b
+    elif not voiced:
+        assert max(map(abs,segment))<150
+        return
     # Independent amplitude windows detect silence hidden by an average.
     peaks=[max(map(abs,samples[i:i+960])) for i in range(offset+19200,offset+62400,960)]
     print("minimum 20ms peak", min(peaks))
     assert min(peaks)>200, peaks
 
 
-system = "--monitor" in sys.argv[2:]
+mode = sys.argv[2] if len(sys.argv)>2 else ""
+system = mode in ("--monitor","--mix")
+mic = mode in ("--mic","--mix")
+os.environ["FLYPIN_TEST_MIC"]="tone"
 with tempfile.TemporaryDirectory() as tmp:
     original = Path(tmp)/"input.png"
     Image.new("RGB", (80, 80), "purple").save(original)
@@ -51,7 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
         player = sp.Popen(["afplay",sound])
     try:
         result = sp.run([app/"FlyPin.Save", "--mac-record-smoke", original, target], timeout=95,
-                        env=dict(os.environ, FLYPIN_TEST_SYSTEM_AUDIO=str(int(system))))
+                        env=dict(os.environ, FLYPIN_TEST_MODE=mode))
     finally:
         if player:
             print("afplay status before cleanup",player.poll())
@@ -87,13 +97,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not list(target.glob(".FlyPin-*"))
     print("PASS ScreenCaptureKit crop, static frames, pause, resume and MP4 export")
 
-    if system:
+    if mode:
         samples = array("h",sp.check_output([tool,"-v","error","-xerror","-i",movie,"-vn","-ar","48000",
                                             "-ac","1","-f","s16le","-"],timeout=20))
         assert abs(len(samples)-len(colors)*4000)<=1024, (len(samples),len(colors))
         for index in (0,colors.index(2)):
-            check_tone(samples,index*4000)
-        print("PASS captured afplay on both sides of pause",len(samples))
+            check_tone(samples,index*4000,mic and index==0)
+        print("PASS audio on both sides of pause",len(samples))
     else:
         check=sp.run([tool,"-v","error","-i",movie,"-map","0:a:0","-f","null","-"],capture_output=True)
         assert check.returncode!=0 and b"matches no streams" in check.stderr,check.stderr
@@ -109,7 +119,13 @@ with tempfile.TemporaryDirectory() as tmp:
     worker = app/"env/recorder/FlyPin.Recording"
     session = Path(tmp)/"interrupted"
     args = [worker, session, "False", "--mac", "0", "0", width, height, width, height,
-            *(["--monitor"] if system else []), "--region", "80", "80", "320", "160"]
+            *([mode] if mode else []), "--region", "80", "80", "320", "160"]
+    if mic:
+        denial = sp.run([worker, Path(tmp)/"denied", *args[2:]], input="start\n", text=True,
+                        env=dict(os.environ, FLYPIN_TEST_MIC="deny"), capture_output=True, timeout=10)
+        assert denial.returncode==3 and "NO_MICROPHONE" in denial.stdout, denial
+        assert not list((Path(tmp)/"denied").rglob("*.mkv"))
+        print("PASS unavailable mic before first segment")
     with sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as proc:
         player = sp.Popen(["afplay",sound]) if system else None
         try:
@@ -123,6 +139,12 @@ with tempfile.TemporaryDirectory() as tmp:
             entries = sp.check_output(["ps", "-axo", "ppid=,pid=,comm="], text=True).splitlines()
             helper, = [int(parts[1]) for line in entries if len(parts:=line.split(None,2))==3
                        and parts[0]==str(proc.pid) and Path(parts[2]).name=="FlyPin.Capture"]
+            if mic:
+                microphone, = [int(parts[1]) for line in entries if len(parts:=line.split(None,2))==3
+                               and parts[0]==str(proc.pid) and Path(parts[2]).name=="FlyPin.Microphone"]
+                os.kill(microphone, signal.SIGKILL)
+                time.sleep(2.5)
+                assert proc.poll() is None
             os.kill(helper, signal.SIGKILL)
             assert proc.wait(timeout=8)==4
             assert "INTERRUPTED" in proc.stdout.read()
@@ -140,8 +162,12 @@ with tempfile.TemporaryDirectory() as tmp:
     decoded = sp.check_output([tool,"-v","error","-xerror","-i",session/"output.mp4",
                                "-vf","scale=1:1,format=gray","-fps_mode","passthrough","-f","rawvideo","-"])
     assert len(decoded)==count and count>=18, (count,len(decoded))
-    if system:
+    if mode:
         pcm=sp.check_output([tool,"-v","error","-i",session/"output.mp4","-vn","-ar","48000","-ac","1","-f","s16le","-"])
         assert abs(len(pcm)//2-count*4000)<=1024
-        check_tone(array("h",pcm),0)
+        check_tone(array("h",pcm),0,mic)
+        if mic:
+            assert count>=45, count
+            check_tone(array("h",pcm),(count-18)*4000)
+            print("PASS continues after losing microphone")
     print("PASS capture process loss and offline export")

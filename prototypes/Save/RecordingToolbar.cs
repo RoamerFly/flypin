@@ -59,11 +59,11 @@ internal static class RecordingToolbar
             Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
-        string[] labels = OperatingSystem.IsMacOS() ? ["不录声音", "系统声音"] : ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
+        string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
         string[] modes = ["", "--monitor", "--mic", "--mix"];
         var source = new ComboBox { Width = 138, ItemsSource = labels, SelectedIndex = 0,
             Background = Brushes.White, Foreground = Brush.Parse("#153631"), IsVisible = hasAudio };
-        ToolTip.SetTip(source, OperatingSystem.IsMacOS() ? "系统声音包括其他应用播放的声音。" : cast == null ? "录音来源 · 开始后可切换麦克风静音" :
+        ToolTip.SetTip(source, OperatingSystem.IsMacOS() ? "系统声音包括其他应用播放的声音。按 F8 暂停后可切换麦克风静音。" : cast == null ? "录音来源 · 开始后可切换麦克风静音" :
             "系统声音包含默认输出设备播放的所有应用声音。麦克风可在录制时静音。");
         var sound = new Button { Width = 138, IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Center };
         bool muted = false, micLost = false;
@@ -71,7 +71,7 @@ internal static class RecordingToolbar
         {
             sound.Content = muted ? "开启麦克风" : micLost ? "麦克风断开" : "关闭麦克风";
             sound.Background = Brush.Parse(muted || micLost ? "#FFDDD2" : "#EDF3F2");
-            if (OperatingSystem.IsWindows() && micLost)
+            if ((OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && micLost)
                 ToolTip.SetTip(sound, "检查麦克风连接，暂停后继续录制可重试。");
             else ToolTip.SetTip(sound, micLost ? "无法读取输入。请检查麦克风权限与连接，正在重试原设备。" : labels[source.SelectedIndex]);
         }
@@ -126,7 +126,7 @@ internal static class RecordingToolbar
             {
                 var response = child!.StandardOutput.ReadLineAsync();
                 reply = command is "export" or "pause" ? await response :
-                    await response.WaitAsync(TimeSpan.FromSeconds(15));
+                    await response.WaitAsync(TimeSpan.FromSeconds(command == "start" && OperatingSystem.IsMacOS() && source.SelectedIndex >= 2 ? 65 : 15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
             if (reply == "NO_MAC_MEDIA")
                 throw new IOException("无法开始有声录屏。请检查屏幕与系统音频录制权限及输出设备，或选择不录声音。");
@@ -251,7 +251,7 @@ internal static class RecordingToolbar
                 child.StandardInput.AutoFlush = true;
                 await Expect("READY");
             }
-            if (OperatingSystem.IsWindows() && hasAudio)
+            if ((OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && hasAudio)
             {
                 micLost = false;
                 if (source.SelectedIndex >= 2) UpdateMic();

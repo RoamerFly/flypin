@@ -1,6 +1,7 @@
 using System.Diagnostics;
 
 // Offline restore must never grant access to a capture backend.
+MacMicrophone? macMic = null;
 MacFrameAudio? macSound = null;
 bool mac = args.Length is 14 or 15 && args[2] == "--mac" && args[^5] == "--region";
 string helper = Path.Combine(AppContext.BaseDirectory, "FlyPin.Capture");
@@ -10,7 +11,7 @@ Task? transfer = null;
 if (mac)
 {
     if (!OperatingSystem.IsMacOS() || !File.Exists(helper) || !File.Exists(RecorderProcess.BundledEncoder) ||
-        (args.Length == 15 && args[9] != "--monitor") ||
+        (args.Length == 15 && args[9] is not ("--mic" or "--mix" or "--monitor")) ||
         !args[3..9].All(v => int.TryParse(v, out _))) return 2;
     displayBounds = args[3..9];
     args = [..args[..2], ..args[9..]];
@@ -179,6 +180,19 @@ try
         if (restoring && command is not ("recover" or "export" or "quit")) return 2;
         if (command == "start" && capture == null)
         {
+            if (mic && mac)
+            {
+                try
+                {
+                    macMic = new MacMicrophone(muted);
+                    await macMic.Ready;
+                }
+                catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                {
+                    Console.WriteLine("NO_MICROPHONE");
+                    return 3;
+                }
+            }
             string output = "";
             if (monitor && !windows && !mac)
             {
@@ -189,7 +203,7 @@ try
                     return 3;
                 }
             }
-            if (mic && !windows && microphoneName == null)
+            if (mic && !windows && !mac && microphoneName == null)
             {
                 try { microphoneName = desktop || window != null ? await MonitorRoute.DefaultMicrophone() : "flypin_mic.monitor"; }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
@@ -249,9 +263,9 @@ try
                 nextInput++;
             }
 #endif
-            if (mac && monitor)
+            if (mac && audio)
             {
-                macSound = new MacFrameAudio();
+                macSound = new MacFrameAudio(macMic, monitor);
                 Add("-thread_queue_size", "32", "-probesize", "32", "-f", "s16le",
                     "-ar", "48000", "-ac", "1", "-i", macSound.Input);
                 nextInput++;
@@ -262,7 +276,7 @@ try
                     "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
                 nextInput++;
             }
-            if (mic && !windows)
+            if (mic && !windows && !mac)
             {
                 microphone = new Microphone(microphoneName!);
                 microphone.SetMuted(muted);
@@ -295,7 +309,7 @@ try
             // Align continuous audio to the centre of this sampling interval.
             // Apply only to live capture, never on repair, concatenation or export.
             string center = $"adelay={48000 / (2 * RecordingExport.Fps)}S:all=1";
-            if (mac && monitor) Add("-map", "1:a:0");
+            if (mac && audio) Add("-map", "1:a:0");
             else if (windows && audio) Add("-map", "1:a:0", "-af", center);
             else if (mix)
                 Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
@@ -346,6 +360,7 @@ try
         else if (mic && command is "mute" or "unmute")
         {
             muted = command == "mute";
+            macMic?.SetMuted(muted);
             microphone?.SetMuted(muted);
 #if WINDOWS_AUDIO
             windowsAudio?.SetMuted(muted);
@@ -378,6 +393,8 @@ try
                 transfer = null;
                 macSound?.Dispose();
                 macSound = null;
+                if (macMic != null) await macMic.DisposeAsync();
+                macMic = null;
             }
             else if (!endedEarly)
             {
@@ -499,6 +516,7 @@ finally
     }
     macSound?.Dispose();
     if (camera != null) await camera.DisposeAsync();
+    if (macMic != null) await macMic.DisposeAsync();
     if (microphone != null) await microphone.DisposeAsync();
 #if WINDOWS_AUDIO
     if (windowsAudio != null) await windowsAudio.DisposeAsync();
