@@ -29,6 +29,8 @@ static void waitFor(BOOL (^condition)(void)) {
 @property(atomic) BOOL stopped;
 @property(atomic) BOOL sawTail;
 @property(atomic) NSUInteger samples;
+@property(atomic) NSUInteger consecutive;
+@property(nonatomic) double previewPTS;
 @property(nonatomic) BOOL bright;
 @property(nonatomic) double firstTime;
 @property(atomic) BOOL started;
@@ -50,7 +52,15 @@ static void waitFor(BOOL (^condition)(void)) {
     CMTime timestamp = CMSampleBufferGetPresentationTimeStamp(sample);
     if (!CMTIME_IS_NUMERIC(timestamp)) return;
     self.samples++;
-    if (!self.armed) return;
+    if (!self.armed) {
+        // A stalled preview may have delivered many frames in a burst. Only
+        // signal recording readiness after a continuous interval of updates.
+        double next = CMTimeGetSeconds(timestamp);
+        double gap = next - self.previewPTS;
+        self.consecutive = gap > 0 && gap <= .125 ? self.consecutive + 1 : 1;
+        self.previewPTS = next;
+        return;
+    }
     if (!self.started) {
         self.firstTime = CMTimeGetSeconds(timestamp);
         [self.writer startSessionAtSourceTime:timestamp];
@@ -85,6 +95,8 @@ static void waitFor(BOOL (^condition)(void)) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2 || !getenv("GITHUB_ACTIONS")) return 2;
+        id activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiated
+            reason:@"Capture and encode the test window in real time"];
         [NSApplication sharedApplication];
         [NSApp finishLaunching];
         check(CGPreflightScreenCaptureAccess(), @"Missing screen permission");
@@ -156,7 +168,7 @@ int main(int argc, char **argv) {
         [stream startCaptureWithCompletionHandler:^(NSError *failure) {
             check(failure == nil, failure.localizedDescription);
         }];
-        waitFor(^BOOL{ return delegate.samples >= 20; });
+        waitFor(^BOOL{ return delegate.consecutive >= 24; });
         NSLog(@"P05 prepared in %.3f s", NSProcessInfo.processInfo.systemUptime - prepare);
         delegate.armed = YES;
         waitFor(^BOOL{ return delegate.started; });
@@ -208,6 +220,7 @@ int main(int argc, char **argv) {
             delegate.finished = YES;
         }];
         waitFor(^BOOL{ return delegate.finished; });
+        [NSProcessInfo.processInfo endActivity:activity];
         puts("P05 ScreenCaptureKit finished writing single-window MP4");
     }
     return 0;
