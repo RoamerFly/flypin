@@ -387,11 +387,12 @@ public partial class SaveWindow : Window
         Folder.Text = folder;
         Stem.Text = "测试图片";
         Format.SelectedIndex = 0;
+        int expectedWidth = OriginalHeight / 2, expectedHeight = OriginalWidth / 2;
         HalfSize(null, new RoutedEventArgs());
         Rotate(null, new RoutedEventArgs());
         var path = WriteImage();
         using var png = SKBitmap.Decode(path);
-        if (png.Width != source!.Height / 2 || png.Height != source.Width / 2)
+        if (png.Width != expectedWidth || png.Height != expectedHeight)
             throw new IOException("Incorrect transformed dimensions");
         try { WriteImage(); throw new Exception("Collision not rejected"); }
         catch (IOException e) when (e.Message.Contains("同名")) { }

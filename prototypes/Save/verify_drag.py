@@ -16,8 +16,8 @@ if len(sys.argv) == 2:
         env = os.environ.copy()
         env.pop("WAYLAND_DISPLAY", None)
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 1440x900x24 -nolisten tcp",
-                sys.executable, str(Path(__file__).resolve()), "--child", tmp],
-               cwd=dest, check=True, env=env, timeout=65)
+                "dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "--child", tmp],
+               cwd=dest, check=True, env=env, timeout=100)
     sys.exit(0)
 if len(sys.argv) != 3 or sys.argv[1] != "--child" or Path.cwd() != Path(sys.argv[2]) / "测试 app":
     sys.exit("Pass the path to a linux-x64 self-contained publish directory")
@@ -30,7 +30,10 @@ def flush():
     x.XSync(d,0)
     time.sleep(.12)
 def window(title):
-    for _ in range(55):
+    started=time.monotonic()
+    while time.monotonic()-started < 25:
+        if p.poll() is not None:
+            raise RuntimeError(f"Exited with {p.returncode} before showing {title}")
         listing=sp.check_output(['xwininfo','-root','-tree']).decode()
         for line in listing.splitlines():
             if title in line:
@@ -39,12 +42,13 @@ def window(title):
                 # Ignore Avalonia's transient initial size before fullscreen layout.
                 if title == '选择截图区域' and '1440x900+0+0' not in line:
                     continue
-                print(line,flush=True)
+                print(f"{time.monotonic()-started:.2f}s {line}",flush=True)
                 x.XSetInputFocus(d,xid,2,0)
                 flush()
                 return list(map(int,re.findall(r'(\d+)x(\d+)\+(-?\d+)\+(-?\d+)',line)[0]))
         time.sleep(.1)
-    raise Exception(listing)
+    status=Path(f"/proc/{p.pid}/status").read_text().splitlines()
+    raise TimeoutError(f"Waiting for {title}, {status[:4]}\n{listing}")
 def key(code):
     for state in [1,0]: t.XTestFakeKeyEvent(d,x.XKeysymToKeycode(d,code),state,0)
     flush()
