@@ -19,6 +19,20 @@ public partial class SaveWindow
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS()))
             throw new InvalidOperationException("Expected a disposable Windows or Mac desktop");
+        var phase = Path.GetFileName(folder);
+        if (phase is "enable" or "disabled")
+        {
+            if (shortcut != null || GlobalF1.IsChecked != false || !GlobalF1.IsVisible)
+                throw new IOException("Unexpected initial global shortcut");
+            if (phase == "enable")
+            {
+                GlobalF1.IsChecked = true;
+                if (shortcut == null) throw new IOException("Cannot enable F1: " + Message.Text);
+            }
+            return;
+        }
+        if (GlobalF1.IsChecked != true || shortcut == null)
+            throw new IOException("F1 not restored on restart: " + Message.Text);
         var filename = OperatingSystem.IsWindows() ? "PinTarget.exe" : "PinTarget";
         var launch = new ProcessStartInfo(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP")!, filename))
         {
@@ -81,8 +95,7 @@ public partial class SaveWindow
             Trace("PASS cross-process clicks pin / native app / pin");
             pin.Close();
 
-            GlobalF1.IsChecked = true;
-            if (shortcut == null) throw new IOException("F1 registration failed: " + Message.Text);
+            Trace("PASS persisted global F1 registered on restart");
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime lifetime)
                 throw new IOException("Expected a desktop lifetime");
             var original = source;

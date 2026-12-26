@@ -84,6 +84,8 @@ internal class Program : Application
                 var target = Path.GetFullPath(args[2]);
                 if (Directory.Exists(target)) throw new IOException("Test output must be a new folder");
                 Directory.CreateDirectory(target);
+                if (args[0] == "--external-smoke" && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                    target = Path.GetDirectoryName(target)!; // Three fresh processes share one private portable store.
                 Portable.Data = Path.Combine(target, "env", "data");
             }
             var window = new SaveWindow();
@@ -107,6 +109,7 @@ internal class Program : Application
                 started = true;
                 try
                 {
+                    window.SetupShortcut(activation != null || smoke);
                     if (!smoke && activation != null) window.RestorePins();
                     if (shortcut) return;
                     if (smoke && args[0] == "--clipboard-smoke")

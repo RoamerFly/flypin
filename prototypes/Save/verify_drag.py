@@ -400,6 +400,8 @@ try:
     move(a+w-260,b+36)
     button(1)
     button(0)
+    config = data/"global-f1"
+    assert not config.exists(), "failed registration changed preference"
     x.XUngrabKey(d,keycode,0,root)
     flush()
     print("Checking X11 rebind after conflict",flush=True)
@@ -407,6 +409,27 @@ try:
     move(a+w-260,b+36)
     button(1)
     button(0)
+    assert config.read_bytes()==b"1"
+    stop(p)
+    # A conflicting grab at startup must not erase the saved choice.
+    x.XGrabKey(d,keycode,0,root,0,1,1)
+    flush()
+    p=sp.Popen(['./FlyPin.Save',str(image)])
+    window("保存图片")
+    time.sleep(.6)
+    x.XUngrabKey(d,keycode,0,root)
+    flush()
+    x.XSetInputFocus(d,bg,2,0)
+    flush()
+    key(0xffbe)
+    time.sleep(.7)
+    window("保存图片")
+    assert config.read_bytes()==b"1"
+    stop(p)
+    p=sp.Popen(['./FlyPin.Save'])
+    w,h,a,b=window("保存图片")
+    time.sleep(.6)
+    print("PASS X11 persisted F1 survived restart under conflict", flush=True)
     x.XSetInputFocus(d,bg,2,0)
     flush()
     key(0xffbe)
@@ -417,11 +440,42 @@ try:
     move(a+w-260,b+36)
     button(1)
     button(0)
+    assert config.read_bytes()==b"0"
+    stop(p)
+    p=sp.Popen(['./FlyPin.Save'])
+    w,h,a,b=window("保存图片")
+    time.sleep(.5)
     x.XSetInputFocus(d,bg,2,0)
     flush()
     key(0xffbe)
     time.sleep(.8)
     window('保存图片')
+    # The secondary image process must not take ownership of F1 or
+    # silently edit the primary process's setting.
+    secondary=sp.Popen(["./FlyPin.Save",str(image)])
+    try:
+        for _ in range(60):
+            windows = sp.check_output(["xwininfo","-root","-tree"]).decode()
+            if windows.count('保存图片')==2:
+                break
+            time.sleep(.1)
+        else:
+            raise TimeoutError("second image editor")
+        time.sleep(.6)
+        move(a+w-260,b+36)
+        button(1)
+        button(0)
+        assert config.read_bytes()==b"0"
+        x.XSetInputFocus(d,bg,2,0)
+        flush()
+        key(0xffbe)
+        time.sleep(.8)
+        assert "选择截图区域" not in sp.check_output(["xwininfo","-root","-tree"]).decode()
+        assert secondary.poll() is None
+        print("PASS secondary editor cannot claim global F1",flush=True)
+    finally:
+        stop(secondary)
+    window("保存图片")
     print('PASS X11 global release and local F1 fallback',flush=True)
     key(0xffbe)
     w,h,a,b=window('选择截图区域')
@@ -443,6 +497,27 @@ finally:
     stop(p)
 print("PASS X11 F1 Escape reverse-drag save 720x450 RGBA")
 
+
+config.write_bytes(b"1truncated")
+p=sp.Popen(["./FlyPin.Save"])
+try:
+    w,h,a,b=window("保存图片")
+    time.sleep(.6)
+    x.XSetInputFocus(d,bg,2,0)
+    flush()
+    key(0xffbe)
+    time.sleep(.8)
+    window("保存图片")
+    assert config.read_bytes()==b"1truncated"
+    for value in (b"1", b"0"):
+        move(a+w-260,b+36)
+        button(1)
+        button(0)
+        assert config.read_bytes()==value
+    assert not list(data.glob("global-f1.*"))
+    print("PASS X11 corrupt preference stays inactive until explicit repair",flush=True)
+finally:
+    stop(p)
 
 # Drive the actual toolbar against a second process with a real GTK TreeView.
 from PIL import ImageChops

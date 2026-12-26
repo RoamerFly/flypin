@@ -16,14 +16,24 @@ def run(dll, root):
     image.save(source)
     original = source.read_bytes()
     if "--external" in sys.argv:
-        probe = root / "独立窗口"
+        shared = root / "独立窗口"
+        pref = shared / "env" / "data" / "global-f1"
+        probe = shared / "enable"
+        check = [*launch, "--external-smoke", source]
         try:
-            subprocess.run([*launch, "--external-smoke", source, probe], timeout=120, check=True)
+            subprocess.run([*check, probe], timeout=45, check=True)
+            assert pref.read_bytes() == b"1"
+            probe = shared / "foreground"
+            subprocess.run([*check, probe], timeout=120, check=True)
+            assert pref.read_bytes() == b"0"
         finally:
             if (probe / "external.txt").exists():
                 print((probe / "external.txt").read_text(encoding="utf8"))
             if (probe / "failure.txt").exists():
                 print((probe / "failure.txt").read_text(encoding="utf8"))
+        subprocess.run([*check, shared / "disabled"], timeout=45, check=True)
+        assert pref.read_bytes() == b"0"
+        print("PASS native global F1 on/off across three process launches")
         with Image.open(probe / "foreground.png") as screen:
             assert screen.format == "PNG" and screen.width >= 640 and screen.height >= 360
             log = (probe / "external.txt").read_text(encoding="utf8")

@@ -34,23 +34,7 @@ public partial class SaveWindow : Window
         Format.SelectionChanged += (_, _) => UpdatePreview();
         PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
-        GlobalF1.IsVisible = !DesktopCapture.UsesPortal;
         CopyCommand.IsVisible = DesktopCapture.UsesPortal;
-        GlobalF1.IsCheckedChanged += (_, _) => {
-            shortcut?.Dispose();
-            shortcut = null;
-            if (GlobalF1.IsChecked != true) return;
-            try
-            {
-                shortcut = GlobalShortcut.Register(this, () => ActivateEditor(true));
-                Report("");
-            }
-            catch (Exception ex)
-            {
-                GlobalF1.IsChecked = false;
-                Report(ex.Message);
-            }
-        };
         Closing += (_, _) => {
             shortcut?.Dispose();
             shortcut = null;
@@ -105,7 +89,6 @@ public partial class SaveWindow : Window
         if (Recent.SelectedItem is string path) Folder.Text = path;
     }
 
-    private GlobalShortcut? shortcut;
     internal Action? CaptureDialog { get; set; }
     private bool capturing, closed;
 
