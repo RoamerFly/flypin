@@ -2,6 +2,7 @@
 import ctypes as c
 from ctypes import wintypes as w
 import io
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -185,8 +186,41 @@ with tempfile.TemporaryDirectory() as tmp:
                     desktop.wait(10)
                     gone, alive = psutil.wait_procs(children, timeout=10)
                     assert not alive, alive
-                    assert list(output.glob(".FlyPin-*/*.part.mkv"))
+                    fragment, = output.glob(".FlyPin-*/*.part.mkv")
                     print("PASS F8 release and crash cleanup of recorder and encoder")
+                    original = {p.name: hashlib.sha256(p.read_bytes()).digest() for p in fragment.parent.iterdir()}
+                    # The last cluster can be incomplete. Use every decodable source
+                    # frame as the reference, without requiring a finalized index.
+                    def frames(path):
+                        return sp.check_output([encoder, "-nostdin", "-v", "error", "-i", path,
+                            "-vf", "crop=310:150:4:4,scale=1:1,format=rgb24", "-fps_mode", "passthrough",
+                            "-f", "rawvideo", "-"], timeout=20)
+                    reference = frames(fragment)
+                    assert len(reference) >= 30 and len(reference)%3 == 0
+                    assert all(r < 16 and abs(g-128) < 16 and b < 16
+                               for r,g,b in zip(reference[::3], reference[1::3], reference[2::3]))
+                    with sp.Popen([app/"FlyPin.Save.exe"], cwd=root) as restarted:
+                        try:
+                            window(editor)
+                            keys(0x11, 0x10, ord("E"))
+                            left, top, right, bottom = window("恢复录屏 · F1 截图并复制")
+                            scale = (right-left)/540
+                            pos = right-round(70*scale), bottom-round(43*scale)
+                            mouse(*pos, 2)
+                            mouse(*pos, 4)
+                            recovered, = wait(lambda: list(output.glob("FlyPin_恢复_*.mp4")), "restart recovery", 30)
+                            window(editor)
+                            decoded = frames(recovered)
+                            assert len(decoded) == len(reference), (len(decoded), len(reference))
+                            assert all(r < 16 and abs(g-128) < 16 and b < 16
+                                       for r,g,b in zip(decoded[::3], decoded[1::3], decoded[2::3]))
+                            assert not list(output.glob(".recover-*"))
+                            assert original == {p.name: hashlib.sha256(p.read_bytes()).digest()
+                                                for p in fragment.parent.iterdir()}
+                            print("PASS Windows restart recovered all readable frames", len(decoded)//3)
+                        finally:
+                            if restarted.poll() is None:
+                                restarted.kill()
                 finally:
                     if desktop.poll() is None:
                         desktop.kill()
