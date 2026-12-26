@@ -77,7 +77,7 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
     DISPLAY=$host xwininfo -root -tree | head -25 || true
     # Keep only clipboard and seat protocol metadata from this synthetic test.
     WAYLAND_DEBUG=client python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery \
-        2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard)|set_input_region|Exception|Traceback|Error|Failed' >&2)
+        2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard|pointer|surface@.*commit)|set_input_region|Exception|Traceback|Error|Failed' >&2)
     python verify_scroll.py bin/Release/net10.0/FlyPin.Save.dll
     dbus-run-session -- timeout 40 /usr/bin/python3 portal_fixture.py --window dotnet bin/Release/net10.0/FlyPin.Save.dll
     exit

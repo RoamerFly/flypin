@@ -42,7 +42,9 @@ internal static class WaylandClicks
 
     internal static async Task Click(PixelPoint point)
     {
-        await Input($"mousemove {point.X} {point.Y} mousedown 1 sleep 0.12 mouseup 1");
+        // Trigger repicking after the input region changes. All presses and
+        // releases must still be delivered at exactly the same test point.
+        await Input($"mousemove {point.X + 5} {point.Y} sleep 0.10 mousemove {point.X} {point.Y} sleep 0.15 mousedown 1 sleep 0.12 mouseup 1");
         await Task.Delay(550);
     }
 }

@@ -143,7 +143,12 @@ internal sealed class PinWindow : Window
 
     internal void Recover(int index)
     {
+        // A click through the pin can raise a different toplevel. Wayland
+        // Activate() alone is not guaranteed to bring this surface back.
+        bool remap = !IsHitTestVisible &&
+            PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland";
         if (!IsHitTestVisible) PinInput.SetPassThrough(this, false);
+        if (remap) Hide();
         IsHitTestVisible = true;
         Opacity = 1;
         WindowState = WindowState.Normal;
