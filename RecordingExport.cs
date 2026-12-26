@@ -26,6 +26,9 @@ internal static class RecordingExport
         string rate = Num(Fps * speed);
         string filter = "[0:v]trim=start_frame=" + first + ":end_frame=" + end + ",settb=1/48000,setpts=N/(" + rate +
                         "*TB)" + (stripFps ? ":strip_fps=1" : "");
+        // FFmpeg 6 retains input frame durations after setpts. At 4x the CFR
+        // muxer otherwise repeats three leading frames and drops the tail.
+        if (!stripFps) filter += ",fps=" + rate + ":eof_action=pass";
         filter += decorations;
         string codec;
         switch (ext)

@@ -13,10 +13,11 @@ def run(*args):
 
 
 def verify_video(ffmpeg, path, speed):
-    # Six skipped frames + two 24-frame clips leave 18 black and 18 white frames.
+    # 48 distinct luma levels reveal duplication even when the frame count is correct.
     raw = run(ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", path, "-an",
               "-vf", "scale=1:1,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-")
-    assert len(raw) == 36 and max(raw[:18]) < 16 and min(raw[18:]) > 240, list(raw)
+    expected = [round(4 * n * 255 / 219) for n in range(6, 42)]
+    assert len(raw) == 36 and all(abs(a-b) <= 2 for a, b in zip(raw, expected)), list(raw)
     audio = array("h", run(ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", path,
                            "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"))
     duration = len(audio) / 48000
@@ -36,7 +37,7 @@ def verify_animation(path):
             image.seek(frame)
             colors.append(image.convert("RGB").getpixel((0, 0))[0])
             milliseconds += image.info["duration"]
-        assert colors[0] < 16 and colors[-1] > 240, colors
+        assert colors[0] < 40 and colors[-1] > 180, colors
         assert abs(milliseconds - 3000) <= 100, milliseconds
         print(path.suffix, image.n_frames, "frames", milliseconds, "ms")
 
@@ -46,10 +47,10 @@ def test(ffmpeg, runner, folder):
     print(run(ffmpeg, "-version").splitlines()[0], "strip_fps", supported, flush=True)
     manifest = folder / "clips.ffconcat"
     lines = ["ffconcat version 1.0"]
-    for index, (color, level) in enumerate((("black", 0), ("white", 1))):
+    for index, level in enumerate((0, 1)):
         clip = folder / f"sample{index}.mkv"
         run(ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi", "-i",
-            f"color=c={color}:s=160x90:r=12:d=2", "-f", "lavfi", "-i",
+            f"color=s=160x90:r=12:d=2,geq=lum=16+4*(N+{index*24}):cb=128:cr=128", "-f", "lavfi", "-i",
             f"sine=frequency=800:sample_rate=48000:duration=2,volume={level}",
             "-c:v", "ffv1", "-c:a", "pcm_s16le", clip)
         lines.extend(["file " + clip.name, "duration 2"])
