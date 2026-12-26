@@ -32,6 +32,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg util-linux x11-xserver-utils pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon python3-gi python3-pil gir1.2-gtk-3.0 fonts-dejavu-core x11-utils libxtst6 openbox xdotool xvfb xauth fonts-noto-cjk libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1
           dbus-run-session -- timeout 30 /usr/bin/python3 prototypes/Save/portal_fixture.py dotnet prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
           dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained true -o /tmp/save-linux
+          python prototypes/Save/check_publish.py /tmp/save-linux linux-x64
+          xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- python prototypes/Save/verify.py /tmp/save-linux/FlyPin.Save
           python prototypes/Save/verify_rules.py /tmp/save-linux
           python prototypes/Save/verify_pin.py /tmp/save-linux
           python prototypes/Save/verify_workspace.py /tmp/save-linux
@@ -42,6 +44,19 @@ jobs:
           bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify_scroll.py /tmp/save-linux/FlyPin.Save
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
+      - name: Verify the self-contained app on its target desktop
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          case "$(uname -s)/$(uname -m)" in
+            Darwin/arm64) rid=osx-arm64; app=FlyPin.Save ;;
+            Darwin/x86_64) rid=osx-x64; app=FlyPin.Save ;;
+            MINGW*/x86_64) rid=win-x64; app=FlyPin.Save.exe ;;
+            *) echo "Unexpected host"; exit 1 ;;
+          esac
+          dotnet publish prototypes/Save -c Release -r "$rid" --self-contained true -o "artifacts/desktop-$rid"
+          python prototypes/Save/check_publish.py "artifacts/desktop-$rid" "$rid"
+          python prototypes/Save/verify.py "artifacts/desktop-$rid/$app"
       - if: runner.os != 'Linux'
         env:
           FLYPIN_TEST_NATIVE_F1: '1'

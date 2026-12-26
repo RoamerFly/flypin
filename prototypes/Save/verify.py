@@ -7,6 +7,7 @@ from PIL import Image
 
 
 def run(dll, root):
+    launch = ["dotnet", dll] if dll.suffix.lower() == ".dll" else [dll]
     source = root / "合成 样图.png"
     image = Image.new("RGBA", (640, 320))
     image.paste((240, 10, 20, 255), (0, 0, 320, 160))
@@ -16,14 +17,14 @@ def run(dll, root):
     original = source.read_bytes()
     result = root / "测试 结果"
     try:
-        subprocess.run(["dotnet", dll, "--smoke", source, result], timeout=58, check=True)
+        subprocess.run([*launch, "--smoke", source, result], timeout=58, check=True)
     finally:
         if (result / "failure.txt").exists():
             print((result / "failure.txt").read_text(encoding="utf8"))
     if "--portal-recovery" in sys.argv:
         restored = root / "恢复"
         try:
-            subprocess.run(["dotnet", dll, "--portal-timeout-smoke", source, restored], timeout=30, check=True)
+            subprocess.run([*launch, "--portal-timeout-smoke", source, restored], timeout=30, check=True)
         finally:
             if (restored / "failure.txt").exists():
                 print((restored / "failure.txt").read_text(encoding="utf8"))
@@ -34,7 +35,7 @@ def run(dll, root):
     if "--capture" in sys.argv:
         capture = root / "截图"
         try:
-            subprocess.run(["dotnet", dll, "--capture-smoke", source, capture], timeout=35, check=True)
+            subprocess.run([*launch, "--capture-smoke", source, capture], timeout=35, check=True)
         finally:
             if (capture / "failure.txt").exists():
                 print((capture / "failure.txt").read_text(encoding="utf8"))
