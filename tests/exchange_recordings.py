@@ -37,9 +37,13 @@ def capture(app, folder):
             settings = dict(os.environ, FLYPIN_TEST_MODE="--mix", FLYPIN_TEST_MIC="tone",
                             FLYPIN_TEST_CORNER="0", FLYPIN_TEST_EXCHANGE="1")
             settings.pop("FLYPIN_TEST_DROP", None)
-            sp.run([app/"FlyPin.Save", "--mac-record-smoke", original, folder], env=settings,
-                   timeout=90, check=True)
-            session, = folder.glob(".FlyPin-*")
+            destination = folder / "新建会话"
+            result = sp.run([app/"FlyPin.Save", "--mac-record-smoke", original, destination],
+                            env=settings, timeout=90)
+            if (destination/"failure.txt").exists():
+                print((destination/"failure.txt").read_text())
+            result.check_returncode()
+            session, = destination.glob(".FlyPin-*")
             return session
         session = folder / "session"
         settings = dict(os.environ, FLYPIN_XVFB_CAMERA="1", FLYPIN_XVFB_TEST="1", FLYPIN_CAMERA_DROP="0")
