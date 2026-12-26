@@ -92,11 +92,16 @@ with tempfile.TemporaryDirectory() as tmp:
         if pip:
             # The two fixture devices share a label. Only the second has green.
             x,y = (0 if corner%2 else 266), (0 if corner>=2 else 120)
-            r,g,b = image.crop((x+8,y+7,x+22,y+17)).resize((1,1)).getpixel((0,0))
-            camera.append(None if max(r,g,b)<30 else (r,g,b))
-            if camera[-1] is not None:
+            # Green and blue desktop markers extend inside the overlay.
+            # Both test cameras have red in every pixel, the desktop has none.
+            bounds = image.getchannel("R").point(lambda v: 255 if v>150 else 0).getbbox()
+            if bounds is None:
+                camera.append(None)
+            else:
+                assert all(abs(a-b)<=3 for a,b in zip(bounds,(x,y,x+54,y+40))), (pos//length,bounds)
+                r,g,b = image.crop((x+6,y+6,x+48,y+34)).resize((1,1)).getpixel((0,0))
+                camera.append((r,g,b))
                 assert min(r,g)>205 and (b<50 or b>205),camera[-1]
-                assert image.getpixel((x+46,y+34))[0]>205
             # Exclude the overlay when measuring the underlying crop.
             image.paste((0,0,0), (max(0,x-4),max(0,y-4),min(320,x+58),min(160,y+44)))
         box = image.convert("L").point(lambda x: 255 if x > 18 else 0).getbbox()

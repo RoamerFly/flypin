@@ -297,6 +297,7 @@ try
                 else
                 {
                     camera = new CameraInput(device);
+                    if (mac) await camera.WarmUp();
                     Add("-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba",
                         "-video_size", "320x240", "-framerate", RecordingExport.Fps.ToString(), "-i", camera.Input);
                 }

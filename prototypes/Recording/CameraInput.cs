@@ -17,6 +17,12 @@ internal sealed class CameraInput : IAsyncDisposable
     private readonly string path;
     private readonly Lock gate = new();
     private byte[]? latest;
+    private readonly TaskCompletionSource firstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Give a previously authorized camera time to start before the desktop.
+    // A pending permission prompt must not indefinitely block screen capture.
+    internal Task WarmUp() => Task.WhenAny(firstFrame.Task, Task.Delay(1500, stop.Token));
+
     // ScreenCaptureKit can deliver a burst after a scheduling delay. Take
     // each snapshot with its desktop frame, not when FFmpeg reads the socket.
     private readonly Channel<byte[]>? frames = OperatingSystem.IsMacOS()
@@ -122,7 +128,11 @@ internal sealed class CameraInput : IAsyncDisposable
                         latest = frame;
                         (frame, spare) = (spare, frame);
                     }
-                    if (first) Console.Error.WriteLine("CAMERA_CONNECTED");
+                    if (first)
+                    {
+                        Console.Error.WriteLine("CAMERA_CONNECTED");
+                        firstFrame.TrySetResult();
+                    }
                     first = false;
                 }
             }
@@ -136,6 +146,7 @@ internal sealed class CameraInput : IAsyncDisposable
         finally
         {
             lock (gate) latest = null;
+            firstFrame.TrySetResult();
             if (!token.IsCancellationRequested) Console.Error.WriteLine("CAMERA_LOST");
         }
     }
