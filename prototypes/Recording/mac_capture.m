@@ -23,12 +23,15 @@ static void sendBytes(const uint8_t *bytes, size_t remaining) {
 
 // Both callback types and the frame clock use the same serial queue.
 // Bound the backlog to avoid replaying old audio after an encoder stall.
-enum { SamplesPerFrame = 4000, MaxSamples = 12000 };
+enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
 @interface FrameSource : NSObject <SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, strong) NSData *latest;
 @property(nonatomic, strong) NSMutableData *pcm;
 @property(nonatomic) BOOL receivedAudio;
-@property(nonatomic) BOOL primed;
+@property(nonatomic, strong) NSMutableArray<NSData *> *pending;
+@property(nonatomic) BOOL armed;
+@property(nonatomic) BOOL stopping;
+- (void)drain:(BOOL)finishing;
 @property(nonatomic) size_t width;
 @property(nonatomic) size_t height;
 @end
@@ -68,24 +71,27 @@ enum { SamplesPerFrame = 4000, MaxSamples = 12000 };
 
 - (void)sendAudio {
     int16_t block[SamplesPerFrame] = {0};
-    // Keep two small callback periods in reserve while starting. If the first
-    // video sample arrives late, discard old sound rather than replaying it.
-    const NSUInteger reserve = 2048 * sizeof(int16_t);
     NSUInteger bytes = MIN(sizeof(block), self.pcm.length);
-    BOOL starting = !self.primed;
-    if (starting) {
-        if (self.pcm.length > sizeof(block) + reserve)
-            [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - sizeof(block) - reserve)
-                               withBytes:NULL length:0];
-        bytes = self.pcm.length > reserve ? self.pcm.length - reserve : 0;
-        self.primed = bytes > 0;
-    }
     if (bytes) {
-        memcpy((uint8_t *)block + sizeof(block) - bytes, self.pcm.bytes, bytes);
+        memcpy(block, self.pcm.bytes, bytes);
         [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
     }
-    if (!starting && bytes < sizeof(block)) self.primed = NO;
+    if (bytes != sizeof(block))
+        fprintf(stderr, "ScreenCaptureKit partial block %lu of %lu bytes\n",
+                (unsigned long)bytes, (unsigned long)sizeof(block));
     sendBytes((const uint8_t *)block, sizeof(block));
+}
+
+// Hold the corresponding picture, not just the sound. Callbacks can arrive
+// in bursts on a loaded Mac. Limit waiting to two frames and flush at pause.
+- (void)drain:(BOOL)finishing {
+    while (self.pending.count) {
+        if (!finishing && self.pending.count <= 2 && self.pcm.length < SamplesPerFrame * 2) break;
+        NSData *image = self.pending.firstObject;
+        sendBytes(image.bytes, image.length);
+        [self sendAudio];
+        [self.pending removeObjectAtIndex:0];
+    }
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
@@ -166,6 +172,7 @@ int main(int argc, char **argv) {
             config.sampleRate = 48000;
             config.channelCount = 1;
             frames.pcm = [NSMutableData data];
+            frames.pending = [NSMutableArray array];
         }
         frames.width=width;
         frames.height=height;
@@ -183,9 +190,10 @@ int main(int argc, char **argv) {
             char byte;
             if (read(STDIN_FILENO, &byte, 1) != 1 || byte != 'q') _exit(3);
             dispatch_async(queue, ^{
+                frames.stopping = YES;
                 [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
                     if (failure) fail(failure.localizedDescription);
-                    dispatch_async(queue, ^{ exit(0); });
+                    dispatch_async(queue, ^{ [frames drain:YES]; exit(0); });
                 }];
             });
         });
@@ -195,9 +203,20 @@ int main(int argc, char **argv) {
             @autoreleasepool {
                 if (!CGRectEqualToRect(CGDisplayBounds(target.displayID), bounds)) fail(@"display moved");
                 NSData *image = frames.latest;
-                if (!image) return;
-                sendBytes(image.bytes, image.length);
-                if (audio) [frames sendAudio];
+                if (!image || frames.stopping) return;
+                if (!audio) {
+                    sendBytes(image.bytes, image.length);
+                    return;
+                }
+                if (!frames.armed) {
+                    // Align the first picture with the most recent audio period.
+                    if (frames.pcm.length > SamplesPerFrame * 2)
+                        [frames.pcm replaceBytesInRange:NSMakeRange(0, frames.pcm.length - SamplesPerFrame * 2)
+                                              withBytes:NULL length:0];
+                    frames.armed = YES;
+                }
+                [frames.pending addObject:image];
+                [frames drain:NO];
             }
         });
         dispatch_resume(clock);

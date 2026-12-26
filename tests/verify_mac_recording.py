@@ -32,7 +32,7 @@ def check_tone(samples, offset):
     # Independent amplitude windows detect silence hidden by an average.
     peaks=[max(map(abs,samples[i:i+960])) for i in range(offset+19200,offset+62400,960)]
     print("minimum 20ms peak", min(peaks))
-    assert min(peaks)>200
+    assert min(peaks)>200, peaks
 
 
 system = "--monitor" in sys.argv[2:]
@@ -114,6 +114,9 @@ with tempfile.TemporaryDirectory() as tmp:
         player = sp.Popen(["afplay",sound]) if system else None
         try:
             assert proc.stdout.readline().startswith("READY")
+            if player:
+                time.sleep(1)
+                assert player.poll() is None
             print("start", file=proc.stdin, flush=True)
             assert proc.stdout.readline().strip()=="RECORDING"
             time.sleep(2)
