@@ -24,11 +24,20 @@ def transitions(samples, frequency):
     return events
 
 
-def verify(exe, path, audio):
+def verify(exe, path, audio, tail=False):
     frames = decode(exe, path, "-an", "-vf", "fps=20,scale=1:1,format=gray", "-f", "rawvideo")
     times = transitions([pixel > 128 for pixel in frames], 20)
     print("P05 decoded video seconds", len(frames)/20, "edges", times, flush=True)
     assert 2.6 <= len(frames)/20 <= 5.0
+    if tail:
+        # Decode the original last sample as well as checking timeline length.
+        # A frame-rate filter can repeat the preceding frame at end-of-file.
+        raw = decode(exe, path, "-an", "-vsync", "0", "-vf", "scale=1:1,format=gray", "-f", "rawvideo")
+        print("P05 original samples", len(raw), "last luma", raw[-1], flush=True)
+        assert 60 <= raw[-1] < 122, "tail marker lost"
+        assert 2.90 <= len(frames)/20 <= 3.60, "unexpected duration"
+        assert len(frames)/20 - times[-1] >= .55, "short final interval"
+        print("P05 PASS decoded final marker")
     if audio:
         pcm = array("h", decode(exe, path, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le"))
         rms = [math.sqrt(sum(x*x for x in pcm[i:i+160])/160) for i in range(0, len(pcm)-159, 160)]
@@ -44,7 +53,8 @@ def verify(exe, path, audio):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("path")
+    parser.add_argument("--tail", action="store_true")
     parser.add_argument("--audio", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     args = parser.parse_args()
-    verify(args.ffmpeg, args.path, args.audio)
+    verify(args.ffmpeg, args.path, args.audio, args.tail)

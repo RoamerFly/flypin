@@ -20,12 +20,32 @@ static void waitFor(BOOL (^condition)(void)) {
     check(condition(), @"ScreenCaptureKit callback timeout");
 }
 
-@interface Recorder : NSObject <SCRecordingOutputDelegate, SCStreamDelegate>
+@interface Recorder : NSObject <SCRecordingOutputDelegate, SCStreamDelegate, SCStreamOutput>
+@property(atomic) BOOL sawTail;
+@property(atomic) NSUInteger samples;
 @property(atomic) BOOL started;
 @property(atomic) BOOL finished;
 @end
 
 @implementation Recorder
+// Observe the synthetic window only. No frame or audio is persisted by this
+// callback. The MP4 decoder independently verifies what reached the encoder.
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
+        ofType:(SCStreamOutputType)type {
+    if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample)) return;
+    CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+    if (!buffer || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA) return;
+    if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
+    const uint8_t *data = CVPixelBufferGetBaseAddress(buffer);
+    if (data && CVPixelBufferGetHeight(buffer) && CVPixelBufferGetWidth(buffer)) {
+        const uint8_t *pixel = data + (CVPixelBufferGetHeight(buffer) / 2) *
+            CVPixelBufferGetBytesPerRow(buffer) + 4 * (CVPixelBufferGetWidth(buffer) / 2);
+        self.samples++;
+        if (pixel[0] >= 60 && pixel[0] < 122 && pixel[1] >= 60 && pixel[1] < 122 &&
+            pixel[2] >= 60 && pixel[2] < 122) self.sawTail = YES;
+    }
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+}
 - (void)recordingOutputDidStartRecording:(SCRecordingOutput *)output {
     self.started = YES;
 }
@@ -67,6 +87,7 @@ int main(int argc, char **argv) {
         waitFor(^BOOL{ return target != nil; });
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
+        config.pixelFormat = kCVPixelFormatType_32BGRA;
         config.width = 320;
         config.height = 160;
         config.minimumFrameInterval = CMTimeMake(1, 20);
@@ -81,26 +102,33 @@ int main(int argc, char **argv) {
         file.videoCodecType = AVVideoCodecTypeH264;
         SCRecordingOutput *output = [[SCRecordingOutput alloc] initWithConfiguration:file delegate:delegate];
         NSError *error = nil;
+        dispatch_queue_t queue = dispatch_queue_create("org.flypin.fixture.samples", DISPATCH_QUEUE_SERIAL);
+        BOOL observing = [stream addStreamOutput:delegate type:SCStreamOutputTypeScreen
+            sampleHandlerQueue:queue error:&error];
+        check(observing, error.localizedDescription);
         BOOL added = [stream addRecordingOutput:output error:&error];
         check(added, error.localizedDescription);
         [stream startCaptureWithCompletionHandler:^(NSError *failure) {
             check(failure == nil, failure.localizedDescription);
         }];
-        waitFor(^BOOL{ return delegate.started; });
+        waitFor(^BOOL{ return delegate.started && delegate.samples > 0; });
         // Rendering on a software GPU can exceed a frame interval. Schedule
         // changes against the monotonic clock so that slow paints skip ticks.
         double start = NSProcessInfo.processInfo.systemUptime;
         while (YES) {
             double elapsed = NSProcessInfo.processInfo.systemUptime - start;
-            if (elapsed >= 3.0) break;
+            if (elapsed >= 3.0 && delegate.sawTail) break;
+            check(elapsed < 4.0, @"Capture never delivered the end marker");
             int i = (int)(elapsed * 20);
             BOOL bright = (i >= 12 && i < 22) || (i >= 36 && i < 46);
-            CGFloat intensity = (bright ? .90 : .04) + .04 * (i % 2);
-            window.backgroundColor = [NSColor colorWithWhite:intensity alpha:1];
+            CGFloat intensity = (elapsed >= 2.85 ? .33 : (bright ? .90 : .04)) + .04 * (i % 2);
+            window.backgroundColor = [NSColor colorWithSRGBRed:intensity green:intensity blue:intensity alpha:1];
             [window display];
             double deadline = start + (i + 1) / 20.0;
             pump(MAX(0.001, deadline - NSProcessInfo.processInfo.systemUptime));
         }
+        NSLog(@"P05 source elapsed %.3f samples %lu tail %d",
+              NSProcessInfo.processInfo.systemUptime - start, (unsigned long)delegate.samples, delegate.sawTail);
         [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
             check(failure == nil, failure.localizedDescription);
         }];
