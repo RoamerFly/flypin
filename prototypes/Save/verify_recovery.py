@@ -38,9 +38,11 @@ def run(publish, encoder):
         (session/"session.ffconcat").write_text("stale manifest must not be used")
         for filename, color, hz in [("clip-000000-0000000012.mkv","black",800),
                                     ("pending-000001-"+"b"*32+".part.mkv","white",1200)]:
+            # Simulate a session moved from a different FFV1 encoder.
+            profile = ["-level","3","-slices","4"] if color=="black" else ["-level","1"]
             ff("-f","lavfi","-i",f"color={color}:s=320x160:r=12:d=1",
                "-f","lavfi","-i",f"sine=frequency={hz}:sample_rate=48000:duration=1",
-               "-c:v","ffv1","-c:a","pcm_s16le",session/filename)
+               "-c:v","ffv1",*profile,"-c:a","pcm_s16le",session/filename)
         original = digest(session)
         env = dict(os.environ, PATH="", FLYPIN_RESTORE_TEST="1", DOTNET_MULTILEVEL_LOOKUP="0")
         for key in ("FLYPIN_XVFB_TEST","PULSE_SERVER","PULSE_SINK","DISPLAY","WAYLAND_DISPLAY"):

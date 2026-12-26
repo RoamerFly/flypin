@@ -61,6 +61,7 @@ async Task Drain(Process p)
         if (line.StartsWith("frame="))
             Volatile.Write(ref latestFrame, int.Parse(line[6..]));
 }
+var temporary = new List<string>();
 var route = new MonitorRoute();
 CancellationTokenSource? stop = null;
 Task? watcher = null;
@@ -240,7 +241,7 @@ try
         {
             var target = Path.Combine(Path.GetFullPath(args[0]), "output.mp4");
             var temp = Path.Combine(Path.GetFullPath(args[0]), Guid.NewGuid().ToString("N") + ".mp4");
-            var options = RecordingExport.Arguments(Path.GetFileName(store.WriteManifest()), Path.GetFileName(temp), 0, store.Frames,
+            var options = RecordingExport.Arguments(Path.GetFileName(await store.WriteManifestAsync(restoring ? temporary : null)), Path.GetFileName(temp), 0, store.Frames,
                                                      1, audio, "", bool.Parse(args[1]));
             using var process = Process.Start(new ProcessStartInfo(RecorderProcess.Encoder, "-nostdin -n -v error -xerror " + options)
                 { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
@@ -268,6 +269,7 @@ catch (Exception error) when (restoring)
 }
 finally
 {
+    foreach (var file in temporary) File.Delete(file);
     stop?.Cancel();
     if (capture != null)
     {

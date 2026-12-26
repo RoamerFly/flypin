@@ -113,14 +113,47 @@ internal sealed class ClipStore : IDisposable
         if (audio) File.Delete(source);
     }
 
-    public string WriteManifest()
+    // Different FFV1 encoders may use incompatible global headers. Decode each
+    // clip independently before concat, keeping the original sealed files intact.
+    private async Task<string> NormalizeAsync(string name, int frames, List<string> temporary)
+    {
+        var normalized = Guid.NewGuid().ToString("N") + ".normalized.mkv";
+        string target = Path.Combine(root, normalized);
+        temporary.Add(target);
+        var info = new ProcessStartInfo(RecorderProcess.Encoder)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true,
+            ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-progress", "pipe:1",
+                "-protocol_whitelist", "file", "-f", "matroska", "-c:v", "ffv1", "-i", Path.Combine(root, name),
+                "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }
+        };
+        if (audio)
+            foreach (var option in new[] { "-map", "0:a:0", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1" })
+                info.ArgumentList.Add(option);
+        info.ArgumentList.Add(target);
+        using var process = Process.Start(info) ?? throw new IOException("Cannot normalize clip");
+        try
+        {
+            var output = process.StandardOutput.ReadToEndAsync();
+            await RecorderProcess.WaitForOutput(process, target);
+            var last = (await output).Split('\n').LastOrDefault(line => line.StartsWith("frame="));
+            if (process.ExitCode != 0 || last == null || !int.TryParse(last[6..], out int actual) || actual != frames)
+                throw new InvalidDataException("录屏片段不完整，原件已保留。");
+            return normalized;
+        }
+        finally { if (!process.HasExited) { process.Kill(); process.WaitForExit(); } }
+    }
+
+    public async Task<string> WriteManifestAsync(List<string>? temporary)
     {
         if (staging != null || Count == 0) throw new InvalidOperationException("请暂停录制后再导出。");
         var text = new StringBuilder("ffconcat version 1.0\n");
         foreach (var clip in clips)
         {
             var duration = (clip.Frames / (double)RecordingExport.Fps).ToString("0.########", CultureInfo.InvariantCulture);
-            text.Append("file ").Append(clip.Name).Append("\nduration ").Append(duration).Append('\n');
+            var name = temporary != null && Count > 1
+                ? await NormalizeAsync(clip.Name, clip.Frames, temporary) : clip.Name;
+            text.Append("file ").Append(name).Append("\nduration ").Append(duration).Append('\n');
         }
         string manifest = Path.Combine(root, "session.ffconcat");
         string temp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
