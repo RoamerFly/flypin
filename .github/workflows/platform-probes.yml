@@ -61,3 +61,22 @@ jobs:
             sleep 0.1
           done
           GDK_BACKEND=wayland /usr/bin/python3 tests/platform/wayland_probe.py
+  portals:
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [GNOME, KDE]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          packages="gnome-shell xdg-desktop-portal-gnome"
+          if [[ "${{ matrix.desktop }}" == KDE ]]; then
+            packages="kwin-wayland xdg-desktop-portal-kde"
+          fi
+          sudo apt-get install -y --no-install-recommends $packages dbus-daemon pipewire wireplumber xdg-desktop-portal gir1.2-gtk-3.0 python3-gi
+          bash tests/platform/run-portals.sh "${{ matrix.desktop }}"
