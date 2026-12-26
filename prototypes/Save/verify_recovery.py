@@ -7,6 +7,8 @@ import shutil
 import subprocess as sp
 import sys
 import tempfile
+import time
+from PIL import Image, ImageChops
 
 
 def digest(folder):
@@ -78,8 +80,48 @@ def run(publish, encoder):
         next(damaged.glob("pending-*.mkv")).unlink()
         sealed = next(damaged.glob("clip-*.mkv"))
         sealed.write_bytes(sealed.read_bytes()[:sealed.stat().st_size//2])
-        refused(broken)
+        assert "录屏片段未通过校验".encode() in refused(broken)
         print("PASS half-truncated single recording rejected, source retained and no partial output")
+
+        # Operate the same modal twice. Only the fixture replaces the damaged
+        # file, and only after proving that the failed attempt left it intact.
+        picture = root/"original.png"
+        reference = Image.new("RGB",(123,87),"#1b567c")
+        reference.paste("#ffc236",(17,9,82,70))
+        reference.save(picture)
+        ui = root/"ui"
+        damaged_hashes = digest(damaged)
+        desktop = dict(env, FLYPIN_DAMAGED_FOLDER=str(broken))
+        if sys.platform=="linux":
+            desktop["DISPLAY"] = os.environ["DISPLAY"]
+        with sp.Popen([exe,"--recovery-window-smoke",picture,ui],cwd=root,env=desktop) as window:
+            try:
+                until = time.monotonic()+40
+                while not (ui/"failed-as-expected").exists():
+                    if window.poll() is not None or time.monotonic()>until:
+                        failure = ui/"failure.txt"
+                        raise RuntimeError(failure.read_text() if failure.exists() else "No validation error shown")
+                    time.sleep(.08)
+                assert digest(damaged)==damaged_hashes and list(broken.iterdir())==[damaged]
+                shutil.copyfile(session/sealed.name, sealed)
+                replacement = digest(damaged)
+                (ui/"retry").touch()
+                code = window.wait(timeout=45)
+                assert code==0, (ui/"failure.txt").read_text()
+            finally:
+                if window.poll() is None:
+                    window.kill()
+        movie, = broken.glob("FlyPin_*.mp4")
+        assert digest(damaged)==replacement and set(broken.iterdir())=={damaged,movie}
+        decoded = ff("-i",movie,"-fps_mode","passthrough","-vf","scale=1:1,format=gray","-f","rawvideo","-")
+        assert len(decoded)==12 and max(decoded)<25, list(decoded)
+        samples = array("h",ff("-i",movie,"-vn","-ac","1","-ar","48000","-f","s16le","-"))
+        assert abs(len(samples)-48000)<=1024
+        segment = samples[12000:36000]
+        assert abs(sum(a<0<=b for a,b in zip(segment,segment[1:]))-400)<=3
+        with Image.open(ui/"unchanged.png") as image:
+            assert image.size==reference.size and not ImageChops.difference(image.convert("RGB"),reference).getbbox()
+        print("PASS desktop truncated clip, same-dialog backup retry, 12 frames 800 Hz, editor pixels intact")
 
         # Optional small private tmpfs supplied by the isolated Linux runner.
         limit = os.getenv("FLYPIN_LIMITED_TMPFS")

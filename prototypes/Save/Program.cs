@@ -23,6 +23,7 @@ internal class Program : Application
         if (args is ["--recovery-smoke", var directory] &&
             Environment.GetEnvironmentVariable("FLYPIN_RESTORE_TEST") == "1")
         {
+            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
             if (!RecordingRecovery.Available) return 2;
             var session = RecordingRecovery.Find(directory).Single();
             try { RecordingRecovery.Export(session, false).GetAwaiter().GetResult(); }
@@ -94,7 +95,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke";
+            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -146,6 +147,12 @@ internal class Program : Application
                     if (!smoke) return;
                     long opened = Startup.ElapsedMilliseconds;
                     await Task.Delay(500);
+                    if (args[0] == "--recovery-window-smoke")
+                    {
+                        await window.VerifyRecoveryWindow(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
                     if (args[0] is "--cast-scroll-smoke" or "--cast-revoke-smoke")
                     {
                         await window.VerifyWindowScroll(Path.GetFullPath(args[2]), args[0] == "--cast-revoke-smoke");

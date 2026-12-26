@@ -35,6 +35,8 @@ internal static class RecordingRecovery
         (File.Exists(RecordingToolbar.Backend) && File.Exists(Path.Combine(AppContext.BaseDirectory,
             "env", "bin", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg")));
 
+    internal const string InvalidClip = "录屏片段未通过校验，原件已保留。请检查片段是否完整和磁盘空间，必要时换回完整备份后重试。";
+
     internal sealed record Session(string Path, DateTime Date, int Complete, int Pending, long Bytes)
     {
         public override string ToString() =>
@@ -130,6 +132,8 @@ internal static class RecordingRecovery
             bool sealedOnly = complete.IsVisible && complete.IsChecked == true;
             busy = true;
             list.IsEnabled = cancel.IsEnabled = complete.IsEnabled = save.IsEnabled = false;
+            dialog.Title = "恢复录屏 · F1 截图并复制";
+            status.Foreground = Brush.Parse("#43605B");
             status.Text = "正在检查片段并导出，请稍候…";
             try
             {
@@ -207,7 +211,13 @@ internal static class RecordingRecovery
                         throw new IOException("中断片段无法解码，原件已保留。可尝试只导出完整片段。");
                 }
                 await worker.StandardInput.WriteLineAsync("export");
-                if ((await worker.StandardOutput.ReadLineAsync())?.StartsWith("EXPORTED ", StringComparison.Ordinal) != true)
+                var response = await worker.StandardOutput.ReadLineAsync();
+                if (response == "INVALID_CLIP")
+                {
+                    await worker.WaitForExitAsync();
+                    throw new IOException(InvalidClip);
+                }
+                if (response?.StartsWith("EXPORTED ", StringComparison.Ordinal) != true)
                     throw new IOException("导出失败，请检查片段和目标目录剩余空间。");
                 await worker.StandardInput.WriteLineAsync("quit");
                 await worker.WaitForExitAsync();

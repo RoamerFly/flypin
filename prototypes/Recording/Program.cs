@@ -305,6 +305,8 @@ try
 }
 catch (Exception error) when (restoring)
 {
+    // Keep protocol diagnostics independent of stderr encoding and FFmpeg logs.
+    if (error is InvalidDataException) Console.WriteLine("INVALID_CLIP");
     Console.Error.WriteLine(error.Message);
     return 5;
 }
