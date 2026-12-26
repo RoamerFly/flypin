@@ -1,0 +1,7 @@
+{
+  "uuid": "pin-above@flypin",
+  "name": "FlyPin 贴图置顶",
+  "description": "只将使用 org.flypin.pin 标识的贴图保持在普通窗口上方。",
+  "shell-version": ["46"],
+  "version": 1
+}

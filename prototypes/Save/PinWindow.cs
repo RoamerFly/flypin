@@ -32,6 +32,7 @@ internal sealed class PinWindow : Window
         persisted = restoredId.HasValue;
         Title = "FlyPin 贴图";
         WindowDecorations = WindowDecorations.None;
+        if (OperatingSystem.IsLinux()) WaylandProperties.SetAppId(this, "org.flypin.pin");
         Topmost = true;
         Focusable = true;
         Activated += (_, _) => Focus();

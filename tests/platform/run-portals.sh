@@ -5,6 +5,10 @@ test "${GITHUB_ACTIONS:-}" = true
 cd "$(dirname "$0")"
 if [[ ${2:-} != session ]]; then
     export XDG_RUNTIME_DIR=$(mktemp -d)
+    if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+        export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config" XDG_DATA_HOME="$XDG_RUNTIME_DIR/data"
+        mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/gnome-shell/extensions"
+    fi
     export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP="$1" WAYLAND_DISPLAY=wayland-flypin
     export GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1
     unset DISPLAY DBUS_SESSION_BUS_ADDRESS
@@ -42,6 +46,8 @@ fi
 if [[ $1 == GNOME ]]; then
     gnome-shell --version
     if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+        cp -R ../../prototypes/Save/wayland/pin-above@flypin "$XDG_DATA_HOME/gnome-shell/extensions/"
+        gsettings set org.gnome.shell enabled-extensions "['pin-above@flypin']"
         gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0' || true
         start env DISPLAY="$host" GDK_BACKEND=x11 gnome-shell --nested --wayland --wayland-display "$WAYLAND_DISPLAY"
     else
@@ -50,6 +56,9 @@ if [[ $1 == GNOME ]]; then
 else
     kwin_wayland --version
     if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+        # This is a fresh private profile, never overwrite a desktop user's rules.
+        test "$XDG_CONFIG_HOME" = "$XDG_RUNTIME_DIR/config"
+        { printf '[General]\ncount=1\nrules=FlyPin\n\n'; cat ../../prototypes/Save/wayland/flypin.kwinrule; } > "$XDG_CONFIG_HOME/kwinrulesrc"
         start env DISPLAY="$host" kwin_wayland --x11-display "$host" --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
     else
         start kwin_wayland --virtual --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
@@ -66,6 +75,7 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
     gdbus wait --session --activate=org.freedesktop.portal.Desktop --timeout 25 org.freedesktop.portal.Desktop
     if [[ $1 == GNOME ]]; then
         sleep 2
+        gnome-extensions info pin-above@flypin || true
         host_window=$(DISPLAY=$host xdotool search --onlyvisible --class 'gnome-shell' | head -1 || true)
         if [[ -z $host_window ]]; then
             host_window=$(DISPLAY=$host xdotool search --onlyvisible --name 'Mutter|GNOME Shell' | head -1 || true)
@@ -77,7 +87,7 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
     DISPLAY=$host xwininfo -root -tree | head -25 || true
     # Keep only clipboard and seat protocol metadata from this synthetic test.
     WAYLAND_DEBUG=client python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery \
-        2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard|pointer|surface@.*commit)|set_input_region|Exception|Traceback|Error|Failed' >&2)
+        2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard|pointer|surface@.*commit)|set_input_region|set_app_id|Exception|Traceback|Error|Failed' >&2)
     python verify_scroll.py bin/Release/net10.0/FlyPin.Save.dll
     dbus-run-session -- timeout 40 /usr/bin/python3 portal_fixture.py --window dotnet bin/Release/net10.0/FlyPin.Save.dll
     exit
