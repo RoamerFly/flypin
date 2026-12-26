@@ -127,6 +127,7 @@ internal sealed class RegionPicker : Control
             else if (e.Key == Key.Enter) Accept(new PixelRect(0, 0, frame.Width, frame.Height));
         };
         host.Show();
+        if (OperatingSystem.IsMacOS() && origin == default) MacPointer.CoverMainDisplay(host);
         host.Activate();
         picker.Focus();
         return await done.Task;

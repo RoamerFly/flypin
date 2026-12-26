@@ -31,6 +31,26 @@ internal static class MacPointer
     [DllImport(Obj, EntryPoint = "objc_msgSend")]
     private static extern nint AtPoint(nint instance, nint selector, Pair point, nint below);
 
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern void SetFrame(nint window, nint selector, Bounds frame, byte display);
+
+    internal static void CoverMainDisplay(Avalonia.Controls.Window host)
+    {
+        // Avalonia constrains the initial content size to the work area. Place
+        // this borderless picker in screen points after AppKit orders it in.
+        var handle = host.TryGetPlatformHandle();
+        if (handle?.HandleDescriptor != "NSWindow") return;
+        SetFrame(handle.Handle, sel_registerName("setFrame:display:"), CGDisplayBounds(CGMainDisplayID()), 1);
+    }
+
+    internal static bool ReceiverAt(nint number, int x, int y)
+    {
+        var size = CGDisplayBounds(CGMainDisplayID()).Size;
+        var point = new Pair { X = size.X * x / 10, Y = size.Y * (10 - y) / 10 };
+        return AtPoint(objc_getClass("NSWindow"),
+            sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), point, 0) == number;
+    }
+
     // AppKit reports the native target under the cursor independently of the
     // Avalonia input handlers. Query only the synthetic test window on CI.
     internal static async Task<PixelPoint> VisibleSample(Avalonia.Controls.Window pin)

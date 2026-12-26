@@ -87,6 +87,7 @@ public partial class SaveWindow
                 throw new IOException("Expected a desktop lifetime");
             var original = source;
             int clicks = 1;
+            var exposed = new List<(int X, int Y)>();
             foreach (bool cancel in new[] { true, false })
             {
                 // Hide only the editor, leaving the external client as the foreground application.
@@ -94,6 +95,17 @@ public partial class SaveWindow
                 await Task.Delay(500);
                 await ShortcutChecks.ClickFixture(point, number, true);
                 await State(++clicks, true);
+                if (!cancel)
+                {
+                    // Identify visible samples before capture, independently of
+                    // bitmap colors. An OS dialog may cover the center on CI.
+                    for (int y = 2; y <= 8; y++)
+                    for (int x = 2; x <= 8; x++)
+                        if (!OperatingSystem.IsMacOS() || MacPointer.ReceiverAt(number, x, y))
+                            exposed.Add((x,y));
+                    Trace("Exposed target grid " + string.Join(" ", exposed.Select(v => $"{v.X}{v.Y}")));
+                    if (exposed.Count < 9) throw new IOException("Native target obscured");
+                }
                 ShortcutChecks.TestKey(0x70, 0x3b, 0x7a);
                 await WaitFor(() => lifetime.Windows.Any(w => w.Content is RegionPicker && w.IsActive), "foreground F1 picker");
                 await Task.Delay(650);
@@ -112,8 +124,8 @@ public partial class SaveWindow
             }
             if (source == null || source == original || source.Width < 640 || source.Height < 360)
                 throw new IOException("No fresh screen capture");
-            for (int y = 4; y <= 6; y++)
-            for (int x = 4; x <= 6; x++)
+            Trace($"Center pixel {source.GetPixel(source.Width/2, source.Height/2)}");
+            foreach (var (x,y) in exposed)
             {
                 var color = source.GetPixel(source.Width*x/10, source.Height*y/10);
                 if (Math.Abs(color.Red-215) > 24 || Math.Abs(color.Green-35) > 24 ||

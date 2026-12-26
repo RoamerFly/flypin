@@ -26,10 +26,13 @@ def run(dll, root):
                 print((probe / "failure.txt").read_text(encoding="utf8"))
         with Image.open(probe / "foreground.png") as screen:
             assert screen.format == "PNG" and screen.width >= 640 and screen.height >= 360
-            for x in range(4, 7):
-                for y in range(4, 7):
-                    pixel = screen.getpixel((screen.width*x//10, screen.height*y//10))
-                    assert all(abs(a-b)<=24 for a,b in zip(pixel, (215,35,170))), pixel
+            log = (probe / "external.txt").read_text(encoding="utf8")
+            points = next(line.split()[3:] for line in log.splitlines() if line.startswith("Exposed target grid "))
+            assert len(set(points)) >= 9
+            for point in points:
+                x,y = map(int,point)
+                pixel = screen.getpixel((screen.width*x//10, screen.height*y//10))
+                assert all(abs(a-b)<=24 for a,b in zip(pixel, (215,35,170))), pixel
             print("PASS saved native foreground pixels", screen.size)
         return
     result = root / "测试 结果"
