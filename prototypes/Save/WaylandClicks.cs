@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 
 namespace FlyPin.Desktop;
 
@@ -40,11 +42,71 @@ internal static class WaylandClicks
         throw new IOException("No pointer enter received in Wayland pin");
     }
 
-    internal static async Task Click(PixelPoint point)
+    internal static async Task Drag(Window pin, PixelPoint point)
     {
-        // Trigger repicking after the input region changes. All presses and
-        // releases must still be delivered at exactly the same test point.
-        await Input($"mousemove {point.X + 5} {point.Y} sleep 0.10 mousemove {point.X} {point.Y} sleep 0.15 mousedown 1 sleep 0.12 mouseup 1");
+        // Derive movement from client-local pointer coordinates before and
+        // after dragging. A stationary surface would see a delta of 96x60.
+        Point? local = null;
+        void Moved(object? _, PointerEventArgs e) => local = e.GetPosition(pin);
+        pin.AddHandler(InputElement.PointerMovedEvent, Moved, RoutingStrategies.Tunnel);
+        async Task<Point> Sample(int x, int y)
+        {
+            local = null;
+            await Input($"mousemove {x - 3} {y} sleep 0.12 mousemove {x} {y}");
+            await Task.Delay(250);
+            return local ?? throw new IOException("No pointer motion on the pin");
+        }
+        try
+        {
+            var before = await Sample(point.X, point.Y);
+            await Input("mousedown 1");
+            try
+            {
+                await Task.Delay(200);
+                for (int i = 1; i <= 6; i++)
+                {
+                    await Input($"mousemove {point.X + 16*i} {point.Y + 10*i}");
+                    await Task.Delay(75);
+                }
+            }
+            finally { await Input("mouseup 1"); }
+            await Task.Delay(400);
+            var after = await Sample(point.X + 96, point.Y + 60);
+            var dx = 96 + before.X - after.X;
+            var dy = 60 + before.Y - after.Y;
+            Console.WriteLine($"Wayland drag delta {dx},{dy}, local {before} -> {after}");
+            if (Math.Abs(dx - 96) > 3 || Math.Abs(dy - 60) > 3)
+                throw new IOException("The pin did not follow the pointer");
+            Console.WriteLine("PASS native Wayland drag");
+        }
+        finally { pin.RemoveHandler(InputElement.PointerMovedEvent, Moved); }
+    }
+
+    internal static async Task Click()
+    {
+        // The pointer remains stationary across both input-region changes.
+        await Input("mousedown 1 sleep 0.12 mouseup 1");
         await Task.Delay(550);
+    }
+
+    internal static async Task Visible(string phase)
+    {
+        // Sample only the disposable nested host; never export desktop pixels.
+        var info = new ProcessStartInfo("python") { UseShellExecute = false };
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add("""
+            import os, sys
+            from PIL import ImageGrab
+            im = ImageGrab.grab(xdisplay=os.environ['FLYPIN_POINTER_HOST']).convert('RGB')
+            reds = sum(n for n,(r,g,b) in im.getcolors(im.width * im.height)
+                       if r > 150 and g < 75 and b < 75)
+            print("Wayland red area", sys.argv[1], reds, flush=True)
+            if reds < 20000:
+                sys.exit(1)
+            """);
+        info.ArgumentList.Add(phase);
+        using var process = Process.Start(info) ?? throw new IOException("No pixel probe");
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
+        if (process.ExitCode != 0) throw new IOException("Pin not visible: " + phase);
     }
 }

@@ -75,29 +75,36 @@ public partial class SaveWindow
                 point = await WaylandClicks.Find(pin);
             else if (!new Rect(receiver.Bounds.Size).Contains(receiver.PointToClient(point)))
                 throw new IOException("Receiver not below pin");
-            if (nested) await WaylandClicks.Click(point);
+            if (nested) await WaylandClicks.Click();
             else await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
             if (hits != 1 || underneath != 0) throw new IOException($"Initial hit {hits}/{underneath}");
+            if (nested) await WaylandClicks.Visible("initial");
         }
         pin.PassThrough();
         if (pin.IsHitTestVisible) throw new IOException("Pin pass-through failed: " + Message.Text);
         await Task.Delay(350);
         if (receiver != null)
         {
-            if (nested) await WaylandClicks.Click(point);
+            if (nested) await WaylandClicks.Click();
             else await ShortcutChecks.ClickFixture(point, receiver.TryGetPlatformHandle()!.Handle);
             if (hits != 1 || underneath != 1) throw new IOException($"Pass-through hit {hits}/{underneath}");
+            if (nested) await WaylandClicks.Visible("after-through-click");
         }
         pin.Recover(0);
         await Task.Delay(350);
         if (!pin.IsHitTestVisible || !pin.Topmost || !pin.IsVisible) throw new IOException("Pin not interactive");
         if (receiver != null)
         {
-            if (nested) await WaylandClicks.Click(point);
+            if (nested) await WaylandClicks.Click();
             else await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
             if (hits != 2 || underneath != 1) throw new IOException($"Restored hit {hits}/{underneath}");
-            receiver.Close();
             Console.WriteLine("PASS desktop click targets pin / receiver / pin");
+            if (nested)
+            {
+                await WaylandClicks.Visible("recovered");
+                await WaylandClicks.Drag(pin, point);
+            }
+            receiver.Close();
         }
         Console.WriteLine("PASS pin input setting and recovery");
         pin.TogglePersistence();
