@@ -35,6 +35,7 @@
       </StackPanel>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
         <Button x:Name="RecoverPins" Click="RestoreInteraction" IsVisible="False" Width="100">找回贴图</Button>
+        <Button Click="AskImage" HotKey="Ctrl+Shift+Q" ToolTip.Tip="截图问答  Ctrl+Shift+Q">问答</Button>
         <Button Click="ChooseImage">打开图片</Button>
         <Button Click="CaptureScreen" Classes="accent">截图  F1</Button>
       </StackPanel>

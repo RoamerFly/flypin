@@ -1,16 +1,10 @@
 """Type through IBus into the actual editor on a private X server."""
-import os
 from pathlib import Path
 import subprocess as sp
-import time
 
 from PIL import Image
 import office_x11 as ui
-
-
-def keys(*names):
-    sp.run(["xdotool","key","--delay","85",*names], check=True,timeout=5)
-    ui.flush(.25)
+from ime_x11 import keys, launch
 
 
 def selection():
@@ -20,25 +14,7 @@ def selection():
     return value
 
 
-home = ui.launch()
-runtime = home/"runtime"
-runtime.mkdir(mode=0o700)
-os.environ.update(XDG_RUNTIME_DIR=str(runtime),XMODIFIERS="@im=ibus",GTK_IM_MODULE="ibus",
-                  LC_ALL="C.UTF-8",IBUS_USE_PORTAL="0")
-sp.run(["ibus-daemon","--daemonize","--xim"],check=True)
-time.sleep(1)
-import gi
-gi.require_version("IBus","1.0")
-from gi.repository import IBus
-IBus.init()
-bus = IBus.Bus.new()
-for _ in range(50):
-    if bus.is_connected():
-        break
-    time.sleep(.2)
-assert bus.is_connected()
-assert bus.set_global_engine("libpinyin")
-assert bus.get_global_engine().get_name()=="libpinyin"
+home = launch()
 source = Image.new("RGB",(72,48),(250,126,32))
 source.save(home/"sample.png")
 with sp.Popen(["./FlyPin.Save",home/"sample.png"]) as app:

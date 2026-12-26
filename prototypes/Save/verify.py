@@ -1,4 +1,5 @@
 """Launch the real desktop process against a generated four-quadrant PNG."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -51,6 +52,10 @@ def run(dll, root):
     finally:
         if (result / "failure.txt").exists():
             print((result / "failure.txt").read_text(encoding="utf8"))
+    if os.getenv("FLYPIN_TEST_QUESTIONS")=="1":
+        result_text = (result/"questions.txt").read_text(encoding="utf8")
+        assert result_text.startswith("PASS two attachments")
+        print(result_text)
     if "--portal-recovery" in sys.argv:
         restored = root / "恢复"
         try:

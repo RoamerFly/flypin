@@ -28,8 +28,16 @@ def keys(*names):
     ui.flush(.3)
 
 
-for stage in range(3):
-    with sp.Popen(["./FlyPin.Save",sample]) as process:
+for stage in range(4):
+    if stage==3:
+        data = app/"env/data"
+        (data/"输出 测试").mkdir()
+        (data/"收藏").mkdir()
+        config = data/"image-save.xml"
+        config.write_text(r"""<ImageSaveHistory><LastFolder>env/data/输出 测试</LastFolder>
+            <LastFormat>.jpg</LastFormat><Favorites><string>env\data\收藏</string></Favorites></ImageSaveHistory>""")
+        original = config.read_bytes()
+    with sp.Popen([app/"FlyPin.Save",sample],cwd=home) as process:
         try:
             editor,w,h,x,y = ui.window("保存图片")
             ui.flush(.8)
@@ -65,7 +73,7 @@ for stage in range(3):
                 assert history()==(str(desktop),[str(desktop)],[str(desktop)])
                 click(60)
                 assert history()==(str(desktop),[],[str(desktop)])
-            else:
+            elif stage==2:
                 check(desktop)
                 keys("BackSpace")
                 click(60)
@@ -74,5 +82,19 @@ for stage in range(3):
                 keys("Down","Return")
                 check(desktop)
                 print("PASS desktop add restart choose save remove restart invalid recent")
+            else:
+                check(data/"输出 测试")
+                click(210)
+                keys("Down","Return")
+                check(data/"收藏")
+                assert config.read_bytes()==original
+                click(150,h-44)
+                saved, = (data/"收藏").glob("FlyPin_*.jpg")
+                with Image.open(saved) as image:
+                    assert image.format=="JPEG" and image.size==(94,36)
+                assert history()[1]==[r"env\data\收藏"]
+                click(60)
+                assert history()[1]==[]
+                print("PASS portable relative history, untouched until save, JPEG and unpin")
         finally:
             process.terminate()

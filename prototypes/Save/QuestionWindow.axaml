@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FlyPin.Desktop.QuestionWindow" Title="FlyPin · 截图问答" Width="650" Height="680"
+        MinWidth="540" MinHeight="490" WindowStartupLocation="CenterScreen" Background="White">
+  <Window.Styles>
+    <Style Selector="Button">
+      <Setter Property="Background" Value="#EDF3F2"/>
+      <Setter Property="Foreground" Value="#15483F"/>
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="Padding" Value="12,8"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="12"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="20" RowDefinitions="Auto,*,Auto,Auto,Auto,Auto" RowSpacing="12">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Text="截图问答" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" Foreground="#007563"/>
+      <Button Grid.Column="1" x:Name="Connect" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
+      <Button Grid.Column="2" x:Name="Reset" Click="StartOver">新对话</Button>
+    </Grid>
+    <TextBox Grid.Row="1" x:Name="Transcript" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+             Background="#F3F7F6" BorderThickness="0" FontSize="15" PlaceholderText="添加图片，输入问题。发送前可移除任意一张图。"/>
+    <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+      <StackPanel Orientation="Horizontal" Spacing="8" x:Name="Attachments"/>
+    </ScrollViewer>
+    <TextBlock Grid.Row="3" x:Name="Status" TextWrapping="Wrap" Foreground="#42605A"/>
+    <TextBox Grid.Row="4" x:Name="Draft" Height="96" TextWrapping="Wrap" AcceptsReturn="True"
+             PlaceholderText="输入问题，Ctrl + Enter 发送"/>
+    <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+      <Button x:Name="Add" Click="AddCurrent">添加原图</Button>
+      <Button Grid.Column="1" x:Name="Again" Click="ContinueCapture">继续截图  F1</Button>
+      <TextBlock Grid.Column="2" x:Name="Destination" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <Button Grid.Column="3" x:Name="Send" Click="Submit" Width="88" HorizontalContentAlignment="Center"
+              Background="#007563" Foreground="White">发送</Button>
+    </Grid>
+  </Grid>
+</Window>

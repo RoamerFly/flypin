@@ -19,12 +19,12 @@ public partial class SaveWindow : Window
     private bool? scrollAxis;
     private bool adjusting;
 
-    private static void ConfigureEditor(TextBox field)
+    internal static void ConfigureEditor(TextBox field)
     {
         // With a selection, End can collapse to its start before an IME commit.
         field.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
+            if (field.AcceptsReturn || e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
                 field.SelectionStart == field.SelectionEnd) return;
             int end = field.Text?.Length ?? 0;
             field.SelectionStart = field.SelectionEnd = field.CaretIndex = end;
@@ -89,7 +89,8 @@ public partial class SaveWindow : Window
             Grid.SetColumnSpan(RecordActions, wrap ? 2 : 1);
             RecordActions.Margin = wrap ? new Thickness(0,0,0,8) : new Thickness(0,0,8,0);
         };
-        Folder.Text = Directory.Exists(history.LastFolder) ? history.LastFolder :
+        var lastFolder = ResolvePlace(history.LastFolder);
+        Folder.Text = Path.IsPathFullyQualified(lastFolder) && Directory.Exists(lastFolder) ? lastFolder :
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
         Format.ItemsSource = new[] { "PNG", "JPEG", "PDF" };
@@ -105,6 +106,7 @@ public partial class SaveWindow : Window
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
         CopyCommand.IsVisible = WindowSharing.IsVisible = DesktopCapture.UsesPortal;
         Closing += (_, _) => {
+            questions?.Close();
             shortcut?.Dispose();
             shortcut = null;
             foreach (var pin in pins.ToArray()) pin.ExitSession();
@@ -158,8 +160,21 @@ public partial class SaveWindow : Window
 
     private string CurrentFolder => Path.TrimEndingDirectorySeparator((Folder.Text ?? "").Trim());
 
+    // Older portable profiles store paths relative to the executable, sometimes
+    // using Windows separators. Resolve env/data against the active profile only.
+    private static string ResolvePlace(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        if (Path.IsPathFullyQualified(value)) return Path.TrimEndingDirectorySeparator(value);
+        var parts = value.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || parts[0] != "env" || parts[1] != "data" ||
+            value.StartsWith('/') || value.StartsWith('\\') ||
+            parts.Any(part => part is "." or ".." || part.Contains(':'))) return value;
+        return parts.Skip(2).Aggregate(Portable.Data, (folder, segment) => Path.Combine(folder, segment));
+    }
+
     private static bool SameFolder(string? path, string current) =>
-        !string.IsNullOrWhiteSpace(path) && FolderComparer.Equals(Path.TrimEndingDirectorySeparator(path), current);
+        !string.IsNullOrWhiteSpace(path) && FolderComparer.Equals(ResolvePlace(path), current);
 
     private void UpdateFavorite() =>
         Favorite.Content = history.Favorites.Any(path => SameFolder(path, CurrentFolder)) ? "取消收藏" : "收藏";
@@ -168,11 +183,12 @@ public partial class SaveWindow : Window
     {
         var entries = new List<ComboBoxItem>();
         var seen = new HashSet<string>(FolderComparer);
-        foreach (var path in history.Favorites.Concat(history.Recent))
+        foreach (var stored in history.Favorites.Concat(history.Recent))
         {
-            if (string.IsNullOrWhiteSpace(path) || !seen.Add(Path.TrimEndingDirectorySeparator(path))) continue;
+            var path = ResolvePlace(stored);
+            if (path.Length == 0 || !seen.Add(path)) continue;
             var label = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-            var category = history.Favorites.Contains(path, FolderComparer) ? "收藏" : "最近";
+            var category = history.Favorites.Contains(stored, FolderComparer) ? "收藏" : "最近";
             var item = new ComboBoxItem { Content = $"{category} · {(label.Length == 0 ? path : label)}", Tag = path };
             ToolTip.SetTip(item, path);
             entries.Add(item);
@@ -258,6 +274,21 @@ public partial class SaveWindow : Window
         catch (Exception ex) { Report(ex.Message); }
     }
 
+    private QuestionWindow? questions;
+    internal SKBitmap? ChatSource => source;
+
+    private void AskImage(object? sender, RoutedEventArgs e)
+    {
+        if (questions == null)
+        {
+            questions = new QuestionWindow(this);
+            questions.Closed += (_, _) => questions = null;
+            questions.Show();
+        }
+        if (questions.WindowState == WindowState.Minimized) questions.WindowState = WindowState.Normal;
+        questions.Activate();
+    }
+
     private void CaptureScreen(object? sender, RoutedEventArgs e) => ActivateEditor(true);
 
     private async void RecordRegion(object? sender, RoutedEventArgs e)
@@ -280,6 +311,11 @@ public partial class SaveWindow : Window
             return;
         }
         if (capturing) return;
+        if (capture && horizontal == null && questions is { IsActive: true })
+        {
+            questions.CaptureNext();
+            return;
+        }
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         if (!capture) { Show(); Activate(); return; }
         try { await Capture(horizontal: horizontal); }
@@ -288,7 +324,7 @@ public partial class SaveWindow : Window
     }
 
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
-        TimeSpan? limit = null, bool? horizontal = null, bool record = false)
+        TimeSpan? limit = null, bool? horizontal = null, bool record = false, Action<SKBitmap>? attachment = null)
     {
         if (capturing || closed) return;
         capturing = true;
@@ -331,7 +367,16 @@ public partial class SaveWindow : Window
                     continue;
                 }
                 if (region is PixelRect r && !closed)
-                    await UseSelection(frame, area, r, horizontal, record, cast);
+                {
+                    if (attachment == null) await UseSelection(frame, area, r, horizontal, record, cast);
+                    else
+                    {
+                        using var part = new SKBitmap();
+                        if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
+                            throw new IOException("选区无效。");
+                        attachment(part);
+                    }
+                }
                 return;
             }
         }
