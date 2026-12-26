@@ -21,7 +21,7 @@ public partial class SaveWindow
         // An off-centre marker with black margins exposes incorrect display
         // origins, axis inversions and point-to-pixel scaling.
         var marker = new Border {
-            Width = 256, Height = 112, Margin = new Thickness(176, 160, 0, 0),
+            Width = 256, Height = 112, Margin = new Thickness(56, 160, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
             Background = Brushes.Lime
         };
@@ -33,13 +33,30 @@ public partial class SaveWindow
         MacPointer.CoverDisplay(target, area);
         try
         {
+            Hide();
             await Task.Delay(850);
+            // Compare with an independent screenshot, away from the centre
+            // where system dialogs may obscure the fixture on small runners.
+            using (var check = await DesktopCapture.Grab(area, false, CancellationToken.None))
+            {
+                if (check == null) throw new IOException("Missing screenshot");
+                for (int y = 4; y < 160; y += 8)
+                for (int x = 4; x < 320; x += 8)
+                {
+                    var pixel = check.GetPixel((24 + x) * check.Width / area.Width,
+                        (136 + y) * check.Height / area.Height);
+                    bool inside = x >= 32 && x < 288 && y >= 24 && y < 136;
+                    if (pixel.Red > 20 || pixel.Blue > 20 || (inside ? pixel.Green < 220 : pixel.Green > 20))
+                        throw new IOException($"Reference scene obscured at {x},{y}: {pixel}");
+                }
+                Console.WriteLine("PASS independent screenshot of recording scene");
+            }
             var recording = Capture(record: true, select: size => {
                 Console.WriteLine($"Display {area} screenshot {size}");
                 int X(int n) => (int)Math.Round((double)n * size.Width / area.Width);
                 int Y(int n) => (int)Math.Round((double)n * size.Height / area.Height);
                 File.WriteAllText(Path.Combine(folder, "crop.txt"), $"{X(320)} {Y(160)}");
-                return new PixelRect(X(144), Y(136), X(320), Y(160));
+                return new PixelRect(X(24), Y(136), X(320), Y(160));
             });
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(65));
             async Task<Button> Find(string title)
