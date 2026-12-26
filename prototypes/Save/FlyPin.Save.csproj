@@ -12,6 +12,7 @@
     <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
     <Compile Include="../../ImageSaveHistory.cs" />
     <Compile Include="../../ScrollAlignment.cs" />
+    <Compile Include="../Recording/CameraDevices.cs" />
   </ItemGroup>
   <Target Name="IncludeLinuxWindowRules" AfterTargets="Publish"
           Condition="$(RuntimeIdentifier.StartsWith('linux-'))">

@@ -13,26 +13,35 @@ internal static class RecordingToolbar
     internal static string Backend => Path.Combine(AppContext.BaseDirectory, "env", "recorder",
         OperatingSystem.IsWindows() ? "FlyPin.Recording.exe" : "FlyPin.Recording");
     internal static bool Available => OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
-        Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") == "1" && File.Exists(Backend);
+        File.Exists(Backend) && (CameraDevices.Fixture || (CameraDevices.LocalX11 &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg"))));
 
     internal static async Task<string?> Run(PixelRect area, PixelRect region, double scale, string folder)
     {
         if (!Available || region.Width < 2 || region.Height < 2)
             throw new IOException("请重新选择录屏区域。");
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
-        bool hasCamera = Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1" &&
-            region.Width >= 64 && region.Height >= 48;
+        bool fixture = CameraDevices.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
+        string[] cameras = fixture ? ["fixture"] : CameraDevices.List();
+        bool hasCamera = cameras.Length > 0 && region.Width >= 64 && region.Height >= 48;
+        var choices = new List<string> { "关闭画中画" };
+        foreach (var camera in cameras)
+        {
+            string label = fixture ? "测试视频" : Path.GetFileName(camera).Replace("-video-index0", "");
+            foreach (string corner in new[] { "右下", "左下", "右上", "左上" })
+                choices.Add($"{corner} · {label}");
+        }
         int barWidth = hasCamera ? 664 : 514;
         var placement = ScrollToolbar.Placement(area, target, scale, barWidth);
         var pip = new ComboBox { Width = 138, IsVisible = hasCamera, SelectedIndex = 0,
             Background = Brushes.White, Foreground = Brush.Parse("#153631"),
-            ItemsSource = new[] { "关闭画中画", "画中画 · 右下", "画中画 · 左下", "画中画 · 右上", "画中画 · 左上" } };
+            ItemsSource = choices };
         pip.SelectedIndex = 0;
-        ToolTip.SetTip(pip, "测试视频位置 · 不访问摄像头");
+        ToolTip.SetTip(pip, fixture ? "测试视频位置 · 不访问摄像头" : "选择摄像头与位置，开始录制时打开，暂停时关闭");
         bool compact = placement == null;
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
-        bool hasAudio = Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
+        bool hasAudio = CameraDevices.Fixture && Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
         string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
@@ -47,9 +56,12 @@ internal static class RecordingToolbar
         var toggle = new Button { Content = "开始录制", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center,
             Background = Brush.Parse("#A1F0D4"), Foreground = Brush.Parse("#0A4037") };
         var finish = new Button { Content = "取消", Width = 100, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var cameraWarning = new TextBlock { Text = "摄像头不可用", Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+        ToolTip.SetTip(cameraWarning, "主画面继续录制。检查权限和连接，暂停后继续录制可重试。");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
             Margin = new Thickness(16,0), VerticalAlignment = VerticalAlignment.Center,
-            Children = { status, source, sound, toggle, finish, pip } };
+            Children = { status, source, sound, toggle, finish, pip, cameraWarning } };
         var bar = new Window { Title = "FlyPin 区域录屏", Width = barWidth, Height = 60,
             Position = position, WindowDecorations = WindowDecorations.None, CanResize = false,
             Topmost = true, Background = Brush.Parse("#173E3B"), Content = panel };
@@ -106,14 +118,31 @@ internal static class RecordingToolbar
                 if (pip.SelectedIndex > 0)
                 {
                     info.ArgumentList.Insert(2, "--pip");
-                    info.ArgumentList.Insert(3, (pip.SelectedIndex - 1).ToString());
+                    int selected = pip.SelectedIndex - 1;
+                    info.ArgumentList.Insert(3, (selected % 4).ToString());
+                    info.ArgumentList.Insert(4, "--camera");
+                    info.ArgumentList.Insert(5, cameras[selected / 4]);
+                    info.RedirectStandardError = true;
                 }
                 if (source.SelectedIndex > 0) info.ArgumentList.Insert(2, modes[source.SelectedIndex]);
+                if (!CameraDevices.Fixture) info.ArgumentList.Insert(2, "--x11");
                 source.IsVisible = false;
                 sound.IsVisible = hasAudio;
                 sound.Content = source.SelectedIndex >= 2 ? "关闭麦克风" : labels[source.SelectedIndex];
                 ToolTip.SetTip(sound, labels[source.SelectedIndex]);
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
+                if (info.RedirectStandardError)
+                {
+                    child.ErrorDataReceived += (_, e) => {
+                        if (e.Data is "CAMERA_LOST" or "CAMERA_CONNECTED")
+                            Dispatcher.UIThread.Post(() => {
+                                bool lost = e.Data == "CAMERA_LOST";
+                                pip.IsVisible = !lost;
+                                cameraWarning.IsVisible = lost;
+                            });
+                    };
+                    child.BeginErrorReadLine();
+                }
                 child.StandardInput.AutoFlush = true;
                 await Expect("READY");
             }

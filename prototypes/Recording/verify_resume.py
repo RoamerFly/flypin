@@ -212,6 +212,94 @@ os.execv(os.environ["REAL_FFMPEG"], ["ffmpeg", *args])
     print("PASS secondary video ended without freezing desktop capture")
 
 
+def camera_failures(exe, root):
+    import shutil
+    shim = root / "camera-events"
+    shim.mkdir()
+    wrapper = shim / "ffmpeg"
+    wrapper.write_text("""#!/usr/bin/env python3
+import os, sys, time
+args = sys.argv[1:]
+if "pipe:1" == args[-1] and "rawvideo" in args:
+    event = open(os.environ["CAMERA_EVENT"]).read()
+    if event == "denied":
+        sys.exit(13)
+    if event == "stall":
+        sys.stdout.buffer.write(bytes([255, 255, 255, 255]) * 320 * 240)
+        sys.stdout.buffer.flush()
+        time.sleep(30)
+    if event == "unplug":
+        args = [s + ":duration=1" if s.startswith("testsrc2=") else s for s in args]
+os.execv(os.environ["REAL_FFMPEG"], ["ffmpeg", *args])
+""")
+    wrapper.chmod(0o700)
+    event = root / "camera-event"
+    env = dict(os.environ, REAL_FFMPEG=shutil.which("ffmpeg"), PATH=str(shim)+":"+os.environ["PATH"],
+               FLYPIN_XVFB_CAMERA="1", CAMERA_EVENT=str(event))
+    folder = root / "camera-retry"
+    # An unlisted device or a fixture without its explicit flag must never open.
+    for device in ("/dev/video0", "fixture"):
+        rejected = sp.run([exe, folder, "False", "--pip", "3", "--camera", device],
+                          env=dict(env, FLYPIN_XVFB_CAMERA="0"), input=b"", timeout=5)
+        assert rejected.returncode == 2 and not folder.exists()
+    # Simulate removal after selection but before the first start command.
+    missing = "/dev/v4l/by-id/flypin-missing-" + os.urandom(16).hex() + "-video-index0"
+    gone = root / "removed-before-start"
+    with sp.Popen([exe, gone, "False", "--pip", "3", "--camera", missing],
+                  env=dict(env, FLYPIN_V4L2="1"), text=True, stdin=sp.PIPE,
+                  stderr=sp.PIPE, stdout=sp.PIPE) as app:
+        command(app, "READY 0 0 0")
+        command(app, "RECORDING", "start")
+        time.sleep(.7)
+        n = int(command(app, "PAUSED 1 ", "pause")[2])
+        command(app, f"EXPORTED {n}", "export")
+        print("quit", file=app.stdin, flush=True)
+        assert app.wait(timeout=5) == 0
+        log = app.stderr.read()
+        assert "CAMERA_LOST" in log and "CAMERA_CONNECTED" not in log
+        assert len(decode(gone/"output.mp4", "-fps_mode", "passthrough", "-vf",
+                          "scale=1:1,format=gray")) == n >= 7
+        print("PASS removed camera before start", n)
+    paint("black")
+    with sp.Popen([exe, folder, "False", "--pip", "3", "--camera", "fixture"], env=env,
+                  text=True, stdin=sp.PIPE, stderr=sp.PIPE, stdout=sp.PIPE) as app:
+        command(app, "READY 0 0 0")
+        cuts = [0]
+        for index, mode in enumerate(("denied", "unplug", "stall", "retry"), 1):
+            event.write_text(mode)
+            command(app, "RECORDING", "start")
+            time.sleep(1.95 if mode in ("unplug", "stall") else .85)
+            paint("white")
+            time.sleep(.45)
+            cuts.append(int(command(app, f"PAUSED {index} ", "pause")[2]))
+            paint("black")
+        command(app, f"EXPORTED {cuts[-1]}", "export")
+        print("quit", file=app.stdin, flush=True)
+        assert app.wait(timeout=5) == 0
+        events = [s for s in app.stderr.read().splitlines() if s.startswith("CAMERA_")]
+        assert events == ["CAMERA_LOST", "CAMERA_CONNECTED", "CAMERA_LOST",
+                          "CAMERA_CONNECTED", "CAMERA_LOST", "CAMERA_CONNECTED"], events
+    def crop(x):
+        return decode(folder/"output.mp4", "-fps_mode", "passthrough", "-vf",
+                      f"crop=48:36:{x}:0,scale=1:1,format=gray")
+    pip, main = crop(0), crop(150)
+    assert len(pip) == len(main) == cuts[-1]
+    for index, (a, b) in enumerate(zip(cuts, cuts[1:])):
+        print("camera segment", index, list(pip[a:b]), flush=True)
+        assert b-a >= 13 and max(main[a+2:a+8]) < 25 and min(main[b-4:b]) > 225
+        if index == 0:
+            assert max(pip[a+2:a+8]) < 25
+        else:
+            assert max(pip[a+2:a+9]) > 40
+        if index in (1, 2):
+            assert max(pip[a+19:a+22]) < 25
+        if index < 3:
+            assert min(pip[b-4:b]) > 225
+        else:
+            assert max(pip[b-4:b]) < 220
+    print("PASS camera denial, unplug, stall and retry without losing the desktop", cuts)
+
+
 def early_exit(exe, root):
     # Even a zero exit code cannot make an unexpectedly short capture complete.
     import shutil
@@ -559,5 +647,6 @@ elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_
     early_exit(sys.argv[2], Path.cwd())
     clock_jump(sys.argv[2], Path.cwd())
     camera_end(sys.argv[2], Path.cwd())
+    camera_failures(sys.argv[2], Path.cwd())
 else:
     sys.exit("Pass the Linux recording fixture executable")

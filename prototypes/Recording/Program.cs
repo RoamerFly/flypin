@@ -1,6 +1,8 @@
 using System.Diagnostics;
 
-// Private desktop fixture only. No system microphone, camera or host desktop.
+// Desktop capture requires the X11 toolbar or an isolated test session.
+bool desktop = args.Length > 2 && args[2] == "--x11";
+if (desktop) args = [.. args[..2], .. args[3..]];
 int left = 0, top = 0, width = 320, height = 160;
 if (args.Length >= 7 && args[^5] == "--region")
 {
@@ -10,10 +12,20 @@ if (args.Length >= 7 && args[^5] == "--region")
         width > 32768 || height > 32768 || (long)width * height > 32000000) return 2;
     args = args[..^5];
 }
+string? device = null;
+CameraInput? camera = null;
+if (args.Length >= 6 && args[^2] == "--camera")
+{
+    device = args[^1];
+    if (args[^4] != "--pip" || !(device == "fixture" &&
+        Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1" || CameraDevices.IsSelection(device)))
+        return 2;
+    args = args[..^2];
+}
 int corner = -1;
 if (args.Length >= 4 && args[^2] == "--pip")
 {
-    if (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") != "1" ||
+    if ((device == null && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") != "1") ||
         !int.TryParse(args[^1], out corner) || corner is < 0 or > 3 ||
         width < 64 || height < 48) return 2;
     args = args[..^2];
@@ -23,13 +35,17 @@ bool mix = args.Length == 3 && args[2] == "--mix";
 bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
 bool mic = mix || (args.Length == 3 && args[2] == "--mic");
 bool restoring = args.Length == 3 && args[2] == "--restore";
+if (restoring && corner >= 0) return 2;
 bool audio = monitor || mic;
 Microphone? microphone = null;
 bool muted = false;
 string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
+if (desktop && (restoring || audio || !CameraDevices.LocalX11 ||
+    !File.Exists(RecorderProcess.BundledEncoder) || device == "fixture" || (corner >= 0 && device == null)))
+    return 2;
 if (!restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
-    Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
-    !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))
+    (!desktop && (!CameraDevices.Fixture ||
+        !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
     return 2;
 
 if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
@@ -120,9 +136,14 @@ try
             string timeline = $"setpts=N/({RecordingExport.Fps}*TB)";
             if (corner >= 0)
             {
-                // Synthetic 4:3 input exercises the same second-video graph
-                // without opening a physical camera in an unattended session.
-                Add("-re", "-f", "lavfi", "-i", $"testsrc2=size=320x240:rate={RecordingExport.Fps}");
+                if (device == null)
+                    Add("-re", "-f", "lavfi", "-i", $"testsrc2=size=320x240:rate={RecordingExport.Fps}");
+                else
+                {
+                    camera = new CameraInput(device);
+                    Add("-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba",
+                        "-video_size", "320x240", "-framerate", RecordingExport.Fps.ToString(), "-i", camera.Input);
+                }
                 Add("-filter_complex", PictureInPicture.Compose(nextInput, width, height, corner, timeline, pad),
                     "-map", "[composite]");
             }
@@ -192,6 +213,7 @@ try
                 await microphone.DisposeAsync();
                 microphone = null;
             }
+            if (camera != null) { await camera.DisposeAsync(); camera = null; }
             await progress!;
             if (endedEarly || capture.ExitCode != 0 || latestFrame < minimum)
             {
@@ -276,6 +298,7 @@ finally
         if (!capture.HasExited) { capture.Kill(); capture.WaitForExit(); }
         capture.Dispose();
     }
+    if (camera != null) await camera.DisposeAsync();
     if (microphone != null) await microphone.DisposeAsync();
     await StopWatching();
 }

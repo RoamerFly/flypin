@@ -9,16 +9,23 @@ import tempfile
 import time
 from pathlib import Path
 from PIL import Image
-if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[1] != '--child'):
+if len(sys.argv) == 2 or (len(sys.argv) in (3, 4) and sys.argv[1] != '--child'):
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp) / "测试 app"
         shutil.copytree(sys.argv[1], dest, ignore=shutil.ignore_patterns("env"))
         env = os.environ.copy()
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("FLYPIN_XVFB_TEST", None)
-        if len(sys.argv) == 3:
+        if len(sys.argv) >= 3:
             shutil.copytree(sys.argv[2], dest / "env/recorder")
-            env["FLYPIN_XVFB_TEST"] = "1"
+            if len(sys.argv) == 4:
+                (dest/"env/bin").mkdir()
+                shutil.copy2(sys.argv[3], dest/"env/bin/ffmpeg")
+                env["XDG_SESSION_TYPE"] = "x11"
+                for key in ("FLYPIN_XVFB_CAMERA", "FLYPIN_TOOLBAR_APP", "FLYPIN_V4L2"):
+                    env.pop(key, None)
+            else:
+                env["FLYPIN_XVFB_TEST"] = "1"
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 1440x900x24 -nolisten tcp",
                 "dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "--child", tmp],
                cwd=dest, check=True, env=env, timeout=165)
@@ -79,7 +86,7 @@ def stop(p):
     p.terminate()
     p.wait(4)
 
-if os.getenv("FLYPIN_XVFB_TEST") == "1":
+if os.getenv("FLYPIN_XVFB_TEST") == "1" or Path("env/bin/ffmpeg").is_file():
     # A contrasting border reveals capture outside the chosen odd-sized area.
     panel = x.XCreateSimpleWindow(d, root, 212, 156, 321, 161, 0, 0, 0x20c030)
     x.XMapWindow(d, panel)
