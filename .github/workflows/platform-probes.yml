@@ -26,6 +26,8 @@ jobs:
           test "$(uname -m)" = "${{ matrix.arch }}"
           clang -fobjc-arc -framework Cocoa -framework Carbon -framework CoreGraphics tests/platform/mac_probe.m -o "$RUNNER_TEMP/平台 测试"
           "$RUNNER_TEMP/平台 测试"
+          clang -fobjc-arc -framework Cocoa -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics tests/platform/mac_capture.m -o "$RUNNER_TEMP/window-probe"
+          "$RUNNER_TEMP/window-probe"
   x11:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -37,3 +39,23 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xauth libxtst-dev libxext-dev libx11-dev gir1.2-gtk-3.0 python3-gi
           PATH=/usr/bin:/bin sh tests/platform/run-x11.sh
+  wayland:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y weston gir1.2-gtk-3.0 python3-gi
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          export WAYLAND_DISPLAY=wayland-flypin
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 &
+          compositor=$!
+          trap 'kill "$compositor"' EXIT
+          for attempt in {1..50}; do
+            if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+            sleep 0.1
+          done
+          GDK_BACKEND=wayland /usr/bin/python3 tests/platform/wayland_probe.py
