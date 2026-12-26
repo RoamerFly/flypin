@@ -74,7 +74,7 @@ try
                 }
                 if (monitor) Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
                     "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
-                const string align = "aresample=48000:async=1:first_pts=0";
+                const string align = "aresample=48000,asetpts=N/SR/TB";
                 if (mic)
                 {
                     microphone = new Microphone();
@@ -90,7 +90,10 @@ try
                 Add("-ac", "1", "-c:a", "pcm_s16le");
             }
             else info.ArgumentList.Add("-an");
-            foreach (var arg in new[] { "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-t", "20",
+            // x11grab paces reads at a fixed rate but labels frames with wall
+            // time. A host clock correction must not delete or duplicate frames.
+            foreach (var arg in new[] { "-vf", $"setpts=N/({RecordingExport.Fps}*TB)",
+                    "-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-t", "20",
                     "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() })
                 info.ArgumentList.Add(arg);
             capture = Process.Start(info) ?? throw new IOException("Capture launch failed");
@@ -127,18 +130,28 @@ try
             // Let it catch up before 'q' discards them. Never silently seal a short recording.
             for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)
                 await Task.Delay(20);
-            await capture.StandardInput.WriteLineAsync("q");
-            await capture.StandardInput.FlushAsync();
+            bool endedEarly = capture.HasExited;
+            if (!endedEarly)
+            {
+                try
+                {
+                    await capture.StandardInput.WriteLineAsync("q");
+                    await capture.StandardInput.FlushAsync();
+                }
+                catch (IOException) { endedEarly = true; }
+            }
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
             if (microphone != null)
             {
                 await microphone.DisposeAsync();
                 microphone = null;
             }
-            if (capture.ExitCode != 0) throw new IOException("Encoder failed");
             await progress!;
-            if (latestFrame < minimum)
-                throw new IOException($"Encoder stopped early at {latestFrame} frames, expected at least {minimum}. Fragment retained.");
+            if (endedEarly || capture.ExitCode != 0 || latestFrame < minimum)
+            {
+                Console.WriteLine($"INTERRUPTED {latestFrame} {minimum} {capture.ExitCode}");
+                return 4; // Reopen the session to recover the untouched fragment.
+            }
             await store.SealAsync(latestFrame);
             capture.Dispose();
             capture = null;

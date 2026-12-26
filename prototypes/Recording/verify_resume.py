@@ -134,6 +134,79 @@ def test_active_interrupt(exe, root):
             app.wait(timeout=5)
 
 
+def clock_jump(exe, root):
+    import shutil
+    shim = root / "clock"
+    shim.mkdir()
+    wrapper = shim / "ffmpeg"
+    wrapper.write_text("""#!/usr/bin/env python3
+import os, sys
+args = sys.argv[1:]
+if "x11grab" in args:
+    index = args.index("-vf") + 1
+    args[index] = r"setpts=PTS+1.4/TB*gte(N\\,7)*lt(N\\,18)," + args[index]
+    open("jump-injected", "w").close()
+os.execv(os.environ["REAL_FFMPEG"], ["ffmpeg", *args])
+""")
+    wrapper.chmod(0o700)
+    folder = root / "时钟跳变"
+    env = dict(os.environ, REAL_FFMPEG=shutil.which("ffmpeg"), PATH=str(shim)+":"+os.environ["PATH"])
+    paint("black")
+    with sp.Popen([exe, folder, "False"], env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as app:
+        command(app, "READY 0 0 0")
+        command(app, "RECORDING", "start")
+        for color in ("white", "black", "white", "black"):
+            time.sleep(.45)
+            paint(color)
+        time.sleep(.35)
+        total = int(command(app, "PAUSED 1 ", "pause")[2])
+        command(app, "EXPORTED ", "export")
+        print("quit", file=app.stdin, flush=True)
+        assert app.wait(timeout=5) == 0
+    assert (root / "jump-injected").exists()
+    movie = folder / "output.mp4"
+    frames = decode(movie, "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray")
+    edges = [i for i in range(1, len(frames)) if (frames[i] > 128) != (frames[i-1] > 128)]
+    duration = float(sp.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=duration",
+        "-select_streams", "v:0", "-of", "csv=p=0", movie]))
+    print("jump result", total, edges, duration)
+    assert len(frames) == total and len(edges) == 4 and abs(duration-total/12) < .01
+    assert all(abs((b-a)/12 - .6) <= .15 for a, b in zip(edges, edges[1:]))
+    print("PASS 1.4s forward and backward timestamp jumps")
+
+
+def early_exit(exe, root):
+    # Even a zero exit code cannot make an unexpectedly short capture complete.
+    import shutil
+    shim = root / "limits"
+    shim.mkdir()
+    wrapper = shim / "ffmpeg"
+    wrapper.write_text("#!/bin/bash\nexec \"$REAL_FFMPEG\" \"${@:1:$#-1}\" -frames:v 12 \"${!#}\"\n")
+    wrapper.chmod(0o700)
+    folder = root / "提前退出"
+    env = dict(os.environ, REAL_FFMPEG=shutil.which("ffmpeg"), PATH=str(shim)+":"+os.environ["PATH"])
+    with sp.Popen([exe, folder, "False"], env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as app:
+        command(app, "READY 0 0 0")
+        command(app, "RECORDING", "start")
+        time.sleep(1.8)
+        _, frames, minimum, code = command(app, "INTERRUPTED ", "pause")
+        assert int(frames) == 12 < int(minimum) and code == "0"
+        assert app.wait(timeout=5) == 4
+    assert not list(folder.glob("clip-*.mkv"))
+    source, = folder.glob("*.part.mkv")
+    raw = source.read_bytes()
+    with sp.Popen([exe, folder, "False"], text=True, stdin=sp.PIPE, stdout=sp.PIPE) as app:
+        command(app, "READY 0 0 1")
+        command(app, "RECOVERED 1 12", "recover")
+        command(app, "NO_UNIQUE_FRAGMENT", "recover")
+        command(app, "EXPORTED 12", "export")
+        print("quit", file=app.stdin, flush=True)
+        assert app.wait(timeout=5) == 0
+    assert source.read_bytes() == raw
+    assert len(decode(folder/"output.mp4", "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray")) == 12
+    print("PASS zero exit premature stop, fragment retained and 12 frames recovered once")
+
+
 def marker(hz, color="white", sink="flypin_test"):
     # A single test tone and simultaneous color change identify each clip.
     samples = array("h", (int(10500 * math.sin(2 * math.pi * hz * i / 48000)) for i in range(24000)))
@@ -380,5 +453,7 @@ elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio
 elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     test(sys.argv[2], Path.cwd())
     test_active_interrupt(sys.argv[2], Path.cwd())
+    early_exit(sys.argv[2], Path.cwd())
+    clock_jump(sys.argv[2], Path.cwd())
 else:
     sys.exit("Pass the Linux recording fixture executable")
