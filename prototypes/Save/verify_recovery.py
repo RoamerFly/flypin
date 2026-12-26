@@ -53,6 +53,16 @@ def run(publish, encoder):
         rejected = sp.run([recorder, copy, "False", "--restore"], input=b"start\n",
                           env=env, cwd=root, timeout=15)
         assert rejected.returncode == 2 and digest(copy) == original
+        # A shorter but decodable sealed file must never be reported as complete.
+        short = root/"short"
+        shutil.copytree(session, short)
+        next(short.glob("pending-*.mkv")).unlink()
+        next(short.glob("clip-*.mkv")).rename(short/"clip-000000-0000000013.mkv")
+        before = digest(short)
+        incomplete = sp.run([recorder, short, "False", "--restore"], input=b"export\nquit\n",
+                            env=env, cwd=root, timeout=30, capture_output=True)
+        assert incomplete.returncode == 5 and digest(short) == before, incomplete
+        print("PASS short sealed clip rejected without output")
         sp.run([exe, "--recovery-smoke", folder], cwd=root, env=env, timeout=60, check=True)
         output, = folder.glob("FlyPin_*.mp4")
         frames = ff("-i",output,"-fps_mode","passthrough","-vf","scale=1:1,format=gray",

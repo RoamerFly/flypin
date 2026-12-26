@@ -151,7 +151,7 @@ internal sealed class ClipStore : IDisposable
         foreach (var clip in clips)
         {
             var duration = (clip.Frames / (double)RecordingExport.Fps).ToString("0.########", CultureInfo.InvariantCulture);
-            var name = temporary != null && Count > 1
+            var name = temporary != null
                 ? await NormalizeAsync(clip.Name, clip.Frames, temporary) : clip.Name;
             text.Append("file ").Append(name).Append("\nduration ").Append(duration).Append('\n');
         }
