@@ -28,6 +28,20 @@ internal static class MacPointer
     [DllImport(CG)] private static extern void CGContextDrawImage(nint context, Bounds bounds, nint image);
     [DllImport(CG)] private static extern void CGContextRelease(nint context);
 
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern nint AtPoint(nint instance, nint selector, Pair point, nint below);
+
+    // AppKit reports the native target under the cursor independently of the
+    // Avalonia input handlers. Query only the synthetic test window on CI.
+    internal static void CheckTarget(nint window)
+    {
+        var point = GetPair(objc_getClass("NSEvent"), sel_registerName("mouseLocation"));
+        var target = AtPoint(objc_getClass("NSWindow"),
+            sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), point, 0);
+        var number = Send(window, sel_registerName("windowNumber"));
+        Console.WriteLine($"AppKit pointer {point.X},{point.Y} top={target} expected={number}");
+    }
+
     internal static (PixelPoint, SKBitmap)? Read(PixelRect target, int desktopWidth)
     {
         // CGEvent positions and AppKit hotspots are points. The screencapture

@@ -69,7 +69,7 @@ public partial class SaveWindow
             pin.AddHandler(InputElement.PointerPressedEvent, (_, _) => hits++, RoutingStrategies.Tunnel);
             var local = receiver.PointToClient(point);
             if (!new Rect(receiver.Bounds.Size).Contains(local)) throw new IOException("Receiver not below pin");
-            await ShortcutChecks.ClickFixture(point);
+            await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
             if (hits != 1 || underneath != 0) throw new IOException($"Initial hit {hits}/{underneath}");
         }
         pin.PassThrough();
@@ -77,7 +77,7 @@ public partial class SaveWindow
         await Task.Delay(350);
         if (receiver != null)
         {
-            await ShortcutChecks.ClickFixture(point);
+            await ShortcutChecks.ClickFixture(point, receiver.TryGetPlatformHandle()!.Handle);
             if (hits != 1 || underneath != 1) throw new IOException($"Pass-through hit {hits}/{underneath}");
         }
         pin.Recover(0);
@@ -85,7 +85,7 @@ public partial class SaveWindow
         if (!pin.IsHitTestVisible || !pin.Topmost || !pin.IsVisible) throw new IOException("Pin not interactive");
         if (receiver != null)
         {
-            await ShortcutChecks.ClickFixture(point);
+            await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
             if (hits != 2 || underneath != 1) throw new IOException($"Restored hit {hits}/{underneath}");
             receiver.Close();
             Console.WriteLine("PASS desktop click targets pin / receiver / pin");
@@ -99,6 +99,7 @@ public partial class SaveWindow
         pin.Activate();
         await Task.Delay(300);
         Console.WriteLine($"Pin sender active={pin.IsActive}");
+        using var trace = new ClipboardTrace();
         await WithSeat(pin, pin.CopyBitmap);
         if (Environment.GetEnvironmentVariable("FLYPIN_TEST_SEAT") != null &&
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
@@ -111,6 +112,8 @@ public partial class SaveWindow
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
             await external.StandardOutput.BaseStream.CopyToAsync(data, timeout.Token);
             await external.WaitForExitAsync(timeout.Token);
+            Console.WriteLine($"Wayland native paste bytes={data.Length} exit={external.ExitCode}");
+            if (data.Length == 0) throw new IOException("Native client received empty PNG");
             using var image = SKBitmap.Decode(data.ToArray());
             Console.WriteLine($"Native PNG reader exit={external.ExitCode} bytes={data.Length} width={image?.Width}");
             if (external.ExitCode != 0 || image?.Width != 640 || image.Height != 320)
@@ -153,6 +156,23 @@ public partial class SaveWindow
         await PasteFromClipboard(Path.Combine(Path.GetDirectoryName(output)!, "文件 目录"));
         if (!pins.Select(p => p.SnapshotSize.Width).Order().SequenceEqual(new[] { 96, 112 }))
             throw new IOException($"File list created {pins.Count} pins");
+    }
+
+    private sealed class ClipboardTrace : IDisposable
+    {
+        private int remaining = 8;
+        public ClipboardTrace()
+        {
+            if (Environment.GetEnvironmentVariable("FLYPIN_TEST_SEAT") != null &&
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                AppDomain.CurrentDomain.FirstChanceException += Observe;
+        }
+        private void Observe(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
+        {
+            if (Interlocked.Decrement(ref remaining) < 0) return;
+            Console.WriteLine($"Clipboard test exception {e.Exception.GetType().Name} {e.Exception.HResult:X} {e.Exception.TargetSite?.Name}");
+        }
+        public void Dispose() => AppDomain.CurrentDomain.FirstChanceException -= Observe;
     }
 
     private static async Task WithSeat(Window sender, Func<Task> action)

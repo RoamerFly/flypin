@@ -29,6 +29,7 @@ internal static class ShortcutChecks
 
     private const string CG = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
+    [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint evt, uint field, long value);
     [DllImport(CG)] private static extern byte CGPreflightPostEventAccess();
     [DllImport(CG)] private static extern nint CGEventCreate(nint source);
     [DllImport(CG)] private static extern CursorPoint CGEventGetLocation(nint evt);
@@ -44,7 +45,7 @@ internal static class ShortcutChecks
     [DllImport(CG)] private static extern uint CGMainDisplayID();
     [DllImport(CG)] private static extern nuint CGDisplayPixelsWide(uint display);
 
-    internal static async Task ClickFixture(PixelPoint position)
+    internal static async Task ClickFixture(PixelPoint position, nint expected)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             throw new InvalidOperationException("Expected disposable desktop");
@@ -61,11 +62,13 @@ internal static class ShortcutChecks
             {
                 var evt = CGEventCreateMouseEvent(0, type, new CursorPoint { X=position.X, Y=position.Y }, 0);
                 if (evt == 0) throw new IOException("Cannot create click");
+                if (type is 1 or 2) CGEventSetIntegerValueField(evt, 1, 1); // single click
                 CGEventPost(0, evt);
                 CFRelease(evt);
                 if (type == 5)
                 {
                     await Task.Delay(250);
+                    MacPointer.CheckTarget(expected);
                     var sample = CGEventCreate(0);
                     if (sample == 0) throw new IOException("Cannot inspect cursor location");
                     var actual = CGEventGetLocation(sample);
