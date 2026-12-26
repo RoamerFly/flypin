@@ -86,6 +86,15 @@ internal static class DesktopCapture
     [DllImport("gdi32")] private static extern int GetDIBits(nint dc, nint bitmap, int first,
         int lines, nint pixels, ref Header info, uint usage);
 
+    // BGRX capture does not define alpha. Skia may copy those bytes during an
+    // unscaled draw even for an opaque source, leaving the entire PNG transparent.
+    private static SKBitmap MakeOpaque(SKBitmap bitmap)
+    {
+        var pixels = bitmap.GetPixelSpan();
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        return bitmap;
+    }
+
     private static SKBitmap Windows(PixelRect r)
     {
         nint screen = GetDC(0), dc = 0, bitmap = 0;
@@ -103,7 +112,7 @@ internal static class DesktopCapture
             var header = new Header { Size = 40, Width = r.Width, Height = -r.Height, Planes = 1, Bits = 32 };
             var result = new SKBitmap(r.Width, r.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
             if (GetDIBits(screen, bitmap, 0, r.Height, result.GetPixels(), ref header, 0) == r.Height)
-                return result;
+                return MakeOpaque(result);
             result.Dispose();
             throw new IOException("屏幕读取不完整。");
         }
@@ -159,7 +168,7 @@ internal static class DesktopCapture
                 Marshal.Copy(info.Data + y * info.Stride, row, 0, row.Length);
                 Marshal.Copy(row, 0, result.GetPixels() + y * result.RowBytes, row.Length);
             }
-            return result;
+            return MakeOpaque(result);
         }
         finally
         {

@@ -282,12 +282,14 @@ public partial class SaveWindow : Window
             });
             if (!IsVisible || before == encoded) throw new Exception("Image missing");
             var img = source!;
+            Format.SelectedIndex = 0;
+            using var unscaled = SKBitmap.Decode(encoded!) ?? throw new IOException("Missing original PNG");
             var samples = new[] { SKColors.Red, SKColors.Lime, SKColors.Blue, SKColors.Yellow };
             for (int i = 0; i < 4; i++)
             {
-                var c = img.GetPixel(img.Width * (1 + 2*(i%2))/4, img.Height * (1 + 2*(i/2))/4);
+                var c = unscaled.GetPixel(img.Width * (1 + 2*(i%2))/4, img.Height * (1 + 2*(i/2))/4);
                 var v = samples[i];
-                if (Math.Abs(c.Red-v.Red)+Math.Abs(c.Green-v.Green)+Math.Abs(c.Blue-v.Blue) > 110)
+                if (c.Alpha != 255 || Math.Abs(c.Red-v.Red)+Math.Abs(c.Green-v.Green)+Math.Abs(c.Blue-v.Blue) > 110)
                     throw new IOException($"Unexpected captured color {i} {c} at {rect}");
             }
         }

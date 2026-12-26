@@ -105,6 +105,13 @@ internal sealed class RegionPicker : Control
             Title = "选择截图区域", ShowInTaskbar = false, Topmost = true,
             WindowDecorations = WindowDecorations.None, Position = origin, WindowState = WindowState.FullScreen
         };
+        // Some X11 sessions have no window manager to honor the fullscreen hint.
+        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
+            host.Screens.ScreenFromPoint(origin) is { } screen)
+        {
+            host.Width = screen.Bounds.Width / screen.Scaling;
+            host.Height = screen.Bounds.Height / screen.Scaling;
+        }
         var done = new TaskCompletionSource<PixelRect?>(TaskCreationOptions.RunContinuationsAsynchronously);
         PixelRect? result = null;
         void Accept(PixelRect rect) { result = rect; host.Close(); }
