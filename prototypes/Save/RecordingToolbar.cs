@@ -10,7 +10,8 @@ namespace FlyPin.Desktop;
 
 internal static class RecordingToolbar
 {
-    internal static string Backend => Path.Combine(AppContext.BaseDirectory, "env", "recorder", "FlyPin.Recording");
+    internal static string Backend => Path.Combine(AppContext.BaseDirectory, "env", "recorder",
+        OperatingSystem.IsWindows() ? "FlyPin.Recording.exe" : "FlyPin.Recording");
     internal static bool Available => OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
         Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") == "1" && File.Exists(Backend);
 

@@ -4,6 +4,13 @@ using System.Globalization;
 // Linux test backend. The recorders must stop even on SIGKILL of the client.
 internal static class RecorderProcess
 {
+    internal static string BundledEncoder => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..",
+        "bin", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg"));
+
+    internal static string Encoder => File.Exists(BundledEncoder) ? BundledEncoder :
+        OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") == "1"
+            ? "ffmpeg" : throw new FileNotFoundException("缺少 env/bin 中的 FFmpeg 组件。");
+
     internal static Process Start(ProcessStartInfo info)
     {
         // PR_SET_PDEATHSIG follows the creating thread. Keep it alive even if

@@ -20,6 +20,14 @@ internal class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--recovery-smoke", var directory] &&
+            Environment.GetEnvironmentVariable("FLYPIN_RESTORE_TEST") == "1")
+        {
+            if (!RecordingRecovery.Available) return 2;
+            var session = RecordingRecovery.Find(directory).Single();
+            RecordingRecovery.Export(session, false).GetAwaiter().GetResult();
+            return 0;
+        }
         if (OperatingSystem.IsLinux() && args is ["--probe-portal"])
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));

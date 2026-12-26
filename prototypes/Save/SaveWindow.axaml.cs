@@ -22,7 +22,8 @@ public partial class SaveWindow : Window
     public SaveWindow()
     {
         InitializeComponent();
-        Recover.IsVisible = Record.IsVisible = RecordingToolbar.Available;
+        Record.IsVisible = RecordingToolbar.Available;
+        Recover.IsVisible = RecordingRecovery.Available;
         Folder.Text = Directory.Exists(history.LastFolder) ? history.LastFolder :
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");

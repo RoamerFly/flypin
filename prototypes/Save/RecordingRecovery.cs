@@ -13,7 +13,7 @@ public partial class SaveWindow
 {
     private async void RecoverRecording(object? sender, RoutedEventArgs e)
     {
-        if (closed || capturing || !RecordingToolbar.Available) return;
+        if (closed || capturing || !RecordingRecovery.Available) return;
         capturing = true;
         try
         {
@@ -31,6 +31,10 @@ public partial class SaveWindow
 
 internal static class RecordingRecovery
 {
+    internal static bool Available => RecordingToolbar.Available ||
+        (File.Exists(RecordingToolbar.Backend) && File.Exists(Path.Combine(AppContext.BaseDirectory,
+            "env", "bin", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg")));
+
     internal sealed record Session(string Path, DateTime Date, int Complete, int Pending, long Bytes)
     {
         public override string ToString() =>
@@ -112,7 +116,7 @@ internal static class RecordingRecovery
         return await dialog.ShowDialog<string?>(owner);
     }
 
-    private static async Task<string> Export(Session entry, bool sealedOnly)
+    internal static async Task<string> Export(Session entry, bool sealedOnly)
     {
         var root = new DirectoryInfo(entry.Path);
         if (!root.Exists || root.LinkTarget != null) throw new IOException("录屏目录已移动，请重新查找。");

@@ -84,7 +84,7 @@ internal sealed class ClipStore : IDisposable
         if (audio)
         {
             long samples = (long)frames * 48000 / RecordingExport.Fps;
-            var info = new ProcessStartInfo("ffmpeg")
+            var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
                 UseShellExecute = false,
                 ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-f", "matroska",

@@ -26,10 +26,10 @@ bool restoring = args.Length == 3 && args[2] == "--restore";
 bool audio = monitor || mic;
 Microphone? microphone = null;
 bool muted = false;
-if ((args.Length != 2 && !audio && !restoring) || !OperatingSystem.IsLinux() ||
+string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
+if (!restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
     Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
-    Environment.GetEnvironmentVariable("DISPLAY") is not string display ||
-    !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$"))
+    !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))
     return 2;
 
 if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
@@ -84,7 +84,7 @@ try
         if (command == "start" && capture == null)
         {
             var output = monitor ? await MonitorRoute.DefaultOutput() : "";
-            var info = new ProcessStartInfo("ffmpeg")
+            var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
                 ArgumentList = { "-v", "error", "-n", "-nostats", "-progress", "pipe:1",
@@ -211,7 +211,7 @@ try
             }
             // Rebuild into a new staging file. An interrupted repair never
             // displaces the source, and an already sealed slot is not replayed.
-            var info = new ProcessStartInfo("ffmpeg")
+            var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
                 UseShellExecute = false, RedirectStandardOutput = true,
                 ArgumentList = { "-v", "error", "-n", "-nostdin", "-progress", "pipe:1",
@@ -242,7 +242,7 @@ try
             var temp = Path.Combine(Path.GetFullPath(args[0]), Guid.NewGuid().ToString("N") + ".mp4");
             var options = RecordingExport.Arguments(Path.GetFileName(store.WriteManifest()), Path.GetFileName(temp), 0, store.Frames,
                                                      1, audio, "", bool.Parse(args[1]));
-            using var process = Process.Start(new ProcessStartInfo("ffmpeg", "-nostdin -n -v error -xerror " + options)
+            using var process = Process.Start(new ProcessStartInfo(RecorderProcess.Encoder, "-nostdin -n -v error -xerror " + options)
                 { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
             try
             {

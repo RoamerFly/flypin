@@ -39,6 +39,8 @@ jobs:
           python prototypes/Save/verify_workspace.py /tmp/save-linux
           python prototypes/Save/verify_drag.py /tmp/save-linux
           dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o /tmp/flypin-recorder
+          cp -a /tmp/flypin-recorder /tmp/save-linux/env/recorder
+          python prototypes/Save/verify_recovery.py /tmp/save-linux /usr/bin/ffmpeg
           python prototypes/Recording/verify_resume.py /tmp/flypin-recorder/FlyPin.Recording
           FLYPIN_TOOLBAR_APP=/tmp/save-linux bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
           bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
@@ -57,6 +59,9 @@ jobs:
           dotnet publish prototypes/Save -c Release -r "$rid" --self-contained true -o "artifacts/desktop-$rid"
           python prototypes/Save/check_publish.py "artifacts/desktop-$rid" "$rid"
           python prototypes/Save/verify.py "artifacts/desktop-$rid/$app"
+          dotnet publish prototypes/Recording -c Release -r "$rid" --self-contained true -o "artifacts/desktop-$rid/env/recorder"
+          python -m pip install imageio-ffmpeg
+          python prototypes/Save/verify_recovery.py "artifacts/desktop-$rid"
       - if: runner.os != 'Linux'
         env:
           FLYPIN_TEST_NATIVE_F1: '1'
