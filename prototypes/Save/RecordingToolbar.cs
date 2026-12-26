@@ -230,7 +230,13 @@ internal static class RecordingToolbar
                 if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
                 if (info.RedirectStandardError)
                 {
+                    bool peaks = OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
+                        && Environment.GetEnvironmentVariable("FLYPIN_TEST_PEAKS") == "1";
                     child.ErrorDataReceived += (_, e) => {
+                        if (peaks && (e.Data?.StartsWith("AUDIO_PEAKS ") == true ||
+                            e.Data?.StartsWith("ScreenCaptureKit ") == true ||
+                            e.Data?.StartsWith("Microphone underrun:") == true))
+                            Console.Error.WriteLine(e.Data);
                         if (e.Data == "MONITOR_DISCONNECTED")
                             Dispatcher.UIThread.Post(() => {
                                 sound.Content = "系统声断开";

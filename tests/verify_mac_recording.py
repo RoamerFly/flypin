@@ -69,7 +69,14 @@ with tempfile.TemporaryDirectory() as tmp:
         player = sp.Popen(["afplay",sound])
     try:
         result = sp.run([app/"FlyPin.Save", "--mac-record-smoke", original, target], timeout=95,
-                        env=dict(os.environ, FLYPIN_TEST_MODE=mode))
+                        env=dict(os.environ, FLYPIN_TEST_MODE=mode, FLYPIN_TEST_PEAKS="1"),
+                        stderr=sp.PIPE, text=True, errors="replace")
+        reports = []
+        for line in result.stderr.splitlines():
+            if line.startswith("AUDIO_PEAKS "):
+                reports.append([list(map(int,data.split(","))) for data in line.split()[1:]])
+            else:
+                print(line)
     finally:
         if player:
             print("afplay status before cleanup",player.poll())
@@ -125,8 +132,22 @@ with tempfile.TemporaryDirectory() as tmp:
         samples = array("h",sp.check_output([tool,"-v","error","-xerror","-i",movie,"-vn","-ar","48000",
                                             "-ac","1","-f","s16le","-"],timeout=20))
         assert abs(len(samples)-len(colors)*4000)<=1024, (len(samples),len(colors))
-        for index in (0,colors.index(2)):
-            check_tone(samples,index*4000,mic and index==0)
+        assert len(reports)==2, reports
+        for part,index in enumerate((0,colors.index(2))):
+            before,after = reports[part]
+            assert len(before)==len(after)==45
+            offset=index*4000
+            decoded=[max(map(abs,samples[j:j+960])) for j in range(offset+19200,offset+62400,960)]
+            print("20ms minimum peaks: part, system input, mixed PCM, decoded AAC",
+                  part,min(before),min(after),min(decoded))
+            for j,(src,mix,out) in enumerate(zip(before,after,decoded)):
+                if (system and src<=200) or (out<=200 and (system or part==0)):
+                    print("20ms diagnostic: ms, input, mix, output",400+j*20,src,mix,out)
+            if not system:
+                assert max(before)==0
+            if not mic or part==1:
+                assert before==after, "unexpected change while microphone disabled"
+            check_tone(samples,offset,mic and index==0)
         print("PASS audio on both sides of pause",len(samples))
     else:
         check=sp.run([tool,"-v","error","-i",movie,"-map","0:a:0","-f","null","-"],capture_output=True)
