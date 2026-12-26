@@ -24,6 +24,7 @@ static void waitFor(BOOL (^condition)(void)) {
 @interface Recorder : NSObject <SCRecordingOutputDelegate, SCStreamDelegate, SCStreamOutput>
 @property(atomic) BOOL sawTail;
 @property(atomic) NSUInteger samples;
+@property(nonatomic) BOOL measuring;
 @property(nonatomic) BOOL bright;
 @property(nonatomic) double firstTime;
 @property(atomic) BOOL started;
@@ -44,7 +45,7 @@ static void waitFor(BOOL (^condition)(void)) {
         const uint8_t *pixel = data + (CVPixelBufferGetHeight(buffer) / 2) *
             CVPixelBufferGetBytesPerRow(buffer) + 4 * (CVPixelBufferGetWidth(buffer) / 2);
         double pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
-        if (self.samples == 0) self.firstTime = pts;
+        if (self.started && !self.measuring) { self.measuring = YES; self.firstTime = pts; }
         self.samples++;
         BOOL bright = pixel[1] > 128;
         if (bright != self.bright) {
@@ -104,6 +105,7 @@ int main(int argc, char **argv) {
         waitFor(^BOOL{ return target != nil; });
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
+        config.queueDepth = 6;
         config.pixelFormat = kCVPixelFormatType_32BGRA;
         config.width = 320;
         config.height = 160;
@@ -123,12 +125,26 @@ int main(int argc, char **argv) {
         BOOL observing = [stream addStreamOutput:delegate type:SCStreamOutputTypeScreen
             sampleHandlerQueue:queue error:&error];
         check(observing, error.localizedDescription);
-        BOOL added = [stream addRecordingOutput:output error:&error];
-        check(added, error.localizedDescription);
+        // Prepare the synthetic window before attaching the file sink. This
+        // also makes capture startup observable separately from file duration.
+        CABasicAnimation *warm = [CABasicAnimation animationWithKeyPath:@"backgroundColor"];
+        warm.fromValue = (__bridge id)NSColor.blackColor.CGColor;
+        warm.toValue = (__bridge id)[NSColor colorWithSRGBRed:.12 green:.12 blue:.12 alpha:1].CGColor;
+        warm.duration = .25;
+        warm.autoreverses = YES;
+        warm.repeatCount = 100;
+        [marker addAnimation:warm forKey:@"warmup"];
+        [CATransaction flush];
+        double prepare = NSProcessInfo.processInfo.systemUptime;
         [stream startCaptureWithCompletionHandler:^(NSError *failure) {
             check(failure == nil, failure.localizedDescription);
         }];
-        waitFor(^BOOL{ return delegate.started && delegate.samples > 0; });
+        waitFor(^BOOL{ return delegate.samples >= 20; });
+        NSLog(@"P05 prepared in %.3f s", NSProcessInfo.processInfo.systemUptime - prepare);
+        BOOL added = [stream addRecordingOutput:output error:&error];
+        check(added, error.localizedDescription);
+        waitFor(^BOOL{ return delegate.started; });
+        NSUInteger previousSamples = delegate.samples;
         // Submit the complete synthetic schedule once. A busy UI thread
         // must not be responsible for hitting each display deadline.
         NSMutableArray *levels = [NSMutableArray array];
@@ -148,6 +164,7 @@ int main(int argc, char **argv) {
         double start = NSProcessInfo.processInfo.systemUptime;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
+        [marker removeAnimationForKey:@"warmup"];
         marker.backgroundColor = (__bridge CGColorRef)levels.lastObject;
         [marker addAnimation:pulse forKey:@"recording-fixture"];
         [CATransaction commit];
@@ -159,7 +176,7 @@ int main(int argc, char **argv) {
             pump(0.01);
         }
         NSLog(@"P05 source elapsed %.3f samples %lu tail %d",
-              NSProcessInfo.processInfo.systemUptime - start, (unsigned long)delegate.samples, delegate.sawTail);
+              NSProcessInfo.processInfo.systemUptime - start, (unsigned long)(delegate.samples - previousSamples), delegate.sawTail);
         [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
             check(failure == nil, failure.localizedDescription);
         }];
