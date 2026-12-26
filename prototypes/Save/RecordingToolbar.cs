@@ -55,15 +55,15 @@ internal static class RecordingToolbar
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
         bool hasAudio = cast != null ? RecordingHost.PortalAudio :
-            !RecordingHost.Fixture ? OperatingSystem.IsWindows() || RecordingHost.LocalAudio :
+            !RecordingHost.Fixture ? OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || RecordingHost.LocalAudio :
             Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
-        string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
+        string[] labels = OperatingSystem.IsMacOS() ? ["不录声音", "系统声音"] : ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
         string[] modes = ["", "--monitor", "--mic", "--mix"];
         var source = new ComboBox { Width = 138, ItemsSource = labels, SelectedIndex = 0,
             Background = Brushes.White, Foreground = Brush.Parse("#153631"), IsVisible = hasAudio };
-        ToolTip.SetTip(source, cast == null ? "录音来源 · 开始后可切换麦克风静音" :
+        ToolTip.SetTip(source, OperatingSystem.IsMacOS() ? "系统声音包括其他应用播放的声音。" : cast == null ? "录音来源 · 开始后可切换麦克风静音" :
             "系统声音包含默认输出设备播放的所有应用声音。麦克风可在录制时静音。");
         var sound = new Button { Width = 138, IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Center };
         bool muted = false, micLost = false;
@@ -204,8 +204,8 @@ internal static class RecordingToolbar
                 }
                 else if (OperatingSystem.IsMacOS())
                 {
-                    info.ArgumentList[3] = region.X.ToString();
-                    info.ArgumentList[4] = region.Y.ToString();
+                    info.ArgumentList[^4] = region.X.ToString();
+                    info.ArgumentList[^3] = region.Y.ToString();
                     int index = 2;
                     info.ArgumentList.Insert(index++, "--mac");
                     foreach (int number in new[] { area.X, area.Y, area.Width, area.Height, previewSize.Width, previewSize.Height })

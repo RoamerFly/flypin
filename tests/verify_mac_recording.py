@@ -3,6 +3,9 @@ import os
 import signal
 import time
 import ctypes
+import math
+import wave
+from array import array
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -17,11 +20,28 @@ tool = app/"env/bin/ffmpeg"
 tool.parent.mkdir(exist_ok=True)
 shutil.copy2(get_ffmpeg_exe(), tool)
 tool.chmod(0o755)
+system = "--monitor" in sys.argv[2:]
 with tempfile.TemporaryDirectory() as tmp:
     original = Path(tmp)/"input.png"
     Image.new("RGB", (80, 80), "purple").save(original)
     target = Path(tmp)/"录制 测试"
-    result = sp.run([app/"FlyPin.Save", "--mac-record-smoke", original, target], timeout=95)
+    player = None
+    if system:
+        sp.run(["system_profiler", "SPAudioDataType"],timeout=20)
+        sound = Path(tmp)/"test.wav"
+        with wave.open(str(sound), "wb") as out:
+            out.setparams((1,2,48000,0,"NONE",""))
+            block = array("h", (round(10000*math.sin(math.tau*800*i/48000)) for i in range(48000)))
+            out.writeframes(block.tobytes()*110)
+        player = sp.Popen(["afplay",sound])
+    try:
+        result = sp.run([app/"FlyPin.Save", "--mac-record-smoke", original, target], timeout=95,
+                        env=dict(os.environ, FLYPIN_TEST_SYSTEM_AUDIO=str(int(system))))
+    finally:
+        if player:
+            print("afplay status before cleanup",player.poll())
+            player.terminate()
+            player.wait(5)
     if (target/"failure.txt").exists():
         print((target/"failure.txt").read_text())
     result.check_returncode()
@@ -52,6 +72,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not list(target.glob(".FlyPin-*"))
     print("PASS ScreenCaptureKit crop, static frames, pause, resume and MP4 export")
 
+    if system:
+        samples = array("h",sp.check_output([tool,"-v","error","-xerror","-i",movie,"-vn","-ar","48000",
+                                            "-ac","1","-f","s16le","-"],timeout=20))
+        assert abs(len(samples)-len(colors)*4000)<=1024, (len(samples),len(colors))
+        for index in (0,colors.index(2)):
+            start = index*4000+32000
+            segment = samples[start:start+19200]
+            def amplitude(hz):
+                return round(2*math.hypot(*(sum(x*f(math.tau*hz*i/48000) for i,x in enumerate(segment))
+                                             for f in (math.sin,math.cos))) / len(segment))
+            a,b=amplitude(800),amplitude(1300)
+            print("system tone 800 Hz and control 1300 Hz",a,b)
+            assert a>200 and a>10*b
+        print("PASS captured afplay on both sides of pause",len(samples))
+    else:
+        check=sp.run([tool,"-v","error","-i",movie,"-map","0:a:0","-f","null","-"],capture_output=True)
+        assert check.returncode!=0 and b"matches no streams" in check.stderr,check.stderr
+
     # On a disposable Mac, interrupt the helper with the parent still waiting
     # for input. It must stop reporting a live recording without a pause click.
     class Bounds(ctypes.Structure):
@@ -63,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
     worker = app/"env/recorder/FlyPin.Recording"
     session = Path(tmp)/"interrupted"
     args = [worker, session, "False", "--mac", "0", "0", width, height, width, height,
-            "--region", "80", "80", "320", "160"]
+            *(["--monitor"] if system else []), "--region", "80", "80", "320", "160"]
     with sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as proc:
         try:
             assert proc.stdout.readline().startswith("READY")
@@ -87,4 +125,7 @@ with tempfile.TemporaryDirectory() as tmp:
     decoded = sp.check_output([tool,"-v","error","-xerror","-i",session/"output.mp4",
                                "-vf","scale=1:1,format=gray","-fps_mode","passthrough","-f","rawvideo","-"])
     assert len(decoded)==count and count>=18, (count,len(decoded))
+    if system:
+        pcm=sp.check_output([tool,"-v","error","-i",session/"output.mp4","-vn","-ar","48000","-ac","1","-f","s16le","-"])
+        assert abs(len(pcm)//2-count*4000)<=1024
     print("PASS capture process loss and offline export")

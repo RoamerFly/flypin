@@ -1,7 +1,8 @@
 using System.Diagnostics;
 
 // Offline restore must never grant access to a capture backend.
-bool mac = args.Length == 14 && args[2] == "--mac" && args[^5] == "--region";
+MacFrameAudio? macSound = null;
+bool mac = args.Length is 14 or 15 && args[2] == "--mac" && args[^5] == "--region";
 string helper = Path.Combine(AppContext.BaseDirectory, "FlyPin.Capture");
 string[] displayBounds = [];
 Process? screen = null;
@@ -9,14 +10,21 @@ Task? transfer = null;
 if (mac)
 {
     if (!OperatingSystem.IsMacOS() || !File.Exists(helper) || !File.Exists(RecorderProcess.BundledEncoder) ||
+        (args.Length == 15 && args[9] != "--monitor") ||
         !args[3..9].All(v => int.TryParse(v, out _))) return 2;
     displayBounds = args[3..9];
     args = [..args[..2], ..args[9..]];
 }
 
-static async Task ForwardFrames(Process input, Process output)
+static async Task ForwardFrames(Process input, Process output, MacFrameAudio? sound, int frameBytes)
 {
-    try { await input.StandardOutput.BaseStream.CopyToAsync(output.StandardInput.BaseStream); }
+    try
+    {
+        var source = input.StandardOutput.BaseStream;
+        var video = output.StandardInput.BaseStream;
+        if (sound == null) await source.CopyToAsync(video);
+        else await sound.Forward(source, video, frameBytes);
+    }
     finally { output.StandardInput.Close(); }
 }
 
@@ -96,7 +104,7 @@ if (!mac && window == null && !windows && !restoring && ((args.Length != 2 && !a
         !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
     return 2;
 
-if (window == null && !desktop && !windows && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+if (!mac && window == null && !desktop && !windows && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
               Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
               Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
     return 2;
@@ -172,7 +180,7 @@ try
         if (command == "start" && capture == null)
         {
             string output = "";
-            if (monitor && !windows)
+            if (monitor && !windows && !mac)
             {
                 try { output = await route.DefaultOutput(); }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
@@ -241,7 +249,14 @@ try
                 nextInput++;
             }
 #endif
-            if (monitor && !windows)
+            if (mac && monitor)
+            {
+                macSound = new MacFrameAudio();
+                Add("-thread_queue_size", "32", "-probesize", "32", "-f", "s16le",
+                    "-ar", "48000", "-ac", "1", "-i", macSound.Input);
+                nextInput++;
+            }
+            if (monitor && !windows && !mac)
             {
                 Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
                     "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
@@ -280,7 +295,8 @@ try
             // Align continuous audio to the centre of this sampling interval.
             // Apply only to live capture, never on repair, concatenation or export.
             string center = $"adelay={48000 / (2 * RecordingExport.Fps)}S:all=1";
-            if (windows && audio) Add("-map", "1:a:0", "-af", center);
+            if (mac && monitor) Add("-map", "1:a:0");
+            else if (windows && audio) Add("-map", "1:a:0", "-af", center);
             else if (mix)
                 Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
                     $"[sys][2:a]amix=inputs=2:duration=first:normalize=1,{center}[mixed]", "-map", "[mixed]");
@@ -298,11 +314,12 @@ try
                 foreach (var arg in displayBounds) source.ArgumentList.Add(arg);
                 foreach (int number in new[] { left, top, width, height, RecordingExport.Fps })
                     source.ArgumentList.Add(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (monitor) source.ArgumentList.Add("--monitor");
                 screen = Process.Start(source) ?? throw new IOException("Cannot start ScreenCaptureKit");
             }
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
-            if (screen != null) transfer = ForwardFrames(screen, capture);
+            if (screen != null) transfer = ForwardFrames(screen, capture, macSound, checked(width * height * 4));
             while (true)
             {
                 var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(mac ? 12 : 6));
@@ -315,7 +332,7 @@ try
             latestFrame = 0;
             recordingTime.Restart();
             progress = Drain(capture);
-            if (monitor && !windows)
+            if (monitor && !windows && !mac)
             {
                 stop = new CancellationTokenSource();
                 watcher = route.Watch(capture, output, stop.Token);
@@ -355,6 +372,8 @@ try
                 screen.Dispose();
                 screen = null;
                 transfer = null;
+                macSound?.Dispose();
+                macSound = null;
             }
             else if (!endedEarly)
             {
@@ -474,6 +493,7 @@ finally
         if (!capture.HasExited) { capture.Kill(); capture.WaitForExit(); }
         capture.Dispose();
     }
+    macSound?.Dispose();
     if (camera != null) await camera.DisposeAsync();
     if (microphone != null) await microphone.DisposeAsync();
 #if WINDOWS_AUDIO

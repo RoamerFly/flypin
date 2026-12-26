@@ -5,25 +5,84 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #include <unistd.h>
+#import <AudioToolbox/AudioToolbox.h>
 
 static void fail(NSString *message) {
     fprintf(stderr, "FlyPin capture: %s\n", message.UTF8String);
     exit(1);
 }
 
+static void sendBytes(const uint8_t *bytes, size_t remaining) {
+    while (remaining) {
+        ssize_t n = write(STDOUT_FILENO, bytes, remaining);
+        if (n<=0) _exit(4);
+        remaining-=n;
+        bytes+=n;
+    }
+}
+
+// Both callback types and the frame clock use the same serial queue.
+// Bound the backlog to avoid replaying old audio after an encoder stall.
+enum { SamplesPerFrame = 4000, MaxSamples = 12000 };
 @interface FrameSource : NSObject <SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, strong) NSData *latest;
+@property(nonatomic, strong) NSMutableData *pcm;
+@property(nonatomic) BOOL receivedAudio;
 @property(nonatomic) size_t width;
 @property(nonatomic) size_t height;
 @end
 
 @implementation FrameSource
+- (void)receiveAudio:(CMSampleBufferRef)sample {
+    CMAudioFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sample);
+    const AudioStreamBasicDescription *format = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : NULL;
+    if (!format || format->mFormatID != kAudioFormatLinearPCM ||
+        !(format->mFormatFlags & kAudioFormatFlagIsFloat) || format->mBitsPerChannel != 32 ||
+        format->mSampleRate != 48000 || format->mChannelsPerFrame != 1)
+        fail(@"unexpected system audio format");
+    CMItemCount count = CMSampleBufferGetNumSamples(sample);
+    if (count <= 0) return;
+    if (count > MaxSamples) fail(@"oversized system audio block");
+    AudioBufferList list = {0};
+    CMBlockBufferRef backing = NULL;
+    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, NULL, &list,
+        sizeof(list), NULL, NULL, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+        &backing) != noErr || list.mNumberBuffers != 1 || !list.mBuffers[0].mData ||
+        list.mBuffers[0].mDataByteSize < count * sizeof(float))
+        fail(@"invalid system audio block");
+    const float *input = list.mBuffers[0].mData;
+    size_t pos = self.pcm.length;
+    [self.pcm increaseLengthBy:count * sizeof(int16_t)];
+    int16_t *dest = (int16_t *)((uint8_t *)self.pcm.mutableBytes + pos);
+    for (CMItemCount i = 0; i < count; i++)
+        dest[i] = (int16_t)lrintf(fminf(1, fmaxf(-1, input[i])) * 32767);
+    if (backing) CFRelease(backing);
+    if (self.pcm.length > MaxSamples * 2)
+        [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
+    if (!self.receivedAudio) {
+        self.receivedAudio = YES;
+        fprintf(stderr, "ScreenCaptureKit system audio 48000 Hz mono\n");
+    }
+}
+
+- (void)sendAudio {
+    int16_t block[SamplesPerFrame] = {0};
+    NSUInteger bytes = MIN(sizeof(block), self.pcm.length);
+    if (bytes) {
+        memcpy(block, self.pcm.bytes, bytes);
+        [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
+    }
+    sendBytes((const uint8_t *)block, sizeof(block));
+}
+
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     fail(error.localizedDescription);
 }
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
         ofType:(SCStreamOutputType)type {
-    if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample)) return;
+    if (!CMSampleBufferIsValid(sample)) return;
+    if (type == SCStreamOutputTypeAudio && self.pcm) { [self receiveAudio:sample]; return; }
+    if (type != SCStreamOutputTypeScreen) return;
     NSArray *metadata = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
     NSNumber *status = [metadata.firstObject objectForKey:SCStreamFrameInfoStatus];
     if (!status || status.integerValue == SCFrameStatusIdle) return;
@@ -51,7 +110,8 @@ static void fail(NSString *message) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 12) return 2;
+        BOOL audio = argc == 13 && strcmp(argv[12],"--monitor") == 0;
+        if (argc != 12 && !audio) return 2;
         // Display bounds in global screen points, preview dimensions and crop in pixels.
         int x=atoi(argv[1]), y=atoi(argv[2]), w=atoi(argv[3]), h=atoi(argv[4]);
         int pw=atoi(argv[5]), ph=atoi(argv[6]), l=atoi(argv[7]), t=atoi(argv[8]);
@@ -88,12 +148,20 @@ int main(int argc, char **argv) {
         config.showsCursor=NO;
         config.queueDepth=4;
         FrameSource *frames = [FrameSource new];
+        if (audio) {
+            config.capturesAudio = YES;
+            config.sampleRate = 48000;
+            config.channelCount = 1;
+            frames.pcm = [NSMutableData data];
+        }
         frames.width=width;
         frames.height=height;
         SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:frames];
         dispatch_queue_t queue = dispatch_queue_create("flypin.capture", DISPATCH_QUEUE_SERIAL);
         NSError *error = nil;
         if (![stream addStreamOutput:frames type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error])
+            fail(error.localizedDescription);
+        if (audio && ![stream addStreamOutput:frames type:SCStreamOutputTypeAudio sampleHandlerQueue:queue error:&error])
             fail(error.localizedDescription);
         [stream startCaptureWithCompletionHandler:^(NSError *failure) {
             if (failure) fail(failure.localizedDescription);
@@ -115,14 +183,8 @@ int main(int argc, char **argv) {
                 if (!CGRectEqualToRect(CGDisplayBounds(target.displayID), bounds)) fail(@"display moved");
                 NSData *image = frames.latest;
                 if (!image) return;
-                const uint8_t *bytes = image.bytes;
-                size_t remaining = image.length;
-                while (remaining) {
-                    ssize_t n = write(STDOUT_FILENO, bytes, remaining);
-                    if (n<=0) _exit(4);
-                    remaining-=n;
-                    bytes+=n;
-                }
+                sendBytes(image.bytes, image.length);
+                if (audio) [frames sendAudio];
             }
         });
         dispatch_resume(clock);

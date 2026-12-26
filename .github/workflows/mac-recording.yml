@@ -32,3 +32,5 @@ jobs:
           python -m pip install imageio-ffmpeg pillow
       - name: Decode ScreenCaptureKit recording from the desktop toolbar
         run: python -u tests/verify_mac_recording.py artifacts/app
+      - name: Record independent system playback across two segments
+        run: python -u tests/verify_mac_recording.py artifacts/app --monitor

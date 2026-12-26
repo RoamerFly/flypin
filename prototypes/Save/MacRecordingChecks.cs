@@ -77,6 +77,13 @@ public partial class SaveWindow
             {
                 var start = await Find(title);
                 var bar = desktop.Windows.Single(w => w.Title == "FlyPin 区域录屏");
+                if (title == "开始录制")
+                {
+                    var audio = bar.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsVisible);
+                    if (audio.SelectedIndex != 0) throw new IOException("Audio should be off initially");
+                    if (Environment.GetEnvironmentVariable("FLYPIN_TEST_SYSTEM_AUDIO") == "1")
+                        audio.SelectedIndex = 1;
+                }
                 Click(start);
                 while (!start.IsEnabled)
                 {
