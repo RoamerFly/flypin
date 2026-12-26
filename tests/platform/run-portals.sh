@@ -29,9 +29,10 @@ if [[ $1 == GNOME ]]; then
         # A headless Mutter session has no physical keyboard. Nest only the
         # compositor in a private X server to supply focus/keyboard events.
         # Clients still have no DISPLAY and cannot fall back to X11.
-        Xvfb -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3>"$XDG_RUNTIME_DIR/display" &
+        Xvfb -noreset -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3>"$XDG_RUNTIME_DIR/display" &
         pids+=("$!")
-        for i in {1..50}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .1; done
+        for i in {1..250}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .1; done
+        test -s "$XDG_RUNTIME_DIR/display" || { echo "Xvfb did not publish its display"; exit 1; }
         host=:$(cat "$XDG_RUNTIME_DIR/display")
         [[ $host =~ ^:[0-9]+$ ]]
         for i in {1..50}; do
@@ -47,7 +48,7 @@ else
     kwin_wayland --version
     start kwin_wayland --virtual --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
 fi
-for attempt in {1..100}; do
+for attempt in {1..250}; do
     if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
     sleep 0.1
 done
