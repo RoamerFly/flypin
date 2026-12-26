@@ -303,10 +303,6 @@ internal static class ScrollSmoke
                 var area = page.RectangleToScreen(page.ClientRectangle);
                 if (presentation)
                 {
-                    // Windows runners without a physical mouse can start with a hidden cursor.
-                    // Show it on the owning UI thread and restore the display count on exit.
-                    Cursor.Show();
-                    target.FormClosed += (sender, args) => Cursor.Hide();
                     page.Cursor = Cursors.Hand;
                     highlight.Bounds = new Rectangle(area.X + area.Width / 2 - 27, area.Y + area.Height / 2 - 19, 54, 38);
                     highlight.Show(target);
@@ -454,7 +450,7 @@ internal static class ScrollSmoke
                     }
                     if (presentation)
                     {
-                        Cursor.Position = new Point(area.Left + 142, area.Top + 75);
+                        DesktopPointer.MoveTo(new Point(area.Left + 142, area.Top + 75));
                         RecordPointer("start", area);
                     }
                     state = 2;

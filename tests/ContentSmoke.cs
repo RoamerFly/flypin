@@ -158,10 +158,8 @@ internal static partial class PinSmoke
                     using(var g=Graphics.FromImage(expected))
                         g.CopyFromScreen(parent.PointToScreen(crop.Location),Point.Empty,crop.Size);
                     expected.Save(Path.Combine(output,"toolbar-pin-tooltip.png"),ImageFormat.Png);
-                    // The hosted desktop may start without a visible hardware cursor.
-                    Cursor.Show();
-                    try { Key(parent,Keys.F1); }
-                    finally { Cursor.Hide(); }
+                    DesktopPointer.MoveTo(Cursor.Position);
+                    Key(parent,Keys.F1);
                     var child=(Form)Field(app,"activeSelector");
                     Check(parent.Visible && child!=parent && child.Owner==parent,"the previous capture layer should remain visible");
                     var clean=(Bitmap)Field(child,"cleanFrame");
