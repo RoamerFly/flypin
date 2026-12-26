@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using SkiaSharp;
@@ -30,6 +31,24 @@ public partial class SaveWindow : Window
         Format.SelectionChanged += (_, _) => UpdatePreview();
         PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
+        GlobalF1.IsVisible = !DesktopCapture.UsesPortal;
+        CopyCommand.IsVisible = DesktopCapture.UsesPortal;
+        GlobalF1.IsCheckedChanged += (_, _) => {
+            shortcut?.Dispose();
+            shortcut = null;
+            if (GlobalF1.IsChecked != true) return;
+            try
+            {
+                shortcut = GlobalShortcut.Register(this, () => ActivateEditor(true));
+                Report("");
+            }
+            catch (Exception ex)
+            {
+                GlobalF1.IsChecked = false;
+                Report(ex.Message);
+            }
+        };
+        Closing += (_, _) => { shortcut?.Dispose(); shortcut = null; };
         KeyDown += (_, e) => {
             if (e.Key != Avalonia.Input.Key.F1) return;
             e.Handled = true;
@@ -73,10 +92,33 @@ public partial class SaveWindow : Window
         if (Recent.SelectedItem is string path) Folder.Text = path;
     }
 
+    private GlobalShortcut? shortcut;
     private bool capturing, closed;
 
-    private async void CaptureScreen(object? sender, RoutedEventArgs e)
+    private async void CopyCaptureCommand(object? sender, RoutedEventArgs e)
     {
+        try
+        {
+            var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+            var command = Environment.ProcessPath ?? throw new IOException("无法读取程序路径。");
+            static string Quote(string path) => "\"" + path.Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("$", "\\$").Replace("`", "\\`") + "\"";
+            string launch = Quote(command);
+            if (Path.GetFileNameWithoutExtension(command) == "dotnet")
+                launch += " " + Quote(typeof(Program).Assembly.Location);
+            await clipboard.SetTextAsync(launch + " --capture");
+            Report("已复制截图命令，请粘贴到系统自定义快捷键设置。");
+        }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private void CaptureScreen(object? sender, RoutedEventArgs e) => ActivateEditor(true);
+
+    internal async void ActivateEditor(bool capture)
+    {
+        if (closed || capturing) return;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (!capture) { Show(); Activate(); return; }
         try { await Capture(); }
         catch (OperationCanceledException) { Report("截图已超时，请重试。"); }
         catch (Exception ex) { Report(ex.Message); }
@@ -89,7 +131,7 @@ public partial class SaveWindow : Window
         try
         {
             var area = fixture ?? Screens.Primary?.Bounds ?? Screens.All.First().Bounds;
-            Hide();
+            if (IsVisible) Hide();
             await Task.Delay(400);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var frame = await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token);

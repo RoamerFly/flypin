@@ -34,6 +34,8 @@ jobs:
           python prototypes/Save/verify_drag.py /tmp/save-linux
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
       - if: runner.os != 'Linux'
+        env:
+          FLYPIN_TEST_NATIVE_F1: '1'
         run: python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
       - if: runner.os == 'Windows'
         run: |

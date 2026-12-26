@@ -26,6 +26,10 @@
         <TextBlock Text="FlyPin" FontSize="21" FontWeight="Bold" Foreground="#007563"/>
         <TextBlock Text="保存图片" FontSize="19" FontWeight="SemiBold"/>
       </StackPanel>
+      <CheckBox x:Name="GlobalF1" Grid.Column="1" HorizontalAlignment="Right" Margin="0,0,18,0"
+                VerticalAlignment="Center" Content="全局 F1"/>
+      <Button x:Name="CopyCommand" Grid.Column="1" HorizontalAlignment="Right" Margin="0,0,12,0"
+              Click="CopyCaptureCommand" IsVisible="False">复制截图命令</Button>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
         <Button Click="ChooseImage">打开图片</Button>
         <Button Click="CaptureScreen" Classes="accent">截图  F1</Button>

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
 using FlyPin.Desktop;
 using System.Diagnostics;
 
@@ -13,6 +14,8 @@ internal static class Portable
 internal class Program : Application
 {
     internal static readonly Stopwatch Startup = new Stopwatch();
+
+    private static DesktopActivation? activation;
 
     [STAThread]
     public static int Main(string[] args)
@@ -29,7 +32,17 @@ internal class Program : Application
             catch (OperationCanceledException) { Console.WriteLine("cancelled"); return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         }
+        if (args is ["--test-signal", var scope] && scope.StartsWith("test-"))
+        {
+            using var check = new DesktopActivation(scope);
+            return check.IsOwner ? 3 : check.Forward(true).GetAwaiter().GetResult();
+        }
         Startup.Start();
+        bool shortcut = args is ["--capture"];
+        using var channel = args.Length <= 1 ? new DesktopActivation(AppContext.BaseDirectory) : null;
+        if (channel is { IsOwner: false } && (args.Length == 0 || shortcut))
+            return channel.Forward(shortcut).GetAwaiter().GetResult();
+        if (channel is { IsOwner: true }) activation = channel;
         var builder = AppBuilder.Configure<Program>().UsePlatformDetect();
         if (OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
         {
@@ -61,10 +74,23 @@ internal class Program : Application
                 Portable.Data = Path.Combine(target, "env", "data");
             }
             var window = new SaveWindow();
-            desktop.MainWindow = window;
+            bool shortcut = args is ["--capture"];
+            if (shortcut)
+            {
+                // Start with no editor on screen. Closing the picker should not
+                // shut down the application before the editor receives its image.
+                desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                window.Closed += (_, _) => desktop.Shutdown();
+                Dispatcher.UIThread.Post(() => {
+                    desktop.MainWindow = window;
+                    window.ActivateEditor(true);
+                });
+            }
+            else desktop.MainWindow = window;
+            activation?.Listen(capture => Dispatcher.UIThread.Post(() => window.ActivateEditor(capture)));
             bool started = false;
             window.Opened += async (_, _) => {
-                if (started) return;
+                if (started || shortcut) return;
                 started = true;
                 try
                 {
@@ -73,6 +99,17 @@ internal class Program : Application
                     long opened = Startup.ElapsedMilliseconds;
                     await Task.Delay(500);
                     if (args[0] == "--capture-smoke") await window.VerifyCapture();
+                    else
+                    {
+                        await ShortcutChecks.VerifyChannel();
+                        Console.WriteLine("PASS activation child process to UI");
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_NATIVE_F1") == "1" &&
+                            (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+                        {
+                            await ShortcutChecks.VerifyNative(window);
+                            Console.WriteLine("PASS native F1 delivery, release and reacquire");
+                        }
+                    }
                     window.Verify(Path.GetFullPath(args[2]), opened);
                     desktop.Shutdown(0);
                 }

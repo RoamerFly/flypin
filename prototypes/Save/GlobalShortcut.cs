@@ -1,0 +1,165 @@
+using Avalonia.Controls;
+using Avalonia.Threading;
+using System.Runtime.InteropServices;
+
+namespace FlyPin.Desktop;
+
+internal abstract class GlobalShortcut : IDisposable
+{
+    internal static GlobalShortcut Register(Window window, Action pressed)
+    {
+        if (OperatingSystem.IsWindows()) return new WindowsShortcut(window, pressed);
+        if (OperatingSystem.IsMacOS()) return new MacShortcut(pressed);
+        if (DesktopCapture.UsesPortal)
+            throw new NotSupportedException("请在桌面快捷键中绑定 FlyPin.Save --capture。");
+        return new XShortcut(pressed);
+    }
+
+    protected static Exception Conflict() => new InvalidOperationException("无法注册全局 F1，请检查快捷键冲突。窗口内 F1 仍可用。");
+    public abstract void Dispose();
+
+    private sealed class WindowsShortcut : GlobalShortcut
+    {
+        [DllImport("user32")] private static extern bool RegisterHotKey(nint hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32")] private static extern bool UnregisterHotKey(nint hwnd, int id);
+        private const int Id = 0x46a1;
+        private readonly nint handle;
+        private readonly Window owner;
+        private readonly Action pressed;
+
+        internal WindowsShortcut(Window window, Action callback)
+        {
+            owner = window;
+            pressed = callback;
+            handle = window.TryGetPlatformHandle()?.Handle ?? 0;
+            if (handle == 0 || !RegisterHotKey(handle, Id, 0x4000, 0x70)) throw Conflict();
+            Win32Properties.AddWndProcHookCallback(owner, OnMessage);
+        }
+
+        private nint OnMessage(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
+        {
+            if (message == 0x312 && wParam == Id)
+            {
+                handled = true;
+                Dispatcher.UIThread.Post(pressed);
+            }
+            return 0;
+        }
+
+        public override void Dispose()
+        {
+            UnregisterHotKey(handle, Id);
+            Win32Properties.RemoveWndProcHookCallback(owner, OnMessage);
+        }
+    }
+
+    private sealed class MacShortcut : GlobalShortcut
+    {
+        private const string Carbon = "/System/Library/Frameworks/Carbon.framework/Carbon";
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Pair { public uint First, Second; }
+        private delegate int Handler(nint next, nint evt, nint data);
+        [DllImport(Carbon)] private static extern nint GetApplicationEventTarget();
+        [DllImport(Carbon)] private static extern int InstallEventHandler(nint target, Handler method, uint count,
+            ref Pair spec, nint data, out nint reference);
+        [DllImport(Carbon)] private static extern int RemoveEventHandler(nint reference);
+        [DllImport(Carbon)] private static extern int RegisterEventHotKey(uint key, uint mods, Pair id,
+            nint target, uint flags, out nint reference);
+        [DllImport(Carbon)] private static extern int UnregisterEventHotKey(nint reference);
+        [DllImport(Carbon)] private static extern int GetEventParameter(nint evt, uint name, uint type,
+            nint actualType, uint size, nint actualSize, out Pair result);
+        private readonly Handler callback;
+        private readonly nint handler, key;
+
+        internal MacShortcut(Action pressed)
+        {
+            var target = GetApplicationEventTarget();
+            var spec = new Pair { First = 0x6b657962, Second = 5 }; // keyb, kEventHotKeyPressed
+            var id = new Pair { First = 0x4650696e, Second = 1 }; // FPin
+            callback = (_, evt, _) => {
+                if (GetEventParameter(evt, 0x2d2d2d2d, 0x686b6964, 0, 8, 0, out var value) != 0 ||
+                    value.First != id.First || value.Second != id.Second) return -9874;
+                Dispatcher.UIThread.Post(pressed);
+                return 0;
+            };
+            if (InstallEventHandler(target, callback, 1, ref spec, 0, out handler) != 0) throw Conflict();
+            if (RegisterEventHotKey(0x7a, 0, id, target, 0, out key) != 0)
+            {
+                RemoveEventHandler(handler);
+                throw Conflict();
+            }
+        }
+
+        public override void Dispose()
+        {
+            UnregisterEventHotKey(key);
+            RemoveEventHandler(handler);
+            GC.KeepAlive(callback);
+        }
+    }
+
+    // A dedicated XCB connection keeps grab errors local to this shortcut.
+    private sealed class XShortcut : GlobalShortcut
+    {
+        private const string Xcb = "libxcb.so.1", Xlib = "libX11.so.6";
+        [DllImport(Xlib)] private static extern nint XOpenDisplay(nint display);
+        [DllImport(Xlib)] private static extern int XCloseDisplay(nint display);
+        [DllImport(Xlib)] private static extern nuint XDefaultRootWindow(nint display);
+        [DllImport(Xlib)] private static extern byte XKeysymToKeycode(nint display, nuint sym);
+        [DllImport(Xcb)] private static extern nint xcb_connect(nint display, nint screen);
+        [DllImport(Xcb)] private static extern int xcb_connection_has_error(nint connection);
+        [DllImport(Xcb)] private static extern void xcb_disconnect(nint connection);
+        [DllImport(Xcb)] private static extern uint xcb_grab_key_checked(nint connection, byte owner,
+            uint window, ushort modifiers, byte key, byte pointerMode, byte keyboardMode);
+        [DllImport(Xcb)] private static extern nint xcb_request_check(nint connection, uint cookie);
+        [DllImport(Xcb)] private static extern nint xcb_poll_for_event(nint connection);
+        [DllImport("libc")] private static extern void free(nint memory);
+        private readonly nint connection;
+        private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(35) };
+
+        internal XShortcut(Action pressed)
+        {
+            nint display = XOpenDisplay(0);
+            if (display == 0) throw Conflict();
+            uint root;
+            byte key;
+            try
+            {
+                root = (uint)XDefaultRootWindow(display);
+                key = XKeysymToKeycode(display, 0xffbe);
+            }
+            finally { XCloseDisplay(display); }
+            if (key == 0) throw Conflict();
+            connection = xcb_connect(0, 0);
+            try
+            {
+                if (xcb_connection_has_error(connection) != 0) throw Conflict();
+                foreach (ushort modifiers in new ushort[] { 0, 2, 16, 18 }) // CapsLock and common NumLock mask
+                {
+                    var cookie = xcb_grab_key_checked(connection, 0, root, modifiers, key, 1, 1);
+                    var error = xcb_request_check(connection, cookie);
+                    if (error == 0) continue;
+                    free(error);
+                    throw Conflict();
+                }
+                timer.Tick += (_, _) => {
+                    nint evt;
+                    while ((evt = xcb_poll_for_event(connection)) != 0)
+                    {
+                        bool down = Marshal.ReadByte(evt) == 2 && Marshal.ReadByte(evt, 1) == key;
+                        free(evt);
+                        if (down) Dispatcher.UIThread.Post(pressed);
+                    }
+                };
+                timer.Start();
+            }
+            catch { xcb_disconnect(connection); throw; }
+        }
+
+        public override void Dispose()
+        {
+            timer.Stop();
+            xcb_disconnect(connection);
+        }
+    }
+}
