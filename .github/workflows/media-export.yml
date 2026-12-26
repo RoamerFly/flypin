@@ -39,6 +39,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - if: runner.os == 'macOS'
         run: |
-          if ! command -v ffmpeg; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+          python -m pip install --require-hashes --only-binary=:all: --no-deps -r tests/export/mac-ffmpeg.txt
+          mkdir -p "$RUNNER_TEMP/env/bin"
+          tool="$RUNNER_TEMP/env/bin/ffmpeg"
+          cp "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$tool"
+          case "$(uname -m)" in
+            arm64) hash=591260c945d0eef150e3bf82b0ef988bd36a9cecc18ff05d6679617159f0a95e ;;
+            x86_64) hash=a45b462cf91ed89148ae218c4577e30896485d7a6792c3673bcf5f823fa01b63 ;;
+            *) exit 1 ;;
+          esac
+          echo "$hash  $tool" | shasum -a 256 -c -
+          chmod +x "$tool"
+          "$tool" -hide_banner -encoders | grep libwebp_anim
+          echo "$RUNNER_TEMP/env/bin" >> "$GITHUB_PATH"
       - name: Verify trimmed streams, playback rates and animated exports
         run: python tests/export/verify_export.py --runner dotnet tests/export/bin/Release/net10.0/ExportSmoke.dll
