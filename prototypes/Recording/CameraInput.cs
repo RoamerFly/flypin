@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Threading.Channels;
 using System.IO.Pipes;
 using System.Diagnostics;
 using System.Net.Sockets;
@@ -15,6 +17,26 @@ internal sealed class CameraInput : IAsyncDisposable
     private readonly string path;
     private readonly Lock gate = new();
     private byte[]? latest;
+    // ScreenCaptureKit can deliver a burst after a scheduling delay. Take
+    // each snapshot with its desktop frame, not when FFmpeg reads the socket.
+    private readonly Channel<byte[]>? frames = OperatingSystem.IsMacOS()
+        ? Channel.CreateBounded<byte[]>(32) : null;
+
+    internal void Snapshot()
+    {
+        var copy = ArrayPool<byte>.Shared.Rent(Bytes);
+        lock (gate)
+        {
+            if (latest == null) Array.Clear(copy, 0, Bytes);
+            else latest.CopyTo(copy, 0);
+        }
+        if (frames!.Writer.TryWrite(copy)) return;
+        ArrayPool<byte>.Shared.Return(copy, clearArray: true);
+        throw new IOException("Camera encoder stopped accepting frames");
+    }
+
+    internal void FinishFrames() => frames?.Writer.TryComplete();
+
     internal string Input => pipe == null ? "unix:" + path : path;
 
     internal CameraInput(string device)
@@ -127,6 +149,15 @@ internal sealed class CameraInput : IAsyncDisposable
             using var network = socket == null ? null : new NetworkStream(socket);
             if (pipe != null) await pipe.WaitForConnectionAsync(token);
             Stream stream = (Stream?)pipe ?? network!;
+            if (frames != null)
+            {
+                await foreach (var frame in frames.Reader.ReadAllAsync(token))
+                {
+                    try { await stream.WriteAsync(frame.AsMemory(0, Bytes), token); }
+                    finally { ArrayPool<byte>.Shared.Return(frame, clearArray: true); }
+                }
+                return;
+            }
             var clock = Stopwatch.StartNew();
             long sent = 0;
             while (true)
@@ -148,6 +179,16 @@ internal sealed class CameraInput : IAsyncDisposable
     {
         stop.Cancel();
         try { await pump; }
-        finally { pipe?.Dispose(); listener?.Dispose(); stop.Dispose(); directory?.Delete(true); }
+        finally
+        {
+            FinishFrames();
+            if (frames != null)
+                while (frames.Reader.TryRead(out var pending))
+                    ArrayPool<byte>.Shared.Return(pending, clearArray: true);
+            pipe?.Dispose();
+            listener?.Dispose();
+            stop.Dispose();
+            directory?.Delete(true);
+        }
     }
 }

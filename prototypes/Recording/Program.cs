@@ -18,16 +18,16 @@ if (mac)
     args = [..args[..2], ..args[9..]];
 }
 
-static async Task ForwardFrames(Process input, Process output, MacFrameAudio? sound, int frameBytes)
+static async Task ForwardFrames(Process input, Process output, MacFrameAudio? sound, CameraInput? camera, int frameBytes)
 {
     try
     {
         var source = input.StandardOutput.BaseStream;
         var video = output.StandardInput.BaseStream;
-        if (sound == null) await source.CopyToAsync(video);
-        else await sound.Forward(source, video, frameBytes);
+        if (sound == null && camera == null) await source.CopyToAsync(video);
+        else await MacFrameAudio.Forward(source, video, frameBytes, sound, camera);
     }
-    finally { output.StandardInput.Close(); }
+    finally { camera?.FinishFrames(); output.StandardInput.Close(); }
 }
 
 bool pattern = args.Length is 9 or 12 or 13 && args[2] == "--windows-pattern";
@@ -334,7 +334,7 @@ try
             }
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
-            if (screen != null) transfer = ForwardFrames(screen, capture, macSound, checked(width * height * 4));
+            if (screen != null) transfer = ForwardFrames(screen, capture, macSound, camera, checked(width * height * 4));
             while (true)
             {
                 var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(mac ? 12 : 6));

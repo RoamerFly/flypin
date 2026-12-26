@@ -23,7 +23,7 @@ internal sealed class MacFrameAudio : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal async Task Forward(Stream source, Stream video, int frameBytes)
+    internal static async Task Forward(Stream source, Stream video, int frameBytes, MacFrameAudio? audio, CameraInput? camera)
     {
         var block = new byte[Math.Min(frameBytes, 131072)];
         var pcm = new byte[48000 * 2 / RecordingExport.Fps];
@@ -41,16 +41,18 @@ internal sealed class MacFrameAudio : IDisposable
                         if (remaining != frameBytes) throw new EndOfStreamException();
                         return;
                     }
+                    if (remaining == frameBytes) camera?.Snapshot();
                     await video.WriteAsync(block.AsMemory(0, count));
                     remaining -= count;
                 }
-                if (system) await source.ReadExactlyAsync(pcm);
+                if (audio == null) continue;
+                if (audio.system) await source.ReadExactlyAsync(pcm);
                 else Array.Clear(pcm);
-                if (microphone != null) await microphone.Mix(pcm, system);
+                if (audio.microphone != null) await audio.microphone.Mix(pcm, audio.system);
                 if (sound == null)
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    sound = new NetworkStream(await server.AcceptAsync(timeout.Token), ownsSocket: true);
+                    sound = new NetworkStream(await audio.server.AcceptAsync(timeout.Token), ownsSocket: true);
                 }
                 await sound.WriteAsync(pcm);
             }
