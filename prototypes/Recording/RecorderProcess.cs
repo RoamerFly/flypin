@@ -1,0 +1,56 @@
+using System.Diagnostics;
+using System.Globalization;
+
+// Linux test backend. The recorders must stop even on SIGKILL of the client.
+internal static class RecorderProcess
+{
+    internal static Process Start(ProcessStartInfo info)
+    {
+        // PR_SET_PDEATHSIG follows the creating thread. Keep it alive even if
+        // the async caller gives its thread back to the pool.
+        var started = new TaskCompletionSource<Process>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = new Thread(() =>
+        {
+            try
+            {
+                // The parent may die before setpriv has armed the signal.
+                // Verify its PID after arming, then exec without parsing any
+                // application arguments as shell code.
+                string[] prefix = { "--pdeathsig", "KILL", "/bin/sh", "-c",
+                    """[ "$PPID" = "$1" ] || exit 125; shift; exec "$@" """,
+                    "flypin", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), info.FileName };
+                info.FileName = "setpriv";
+                for (int i = 0; i < prefix.Length; i++) info.ArgumentList.Insert(i, prefix[i]);
+                var process = Process.Start(info) ?? throw new IOException("Recorder launch failed");
+                using var lifetime = Process.GetProcessById(process.Id);
+                started.SetResult(process);
+                lifetime.WaitForExit();
+            }
+            catch (Exception error) { started.TrySetException(error); }
+        }) { IsBackground = true };
+        owner.Start();
+        return started.Task.GetAwaiter().GetResult();
+    }
+
+    // Total duration is unbounded. Only abandon a stalled writer.
+    internal static async Task WaitForOutput(Process process, string path)
+    {
+        var exited = process.WaitForExitAsync();
+        var lastChange = Stopwatch.StartNew();
+        long previous = -1;
+        while (!exited.IsCompleted)
+        {
+            if (await Task.WhenAny(exited, Task.Delay(1000)) == exited) break;
+            var file = new FileInfo(path);
+            long length = file.Exists ? file.Length : 0;
+            if (length != previous)
+            {
+                previous = length;
+                lastChange.Restart();
+            }
+            else if (lastChange.Elapsed > TimeSpan.FromSeconds(60))
+                throw new TimeoutException("Recorder output stalled");
+        }
+        await exited;
+    }
+}

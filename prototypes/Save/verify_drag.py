@@ -9,12 +9,16 @@ import tempfile
 import time
 from pathlib import Path
 from PIL import Image
-if len(sys.argv) == 2:
+if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[1] != '--child'):
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp) / "测试 app"
         shutil.copytree(sys.argv[1], dest, ignore=shutil.ignore_patterns("env"))
         env = os.environ.copy()
         env.pop("WAYLAND_DISPLAY", None)
+        env.pop("FLYPIN_XVFB_TEST", None)
+        if len(sys.argv) == 3:
+            shutil.copytree(sys.argv[2], dest / "env/recorder")
+            env["FLYPIN_XVFB_TEST"] = "1"
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 1440x900x24 -nolisten tcp",
                 "dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "--child", tmp],
                cwd=dest, check=True, env=env, timeout=165)
@@ -74,6 +78,113 @@ def shortcut():
 def stop(p):
     p.terminate()
     p.wait(4)
+
+if os.getenv("FLYPIN_XVFB_TEST") == "1":
+    # A contrasting border reveals capture outside the chosen odd-sized area.
+    panel = x.XCreateSimpleWindow(d, root, 212, 156, 321, 161, 0, 0, 0x20c030)
+    x.XMapWindow(d, panel)
+    def color(rgb):
+        x.XSetWindowBackground(d, panel, rgb)
+        x.XClearWindow(d, panel)
+        flush()
+    def pick(full=False):
+        window("保存图片")
+        for code in (0xffe3, 0xffe1):
+            t.XTestFakeKeyEvent(d, x.XKeysymToKeycode(d, code), 1, 0)
+        key(ord('r'))
+        for code in (0xffe1, 0xffe3):
+            t.XTestFakeKeyEvent(d, x.XKeysymToKeycode(d, code), 0, 0)
+        flush()
+        window("选择截图区域")
+        if full:
+            key(0xff0d)
+            return window("FlyPin 区域录屏")[2:]
+        move(533, 317)
+        button(1)
+        move(212, 156)
+        button(0)
+        w,h,a,b = window("FlyPin 区域录屏")
+        assert b >= 317 or b+h <= 156 or a >= 533 or a+w <= 212, (w,h,a,b)
+        return a,b
+    def click(offset):
+        move(a+offset, b+30)
+        button(1)
+        button(0)
+    p=sp.Popen(["./FlyPin.Save"])
+    try:
+        a,b=pick()
+        key(0xff1b)
+        window("保存图片")
+        assert not list(out.glob(".FlyPin-*"))
+        a,b=pick()
+        click(325)
+        time.sleep(1.4)
+        click(325)
+        time.sleep(.6)
+        color(0xf00000)
+        time.sleep(.6)
+        color(0x2040dc)
+        click(325)
+        time.sleep(1.3)
+        click(460)
+        window("保存图片")
+        movie, = out.glob("FlyPin_*.mp4")
+        assert not list(out.glob(".FlyPin-*"))
+        size = sp.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", movie]).strip()
+        assert size == b"322,162", size
+        raw = sp.check_output(["ffmpeg","-v","error","-xerror","-i",movie,
+            "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"])
+        step = 322*162*3
+        assert len(raw) % step == 0
+        colors = []
+        for offset in range(0, len(raw), step):
+            frame = Image.frombytes("RGB",(322,162),raw[offset:offset+step])
+            r,g,blue = frame.getpixel((160,80))
+            assert r < 80 and max(blue,g) > 150, (r,g,blue)
+            colors.append(g > blue)
+            assert max(frame.getpixel((321,161))) < 90
+        assert colors == sorted(colors, reverse=True) and min(colors.count(True),colors.count(False)) >= 10
+        print("PASS recording toolbar cancel, reverse odd selection, pause, resume, save", len(colors), "frames")
+        x.XUnmapWindow(d,panel)
+        flush()
+        f8 = x.XKeysymToKeycode(d,0xffc5)
+        x.XGrabKey(d,f8,0,root,0,1,1)
+        flush()
+        a,b=pick(True)
+        click(325)
+        window("保存图片")
+        assert not list(out.glob(".FlyPin-*"))
+        x.XUngrabKey(d,f8,0,root)
+        flush()
+        print("PASS occupied F8 prevents hidden recording")
+        a,b=pick(True)
+        click(325)
+        time.sleep(1.35)
+        x.XSetInputFocus(d,bg,2,0)
+        flush()
+        key(0xffc5)
+        a,b=window("FlyPin 区域录屏")[2:]
+        click(460)
+        window("保存图片")
+        full, = set(out.glob("FlyPin_*.mp4")) - {movie}
+        size = sp.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", full]).strip()
+        assert size == b"1440,900", size
+        # The toolbar would cover this strip if it entered the recording.
+        strip = sp.check_output(["ffmpeg","-v","error","-xerror","-i",full,"-vf",
+            "crop=514:60:0:0,scale=1:1,format=rgb24","-f","rawvideo","-"])
+        assert len(strip) >= 30 and min(strip[1::3]) > 150, list(strip)
+        assert not list(out.glob(".FlyPin-*"))
+        # A checked grab in a second X connection fails if the recorder kept F8.
+        x.XGrabKey(d,f8,0,root,0,1,1)
+        flush()
+        x.XUngrabKey(d,f8,0,root)
+        flush()
+        print("PASS full desktop recording, F8 pause, no toolbar in output", len(strip)//3, "frames")
+    finally:
+        stop(p)
+    sys.exit(0)
 
 p=sp.Popen(['./FlyPin.Save', '--capture'])
 try:

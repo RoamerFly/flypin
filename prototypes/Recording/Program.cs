@@ -1,0 +1,240 @@
+using System.Diagnostics;
+
+// Private desktop fixture only. No system microphone, camera or host desktop.
+int left = 0, top = 0, width = 320, height = 160;
+if (args.Length >= 7 && args[^5] == "--region")
+{
+    if (!int.TryParse(args[^4], out left) || !int.TryParse(args[^3], out top) ||
+        !int.TryParse(args[^2], out width) || !int.TryParse(args[^1], out height) ||
+        left < 0 || top < 0 || width < 2 || height < 2 || left > 32768 || top > 32768 ||
+        width > 32768 || height > 32768 || (long)width * height > 32000000) return 2;
+    args = args[..^5];
+}
+string size = FormattableString.Invariant($"{width}x{height}");
+bool mix = args.Length == 3 && args[2] == "--mix";
+bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
+bool mic = mix || (args.Length == 3 && args[2] == "--mic");
+bool audio = monitor || mic;
+Microphone? microphone = null;
+bool muted = false;
+if ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
+    Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
+    Environment.GetEnvironmentVariable("DISPLAY") is not string display ||
+    !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$"))
+    return 2;
+
+if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+              Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
+              Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
+    return 2;
+ClipStore session;
+try { session = new ClipStore(args[0], audio, size); }
+catch (InvalidDataException error)
+{
+    Console.Error.WriteLine(error.Message);
+    return 3;
+}
+using var store = session;
+Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}");
+Process? capture = null;
+Task? progress = null;
+int latestFrame = 0;
+var recordingTime = new Stopwatch();
+async Task Drain(Process p)
+{
+    while (await p.StandardOutput.ReadLineAsync() is string line)
+        if (line.StartsWith("frame="))
+            Volatile.Write(ref latestFrame, int.Parse(line[6..]));
+}
+var route = new MonitorRoute();
+CancellationTokenSource? stop = null;
+Task? watcher = null;
+
+async Task StopWatching()
+{
+    if (stop == null) return;
+    using var pending = stop;
+    stop = null;
+    pending.Cancel();
+    if (watcher != null) await watcher;
+    watcher = null;
+}
+try
+{
+    // Do not block the worker that must keep the PCM pipe supplied.
+    while (await Task.Factory.StartNew(Console.ReadLine, CancellationToken.None,
+               TaskCreationOptions.LongRunning, TaskScheduler.Default) is string command)
+    {
+        if (command == "start" && capture == null)
+        {
+            var output = monitor ? await MonitorRoute.DefaultOutput() : "";
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
+                ArgumentList = { "-v", "error", "-n", "-nostats", "-progress", "pipe:1",
+                    "-stats_period", "0.1", "-probesize", "32", "-f", "x11grab", "-framerate",
+                    RecordingExport.Fps.ToString(), "-video_size", size, "-draw_mouse", "0",
+                    "-thread_queue_size", "512", "-i", FormattableString.Invariant($"{display}+{left},{top}") }
+            };
+            if (audio)
+            {
+                void Add(params string[] options)
+                {
+                    foreach (var option in options) info.ArgumentList.Add(option);
+                }
+                if (monitor) Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
+                    "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
+                const string align = "aresample=48000,asetpts=N/SR/TB";
+                if (mic)
+                {
+                    microphone = new Microphone();
+                    microphone.SetMuted(muted);
+                    Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
+                        "-ar", "48000", "-ac", "1", "-i", microphone.Input);
+                    if (mix) Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
+                        "[sys][2:a]amix=inputs=2:duration=first:normalize=1[mixed]",
+                        "-map", "0:v:0", "-map", "[mixed]");
+                    else Add("-map", "0:v:0", "-map", "1:a:0");
+                }
+                else Add("-map", "0:v:0", "-map", "1:a:0", "-af", align);
+                Add("-ac", "1", "-c:a", "pcm_s16le");
+            }
+            else info.ArgumentList.Add("-an");
+            // x11grab paces reads at a fixed rate but labels frames with wall
+            // time. A host clock correction must not delete or duplicate frames.
+            foreach (var arg in new[] { "-vf", $"setpts=N/({RecordingExport.Fps}*TB),pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                    "-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
+                    "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() })
+                info.ArgumentList.Add(arg);
+            capture = RecorderProcess.Start(info);
+            while (true)
+            {
+                var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                if (line == null) throw new IOException("No captured frames");
+                if (line.StartsWith("frame=")) break;
+            }
+            // Drain -progress throughout recording. A full stdout pipe stalls
+            // the encoder before it can flush the last second at pause.
+            latestFrame = 0;
+            recordingTime.Restart();
+            progress = Drain(capture);
+            if (monitor)
+            {
+                stop = new CancellationTokenSource();
+                watcher = route.Watch(capture, output, stop.Token);
+            }
+            Console.WriteLine("RECORDING");
+        }
+        else if (microphone != null && command is "mute" or "unmute")
+        {
+            muted = command == "mute";
+            microphone.SetMuted(muted);
+            Console.WriteLine(muted ? "MUTED" : "UNMUTED");
+        }
+        else if (command == "pause" && capture != null)
+        {
+            recordingTime.Stop();
+            int minimum = (int)(recordingTime.Elapsed.TotalSeconds * RecordingExport.Fps) - 2;
+            await StopWatching();
+            // A lagging encoder may still have screens in its input queue.
+            // Let it catch up before 'q' discards them. Never silently seal a short recording.
+            for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)
+                await Task.Delay(20);
+            bool endedEarly = capture.HasExited;
+            if (!endedEarly)
+            {
+                try
+                {
+                    await capture.StandardInput.WriteLineAsync("q");
+                    await capture.StandardInput.FlushAsync();
+                }
+                catch (IOException) { endedEarly = true; }
+            }
+            await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (microphone != null)
+            {
+                await microphone.DisposeAsync();
+                microphone = null;
+            }
+            await progress!;
+            if (endedEarly || capture.ExitCode != 0 || latestFrame < minimum)
+            {
+                Console.WriteLine($"INTERRUPTED {latestFrame} {minimum} {capture.ExitCode}");
+                return 4; // Reopen the session to recover the untouched fragment.
+            }
+            await store.SealAsync(latestFrame);
+            capture.Dispose();
+            capture = null;
+            Console.WriteLine($"PAUSED {store.Count} {store.Frames}");
+        }
+        else if (command == "recover" && capture == null)
+        {
+            if (store.InterruptedClip == null)
+            {
+                Console.WriteLine("NO_UNIQUE_FRAGMENT");
+                continue;
+            }
+            // Rebuild into a new staging file. An interrupted repair never
+            // displaces the source, and an already sealed slot is not replayed.
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true,
+                ArgumentList = { "-v", "error", "-n", "-nostdin", "-progress", "pipe:1",
+                    "-protocol_whitelist", "file", "-f", "matroska", "-c:v", "ffv1", "-i", store.InterruptedClip,
+                    "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }
+            };
+            if (audio)
+                foreach (var arg in new[] { "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le" })
+                    info.ArgumentList.Add(arg);
+            else info.ArgumentList.Add("-an");
+            var repaired = store.Begin(repairing: true);
+            info.ArgumentList.Add(repaired);
+            using var repair = Process.Start(info) ?? throw new IOException("Cannot open interrupted clip");
+            try
+            {
+                var output = repair.StandardOutput.ReadToEndAsync();
+                await RecorderProcess.WaitForOutput(repair, repaired);
+                if (repair.ExitCode != 0) throw new IOException("Cannot decode interrupted clip");
+                var last = (await output).Split('\n').Last(x => x.StartsWith("frame="));
+                await store.SealAsync(int.Parse(last[6..]));
+            }
+            finally { if (!repair.HasExited) { repair.Kill(); repair.WaitForExit(); } }
+            Console.WriteLine($"RECOVERED {store.Count} {store.Frames}");
+        }
+        else if (command == "export" && capture == null)
+        {
+            var target = Path.Combine(Path.GetFullPath(args[0]), "output.mp4");
+            var temp = Path.Combine(Path.GetFullPath(args[0]), Guid.NewGuid().ToString("N") + ".mp4");
+            var options = RecordingExport.Arguments(Path.GetFileName(store.WriteManifest()), Path.GetFileName(temp), 0, store.Frames,
+                                                     1, audio, "", bool.Parse(args[1]));
+            using var process = Process.Start(new ProcessStartInfo("ffmpeg", "-nostdin -n -v error -xerror " + options)
+                { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
+            try
+            {
+                await RecorderProcess.WaitForOutput(process, temp);
+                if (process.ExitCode != 0) throw new IOException("Export failed");
+                File.Move(temp, target);
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(); process.WaitForExit(); }
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            Console.WriteLine($"EXPORTED {store.Frames}");
+        }
+        else if (command == "quit") return 0;
+        else throw new InvalidOperationException("Unexpected transition");
+    }
+}
+finally
+{
+    stop?.Cancel();
+    if (capture != null)
+    {
+        if (!capture.HasExited) { capture.Kill(); capture.WaitForExit(); }
+        capture.Dispose();
+    }
+    if (microphone != null) await microphone.DisposeAsync();
+    await StopWatching();
+}
+return 0;

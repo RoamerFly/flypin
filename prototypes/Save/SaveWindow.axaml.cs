@@ -22,6 +22,7 @@ public partial class SaveWindow : Window
     public SaveWindow()
     {
         InitializeComponent();
+        Record.IsVisible = RecordingToolbar.Available;
         Folder.Text = Directory.Exists(history.LastFolder) ? history.LastFolder :
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
@@ -125,6 +126,14 @@ public partial class SaveWindow : Window
 
     private void CaptureScreen(object? sender, RoutedEventArgs e) => ActivateEditor(true);
 
+    private async void RecordRegion(object? sender, RoutedEventArgs e)
+    {
+        if (!RecordingToolbar.Available || capturing || closed) return;
+        try { await Capture(record: true); }
+        catch (OperationCanceledException) { Report("录屏选区已取消。"); }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
     private void ScrollVertical(object? sender, RoutedEventArgs e) => ActivateEditor(true, false);
     private void ScrollHorizontal(object? sender, RoutedEventArgs e) => ActivateEditor(true, true);
 
@@ -139,7 +148,7 @@ public partial class SaveWindow : Window
     }
 
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
-        TimeSpan? limit = null, bool? horizontal = null)
+        TimeSpan? limit = null, bool? horizontal = null, bool record = false)
     {
         if (capturing || closed) return;
         capturing = true;
@@ -154,6 +163,16 @@ public partial class SaveWindow : Window
             var region = select == null ? await RegionPicker.Select(frame, area.Position)
                 : select(new PixelSize(frame.Width, frame.Height));
             if (region is not PixelRect r || closed) return;
+            if (record)
+            {
+                frame.Dispose();
+                string folder = (Folder.Text ?? "").Trim();
+                if (!Directory.Exists(folder)) throw new IOException("请先选择可用的保存目录。");
+                var path = await RecordingToolbar.Run(area, r,
+                    Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder);
+                Report(path == null ? "已取消录屏。" : "已保存   " + Path.GetFileName(path));
+                return;
+            }
             using var part = new SKBitmap();
             if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
                 throw new IOException("选区无效。");

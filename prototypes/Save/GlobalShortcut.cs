@@ -15,6 +15,16 @@ internal abstract class GlobalShortcut : IDisposable
         return new XShortcut(pressed);
     }
 
+    internal static GlobalShortcut RegisterRecordingPause(Action pressed)
+    {
+        if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal) throw new PlatformNotSupportedException();
+        try { return new XShortcut(pressed, 0xffc5); }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException("F8 已被占用，未启动全屏录制。请释放快捷键或缩小选区。", ex);
+        }
+    }
+
     protected static Exception Conflict() => new InvalidOperationException("无法注册全局 F1，请检查快捷键冲突。窗口内 F1 仍可用。");
     public abstract void Dispose();
 
@@ -117,7 +127,7 @@ internal abstract class GlobalShortcut : IDisposable
         private readonly nint connection;
         private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(35) };
 
-        internal XShortcut(Action pressed)
+        internal XShortcut(Action pressed, nuint symbol = 0xffbe)
         {
             nint display = XOpenDisplay(0);
             if (display == 0) throw Conflict();
@@ -126,7 +136,7 @@ internal abstract class GlobalShortcut : IDisposable
             try
             {
                 root = (uint)XDefaultRootWindow(display);
-                key = XKeysymToKeycode(display, 0xffbe);
+                key = XKeysymToKeycode(display, symbol);
             }
             finally { XCloseDisplay(display); }
             if (key == 0) throw Conflict();

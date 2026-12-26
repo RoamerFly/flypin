@@ -1,0 +1,137 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+// M1: a paused recording is a directory of sealed, same-format clips.
+// Only files atomically renamed by Seal participate in the timeline.
+internal sealed class ClipStore : IDisposable
+{
+    private readonly string root;
+    private readonly bool audio;
+    private readonly FileStream lease;
+    private readonly List<(string Name, int Frames)> clips = new();
+    private string? staging;
+    private string Prefix => FormattableString.Invariant($"pending-{Count:D6}-");
+    public string? InterruptedClip { get; private set; }
+    public int Frames { get; private set; }
+    public int Count => clips.Count;
+    public int Interrupted { get; }
+
+    public ClipStore(string directory, bool audio, string size)
+    {
+        this.audio = audio;
+        root = Directory.CreateDirectory(directory).FullName;
+        lease = File.Open(Path.Combine(root, "session.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            var geometry = Path.Combine(root, "size.txt");
+            if (!File.Exists(geometry) && !Directory.EnumerateFiles(root, "*.mkv").Any())
+                File.WriteAllText(geometry, size);
+            if ((File.Exists(geometry) ? File.ReadAllText(geometry) : "320x160") != size)
+                throw new InvalidDataException("请按原片段尺寸恢复录制。");
+            // A folder without a profile from the original silent prototype
+            // is video-only. Never silently discard the audio on resume.
+            var profile = Path.Combine(root, "format.txt");
+            if (!File.Exists(profile) && !Directory.EnumerateFiles(root, "*.mkv").Any())
+                File.WriteAllText(profile, audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent");
+            string format = File.Exists(profile) ? File.ReadAllText(profile) : "ffv1-12-silent";
+            if (format != (audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent"))
+                throw new InvalidDataException("录音配置与原片段不一致，请按原模式恢复。");
+            foreach (string file in Directory.GetFiles(root, "clip-*.mkv").Order(StringComparer.Ordinal))
+            {
+                string name = Path.GetFileName(file);
+                var match = Regex.Match(name, @"^clip-([0-9]{6})-([0-9]{10})\.mkv\z");
+                if (!match.Success || int.Parse(match.Groups[1].Value) != clips.Count ||
+                    !int.TryParse(match.Groups[2].Value, out int frames) || frames < 1 ||
+                    new FileInfo(file).Length == 0 || File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("录制片段缺失或损坏，已保留原文件。");
+                clips.Add((name, frames));
+                Frames = checked(Frames + frames);
+            }
+            var pending = Directory.GetFiles(root, "*.part.mkv")
+                .Where(file => {
+                    var name = Path.GetFileName(file);
+                    return !name.StartsWith("pending-", StringComparison.Ordinal) ||
+                        name.StartsWith(Prefix, StringComparison.Ordinal);
+                }).ToArray();
+            Interrupted = pending.Length;
+            var candidates = pending.Where(file =>
+                Regex.IsMatch(Path.GetFileName(file), "^" + Prefix + @"[0-9a-f]{32}\.part\.mkv\z") &&
+                !File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)).ToArray();
+            if (candidates.Length == 1) InterruptedClip = candidates[0];
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
+    public string Begin(bool repairing = false)
+    {
+        if (staging != null) throw new InvalidOperationException("已有录制中的片段。");
+        if (Count >= 1000000) throw new IOException("录制片段过多。");
+        var name = Guid.NewGuid().ToString("N");
+        return staging = Path.Combine(root, repairing ? name + ".repair.mkv" : Prefix + name + ".part.mkv");
+    }
+
+    public async Task SealAsync(int frames)
+    {
+        if (staging == null || frames <= 0) throw new InvalidOperationException("没有可保存的画面。");
+        int total = checked(Frames + frames);
+        var name = FormattableString.Invariant($"clip-{Count:D6}-{frames:D10}.mkv");
+        // The concat demuxer must see exactly one segment worth of PCM,
+        // even if the encoder was interrupted between audio and video packets.
+        string source = staging;
+        string candidate = audio ? Path.Combine(root, Guid.NewGuid().ToString("N") + ".sync.mkv") : source;
+        if (audio)
+        {
+            long samples = (long)frames * 48000 / RecordingExport.Fps;
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                UseShellExecute = false,
+                ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-f", "matroska",
+                    "-i", source, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+                    "-af", $"apad=whole_len={samples},atrim=end_sample={samples},asetpts=N/SR/TB",
+                    "-c:a", "pcm_s16le", candidate }
+            };
+            using var sync = Process.Start(info) ?? throw new IOException("Cannot align audio");
+            try
+            {
+                await RecorderProcess.WaitForOutput(sync, candidate);
+                if (sync.ExitCode != 0) throw new IOException("Cannot align recorded audio");
+            }
+            finally { if (!sync.HasExited) { sync.Kill(); sync.WaitForExit(); } }
+        }
+        using (var file = File.Open(candidate, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (file.Length == 0) throw new InvalidDataException("空的录制片段。");
+            file.Flush(true);
+        }
+        File.Move(candidate, Path.Combine(root, name));
+        clips.Add((name, frames));
+        Frames = total;
+        staging = null;
+        InterruptedClip = null;
+        if (audio) File.Delete(source);
+    }
+
+    public string WriteManifest()
+    {
+        if (staging != null || Count == 0) throw new InvalidOperationException("请暂停录制后再导出。");
+        var text = new StringBuilder("ffconcat version 1.0\n");
+        foreach (var clip in clips)
+        {
+            var duration = (clip.Frames / (double)RecordingExport.Fps).ToString("0.########", CultureInfo.InvariantCulture);
+            text.Append("file ").Append(clip.Name).Append("\nduration ").Append(duration).Append('\n');
+        }
+        string manifest = Path.Combine(root, "session.ffconcat");
+        string temp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            File.WriteAllText(temp, text.ToString(), new UTF8Encoding(false));
+            File.Move(temp, manifest, true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+        return manifest;
+    }
+
+    public void Dispose() => lease.Dispose();
+}
