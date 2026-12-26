@@ -24,6 +24,23 @@ public partial class SaveWindow : Window
         InitializeComponent();
         Record.IsVisible = RecordingToolbar.Available;
         Recover.IsVisible = RecordingRecovery.Available;
+        RecordActions.IsVisible = Record.IsVisible || Recover.IsVisible;
+        if (!DesktopCapture.UsesPortal && (Screens.Primary ?? Screens.All.FirstOrDefault()) is { } primary)
+        {
+            var available = primary.WorkingArea.Intersect(primary.Bounds);
+            double factor = OperatingSystem.IsMacOS() ? 1 : primary.Scaling;
+            if (available.Width > 0 && available.Height > 0)
+            {
+                Width = Math.Clamp(available.Width / factor - 16, MinWidth, Width);
+                Height = Math.Clamp(available.Height / factor - 48, MinHeight, Height);
+            }
+        }
+        SizeChanged += (_, e) => {
+            bool wrap = e.NewSize.Width < (Record.IsVisible && Recover.IsVisible ? 1002 : 896);
+            Grid.SetRow(RecordActions, wrap ? 0 : 1);
+            Grid.SetColumnSpan(RecordActions, wrap ? 2 : 1);
+            RecordActions.Margin = wrap ? new Thickness(0,0,0,8) : new Thickness(0,0,8,0);
+        };
         Folder.Text = Directory.Exists(history.LastFolder) ? history.LastFolder :
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");

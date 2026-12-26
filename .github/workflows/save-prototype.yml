@@ -41,6 +41,7 @@ jobs:
           python prototypes/Save/verify_displays.py /tmp/save-linux
           dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o /tmp/flypin-recorder
           cp -a /tmp/flypin-recorder /tmp/save-linux/env/recorder
+          AVALONIA_SCREEN_SCALE_FACTORS='1.25;1.5' python prototypes/Save/verify_displays.py /tmp/save-linux /usr/bin/ffmpeg
           (
             volume=$(mktemp -d)
             sudo mount -t tmpfs -o size=4M,nosuid,nodev,noexec tmpfs "$volume"

@@ -141,9 +141,17 @@ internal sealed class RegionPicker : Control
             if (e.Key == Key.Escape) host.Close();
             else if (e.Key == Key.Enter) Accept(new PixelRect(0, 0, frame.Width, frame.Height));
         };
+        void Fit()
+        {
+            if (!host.IsVisible || OperatingSystem.IsMacOS() || !manual) return;
+            host.Position = origin;
+            host.Width = display.Width / host.RenderScaling;
+            host.Height = display.Height / host.RenderScaling;
+        }
+        host.ScalingChanged += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
         host.Show();
         if (OperatingSystem.IsMacOS()) MacPointer.CoverDisplay(host, display);
-        else if (manual) host.Position = origin;
+        else if (manual) Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
         host.Activate();
         picker.Focus();
         return await done.Task;
