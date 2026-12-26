@@ -1,6 +1,8 @@
 """Exercise a fresh private test display and kill the paused client."""
 from pathlib import Path
 import os
+import math
+from array import array
 import select
 import signal
 import subprocess as sp
@@ -132,13 +134,119 @@ def test_active_interrupt(exe, root):
             app.wait(timeout=5)
 
 
-if len(sys.argv) == 2:
+def marker(hz, color="white"):
+    # A single test tone and simultaneous color change identify each clip.
+    samples = array("h", (int(10500 * math.sin(2 * math.pi * hz * i / 48000)) for i in range(24000)))
+    sp.run(["xsetroot", "-solid", color], check=True)
+    sp.run(["pacat", "--device=flypin_test", "--playback", "--raw", "--channels=1",
+            "--format=s16le", "--rate=48000", "--latency-msec=20"], input=samples.tobytes(),
+           timeout=3, check=True)
+    paint("black")
+
+
+def decode(path, *args):
+    return sp.check_output(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path,
+                            *args, "-f", "rawvideo", "-"], timeout=10)
+
+
+def verify_track(folder, split, total):
+    for path, count in zip(sorted(folder.glob("clip-*.mkv")), (split, total - split), strict=True):
+        pcm = sp.check_output(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "s16le", "-"])
+        assert len(pcm) == count * 4000 * 2, (count, len(pcm))
+    movie = folder/"output.mp4"
+    frames = decode(movie, "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray")
+    assert len(frames) == total and all(x < 30 or x > 225 for x in frames), list(frames)
+    pcm = array("h", sp.check_output(["ffmpeg", "-v", "error", "-i", movie, "-vn", "-ac", "1",
+                                      "-ar", "48000", "-f", "s16le", "-"]))
+    assert abs(len(pcm) - total * 4000) <= 1024, (len(pcm), total * 4000)
+    edges = []
+    for start, end, hz in ((0, split, 800), (split, total, 1200)):
+        video = [i for i in range(start, end) if frames[i] > 128]
+        blocks = [pcm[i:i+480] for i in range(start*4000, end*4000-479, 480)]
+        active = [i for i, b in enumerate(blocks) if sum(x*x for x in b)/480 > 500**2]
+        assert video and active, (hz, video, active)
+        assert video == list(range(video[0], video[-1]+1)) and 4 <= len(video) <= 9
+        assert 46 <= len(active) <= 55 and active[-1] - active[0] <= 55, active
+        for i in active[3:-3]:
+            block = blocks[i]
+            crossings = sum(x <= 0 < y for x,y in zip(block,block[1:]))
+            assert abs(crossings - hz/100) <= 1, (hz, crossings)
+        drift = [abs((video[0]-start)/12 - active[0]/100),
+                 abs((video[-1]+1-start)/12 - (active[-1]+1)/100)]
+        edges.extend(drift)
+        print("marker Hz", hz, "video", video[0], video[-1], "audio blocks", active[0], active[-1],
+              "drift ms", [round(t*1000) for t in drift])
+    assert max(edges) <= .15, edges
+    print("PASS aligned audio", split, total-split, "frames, max drift ms", round(max(edges)*1000))
+
+
+def with_audio(exe, root, interrupt):
+    assert os.environ["PULSE_SINK"] == "flypin_test"
+    folder = root / ("写入中断" if interrupt else "暂停恢复")
+    supported = b"strip_fps" in sp.check_output(["ffmpeg", "-hide_banner", "-h", "filter=setpts"])
+    def launch():
+        return sp.Popen([exe, folder, str(supported), "--monitor"], text=True, stdin=sp.PIPE,
+                        stdout=sp.PIPE, start_new_session=True)
+
+    def capture(app, hz):
+        paint("black")
+        command(app, "RECORDING", "start")
+        time.sleep(.5)
+        marker(hz)
+        time.sleep(.65)
+
+    app = launch()
+    try:
+        command(app, "READY 0 0 0")
+        capture(app, 800)
+        if not interrupt:
+            split = int(command(app, "PAUSED 1 ", "pause")[2])
+        assert os.getpgid(app.pid) == app.pid
+        os.killpg(app.pid, signal.SIGKILL)
+        assert app.wait(timeout=5) != 0
+        marker(1700, "red")
+        folder = folder.rename(root / ("已移动 " + folder.name))
+        source, = folder.glob("*.mkv")
+        original = source.read_bytes()
+        # Reopening in video-only mode must not consume the pending audio.
+        mismatch = sp.run([exe, folder, str(supported)], stdin=sp.DEVNULL,
+                          capture_output=True, timeout=5)
+        assert mismatch.returncode == 3, mismatch
+        assert source.read_bytes() == original
+        print("PASS refused incompatible silent session")
+        original_frames = sp.check_output(["ffmpeg", "-v", "error", "-i", source,
+            "-map", "0:v:0", "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"])
+        app = launch()
+        if interrupt:
+            command(app, "READY 0 0 1")
+            split = int(command(app, "RECOVERED 1 ", "recover")[2])
+            command(app, "NO_UNIQUE_FRAGMENT", "recover")
+        else:
+            command(app, f"READY 1 {split} 0")
+        assert split == len(original_frames), (split, len(original_frames))
+        capture(app, 1200)
+        total = int(command(app, "PAUSED 2 ", "pause")[2])
+        command(app, f"EXPORTED {total}", "export")
+        print("quit", file=app.stdin, flush=True)
+        assert app.wait(timeout=5) == 0
+        assert source.read_bytes() == original
+        verify_track(folder, split, total)
+    finally:
+        if app.poll() is None:
+            app.kill()
+            app.wait(timeout=5)
+
+
+if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--audio"):
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, FLYPIN_XVFB_TEST="1")
         env.pop("WAYLAND_DISPLAY", None)
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 320x160x24 -noreset -nolisten tcp",
                 sys.executable, "-u", str(Path(__file__).resolve()), "--child",
-                str(Path(sys.argv[1]).resolve())], env=env, cwd=tmp, timeout=45, check=True)
+                str(Path(sys.argv[1]).resolve()), *sys.argv[2:]], env=env, cwd=tmp, timeout=60, check=True)
+elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio" and os.getenv("FLYPIN_XVFB_TEST") == "1":
+    for interrupt in (False, True):
+        with_audio(sys.argv[2], Path.cwd(), interrupt)
 elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     test(sys.argv[2], Path.cwd())
     test_active_interrupt(sys.argv[2], Path.cwd())

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# A fresh bus, PipeWire runtime, virtual sink and X server. Never use the
+# default output device. Run with the path to the Linux recording fixture.
+set -euo pipefail
+if [[ $# == 1 ]]; then
+    # The parent owns the temporary profile even if a fixture fails.
+    exec python3 -c '
+import os, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory(prefix="flypin-audio-") as root:
+    os.environ["FLYPIN_AUDIO_SESSION"] = root
+    sys.exit(subprocess.call(["bash", sys.argv[1], sys.argv[2], "prepare"]))
+' "$0" "$1"
+fi
+if [[ $# == 2 && $2 == prepare ]]; then
+    root=${FLYPIN_AUDIO_SESSION:?}
+    export HOME="$root" XDG_RUNTIME_DIR="$root/run" XDG_CONFIG_HOME="$root/config"
+    mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
+    unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY PULSE_SERVER PIPEWIRE_REMOTE
+    exec dbus-run-session -- bash "$0" "$1" session
+fi
+[[ $# == 2 && $2 == session && $XDG_RUNTIME_DIR == "$FLYPIN_AUDIO_SESSION/run" ]]
+pids=()
+cleanup() {
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    wait || true
+}
+trap cleanup EXIT
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native" PULSE_SINK=flypin_test
+pipewire & pids+=("$!")
+wireplumber & pids+=("$!")
+pipewire-pulse & pids+=("$!")
+for i in {1..60}; do
+    if pactl info >/dev/null 2>&1; then break; fi
+    sleep .1
+done
+pactl load-module module-null-sink sink_name=flypin_test rate=48000
+sleep 1
+pactl list short sources | grep -F 'flypin_test.monitor'
+timeout 75 python3 -B "$(dirname "$0")/verify_resume.py" "$1" --audio

@@ -46,3 +46,4 @@ jobs:
       - run: |
           dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o "$RUNNER_TEMP/recorder"
           python3 -B prototypes/Recording/verify_resume.py "$RUNNER_TEMP/recorder/FlyPin.Recording"
+          bash prototypes/Recording/check_audio.sh "$RUNNER_TEMP/recorder/FlyPin.Recording"

@@ -1,13 +1,25 @@
 using System.Diagnostics;
 
 // Private desktop fixture only. No system microphone, camera or host desktop.
-if (args.Length != 2 || !OperatingSystem.IsLinux() ||
+bool audio = args.Length == 3 && args[2] == "--monitor";
+if ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
     Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
     Environment.GetEnvironmentVariable("DISPLAY") is not string display ||
     !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$"))
     return 2;
 
-using var store = new ClipStore(args[0]);
+if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+              Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
+              Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
+    return 2;
+ClipStore session;
+try { session = new ClipStore(args[0], audio); }
+catch (InvalidDataException error)
+{
+    Console.Error.WriteLine(error.Message);
+    return 3;
+}
+using var store = session;
 Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}");
 Process? capture = null;
 try
@@ -22,9 +34,18 @@ try
                 ArgumentList = { "-v", "error", "-n", "-nostats", "-progress", "pipe:1",
                     "-stats_period", "0.1", "-probesize", "32", "-f", "x11grab", "-framerate",
                     RecordingExport.Fps.ToString(), "-video_size", "320x160", "-draw_mouse", "0",
-                    "-i", display, "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-an", "-t", "20",
-                    "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() }
+                    "-thread_queue_size", "512", "-i", display }
             };
+            if (audio)
+                foreach (var arg in new[] { "-thread_queue_size", "512", "-probesize", "32",
+                    "-f", "pulse", "-fragment_size", "3840", "-i", "flypin_test.monitor",
+                    "-map", "0:v:0", "-map", "1:a:0", "-af", "aresample=48000:async=1:first_pts=0",
+                    "-ac", "1", "-c:a", "pcm_s16le" })
+                    info.ArgumentList.Add(arg);
+            else info.ArgumentList.Add("-an");
+            foreach (var arg in new[] { "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-t", "20",
+                    "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() })
+                info.ArgumentList.Add(arg);
             capture = Process.Start(info) ?? throw new IOException("Capture launch failed");
             while (true)
             {
@@ -42,7 +63,7 @@ try
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
             if (capture.ExitCode != 0) throw new IOException("Encoder failed");
             var last = (await remaining).Split('\n').Last(x => x.StartsWith("frame="));
-            store.Seal(int.Parse(last[6..]));
+            await store.SealAsync(int.Parse(last[6..]));
             capture.Dispose();
             capture = null;
             Console.WriteLine($"PAUSED {store.Count} {store.Frames}");
@@ -61,9 +82,13 @@ try
                 UseShellExecute = false, RedirectStandardOutput = true,
                 ArgumentList = { "-v", "error", "-n", "-nostdin", "-progress", "pipe:1",
                     "-protocol_whitelist", "file", "-f", "matroska", "-c:v", "ffv1", "-i", store.InterruptedClip,
-                    "-map", "0:v:0", "-an", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
-                    "-fps_mode", "passthrough", store.Begin(repairing: true) }
+                    "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }
             };
+            if (audio)
+                foreach (var arg in new[] { "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le" })
+                    info.ArgumentList.Add(arg);
+            else info.ArgumentList.Add("-an");
+            info.ArgumentList.Add(store.Begin(repairing: true));
             using var repair = Process.Start(info) ?? throw new IOException("Cannot open interrupted clip");
             try
             {
@@ -71,7 +96,7 @@ try
                 await repair.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
                 if (repair.ExitCode != 0) throw new IOException("Cannot decode interrupted clip");
                 var last = (await output).Split('\n').Last(x => x.StartsWith("frame="));
-                store.Seal(int.Parse(last[6..]));
+                await store.SealAsync(int.Parse(last[6..]));
             }
             finally { if (!repair.HasExited) { repair.Kill(); repair.WaitForExit(); } }
             Console.WriteLine($"RECOVERED {store.Count} {store.Frames}");
@@ -81,7 +106,7 @@ try
             var target = Path.Combine(Path.GetFullPath(args[0]), "output.mp4");
             var temp = Path.Combine(Path.GetFullPath(args[0]), Guid.NewGuid().ToString("N") + ".mp4");
             var options = RecordingExport.Arguments(Path.GetFileName(store.WriteManifest()), Path.GetFileName(temp), 0, store.Frames,
-                                                     1, false, "", bool.Parse(args[1]));
+                                                     1, audio, "", bool.Parse(args[1]));
             using var process = Process.Start(new ProcessStartInfo("ffmpeg", "-nostdin -n -v error -xerror " + options)
                 { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
             try

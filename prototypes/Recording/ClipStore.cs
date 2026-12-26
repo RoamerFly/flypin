@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,6 +8,7 @@ using System.Text.RegularExpressions;
 internal sealed class ClipStore : IDisposable
 {
     private readonly string root;
+    private readonly bool audio;
     private readonly FileStream lease;
     private readonly List<(string Name, int Frames)> clips = new();
     private string? staging;
@@ -16,12 +18,21 @@ internal sealed class ClipStore : IDisposable
     public int Count => clips.Count;
     public int Interrupted { get; }
 
-    public ClipStore(string directory)
+    public ClipStore(string directory, bool audio)
     {
+        this.audio = audio;
         root = Directory.CreateDirectory(directory).FullName;
         lease = File.Open(Path.Combine(root, "session.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
+            // A folder without a profile from the original silent prototype
+            // is video-only. Never silently discard the audio on resume.
+            var profile = Path.Combine(root, "format.txt");
+            if (!File.Exists(profile) && !Directory.EnumerateFiles(root, "*.mkv").Any())
+                File.WriteAllText(profile, audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent");
+            string format = File.Exists(profile) ? File.ReadAllText(profile) : "ffv1-12-silent";
+            if (format != (audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent"))
+                throw new InvalidDataException("录音配置与原片段不一致，请按原模式恢复。");
             foreach (string file in Directory.GetFiles(root, "clip-*.mkv").Order(StringComparer.Ordinal))
             {
                 string name = Path.GetFileName(file);
@@ -56,21 +67,45 @@ internal sealed class ClipStore : IDisposable
         return staging = Path.Combine(root, repairing ? name + ".repair.mkv" : Prefix + name + ".part.mkv");
     }
 
-    public void Seal(int frames)
+    public async Task SealAsync(int frames)
     {
         if (staging == null || frames <= 0) throw new InvalidOperationException("没有可保存的画面。");
         int total = checked(Frames + frames);
         var name = FormattableString.Invariant($"clip-{Count:D6}-{frames:D10}.mkv");
-        using (var file = File.Open(staging, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        // The concat demuxer must see exactly one segment worth of PCM,
+        // even if the encoder was interrupted between audio and video packets.
+        string source = staging;
+        string candidate = audio ? Path.Combine(root, Guid.NewGuid().ToString("N") + ".sync.mkv") : source;
+        if (audio)
+        {
+            long samples = (long)frames * 48000 / RecordingExport.Fps;
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                UseShellExecute = false,
+                ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-f", "matroska",
+                    "-i", source, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+                    "-af", $"apad=whole_len={samples},atrim=end_sample={samples},asetpts=N/SR/TB",
+                    "-c:a", "pcm_s16le", candidate }
+            };
+            using var sync = Process.Start(info) ?? throw new IOException("Cannot align audio");
+            try
+            {
+                await sync.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                if (sync.ExitCode != 0) throw new IOException("Cannot align recorded audio");
+            }
+            finally { if (!sync.HasExited) { sync.Kill(); sync.WaitForExit(); } }
+        }
+        using (var file = File.Open(candidate, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             if (file.Length == 0) throw new InvalidDataException("空的录制片段。");
             file.Flush(true);
         }
-        File.Move(staging, Path.Combine(root, name));
+        File.Move(candidate, Path.Combine(root, name));
         clips.Add((name, frames));
         Frames = total;
         staging = null;
         InterruptedClip = null;
+        if (audio) File.Delete(source);
     }
 
     public string WriteManifest()
