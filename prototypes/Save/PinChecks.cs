@@ -43,8 +43,10 @@ public partial class SaveWindow
     internal async Task VerifyPins(string output)
     {
         var store = Path.Combine(Portable.Data, "pin-prototype");
+        bool nested = OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
+            && Environment.GetEnvironmentVariable("FLYPIN_POINTER_HOST") != null;
         bool checkClicks = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
-            (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
+            (nested || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
         int hits = 0, underneath = 0;
         Window? receiver = null;
         if (checkClicks)
@@ -53,6 +55,7 @@ public partial class SaveWindow
                 Width = 680, Height = 380, WindowDecorations = WindowDecorations.None,
                 Content = new Border { Background = Avalonia.Media.Brushes.DarkGreen } };
             receiver.AddHandler(InputElement.PointerPressedEvent, (_, _) => underneath++, RoutingStrategies.Tunnel);
+            if (nested) receiver.WindowState = WindowState.Maximized;
             receiver.Show();
             await Task.Delay(500);
         }
@@ -68,9 +71,12 @@ public partial class SaveWindow
             if (OperatingSystem.IsMacOS()) point = MacPointer.VisibleSample(pin);
             Console.WriteLine($"Test click {point} pin={pin.Position} scale={pin.RenderScaling} active={pin.IsActive}");
             pin.AddHandler(InputElement.PointerPressedEvent, (_, _) => hits++, RoutingStrategies.Tunnel);
-            var local = receiver.PointToClient(point);
-            if (!new Rect(receiver.Bounds.Size).Contains(local)) throw new IOException("Receiver not below pin");
-            await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
+            if (nested)
+                point = await WaylandClicks.Find(pin);
+            else if (!new Rect(receiver.Bounds.Size).Contains(receiver.PointToClient(point)))
+                throw new IOException("Receiver not below pin");
+            if (nested) await WaylandClicks.Click(point);
+            else await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
             if (hits != 1 || underneath != 0) throw new IOException($"Initial hit {hits}/{underneath}");
         }
         pin.PassThrough();
@@ -78,7 +84,8 @@ public partial class SaveWindow
         await Task.Delay(350);
         if (receiver != null)
         {
-            await ShortcutChecks.ClickFixture(point, receiver.TryGetPlatformHandle()!.Handle);
+            if (nested) await WaylandClicks.Click(point);
+            else await ShortcutChecks.ClickFixture(point, receiver.TryGetPlatformHandle()!.Handle);
             if (hits != 1 || underneath != 1) throw new IOException($"Pass-through hit {hits}/{underneath}");
         }
         pin.Recover(0);
@@ -86,7 +93,8 @@ public partial class SaveWindow
         if (!pin.IsHitTestVisible || !pin.Topmost || !pin.IsVisible) throw new IOException("Pin not interactive");
         if (receiver != null)
         {
-            await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
+            if (nested) await WaylandClicks.Click(point);
+            else await ShortcutChecks.ClickFixture(point, pin.TryGetPlatformHandle()!.Handle);
             if (hits != 2 || underneath != 1) throw new IOException($"Restored hit {hits}/{underneath}");
             receiver.Close();
             Console.WriteLine("PASS desktop click targets pin / receiver / pin");

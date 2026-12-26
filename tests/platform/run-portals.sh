@@ -23,22 +23,25 @@ cleanup() {
 trap cleanup EXIT
 start pipewire
 start wireplumber
+if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+    # Headless sessions lack physical pointer input. Nest only the
+    # compositor in a private X server to supply focus/keyboard events.
+    # Clients still have no DISPLAY and cannot fall back to X11.
+    Xvfb -noreset -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3>"$XDG_RUNTIME_DIR/display" &
+    pids+=("$!")
+    for i in {1..250}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .1; done
+    test -s "$XDG_RUNTIME_DIR/display" || { echo "Xvfb did not publish its display"; exit 1; }
+    host=:$(cat "$XDG_RUNTIME_DIR/display")
+    [[ $host =~ ^:[0-9]+$ ]]
+    for i in {1..50}; do
+        if DISPLAY=$host xdpyinfo >/dev/null 2>&1; then break; fi
+        sleep .1
+    done
+    export FLYPIN_POINTER_HOST="$host"
+fi
 if [[ $1 == GNOME ]]; then
     gnome-shell --version
     if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
-        # A headless Mutter session has no physical keyboard. Nest only the
-        # compositor in a private X server to supply focus/keyboard events.
-        # Clients still have no DISPLAY and cannot fall back to X11.
-        Xvfb -noreset -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3>"$XDG_RUNTIME_DIR/display" &
-        pids+=("$!")
-        for i in {1..250}; do test -s "$XDG_RUNTIME_DIR/display" && break; sleep .1; done
-        test -s "$XDG_RUNTIME_DIR/display" || { echo "Xvfb did not publish its display"; exit 1; }
-        host=:$(cat "$XDG_RUNTIME_DIR/display")
-        [[ $host =~ ^:[0-9]+$ ]]
-        for i in {1..50}; do
-            if DISPLAY=$host xdpyinfo >/dev/null 2>&1; then break; fi
-            sleep .1
-        done
         gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0' || true
         start env DISPLAY="$host" GDK_BACKEND=x11 gnome-shell --nested --wayland --wayland-display "$WAYLAND_DISPLAY"
     else
@@ -46,7 +49,11 @@ if [[ $1 == GNOME ]]; then
     fi
 else
     kwin_wayland --version
-    start kwin_wayland --virtual --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
+    if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+        start env DISPLAY="$host" kwin_wayland --x11-display "$host" --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
+    else
+        start kwin_wayland --virtual --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
+    fi
 fi
 for attempt in {1..250}; do
     if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
@@ -67,6 +74,7 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
         DISPLAY=$host xdotool key Escape
         export FLYPIN_TEST_SEAT="$host"
     fi
+    DISPLAY=$host xwininfo -root -tree | head -25 || true
     # Keep only clipboard and seat protocol metadata from this synthetic test.
     WAYLAND_DEBUG=client python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery \
         2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard)|set_input_region|Exception|Traceback|Error|Failed' >&2)
