@@ -1,0 +1,72 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FlyPin.Desktop.SaveWindow" Title="FlyPin  ·  保存图片" Width="1030" Height="660"
+        MinWidth="830" MinHeight="600" WindowStartupLocation="CenterScreen" Background="#FFFFFF">
+  <Window.Styles>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="14,9"/>
+      <Setter Property="Background" Value="#EDF3F2"/>
+      <Setter Property="Foreground" Value="#15483F"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="BorderBrush" Value="#D8DEDE"/>
+      <Setter Property="Padding" Value="10,8"/>
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="#40534F"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="24,16,24,20" RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,330">
+    <Grid Grid.ColumnSpan="2" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock Text="FlyPin" FontSize="21" FontWeight="Bold" Foreground="#007563"/>
+        <TextBlock Text="保存图片" FontSize="19" FontWeight="SemiBold"/>
+      </StackPanel>
+      <Button Grid.Column="2" Click="ChooseImage">打开图片</Button>
+    </Grid>
+    <Border Grid.Row="1" Background="#F0F4F3" CornerRadius="12" ClipToBounds="True">
+      <Grid Margin="18">
+        <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#55736D" Text="打开一张图片开始编辑"/>
+        <Image x:Name="Preview" Stretch="Uniform"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" Grid.Column="1" Grid.RowSpan="2" RowDefinitions="Auto,*,Auto" Margin="22,0,0,0">
+      <StackPanel Spacing="9">
+        <TextBlock Classes="label" Text="保存路径"/>
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBox x:Name="Folder" Watermark="选择保存目录" Margin="0,0,8,0"/>
+          <Button Grid.Column="1" Click="ChooseFolder">更改</Button>
+        </Grid>
+        <ComboBox x:Name="Recent" HorizontalAlignment="Stretch" PlaceholderText="最近使用的目录" SelectionChanged="SelectRecent"/>
+        <TextBlock Classes="label" Margin="0,10,0,0" Text="文件名"/>
+        <Grid ColumnDefinitions="*,94">
+          <TextBox x:Name="Stem" Margin="0,0,8,0"/>
+          <ComboBox x:Name="Format" Grid.Column="1" HorizontalAlignment="Stretch"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" Margin="0,10,0,0">
+          <TextBlock Classes="label" Text="输出尺寸" VerticalAlignment="Center"/>
+          <CheckBox Grid.Column="1" x:Name="Locked" IsChecked="True" Content="锁定比例"/>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto,*">
+          <NumericUpDown x:Name="PixelsWide" Minimum="1" Maximum="32768" FormatString="0"/>
+          <TextBlock Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Text="×"/>
+          <NumericUpDown Grid.Column="2" x:Name="PixelsHigh" Minimum="1" Maximum="32768" FormatString="0"/>
+        </Grid>
+        <UniformGrid Columns="3">
+          <Button HorizontalAlignment="Stretch" Margin="0,0,4,0" Click="HalfSize">50%</Button>
+          <Button HorizontalAlignment="Stretch" Margin="4,0" Click="Rotate">旋转 90°</Button>
+          <Button HorizontalAlignment="Stretch" Margin="4,0,0,0" Click="ResetSize">还原</Button>
+        </UniformGrid>
+        <TextBlock x:Name="Estimate" Foreground="#526A63" Margin="0,6,0,0"/>
+      </StackPanel>
+      <TextBlock x:Name="Message" Grid.Row="1" TextWrapping="Wrap" VerticalAlignment="Bottom" Margin="0,8,0,12" Foreground="#8E3927"/>
+      <Button x:Name="Save" IsEnabled="False" Grid.Row="2" HorizontalAlignment="Stretch" Height="44" FontWeight="SemiBold"
+              Foreground="White" Background="#007563" Click="SaveImage">保存</Button>
+    </Grid>
+    <TextBlock x:Name="Info" Grid.Row="2" Margin="0,12,0,0" Foreground="#51655F"/>
+  </Grid>
+</Window>

@@ -1,0 +1,43 @@
+"""Launch the real desktop process against a generated four-quadrant PNG."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from PIL import Image
+
+
+def run(dll, root):
+    source = root / "合成 样图.png"
+    image = Image.new("RGBA", (640, 320))
+    image.paste((240, 10, 20, 255), (0, 0, 320, 160))
+    image.paste((25, 50, 225, 255), (320, 0, 640, 160))
+    image.paste((32, 128, 255, 128), (0, 160, 320, 320))
+    image.save(source)
+    original = source.read_bytes()
+    result = root / "测试 结果"
+    try:
+        subprocess.run(["dotnet", dll, "--smoke", source, result], timeout=35, check=True)
+    finally:
+        if (result / "failure.txt").exists():
+            print((result / "failure.txt").read_text(encoding="utf8"))
+    assert source.read_bytes() == original
+    folder = result / "导出 目录"
+    assert len(list(folder.iterdir())) == 2
+    with Image.open(folder / "测试图片.png") as png:
+        assert png.size == (160, 320) and png.format == "PNG"
+        assert png.getpixel((120, 80)) == (240, 10, 20, 255)
+        assert png.getpixel((120, 240)) == (25, 50, 225, 255)
+        assert png.getpixel((40, 80))[3] == 128
+        assert png.getpixel((40, 240))[3] == 0
+    with Image.open(folder / "测试图片.jpg") as jpeg:
+        assert jpeg.size == (160, 320) and jpeg.format == "JPEG"
+        assert min(jpeg.getpixel((40, 240))) >= 250
+    with Image.open(result / "window.png") as screen:
+        assert screen.width >= 830 and screen.height >= 600
+        assert len(screen.convert("RGB").getcolors(100000) or []) > 20
+    print((result / "result.txt").read_text(encoding="utf8"))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="FlyPin ") as directory:
+        run(Path(sys.argv[1]).resolve(), Path(directory))
