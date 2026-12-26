@@ -7,5 +7,6 @@
   <ItemGroup>
     <Compile Include="../../ScrollAlignment.cs" />
     <Compile Include="AlignmentSmoke.cs" />
+    <Compile Include="BrowserAlignment.cs" />
   </ItemGroup>
 </Project>

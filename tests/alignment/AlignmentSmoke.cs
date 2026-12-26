@@ -37,8 +37,9 @@ internal static class AlignmentSmoke
                                               expected, matched, delta, top, end));
     }
 
-    public static void Main()
+    public static void Main(string[] args)
     {
+        foreach (string directory in args) BrowserAlignment.Run(directory);
         var first = Frame(0, 0);
         Verify(first, first, 0);
         Verify(first, Frame(0, 0, 89937), null);
