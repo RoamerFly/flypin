@@ -32,6 +32,11 @@ public partial class SaveWindow
                 throw new IOException("Clipboard dimensions, channels or alpha changed");
             return;
         }
+        if (OperatingSystem.IsLinux())
+        {
+            var raw = await Clipboard!.TryGetValueAsync(DataFormat.CreateBytesPlatformFormat("image/png"));
+            Console.WriteLine($"Clipboard PNG payload length {raw?.Length}");
+        }
         throw new IOException($"No bitmap received from pin, reader active={IsActive}");
     }
 
@@ -58,6 +63,9 @@ public partial class SaveWindow
         var point = pin.PointToScreen(new Point(pin.Bounds.Width * .4, pin.Bounds.Height * .4));
         if (receiver != null)
         {
+            pin.Activate();
+            for (int n = 0; n < 20 && !pin.IsActive; n++) await Task.Delay(100);
+            Console.WriteLine($"Test click {point} pin={pin.Position} scale={pin.RenderScaling} active={pin.IsActive}");
             pin.AddHandler(InputElement.PointerPressedEvent, (_, _) => hits++, RoutingStrategies.Tunnel);
             var local = receiver.PointToClient(point);
             if (!new Rect(receiver.Bounds.Size).Contains(local)) throw new IOException("Receiver not below pin");

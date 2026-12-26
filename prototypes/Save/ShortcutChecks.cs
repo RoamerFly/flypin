@@ -59,6 +59,8 @@ internal static class ShortcutChecks
                 if (evt == 0) throw new IOException("Cannot create click");
                 CGEventPost(0, evt);
                 CFRelease(evt);
+                if (type == 5) await Task.Delay(250);
+                if (type == 1) await Task.Delay(80);
             }
         }
         await Task.Delay(600);

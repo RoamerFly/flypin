@@ -120,13 +120,22 @@ internal sealed class PinWindow : Window
         Center(index);
         if (persisted)
         {
-            var layout = JsonSerializer.Deserialize<Layout>(File.ReadAllText(FileName(".json")))
-                ?? throw new IOException("贴图位置记录无效。");
-            var point = new PixelPoint(layout.X, layout.Y);
-            if (Reachable(point) && double.IsFinite(layout.Scale) && layout.Scale > 0)
+            try
             {
-                ResizeTo(layout.Scale);
-                Position = point;
+                var path = FileName(".json");
+                if (new FileInfo(path).Length > 4096) throw new JsonException();
+                var layout = JsonSerializer.Deserialize<Layout>(File.ReadAllText(path))
+                    ?? throw new JsonException();
+                var point = new PixelPoint(layout.X, layout.Y);
+                if (Reachable(point) && double.IsFinite(layout.Scale) && layout.Scale > 0)
+                {
+                    ResizeTo(layout.Scale);
+                    Position = point;
+                }
+            }
+            catch (JsonException)
+            {
+                report("贴图位置记录损坏，已在主屏恢复图片。");
             }
         }
         Show();
@@ -156,6 +165,13 @@ internal sealed class PinWindow : Window
     internal async Task CopyBitmap()
     {
         var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+        if (PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
+        {
+            // GNOME may consume the first request before the paste target
+            // connects. Serve immutable encoded bytes for every request.
+            await clipboard.SetValueAsync(DataFormat.CreateBytesPlatformFormat("image/png"), Png());
+            return;
+        }
         using var stream = new MemoryStream(Png());
         await clipboard.SetBitmapAsync(new Bitmap(stream));
     }
@@ -247,7 +263,6 @@ internal sealed class PinWindow : Window
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var key)) continue;
             try
             {
-                if (new FileInfo(path).Length > 4096) throw new IOException("位置记录过大。");
                 var png = Path.ChangeExtension(path, ".png");
                 add(new PinWindow(ReadSnapshot(png), report, key));
             }
