@@ -251,6 +251,9 @@ internal static partial class PinSmoke
         }
         finally { Cursor.Position=cursor; }
     }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmFlush();
+
     static void CaptureErrorDialog(Func<Form,bool> selector)
     {
         var prefs = Field(app,"prefs");
@@ -269,7 +272,11 @@ internal static partial class PinSmoke
             OnLayoutWindow(f=>f.Text=="截图" && f.Modal, dialog => {
                 Check(!(bool)Field(app,"capturing"),"error dialog held capture lock");
                 dialog.Activate();
+                // Visible is set before the desktop has presented the modal transition.
+                var shown = System.Diagnostics.Stopwatch.StartNew();
+                HistoryPump(()=>shown.ElapsedMilliseconds >= 300 && dialog.ContainsFocus);
                 dialog.Refresh();
+                DwmFlush();
                 var bounds = dialog.RectangleToScreen(dialog.ClientRectangle);
                 using (var expected = new Bitmap(bounds.Width,bounds.Height))
                 {
