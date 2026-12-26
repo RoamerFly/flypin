@@ -22,6 +22,16 @@ public partial class SaveWindow : Window
     public SaveWindow()
     {
         InitializeComponent();
+        // With a selection, End can collapse to its start before an IME commit.
+        foreach (var field in new[] { Folder, Stem })
+            field.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+            {
+                if (e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
+                    field.SelectionStart == field.SelectionEnd) return;
+                int end = field.Text?.Length ?? 0;
+                field.SelectionStart = field.SelectionEnd = field.CaretIndex = end;
+                e.Handled = true;
+            }, RoutingStrategies.Tunnel);
         Record.IsVisible = RecordingToolbar.Available;
         if (DesktopCapture.UsesPortal)
         {
@@ -376,13 +386,19 @@ public partial class SaveWindow : Window
         if (!Directory.Exists(folder) || !Path.IsPathFullyQualified(folder))
             throw new IOException("请选择可用的完整目录。");
         string name = (Stem.Text ?? "").Trim();
-        if (name.Length == 0 || name.EndsWith('.') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            name.Contains('/') || name.Contains('\\'))
-            throw new IOException("文件名无效。");
         var extension = Extensions[Format.SelectedIndex];
-        if (Extensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase))
-            name = Path.GetFileNameWithoutExtension(name);
+        // Strip only a known suffix. Path helpers can discard a directory before validation.
+        var suffix = Extensions.FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        if (suffix != null) name = name[..^suffix.Length];
         if (string.IsNullOrWhiteSpace(name)) throw new IOException("请填写文件名。");
+        // Keep exported files usable when the folder is copied to a Windows machine.
+        if (name.EndsWith('.') || name.EndsWith(' ') ||
+            name.Any(c => c < ' ' || "<>:\"/\\|?*".Contains(c)) ||
+            System.Text.RegularExpressions.Regex.IsMatch(name,
+                @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(\.|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            throw new IOException("文件名无效，请避开系统保留名称、路径和特殊字符。");
         string path = Path.Combine(folder, name + extension);
         if (File.Exists(path)) throw new IOException("同名文件已存在，请修改文件名。");
         string temp = Path.Combine(folder, $".flypin-{Guid.NewGuid():N}.tmp");
@@ -518,7 +534,17 @@ public partial class SaveWindow : Window
         int expectedWidth = OriginalHeight / 2, expectedHeight = OriginalWidth / 2;
         HalfSize(null, new RoutedEventArgs());
         Rotate(null, new RoutedEventArgs());
+        foreach (var invalid in new[] { "Nul.png", "CON .文档", "LPT1", "COM²", "a:b", "a?b",
+                                         "a/b.jpg", @"a\b.png", "x..png", "x .pdf", ".PNG", "a\u0001b" })
+        {
+            Stem.Text = invalid;
+            try { WriteImage(); throw new Exception($"Accepted invalid name {invalid}"); }
+            catch (IOException e) when (e.Message.StartsWith("文件名无效") || e.Message == "请填写文件名。") { }
+        }
+        if (Directory.EnumerateFileSystemEntries(folder).Any()) throw new Exception("Invalid name wrote a file");
+        Stem.Text = "测试图片.PNG";
         var path = WriteImage();
+        if (Path.GetFileName(path) != "测试图片.png") throw new Exception("Incorrect suffix");
         using var png = SKBitmap.Decode(path);
         if (png.Width != expectedWidth || png.Height != expectedHeight)
             throw new IOException("Incorrect transformed dimensions");
