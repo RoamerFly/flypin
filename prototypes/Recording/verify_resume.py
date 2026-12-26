@@ -474,7 +474,7 @@ def switch_monitor(exe, root):
             select_output("flypin_test")
 
 
-def mixed_input(exe, root, mic_only=False, interrupted=False):
+def mixed_input(exe, root, mic_only=False, interrupted=False, exchange=False):
     from concurrent.futures import ThreadPoolExecutor
     folder = root / ("仅麦克风" if mic_only else "双路混录")
     supported = b"strip_fps" in sp.check_output(["ffmpeg", "-hide_banner", "-h", "filter=setpts"])
@@ -502,7 +502,8 @@ def mixed_input(exe, root, mic_only=False, interrupted=False):
                 paint("black")
                 command(app, "RECORDING", "start")
                 begin = time.monotonic()
-                for offset in (.5, 30, 60):
+                markers = (.5, 30, 60, 90, 120) if exchange else (.5, 30, 60)
+                for offset in markers:
                     time.sleep(max(0, begin + offset - time.monotonic()))
                     assert app.poll() is None
                     pair()
@@ -536,6 +537,16 @@ def mixed_input(exe, root, mic_only=False, interrupted=False):
         original = raw.read_bytes()
         known = sp.check_output(["ffmpeg", "-v", "error", "-i", raw, "-map", "0:v:0",
             "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"])
+        if exchange:
+            import hashlib
+            import json
+            assert len(known)>=1440, len(known)
+            assert len(list(folder.glob("*.mkv")))==1
+            info = dict(markers=markers, frames=len(known),
+                        hashes={f.name:hashlib.sha256(f.read_bytes()).hexdigest() for f in folder.iterdir()})
+            (root/"origin.json").write_text(json.dumps(info))
+            print("PASS drift source", root, info)
+            return
         assert len(known) >= 720, len(known)
         with sp.Popen(launch, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as app:
             command(app, "READY 0 0 1")
@@ -631,6 +642,13 @@ if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--audio"):
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 320x160x24 -noreset -nolisten tcp",
                 sys.executable, "-u", str(Path(__file__).resolve()), "--child",
                 str(Path(sys.argv[1]).resolve()), *sys.argv[2:]], env=env, cwd=tmp, timeout=180, check=True)
+elif len(sys.argv)==4 and sys.argv[1]=="--child" and sys.argv[3]=="--drift":
+    assert os.getenv("FLYPIN_XVFB_TEST")=="1" and os.getenv("PULSE_SINK")=="flypin_test"
+    assert os.environ["XDG_RUNTIME_DIR"]==os.environ["FLYPIN_AUDIO_SESSION"]+"/run"
+    Path("artifacts").mkdir(exist_ok=True)
+    base = Path(tempfile.mkdtemp(prefix="drift-", dir="artifacts"))
+    print("EXCHANGE",base,flush=True)
+    mixed_input(str(Path(sys.argv[2]).resolve()),base,interrupted=True,exchange=True)
 elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     for interrupt in (False, True):
         with_audio(sys.argv[2], Path.cwd(), interrupt)

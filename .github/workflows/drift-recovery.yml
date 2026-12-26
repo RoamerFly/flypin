@@ -1,0 +1,68 @@
+name: Two-minute mixed recording recovery
+on:
+  push:
+    branches: [ci/drift-recovery]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon xvfb xauth x11-xserver-utils
+      - run: dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o artifacts/app/env/recorder
+      - id: record
+        run: |
+          FLYPIN_EXCHANGE=long bash prototypes/Recording/check_audio.sh artifacts/app/env/recorder/FlyPin.Recording
+          src=(artifacts/drift-*)
+          [[ ${#src[@]} == 1 && -f "${src[0]}/origin.json" ]]
+          echo "source=${src[0]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interrupted-mix
+          path: ${{ steps.record.outputs.source }}/
+          retention-days: 1
+          if-no-files-found: error
+  restore:
+    needs: capture
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, rid: win-x64}
+          - {os: ubuntu-24.04, rid: linux-x64}
+          - {os: macos-15-intel, rid: osx-x64}
+          - {os: macos-15, rid: osx-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: python -m pip install imageio-ffmpeg pillow
+      - name: Build desktop and recording component
+        run: |
+          dotnet publish prototypes/Save -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app
+          dotnet publish prototypes/Recording -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app/env/recorder
+      - uses: actions/download-artifact@v4
+        with:
+          name: interrupted-mix
+          path: artifacts/source
+      - run: python -Bu tests/verify_drift_recovery.py artifacts/source artifacts/app
