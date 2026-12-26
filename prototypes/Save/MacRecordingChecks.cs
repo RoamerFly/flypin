@@ -80,7 +80,13 @@ public partial class SaveWindow
                 var bar = desktop.Windows.Single(w => w.Title == "FlyPin 区域录屏");
                 if (title == "开始录制")
                 {
-                    var audio = bar.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsVisible);
+                    var selectors = bar.GetVisualDescendants().OfType<ComboBox>().Where(c => c.IsVisible).ToList();
+                    var audio = selectors.Single(c => c.Items.Count == 4);
+                    var camera = selectors.Single(c => c.Items.Count == 9);
+                    if (camera.SelectedIndex != 0 || camera.Items[1]?.ToString() == camera.Items[5]?.ToString())
+                        throw new IOException("Camera defaults or duplicate names");
+                    if (int.TryParse(Environment.GetEnvironmentVariable("FLYPIN_TEST_CORNER"), out int corner))
+                        camera.SelectedIndex = 5 + corner;
                     if (audio.SelectedIndex != 0) throw new IOException("Audio should be off initially");
                     audio.SelectedIndex = mode switch { "--monitor" => 1, "--mic" => 2, "--mix" => 3, _ => 0 };
                 }
@@ -91,10 +97,25 @@ public partial class SaveWindow
                     await Task.Delay(50, limit.Token);
                 }
                 if (bar.IsVisible || start.Content as string != "暂停") throw new IOException("Not recording");
-                await Task.Delay(1750);
+                string? drop = Environment.GetEnvironmentVariable("FLYPIN_TEST_DROP");
+                bool interruptCamera = drop != null && title == "开始录制";
+                if (interruptCamera)
+                {
+                    await Task.Delay(1100);
+                    File.WriteAllText(drop!, "drop");
+                    await Task.Delay(1350);
+                }
+                else await Task.Delay(1750);
                 Console.WriteLine("Sending F8");
                 ShortcutChecks.TestKey(0x77, 0x42, 0x64);
                 await Find("继续录制");
+                if (drop != null)
+                {
+                    File.Delete(drop);
+                    bool lost = bar.GetVisualDescendants().OfType<TextBlock>()
+                        .Any(t => t.Text == "摄像头不可用" && t.IsVisible);
+                    if (lost != interruptCamera) throw new IOException("Camera state mismatch");
+                }
                 if (title == "开始录制")
                 {
                     if (mode is "--mix" or "--mic")

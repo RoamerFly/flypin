@@ -33,6 +33,7 @@ internal static class CameraDevices
 
     internal static bool IsSelection(string path) =>
         OperatingSystem.IsWindows() ? Regex.IsMatch(path, @"^@device_[^:""\r\n]+\z") :
+        OperatingSystem.IsMacOS() ? Regex.IsMatch(path, @"^av:[A-Za-z0-9+/]{2,2048}={0,2}\z") :
         Enabled &&
         Regex.IsMatch(path, @"^/dev/v4l/by-id/[^/\r\n]+-video-index0\z");
 
@@ -85,6 +86,32 @@ internal static class CameraDevices
         }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
         { return []; }
+    }
+
+    internal static async Task<Dictionary<string, string>> MacList(string helper)
+    {
+        if (!File.Exists(helper)) return [];
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(helper) {
+                RedirectStandardOutput = true, UseShellExecute = false,
+                StandardOutputEncoding = System.Text.Encoding.UTF8, ArgumentList = { "--list" }
+            });
+            if (process == null) return [];
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                var read = process.StandardOutput.ReadToEndAsync(deadline.Token);
+                await process.WaitForExitAsync(deadline.Token);
+                if (process.ExitCode != 0) return [];
+                var names = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(await read);
+                return names?.Where(pair => IsSelection(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
+                    .OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary() ?? [];
+            }
+            finally { if (!process.HasExited) process.Kill(); }
+        }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or
+            OperationCanceledException or System.Text.Json.JsonException) { return []; }
     }
 
     private static bool Present(string path)

@@ -3,7 +3,7 @@ using System.Diagnostics;
 // Offline restore must never grant access to a capture backend.
 MacMicrophone? macMic = null;
 MacFrameAudio? macSound = null;
-bool mac = args.Length is 14 or 15 && args[2] == "--mac" && args[^5] == "--region";
+bool mac = args.Length is 14 or 15 or 18 or 19 && args[2] == "--mac" && args[^5] == "--region";
 string helper = Path.Combine(AppContext.BaseDirectory, "FlyPin.Capture");
 string[] displayBounds = [];
 Process? screen = null;
@@ -11,7 +11,8 @@ Task? transfer = null;
 if (mac)
 {
     if (!OperatingSystem.IsMacOS() || !File.Exists(helper) || !File.Exists(RecorderProcess.BundledEncoder) ||
-        (args.Length == 15 && args[9] is not ("--mic" or "--mix" or "--monitor")) ||
+        (args.Length >= 18 && (args[^9] != "--pip" || args[^7] != "--camera" || !CameraDevices.IsSelection(args[^6]))) ||
+        (args.Length is 15 or 19 && args[9] is not ("--mic" or "--mix" or "--monitor")) ||
         !args[3..9].All(v => int.TryParse(v, out _))) return 2;
     displayBounds = args[3..9];
     args = [..args[..2], ..args[9..]];

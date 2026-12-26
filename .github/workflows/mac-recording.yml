@@ -33,6 +33,10 @@ jobs:
           clang "${mic[@]}" -o artifacts/FlyPin.Microphone
           python -c 'from pathlib import Path; assert Path("prototypes/Recording/Microphone.plist").read_bytes() in Path("artifacts/FlyPin.Microphone").read_bytes()'
           clang "${mic[@]}" -DFLYPIN_MIC_FIXTURE -o artifacts/app/env/recorder/FlyPin.Microphone
+          camera=(-fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -Wl,-sectcreate,__TEXT,__info_plist,prototypes/Recording/Camera.plist prototypes/Recording/mac_camera.m)
+          clang "${camera[@]}" -o artifacts/FlyPin.Camera
+          python -c 'from pathlib import Path; assert Path("prototypes/Recording/Camera.plist").read_bytes() in Path("artifacts/FlyPin.Camera").read_bytes()'
+          clang "${camera[@]}" -DFLYPIN_CAMERA_FIXTURE -o artifacts/app/env/recorder/FlyPin.Camera
           python -m pip install imageio-ffmpeg pillow
       - name: Decode ScreenCaptureKit recording from the desktop toolbar
         run: python -u tests/verify_mac_recording.py artifacts/app
@@ -45,3 +49,15 @@ jobs:
       - name: Mix independent system audio, mute and disconnect input
         if: ${{ !cancelled() }}
         run: python -u tests/verify_mac_recording.py artifacts/app --mix
+      - name: Test lower right picture in picture
+        if: ${{ !cancelled() }}
+        run: python -u tests/verify_mac_recording.py artifacts/app --pip
+      - name: Test lower left picture in picture
+        if: ${{ !cancelled() }}
+        run: python -u tests/verify_mac_recording.py artifacts/app --pip --monitor
+      - name: Test upper right picture in picture
+        if: ${{ !cancelled() }}
+        run: python -u tests/verify_mac_recording.py artifacts/app --pip --mic
+      - name: Test upper left picture in picture
+        if: ${{ !cancelled() }}
+        run: python -u tests/verify_mac_recording.py artifacts/app --pip --mix

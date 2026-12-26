@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>app.flypin.camera</string>
+    <key>CFBundleName</key><string>FlyPin</string>
+    <key>NSCameraUsageDescription</key><string>选用画中画时，FlyPin 需要将你选择的摄像头画面加入录屏。</string>
+</dict>
+</plist>

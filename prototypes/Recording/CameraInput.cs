@@ -56,6 +56,13 @@ internal sealed class CameraInput : IAsyncDisposable
                 foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=12" })
                     info.ArgumentList.Add(arg);
             }
+            else if (OperatingSystem.IsMacOS())
+            {
+                info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FlyPin.Camera")) {
+                    RedirectStandardInput = true, RedirectStandardOutput = true,
+                    UseShellExecute = false, ArgumentList = { device }
+                };
+            }
             else if (OperatingSystem.IsWindows())
             {
                 var devices = await CameraDevices.WindowsList(RecorderProcess.Encoder, token);
@@ -68,12 +75,13 @@ internal sealed class CameraInput : IAsyncDisposable
                 if (!CameraDevices.List().Contains(device)) return;
                 foreach (var arg in new[] { "-f", "v4l2", "-i", device }) info.ArgumentList.Add(arg);
             }
-            foreach (var arg in new[] { "-vf", "fps=12,scale=320:240:force_original_aspect_ratio=decrease," +
+            if (!OperatingSystem.IsMacOS())
+                foreach (var arg in new[] { "-vf", "fps=12,scale=320:240:force_original_aspect_ratio=decrease," +
                 "format=rgba,pad=320:240:(ow-iw)/2:(oh-ih)/2:color=black@0",
                 "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1" })
                 info.ArgumentList.Add(arg);
             token.ThrowIfCancellationRequested();
-            using var process = OperatingSystem.IsWindows()
+            using var process = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
                 ? Process.Start(info) ?? throw new IOException("Camera launch failed")
                 : RecorderProcess.Start(info);
             try
@@ -84,7 +92,7 @@ internal sealed class CameraInput : IAsyncDisposable
                 while (true)
                 {
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    deadline.CancelAfter(first ? 5000 : 1200);
+                    deadline.CancelAfter(first ? (OperatingSystem.IsMacOS() ? 45000 : 5000) : 1200);
                     await process.StandardOutput.BaseStream.ReadExactlyAsync(frame, deadline.Token)
                         .AsTask().WaitAsync(deadline.Token);
                     lock (gate)

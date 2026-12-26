@@ -42,7 +42,9 @@ def check_tone(samples, offset, voiced=False):
     assert min(peaks)>200, peaks
 
 
-mode = sys.argv[2] if len(sys.argv)>2 else ""
+pip = "--pip" in sys.argv[2:]
+mode = next((m for m in sys.argv[2:] if m != "--pip"), "")
+corner = ["","--monitor","--mic","--mix"].index(mode) if pip else None
 system = mode in ("--monitor","--mix")
 mic = mode in ("--mic","--mix")
 os.environ["FLYPIN_TEST_MIC"]="tone"
@@ -50,6 +52,12 @@ with tempfile.TemporaryDirectory() as tmp:
     original = Path(tmp)/"input.png"
     Image.new("RGB", (80, 80), "purple").save(original)
     target = Path(tmp)/"录制 测试"
+    if pip:
+        os.environ["FLYPIN_TEST_CORNER"]=str(corner)
+        if corner==3:
+            os.environ["FLYPIN_TEST_DROP"]=str(Path(tmp)/"disconnect")
+        helper = app/"env/recorder/FlyPin.Camera"
+        assert sp.run([helper,"av:bm9uZQ=="],capture_output=True,timeout=5).returncode==2
     player = None
     if system:
         sp.run(["system_profiler", "SPAudioDataType"],timeout=20)
@@ -77,9 +85,20 @@ with tempfile.TemporaryDirectory() as tmp:
     length = width*height*3
     assert len(raw)%length == 0
     colors = []
+    camera = []
     unexpected = []
     for pos in range(0, len(raw), length):
         image = Image.frombytes("RGB", (width, height), raw[pos:pos+length]).resize((320, 160))
+        if pip:
+            # The two fixture devices share a label. Only the second has green.
+            x,y = (0 if corner%2 else 266), (0 if corner>=2 else 120)
+            r,g,b = image.crop((x+8,y+7,x+22,y+17)).resize((1,1)).getpixel((0,0))
+            camera.append(None if max(r,g,b)<30 else (r,g,b))
+            if camera[-1] is not None:
+                assert min(r,g)>205 and (b<50 or b>205),camera[-1]
+                assert image.getpixel((x+46,y+34))[0]>205
+            # Exclude the overlay when measuring the underlying crop.
+            image.paste((0,0,0), (max(0,x-4),max(0,y-4),min(320,x+58),min(160,y+44)))
         box = image.convert("L").point(lambda x: 255 if x > 18 else 0).getbbox()
         if not box or not all(abs(a-b)<=3 for a,b in zip(box,(32,24,288,136))):
             unexpected.append((pos//length,box))
@@ -107,6 +126,18 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         check=sp.run([tool,"-v","error","-i",movie,"-map","0:a:0","-f","null","-"],capture_output=True)
         assert check.returncode!=0 and b"matches no streams" in check.stderr,check.stderr
+
+    if pip:
+        split=colors.index(2)
+        for i,part in enumerate((camera[:split],camera[split:])):
+            print("camera",corner,i,[None if v is None else v[2] for v in part])
+            assert {v[2]>128 for v in part if v}=={False,True}
+            if corner==3 and i==0:
+                assert part[-6:]==[None]*6 and sum(v is not None for v in part)>=6
+            else:
+                assert all(part[5:-2]) and sum(v is not None for v in part)>=14
+        print("PASS picture in picture selection, motion and resume",corner)
+        sys.exit(0)
 
     # On a disposable Mac, interrupt the helper with the parent still waiting
     # for input. It must stop reporting a live recording without a pause click.

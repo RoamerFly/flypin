@@ -29,16 +29,18 @@ internal static class RecordingToolbar
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
         var previewSize = new PixelSize(frame.Width, frame.Height);
         bool fixture = RecordingHost.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
-        var windowsDevices = OperatingSystem.IsWindows() && !fixture && region.Width >= 64 && region.Height >= 48
+        var namedDevices = OperatingSystem.IsWindows() && !fixture && region.Width >= 64 && region.Height >= 48
             ? await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg.exe"))
+            : OperatingSystem.IsMacOS() && !fixture && region.Width >= 64 && region.Height >= 48
+            ? await CameraDevices.MacList(Path.Combine(AppContext.BaseDirectory, "env", "recorder", "FlyPin.Camera"))
             : null;
-        string[] cameras = fixture ? ["fixture"] : windowsDevices?.Keys.ToArray() ?? CameraDevices.List();
+        string[] cameras = fixture ? ["fixture"] : namedDevices?.Keys.ToArray() ?? CameraDevices.List();
         bool hasCamera = cameras.Length > 0 && region.Width >= 64 && region.Height >= 48;
         var choices = new List<string> { "关闭画中画" };
         foreach (var camera in cameras)
         {
-            string label = fixture ? "测试视频" : windowsDevices?[camera] ?? Path.GetFileName(camera).Replace("-video-index0", "");
-            if (windowsDevices != null && windowsDevices.Values.Count(value => value == label) > 1)
+            string label = fixture ? "测试视频" : namedDevices?[camera] ?? Path.GetFileName(camera).Replace("-video-index0", "");
+            if (namedDevices != null && namedDevices.Values.Count(value => value == label) > 1)
                 label += $" ({Array.IndexOf(cameras, camera) + 1})";
             foreach (string corner in new[] { "右下", "左下", "右上", "左上" })
                 choices.Add($"{corner} · {label}");
