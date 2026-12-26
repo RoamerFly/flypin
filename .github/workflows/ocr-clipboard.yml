@@ -17,6 +17,7 @@ on:
       - AccessibleCapture.cs
       - LongWindow.cs
       - LongCapture.cs
+      - ScrollAlignment.cs
       - LongCaptureLayout.cs
       - tests/ScrollSmoke.cs
       - tests/verify-scroll.ps1
