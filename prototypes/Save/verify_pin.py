@@ -2,6 +2,7 @@
 from pathlib import Path
 import ctypes as c
 import os
+import json
 import re
 import shutil
 import subprocess as sp
@@ -150,6 +151,18 @@ try:
     pin = locate("FlyPin 贴图")
     flush(.6)
     assert geometry(pin) == old, (old, geometry(pin))
+    close(main)
+    assert p.wait(5) == 0
+    layout, = store.glob("*.json")
+    state = json.loads(layout.read_text())
+    state.update(X=-5000, Y=6500)
+    layout.write_text(json.dumps(state))
+    p = sp.Popen(["./FlyPin.Save"])
+    main = locate("保存图片")
+    pin = locate("FlyPin 贴图")
+    a,b,w,h = geometry(pin)
+    assert 0 <= a <= 1440-w and 0 <= b <= 900-h, (a,b,w,h)
+    print("PASS moved disconnected-screen pin back on desktop", geometry(pin))
     key(pin, 0xff1b)
     assert not list(store.glob("*.png")) and not list(store.glob("*.json"))
     close(main)

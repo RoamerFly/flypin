@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using Avalonia.Input.Platform;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using SkiaSharp;
@@ -35,16 +38,50 @@ public partial class SaveWindow
     internal async Task VerifyPins(string output)
     {
         var store = Path.Combine(Portable.Data, "pin-prototype");
+        bool checkClicks = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
+        int hits = 0, underneath = 0;
+        Window? receiver = null;
+        if (checkClicks)
+        {
+            receiver = new Window { WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                Width = 680, Height = 380, WindowDecorations = WindowDecorations.None,
+                Content = new Border { Background = Avalonia.Media.Brushes.DarkGreen } };
+            receiver.AddHandler(InputElement.PointerPressedEvent, (_, _) => underneath++, RoutingStrategies.Tunnel);
+            receiver.Show();
+            await Task.Delay(500);
+        }
         PinCurrent(null, new RoutedEventArgs());
         await Task.Delay(500);
         var pin = pins.Single();
         Console.WriteLine("Pin handle " + pin.TryGetPlatformHandle()?.HandleDescriptor);
+        var point = pin.PointToScreen(new Point(pin.Bounds.Width * .4, pin.Bounds.Height * .4));
+        if (receiver != null)
+        {
+            pin.AddHandler(InputElement.PointerPressedEvent, (_, _) => hits++, RoutingStrategies.Tunnel);
+            var local = receiver.PointToClient(point);
+            if (!new Rect(receiver.Bounds.Size).Contains(local)) throw new IOException("Receiver not below pin");
+            await ShortcutChecks.ClickFixture(point);
+            if (hits != 1 || underneath != 0) throw new IOException($"Initial hit {hits}/{underneath}");
+        }
         pin.PassThrough();
         if (pin.IsHitTestVisible) throw new IOException("Pin pass-through failed: " + Message.Text);
         await Task.Delay(350);
+        if (receiver != null)
+        {
+            await ShortcutChecks.ClickFixture(point);
+            if (hits != 1 || underneath != 1) throw new IOException($"Pass-through hit {hits}/{underneath}");
+        }
         pin.Recover(0);
         await Task.Delay(350);
         if (!pin.IsHitTestVisible || !pin.Topmost || !pin.IsVisible) throw new IOException("Pin not interactive");
+        if (receiver != null)
+        {
+            await ShortcutChecks.ClickFixture(point);
+            if (hits != 2 || underneath != 1) throw new IOException($"Restored hit {hits}/{underneath}");
+            receiver.Close();
+            Console.WriteLine("PASS desktop click targets pin / receiver / pin");
+        }
         Console.WriteLine("PASS pin input setting and recovery");
         pin.TogglePersistence();
         pin.ExitSession();
@@ -54,7 +91,7 @@ public partial class SaveWindow
         pin.Activate();
         await Task.Delay(300);
         Console.WriteLine($"Pin sender active={pin.IsActive}");
-        await pin.CopyBitmap();
+        await WithSeat(pin, pin.CopyBitmap);
         await ProbeChild(output, "pin");
         Activate();
         await Task.Delay(400);
@@ -74,7 +111,7 @@ public partial class SaveWindow
             files.Add(await StorageProvider.TryGetFileFromPathAsync(new Uri(path)) ?? throw new IOException("Missing fixture file"));
         }
         Console.WriteLine($"File sender active={IsActive}");
-        await Clipboard!.SetFilesAsync(files);
+        await WithSeat(this, () => Clipboard!.SetFilesAsync(files));
         await ProbeChild(output, "files");
         Console.WriteLine("PASS external file list, two pins and skipped text file");
         pin.Close();
@@ -90,6 +127,35 @@ public partial class SaveWindow
         await PasteFromClipboard(Path.Combine(Path.GetDirectoryName(output)!, "文件 目录"));
         if (!pins.Select(p => p.SnapshotSize.Width).Order().SequenceEqual(new[] { 96, 112 }))
             throw new IOException($"File list created {pins.Count} pins");
+    }
+
+    private static async Task WithSeat(Window sender, Func<Task> action)
+    {
+        string? seat = Environment.GetEnvironmentVariable("FLYPIN_TEST_SEAT");
+        if (string.IsNullOrEmpty(seat) || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
+        {
+            await action();
+            return;
+        }
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async void Handle(object? _, KeyEventArgs e)
+        {
+            if (e.Key != Key.F9) return;
+            e.Handled = true;
+            try { await action(); ready.TrySetResult(); }
+            catch (Exception ex) { ready.TrySetException(ex); }
+        }
+        sender.KeyDown += Handle;
+        try
+        {
+            var info = new ProcessStartInfo("xdotool", "key F9") { UseShellExecute = false };
+            info.Environment["DISPLAY"] = seat;
+            using var key = Process.Start(info) ?? throw new IOException("No test input");
+            await key.WaitForExitAsync();
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Console.WriteLine("PASS clipboard send from keyboard event");
+        }
+        finally { sender.KeyDown -= Handle; }
     }
 
     private static async Task ProbeChild(string output, string mode)

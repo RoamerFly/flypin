@@ -72,7 +72,9 @@ internal sealed class PinWindow : Window
         };
         PositionChanged += (_, _) => ScheduleSave();
         debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
+        Screens.Changed += ScreenLayoutChanged;
         Closed += (_, _) => {
+            Screens.Changed -= ScreenLayoutChanged;
             debounce.Stop();
             if (!exiting && persisted) Forget();
             bitmap.Dispose();
@@ -103,6 +105,16 @@ internal sealed class PinWindow : Window
                                   area.Y + Math.Min(dy, dy/2 + 24*(index % 6)));
     }
 
+    private bool Reachable(PixelPoint position) => Screens.All.Any(s =>
+        s.WorkingArea.Contains(position) && s.WorkingArea.Right - position.X >= 24 &&
+        s.WorkingArea.Bottom - position.Y >= 24);
+
+    private void ScreenLayoutChanged(object? sender, EventArgs e)
+    {
+        if (IsVisible && Screens.All.Count > 0 && !Reachable(Position))
+            Center(0);
+    }
+
     internal void Display(int index)
     {
         Center(index);
@@ -111,7 +123,7 @@ internal sealed class PinWindow : Window
             var layout = JsonSerializer.Deserialize<Layout>(File.ReadAllText(FileName(".json")))
                 ?? throw new IOException("贴图位置记录无效。");
             var point = new PixelPoint(layout.X, layout.Y);
-            if (Screens.All.Any(s => s.WorkingArea.Contains(point)) && double.IsFinite(layout.Scale) && layout.Scale > 0)
+            if (Reachable(point) && double.IsFinite(layout.Scale) && layout.Scale > 0)
             {
                 ResizeTo(layout.Scale);
                 Position = point;
@@ -210,10 +222,10 @@ internal sealed class PinWindow : Window
         catch (Exception ex) { report("清除贴图记录失败。" + ex.Message); }
     }
 
-    internal void ExitSession()
+    internal void ExitSession(bool save = true)
     {
         exiting = true;
-        SaveLayout();
+        if (save) SaveLayout();
         Close();
     }
 
@@ -250,7 +262,8 @@ public partial class SaveWindow
 
     private void AddPin(PinWindow pin)
     {
-        pin.Display(pins.Count);
+        try { pin.Display(pins.Count); }
+        catch { pin.ExitSession(false); throw; }
         pins.Add(pin);
         RecoverPins.IsVisible = true;
         pin.Closed += (_, _) => { pins.Remove(pin); RecoverPins.IsVisible = pins.Count != 0; };

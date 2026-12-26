@@ -41,6 +41,29 @@ internal static class ShortcutChecks
     [DllImport(CG)] private static extern uint CGMainDisplayID();
     [DllImport(CG)] private static extern nuint CGDisplayPixelsWide(uint display);
 
+    internal static async Task ClickFixture(PixelPoint position)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
+            throw new InvalidOperationException("Expected disposable desktop");
+        if (OperatingSystem.IsWindows())
+        {
+            if (!SetCursorPos(position.X, position.Y)) throw new IOException("Cannot point at test window");
+            mouse_event(2, 0, 0, 0, 0);
+            mouse_event(4, 0, 0, 0, 0);
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            foreach (uint type in new uint[] { 5, 1, 2 })
+            {
+                var evt = CGEventCreateMouseEvent(0, type, new CursorPoint { X=position.X, Y=position.Y }, 0);
+                if (evt == 0) throw new IOException("Cannot create click");
+                CGEventPost(0, evt);
+                CFRelease(evt);
+            }
+        }
+        await Task.Delay(600);
+    }
+
     // Only invoked on a disposable runner while the native fixture is visible.
     internal static async Task VerifyPointer(PixelRect rect)
     {

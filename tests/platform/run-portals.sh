@@ -64,11 +64,11 @@ if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
         fi
         if [[ -n $host_window ]]; then DISPLAY=$host xdotool windowfocus "$host_window"; fi
         DISPLAY=$host xdotool key Escape
-        # Deliver plain modifier events while the test windows gain focus.
-        (for i in {1..35}; do DISPLAY=$host xdotool key Control_L; sleep .5; done) &
-        pids+=("$!")
+        export FLYPIN_TEST_SEAT="$host"
     fi
-    python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery
+    # Keep only clipboard and seat protocol metadata from this synthetic test.
+    WAYLAND_DEBUG=client python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery \
+        2> >(grep --line-buffered -E 'wl_(data_(device|source|offer)|keyboard)|set_input_region|Exception|Traceback|Error|Failed' >&2)
     python verify_scroll.py bin/Release/net10.0/FlyPin.Save.dll
     dbus-run-session -- timeout 40 /usr/bin/python3 portal_fixture.py --window dotnet bin/Release/net10.0/FlyPin.Save.dll
     exit
