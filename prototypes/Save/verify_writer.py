@@ -135,7 +135,21 @@ def test():
     move(1200,1350)
     flush(1.2)
     window("libreoffice-writer")
-    reference = grab(1000)
+    def stable_view(h):
+        # X11 may expose an incomplete repaint immediately after the editor
+        # closes. Wait for Writer to present the same view twice before a run.
+        x.XSetInputFocus(d,writer,2,0)
+        move(1200,1350)
+        flush(.45)
+        previous = grab(h)
+        for _ in range(8):
+            current = grab(h)
+            if current.tobytes()==previous.tobytes():
+                return current
+            previous = current
+        raise TimeoutError("Writer did not finish repainting")
+
+    reference = stable_view(1000)
     assert len(reference.getcolors(500000))>10, "no text in Writer"
     labels = list(rows(reference))
     index = {line:(i,y) for i,(y,line) in enumerate(labels)}
@@ -143,7 +157,11 @@ def test():
     assert len(index)==len(labels)>25
 
     def row_offset(image):
-        matches = [(index[line][0],index[line][1]-y) for y,line in rows(image)]
+        matches = []
+        for y,line in rows(image):
+            assert line in index, ("unexpected Writer row",y,image.size)
+            i,top = index[line]
+            matches.append((i,top-y))
         assert len(matches)>10
         order, shifts = zip(*matches)
         assert all(a+1==b for a,b in zip(order,order[1:])),order
@@ -151,8 +169,7 @@ def test():
         assert max(abs(v-delta) for v in shifts)<=1, shifts
         return delta
 
-    def locate():
-        current = grab(height)
+    def locate(current):
         if natural:
             return row_offset(current)
         pixels = current.tobytes()
@@ -162,8 +179,11 @@ def test():
         return offset//(width*3)
 
     cases = [("resume", [5]*4+[4,5]), ("up", [4]*3), ("trim", [5]*10+[4,4])]
+    end = 0
     for mode, wheels in cases:
-        offsets = [locate()]
+        start = locate(stable_view(height))
+        assert start==end, ("Writer moved between runs",end,start)
+        offsets = [start]
         old = set(Path.cwd().glob("FlyPin_*.png"))
         with sp.Popen(["./FlyPin.Save"]) as app:
             try:
@@ -187,9 +207,10 @@ def test():
                     button(wheel,1)
                     button(wheel,0)
                     flush(.7)
-                    offsets.append(locate())
+                    offsets.append(locate(grab(height)))
                     print("Writer wheel",mode,offsets)
                     assert (offsets[-1]-offsets[-2]) * (1 if wheel==5 else -1)>0
+                end = offsets[-1]
                 click(bx+bw-42,by+bh//2)
                 _,w,h,a,b = window("保存图片")
                 flush(.6)
