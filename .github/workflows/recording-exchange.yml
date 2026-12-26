@@ -1,0 +1,87 @@
+name: Interrupted recording exchange
+on:
+  push:
+    branches: [ci/recording-exchange]
+permissions:
+  contents: read
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, rid: win-x64}
+          - {os: ubuntu-24.04, rid: linux-x64}
+          - {os: macos-15-intel, rid: osx-x64}
+          - {os: macos-15, rid: osx-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon xvfb xauth x11-xserver-utils
+      - run: python -m pip install imageio-ffmpeg pillow
+      - name: Build desktop and recording component
+        run: |
+          dotnet publish prototypes/Save -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app
+          dotnet publish prototypes/Recording -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app/env/recorder
+      - name: Compile native display capture and synthetic camera and mic
+        if: runner.os == 'macOS'
+        run: |
+          clang -fobjc-arc -mmacosx-version-min=13.0 -framework Cocoa -framework CoreMedia -framework CoreGraphics -framework CoreVideo -framework ScreenCaptureKit prototypes/Recording/mac_capture.m -o artifacts/app/env/recorder/FlyPin.Capture
+          mic=(-fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -Wl,-sectcreate,__TEXT,__info_plist,prototypes/Recording/Microphone.plist prototypes/Recording/mac_microphone.m)
+          clang "${mic[@]}" -DFLYPIN_MIC_FIXTURE -o artifacts/app/env/recorder/FlyPin.Microphone
+          camera=(-fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -Wl,-sectcreate,__TEXT,__info_plist,prototypes/Recording/Camera.plist prototypes/Recording/mac_camera.m)
+          clang "${camera[@]}" -DFLYPIN_CAMERA_FIXTURE -o artifacts/app/env/recorder/FlyPin.Camera
+      - if: runner.os == 'Linux'
+        run: FLYPIN_EXCHANGE=1 bash prototypes/Recording/check_audio.sh artifacts/app
+      - if: runner.os != 'Linux'
+        run: python -Bu tests/exchange_recordings.py capture artifacts/exchange artifacts/app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-${{ matrix.rid }}
+          path: artifacts/exchange/live-${{ matrix.rid }}/
+          retention-days: 1
+          if-no-files-found: error
+  restore:
+    needs: capture
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, rid: win-x64}
+          - {os: ubuntu-24.04, rid: linux-x64}
+          - {os: macos-15-intel, rid: osx-x64}
+          - {os: macos-15, rid: osx-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon xvfb xauth x11-xserver-utils
+      - run: python -m pip install imageio-ffmpeg pillow
+      - name: Build desktop and recording component
+        run: |
+          dotnet publish prototypes/Save -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app
+          dotnet publish prototypes/Recording -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app/env/recorder
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: live-*
+          path: artifacts/exchange
+      - run: python -Bu tests/exchange_recordings.py restore artifacts/exchange artifacts/app

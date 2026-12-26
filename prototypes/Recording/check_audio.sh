@@ -38,6 +38,12 @@ pactl load-module module-null-sink sink_name=flypin_second rate=48000
 sleep 1
 env -u PULSE_SINK pactl set-default-sink flypin_test
 pactl list short sources | grep -F 'flypin_test.monitor'
+if [[ ${FLYPIN_EXCHANGE:-} == 1 ]]; then
+    pactl load-module module-null-sink sink_name=flypin_mic rate=48000
+    sleep .6
+    timeout 90 xvfb-run -a -s "-screen 0 640x480x24 -noreset -nolisten tcp" python3 -Bu tests/exchange_recordings.py capture artifacts/exchange "$1"
+    exit
+fi
 if [[ -n ${FLYPIN_TOOLBAR_APP:-} ]]; then
     pactl load-module module-null-sink sink_name=flypin_mic rate=48000
     sleep .5

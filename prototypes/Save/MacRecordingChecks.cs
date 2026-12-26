@@ -97,6 +97,13 @@ public partial class SaveWindow
                     await Task.Delay(50, limit.Token);
                 }
                 if (bar.IsVisible || start.Content as string != "暂停") throw new IOException("Not recording");
+                if (Environment.GetEnvironmentVariable("FLYPIN_TEST_EXCHANGE") == "1")
+                {
+                    await Task.Delay(2800);
+                    // Simulate loss of the desktop while the second segment is open.
+                    // The worker sees EOF on its control pipe and keeps the pending clip.
+                    if (title == "继续录制") Environment.Exit(0);
+                }
                 string? drop = Environment.GetEnvironmentVariable("FLYPIN_TEST_DROP");
                 bool interruptCamera = drop != null && title == "开始录制";
                 if (interruptCamera)
