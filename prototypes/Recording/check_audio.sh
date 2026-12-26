@@ -34,6 +34,8 @@ for i in {1..60}; do
     sleep .1
 done
 pactl load-module module-null-sink sink_name=flypin_test rate=48000
+pactl load-module module-null-sink sink_name=flypin_second rate=48000
 sleep 1
+env -u PULSE_SINK pactl set-default-sink flypin_test
 pactl list short sources | grep -F 'flypin_test.monitor'
 timeout 75 python3 -B "$(dirname "$0")/verify_resume.py" "$1" --audio

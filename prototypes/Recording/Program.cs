@@ -22,12 +22,26 @@ catch (InvalidDataException error)
 using var store = session;
 Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}");
 Process? capture = null;
+var route = new MonitorRoute();
+CancellationTokenSource? stop = null;
+Task? watcher = null;
+
+async Task StopWatching()
+{
+    if (stop == null) return;
+    using var pending = stop;
+    stop = null;
+    pending.Cancel();
+    if (watcher != null) await watcher;
+    watcher = null;
+}
 try
 {
     while (Console.ReadLine() is string command)
     {
         if (command == "start" && capture == null)
         {
+            var output = audio ? await MonitorRoute.DefaultOutput() : "";
             var info = new ProcessStartInfo("ffmpeg")
             {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
@@ -38,7 +52,7 @@ try
             };
             if (audio)
                 foreach (var arg in new[] { "-thread_queue_size", "512", "-probesize", "32",
-                    "-f", "pulse", "-fragment_size", "3840", "-i", "flypin_test.monitor",
+                    "-f", "pulse", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor",
                     "-map", "0:v:0", "-map", "1:a:0", "-af", "aresample=48000:async=1:first_pts=0",
                     "-ac", "1", "-c:a", "pcm_s16le" })
                     info.ArgumentList.Add(arg);
@@ -53,10 +67,16 @@ try
                 if (line == null) throw new IOException("No captured frames");
                 if (line.StartsWith("frame=")) break;
             }
+            if (audio)
+            {
+                stop = new CancellationTokenSource();
+                watcher = route.Watch(capture, output, stop.Token);
+            }
             Console.WriteLine("RECORDING");
         }
         else if (command == "pause" && capture != null)
         {
+            await StopWatching();
             var remaining = capture.StandardOutput.ReadToEndAsync();
             await capture.StandardInput.WriteLineAsync("q");
             await capture.StandardInput.FlushAsync();
@@ -128,10 +148,12 @@ try
 }
 finally
 {
+    stop?.Cancel();
     if (capture != null)
     {
         if (!capture.HasExited) { capture.Kill(); capture.WaitForExit(); }
         capture.Dispose();
     }
+    await StopWatching();
 }
 return 0;

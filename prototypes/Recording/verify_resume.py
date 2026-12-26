@@ -134,11 +134,11 @@ def test_active_interrupt(exe, root):
             app.wait(timeout=5)
 
 
-def marker(hz, color="white"):
+def marker(hz, color="white", sink="flypin_test"):
     # A single test tone and simultaneous color change identify each clip.
     samples = array("h", (int(10500 * math.sin(2 * math.pi * hz * i / 48000)) for i in range(24000)))
     sp.run(["xsetroot", "-solid", color], check=True)
-    sp.run(["pacat", "--device=flypin_test", "--playback", "--raw", "--channels=1",
+    sp.run(["pacat", "--device=" + sink, "--playback", "--raw", "--channels=1",
             "--format=s16le", "--rate=48000", "--latency-msec=20"], input=samples.tobytes(),
            timeout=3, check=True)
     paint("black")
@@ -149,8 +149,9 @@ def decode(path, *args):
                             *args, "-f", "rawvideo", "-"], timeout=10)
 
 
-def verify_track(folder, split, total):
-    for path, count in zip(sorted(folder.glob("clip-*.mkv")), (split, total - split), strict=True):
+def verify_track(folder, split, total, single=False):
+    sizes = (total,) if single else (split, total - split)
+    for path, count in zip(sorted(folder.glob("clip-*.mkv")), sizes, strict=True):
         pcm = sp.check_output(["ffmpeg", "-v", "error", "-i", path, "-vn", "-f", "s16le", "-"])
         assert len(pcm) == count * 4000 * 2, (count, len(pcm))
     movie = folder/"output.mp4"
@@ -237,6 +238,44 @@ def with_audio(exe, root, interrupt):
             app.wait(timeout=5)
 
 
+def switch_monitor(exe, root):
+    folder = root / "切换输出"
+    supported = b"strip_fps" in sp.check_output(["ffmpeg", "-hide_banner", "-h", "filter=setpts"])
+    audio_env = dict(os.environ)
+    audio_env.pop("PULSE_SINK", None)
+    def select_output(sink):
+        sp.run(["pactl", "set-default-sink", sink], check=True, env=audio_env)
+        time.sleep(.25)
+
+    select_output("flypin_test")
+    with sp.Popen([exe, folder, str(supported), "--monitor"], text=True,
+                  stdin=sp.PIPE, stdout=sp.PIPE) as app:
+        try:
+            command(app, "READY 0 0 0")
+            paint("black")
+            command(app, "RECORDING", "start")
+            time.sleep(.4)
+            marker(800)
+            select_output("flypin_second")
+            command(app, "MONITOR flypin_second")
+            time.sleep(.35)
+            marker(1700, "black", "flypin_test")
+            marker(1200, "white", "flypin_second")
+            time.sleep(.4)
+            total = int(command(app, "PAUSED 1 ", "pause")[2])
+            command(app, f"EXPORTED {total}", "export")
+            print("quit", file=app.stdin, flush=True)
+            assert app.wait(timeout=5) == 0
+            assert len(list(folder.glob("clip-*.mkv"))) == 1
+            verify_track(folder, total//2, total, single=True)
+            print("PASS automatically switched live monitor, old output excluded, one continuous clip")
+        finally:
+            if app.poll() is None:
+                app.kill()
+                app.wait(timeout=5)
+            select_output("flypin_test")
+
+
 if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--audio"):
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, FLYPIN_XVFB_TEST="1")
@@ -247,6 +286,7 @@ if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--audio"):
 elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     for interrupt in (False, True):
         with_audio(sys.argv[2], Path.cwd(), interrupt)
+    switch_monitor(sys.argv[2], Path.cwd())
 elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     test(sys.argv[2], Path.cwd())
     test_active_interrupt(sys.argv[2], Path.cwd())
