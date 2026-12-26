@@ -32,6 +32,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends dbus-daemon python3-gi python3-pil gir1.2-gtk-3.0 fonts-dejavu-core x11-utils libxtst6 openbox xdotool xvfb xauth fonts-noto-cjk libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1
           dbus-run-session -- timeout 30 /usr/bin/python3 prototypes/Save/portal_fixture.py dotnet prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
           dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained true -o /tmp/save-linux
+          python prototypes/Save/verify_rules.py /tmp/save-linux
           python prototypes/Save/verify_pin.py /tmp/save-linux
           python prototypes/Save/verify_workspace.py /tmp/save-linux
           python prototypes/Save/verify_drag.py /tmp/save-linux
@@ -70,6 +71,9 @@ jobs:
       - run: |
           python -m pip install pillow pypdfium2==5.16.0
           dotnet build prototypes/Save -c Release
+          export FLYPIN_RULES="$RUNNER_TEMP/flypin-wayland/env/desktop"
+          dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained false -o "$RUNNER_TEMP/flypin-wayland"
+          python prototypes/Save/verify_rules.py "$RUNNER_TEMP/flypin-wayland"
           sudo apt-get update -qq
           packages="gnome-shell xdg-desktop-portal-gnome xvfb xauth xdotool x11-utils wl-clipboard"
           if [[ "${{ matrix.desktop }}" == KDE ]]; then

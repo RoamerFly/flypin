@@ -46,7 +46,7 @@ fi
 if [[ $1 == GNOME ]]; then
     gnome-shell --version
     if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
-        cp -R ../../prototypes/Save/wayland/pin-above@flypin "$XDG_DATA_HOME/gnome-shell/extensions/"
+        python -m zipfile -e "$FLYPIN_RULES/pin-above@flypin.zip" "$XDG_DATA_HOME/gnome-shell/extensions/pin-above@flypin"
         gsettings set org.gnome.shell enabled-extensions "['pin-above@flypin']"
         gsettings set org.gnome.shell welcome-dialog-last-shown-version '99.0' || true
         start env DISPLAY="$host" GDK_BACKEND=x11 gnome-shell --nested --wayland --wayland-display "$WAYLAND_DISPLAY"
@@ -58,7 +58,7 @@ else
     if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
         # This is a fresh private profile, never overwrite a desktop user's rules.
         test "$XDG_CONFIG_HOME" = "$XDG_RUNTIME_DIR/config"
-        { printf '[General]\ncount=1\nrules=FlyPin\n\n'; cat ../../prototypes/Save/wayland/flypin.kwinrule; } > "$XDG_CONFIG_HOME/kwinrulesrc"
+        { printf '[General]\ncount=1\nrules=FlyPin\n\n'; cat "$FLYPIN_RULES/flypin.kwinrule"; } > "$XDG_CONFIG_HOME/kwinrulesrc"
         start env DISPLAY="$host" kwin_wayland --x11-display "$host" --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"
     else
         start kwin_wayland --virtual --width 1280 --height 720 --socket "$WAYLAND_DISPLAY"

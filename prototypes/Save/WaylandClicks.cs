@@ -36,10 +36,32 @@ internal static class WaylandClicks
             await Input($"mousemove {x} {y}");
             await Task.Delay(150);
             if (!pin.IsPointerOver) continue;
-            Console.WriteLine($"Wayland pin under pointer at {x},{y}");
+            Console.WriteLine($"Wayland client under pointer at {x},{y}");
             return new PixelPoint(x,y);
         }
         throw new IOException("No pointer enter received in Wayland pin");
+    }
+
+    internal static async Task FocusReader(Window reader)
+    {
+        // A raised pin can prevent a new reader from obtaining keyboard
+        // focus. Reproduce selecting the paste target on the private seat.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("FLYPIN_POINTER_HOST") == null) return;
+        await Task.Delay(500);
+        if (reader.IsActive) return;
+        var content = reader.Content;
+        try
+        {
+            reader.Content = new Border { Background = Avalonia.Media.Brushes.DarkGray };
+            reader.WindowState = WindowState.Maximized;
+            await Task.Delay(500);
+            var point = await Find(reader);
+            await Click();
+            if (!reader.IsActive) throw new IOException("Clipboard reader did not gain focus");
+            Console.WriteLine($"PASS focus paste target at {point}");
+        }
+        finally { reader.Content = content; }
     }
 
     internal static async Task Drag(Window pin, PixelPoint point)

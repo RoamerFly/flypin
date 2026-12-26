@@ -13,4 +13,14 @@
     <Compile Include="../../ImageSaveHistory.cs" />
     <Compile Include="../../ScrollAlignment.cs" />
   </ItemGroup>
+  <Target Name="IncludeLinuxWindowRules" AfterTargets="Publish"
+          Condition="$(RuntimeIdentifier.StartsWith('linux-'))">
+    <PropertyGroup>
+      <RuleDir>$(PublishDir)env/desktop</RuleDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(RuleDir)" />
+    <ZipDirectory SourceDirectory="$(MSBuildProjectDirectory)/wayland/pin-above@flypin"
+                  DestinationFile="$(RuleDir)/pin-above@flypin.zip" Overwrite="true" />
+    <Copy SourceFiles="wayland/flypin.kwinrule;wayland/README.md" DestinationFolder="$(RuleDir)" />
+  </Target>
 </Project>
