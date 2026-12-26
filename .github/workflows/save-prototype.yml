@@ -36,3 +36,30 @@ jobs:
         run: |
           ./build.ps1
           ./tests/verify-image-save.ps1
+  wayland:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [GNOME, KDE]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install pillow
+          dotnet build prototypes/Save -c Release
+          sudo apt-get update -qq
+          packages="gnome-shell xdg-desktop-portal-gnome"
+          if [[ "${{ matrix.desktop }}" == KDE ]]; then
+            packages="kwin-wayland xdg-desktop-portal-kde qtwayland5 plasma-framework plasma-workspace"
+          fi
+          sudo apt-get install -y --no-install-recommends $packages dbus-daemon pipewire wireplumber xdg-desktop-portal fonts-noto-cjk libxkbcommon0
+          FLYPIN_SAVE_PROBE=1 bash tests/platform/run-portals.sh "${{ matrix.desktop }}"

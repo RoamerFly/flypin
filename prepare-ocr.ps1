@@ -31,7 +31,9 @@ if (!(Test-OcrCore)) {
     tar -xzf $package --strip-components=1 -C $ocrDir package/tesseract-core-lstm.js package/tesseract-core-lstm.wasm package/LICENSE
     if ($LASTEXITCODE -or !(Test-OcrCore)) { throw 'Cannot extract OCR engine' }
 }
-$base = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd'
-Receive-BuildDependency "$base/chi_sim.traineddata" (Join-Path $models 'chi_sim.traineddata') 'A5FCB6F0DB1E1D6D8522F39DB4E848F05984669172E584E8D76B6B3141E1F730'
-Receive-BuildDependency "$base/eng.traineddata" (Join-Path $models 'eng.traineddata') '7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2'
+$ref = '87416418657359cb625c412a48b6e1d6d41c29bd'
+$base = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$ref"
+$api = "https://api.github.com/repos/tesseract-ocr/tessdata_fast/contents"
+Receive-BuildDependency "$base/chi_sim.traineddata" (Join-Path $models 'chi_sim.traineddata') 'A5FCB6F0DB1E1D6D8522F39DB4E848F05984669172E584E8D76B6B3141E1F730' -GitHubContentsUri "$api/chi_sim.traineddata?ref=$ref"
+Receive-BuildDependency "$base/eng.traineddata" (Join-Path $models 'eng.traineddata') '7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2' -GitHubContentsUri "$api/eng.traineddata?ref=$ref"
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'runtime/ocr.cjs') -Destination $ocrDir -Force

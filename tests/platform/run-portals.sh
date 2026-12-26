@@ -35,6 +35,12 @@ for attempt in {1..100}; do
     sleep 0.1
 done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
+    test -z "${DISPLAY:-}"
+    cd ../../prototypes/Save
+    python verify.py bin/Release/net10.0/FlyPin.Save.dll
+    exit
+fi
 /usr/bin/python3 wayland_probe.py
 gdbus wait --session --activate=org.freedesktop.portal.Desktop --timeout 25 org.freedesktop.portal.Desktop
 /usr/bin/python3 -u portal_probe.py

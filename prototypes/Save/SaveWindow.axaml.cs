@@ -152,8 +152,8 @@ public partial class SaveWindow : Window
             canvas.RotateDegrees(rotation * 90);
             float w = (rotation % 2 == 0 ? width : height) / 2f;
             float h = (rotation % 2 == 0 ? height : width) / 2f;
-            using var paint = new SKPaint { FilterQuality = SKFilterQuality.High };
-            canvas.DrawBitmap(source, new SKRect(-w, -h, w, h), paint);
+            using var original = SKImage.FromBitmap(source);
+            canvas.DrawImage(original, new SKRect(-w, -h, w, h), new SKSamplingOptions(SKCubicResampler.Mitchell));
             using var image = SKImage.FromBitmap(bitmap);
             using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, 92);
             var bytes = data.ToArray();
@@ -232,7 +232,7 @@ public partial class SaveWindow : Window
             throw new Exception("Save history did not persist");
         using var shot = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
         shot.Render(this);
-        shot.Save(Path.Combine(output, "window.png"));
+        shot.Save(Path.Combine(output, "window.png"), new PngBitmapEncoderOptions());
         using var process = Process.GetCurrentProcess();
         File.WriteAllText(Path.Combine(output, "result.txt"),
             $"PASS {png.Width}x{png.Height} PNG JPEG history collision opened_ms={opened} peak_bytes={process.PeakWorkingSet64}");

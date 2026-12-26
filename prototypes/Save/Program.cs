@@ -18,7 +18,15 @@ internal class Program : Application
     public static int Main(string[] args)
     {
         Startup.Start();
-        return AppBuilder.Configure<Program>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        var builder = AppBuilder.Configure<Program>().UsePlatformDetect();
+        if (OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
+                builder.UseWayland();
+            else
+                builder.UseWaylandWithFallback();
+        }
+        return builder.StartWithClassicDesktopLifetime(args);
     }
 
     public override void Initialize()
