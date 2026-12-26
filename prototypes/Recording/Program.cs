@@ -125,10 +125,10 @@ try
             }
             Console.WriteLine("RECORDING");
         }
-        else if (microphone != null && command is "mute" or "unmute")
+        else if (mic && command is "mute" or "unmute")
         {
             muted = command == "mute";
-            microphone.SetMuted(muted);
+            microphone?.SetMuted(muted);
             Console.WriteLine(muted ? "MUTED" : "UNMUTED");
         }
         else if (command == "pause" && capture != null)

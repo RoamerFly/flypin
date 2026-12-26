@@ -146,6 +146,13 @@ if os.getenv("FLYPIN_XVFB_TEST") == "1":
             assert max(frame.getpixel((321,161))) < 90
         assert colors == sorted(colors, reverse=True) and min(colors.count(True),colors.count(False)) >= 10
         print("PASS recording toolbar cancel, reverse odd selection, pause, resume, save", len(colors), "frames")
+        assert not sp.check_output(["ffprobe", "-v", "error", "-select_streams", "a",
+                                    "-show_entries", "stream=index", "-of", "csv=p=0", movie]).strip()
+        if os.getenv("FLYPIN_TOOLBAR_APP"):
+            from verify_toolbar_audio import run
+            for mode in (1, 2, 3):
+                a,b=pick()
+                run(mode, click, key, window, color)
         x.XUnmapWindow(d,panel)
         flush()
         f8 = x.XKeysymToKeycode(d,0xffc5)
@@ -158,6 +165,7 @@ if os.getenv("FLYPIN_XVFB_TEST") == "1":
         x.XUngrabKey(d,f8,0,root)
         flush()
         print("PASS occupied F8 prevents hidden recording")
+        previous_movies = set(out.glob("FlyPin_*.mp4"))
         a,b=pick(True)
         click(325)
         time.sleep(1.35)
@@ -167,7 +175,7 @@ if os.getenv("FLYPIN_XVFB_TEST") == "1":
         a,b=window("FlyPin 区域录屏")[2:]
         click(460)
         window("保存图片")
-        full, = set(out.glob("FlyPin_*.mp4")) - {movie}
+        full, = set(out.glob("FlyPin_*.mp4")) - previous_movies
         size = sp.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
             "-show_entries", "stream=width,height", "-of", "csv=p=0", full]).strip()
         assert size == b"1440,900", size

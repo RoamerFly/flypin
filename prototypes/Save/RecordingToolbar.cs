@@ -23,14 +23,24 @@ internal static class RecordingToolbar
         bool compact = placement == null;
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
+        bool hasAudio = Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
+            Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
+            Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
+        string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
+        string[] modes = ["", "--monitor", "--mic", "--mix"];
+        var source = new ComboBox { Width = 138, ItemsSource = labels, SelectedIndex = 0,
+            Background = Brushes.White, Foreground = Brush.Parse("#153631"), IsVisible = hasAudio };
+        ToolTip.SetTip(source, "录音来源 · 开始后可切换麦克风静音");
+        var sound = new Button { Width = 138, IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Center };
+        bool muted = false;
         var status = new TextBlock { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 15, Width = 242, Text = compact ? "全屏录制时按 F8 暂停" : $"区域录屏    {region.Width} × {region.Height}" };
+            FontSize = 14, Width = hasAudio ? 92 : 242, Text = compact ? "F8 暂停" : $"{region.Width} × {region.Height}" };
         var toggle = new Button { Content = "开始录制", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center,
             Background = Brush.Parse("#A1F0D4"), Foreground = Brush.Parse("#0A4037") };
         var finish = new Button { Content = "取消", Width = 100, HorizontalContentAlignment = HorizontalAlignment.Center };
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
             Margin = new Thickness(16,0), VerticalAlignment = VerticalAlignment.Center,
-            Children = { status, toggle, finish } };
+            Children = { status, source, sound, toggle, finish } };
         var bar = new Window { Title = "FlyPin 区域录屏", Width = 514, Height = 60,
             Position = position, WindowDecorations = WindowDecorations.None, CanResize = false,
             Topmost = true, Background = Brush.Parse("#173E3B"), Content = panel };
@@ -42,7 +52,7 @@ internal static class RecordingToolbar
         bool busy = false, recording = false;
         void Display()
         {
-            status.Text = (recording ? "●  录制中   " : "Ⅱ  已暂停   ") + clock.Elapsed.ToString(@"hh\:mm\:ss");
+            status.Text = (recording ? "● " : "Ⅱ ") + clock.Elapsed.ToString(@"hh\:mm\:ss");
         }
         timer.Tick += (_, _) =>
         {
@@ -54,9 +64,14 @@ internal static class RecordingToolbar
         async Task Expect(string state, string? command = null)
         {
             if (command != null) await child!.StandardInput.WriteLineAsync(command);
-            var response = child!.StandardOutput.ReadLineAsync();
-            string? reply = command is "export" or "pause" ? await response :
-                await response.WaitAsync(TimeSpan.FromSeconds(15));
+            string? reply;
+            // Routing notifications may precede the acknowledgement of a command.
+            do
+            {
+                var response = child!.StandardOutput.ReadLineAsync();
+                reply = command is "export" or "pause" ? await response :
+                    await response.WaitAsync(TimeSpan.FromSeconds(15));
+            } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
             if (reply?.Split(' ')[0] != state)
                 throw new IOException($"录制未完成，已保留工作目录 {session}");
         }
@@ -79,6 +94,11 @@ internal static class RecordingToolbar
                     ArgumentList = { session, "False", "--region", target.X.ToString(), target.Y.ToString(),
                         target.Width.ToString(), target.Height.ToString() }
                 };
+                if (source.SelectedIndex > 0) info.ArgumentList.Insert(2, modes[source.SelectedIndex]);
+                source.IsVisible = false;
+                sound.IsVisible = hasAudio;
+                sound.Content = source.SelectedIndex >= 2 ? "关闭麦克风" : labels[source.SelectedIndex];
+                ToolTip.SetTip(sound, labels[source.SelectedIndex]);
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
                 child.StandardInput.AutoFlush = true;
                 await Expect("READY");
@@ -110,13 +130,22 @@ internal static class RecordingToolbar
             Display();
         }
 
-        async void Handle(bool done)
+        async void Handle(bool done, bool changeMic = false)
         {
             if (busy || completed.Task.IsCompleted) return;
             busy = true;
-            toggle.IsEnabled = finish.IsEnabled = false;
+            source.IsEnabled = sound.IsEnabled = toggle.IsEnabled = finish.IsEnabled = false;
             try
             {
+                if (changeMic)
+                {
+                    if (child == null || source.SelectedIndex < 2) return;
+                    await Expect(muted ? "UNMUTED" : "MUTED", muted ? "unmute" : "mute");
+                    muted = !muted;
+                    sound.Content = muted ? "开启麦克风" : "关闭麦克风";
+                    sound.Background = Brush.Parse(muted ? "#FFDDD2" : "#EDF3F2");
+                    return;
+                }
                 if (recording) await Pause();
                 else if (!done) { status.Text = "准备录制…"; await Start(); }
                 if (!done) return;
@@ -139,9 +168,11 @@ internal static class RecordingToolbar
             finally
             {
                 busy = false;
-                toggle.IsEnabled = finish.IsEnabled = true;
+                source.IsEnabled = toggle.IsEnabled = finish.IsEnabled = true;
+                sound.IsEnabled = source.SelectedIndex >= 2;
             }
         }
+        sound.Click += (_, _) => Handle(false, true);
         toggle.Click += (_, _) => Handle(false);
         finish.Click += (_, _) => Handle(true);
         bar.KeyDown += (_, e) => {
