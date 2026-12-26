@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net.Sockets;
-using System.Threading.Channels;
 
 // Isolated Linux fixture: a second virtual monitor simulates an independent mic.
 // Maintain the mixer clock when the input disappears; never reopen a default mic.
@@ -12,12 +11,50 @@ internal sealed class Microphone : IAsyncDisposable
         Guid.NewGuid().ToString("N") + ".pcm");
     private readonly CancellationTokenSource stop = new();
     private readonly Task pump;
-    private readonly Channel<byte[]> samples = Channel.CreateBounded<byte[]>(
-        new BoundedChannelOptions(4) { FullMode = BoundedChannelFullMode.DropOldest });
-    private volatile bool muted;
+    // The capture and mixer clocks are independent. Keep two spare 20 ms
+    // blocks for delivery jitter, including after a device reconnect.
+    private const int StartBlocks = 3;
+    private readonly Queue<byte[]> samples = new();
+    private bool muted, playing;
+    private int underruns;
 
     internal string Input => "unix:" + path;
-    internal void SetMuted(bool value) => muted = value;
+    internal void SetMuted(bool value)
+    {
+        lock (samples)
+        {
+            muted = value;
+            samples.Clear();
+            playing = false;
+        }
+    }
+
+    private void Enqueue(byte[] block)
+    {
+        lock (samples)
+        {
+            if (muted) return;
+            if (samples.Count >= 7) samples.Dequeue();
+            samples.Enqueue(block);
+        }
+    }
+
+    private byte[] Next(byte[] silence)
+    {
+        lock (samples)
+        {
+            if (muted) return silence;
+            if (!playing && samples.Count < StartBlocks) return silence;
+            if (samples.TryDequeue(out var block))
+            {
+                playing = true;
+                return block;
+            }
+            underruns++;
+            playing = false;
+            return silence;
+        }
+    }
 
     internal Microphone()
     {
@@ -51,13 +88,14 @@ internal sealed class Microphone : IAsyncDisposable
                         connected = true;
                         Console.Error.WriteLine("MIC_CONNECTED");
                     }
-                    if (!muted) samples.Writer.TryWrite(block);
+                    Enqueue(block);
                 }
             }
             catch (Exception e) when (e is EndOfStreamException or TimeoutException)
             {
                 if (connected) Console.Error.WriteLine("MIC_DISCONNECTED");
                 connected = false;
+                lock (samples) { samples.Clear(); playing = false; }
             }
             finally
             {
@@ -74,7 +112,7 @@ internal sealed class Microphone : IAsyncDisposable
         // X11/Pulse initialization time must not become a microphone delay.
         using var client = await listener.AcceptAsync(token);
         using var pipe = new NetworkStream(client);
-        while (samples.Reader.TryRead(out _)) { }
+        lock (samples) samples.Clear();
         var silence = new byte[Bytes];
         var clock = Stopwatch.StartNew();
         long sent = 0;
@@ -86,7 +124,7 @@ internal sealed class Microphone : IAsyncDisposable
             long due = clock.ElapsedMilliseconds / 20;
             while (sent < due)
             {
-                var data = samples.Reader.TryRead(out var block) && !muted ? block : silence;
+                var data = Next(silence);
                 await pipe.WriteAsync(data, token);
                 sent++;
             }
@@ -99,6 +137,12 @@ internal sealed class Microphone : IAsyncDisposable
         try { await pump; }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (IOException) when (stop.IsCancellationRequested) { }
-        finally { listener.Dispose(); File.Delete(path); stop.Dispose(); }
+        finally
+        {
+            Console.Error.WriteLine($"MIC_UNDERRUNS {underruns}");
+            listener.Dispose();
+            File.Delete(path);
+            stop.Dispose();
+        }
     }
 }

@@ -547,7 +547,10 @@ elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio
     for interrupt in (False, True):
         with_audio(sys.argv[2], Path.cwd(), interrupt)
     switch_monitor(sys.argv[2], Path.cwd())
-    mixed_input(sys.argv[2], Path.cwd())
+    # Recreating the input at different phases of the mixer clock exposed
+    # intermittent 20 ms holes that a single successful export missed.
+    for attempt in range(3):
+        mixed_input(sys.argv[2], Path.cwd() / f"reconnect-{attempt}")
     mixed_input(sys.argv[2], Path.cwd(), mic_only=True)
     mixed_input(sys.argv[2], Path.cwd(), interrupted=True)
 elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_TEST") == "1":
