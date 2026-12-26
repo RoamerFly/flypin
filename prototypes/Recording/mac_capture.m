@@ -28,6 +28,7 @@ enum { SamplesPerFrame = 4000, MaxSamples = 12000 };
 @property(nonatomic, strong) NSData *latest;
 @property(nonatomic, strong) NSMutableData *pcm;
 @property(nonatomic) BOOL receivedAudio;
+@property(nonatomic) BOOL primed;
 @property(nonatomic) size_t width;
 @property(nonatomic) size_t height;
 @end
@@ -67,11 +68,23 @@ enum { SamplesPerFrame = 4000, MaxSamples = 12000 };
 
 - (void)sendAudio {
     int16_t block[SamplesPerFrame] = {0};
+    // Keep two small callback periods in reserve while starting. If the first
+    // video sample arrives late, discard old sound rather than replaying it.
+    const NSUInteger reserve = 2048 * sizeof(int16_t);
     NSUInteger bytes = MIN(sizeof(block), self.pcm.length);
+    BOOL starting = !self.primed;
+    if (starting) {
+        if (self.pcm.length > sizeof(block) + reserve)
+            [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - sizeof(block) - reserve)
+                               withBytes:NULL length:0];
+        bytes = self.pcm.length > reserve ? self.pcm.length - reserve : 0;
+        self.primed = bytes > 0;
+    }
     if (bytes) {
-        memcpy(block, self.pcm.bytes, bytes);
+        memcpy((uint8_t *)block + sizeof(block) - bytes, self.pcm.bytes, bytes);
         [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
     }
+    if (!starting && bytes < sizeof(block)) self.primed = NO;
     sendBytes((const uint8_t *)block, sizeof(block));
 }
 

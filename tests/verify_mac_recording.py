@@ -20,6 +20,21 @@ tool = app/"env/bin/ffmpeg"
 tool.parent.mkdir(exist_ok=True)
 shutil.copy2(get_ffmpeg_exe(), tool)
 tool.chmod(0o755)
+def check_tone(samples, offset):
+    segment = samples[offset+32000:offset+51200]
+    assert len(segment)==19200
+    def amplitude(hz):
+        return round(2*math.hypot(*(sum(x*f(math.tau*hz*i/48000) for i,x in enumerate(segment))
+                                     for f in (math.sin,math.cos))) / len(segment))
+    a,b=amplitude(800),amplitude(1300)
+    print("system tone 800 Hz and control 1300 Hz",a,b)
+    assert a>200 and a>10*b
+    # Independent amplitude windows detect silence hidden by an average.
+    peaks=[max(map(abs,samples[i:i+960])) for i in range(offset+19200,offset+62400,960)]
+    print("minimum 20ms peak", min(peaks))
+    assert min(peaks)>200
+
+
 system = "--monitor" in sys.argv[2:]
 with tempfile.TemporaryDirectory() as tmp:
     original = Path(tmp)/"input.png"
@@ -77,14 +92,7 @@ with tempfile.TemporaryDirectory() as tmp:
                                             "-ac","1","-f","s16le","-"],timeout=20))
         assert abs(len(samples)-len(colors)*4000)<=1024, (len(samples),len(colors))
         for index in (0,colors.index(2)):
-            start = index*4000+32000
-            segment = samples[start:start+19200]
-            def amplitude(hz):
-                return round(2*math.hypot(*(sum(x*f(math.tau*hz*i/48000) for i,x in enumerate(segment))
-                                             for f in (math.sin,math.cos))) / len(segment))
-            a,b=amplitude(800),amplitude(1300)
-            print("system tone 800 Hz and control 1300 Hz",a,b)
-            assert a>200 and a>10*b
+            check_tone(samples,index*4000)
         print("PASS captured afplay on both sides of pause",len(samples))
     else:
         check=sp.run([tool,"-v","error","-i",movie,"-map","0:a:0","-f","null","-"],capture_output=True)
@@ -103,6 +111,7 @@ with tempfile.TemporaryDirectory() as tmp:
     args = [worker, session, "False", "--mac", "0", "0", width, height, width, height,
             *(["--monitor"] if system else []), "--region", "80", "80", "320", "160"]
     with sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as proc:
+        player = sp.Popen(["afplay",sound]) if system else None
         try:
             assert proc.stdout.readline().startswith("READY")
             print("start", file=proc.stdin, flush=True)
@@ -117,6 +126,9 @@ with tempfile.TemporaryDirectory() as tmp:
         finally:
             if proc.poll() is None:
                 proc.kill()
+            if player:
+                player.terminate()
+                player.wait(5)
     restored = sp.run([worker,session,"False","--restore","--region","0","0","320","160"],
                       input="recover\nexport\nquit\n", text=True, capture_output=True, timeout=20)
     print(restored.stdout, restored.stderr)
@@ -128,4 +140,5 @@ with tempfile.TemporaryDirectory() as tmp:
     if system:
         pcm=sp.check_output([tool,"-v","error","-i",session/"output.mp4","-vn","-ar","48000","-ac","1","-f","s16le","-"])
         assert abs(len(pcm)//2-count*4000)<=1024
+        check_tone(array("h",pcm),0)
     print("PASS capture process loss and offline export")
