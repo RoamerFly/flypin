@@ -22,10 +22,11 @@ string size = FormattableString.Invariant($"{width}x{height}");
 bool mix = args.Length == 3 && args[2] == "--mix";
 bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
 bool mic = mix || (args.Length == 3 && args[2] == "--mic");
+bool restoring = args.Length == 3 && args[2] == "--restore";
 bool audio = monitor || mic;
 Microphone? microphone = null;
 bool muted = false;
-if ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
+if ((args.Length != 2 && !audio && !restoring) || !OperatingSystem.IsLinux() ||
     Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
     Environment.GetEnvironmentVariable("DISPLAY") is not string display ||
     !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$"))
@@ -35,6 +36,12 @@ if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" 
               Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
               Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
     return 2;
+// Offline restoration never opens an audio input, even for a mixed session.
+if (restoring)
+{
+    var profile = Path.Combine(args[0], "format.txt");
+    audio = File.Exists(profile) && File.ReadAllText(profile) == "ffv1-12-pcm48-mono";
+}
 ClipStore session;
 try { session = new ClipStore(args[0], audio, size); }
 catch (InvalidDataException error)
@@ -73,6 +80,7 @@ try
     while (await Task.Factory.StartNew(Console.ReadLine, CancellationToken.None,
                TaskCreationOptions.LongRunning, TaskScheduler.Default) is string command)
     {
+        if (restoring && command is not ("recover" or "export" or "quit")) return 2;
         if (command == "start" && capture == null)
         {
             var output = monitor ? await MonitorRoute.DefaultOutput() : "";
@@ -252,6 +260,11 @@ try
         else if (command == "quit") return 0;
         else throw new InvalidOperationException("Unexpected transition");
     }
+}
+catch (Exception error) when (restoring)
+{
+    Console.Error.WriteLine(error.Message);
+    return 5;
 }
 finally
 {

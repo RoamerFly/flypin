@@ -190,6 +190,117 @@ if os.getenv("FLYPIN_XVFB_TEST") == "1":
         x.XUngrabKey(d,f8,0,root)
         flush()
         print("PASS full desktop recording, F8 pause, no toolbar in output", len(strip)//3, "frames")
+
+        # Terminate the desktop client with one sealed clip and an open one.
+        x.XMapWindow(d,panel)
+        color(0x20c030)
+        a,b=pick()
+        audio = bool(os.getenv("FLYPIN_TOOLBAR_APP"))
+        if audio:
+            from verify_toolbar_audio import tone
+            click(221)
+            key(0xff50)
+            key(0xff54)
+            key(0xff0d)
+        click(325)
+        time.sleep(1)
+        if audio:
+            tone(800, "flypin_second")
+        time.sleep(.45)
+        click(325)
+        time.sleep(.7)
+        color(0x2040dc)
+        click(325)
+        time.sleep(1)
+        if audio:
+            tone(1200, "flypin_second")
+        time.sleep(.8)
+        p.kill()
+        p.wait(5)
+        time.sleep(.8)
+        session, = out.glob(".FlyPin-*")
+        sealed, = session.glob("clip-*.mkv")
+        partial, = session.glob("*.part.mkv")
+        assert sealed.stat().st_size and partial.stat().st_size
+        def snapshot():
+            return {f.name: f.read_bytes() for f in session.iterdir()}
+        original = snapshot()
+        offline = dict(os.environ)
+        offline.pop("PULSE_SINK", None)
+        offline["PULSE_SERVER"] = "unix:/nonexistent/flypin-pulse"
+        p=sp.Popen(["./FlyPin.Save"], env=offline)
+        def recovery():
+            window("保存图片")
+            for code in (0xffe3, 0xffe1):
+                t.XTestFakeKeyEvent(d, x.XKeysymToKeycode(d, code), 1, 0)
+            key(ord('e'))
+            for code in (0xffe1, 0xffe3):
+                t.XTestFakeKeyEvent(d, x.XKeysymToKeycode(d, code), 0, 0)
+            flush()
+            return window("恢复录屏")
+        def click_dialog(where):
+            w,h,l,top = where
+            move(l+w-72,top+h-39)
+            button(1)
+            button(0)
+        def wait_export(count):
+            for _ in range(150):
+                if len(list(out.glob("FlyPin_恢复_*.mp4"))) == count and not list(out.glob(".recover-*")):
+                    return
+                time.sleep(.1)
+            raise RuntimeError("Recovery export did not finish")
+        recovery()
+        key(0xff1b)
+        assert snapshot() == original and not list(out.glob("FlyPin_恢复_*"))
+        import fcntl
+        with (session/"session.lock").open("r+b") as lease:
+            fcntl.flock(lease, fcntl.LOCK_EX|fcntl.LOCK_NB)
+            click_dialog(recovery())
+            window("恢复录屏 · 未完成")
+            key(0xff1b)
+            assert original == snapshot() and not list(out.glob("FlyPin_恢复_*"))
+        duplicate = session/("pending-000001-" + "e"*32 + ".part.mkv")
+        shutil.copyfile(partial, duplicate)
+        ambiguous = snapshot()
+        click_dialog(recovery())
+        window("恢复录屏 · 未完成")
+        key(0xff1b)
+        assert snapshot() == ambiguous and not list(out.glob("FlyPin_恢复_*"))
+        duplicate.unlink()
+        print("PASS busy and ambiguous sessions rejected without mutation",flush=True)
+        click_dialog(recovery())
+        wait_export(1)
+        restored, = out.glob("FlyPin_恢复_*.mp4")
+        def rgb(movie):
+            raw = sp.check_output(["ffmpeg","-v","error","-xerror","-i",movie,"-fps_mode",
+                "passthrough","-vf","crop=100:100:50:20,scale=1:1,format=rgb24","-f","rawvideo","-"])
+            return [raw[i+1] > raw[i+2] for i in range(0,len(raw),3)]
+        sequence = rgb(restored)
+        assert sequence == sorted(sequence, reverse=True) and min(sequence.count(True),sequence.count(False)) >= 10
+        if audio:
+            from array import array
+            sound = array("h", sp.check_output(["ffmpeg","-v","error","-xerror","-i",restored,
+                "-vn","-ac","1","-ar","48000","-f","s16le","-"]))
+            split = sequence.count(True)*4000
+            assert abs(len(sound) - len(sequence)*4000) <= 1024
+            for samples, hz in [(sound[:split],800),(sound[split:],1200)]:
+                crossings = sum(a < 0 <= b for a,b in zip(samples,samples[1:]) if abs(a-b)>100)
+                assert abs(crossings - hz/2) < 50, (crossings,hz)
+        assert snapshot() == original
+        print("PASS desktop crash, cancel, offline recovery", len(sequence), "frames audio",audio,flush=True)
+        # Supply an undecodable copy and verify the complete-only fallback.
+        partial.write_bytes(b"synthetic damaged fragment")
+        damaged = snapshot()
+        click_dialog(recovery())
+        w,h,l,top = window("恢复录屏 · 未完成")
+        assert damaged == snapshot() and len(list(out.glob("FlyPin_恢复_*.mp4"))) == 1
+        key(0x20)  # focus moves to the complete-only checkbox on failure
+        click_dialog(window("恢复录屏 · 未完成"))
+        wait_export(2)
+        fallback, = set(out.glob("FlyPin_恢复_*.mp4")) - {restored}
+        assert rgb(fallback) == [True] * sequence.count(True)
+        assert snapshot() == damaged
+        print("PASS invalid pending fragment retained; exported only sealed frames",sequence.count(True),flush=True)
     finally:
         stop(p)
     sys.exit(0)
