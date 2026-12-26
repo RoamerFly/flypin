@@ -1,10 +1,17 @@
 using System.Diagnostics;
 
 // Offline restore must never grant access to a capture backend.
-bool windows = args.Length == 8 && args[2] == "--windows" && args[3] == "--region";
+bool pattern = args.Length == 9 && args[2] == "--windows-pattern";
+bool windows = args.Length is 8 or 9 && (args[2] == "--windows" || pattern) && args[^5] == "--region";
+#if WINDOWS_AUDIO
+WindowsAudio? windowsAudio = null;
+#else
+if (windows && args.Length == 9) return 2;
+#endif
 if (windows)
 {
-    if (!OperatingSystem.IsWindows() || !File.Exists(RecorderProcess.BundledEncoder)) return 2;
+    if (!OperatingSystem.IsWindows() || !File.Exists(RecorderProcess.BundledEncoder) ||
+        (args.Length == 9 && args[3] is not ("--mic" or "--mix" or "--monitor"))) return 2;
     args = [.. args[..2], .. args[3..]];
 }
 bool desktop = args.Length > 2 && args[2] == "--x11";
@@ -54,7 +61,7 @@ if (!windows && !restoring && ((args.Length != 2 && !audio) || !OperatingSystem.
         !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
     return 2;
 
-if (!desktop && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+if (!desktop && !windows && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
               Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
               Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
     return 2;
@@ -118,7 +125,7 @@ try
         if (command == "start" && capture == null)
         {
             string output = "";
-            if (monitor)
+            if (monitor && !windows)
             {
                 try { output = await route.DefaultOutput(); }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
@@ -127,7 +134,7 @@ try
                     return 3;
                 }
             }
-            if (mic && microphoneName == null)
+            if (mic && !windows && microphoneName == null)
             {
                 try { microphoneName = desktop ? await MonitorRoute.DefaultMicrophone() : "flypin_mic.monitor"; }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
@@ -152,18 +159,41 @@ try
             if (windows)
             {
                 info.CreateNoWindow = true;
-                Add("-offset_x", FormattableString.Invariant($"{left}"), "-offset_y", FormattableString.Invariant($"{top}"),
+                if (pattern)
+                {
+                    info.ArgumentList.Clear();
+                    Add("-n", "-v", "error", "-nostats", "-progress", "pipe:1", "-stats_period", "0.1",
+                        "-re", "-f", "lavfi", "-i", $"color=green:s={size}:r={RecordingExport.Fps}");
+                }
+                else Add("-offset_x", FormattableString.Invariant($"{left}"), "-offset_y", FormattableString.Invariant($"{top}"),
                     "-i", "desktop");
             }
             else Add("-i", FormattableString.Invariant($"{display}+{left},{top}"));
             int nextInput = 1;
-            if (monitor)
+#if WINDOWS_AUDIO
+            if (windows && audio)
+            {
+                bool test = pattern || (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                    Environment.GetEnvironmentVariable("FLYPIN_WINDOWS_TONES") == "1");
+                try { windowsAudio = new WindowsAudio(monitor, mic, muted, test); }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine(e.GetType().Name);
+                    Console.WriteLine("NO_WINDOWS_AUDIO");
+                    return 3;
+                }
+                Add("-thread_queue_size", "32", "-probesize", "32", "-f", "s16le",
+                    "-ar", "48000", "-ac", "1", "-i", windowsAudio.PathName);
+                nextInput++;
+            }
+#endif
+            if (monitor && !windows)
             {
                 Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
                     "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
                 nextInput++;
             }
-            if (mic)
+            if (mic && !windows)
             {
                 microphone = new Microphone(microphoneName!);
                 microphone.SetMuted(muted);
@@ -196,7 +226,8 @@ try
             // Align continuous audio to the centre of this sampling interval.
             // Apply only to live capture, never on repair, concatenation or export.
             string center = $"adelay={48000 / (2 * RecordingExport.Fps)}S:all=1";
-            if (mix)
+            if (windows && audio) Add("-map", "1:a:0", "-af", center);
+            else if (mix)
                 Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
                     $"[sys][2:a]amix=inputs=2:duration=first:normalize=1,{center}[mixed]", "-map", "[mixed]");
             else if (monitor) Add("-map", "1:a:0", "-af", align + "," + center);
@@ -218,7 +249,7 @@ try
             latestFrame = 0;
             recordingTime.Restart();
             progress = Drain(capture);
-            if (monitor)
+            if (monitor && !windows)
             {
                 stop = new CancellationTokenSource();
                 watcher = route.Watch(capture, output, stop.Token);
@@ -229,6 +260,9 @@ try
         {
             muted = command == "mute";
             microphone?.SetMuted(muted);
+#if WINDOWS_AUDIO
+            windowsAudio?.SetMuted(muted);
+#endif
             Console.WriteLine(muted ? "MUTED" : "UNMUTED");
         }
         else if (command == "pause" && capture != null)
@@ -251,6 +285,14 @@ try
                 catch (IOException) { endedEarly = true; }
             }
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+#if WINDOWS_AUDIO
+            if (windowsAudio != null)
+            {
+                var finished = windowsAudio;
+                windowsAudio = null;
+                await finished.DisposeAsync();
+            }
+#endif
             if (microphone != null)
             {
                 await microphone.DisposeAsync();
@@ -348,6 +390,9 @@ finally
     }
     if (camera != null) await camera.DisposeAsync();
     if (microphone != null) await microphone.DisposeAsync();
+#if WINDOWS_AUDIO
+    if (windowsAudio != null) await windowsAudio.DisposeAsync();
+#endif
     await StopWatching();
 }
 return 0;

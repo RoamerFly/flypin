@@ -27,6 +27,7 @@ jobs:
           & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$env:RUNNER_TEMP\PinTarget.exe" tests\platform\PinTarget.cs
           dotnet publish prototypes/Save -c Release -r win-x64 --self-contained true -o artifacts/desktop-win-x64
           dotnet publish prototypes/Recording -c Release -r win-x64 --self-contained true -o artifacts/desktop-win-x64/env/recorder
+      - run: python -u tests/verify_windows_audio.py artifacts/desktop-win-x64
       - name: Exercise Windows desktop recording, process cleanup and restart recovery
         run: python -u tests/verify_windows_recording.py artifacts/desktop-win-x64
   seed:

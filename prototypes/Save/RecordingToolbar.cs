@@ -43,7 +43,7 @@ internal static class RecordingToolbar
         bool compact = placement == null;
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
-        bool hasAudio = !RecordingHost.Fixture ? RecordingHost.LocalAudio : Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
+        bool hasAudio = !RecordingHost.Fixture ? OperatingSystem.IsWindows() || RecordingHost.LocalAudio : Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
         string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
@@ -57,7 +57,9 @@ internal static class RecordingToolbar
         {
             sound.Content = muted ? "开启麦克风" : micLost ? "麦克风断开" : "关闭麦克风";
             sound.Background = Brush.Parse(muted || micLost ? "#FFDDD2" : "#EDF3F2");
-            ToolTip.SetTip(sound, micLost ? "无法读取输入。请检查麦克风权限与连接，正在重试原设备。" : labels[source.SelectedIndex]);
+            if (OperatingSystem.IsWindows() && micLost)
+                ToolTip.SetTip(sound, "检查麦克风连接，暂停后继续录制可重试。");
+            else ToolTip.SetTip(sound, micLost ? "无法读取输入。请检查麦克风权限与连接，正在重试原设备。" : labels[source.SelectedIndex]);
         }
         var status = new TextBlock { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
             FontSize = 14, Width = hasAudio ? 92 : 242, Text = compact ? "F8 暂停" : $"{region.Width} × {region.Height}" };
@@ -102,6 +104,8 @@ internal static class RecordingToolbar
                 reply = command is "export" or "pause" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (reply == "NO_WINDOWS_AUDIO")
+                throw new IOException("无法打开所选音源。请检查默认播放设备、麦克风权限，或选择不录声音。");
             if (reply == "NO_MONITOR")
                 throw new IOException("无法打开系统声音。请检查音频服务、输出设备和 pactl 组件。");
             if (reply == "NO_MICROPHONE")
@@ -137,6 +141,13 @@ internal static class RecordingToolbar
                     info.ArgumentList.Insert(5, cameras[selected / 4]);
                     info.RedirectStandardError = true;
                 }
+                if (source.SelectedIndex > 0 && OperatingSystem.IsWindows())
+                {
+                    foreach (string dll in new[] { "NAudio.Core.dll", "NAudio.Wasapi.dll" })
+                        if (!File.Exists(Path.Combine(Path.GetDirectoryName(Backend)!, dll)))
+                            throw new IOException($"录音组件缺失，请修复 env/recorder/{dll} 或选择不录声音。");
+                    info.RedirectStandardError = true;
+                }
                 if (source.SelectedIndex >= 2) info.RedirectStandardError = true;
                 if (source.SelectedIndex > 0) info.ArgumentList.Insert(2, modes[source.SelectedIndex]);
                 if (OperatingSystem.IsWindows())
@@ -154,6 +165,11 @@ internal static class RecordingToolbar
                 if (info.RedirectStandardError)
                 {
                     child.ErrorDataReceived += (_, e) => {
+                        if (e.Data == "MONITOR_DISCONNECTED")
+                            Dispatcher.UIThread.Post(() => {
+                                sound.Content = "系统声断开";
+                                ToolTip.SetTip(sound, "恢复输出设备后暂停并继续录制可重试。");
+                            });
                         if (e.Data is "MIC_DISCONNECTED" or "MIC_CONNECTED")
                             Dispatcher.UIThread.Post(() => {
                                 micLost = e.Data == "MIC_DISCONNECTED";
@@ -170,6 +186,12 @@ internal static class RecordingToolbar
                 }
                 child.StandardInput.AutoFlush = true;
                 await Expect("READY");
+            }
+            if (OperatingSystem.IsWindows() && hasAudio)
+            {
+                micLost = false;
+                if (source.SelectedIndex >= 2) UpdateMic();
+                else sound.Content = labels[source.SelectedIndex];
             }
             await Expect("RECORDING", "start");
             clock.Start();

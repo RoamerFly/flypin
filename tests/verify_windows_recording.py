@@ -18,6 +18,8 @@ if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
 import psutil
 from imageio_ffmpeg import get_ffmpeg_exe
 from PIL import Image
+from array import array
+from verify_windows_audio import levels
 
 u = c.windll.user32
 u.SetProcessDPIAware()
@@ -139,7 +141,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with sp.Popen([Path(os.environ["RUNNER_TEMP"])/"PinTarget.exe"], stdin=sp.PIPE, stdout=sp.PIPE, text=True) as scene:
         try:
             set_scene("green")
-            with sp.Popen([app/"FlyPin.Save.exe"], cwd=root) as desktop:
+            with sp.Popen([app/"FlyPin.Save.exe"], cwd=root, env=dict(os.environ, FLYPIN_WINDOWS_TONES="1")) as desktop:
                 try:
                     select()
                     keys(0x1b)
@@ -176,6 +178,33 @@ with tempfile.TemporaryDirectory() as tmp:
                     window(editor)
                     other, = set(output.glob("*.mp4")) - {movie}
                     inspect(other, (width, height), True)
+                    def sound(movie):
+                        return sp.check_output([encoder, "-v", "error", "-i", movie, "-map", "0", "-c", "copy",
+                            "-frames:v", "1", "-f", "framecrc", "-"], timeout=15)
+                    assert b": audio" not in sound(movie) and b": audio" not in sound(other)
+                    select()
+                    click(180)
+                    keys(0x23)  # End selects mixed audio
+                    keys(0x0d)
+                    start()
+                    click(180)  # mute microphone
+                    time.sleep(1)
+                    click(325)
+                    part, = wait(lambda: list(output.glob(".FlyPin-*/clip-*.mkv")), "audio pause")
+                    split = int(part.stem.split("-")[-1])/12
+                    start()
+                    click(180)  # unmute after resume
+                    time.sleep(1.4)
+                    click(460)
+                    window(editor)
+                    mixed, = set(output.glob("*.mp4")) - {movie, other}
+                    pcm = array("h", sp.check_output([encoder, "-nostdin", "-v", "error", "-xerror", "-i", mixed,
+                        "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], timeout=20))
+                    markers = [.6, split-.75, split+.6, len(pcm)/48000-.75]
+                    values = [levels(pcm, t) for t in markers]
+                    for i, (system, mic) in enumerate(values):
+                        assert system > 3000 and (mic > 3000 if i in (0,3) else mic < 100), values
+                    print("PASS Windows toolbar defaults silent, mixed synthetic sources and retained mute", values)
                     assert u.RegisterHotKey(None, 710, 0, 0x77)
                     u.UnregisterHotKey(None, 710)
                     select()
