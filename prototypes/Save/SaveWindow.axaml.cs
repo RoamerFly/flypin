@@ -11,11 +11,12 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow : Window
 {
-    private static readonly string[] Extensions = [".png", ".jpg"];
+    private static readonly string[] Extensions = [".png", ".jpg", ".pdf"];
     private readonly ImageSaveHistory history = ImageSaveHistory.Load();
     private SKBitmap? source;
     private Bitmap? preview;
     private int rotation;
+    private bool? scrollAxis;
     private bool adjusting;
 
     public SaveWindow()
@@ -24,7 +25,7 @@ public partial class SaveWindow : Window
         Folder.Text = Directory.Exists(history.LastFolder) ? history.LastFolder :
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
-        Format.ItemsSource = new[] { "PNG", "JPEG" };
+        Format.ItemsSource = new[] { "PNG", "JPEG", "PDF" };
         Format.SelectedIndex = Math.Max(0, Array.IndexOf(Extensions, history.LastFormat));
         Recent.ItemsSource = history.Recent.ToArray();
         Folder.TextChanged += (_, _) => ToolTip.SetTip(Folder, Folder.Text);
@@ -114,18 +115,21 @@ public partial class SaveWindow : Window
 
     private void CaptureScreen(object? sender, RoutedEventArgs e) => ActivateEditor(true);
 
-    internal async void ActivateEditor(bool capture)
+    private void ScrollVertical(object? sender, RoutedEventArgs e) => ActivateEditor(true, false);
+    private void ScrollHorizontal(object? sender, RoutedEventArgs e) => ActivateEditor(true, true);
+
+    internal async void ActivateEditor(bool capture, bool? horizontal = null)
     {
         if (closed || capturing) return;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         if (!capture) { Show(); Activate(); return; }
-        try { await Capture(); }
+        try { await Capture(horizontal: horizontal); }
         catch (OperationCanceledException) { Report("截图已超时，请重试。"); }
         catch (Exception ex) { Report(ex.Message); }
     }
 
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
-        TimeSpan? limit = null)
+        TimeSpan? limit = null, bool? horizontal = null)
     {
         if (capturing || closed) return;
         capturing = true;
@@ -143,7 +147,19 @@ public partial class SaveWindow : Window
             using var part = new SKBitmap();
             if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
                 throw new IOException("选区无效。");
-            SetSource(part.Copy() ?? throw new IOException("无法复制截图。"));
+            if (horizontal is bool across)
+            {
+                var size = new PixelSize(frame.Width, frame.Height);
+                var session = new ScrollSession(part, across);
+                // ExtractSubset shares storage with the original desktop buffer.
+                part.Dispose();
+                frame.Dispose();
+                var result = await ScrollToolbar.Run(session, area, r, size,
+                    Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across);
+                if (result == null) return;
+                SetSource(result, across);
+            }
+            else SetSource(part.Copy() ?? throw new IOException("无法复制截图。"));
             Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
         }
         finally
@@ -155,10 +171,11 @@ public partial class SaveWindow : Window
 
     internal void LoadImage(string path) => SetSource(DesktopCapture.ReadImage(path));
 
-    private void SetSource(SKBitmap bitmap)
+    private void SetSource(SKBitmap bitmap, bool? horizontal = null)
     {
         source?.Dispose();
         source = bitmap;
+        scrollAxis = horizontal;
         Info.Text = $"原图   {source.Width} × {source.Height} px";
         Hint.IsVisible = false;
         rotation = 0;
@@ -227,16 +244,19 @@ public partial class SaveWindow : Window
         {
             int width = (int)PixelsWide.Value, height = (int)PixelsHigh.Value;
             CheckSize(width, height);
-            bool jpeg = Format.SelectedIndex == 1;
+            bool jpeg = Format.SelectedIndex == 1, pdf = Format.SelectedIndex == 2;
             using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var canvas = new SKCanvas(bitmap);
-            canvas.Clear(jpeg ? SKColors.White : SKColors.Transparent);
+            canvas.Clear(jpeg || pdf ? SKColors.White : SKColors.Transparent);
             canvas.Translate(width/2f, height/2f);
             canvas.RotateDegrees(rotation * 90);
             float w = (rotation % 2 == 0 ? width : height) / 2f;
             float h = (rotation % 2 == 0 ? height : width) / 2f;
             using var original = SKImage.FromBitmap(source);
-            canvas.DrawImage(original, new SKRect(-w, -h, w, h), new SKSamplingOptions(SKCubicResampler.Mitchell));
+            var sampling = width == OriginalWidth && height == OriginalHeight
+                ? new SKSamplingOptions(SKFilterMode.Nearest)
+                : new SKSamplingOptions(SKCubicResampler.Mitchell);
+            canvas.DrawImage(original, new SKRect(-w, -h, w, h), sampling);
             using var image = SKImage.FromBitmap(bitmap);
             using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, 92);
             var bytes = data.ToArray();
@@ -245,8 +265,11 @@ public partial class SaveWindow : Window
             Preview.Source = next;
             preview?.Dispose();
             preview = next;
-            encoded = bytes;
-            Estimate.Text = $"输出   {width} × {height} px     {bytes.Length / 1024.0:F1} KB";
+            bool across = scrollAxis.HasValue ? scrollAxis.Value ^ (rotation % 2 != 0) : width > height;
+            encoded = pdf ? ImagePages.Encode(bitmap, across) : bytes;
+            int pages = ((across ? width : height) + ImagePages.Span - 1) / ImagePages.Span;
+            string label = pdf ? $"PDF · {pages} 页" : "输出";
+            Estimate.Text = $"{label}   {width} × {height} px     {encoded.Length / 1024.0:F1} KB";
             Report("");
             Save.IsEnabled = true;
         }

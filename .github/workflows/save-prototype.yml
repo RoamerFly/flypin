@@ -23,20 +23,23 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install pillow
+          python -m pip install pillow pypdfium2==5.16.0
           dotnet build prototypes/Save -c Release
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends dbus-daemon python3-gi x11-utils libxtst6 xvfb xauth fonts-noto-cjk libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1
+          sudo apt-get install -y --no-install-recommends dbus-daemon python3-gi python3-pil gir1.2-gtk-3.0 fonts-dejavu-core x11-utils libxtst6 xvfb xauth fonts-noto-cjk libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1
           dbus-run-session -- timeout 30 /usr/bin/python3 prototypes/Save/portal_fixture.py dotnet prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
           dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained true -o /tmp/save-linux
           python prototypes/Save/verify_drag.py /tmp/save-linux
+          xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify_scroll.py /tmp/save-linux/FlyPin.Save
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
       - if: runner.os != 'Linux'
         env:
           FLYPIN_TEST_NATIVE_F1: '1'
-        run: python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
+        run: |
+          python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
+          python prototypes/Save/verify_scroll.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
       - if: runner.os == 'Windows'
         run: |
           ./build.ps1
@@ -59,7 +62,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install pillow
+          python -m pip install pillow pypdfium2==5.16.0
           dotnet build prototypes/Save -c Release
           sudo apt-get update -qq
           packages="gnome-shell xdg-desktop-portal-gnome"

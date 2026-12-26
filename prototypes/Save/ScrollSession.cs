@@ -1,0 +1,133 @@
+using SkiaSharp;
+
+namespace FlyPin.Desktop;
+
+// Retain only newly uncovered rows. An unrelated frame must never replace
+// the previous good signature: scrolling back into that overlap recovers.
+internal sealed class ScrollSession
+{
+    private readonly bool horizontal;
+    private readonly int width, height;
+    private readonly LinkedList<byte[]> rows = new();
+    private byte[] signature = [];
+    private int origin;
+
+    internal int Length => rows.Count;
+    internal int Position => origin;
+
+    internal ScrollSession(SKBitmap first, bool horizontal)
+    {
+        this.horizontal = horizontal;
+        width = horizontal ? first.Height : first.Width;
+        height = horizontal ? first.Width : first.Height;
+        if (width < 32 || height < 40) throw new ArgumentException("请扩大长截图选区。");
+        CheckSize(height);
+        using var image = Orient(first, false);
+        signature = Sample(image);
+        Replace(image, false, 0, height);
+    }
+
+    private void CheckSize(int length)
+    {
+        if (length > 32000 || (long)width * length > 32000000)
+            throw new IOException("已达到长图上限，请保存当前结果。");
+    }
+
+    private SKBitmap Orient(SKBitmap image, bool reverse)
+    {
+        if (!horizontal) return image.Copy(SKColorType.Bgra8888);
+        var result = new SKBitmap(image.Height, image.Width, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(result);
+        canvas.Translate(reverse ? 0 : image.Height, reverse ? image.Width : 0);
+        canvas.RotateDegrees(reverse ? -90 : 90);
+        canvas.DrawBitmap(image, 0, 0);
+        return result;
+    }
+
+    private byte[] Sample(SKBitmap image)
+    {
+        var samples = new byte[height * ScrollAlignment.RowBytes];
+        var row = new byte[width * 4];
+        var bytes = image.GetPixelSpan();
+        for (int y = 0; y < height; y++)
+        {
+            bytes.Slice(y * image.RowBytes, row.Length).CopyTo(row);
+            ScrollAlignment.SampleRow(row, width, samples, y);
+        }
+        return samples;
+    }
+
+    private void Replace(SKBitmap image, bool front, int remove, int insert)
+    {
+        var bytes = image.GetPixelSpan();
+        var incoming = new byte[insert][];
+        for (int i = 0; i < insert; i++)
+        {
+            int y = front ? insert - i - 1 : height - insert + i;
+            incoming[i] = bytes.Slice(y * image.RowBytes, width * 4).ToArray();
+        }
+        for (int i = 0; i < remove; i++)
+            if (front) rows.RemoveFirst(); else rows.RemoveLast();
+        foreach (var row in incoming)
+            if (front) rows.AddFirst(row); else rows.AddLast(row);
+    }
+
+    internal int? Append(SKBitmap frame, bool trim = false)
+    {
+        if (frame.Width != (horizontal ? height : width) || frame.Height != (horizontal ? width : height))
+            throw new IOException("截图区域大小已改变，请重新选择。");
+        using var image = Orient(frame, false);
+        var next = Sample(image);
+        if (!new ScrollAlignment(height, signature).TryMatch(next, out int delta, out int top, out int end))
+            return null;
+        if (delta == 0) return 0;
+        int inset = ScrollAlignment.SeamInset(top, end, delta);
+        int header = top + inset, footer = height - end + inset;
+        int start = origin + delta;
+        int beyond = start + height - Length;
+        CheckSize(Length + Math.Max(0, -start) + Math.Max(0, beyond));
+        if (trim && delta < 0 && start >= 0)
+            Replace(image, false, footer - beyond, footer);
+        else if (start < 0)
+            Replace(image, true, header, header - start);
+        else if (beyond > 0)
+            Replace(image, false, footer, footer + beyond);
+        origin = Math.Max(0, start);
+        signature = next;
+        return delta;
+    }
+
+    internal SKBitmap Finish()
+    {
+        using var image = new SKBitmap(width, Length, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var pixels = image.GetPixelSpan();
+        int y = 0;
+        foreach (var row in rows) row.CopyTo(pixels.Slice(y++ * image.RowBytes));
+        return Orient(image, true);
+    }
+}
+
+internal static class ImagePages
+{
+    internal const int Span = 1600;
+    internal static byte[] Encode(SKBitmap image, bool horizontal)
+    {
+        using var stream = new MemoryStream();
+        using var document = SKDocument.CreatePdf(stream) ?? throw new IOException("无法创建 PDF。");
+        int length = horizontal ? image.Width : image.Height;
+        for (int start = 0; start < length; start += Span)
+        {
+            int size = Math.Min(Span, length - start);
+            var rect = horizontal ? SKRectI.Create(start, 0, size, image.Height)
+                                  : SKRectI.Create(0, start, image.Width, size);
+            using var slice = new SKBitmap();
+            if (!image.ExtractSubset(slice, rect)) throw new IOException("无法生成 PDF 分片。");
+            using var page = document.BeginPage(rect.Width, rect.Height);
+            page.Clear(SKColors.White);
+            page.DrawBitmap(slice, 0, 0);
+            document.EndPage();
+        }
+        document.Close();
+        return stream.ToArray();
+    }
+}

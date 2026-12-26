@@ -65,7 +65,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
+            var smoke = args.Length == 3 && args[0] is "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -94,6 +94,12 @@ internal class Program : Application
                 started = true;
                 try
                 {
+                    if (smoke && args[0] == "--scroll-smoke")
+                    {
+                        window.VerifyScroll(args[1], Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
                     if (args.Length > 0) window.LoadImage(args[smoke ? 1 : 0]);
                     if (!smoke) return;
                     long opened = Startup.ElapsedMilliseconds;

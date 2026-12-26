@@ -11,5 +11,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
     <Compile Include="../../ImageSaveHistory.cs" />
+    <Compile Include="../../ScrollAlignment.cs" />
   </ItemGroup>
 </Project>

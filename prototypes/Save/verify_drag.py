@@ -17,7 +17,7 @@ if len(sys.argv) == 2:
         env.pop("WAYLAND_DISPLAY", None)
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 1440x900x24 -nolisten tcp",
                 "dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()), "--child", tmp],
-               cwd=dest, check=True, env=env, timeout=100)
+               cwd=dest, check=True, env=env, timeout=165)
     sys.exit(0)
 if len(sys.argv) != 3 or sys.argv[1] != "--child" or Path.cwd() != Path(sys.argv[2]) / "测试 app":
     sys.exit("Pass the path to a linux-x64 self-contained publish directory")
@@ -155,3 +155,79 @@ try:
 finally:
     stop(p)
 print("PASS X11 F1 Escape reverse-drag save 720x450 RGBA")
+
+
+# Drive the actual toolbar against a second process with a real GTK TreeView.
+from PIL import ImageChops
+gtk = Path(__file__).resolve().parents[2] / "tests/alignment/gtk_frames.py"
+move(1250, 800)
+with sp.Popen(["/usr/bin/python3", "-u", str(gtk), str(out/"table"), "--live"],
+              stdin=sp.PIPE, stdout=sp.PIPE, text=True, env=dict(os.environ,GDK_BACKEND="x11")) as table:
+    try:
+        assert any(line.strip()=="READY" for line in table.stdout)
+        cover=x.XCreateSimpleWindow(d,root,0,0,630,320,0,0,0x383741)
+        p=sp.Popen(['./FlyPin.Save'])
+        try:
+            badge=x.XCreateSimpleWindow(d,root,0,244,50,76,0,0,0x285F4B)
+            for axis, dynamic in (("vertical",False), ("horizontal",False), ("vertical",True)):
+                folder=out/"table"/axis
+                values=list(map(int,(folder/"positions.txt").read_text().splitlines()[1:]))
+                table.stdin.write("0 0\n")
+                table.stdin.flush()
+                w,h,a,b=window('保存图片')
+                time.sleep(.6)
+                move(a+w-354-(53 if axis=="horizontal" else 167), b+h-41)
+                button(1)
+                button(0)
+                window('选择截图区域')
+                move(630,320)
+                button(1)
+                move(0,0)
+                button(0)
+                bw,bh,bx,by=window('FlyPin 滚动截图')
+                move(1250,800)
+                time.sleep(.8)
+                for index, value in enumerate(values[1:len(values)//2+1]):
+                    if index == 2:
+                        x.XMapRaised(d,cover)
+                        flush()
+                        time.sleep(.7)
+                        x.XUnmapWindow(d,cover)
+                        flush()
+                        time.sleep(.6)
+                    if dynamic:
+                        x.XSetWindowBackground(d,badge,0x117840+index*0x153134)
+                        x.XClearWindow(d,badge)
+                        x.XMapRaised(d,badge)
+                        x.XSync(d,0)
+                    delta=(value,0) if axis=="horizontal" else (0,value)
+                    table.stdin.write("%d %d\n" % delta)
+                    table.stdin.flush()
+                    time.sleep(.7)
+                move(bx+bw-42,by+bh//2)
+                button(1)
+                button(0)
+                w,h,a,b=window('保存图片')
+                time.sleep(.5)
+                old=set(out.glob("FlyPin_*.png"))
+                move(a+w-150,b+h-44)
+                button(1)
+                button(0)
+                time.sleep(.6)
+                saved,=set(out.glob("FlyPin_*.png"))-old
+                result=Image.open(saved).convert("RGB")
+                reference=Image.open(folder/"reference.png").convert("RGB")
+                assert result.size==reference.size,(axis,result.size,reference.size)
+                if dynamic:
+                    # The animation has no single correct color. Check the rest of
+                    # the image without ignoring any row or column in the table body.
+                    assert ImageChops.difference(result,reference).getbbox()
+                    visible=(50,0,reference.width,reference.height)
+                    result,reference=result.crop(visible),reference.crop(visible)
+                difference=ImageChops.difference(result,reference).getbbox()
+                assert not difference, (axis,difference)
+                print("PASS live GTK scroll, obstruction recovery and save",axis,"dynamic",dynamic,result.size,flush=True)
+        finally:
+            stop(p)
+    finally:
+        table.terminate()

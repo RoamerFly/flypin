@@ -74,6 +74,12 @@
       <Button x:Name="Save" IsEnabled="False" Grid.Row="2" HorizontalAlignment="Stretch" Height="44" FontWeight="SemiBold"
               Foreground="White" Background="#007563" Click="SaveImage">保存</Button>
     </Grid>
-    <TextBlock x:Name="Info" Grid.Row="2" Margin="0,12,0,0" Foreground="#51655F"/>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,10,0,0">
+      <TextBlock x:Name="Info" VerticalAlignment="Center" Foreground="#51655F" TextTrimming="CharacterEllipsis"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Click="ScrollVertical" Width="106">纵向长截图</Button>
+        <Button Click="ScrollHorizontal" Width="106">横向长截图</Button>
+      </StackPanel>
+    </Grid>
   </Grid>
 </Window>
