@@ -19,19 +19,52 @@ public partial class SaveWindow : Window
     private bool? scrollAxis;
     private bool adjusting;
 
+    private static void ConfigureEditor(TextBox field)
+    {
+        // With a selection, End can collapse to its start before an IME commit.
+        field.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
+                field.SelectionStart == field.SelectionEnd) return;
+            int end = field.Text?.Length ?? 0;
+            field.SelectionStart = field.SelectionEnd = field.CaretIndex = end;
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+
+        var menu = new ContextMenu();
+        MenuItem Add(string label, Action execute)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => execute();
+            menu.Items.Add(item);
+            return item;
+        }
+        var undo = Add("撤销", field.Undo);
+        var redo = Add("重做", field.Redo);
+        menu.Items.Add(new Separator());
+        var cut = Add("剪切", field.Cut);
+        var copy = Add("复制", field.Copy);
+        var paste = Add("粘贴", field.Paste);
+        var delete = Add("删除", () => field.SelectedText = "");
+        menu.Items.Add(new Separator());
+        var select = Add("全选", field.SelectAll);
+        menu.Opening += (_, _) =>
+        {
+            undo.IsEnabled = field.CanUndo;
+            redo.IsEnabled = field.CanRedo;
+            cut.IsEnabled = delete.IsEnabled = field.CanCut;
+            copy.IsEnabled = field.CanCopy;
+            paste.IsEnabled = field.CanPaste;
+            select.IsEnabled = !string.IsNullOrEmpty(field.Text);
+        };
+        field.ContextMenu = menu;
+    }
+
     public SaveWindow()
     {
         InitializeComponent();
-        // With a selection, End can collapse to its start before an IME commit.
-        foreach (var field in new[] { Folder, Stem })
-            field.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
-            {
-                if (e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
-                    field.SelectionStart == field.SelectionEnd) return;
-                int end = field.Text?.Length ?? 0;
-                field.SelectionStart = field.SelectionEnd = field.CaretIndex = end;
-                e.Handled = true;
-            }, RoutingStrategies.Tunnel);
+        ConfigureEditor(Folder);
+        ConfigureEditor(Stem);
         Record.IsVisible = RecordingToolbar.Available;
         if (DesktopCapture.UsesPortal)
         {
@@ -61,8 +94,12 @@ public partial class SaveWindow : Window
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
         Format.ItemsSource = new[] { "PNG", "JPEG", "PDF" };
         Format.SelectedIndex = Math.Max(0, Array.IndexOf(Extensions, history.LastFormat));
-        Recent.ItemsSource = history.Recent.ToArray();
-        Folder.TextChanged += (_, _) => ToolTip.SetTip(Folder, Folder.Text);
+        RefreshPlaces();
+        Folder.TextChanged += (_, _) =>
+        {
+            ToolTip.SetTip(Folder, Folder.Text);
+            UpdateFavorite();
+        };
         Format.SelectionChanged += (_, _) => UpdatePreview();
         PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
@@ -116,9 +153,72 @@ public partial class SaveWindow : Window
         catch (Exception ex) { Report(ex.Message); }
     }
 
+    private static readonly StringComparer FolderComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private string CurrentFolder => Path.TrimEndingDirectorySeparator((Folder.Text ?? "").Trim());
+
+    private static bool SameFolder(string? path, string current) =>
+        !string.IsNullOrWhiteSpace(path) && FolderComparer.Equals(Path.TrimEndingDirectorySeparator(path), current);
+
+    private void UpdateFavorite() =>
+        Favorite.Content = history.Favorites.Any(path => SameFolder(path, CurrentFolder)) ? "取消收藏" : "收藏";
+
+    private void RefreshPlaces()
+    {
+        var entries = new List<ComboBoxItem>();
+        var seen = new HashSet<string>(FolderComparer);
+        foreach (var path in history.Favorites.Concat(history.Recent))
+        {
+            if (string.IsNullOrWhiteSpace(path) || !seen.Add(Path.TrimEndingDirectorySeparator(path))) continue;
+            var label = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            var category = history.Favorites.Contains(path, FolderComparer) ? "收藏" : "最近";
+            var item = new ComboBoxItem { Content = $"{category} · {(label.Length == 0 ? path : label)}", Tag = path };
+            ToolTip.SetTip(item, path);
+            entries.Add(item);
+        }
+        Recent.ItemsSource = entries;
+        UpdateFavorite();
+    }
+
+    private void ToggleFavorite(object? sender, RoutedEventArgs e)
+    {
+        var path = CurrentFolder;
+        var before = history.Favorites.ToList();
+        bool removed = history.Favorites.RemoveAll(p => SameFolder(p, path)) > 0;
+        if (!removed)
+        {
+            if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path))
+            {
+                Report("请先选择可用的完整目录。");
+                return;
+            }
+            history.Favorites.Insert(0, path);
+        }
+        try { history.Persist(); }
+        catch (Exception ex)
+        {
+            history.Favorites = before;
+            Report("收藏更新失败。" + ex.Message);
+            return;
+        }
+        RefreshPlaces();
+        Report(removed ? "已取消收藏" : "已收藏当前目录");
+    }
+
+    private void UseDesktop(object? sender, RoutedEventArgs e)
+    {
+        var path = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (Directory.Exists(path)) Folder.Text = path;
+        else Report("未找到桌面目录，请点击更改选择保存路径。");
+    }
+
     private void SelectRecent(object? sender, SelectionChangedEventArgs e)
     {
-        if (Recent.SelectedItem is string path) Folder.Text = path;
+        if (Recent.SelectedItem is not ComboBoxItem { Tag: string path }) return;
+        Folder.Text = path;
+        Recent.SelectedIndex = -1;
+        Report(Directory.Exists(path) ? "" : "目录不可用，请更改路径或取消收藏。");
     }
 
     private bool canReactivate;
@@ -411,7 +511,7 @@ public partial class SaveWindow : Window
         try
         {
             history.Remember(folder, extension);
-            Recent.ItemsSource = history.Recent.ToArray();
+            RefreshPlaces();
             Report("已保存   " + Path.GetFileName(path));
         }
         catch (Exception) { Report("图片已保存，目录记录写入失败。"); }
@@ -557,6 +657,23 @@ public partial class SaveWindow : Window
         var restored = ImageSaveHistory.Load();
         if (restored.LastFolder != folder || restored.LastFormat != ".jpg" || restored.Recent.Count != 1)
             throw new Exception("Save history did not persist");
+        var bookmark = Directory.CreateDirectory(Path.Combine(output, "临时收藏")).FullName;
+        Folder.Text = bookmark + Path.DirectorySeparatorChar;
+        ToggleFavorite(null, new RoutedEventArgs());
+        var added = ImageSaveHistory.Load();
+        if (!added.Favorites.SequenceEqual([bookmark]) || added.LastFolder != folder ||
+            added.LastFormat != ".jpg" || !added.Recent.SequenceEqual([folder]))
+            throw new Exception("Favorite changed export history");
+        Folder.Text = folder;
+        Recent.SelectedIndex = 0;
+        if (Folder.Text != bookmark) throw new Exception("Cannot recall favorite");
+        Directory.Delete(bookmark);
+        ToggleFavorite(null, new RoutedEventArgs());
+        ToggleFavorite(null, new RoutedEventArgs());
+        if (ImageSaveHistory.Load().Favorites.Count != 0) throw new Exception("Missing favorite was retained");
+        Recent.SelectedIndex = 0;
+        if (Folder.Text != folder) throw new Exception("Cannot recall last folder");
+        Console.WriteLine("PASS favorite, history and offline path removal");
         using var shot = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
         shot.Render(this);
         shot.Save(Path.Combine(output, "window.png"), new PngBitmapEncoderOptions());

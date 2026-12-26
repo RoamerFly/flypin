@@ -62,6 +62,43 @@ with sp.Popen(["./FlyPin.Save",home/"sample.png"]) as app:
         keys("End")
         keys(*"shijie","space")
         assert selection()=="你好世界"
+
+        def menu(*path):
+            ui.move(x+w-332,y+245)
+            ui.button(3,1)
+            ui.button(3,0)
+            ui.flush(.3)
+            keys(*path,"Return")
+
+        def clipboard(value):
+            sp.run(["xclip","-selection","clipboard","-i"],input=value.encode(),check=True)
+            ui.flush(.15)
+
+        def empty():
+            clipboard("no selection")
+            assert selection()=="no selection"
+
+        keys("End")
+        menu("End")  # Select all
+        clipboard("before cut")
+        menu("End","Up","Up","Up","Up")
+        assert sp.check_output(["xclip","-selection","clipboard","-o"],timeout=3).decode()=="你好世界"
+        empty()
+        menu("Home")  # Undo cut
+        assert selection()=="你好世界"
+        menu("Home","Down")  # Redo
+        empty()
+        clipboard("你好世界")
+        menu("End")  # Paste, last enabled action in an empty field
+        assert selection()=="你好世界"
+        clipboard("before copy")
+        menu("End","Up","Up","Up")  # Copy
+        assert sp.check_output(["xclip","-selection","clipboard","-o"],timeout=3).decode()=="你好世界"
+        menu("End","Up")  # Delete
+        empty()
+        menu("Home")
+        assert selection()=="你好世界"
+        print("PASS menu select cut undo redo paste copy delete")
         ui.click(x+w-150,y+h-44)
         ui.flush(.8)
         assert original.read_bytes()==b"existing" and len(list(Path.cwd().glob("*.png")))==2

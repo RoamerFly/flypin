@@ -22,6 +22,10 @@ public class ImageSaveHistory
         LastFolder=folder;LastFormat=format;
         Recent.RemoveAll(p=>string.Equals(p,folder,Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
         Recent.Insert(0,folder);Recent=Recent.Take(6).ToList();
+        Persist();
+    }
+    internal void Persist()
+    {
         Directory.CreateDirectory(Portable.Data);
         string temp=FilePath+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {

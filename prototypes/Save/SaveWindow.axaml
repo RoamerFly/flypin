@@ -52,7 +52,11 @@
           <TextBox x:Name="Folder" PlaceholderText="选择保存目录" Margin="0,0,8,0"/>
           <Button Grid.Column="1" Click="ChooseFolder">更改</Button>
         </Grid>
-        <ComboBox x:Name="Recent" HorizontalAlignment="Stretch" PlaceholderText="最近使用的目录" SelectionChanged="SelectRecent"/>
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Height="34">
+          <ComboBox x:Name="Recent" HorizontalAlignment="Stretch" PlaceholderText="收藏和最近目录" SelectionChanged="SelectRecent"/>
+          <Button Grid.Column="1" Padding="10,4" Click="UseDesktop">桌面</Button>
+          <Button Grid.Column="2" Padding="10,4" Width="76" x:Name="Favorite" Click="ToggleFavorite">收藏</Button>
+        </Grid>
         <TextBlock Classes="label" Margin="0,10,0,0" Text="文件名"/>
         <Grid ColumnDefinitions="*,94">
           <TextBox x:Name="Stem" Margin="0,0,8,0"/>

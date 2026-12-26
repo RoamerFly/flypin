@@ -1,0 +1,78 @@
+"""Check portable favorite paths and the real desktop shortcut on private X11."""
+from pathlib import Path
+import subprocess as sp
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+import office_x11 as ui
+
+
+home = ui.launch()
+desktop = home/"Desktop"
+desktop.mkdir()
+(home/"config").mkdir(exist_ok=True)
+(home/"config/user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/Desktop"\n')
+app = Path.cwd()
+sample = home/"source.png"
+Image.new("RGB",(94,36),"orange").save(sample)
+
+
+def history():
+    xml = ET.parse(app/"env/data/image-save.xml")
+    return (xml.findtext("LastFolder"),[p.text for p in xml.findall("Favorites/string")],
+            [p.text for p in xml.findall("Recent/string")])
+
+
+def keys(*names):
+    sp.run(["xdotool","key","--delay","85",*names],check=True,timeout=5)
+    ui.flush(.3)
+
+
+for stage in range(3):
+    with sp.Popen(["./FlyPin.Save",sample]) as process:
+        try:
+            editor,w,h,x,y = ui.window("保存图片")
+            ui.flush(.8)
+            sp.run(["xdotool","windowfocus",str(editor)],check=True)
+
+            def click(right,top=160):
+                ui.click(x+w-right,y+top)
+                ui.flush(.3)
+
+            def check(path):
+                click(240,115)
+                keys("ctrl+a","ctrl+c")
+                actual = sp.check_output(["xclip","-selection","clipboard","-o"],timeout=3).decode()
+                print(stage,path,actual,history())
+                assert actual==str(path)
+
+            if stage==0:
+                check(app)
+                click(135)
+                check(desktop)
+                click(60)
+                print(history())
+                assert history()==(str(app),[str(desktop)],[])
+            elif stage==1:
+                check(app)
+                click(210)
+                keys("Down","Return")
+                check(desktop)
+                click(150,h-44)
+                saved, = desktop.glob("FlyPin_*.png")
+                with Image.open(saved) as img:
+                    assert img.size==(94,36)
+                assert history()==(str(desktop),[str(desktop)],[str(desktop)])
+                click(60)
+                assert history()==(str(desktop),[],[str(desktop)])
+            else:
+                check(desktop)
+                keys("BackSpace")
+                click(60)
+                assert history()==(str(desktop),[],[str(desktop)])
+                click(210)
+                keys("Down","Return")
+                check(desktop)
+                print("PASS desktop add restart choose save remove restart invalid recent")
+        finally:
+            process.terminate()
