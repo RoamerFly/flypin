@@ -95,6 +95,17 @@ if __name__ == "__main__":
     interfaces = {item.name for item in Gio.DBusNodeInfo.new_for_xml(xml).interfaces}
     for name in ("Screenshot", "ScreenCast", "GlobalShortcuts", "RemoteDesktop"):
         print(name, PREFIX + name in interfaces)
+    if PREFIX + "GlobalShortcuts" in interfaces:
+        session = request("GlobalShortcuts", "CreateSession", "(a{sv})", (),
+                          {"session_handle_token": V("s", token())})["session_handle"]
+        try:
+            shortcuts = request("GlobalShortcuts", "ListShortcuts", "(oa{sv})", (session,), {})
+            assert "shortcuts" in shortcuts
+            print("P01 PASS shortcut session and listing; binding untested")
+        finally:
+            call(session, PREFIX + "Session", "Close")
+    else:
+        print("P01 BLOCKED GlobalShortcuts interface unavailable")
     for attempt in range(2):
         screencast()
     print("P02 PASS repeated ScreenCast negotiation; no stream acquisition asserted")
