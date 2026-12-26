@@ -30,7 +30,9 @@ internal sealed class PinWindow : Window
         bitmap = snapshot;
         id = restoredId ?? Guid.NewGuid();
         persisted = restoredId.HasValue;
-        Title = "FlyPin 贴图";
+        // A remapped GNOME surface gets a new compositor identity. Give its
+        // replacement an opaque label which never contains the image path.
+        Title = DesktopCapture.UsesPortal ? $"FlyPin 贴图 · {id.ToString("N")[..12]}" : "FlyPin 贴图";
         WindowDecorations = WindowDecorations.None;
         if (OperatingSystem.IsLinux()) WaylandProperties.SetAppId(this, "org.flypin.pin");
         Topmost = true;
@@ -144,16 +146,19 @@ internal sealed class PinWindow : Window
 
     internal void Recover(int index)
     {
-        // A click through the pin can raise a different toplevel. Wayland
-        // Activate() alone is not guaranteed to bring this surface back.
-        bool remap = !IsHitTestVisible &&
-            PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland";
+        bool wasPassing = !IsHitTestVisible;
+        bool wayland = PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland";
+        // KWin recalculates focus in place with the pin-above rule. A new
+        // mapping instead asks the compositor to pick a new position.
+        bool kde = (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "")
+            .Split(':').Contains("KDE", StringComparer.OrdinalIgnoreCase);
+        bool remap = wasPassing && wayland && !kde;
         if (!IsHitTestVisible) PinInput.SetPassThrough(this, false);
         if (remap) Hide();
         IsHitTestVisible = true;
         Opacity = 1;
         WindowState = WindowState.Normal;
-        Center(index);
+        if (!wayland || !wasPassing) Center(index);
         Show();
         Activate();
         Focus();

@@ -49,4 +49,3 @@ GLib.io_add_watch(sys.stdin, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, request)
 GLib.timeout_add(100, ready)
 Gtk.main()
 print("GTK left presses", presses, file=sys.stderr)
-

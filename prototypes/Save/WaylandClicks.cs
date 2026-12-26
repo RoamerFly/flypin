@@ -185,6 +185,17 @@ internal static class WaylandClicks
             pin.Recover(0);
             await Check("restored", 2, 1);
             Console.WriteLine("PASS stationary Wayland clicks pin / independent GTK / pin");
+            await Drag(pin, point);
+            var moved = await RedCenter();
+            if (Math.Abs(moved.X - point.X - 96) > 3 || Math.Abs(moved.Y - point.Y - 60) > 3)
+                throw new IOException($"Unexpected visual drag {point} -> {moved}");
+            point = moved;
+            pin.PassThrough();
+            if (pin.IsHitTestVisible) throw new IOException("Moved pin did not accept pass-through");
+            await Check("moved-through", 3, 2);
+            pin.Recover(0);
+            await Check("moved-restored", 4, 2);
+            Console.WriteLine("PASS moved Wayland pin retained its position across input changes");
         }
         finally
         {
