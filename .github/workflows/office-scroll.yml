@@ -28,4 +28,6 @@ jobs:
           FLYPIN_WRITER_LAYOUT=paged /usr/bin/python3 -B prototypes/Save/verify_writer.py /tmp/writer-app
 
       - name: Check frozen rows and columns using the Calc scrollbar and wheel
-        run: /usr/bin/python3 -Bu prototypes/Save/verify_calc.py /tmp/writer-app
+        run: |
+          /usr/bin/python3 -Bu prototypes/Save/verify_calc.py /tmp/writer-app
+          FLYPIN_CALC_LAYOUT=varied /usr/bin/python3 -Bu prototypes/Save/verify_calc.py /tmp/writer-app

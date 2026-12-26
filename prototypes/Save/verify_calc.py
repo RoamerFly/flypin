@@ -1,4 +1,5 @@
 """Verify FlyPin against a frozen Calc sheet and a separate full-size X11 capture."""
+import os
 from pathlib import Path
 import subprocess as sp
 import time
@@ -31,6 +32,14 @@ def sheet_fixture(pipe):
     cells.CharFontName = "Liberation Sans"
     cells.Columns.Width = 2540
     cells.Rows.Height = 635
+    if os.getenv("FLYPIN_CALC_LAYOUT")=="varied":
+        # Hundredths of a millimetre. Make the frozen column wider than
+        # one third of the selection and vary the remaining grid distances.
+        cells.Columns.getByIndex(0).Width=6100
+        for i,size in enumerate((1840,3490,2400,3870)):
+            cells.Columns.getByIndex(i+1).Width=size
+        for i,size in enumerate((475,805,635,740,750,465,535,615,805,555,555,735)):
+            cells.Rows.getByIndex(i+1).Height=size
     for name,color in [("A1:A100",0xf2c659),("A1:AN1",0x33bdac),("A1",0xcf82a5)]:
         sheet.getCellRangeByName(name).CellBackColor = color
     ctl = doc.CurrentController
@@ -69,10 +78,13 @@ def test(doc, window):
         stride = reference.width*3
         def locate():
             sample = orient(view(),horizontal)
-            block = sample.crop((0,150,sample.width,sample.height-8)).tobytes()
-            offset = reference.tobytes().find(block)
-            assert offset>=0 and offset%stride==0, (axis,mode,offset)
-            delta = offset//stride-150
+            # Start inside the moving body even with a wide frozen column.
+            start = 270 if horizontal else 150
+            block = sample.crop((0,start,sample.width,sample.height-8)).tobytes()
+            raw = reference.tobytes()
+            offset = raw.find(block)
+            assert offset>=0 and offset%stride==0 and raw.rfind(block)==offset, (axis,mode,offset)
+            delta = offset//stride-start
             print("view",axis,mode,delta)
             return delta
         ui.x.XSetInputFocus(ui.d,window,2,0)
