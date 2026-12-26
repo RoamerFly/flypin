@@ -189,19 +189,20 @@ internal sealed class PinWindow : Window
         report("已开启鼠标穿透，点击主窗口的“找回贴图”恢复。");
     }
 
-    internal async Task CopyBitmap()
+    internal Task CopyBitmap() => PublishBitmap(this, Png());
+
+    internal static async Task PublishBitmap(Window sender, byte[] bytes)
     {
-        var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
-        if (PinInput.IsGnomeWayland(this))
+        var clipboard = sender.Clipboard ?? throw new IOException("无法连接剪贴板。");
+        if (PinInput.IsGnomeWayland(sender))
         {
-            await GnomeClipboard.Publish("image/png", Png());
+            await GnomeClipboard.Publish("image/png", bytes);
             return;
         }
-        if (PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
+        if (sender.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
         {
             // A clipboard manager may read the image before the paste target
             // connects. Serve immutable encoded bytes for every request.
-            var bytes = Png();
             var item = new DataTransferItem();
             item.Set(DataFormat.Bitmap, () =>
             {
@@ -213,7 +214,7 @@ internal sealed class PinWindow : Window
             await clipboard.SetDataAsync(transfer);
             return;
         }
-        using var stream = new MemoryStream(Png());
+        using var stream = new MemoryStream(bytes);
         await clipboard.SetBitmapAsync(new Bitmap(stream));
     }
 

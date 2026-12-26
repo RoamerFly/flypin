@@ -106,6 +106,7 @@ public partial class SaveWindow : Window
     }
 
     private GlobalShortcut? shortcut;
+    internal Action? CaptureDialog { get; set; }
     private bool capturing, closed;
 
     private async void CopyCaptureCommand(object? sender, RoutedEventArgs e)
@@ -140,7 +141,13 @@ public partial class SaveWindow : Window
 
     internal async void ActivateEditor(bool capture, bool? horizontal = null)
     {
-        if (closed || capturing) return;
+        if (closed) return;
+        if (capture && horizontal == null && CaptureDialog is { } snapshot)
+        {
+            snapshot();
+            return;
+        }
+        if (capturing) return;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         if (!capture) { Show(); Activate(); return; }
         try { await Capture(horizontal: horizontal); }

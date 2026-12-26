@@ -60,7 +60,7 @@ internal static class RecordingRecovery
         return results.OrderByDescending(s => s.Date).ToArray();
     }
 
-    internal static async Task<string?> Choose(Window owner, Session[] entries)
+    internal static async Task<string?> Choose(SaveWindow owner, Session[] entries)
     {
         var list = new ComboBox { ItemsSource = entries, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var complete = new CheckBox { Content = "只导出完整片段，跳过中断部分" };
@@ -69,7 +69,7 @@ internal static class RecordingRecovery
         var cancel = new Button { Content = "取消", IsCancel = true };
         var save = new Button { Content = "恢复并保存", IsDefault = true, Foreground = Brushes.White,
             Background = Brush.Parse("#007563") };
-        var dialog = new Window { Title = "恢复录屏", Width = 540, SizeToContent = SizeToContent.Height,
+        var dialog = new Window { Title = "恢复录屏 · F1 截图并复制", Width = 540, SizeToContent = SizeToContent.Height,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(22), Spacing = 12, Children = {
                 new TextBlock { Text = "选择未完成的录屏", FontSize = 18, FontWeight = FontWeight.SemiBold },
@@ -85,14 +85,48 @@ internal static class RecordingRecovery
         }
         Update();
         list.SelectionChanged += (_, _) => Update();
-        dialog.Closing += (_, e) => e.Cancel = busy;
+        bool selecting = false;
+        async void Snapshot()
+        {
+            if (selecting || busy || !dialog.IsVisible) return;
+            selecting = true;
+            string title = dialog.Title ?? "恢复录屏";
+            try
+            {
+                // Keep the failing dialog on screen. The editor and its source
+                // must remain untouched until the recovery flow finishes.
+                var screen = dialog.Screens.ScreenFromWindow(dialog) ?? dialog.Screens.Primary
+                    ?? throw new IOException("找不到弹窗所在屏幕。");
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                using var frame = await DesktopCapture.Grab(screen.Bounds,
+                    OperatingSystem.IsMacOS() && !screen.IsPrimary, limit.Token);
+                if (frame == null || !dialog.IsVisible) return;
+                var region = await RegionPicker.Select(frame, screen.Bounds.Position);
+                if (region is not PixelRect r || !dialog.IsVisible) return;
+                using var part = new SkiaSharp.SKBitmap();
+                if (!frame.ExtractSubset(part, new SkiaSharp.SKRectI(r.X, r.Y, r.Right, r.Bottom)))
+                    throw new IOException("截图选区不可用。");
+                using var png = part.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                await PinWindow.PublishBitmap(dialog, png.ToArray());
+                dialog.Title = title.Split("  |  ")[0] + "  |  已复制截图";
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { dialog.Title = title.Split("  |  ")[0] + "  |  " + error.Message; }
+            finally
+            {
+                selecting = false;
+                if (dialog.IsVisible) dialog.Activate();
+            }
+        }
+        dialog.Closing += (_, e) => e.Cancel = busy || selecting;
         cancel.Click += (_, _) => { if (!busy) dialog.Close(); };
         dialog.KeyDown += (_, e) => {
-            if (e.Key == Key.Escape && !busy) { e.Handled = true; dialog.Close(); }
+            if (e.Key == Key.F1) { e.Handled = true; Snapshot(); return; }
+            if (e.Key == Key.Escape && !busy && !selecting) { e.Handled = true; dialog.Close(); }
         };
         save.Click += async (_, _) =>
         {
-            if (busy || list.SelectedItem is not Session entry) return;
+            if (busy || selecting || list.SelectedItem is not Session entry) return;
             bool sealedOnly = complete.IsVisible && complete.IsChecked == true;
             busy = true;
             list.IsEnabled = cancel.IsEnabled = complete.IsEnabled = save.IsEnabled = false;
@@ -107,13 +141,15 @@ internal static class RecordingRecovery
             {
                 status.Foreground = Brush.Parse("#97371B");
                 status.Text = ex.Message;
-                dialog.Title = "恢复录屏 · 未完成";
+                dialog.Title = "恢复录屏 · 未完成 · F1 截图并复制";
                 busy = false;
                 list.IsEnabled = cancel.IsEnabled = complete.IsEnabled = save.IsEnabled = true;
                 if (complete.IsVisible) complete.Focus();
             }
         };
-        return await dialog.ShowDialog<string?>(owner);
+        owner.CaptureDialog = Snapshot;
+        try { return await dialog.ShowDialog<string?>(owner); }
+        finally { owner.CaptureDialog = null; }
     }
 
     internal static async Task<string> Export(Session entry, bool sealedOnly)

@@ -318,6 +318,39 @@ if os.getenv("FLYPIN_XVFB_TEST") == "1" or Path("env/bin/ffmpeg").is_file():
         click_dialog(recovery())
         w,h,l,top = window("恢复录屏 · 未完成")
         assert damaged == snapshot() and len(list(out.glob("FlyPin_恢复_*.mp4"))) == 1
+        # F1 in a failed recovery must keep the actual error visible in the
+        # frozen frame. Compare a crop with a separate X11 read and GTK paste.
+        key(0xffbe)
+        window("选择截图区域")
+        key(0xff1b)
+        w,h,l,top = window("恢复录屏 · 未完成")
+        move(l+10,top+10)
+        time.sleep(.4)
+        expected = sp.check_output(["ffmpeg","-nostdin","-v","error","-f","x11grab",
+            "-draw_mouse","0","-video_size",f"{w}x{h}","-i",f"{os.environ['DISPLAY']}+{l},{top}",
+            "-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=10)
+        key(0xffbe)
+        window("选择截图区域")
+        move(l+w,top+h)
+        button(1)
+        move(l,top)
+        button(0)
+        window("已复制截图")
+        pasted = sp.check_output(["/usr/bin/python3","-c","""
+import gi,sys
+gi.require_version("Gtk","3.0")
+gi.require_version("Gdk","3.0")
+from gi.repository import Gdk,Gtk
+from PIL import Image
+data=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_image()
+assert data, "GTK clipboard empty"
+mode="RGBA" if data.get_has_alpha() else "RGB"
+image=Image.frombytes(mode,(data.get_width(),data.get_height()),data.get_pixels(),"raw",mode,data.get_rowstride())
+assert image.size==tuple(map(int,sys.argv[1:])),image.size
+sys.stdout.buffer.write(image.convert("RGB").tobytes())
+""",str(w),str(h)],env=dict(os.environ,GDK_BACKEND="x11"),timeout=10)
+        assert pasted == expected and snapshot()==damaged, sum(a!=b for a,b in zip(expected,pasted))
+        print("PASS recovery error F1, Escape, F1, external GTK exact crop",w,h,flush=True)
         key(0x20)  # focus moves to the complete-only checkbox on failure
         click_dialog(window("恢复录屏 · 未完成"))
         wait_export(2)

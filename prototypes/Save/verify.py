@@ -18,7 +18,7 @@ def run(dll, root):
     if "--external" in sys.argv:
         probe = root / "独立窗口"
         try:
-            subprocess.run([*launch, "--external-smoke", source, probe], timeout=86, check=True)
+            subprocess.run([*launch, "--external-smoke", source, probe], timeout=120, check=True)
         finally:
             if (probe / "external.txt").exists():
                 print((probe / "external.txt").read_text(encoding="utf8"))

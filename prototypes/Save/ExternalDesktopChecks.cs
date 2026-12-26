@@ -3,6 +3,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Avalonia.Interactivity;
 
 namespace FlyPin.Desktop;
@@ -122,6 +125,55 @@ public partial class SaveWindow
             Stem.Text = "foreground";
             WriteImage();
             Trace($"PASS foreign foreground F1 and Enter captured native target {source.Width}x{source.Height}");
+
+            // Missing session.lock must fail before invoking any recording backend.
+            var dir = Directory.CreateDirectory(Path.Combine(folder, ".FlyPin-" + Guid.NewGuid().ToString("N")));
+            var clip = Path.Combine(dir.FullName, "clip-000000-0000000001.mkv");
+            File.WriteAllBytes(clip, [42]);
+            var before = source;
+            capturing = true;
+            try
+            {
+                var result = RecordingRecovery.Choose(this, RecordingRecovery.Find(folder));
+                var dialog = lifetime.Windows.Single(w => w.Title?.StartsWith("恢复录屏") == true);
+                await WaitFor(() => dialog.IsActive, "recovery dialog");
+                var save = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitFor(() => dialog.Title!.Contains("未完成"), "incomplete recording error");
+                if (!dialog.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "录屏目录不完整。"))
+                    throw new IOException("Unexpected recording failure");
+                foreach (bool cancel in new[] { true, false })
+                {
+                    await Task.Delay(650);
+                    ShortcutChecks.TestKey(0x70, 0x3b, 0x7a);
+                    await WaitFor(() => lifetime.Windows.Any(w => w.Content is RegionPicker && w.IsActive), "error F1");
+                    await Task.Delay(650);
+                    if (cancel) ShortcutChecks.TestKey(0x1b, 0x01, 0x35);
+                    else ShortcutChecks.TestKey(0x0d, 0x1c, 0x24);
+                    await WaitFor(() => dialog.IsActive && lifetime.Windows.All(w => w.Content is not RegionPicker)
+                        && (cancel || dialog.Title!.Contains("已复制截图")), "return to error");
+                    if (result.IsCompleted || source != before || !dialog.Title!.Contains("未完成") ||
+                        !File.ReadAllBytes(clip).SequenceEqual(new byte[] { 42 }))
+                        throw new IOException("Screenshot modified recovery state");
+                    Trace("PASS recovery error F1 " + (cancel ? "cancel" : "copy"));
+                }
+                using var read = await dialog.Clipboard!.TryGetBitmapAsync() ?? throw new IOException("No dialog bitmap");
+                using var stream = new MemoryStream();
+                read.Save(stream, new PngBitmapEncoderOptions());
+                using var bitmap = SkiaSharp.SKBitmap.Decode(stream.ToArray());
+                int rust = 0, green = 0;
+                foreach (var c in bitmap.Pixels)
+                {
+                    if (Math.Abs(c.Red - 151) < 28 && Math.Abs(c.Green - 55) < 28 && Math.Abs(c.Blue - 27) < 28) rust++;
+                    if (c.Red < 28 && Math.Abs(c.Green - 117) < 28 && Math.Abs(c.Blue - 99) < 28) green++;
+                }
+                Trace($"Recovery screenshot {bitmap.Width}x{bitmap.Height} error={rust} button={green}");
+                if (rust < 10 || green < 250) throw new IOException("Missing error or button in clipboard");
+                dialog.Close();
+                if (await result != null || CaptureDialog != null) throw new IOException("Modal capture still registered");
+                Trace("PASS recovery error pixels and cleanup");
+            }
+            finally { capturing = false; }
         }
         finally
         {
