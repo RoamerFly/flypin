@@ -306,7 +306,10 @@ try
 catch (Exception error) when (restoring)
 {
     // Keep protocol diagnostics independent of stderr encoding and FFmpeg logs.
-    if (error is InvalidDataException) Console.WriteLine("INVALID_CLIP");
+    if (error is OutputVolumeFullException || error is IOException io &&
+        (OperatingSystem.IsWindows() ? (io.HResult & 0xffff) is 39 or 112 : io.HResult == 28))
+        Console.WriteLine("VOLUME_FULL");
+    else if (error is InvalidDataException) Console.WriteLine("INVALID_CLIP");
     Console.Error.WriteLine(error.Message);
     return 5;
 }

@@ -137,7 +137,8 @@ internal sealed class ClipStore : IDisposable
             var output = process.StandardOutput.ReadToEndAsync();
             await RecorderProcess.WaitForOutput(process, target);
             var last = (await output).Split('\n').LastOrDefault(line => line.StartsWith("frame="));
-            if (process.ExitCode != 0 || last == null || !int.TryParse(last[6..], out int actual) || actual != frames)
+            if (process.ExitCode != 0) throw new IOException("无法转换录制片段。");
+            if (last == null || !int.TryParse(last[6..], out int actual) || actual != frames)
                 throw new InvalidDataException("录屏片段不完整，原件已保留。");
             return normalized;
         }

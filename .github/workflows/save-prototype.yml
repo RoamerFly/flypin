@@ -48,6 +48,7 @@ jobs:
             volume=$(mktemp -d)
             sudo mount -t tmpfs -o size=4M,nosuid,nodev,noexec tmpfs "$volume"
             trap 'sudo umount "$volume" && rmdir "$volume"' EXIT
+            FLYPIN_LIMITED_TMPFS="$volume" python tests/verify_recovery_write_limit.py /tmp/save-linux
             FLYPIN_LIMITED_TMPFS="$volume" xvfb-run -a python prototypes/Save/verify_recovery.py /tmp/save-linux /usr/bin/ffmpeg
           )
           python prototypes/Save/verify_drag.py /tmp/save-linux /tmp/flypin-recorder /usr/bin/ffmpeg

@@ -35,6 +35,7 @@ internal static class RecordingRecovery
         (File.Exists(RecordingToolbar.Backend) && File.Exists(Path.Combine(AppContext.BaseDirectory,
             "env", "bin", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg")));
 
+    private const string VolumeFull = "保存目录空间不足。请释放空间后重试，原始片段已保留。";
     internal const string InvalidClip = "录屏片段未通过校验，原件已保留。请检查片段是否完整和磁盘空间，必要时换回完整备份后重试。";
 
     internal sealed record Session(string Path, DateTime Date, int Complete, int Pending, long Bytes)
@@ -162,7 +163,7 @@ internal static class RecordingRecovery
         catch (IOException e) when (OperatingSystem.IsWindows()
             ? (e.HResult & 0xffff) is 39 or 112 : e.HResult == 28)
         {
-            throw new IOException("保存目录空间不足。请释放空间后重试，原始片段已保留。", e);
+            throw new IOException(VolumeFull, e);
         }
     }
 
@@ -207,11 +208,13 @@ internal static class RecordingRecovery
                 {
                     await worker.StandardInput.WriteLineAsync("recover");
                     var restored = await worker.StandardOutput.ReadLineAsync();
+                    if (restored == "VOLUME_FULL") throw new IOException(VolumeFull);
                     if (restored?.StartsWith("RECOVERED ", StringComparison.Ordinal) != true)
                         throw new IOException("中断片段无法解码，原件已保留。可尝试只导出完整片段。");
                 }
                 await worker.StandardInput.WriteLineAsync("export");
                 var response = await worker.StandardOutput.ReadLineAsync();
+                if (response == "VOLUME_FULL") throw new IOException(VolumeFull);
                 if (response == "INVALID_CLIP")
                 {
                     await worker.WaitForExitAsync();

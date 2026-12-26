@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 
+internal sealed class OutputVolumeFullException() : IOException("录制输出卷已满。");
+
 // Linux test backend. The recorders must stop even on SIGKILL of the client.
 internal static class RecorderProcess
 {
@@ -59,5 +61,20 @@ internal static class RecorderProcess
                 throw new TimeoutException("Recorder output stalled");
         }
         await exited;
+        // Check before the caller deletes the partial output and frees its blocks.
+        if (process.ExitCode != 0)
+        {
+            long free;
+            try
+            {
+                string location = Path.GetDirectoryName(Path.GetFullPath(path))!;
+                free = new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(location)! : location).AvailableFreeSpace;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return; // Leave the encoder failure to the caller if volume info is unavailable.
+            }
+            if (free == 0) throw new OutputVolumeFullException();
+        }
     }
 }
