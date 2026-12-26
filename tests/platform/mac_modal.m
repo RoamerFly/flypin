@@ -7,7 +7,7 @@ static void check(BOOL ready, const char *label) {
     }
 }
 
-@interface DialogProbe : NSObject
+@interface DialogProbe : NSPanel
 @property(strong) NSWindow *question;
 @property(strong) NSTextView *field;
 @property(strong) NSAlert *error;
@@ -15,6 +15,9 @@ static void check(BOOL ready, const char *label) {
 @end
 
 @implementation DialogProbe
+// AppKit filters action targets outside the active modal window.
+- (BOOL)worksWhenModal { return YES; }
+
 - (void)capture:(id)sender {
     check(NSApp.modalWindow == self.error.window, "missing error dialog");
     self.activations++;
@@ -51,8 +54,10 @@ static void check(BOOL ready, const char *label) {
     self.error.messageText = @"保存目录不可写";
     [self.error addButtonWithTitle:@"确定"];
     NSMenu *menu = [NSMenu new];
+    menu.autoenablesItems = NO;
     NSMenuItem *item = [menu addItemWithTitle:@"再次截图" action:@selector(capture:) keyEquivalent:@""];
     item.target = self;
+    item.enabled = YES;
     [NSRunLoop.currentRunLoop addTimer:[NSTimer timerWithTimeInterval:0.3 repeats:NO block:^(NSTimer *timer) {
         [menu performActionForItemAtIndex:0];
         check(self.activations == 1, "one menu action");
@@ -72,7 +77,9 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp finishLaunching];
-        [[DialogProbe new] run];
+        DialogProbe *probe = [[DialogProbe alloc] initWithContentRect:NSMakeRect(0,0,40,40)
+            styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        [probe run];
     }
     return 0;
 }
