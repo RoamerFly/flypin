@@ -200,6 +200,8 @@ internal class Program : Application
                         }
                     }
                     window.Verify(Path.GetFullPath(args[2]), opened);
+                    if (args[0] == "--smoke" && Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTIONS") == "1")
+                        SaveWindow.VerifyMovedPlaces(args[1], Path.GetFullPath(args[2]));
                     desktop.Shutdown(0);
                 }
                 catch (Exception ex)

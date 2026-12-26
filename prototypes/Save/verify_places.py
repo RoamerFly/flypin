@@ -28,7 +28,11 @@ def keys(*names):
     ui.flush(.3)
 
 
-for stage in range(4):
+for stage in range(5):
+    if stage==4:
+        original_app = app
+        app = app.rename(home/"移动后的 FlyPin")
+        data = app/"env/data"
     if stage==3:
         data = app/"env/data"
         (data/"输出 测试").mkdir()
@@ -82,7 +86,7 @@ for stage in range(4):
                 keys("Down","Return")
                 check(desktop)
                 print("PASS desktop add restart choose save remove restart invalid recent")
-            else:
+            elif stage==3:
                 check(data/"输出 测试")
                 click(210)
                 keys("Down","Return")
@@ -96,5 +100,18 @@ for stage in range(4):
                 click(60)
                 assert history()[1]==[]
                 print("PASS portable relative history, untouched until save, JPEG and unpin")
+                assert history()==("env/data/收藏",[],["env/data/收藏"])
+            else:
+                check(data/"收藏")
+                click(60)
+                click(150,h-44)
+                assert history()==("env/data/收藏",["env/data/收藏"],["env/data/收藏"])
+                outputs = list((data/"收藏").glob("FlyPin_*.jpg"))
+                assert len(outputs)==2 and not original_app.exists()
+                for saved in outputs:
+                    with Image.open(saved) as image:
+                        image.load()
+                        assert image.format=="JPEG" and image.size==(94,36)
+                print("PASS moved application, recalled path, JPEG format and favorite after restart")
         finally:
             process.terminate()

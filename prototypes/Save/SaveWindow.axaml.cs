@@ -173,6 +173,18 @@ public partial class SaveWindow : Window
         return parts.Skip(2).Aggregate(Portable.Data, (folder, segment) => Path.Combine(folder, segment));
     }
 
+    private static string StoredPlace(string folder)
+    {
+        var path = Path.TrimEndingDirectorySeparator(folder);
+        var root = Path.TrimEndingDirectorySeparator(Portable.Data);
+        if (FolderComparer.Equals(path, root)) return "env/data";
+        if (path.Length <= root.Length || !FolderComparer.Equals(path[..root.Length], root) ||
+            !Path.EndsInDirectorySeparator(path[..(root.Length + 1)])) return folder;
+        string relative = "env/data/" + path[(root.Length + 1)..].Replace(Path.DirectorySeparatorChar, '/');
+        // Keep native paths with literal backslashes, colons or ambiguous components intact.
+        return FolderComparer.Equals(ResolvePlace(relative), path) ? relative : folder;
+    }
+
     private static bool SameFolder(string? path, string current) =>
         !string.IsNullOrWhiteSpace(path) && FolderComparer.Equals(ResolvePlace(path), current);
 
@@ -209,7 +221,7 @@ public partial class SaveWindow : Window
                 Report("请先选择可用的完整目录。");
                 return;
             }
-            history.Favorites.Insert(0, path);
+            history.Favorites.Insert(0, StoredPlace(path));
         }
         try { history.Persist(); }
         catch (Exception ex)
@@ -555,7 +567,8 @@ public partial class SaveWindow : Window
         finally { if (File.Exists(temp)) File.Delete(temp); }
         try
         {
-            history.Remember(folder, extension);
+            history.Recent.RemoveAll(p => SameFolder(p, CurrentFolder));
+            history.Remember(StoredPlace(folder), extension);
             RefreshPlaces();
             Report("已保存   " + Path.GetFileName(path));
         }

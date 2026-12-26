@@ -61,6 +61,13 @@ def run(dll, root):
         result_text = (result/"questions.txt").read_text(encoding="utf8")
         assert result_text.startswith("PASS two attachments")
         print(result_text)
+        moved = result/"移动后"/"env"/"data"
+        assert not (result/"移动前").exists()
+        for path in (moved/"导出 图片"/"迁移前.jpg", moved/"收藏"/"迁移后.jpg"):
+            with Image.open(path) as saved:
+                saved.load()
+                assert saved.size == image.size and saved.format == "JPEG"
+        print("PASS relocated legacy profile, recent deduplication, favorites, JPEG before and after")
     if "--portal-recovery" in sys.argv:
         restored = root / "恢复"
         try:
