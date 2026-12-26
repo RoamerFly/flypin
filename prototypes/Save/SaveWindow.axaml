@@ -31,6 +31,7 @@
       <Button x:Name="CopyCommand" Grid.Column="1" HorizontalAlignment="Right" Margin="0,0,12,0"
               Click="CopyCaptureCommand" IsVisible="False">复制截图命令</Button>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <Button x:Name="RecoverPins" Click="RestoreInteraction" IsVisible="False" Width="100">找回贴图</Button>
         <Button Click="ChooseImage">打开图片</Button>
         <Button Click="CaptureScreen" Classes="accent">截图  F1</Button>
       </StackPanel>
@@ -77,6 +78,7 @@
     <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,10,0,0">
       <TextBlock x:Name="Info" VerticalAlignment="Center" Foreground="#51655F" TextTrimming="CharacterEllipsis"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Click="PinCurrent" Width="74" ToolTip.Tip="置顶当前图片  Ctrl+2">贴图</Button>
         <Button Click="ScrollVertical" Width="106">纵向长截图</Button>
         <Button Click="ScrollHorizontal" Width="106">横向长截图</Button>
       </StackPanel>

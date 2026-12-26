@@ -65,7 +65,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
+            var smoke = args.Length == 3 && args[0] is "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -90,10 +90,18 @@ internal class Program : Application
             activation?.Listen(capture => Dispatcher.UIThread.Post(() => window.ActivateEditor(capture)));
             bool started = false;
             window.Opened += async (_, _) => {
-                if (started || shortcut) return;
+                if (started) return;
                 started = true;
                 try
                 {
+                    if (!smoke && activation != null) window.RestorePins();
+                    if (shortcut) return;
+                    if (smoke && args[0] == "--clipboard-smoke")
+                    {
+                        await window.CheckClipboard();
+                        desktop.Shutdown(0);
+                        return;
+                    }
                     if (smoke && args[0] == "--scroll-smoke")
                     {
                         window.VerifyScroll(args[1], Path.GetFullPath(args[2]));
@@ -109,6 +117,8 @@ internal class Program : Application
                     else if (args[0] == "--capture-smoke") await window.VerifyCapture();
                     else
                     {
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_PIN") == "1")
+                            await window.VerifyPins(Path.GetFullPath(args[2]));
                         await ShortcutChecks.VerifyChannel();
                         Console.WriteLine("PASS activation child process to UI");
                         if (Environment.GetEnvironmentVariable("FLYPIN_TEST_NATIVE_F1") == "1" &&

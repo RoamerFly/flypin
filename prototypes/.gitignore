@@ -1,3 +1,4 @@
 bin/
 obj/
 .avalonia-build-tasks/
+__pycache__/

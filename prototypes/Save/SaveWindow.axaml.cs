@@ -49,8 +49,18 @@ public partial class SaveWindow : Window
                 Report(ex.Message);
             }
         };
-        Closing += (_, _) => { shortcut?.Dispose(); shortcut = null; };
+        Closing += (_, _) => {
+            shortcut?.Dispose();
+            shortcut = null;
+            foreach (var pin in pins.ToArray()) pin.ExitSession();
+        };
         KeyDown += (_, e) => {
+            if (e.Key == Avalonia.Input.Key.D2 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control)
+            {
+                e.Handled = true;
+                PinCurrent(this, e);
+                return;
+            }
             if (e.Key != Avalonia.Input.Key.F1) return;
             e.Handled = true;
             CaptureScreen(this, e);

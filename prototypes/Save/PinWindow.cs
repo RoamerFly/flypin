@@ -1,0 +1,271 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+
+namespace FlyPin.Desktop;
+
+internal sealed class PinWindow : Window
+{
+    private sealed record Layout(int X, int Y, double Scale);
+    private static string Store => Path.Combine(Portable.Data, "pin-prototype");
+    private readonly Guid id;
+    private readonly Bitmap bitmap;
+    private readonly Action<string> report;
+    private readonly MenuItem keep = new() { Header = "重启后保留" };
+    private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private double zoom;
+    private bool persisted;
+    private bool exiting;
+    private string FileName(string extension) => Path.Combine(Store, id.ToString("N") + extension);
+
+    internal PinWindow(Bitmap snapshot, Action<string> report, Guid? restoredId = null)
+    {
+        this.report = report;
+        bitmap = snapshot;
+        id = restoredId ?? Guid.NewGuid();
+        persisted = restoredId.HasValue;
+        Title = "FlyPin 贴图";
+        WindowDecorations = WindowDecorations.None;
+        Topmost = true;
+        Focusable = true;
+        Activated += (_, _) => Focus();
+        ShowInTaskbar = false;
+        CanResize = false;
+        Background = Brushes.Transparent;
+        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        var copy = new MenuItem { Header = "复制图片" };
+        var pass = new MenuItem { Header = "鼠标穿透" };
+        var close = new MenuItem { Header = "关闭贴图" };
+        copy.Click += (_, _) => Copy();
+        pass.Click += (_, _) => PassThrough();
+        close.Click += (_, _) => Close();
+        keep.Click += (_, _) => TogglePersistence();
+        UpdateMenu();
+        var view = new Border {
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1),
+            BorderBrush = Brush.Parse("#71007563"),
+            Child = new Image { Source = snapshot, Stretch = Stretch.Uniform },
+            ContextMenu = new ContextMenu { ItemsSource = new[] { copy, pass, keep, close } }
+        };
+        Content = view;
+        view.PointerPressed += (_, e) => {
+            if (!e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2) ResizeTo(1);
+            else BeginMoveDrag(e);
+        };
+        view.PointerWheelChanged += (_, e) => {
+            ResizeTo(zoom * Math.Pow(1.12, e.Delta.Y));
+            e.Handled = true;
+        };
+        KeyDown += (_, e) => {
+            if (e.Key == Key.Escape) Close();
+            else if (e.Key == Key.P) PassThrough();
+            else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) TogglePersistence();
+            else if (e.Key == Key.C && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) Copy();
+        };
+        PositionChanged += (_, _) => ScheduleSave();
+        debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
+        Closed += (_, _) => {
+            debounce.Stop();
+            if (!exiting && persisted) Forget();
+            bitmap.Dispose();
+        };
+    }
+
+    private void UpdateMenu() => keep.Header = persisted ? "不再保留" : "重启后保留";
+
+    private void ResizeTo(double scale)
+    {
+        var size = bitmap.PixelSize;
+        int longest = Math.Max(size.Width, size.Height);
+        zoom = Math.Clamp(scale, Math.Min(1, 40.0/longest), Math.Min(8, 12000.0/longest));
+        Width = Math.Max(4, Math.Round(size.Width * zoom) + 2);
+        Height = Math.Max(4, Math.Round(size.Height * zoom) + 2);
+        ScheduleSave();
+    }
+
+    private void Center(int index)
+    {
+        var screen = Screens.Primary ?? Screens.All.First();
+        var area = screen.WorkingArea;
+        double fit = Math.Min(area.Width / (double)bitmap.PixelSize.Width, area.Height / (double)bitmap.PixelSize.Height);
+        ResizeTo(Math.Min(1, fit * .72 / screen.Scaling));
+        int dx = Math.Max(0, (int)(area.Width - Width * screen.Scaling));
+        int dy = Math.Max(0, (int)(area.Height - Height * screen.Scaling));
+        Position = new PixelPoint(area.X + Math.Min(dx, dx/2 + 24*(index % 6)),
+                                  area.Y + Math.Min(dy, dy/2 + 24*(index % 6)));
+    }
+
+    internal void Display(int index)
+    {
+        Center(index);
+        if (persisted)
+        {
+            var layout = JsonSerializer.Deserialize<Layout>(File.ReadAllText(FileName(".json")))
+                ?? throw new IOException("贴图位置记录无效。");
+            var point = new PixelPoint(layout.X, layout.Y);
+            if (Screens.All.Any(s => s.WorkingArea.Contains(point)) && double.IsFinite(layout.Scale) && layout.Scale > 0)
+            {
+                ResizeTo(layout.Scale);
+                Position = point;
+            }
+        }
+        Show();
+    }
+
+    internal void Recover(int index)
+    {
+        if (!IsHitTestVisible) PinInput.SetPassThrough(this, false);
+        IsHitTestVisible = true;
+        Opacity = 1;
+        WindowState = WindowState.Normal;
+        Center(index);
+        Show();
+        Activate();
+        Focus();
+    }
+
+    internal void PassThrough()
+    {
+        try { PinInput.SetPassThrough(this, true); }
+        catch (Exception ex) { report(ex.Message); return; }
+        IsHitTestVisible = false;
+        Opacity = .8;
+        report("已开启鼠标穿透，点击主窗口的“找回贴图”恢复。");
+    }
+
+    internal async Task CopyBitmap()
+    {
+        var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+        using var stream = new MemoryStream(Png());
+        await clipboard.SetBitmapAsync(new Bitmap(stream));
+    }
+
+    private async void Copy()
+    {
+        try { await CopyBitmap(); report("已复制贴图。"); }
+        catch (Exception error) { report(error.Message); }
+    }
+
+    private byte[] Png()
+    {
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, new PngBitmapEncoderOptions());
+        return stream.ToArray();
+    }
+
+    private void ScheduleSave()
+    {
+        if (!persisted || !IsVisible || exiting) return;
+        debounce.Stop();
+        debounce.Start();
+    }
+
+    private void Write(string extension, byte[] data)
+    {
+        Directory.CreateDirectory(Store);
+        var temp = FileName("." + Guid.NewGuid().ToString("N") + ".tmp");
+        try { File.WriteAllBytes(temp, data); File.Move(temp, FileName(extension), true); }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private void SaveLayout()
+    {
+        if (!persisted) return;
+        try { Write(".json", JsonSerializer.SerializeToUtf8Bytes(new Layout(Position.X, Position.Y, zoom))); }
+        catch (Exception ex) { report("保存贴图位置失败。" + ex.Message); }
+    }
+
+    internal void TogglePersistence()
+    {
+        if (persisted) { Forget(); return; }
+        try
+        {
+            Write(".png", Png());
+            Write(".json", JsonSerializer.SerializeToUtf8Bytes(new Layout(Position.X, Position.Y, zoom)));
+            persisted = true;
+            UpdateMenu();
+            report("已保留贴图，关闭这张贴图时会删除记录。");
+        }
+        catch (Exception ex) { Forget(); report("保存贴图失败。" + ex.Message); }
+    }
+
+    private void Forget()
+    {
+        debounce.Stop();
+        try
+        {
+            File.Delete(FileName(".png"));
+            File.Delete(FileName(".json"));
+            persisted = false;
+            UpdateMenu();
+        }
+        catch (Exception ex) { report("清除贴图记录失败。" + ex.Message); }
+    }
+
+    internal void ExitSession()
+    {
+        exiting = true;
+        SaveLayout();
+        Close();
+    }
+
+    internal static void Restore(Action<PinWindow> add, Action<string> report)
+    {
+        if (!Directory.Exists(Store)) return;
+        foreach (var path in Directory.GetFiles(Store, "*.json"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var key)) continue;
+            try
+            {
+                if (new FileInfo(path).Length > 4096) throw new IOException("位置记录过大。");
+                var png = Path.ChangeExtension(path, ".png");
+                using var checkedImage = DesktopCapture.ReadImage(png);
+                add(new PinWindow(new Bitmap(png), report, key));
+            }
+            catch (Exception ex) { report("跳过无法恢复的贴图。" + ex.Message); }
+        }
+    }
+}
+
+public partial class SaveWindow
+{
+    private readonly List<PinWindow> pins = new();
+
+    private void AddPin(PinWindow pin)
+    {
+        pin.Display(pins.Count);
+        pins.Add(pin);
+        RecoverPins.IsVisible = true;
+        pin.Closed += (_, _) => { pins.Remove(pin); RecoverPins.IsVisible = pins.Count != 0; };
+    }
+
+    private void PinCurrent(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (preview == null || !Save.IsEnabled) { Report("请先打开图片或截图。"); return; }
+        try
+        {
+            using var stream = new MemoryStream();
+            preview.Save(stream, new PngBitmapEncoderOptions());
+            stream.Position = 0;
+            AddPin(new PinWindow(new Bitmap(stream), Report));
+            Report("拖动移动 · 滚轮缩放 · 右键查看贴图操作");
+        }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private void RestoreInteraction(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try { for (int i = 0; i < pins.Count; i++) pins[i].Recover(i); }
+        catch (Exception ex) { Report(ex.Message); return; }
+        Report("已找回贴图并恢复鼠标操作。");
+    }
+
+    internal void RestorePins() => PinWindow.Restore(AddPin, Report);
+}
