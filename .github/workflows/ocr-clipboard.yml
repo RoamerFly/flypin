@@ -51,6 +51,9 @@ on:
       - TableGrid.cs
       - RecognizedTable.cs
       - runtime/ocr.cjs
+      - prepare-ocr.ps1
+      - scripts/Receive-BuildDependency.ps1
+      - build.ps1
       - tests/TableSmoke.cs
       - tests/MergedTableSmoke.cs
       - tests/check-merged-xlsx.py

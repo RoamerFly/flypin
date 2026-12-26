@@ -2,6 +2,7 @@ param([string]$FfmpegPath,[string]$NodePath,[string]$Version,
       [string]$UpdatePublicKeyPath = (Join-Path $PSScriptRoot 'assets/update-public-key.xml'),
       [string]$ProgramPath = (Join-Path $PSScriptRoot 'FlyPin.exe'))
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts/Receive-BuildDependency.ps1')
 Push-Location $PSScriptRoot
 try {
     & (Join-Path $PSScriptRoot 'prepare-ocr.ps1') -NodePath $NodePath
@@ -11,11 +12,11 @@ try {
         if ((Test-Path $dll) -and (Get-FileHash $dll).Hash -eq $dllHash) { return }
         $pkg = Join-Path $PSScriptRoot ('env/temp/'+$name+'-'+[guid]::NewGuid()+'.zip')
         try {
-            Invoke-WebRequest -UseBasicParsing "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg" -OutFile $pkg
-            if ((Get-FileHash $pkg).Hash -ne $packageHash) { throw "$name package hash mismatch" }
+            Receive-BuildDependency "https://api.nuget.org/v3-flatcontainer/$name/$version/$name.$version.nupkg" $pkg $packageHash
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive = [IO.Compression.ZipFile]::OpenRead($pkg)
             try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($member),$dll,$true) } finally { $archive.Dispose() }
+            if ((Get-FileHash -LiteralPath $dll).Hash -ne $dllHash) { throw "$name DLL hash mismatch" }
         } finally { if (Test-Path $pkg) { Remove-Item -LiteralPath $pkg } }
     }
     Install-Assembly 'zxing.net' '0.16.11' 'lib/net48/zxing.dll' '7D39234D668E558B3D374D18116ED57021D7C0DF482801F1E1DB4F1DB9314EC3' '52F00A43F9574A411009899A6236F3EFB5B597FBAE0F3163DFEC9CBB0C1F4D38' 'zxing.dll'

@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check download recovery
+        run: python tests/verify-download.py
       - name: Build and check update and image export
         run: |
           ./build.ps1 -NodePath (Get-Command node.exe).Source
