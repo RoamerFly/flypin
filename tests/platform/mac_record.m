@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 
 static void check(BOOL success, NSString *reason) {
     if (!success) {
@@ -23,6 +24,8 @@ static void waitFor(BOOL (^condition)(void)) {
 @interface Recorder : NSObject <SCRecordingOutputDelegate, SCStreamDelegate, SCStreamOutput>
 @property(atomic) BOOL sawTail;
 @property(atomic) NSUInteger samples;
+@property(nonatomic) BOOL bright;
+@property(nonatomic) double firstTime;
 @property(atomic) BOOL started;
 @property(atomic) BOOL finished;
 @end
@@ -40,7 +43,14 @@ static void waitFor(BOOL (^condition)(void)) {
     if (data && CVPixelBufferGetHeight(buffer) && CVPixelBufferGetWidth(buffer)) {
         const uint8_t *pixel = data + (CVPixelBufferGetHeight(buffer) / 2) *
             CVPixelBufferGetBytesPerRow(buffer) + 4 * (CVPixelBufferGetWidth(buffer) / 2);
+        double pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+        if (self.samples == 0) self.firstTime = pts;
         self.samples++;
+        BOOL bright = pixel[1] > 128;
+        if (bright != self.bright) {
+            self.bright = bright;
+            NSLog(@"P05 capture edge %d at %.3f", bright, pts - self.firstTime);
+        }
         if (pixel[0] >= 60 && pixel[0] < 122 && pixel[1] >= 60 && pixel[1] < 122 &&
             pixel[2] >= 60 && pixel[2] < 122) self.sawTail = YES;
     }
@@ -70,6 +80,13 @@ int main(int argc, char **argv) {
             styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         window.hasShadow = NO;
         window.backgroundColor = NSColor.blackColor;
+        // Keep the marker surface allocated. Changing the NSWindow background
+        // on every tick can block in software drawing on a virtual desktop.
+        window.contentView.wantsLayer = YES;
+        CALayer *marker = [CALayer layer];
+        marker.frame = window.contentView.bounds;
+        [window.contentView.layer addSublayer:marker];
+        marker.backgroundColor = NSColor.blackColor.CGColor;
         [window orderFrontRegardless];
         [window display];
         pump(0.4);
@@ -122,8 +139,11 @@ int main(int argc, char **argv) {
             int i = (int)(elapsed * 20);
             BOOL bright = (i >= 12 && i < 22) || (i >= 36 && i < 46);
             CGFloat intensity = (elapsed >= 2.85 ? .33 : (bright ? .90 : .04)) + .04 * (i % 2);
-            window.backgroundColor = [NSColor colorWithSRGBRed:intensity green:intensity blue:intensity alpha:1];
-            [window display];
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            marker.backgroundColor = [NSColor colorWithSRGBRed:intensity green:intensity blue:intensity alpha:1].CGColor;
+            [CATransaction commit];
+            [CATransaction flush];
             double deadline = start + (i + 1) / 20.0;
             pump(MAX(0.001, deadline - NSProcessInfo.processInfo.systemUptime));
         }

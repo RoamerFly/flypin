@@ -22,7 +22,7 @@ jobs:
       - run: |
           uname -m
           python -m pip install imageio-ffmpeg
-          clang -fobjc-arc -framework Cocoa -framework AVFoundation -framework CoreVideo -framework CoreMedia -framework ScreenCaptureKit -framework CoreGraphics tests/platform/mac_record.m -o "$RUNNER_TEMP/recorder"
+          clang -fobjc-arc -framework Cocoa -framework AVFoundation -framework QuartzCore -framework CoreVideo -framework CoreMedia -framework ScreenCaptureKit -framework CoreGraphics tests/platform/mac_record.m -o "$RUNNER_TEMP/recorder"
           ffmpeg="$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
           for n in 1 2 3; do
             "$RUNNER_TEMP/recorder" "$RUNNER_TEMP/recording-$n.mp4"
