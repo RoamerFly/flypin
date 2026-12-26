@@ -24,9 +24,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
-          python -m pip install pillow pypdfium2==5.16.0
-          dotnet build prototypes/Save -c Release
+      - run: python -m pip install pillow pypdfium2==5.16.0
+      - run: dotnet build prototypes/Save -c Release
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
@@ -42,11 +41,14 @@ jobs:
           FLYPIN_TEST_NATIVE_F1: '1'
         run: |
           python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
-          python prototypes/Save/verify_scroll.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
+      - if: runner.os != 'Linux'
+        env:
+          FLYPIN_TEST_NATIVE_F1: '1'
+        run: python prototypes/Save/verify_scroll.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll
       - if: runner.os == 'Windows'
-        run: |
-          ./build.ps1
-          ./tests/verify-image-save.ps1
+        run: ./build.ps1
+      - if: runner.os == 'Windows'
+        run: ./tests/verify-image-save.ps1
   wayland:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -68,7 +70,7 @@ jobs:
           python -m pip install pillow pypdfium2==5.16.0
           dotnet build prototypes/Save -c Release
           sudo apt-get update -qq
-          packages="gnome-shell xdg-desktop-portal-gnome xvfb xauth xdotool x11-utils"
+          packages="gnome-shell xdg-desktop-portal-gnome xvfb xauth xdotool x11-utils wl-clipboard"
           if [[ "${{ matrix.desktop }}" == KDE ]]; then
             packages="kwin-wayland xdg-desktop-portal-kde qtwayland5 plasma-framework plasma-workspace"
           fi

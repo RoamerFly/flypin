@@ -29,6 +29,9 @@ internal static class ShortcutChecks
 
     private const string CG = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
+    [DllImport(CG)] private static extern byte CGPreflightPostEventAccess();
+    [DllImport(CG)] private static extern nint CGEventCreate(nint source);
+    [DllImport(CG)] private static extern CursorPoint CGEventGetLocation(nint evt);
     [DllImport(CG)] private static extern void CGEventPost(uint location, nint evt);
     [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
     private static extern void CFRelease(nint value);
@@ -53,13 +56,22 @@ internal static class ShortcutChecks
         }
         else if (OperatingSystem.IsMacOS())
         {
+            Console.WriteLine($"Mac event access {CGPreflightPostEventAccess()}");
             foreach (uint type in new uint[] { 5, 1, 2 })
             {
                 var evt = CGEventCreateMouseEvent(0, type, new CursorPoint { X=position.X, Y=position.Y }, 0);
                 if (evt == 0) throw new IOException("Cannot create click");
                 CGEventPost(0, evt);
                 CFRelease(evt);
-                if (type == 5) await Task.Delay(250);
+                if (type == 5)
+                {
+                    await Task.Delay(250);
+                    var sample = CGEventCreate(0);
+                    if (sample == 0) throw new IOException("Cannot inspect cursor location");
+                    var actual = CGEventGetLocation(sample);
+                    CFRelease(sample);
+                    Console.WriteLine($"Mac pointer {actual.X},{actual.Y} targeting {position}");
+                }
                 if (type == 1) await Task.Delay(80);
             }
         }

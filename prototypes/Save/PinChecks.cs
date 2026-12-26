@@ -100,6 +100,22 @@ public partial class SaveWindow
         await Task.Delay(300);
         Console.WriteLine($"Pin sender active={pin.IsActive}");
         await WithSeat(pin, pin.CopyBitmap);
+        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_SEAT") != null &&
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+        {
+            // Check a native Wayland client before another Avalonia client.
+            var info = new ProcessStartInfo("wl-paste", "--no-newline --type image/png")
+                { UseShellExecute = false, RedirectStandardOutput = true };
+            using var external = Process.Start(info) ?? throw new IOException("No native reader");
+            using var data = new MemoryStream();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            await external.StandardOutput.BaseStream.CopyToAsync(data, timeout.Token);
+            await external.WaitForExitAsync(timeout.Token);
+            using var image = SKBitmap.Decode(data.ToArray());
+            Console.WriteLine($"Native PNG reader exit={external.ExitCode} bytes={data.Length} width={image?.Width}");
+            if (external.ExitCode != 0 || image?.Width != 640 || image.Height != 320)
+                throw new IOException("Native Wayland client did not receive a complete bitmap");
+        }
         await ProbeChild(output, "pin");
         await ProbeChild(output, "pin");
         Console.WriteLine("PASS two independent bitmap pastes");
@@ -173,7 +189,7 @@ public partial class SaveWindow
         var reader = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
         if (Path.GetFileNameWithoutExtension(reader.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             reader.ArgumentList.Add(typeof(Program).Assembly.Location);
-        string probe = Path.Combine(output, "reader-" + mode);
+        string probe = Path.Combine(output, "reader-" + mode + "-" + Guid.NewGuid().ToString("N"));
         reader.ArgumentList.Add("--clipboard-smoke");
         reader.ArgumentList.Add(mode);
         reader.ArgumentList.Add(probe);
