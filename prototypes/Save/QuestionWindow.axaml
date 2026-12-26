@@ -21,17 +21,18 @@
     </Grid>
     <TextBox Grid.Row="1" x:Name="Transcript" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
              Background="#F3F7F6" BorderThickness="0" FontSize="15" PlaceholderText="添加图片，输入问题。发送前可移除任意一张图。"/>
-    <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+    <ScrollViewer Grid.Row="2" MaxHeight="78" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
       <StackPanel Orientation="Horizontal" Spacing="8" x:Name="Attachments"/>
     </ScrollViewer>
     <TextBlock Grid.Row="3" x:Name="Status" TextWrapping="Wrap" Foreground="#42605A"/>
     <TextBox Grid.Row="4" x:Name="Draft" Height="96" TextWrapping="Wrap" AcceptsReturn="True"
              PlaceholderText="输入问题，Ctrl + Enter 发送"/>
-    <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
       <Button x:Name="Add" Click="AddCurrent">添加原图</Button>
       <Button Grid.Column="1" x:Name="Again" Click="ContinueCapture">继续截图  F1</Button>
-      <TextBlock Grid.Column="2" x:Name="Destination" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      <Button Grid.Column="3" x:Name="Send" Click="Submit" Width="88" HorizontalContentAlignment="Center"
+      <Button Grid.Column="2" x:Name="PasteImage" Click="PasteAttachment" HotKey="Ctrl+Shift+V" ToolTip.Tip="粘贴剪贴板中的图片  Ctrl+Shift+V">粘贴图片</Button>
+      <TextBlock Grid.Column="3" x:Name="Destination" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      <Button Grid.Column="4" x:Name="Send" Click="Submit" Width="88" HorizontalContentAlignment="Center"
               Background="#007563" Foreground="White">发送</Button>
     </Grid>
   </Grid>

@@ -11,8 +11,8 @@ def keys(*names):
     ui.flush(.25)
 
 
-def launch():
-    home = ui.launch()
+def launch(*, timeout=145):
+    home = ui.launch(timeout=timeout)
     runtime = home/"runtime"
     runtime.mkdir(mode=0o700)
     os.environ.update(XDG_RUNTIME_DIR=str(runtime),XMODIFIERS="@im=ibus",GTK_IM_MODULE="ibus",

@@ -11,7 +11,7 @@ import time
 from PIL import Image
 
 
-def launch(document=None):
+def launch(document=None, *, timeout=145):
     global x, xt, d
     if len(sys.argv) == 2:
         with tempfile.TemporaryDirectory(prefix="flypin-office-") as location:
@@ -28,7 +28,7 @@ def launch(document=None):
             env.pop("WAYLAND_DISPLAY", None)
             sp.run(["xvfb-run","-a","-s","-dpi 96 -screen 0 1440x1600x24 -nolisten tcp",
                     "dbus-run-session","--",sys.executable,"-Bu",str(Path(sys.argv[0]).resolve()),"--child",location],
-                   env=env,cwd=app,timeout=145,check=True)
+                   env=env,cwd=app,timeout=timeout,check=True)
         sys.exit()
     if len(sys.argv)!=3 or sys.argv[1]!="--child" or Path.cwd()!=Path(sys.argv[2])/"测试 app":
         sys.exit("Expected a self-contained linux-x64 desktop directory")

@@ -1,11 +1,49 @@
 using Avalonia.Interactivity;
+using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
 public partial class QuestionWindow
 {
+    private static void CheckTiles(bool vertical, int length)
+    {
+        const int width = 32;
+        using var image = vertical ? new SKBitmap(width,length) : new SKBitmap(length,width);
+        using (var canvas = new SKCanvas(image))
+        using (var paint = new SKPaint())
+        {
+            for (int i = 0; i < length; i++)
+            {
+                paint.Color = new SKColor((byte)(i % 251), (byte)(i / 251), 137);
+                if (vertical) canvas.DrawRect(0,i,width,1,paint);
+                else canvas.DrawRect(i,0,1,width,paint);
+            }
+        }
+        var photo = ChatImage.Encode(image);
+        int span = Math.Min(length, 2048 + 7 * 1952);
+        if (photo.Vertical != vertical || photo.Tiles.Count > 8) throw new IOException("Incorrect strip layout");
+        int next = 0;
+        foreach (string url in photo.Tiles)
+        {
+            using var tile = SKBitmap.Decode(Convert.FromBase64String(url.Split(',')[1]));
+            int size = vertical ? tile.Height : tile.Width;
+            if (size != Math.Min(2048,span-next)) throw new IOException("Incorrect tile size");
+            if (span == length)
+                for (int i = 0; i < size; i++)
+                {
+                    var pixel = vertical ? tile.GetPixel(7,i) : tile.GetPixel(i,7);
+                    var expected = vertical ? image.GetPixel(7,next+i) : image.GetPixel(next+i,7);
+                    if (pixel != expected) throw new IOException("Incorrect tile ordering");
+                }
+            next += size - 96;
+        }
+        if (next+96 != span) throw new IOException("Incomplete strip");
+    }
+
     internal async Task CheckDialogs()
     {
+        foreach (bool vertical in new[] { true, false })
+            foreach (int length in new[] { 2048, 2049, 4317, 20000 }) CheckTiles(vertical,length);
         const string text = "第一张图\n第二张图";
         if (pending.Count != 1) throw new IOException("Original image missing");
         Draft.Text = text;
@@ -52,6 +90,6 @@ public partial class SaveWindow
         finally { window.Close(); }
         if (questions != null || source != original || Stem.Text != name)
             throw new IOException("Question changed image editor");
-        File.WriteAllText(Path.Combine(output,"questions.txt"), "PASS two attachments, model cancel, draft, reset cancel and confirm");
+        File.WriteAllText(Path.Combine(output,"questions.txt"), "PASS two attachments, model cancel, draft, reset cancel and confirm, eight strip layouts");
     }
 }

@@ -26,12 +26,21 @@ internal static class ChatClient
         AllowAutoRedirect = false, UseCookies = false
     }) { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal static object User(string text, IReadOnlyList<string> images)
+    internal static object User(string text, IReadOnlyList<ChatImage> images)
     {
         if (images.Count == 0) return new { role = "user", content = text };
         var parts = new List<object> { new { type = "text", text } };
-        foreach (var url in images)
-            parts.Add(new { type = "image_url", image_url = new { url } });
+        for (int i = 0; i < images.Count; i++)
+        {
+            var image = images[i];
+            if (image.Tiles.Count > 1)
+            {
+                string order = image.Vertical ? "从上到下" : "从左到右";
+                parts.Add(new { type = "text", text = $"第 {i+1} 张图分成 {image.Tiles.Count} 个相邻重叠片段，请{order}阅读。" });
+            }
+            foreach (var url in image.Tiles)
+                parts.Add(new { type = "image_url", image_url = new { url } });
+        }
         return new { role = "user", content = parts };
     }
 

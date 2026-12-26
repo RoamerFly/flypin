@@ -14,6 +14,7 @@ import office_x11 as ui
 
 requests = []
 release = threading.Event()
+timed_out = threading.Event()
 
 
 class Model(BaseHTTPRequestHandler):
@@ -40,6 +41,14 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.flush()
         event("第一段")
         if n==1:
+            return
+        if n==7:
+            self.connection.settimeout(108)
+            try:
+                if not self.connection.recv(1):
+                    timed_out.set()
+            except ConnectionResetError:
+                timed_out.set()
             return
         if n==3:
             release.wait(18)
@@ -74,7 +83,7 @@ def wait_request(n):
     ui.flush(.5)
 
 
-home = launch()
+home = launch(timeout=260)
 source = Image.new("RGB",(72,48),(250,126,32))
 source.save(home/"sample.png")
 root = ui.x.XDefaultRootWindow(ui.d)
@@ -168,6 +177,55 @@ with ThreadingHTTPServer(("127.0.0.1",0),Model) as server, sp.Popen(["./FlyPin.S
         assert text.count("第一段")==1 and "最终回答" in text
         assert all(b"test-only-token" not in p.read_bytes() for p in Path("env/data").rglob("*") if p.is_file())
         print("PASS stream and JSON follow-up, clean history, session-only credential")
+        strips = []
+        vertical = Image.new("RGB",(45,4317))
+        for row in range(vertical.height):
+            vertical.paste((row%251,row//251,137),(0,row,vertical.width,row+1))
+        for strip in (vertical,vertical.transpose(Image.Transpose.TRANSPOSE)):
+            strips.append(strip)
+            buffer = BytesIO()
+            strip.save(buffer,format="PNG")
+            sp.run(["xclip","-selection","clipboard","-t","image/png","-i"],input=buffer.getvalue(),check=True)
+            ui.flush(.2)
+            ui.click(x+268,y+h-39)
+            ui.flush(.6)
+        draft()
+        paste("长图顺序")
+        send()
+        wait_request(6)
+        parts = requests[-1][2]["messages"][-1]["content"]
+        print("parts",[p["type"] for p in parts])
+        assert len(parts)==9 and parts[0]["text"]=="长图顺序"
+        for i,original in enumerate(strips):
+            offset = 1+4*i
+            assert ("从上到下" if i==0 else "从左到右") in parts[offset]["text"]
+            for index,part in enumerate(parts[offset+1:offset+4]):
+                with Image.open(BytesIO(base64.b64decode(part["image_url"]["url"].split(",")[1]))) as tile:
+                    start = 1952*index
+                    end = min(start+2048,4317)
+                    area = (0,start,45,end) if i==0 else (start,0,end,45)
+                    reference = original.crop(area)
+                    assert tile.size==reference.size and tile.convert("RGB").tobytes()==reference.tobytes()
+        print("PASS clipboard vertical and horizontal PNG, six exact tiles with 96px overlaps")
+        draft()
+        paste("超时后重试")
+        started = time.monotonic()
+        send()
+        wait_request(7)
+        assert timed_out.wait(105), "client kept a stalled stream open"
+        elapsed = time.monotonic()-started
+        assert 88<=elapsed<=103, elapsed
+        ui.flush(.7)
+        draft()
+        assert selected()=="超时后重试"
+        send()
+        wait_request(8)
+        assert requests[-1]==requests[-2]
+        assert len(requests[-1][2]["messages"])==7
+        ui.click(x+85,y+125)
+        text = selected()
+        assert text.count("超时后重试")==1 and text.count("第一段与第二段")==3
+        print("PASS stalled stream timeout and clean retry",round(elapsed,2),"seconds")
         app.terminate()
         app.wait(timeout=6)
         with sp.Popen(["./FlyPin.Save",home/"sample.png"]) as reopened:
@@ -181,7 +239,7 @@ with ThreadingHTTPServer(("127.0.0.1",0),Model) as server, sp.Popen(["./FlyPin.S
                 keys("Tab")
                 assert selected()=="fixture-vision"
                 keys("Escape")
-                assert len(requests)==5
+                assert len(requests)==8
                 print("PASS remembered model after process restart, no automatic send")
             finally:
                 reopened.terminate()

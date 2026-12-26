@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using SkiaSharp;
@@ -10,7 +11,7 @@ namespace FlyPin.Desktop;
 public partial class QuestionWindow : Window
 {
     private readonly SaveWindow? editor;
-    private readonly List<(string Data, Bitmap Preview)> pending = [];
+    private readonly List<(ChatImage Data, Bitmap Preview)> pending = [];
     private readonly List<object> messages = [];
     private string transcript = "";
     private ChatConnection? connection;
@@ -60,18 +61,54 @@ public partial class QuestionWindow : Window
         catch (Exception) { Status.Text = "图片处理失败，请缩小选区再试。"; }
     }
 
+    private async void PasteAttachment(object? sender, RoutedEventArgs e)
+    {
+        if (running != null || selecting || configuring) return;
+        selecting = true;
+        Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Send.IsEnabled = false;
+        try
+        {
+            var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
+            using var bitmap = await clipboard.TryGetBitmapAsync();
+            if (closed) return;
+            if (bitmap == null) { Status.Text = "剪贴板中没有可用图片。"; return; }
+            using var buffer = new MemoryStream();
+            bitmap.Save(buffer, new PngBitmapEncoderOptions());
+            buffer.Position = 0;
+            using var image = SKBitmap.Decode(buffer) ?? throw new IOException("无法读取图片。");
+            Attach(image);
+            Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
+        }
+        catch (Exception) { Status.Text = "无法粘贴该图片，请重新复制。"; }
+        finally
+        {
+            selecting = false;
+            if (!closed)
+            {
+                Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Send.IsEnabled = true;
+                Draft.Focus();
+            }
+        }
+    }
+
     private void Attach(SKBitmap source)
     {
         if (closed) return;
-        double ratio = Math.Min(1, 2048d / Math.Max(source.Width, source.Height));
-        using var resized = ratio < 1 ? source.Resize(new SKImageInfo(Math.Max(1,(int)(ratio*source.Width)),
-            Math.Max(1,(int)(ratio*source.Height))), new SKSamplingOptions(SKFilterMode.Linear)) : null;
-        if (ratio < 1 && resized == null) throw new IOException("无法缩放图片。");
-        using var data = (resized ?? source).Encode(SKEncodedImageFormat.Png, 100);
-        using var stream = data.AsStream();
-        var preview = Bitmap.DecodeToHeight(stream, 58);
-        var entry = ("data:image/png;base64," + Convert.ToBase64String(data.ToArray()), preview);
-        var button = new Button { Content = new Image { Source = preview, MaxWidth = 115 }, Padding = new Thickness(4) };
+        var image = ChatImage.Encode(source);
+        double ratio = Math.Min(1, Math.Min(115d / source.Width, 58d / source.Height));
+        using var thumbnail = ChatImage.EncodePng(source, Math.Max(1,(int)(source.Width * ratio)),
+            Math.Max(1,(int)(source.Height * ratio)));
+        using var stream = thumbnail.AsStream();
+        var preview = new Bitmap(stream);
+        var entry = (image, preview);
+        var panel = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6 };
+        panel.Children.Add(new Image { Source = preview, Width = Math.Clamp(preview.PixelSize.Width, 22, 96),
+            Height = 50, Stretch = Avalonia.Media.Stretch.Uniform });
+        if (image.Tiles.Count > 1)
+            panel.Children.Add(new TextBlock { Text = (image.Vertical ? "竖长图" : "横长图") + $" · {image.Tiles.Count} 段",
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+        panel.Children.Add(new TextBlock { Text = "×", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+        var button = new Button { Content = panel, Height = 62, Padding = new Thickness(6,4) };
         ToolTip.SetTip(button, $"原图 {source.Width} × {source.Height}，点击移除");
         button.Click += (_, _) =>
         {
@@ -213,6 +250,7 @@ public partial class QuestionWindow : Window
 
     private async void Submit(object? sender, RoutedEventArgs e)
     {
+        if (selecting || configuring) return;
         if (running != null) { running.Cancel(); return; }
         if (connection == null) { Configure(sender, e); return; }
         string question = Draft.Text?.Trim() ?? "";
@@ -228,7 +266,7 @@ public partial class QuestionWindow : Window
         running = operation;
         Send.Content = "停止";
         Status.Text = "正在等待回答…";
-        Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = Attachments.IsEnabled = false;
+        Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Attachments.IsEnabled = false;
         Draft.IsReadOnly = true;
         var partial = new System.Text.StringBuilder();
         long lastRender = Environment.TickCount64 - 50;
@@ -267,7 +305,7 @@ public partial class QuestionWindow : Window
             {
                 if (!success) Display(transcript);
                 Send.Content = success ? "发送" : "重试";
-                Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = Attachments.IsEnabled = true;
+                Connect.IsEnabled = Reset.IsEnabled = Add.IsEnabled = Again.IsEnabled = PasteImage.IsEnabled = Attachments.IsEnabled = true;
                 Draft.IsReadOnly = false;
                 Draft.Focus();
             }
