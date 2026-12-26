@@ -169,7 +169,16 @@ internal sealed class PinWindow : Window
         {
             // GNOME may consume the first request before the paste target
             // connects. Serve immutable encoded bytes for every request.
-            await clipboard.SetValueAsync(DataFormat.CreateBytesPlatformFormat("image/png"), Png());
+            var bytes = Png();
+            var item = new DataTransferItem();
+            item.Set(DataFormat.Bitmap, () =>
+            {
+                using var input = new MemoryStream(bytes, writable: false);
+                return new Bitmap(input);
+            });
+            var transfer = new DataTransfer();
+            transfer.Add(item);
+            await clipboard.SetDataAsync(transfer);
             return;
         }
         using var stream = new MemoryStream(Png());

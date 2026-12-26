@@ -101,6 +101,8 @@ public partial class SaveWindow
         Console.WriteLine($"Pin sender active={pin.IsActive}");
         await WithSeat(pin, pin.CopyBitmap);
         await ProbeChild(output, "pin");
+        await ProbeChild(output, "pin");
+        Console.WriteLine("PASS two independent bitmap pastes");
         Activate();
         await Task.Delay(400);
         string folder = Directory.CreateDirectory(Path.Combine(output, "文件 目录")).FullName;
@@ -119,7 +121,7 @@ public partial class SaveWindow
             files.Add(await StorageProvider.TryGetFileFromPathAsync(new Uri(path)) ?? throw new IOException("Missing fixture file"));
         }
         Console.WriteLine($"File sender active={IsActive}");
-        await WithSeat(this, () => Clipboard!.SetFilesAsync(files));
+        await WithSeat(pin.IsActive ? pin : this, () => Clipboard!.SetFilesAsync(files));
         await ProbeChild(output, "files");
         Console.WriteLine("PASS external file list, two pins and skipped text file");
         pin.Close();
