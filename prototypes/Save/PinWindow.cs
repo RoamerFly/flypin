@@ -165,9 +165,14 @@ internal sealed class PinWindow : Window
     internal async Task CopyBitmap()
     {
         var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+        if (GnomeClipboard.Required(this))
+        {
+            await GnomeClipboard.Publish("image/png", Png());
+            return;
+        }
         if (PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
         {
-            // GNOME may consume the first request before the paste target
+            // A clipboard manager may read the image before the paste target
             // connects. Serve immutable encoded bytes for every request.
             var bytes = Png();
             var item = new DataTransferItem();
