@@ -77,6 +77,7 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
         self.receivedAudio = YES;
         fprintf(stderr, "ScreenCaptureKit system audio 48000 Hz mono\n");
     }
+    if (self.armed) [self drain:NO];
 }
 
 - (void)sendAudio {
@@ -87,16 +88,20 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
         [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
     }
     if (bytes != sizeof(block))
-        fprintf(stderr, "ScreenCaptureKit partial block %lu of %lu bytes\n",
-                (unsigned long)bytes, (unsigned long)sizeof(block));
+        fprintf(stderr, "ScreenCaptureKit %s block %lu of %lu bytes\n",
+                self.stopping ? "tail" : "underrun", (unsigned long)bytes, (unsigned long)sizeof(block));
     sendBytes((const uint8_t *)block, sizeof(block));
 }
 
 // Hold the corresponding picture, not just the sound. Callbacks can arrive
-// in bursts on a loaded Mac. Limit waiting to two frames and flush at pause.
+// in bursts on a loaded Mac. Deliver immediately on either input, retaining
+// up to four pictures under jitter. A stalled device cannot block the desktop.
 - (void)drain:(BOOL)finishing {
     while (self.pending.count) {
-        if (!finishing && self.pending.count <= 2 && self.pcm.length < SamplesPerFrame * 2) break;
+        if (self.pcm.length < SamplesPerFrame * 2) {
+            if (!finishing && self.pending.count <= 4) break;
+            if (finishing && !self.pcm.length) break;
+        }
         NSData *image = self.pending.firstObject;
         sendBytes(image.bytes, image.length);
         [self sendAudio];
@@ -221,10 +226,11 @@ int main(int argc, char **argv) {
                 }
                 if (!frames.armed) {
                     // Wait for actual audio callbacks before acknowledging start.
-                    // Digital silence still has samples. Discard pre-roll instead
-                    // of writing sound captured before the first video frame.
+                    // Centre the first audio period on the first video sample.
+                    // The first half is already available; wait for the rest.
                     if (frames.pcm.length < SamplesPerFrame * 4) return;
-                    [frames.pcm setLength:0];
+                    [frames.pcm replaceBytesInRange:NSMakeRange(0, frames.pcm.length - SamplesPerFrame)
+                                         withBytes:NULL length:0];
                     frames.armed = YES;
                 }
                 [frames.pending addObject:image];
