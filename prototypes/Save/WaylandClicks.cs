@@ -127,7 +127,10 @@ internal static class WaylandClicks
             box = red.getbbox()
             assert box and red.histogram()[255] >= 20000, box
             x,y = (box[0]+box[2])//2, (box[1]+box[3])//2
-            assert red.getpixel((x,y)) == 255, box
+            # Nested Mutter draws the pointer sprite in the host image.
+            # Require solid overlap around it, including when it hides the hotspot.
+            core = red.crop((x-36,y-36,x+36,y+36))
+            assert core.histogram()[255] >= 72*72*.8, (box,core.histogram()[255])
             print(x,y)
             """);
         using var process = Process.Start(info) ?? throw new IOException("No test pixel probe");
