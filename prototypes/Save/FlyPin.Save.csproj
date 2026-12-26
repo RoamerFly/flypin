@@ -10,6 +10,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
+    <EmbeddedResource Include="../../assets/flypin.png" LogicalName="FlyPin.Tray.png" />
     <Compile Include="../../ImageSaveHistory.cs" />
     <Compile Include="../../ScrollAlignment.cs" />
     <Compile Include="../Recording/CameraDevices.cs" />

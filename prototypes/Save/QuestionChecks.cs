@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using SkiaSharp;
 
@@ -144,6 +145,23 @@ public partial class SaveWindow
 
     internal async Task VerifyQuestions(string output)
     {
+        InstallTray();
+        var first = tray;
+        InstallTray();
+        if (first == null || first != tray || !first.IsVisible || first.Icon == null ||
+            TrayIcon.GetIcons(Application.Current!)?.Single() != first ||
+            first.Menu?.Items.Count(i => i is not NativeMenuItemSeparator) != 6)
+            throw new IOException($"Tray registration failed. Visible={first?.IsVisible}, icon={first?.Icon != null}, items={first?.Menu?.Items.Count}, attached={TrayIcon.GetIcons(Application.Current!)?.Count}");
+        int snapshots = 0;
+        CaptureDialog = () => snapshots++;
+        try
+        {
+            DispatchTray(() => snapshots += 10);
+            DispatchTray(() => ActivateEditor(true), true);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+            if (snapshots != 1) throw new IOException("Unexpected modal capture routing");
+        }
+        finally { CaptureDialog = null; }
         var original = source;
         var name = Stem.Text;
         AskImage(null, new RoutedEventArgs());
@@ -158,6 +176,6 @@ public partial class SaveWindow
         finally { window.Close(); }
         if (questions != null || source != original || Stem.Text != name)
             throw new IOException("Question changed image editor");
-        File.WriteAllText(Path.Combine(output,"questions.txt"), "PASS two attachments, model cancel, draft, reset cancel and confirm, eight strip layouts");
+        File.WriteAllText(Path.Combine(output,"questions.txt"), "PASS two attachments, model cancel, draft, reset cancel and confirm, eight strip layouts, PASS tray registration and modal capture routing");
     }
 }

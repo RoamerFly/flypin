@@ -127,7 +127,11 @@ internal class Program : Application
                 try
                 {
                     window.SetupShortcut(activation != null || smoke);
-                    if (!smoke && activation != null) window.RestorePins();
+                    if (!smoke && activation != null)
+                    {
+                        window.InstallTray();
+                        window.RestorePins();
+                    }
                     if (shortcut) return;
                     if (smoke && args[0] == "--clipboard-smoke")
                     {

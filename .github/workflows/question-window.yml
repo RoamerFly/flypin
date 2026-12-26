@@ -43,5 +43,6 @@ jobs:
           /usr/bin/python3 -Bu prototypes/Save/verify_places.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_ime.py artifacts/app
           bash prototypes/Save/check_question_wayland.sh artifacts/app/FlyPin.Save
+          /usr/bin/python3 -Bu prototypes/Save/verify_tray.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_queue.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_chat.py artifacts/app
