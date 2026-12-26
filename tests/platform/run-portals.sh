@@ -36,5 +36,5 @@ for attempt in {1..100}; do
 done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 /usr/bin/python3 wayland_probe.py
-start /usr/libexec/xdg-desktop-portal
+gdbus wait --session --activate org.freedesktop.portal.Desktop --timeout 25
 /usr/bin/python3 -u portal_probe.py

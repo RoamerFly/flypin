@@ -1,12 +1,17 @@
 """Exercise portal negotiation up to the consent prompt on disposable CI desktops."""
 import os
 import uuid
+import time
 from gi.repository import Gio, GLib
 
 BUS = "org.freedesktop.portal.Desktop"
 ROOT = "/org/freedesktop/portal/desktop"
 PREFIX = "org.freedesktop.portal."
 V = GLib.Variant
+
+
+class SessionUnavailable(RuntimeError):
+    pass
 
 
 def token():
@@ -48,6 +53,8 @@ def request(interface, method, signature, args, options, cancel=False):
             return
         code, values = replies[0]
         print(method, "response", code)
+        if method == "CreateSession" and code == 2:
+            raise SessionUnavailable("Portal could not create session")
         if code != 0:
             raise RuntimeError(f"{method} refused or unavailable ({code})")
         return values
@@ -56,8 +63,18 @@ def request(interface, method, signature, args, options, cancel=False):
 
 
 def screencast():
-    created = request("ScreenCast", "CreateSession", "(a{sv})", (),
-                      {"session_handle_token": V("s", token())})
+    # A desktop backend can restart after Request.Close. Retry only setup,
+    # never a user cancellation, source selection or authorization prompt.
+    for attempt in range(3):
+        try:
+            created = request("ScreenCast", "CreateSession", "(a{sv})", (),
+                              {"session_handle_token": V("s", token())})
+            break
+        except SessionUnavailable:
+            if attempt == 2:
+                raise
+            print("CreateSession unavailable, retrying setup")
+            time.sleep(0.5 * (attempt + 1))
     path = created["session_handle"]
     try:
         request("ScreenCast", "SelectSources", "(oa{sv})", (path,), {"types": V("u", 1)})
