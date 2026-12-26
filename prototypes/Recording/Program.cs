@@ -323,7 +323,11 @@ try
             while (true)
             {
                 var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(mac ? 12 : 6));
-                if (line == null && mac) { Console.WriteLine("NO_MAC_SCREEN"); return 3; }
+                if (line == null && mac)
+                {
+                    Console.WriteLine(monitor ? "NO_MAC_MEDIA" : "NO_MAC_SCREEN");
+                    return 3;
+                }
                 if (line == null) throw new IOException("No captured frames");
                 if (line.StartsWith("frame=")) break;
             }

@@ -128,6 +128,8 @@ internal static class RecordingToolbar
                 reply = command is "export" or "pause" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (reply == "NO_MAC_MEDIA")
+                throw new IOException("无法开始有声录屏。请检查屏幕与系统音频录制权限及输出设备，或选择不录声音。");
             if (reply == "NO_MAC_SCREEN")
                 throw new IOException("无法录制选中的显示器。请检查屏幕录制权限和显示器布局。");
             if (reply == "NO_WINDOWS_AUDIO")

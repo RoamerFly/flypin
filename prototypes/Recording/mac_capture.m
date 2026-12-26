@@ -28,6 +28,8 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
 @property(nonatomic, strong) NSData *latest;
 @property(nonatomic, strong) NSMutableData *pcm;
 @property(nonatomic) BOOL receivedAudio;
+@property(nonatomic) NSUInteger silentSamples;
+@property(nonatomic) BOOL probe;
 @property(nonatomic, strong) NSMutableArray<NSData *> *pending;
 @property(nonatomic) BOOL armed;
 @property(nonatomic) BOOL stopping;
@@ -60,6 +62,14 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
     int16_t *dest = (int16_t *)((uint8_t *)self.pcm.mutableBytes + pos);
     for (CMItemCount i = 0; i < count; i++)
         dest[i] = (int16_t)lrintf(fminf(1, fmaxf(-1, input[i])) * 32767);
+    if (self.probe) {
+        for (CMItemCount i = 0; i < count; i++) {
+            self.silentSamples = abs(dest[i]) < 100 ? self.silentSamples + 1 : 0;
+            if (self.silentSamples == 960)
+                fprintf(stderr, "ScreenCaptureKit input quiet for 20ms at %.3f\n",
+                        CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)));
+        }
+    }
     if (backing) CFRelease(backing);
     if (self.pcm.length > MaxSamples * 2)
         [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
@@ -171,6 +181,7 @@ int main(int argc, char **argv) {
             config.capturesAudio = YES;
             config.sampleRate = 48000;
             config.channelCount = 1;
+            frames.probe = [NSProcessInfo.processInfo.environment[@"GITHUB_ACTIONS"] isEqualToString:@"true"];
             frames.pcm = [NSMutableData data];
             frames.pending = [NSMutableArray array];
         }
@@ -209,14 +220,21 @@ int main(int argc, char **argv) {
                     return;
                 }
                 if (!frames.armed) {
-                    // Align the first picture with the most recent audio period.
-                    if (frames.pcm.length > SamplesPerFrame * 2)
-                        [frames.pcm replaceBytesInRange:NSMakeRange(0, frames.pcm.length - SamplesPerFrame * 2)
-                                              withBytes:NULL length:0];
+                    // Wait for actual audio callbacks before acknowledging start.
+                    // Digital silence still has samples. Discard pre-roll instead
+                    // of writing sound captured before the first video frame.
+                    if (frames.pcm.length < SamplesPerFrame * 4) return;
+                    [frames.pcm setLength:0];
                     frames.armed = YES;
                 }
                 [frames.pending addObject:image];
                 [frames drain:NO];
+            }
+        });
+        if (audio) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC), queue, ^{
+            if (!frames.armed && !frames.stopping) {
+                fprintf(stderr, "ScreenCaptureKit audio or display unavailable\n");
+                exit(6);
             }
         });
         dispatch_resume(clock);
