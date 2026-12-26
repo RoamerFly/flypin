@@ -28,6 +28,8 @@ jobs:
           "$RUNNER_TEMP/平台 测试"
           clang -fobjc-arc -framework Cocoa -framework QuartzCore -framework ScreenCaptureKit -framework CoreGraphics tests/platform/mac_capture.m -o "$RUNNER_TEMP/window-probe"
           "$RUNNER_TEMP/window-probe"
+          clang -fobjc-arc -framework Cocoa -framework Carbon -framework CoreGraphics tests/platform/mac_input.m -o "$RUNNER_TEMP/input-probe"
+          "$RUNNER_TEMP/input-probe"
   x11:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

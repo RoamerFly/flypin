@@ -50,13 +50,29 @@ static void testClipboard(void) {
     requireResult(png && [board setData:png forType:NSPasteboardTypePNG], "pasteboard write");
     NSData *read = [[NSPasteboard pasteboardWithName:board.name] dataForType:NSPasteboardTypePNG];
     requireResult([read isEqualToData:png], "pasteboard bytes");
+    NSTask *reader = [NSTask new];
+    reader.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject];
+    reader.arguments = @[board.name];
+    NSPipe *pipe = [NSPipe pipe];
+    reader.standardOutput = pipe;
+    requireResult([reader launchAndReturnError:nil], "reader launch");
+    NSData *copy = [pipe.fileHandleForReading readDataToEndOfFile];
+    [reader waitUntilExit];
+    requireResult(reader.terminationStatus == 0 && [copy isEqualToData:png], "cross-process PNG");
     [board releaseGlobally];
-    puts("P03 PASS named pasteboard PNG roundtrip");
+    puts("P03 PASS cross-process named pasteboard PNG roundtrip");
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        if (argc == 2) {
+            NSPasteboard *board = [NSPasteboard pasteboardWithName:@(argv[1])];
+            NSData *data = [board dataForType:NSPasteboardTypePNG];
+            if (!data) return 1;
+            [[NSFileHandle fileHandleWithStandardOutput] writeData:data];
+            return 0;
+        }
         testHotkey();
         printf("P02 screen permission=%d displays=%lu\n", CGPreflightScreenCaptureAccess(),
                (unsigned long)NSScreen.screens.count);
