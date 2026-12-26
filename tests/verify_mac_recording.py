@@ -32,14 +32,21 @@ with tempfile.TemporaryDirectory() as tmp:
     length = width*height*3
     assert len(raw)%length == 0
     colors = []
+    unexpected = []
     for pos in range(0, len(raw), length):
         image = Image.frombytes("RGB", (width, height), raw[pos:pos+length]).resize((320, 160))
         box = image.convert("L").point(lambda x: 255 if x > 18 else 0).getbbox()
-        assert box and all(abs(a-b) <= 3 for a,b in zip(box,(32,24,288,136))), (pos//length, box)
+        if not box or not all(abs(a-b)<=3 for a,b in zip(box,(32,24,288,136))):
+            unexpected.append((pos//length,box))
+            if len(unexpected)==1 or unexpected[-1][1]!=unexpected[-2][1]:
+                print("Unexpected crop",unexpected[-1])
+                for y in range(0,160,16):
+                    print(y,[image.getpixel((x,y)) for x in range(0,320,32)])
         rgb = image.crop((40,32,280,128)).resize((1, 1)).getpixel((0, 0))
-        assert max(rgb)>200 and sorted(rgb)[1]<55, rgb
+        if max(rgb)<=200 or sorted(rgb)[1]>=55: unexpected.append((pos//length,rgb))
         colors.append(rgb.index(max(rgb)))
     print("Mac capture frames", colors)
+    assert not unexpected, unexpected
     assert colors == sorted(colors) and 0 not in colors
     assert colors.count(1)>=18 and colors.count(2)>=18
     assert not list(target.glob(".FlyPin-*"))

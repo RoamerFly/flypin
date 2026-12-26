@@ -26,7 +26,7 @@ public partial class SaveWindow
             Background = Brushes.Lime
         };
         var target = new Window {
-            Title = "FlyPin recording test", WindowDecorations = WindowDecorations.None,
+            Title = "FlyPin recording test", Topmost = true, WindowDecorations = WindowDecorations.None,
             Background = Brushes.Black, Content = marker, Position = area.Position, Width = area.Width, Height = area.Height
         };
         target.Show();
