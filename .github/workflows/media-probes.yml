@@ -41,6 +41,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb xauth x11-xserver-utils ffmpeg pipewire pipewire-pulse wireplumber pulseaudio-utils dbus-daemon
+          python3 -B tests/platform/check_record_controls.py
           bash tests/platform/run-record.sh --audio
       - run: |
           dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o "$RUNNER_TEMP/recorder"

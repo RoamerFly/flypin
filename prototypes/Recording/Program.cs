@@ -22,7 +22,8 @@ try
                 ArgumentList = { "-v", "error", "-n", "-nostats", "-progress", "pipe:1",
                     "-stats_period", "0.1", "-probesize", "32", "-f", "x11grab", "-framerate",
                     RecordingExport.Fps.ToString(), "-video_size", "320x160", "-draw_mouse", "0",
-                    "-i", display, "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-an", "-t", "20", store.Begin() }
+                    "-i", display, "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-an", "-t", "20",
+                    "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() }
             };
             capture = Process.Start(info) ?? throw new IOException("Capture launch failed");
             while (true)
@@ -45,6 +46,35 @@ try
             capture.Dispose();
             capture = null;
             Console.WriteLine($"PAUSED {store.Count} {store.Frames}");
+        }
+        else if (command == "recover" && capture == null)
+        {
+            if (store.InterruptedClip == null)
+            {
+                Console.WriteLine("NO_UNIQUE_FRAGMENT");
+                continue;
+            }
+            // Rebuild into a new staging file. An interrupted repair never
+            // displaces the source, and an already sealed slot is not replayed.
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true,
+                ArgumentList = { "-v", "error", "-n", "-nostdin", "-progress", "pipe:1",
+                    "-protocol_whitelist", "file", "-f", "matroska", "-c:v", "ffv1", "-i", store.InterruptedClip,
+                    "-map", "0:v:0", "-an", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
+                    "-fps_mode", "passthrough", store.Begin(repairing: true) }
+            };
+            using var repair = Process.Start(info) ?? throw new IOException("Cannot open interrupted clip");
+            try
+            {
+                var output = repair.StandardOutput.ReadToEndAsync();
+                await repair.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                if (repair.ExitCode != 0) throw new IOException("Cannot decode interrupted clip");
+                var last = (await output).Split('\n').Last(x => x.StartsWith("frame="));
+                store.Seal(int.Parse(last[6..]));
+            }
+            finally { if (!repair.HasExited) { repair.Kill(); repair.WaitForExit(); } }
+            Console.WriteLine($"RECOVERED {store.Count} {store.Frames}");
         }
         else if (command == "export" && capture == null)
         {

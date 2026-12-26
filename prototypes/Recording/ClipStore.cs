@@ -10,6 +10,8 @@ internal sealed class ClipStore : IDisposable
     private readonly FileStream lease;
     private readonly List<(string Name, int Frames)> clips = new();
     private string? staging;
+    private string Prefix => FormattableString.Invariant($"pending-{Count:D6}-");
+    public string? InterruptedClip { get; private set; }
     public int Frames { get; private set; }
     public int Count => clips.Count;
     public int Interrupted { get; }
@@ -20,7 +22,6 @@ internal sealed class ClipStore : IDisposable
         lease = File.Open(Path.Combine(root, "session.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
-            Interrupted = Directory.GetFiles(root, "*.part.mkv").Length;
             foreach (string file in Directory.GetFiles(root, "clip-*.mkv").Order(StringComparer.Ordinal))
             {
                 string name = Path.GetFileName(file);
@@ -32,15 +33,27 @@ internal sealed class ClipStore : IDisposable
                 clips.Add((name, frames));
                 Frames = checked(Frames + frames);
             }
+            var pending = Directory.GetFiles(root, "*.part.mkv")
+                .Where(file => {
+                    var name = Path.GetFileName(file);
+                    return !name.StartsWith("pending-", StringComparison.Ordinal) ||
+                        name.StartsWith(Prefix, StringComparison.Ordinal);
+                }).ToArray();
+            Interrupted = pending.Length;
+            var candidates = pending.Where(file =>
+                Regex.IsMatch(Path.GetFileName(file), "^" + Prefix + @"[0-9a-f]{32}\.part\.mkv\z") &&
+                !File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)).ToArray();
+            if (candidates.Length == 1) InterruptedClip = candidates[0];
         }
         catch { lease.Dispose(); throw; }
     }
 
-    public string Begin()
+    public string Begin(bool repairing = false)
     {
         if (staging != null) throw new InvalidOperationException("已有录制中的片段。");
         if (Count >= 1000000) throw new IOException("录制片段过多。");
-        return staging = Path.Combine(root, Guid.NewGuid().ToString("N") + ".part.mkv");
+        var name = Guid.NewGuid().ToString("N");
+        return staging = Path.Combine(root, repairing ? name + ".repair.mkv" : Prefix + name + ".part.mkv");
     }
 
     public void Seal(int frames)
@@ -57,6 +70,7 @@ internal sealed class ClipStore : IDisposable
         clips.Add((name, frames));
         Frames = total;
         staging = null;
+        InterruptedClip = null;
     }
 
     public string WriteManifest()
