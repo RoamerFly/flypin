@@ -129,23 +129,34 @@ int main(int argc, char **argv) {
             check(failure == nil, failure.localizedDescription);
         }];
         waitFor(^BOOL{ return delegate.started && delegate.samples > 0; });
-        // Rendering on a software GPU can exceed a frame interval. Schedule
-        // changes against the monotonic clock so that slow paints skip ticks.
+        // Submit the complete synthetic schedule once. A busy UI thread
+        // must not be responsible for hitting each display deadline.
+        NSMutableArray *levels = [NSMutableArray array];
+        NSMutableArray *times = [NSMutableArray array];
+        for (int i = 0; i <= 60; i++) {
+            BOOL bright = (i >= 12 && i < 22) || (i >= 36 && i < 46);
+            CGFloat intensity = (i >= 57 ? .33 : (bright ? .90 : .04)) + .04 * (i % 2);
+            NSColor *color = [NSColor colorWithSRGBRed:intensity green:intensity blue:intensity alpha:1];
+            [levels addObject:(__bridge id)color.CGColor];
+            [times addObject:@(i / 60.0)];
+        }
+        CAKeyframeAnimation *pulse = [CAKeyframeAnimation animationWithKeyPath:@"backgroundColor"];
+        pulse.values = levels;
+        pulse.keyTimes = times;
+        pulse.calculationMode = kCAAnimationDiscrete;
+        pulse.duration = 3.0;
         double start = NSProcessInfo.processInfo.systemUptime;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        marker.backgroundColor = (__bridge CGColorRef)levels.lastObject;
+        [marker addAnimation:pulse forKey:@"recording-fixture"];
+        [CATransaction commit];
+        [CATransaction flush];
         while (YES) {
             double elapsed = NSProcessInfo.processInfo.systemUptime - start;
             if (elapsed >= 3.0 && delegate.sawTail) break;
             check(elapsed < 4.0, @"Capture never delivered the end marker");
-            int i = (int)(elapsed * 20);
-            BOOL bright = (i >= 12 && i < 22) || (i >= 36 && i < 46);
-            CGFloat intensity = (elapsed >= 2.85 ? .33 : (bright ? .90 : .04)) + .04 * (i % 2);
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            marker.backgroundColor = [NSColor colorWithSRGBRed:intensity green:intensity blue:intensity alpha:1].CGColor;
-            [CATransaction commit];
-            [CATransaction flush];
-            double deadline = start + (i + 1) / 20.0;
-            pump(MAX(0.001, deadline - NSProcessInfo.processInfo.systemUptime));
+            pump(0.01);
         }
         NSLog(@"P05 source elapsed %.3f samples %lu tail %d",
               NSProcessInfo.processInfo.systemUptime - start, (unsigned long)delegate.samples, delegate.sawTail);
