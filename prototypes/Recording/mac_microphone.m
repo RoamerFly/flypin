@@ -1,5 +1,6 @@
 #import <AVFoundation/AVFoundation.h>
 #include <unistd.h>
+#include <time.h>
 
 // stdout is signed 16-bit mono PCM. The control pipe is owned by the recorder.
 static void emit(CMBlockBufferRef data, size_t bytes) {
@@ -65,7 +66,13 @@ int main(void) {
             0,sizeof(samples),0,&data) != noErr) return 4;
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
         dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 20*NSEC_PER_MSEC, NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(timer, ^{ emit(data, 1920); });
+        // A delayed dispatch callback can represent several 20 ms hardware periods.
+        uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        __block uint64_t sent = 0;
+        dispatch_source_set_event_handler(timer, ^{
+            uint64_t due = 1 + (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start)/(20*NSEC_PER_MSEC);
+            while (sent < due) { emit(data, 1920); sent++; }
+        });
         dispatch_resume(timer);
         dispatch_main();
 #else

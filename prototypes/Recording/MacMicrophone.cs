@@ -8,7 +8,12 @@ internal sealed class MacMicrophone : IAsyncDisposable
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly short[] queue = new short[16000];
     private int head, count;
-    private bool muted, started;
+    private bool muted, started, stalled;
+    private readonly SemaphoreSlim available = new(0, 1);
+    private void Signal()
+    {
+        if (available.CurrentCount == 0) available.Release();
+    }
     private volatile bool closing;
 
     internal MacMicrophone(bool muted)
@@ -36,12 +41,14 @@ internal sealed class MacMicrophone : IAsyncDisposable
                 {
                     if (!muted)
                     {
+                        stalled = false;
                         foreach (short sample in MemoryMarshal.Cast<byte, short>(block))
                         {
                             queue[(head + count) % queue.Length] = sample;
                             if (count == queue.Length) head = (head + 1) % queue.Length;
                             else count++;
                         }
+                        Signal();
                     }
                 }
                 if (ready.TrySetResult()) Console.Error.WriteLine("MIC_CONNECTED");
@@ -51,6 +58,11 @@ internal sealed class MacMicrophone : IAsyncDisposable
         {
             if (!closing)
             {
+                lock (queue)
+                {
+                    stalled = true;
+                    Signal();
+                }
                 child.StandardInput.Close();
                 if (!ready.TrySetException(new IOException("Microphone unavailable", e)))
                     Console.Error.WriteLine("MIC_DISCONNECTED");
@@ -64,11 +76,29 @@ internal sealed class MacMicrophone : IAsyncDisposable
         {
             muted = value;
             count = 0;
+            Signal();
         }
     }
 
-    internal void Mix(byte[] pcm, bool system)
+    internal async Task Mix(byte[] pcm, bool system)
     {
+        // Do not turn a late callback into a hole. If input disappears, only
+        // the first short frame may wait. Further frames pass through immediately.
+        long limit = Environment.TickCount64 + 100;
+        while (true)
+        {
+            lock (queue)
+            {
+                if (muted || stalled || count >= pcm.Length / 2) break;
+                if (Environment.TickCount64 >= limit)
+                {
+                    stalled = true;
+                    Console.Error.WriteLine($"Microphone underrun: {count} samples");
+                    break;
+                }
+            }
+            await available.WaitAsync((int)Math.Clamp(limit - Environment.TickCount64, 1, 100));
+        }
         lock (queue)
         {
             if (muted) return;

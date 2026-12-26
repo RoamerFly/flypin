@@ -46,7 +46,7 @@ internal sealed class MacFrameAudio : IDisposable
                 }
                 if (system) await source.ReadExactlyAsync(pcm);
                 else Array.Clear(pcm);
-                microphone?.Mix(pcm, system);
+                if (microphone != null) await microphone.Mix(pcm, system);
                 if (sound == null)
                 {
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
