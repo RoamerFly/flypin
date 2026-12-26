@@ -728,6 +728,7 @@ internal static class ScrollSmoke
     static int Main(string[] args)
     {
         output = args[args.Length - 1];
+        if (args[0] != "fixture") SmokeMetrics.Start(output, args.Length == 1 ? "scroll" : args[0]);
         try
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

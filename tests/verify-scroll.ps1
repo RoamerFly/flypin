@@ -16,7 +16,7 @@ if($ActionsOnly){
     Copy-Item -LiteralPath (Join-Path $runtime 'env/ocr') -Destination (Join-Path $app 'env/ocr') -Recurse
 }
 $test=Join-Path $app 'ScrollSmoke.exe'
-& (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$app/FlyPin.exe" "/win32manifest:$repo/app.manifest" "/out:$test" (Join-Path $PSScriptRoot 'ScrollSmoke.cs') (Join-Path $PSScriptRoot 'DesktopPointer.cs')
+& (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$app/FlyPin.exe" "/win32manifest:$repo/app.manifest" "/out:$test" (Join-Path $PSScriptRoot 'ScrollSmoke.cs') (Join-Path $PSScriptRoot 'SmokeMetrics.cs') (Join-Path $PSScriptRoot 'DesktopPointer.cs')
 if($LASTEXITCODE){throw 'Compilation failed'}
 $p=[Diagnostics.Process]::Start($test,($(if($LargeOnly){'large '}elseif($UpwardOnly){'up '}elseif($ActionsOnly){'quick '}elseif($PresentationOnly){'layout '})+'"'+$run+'"'))
 try{

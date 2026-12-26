@@ -53,6 +53,14 @@ jobs:
           ./tests/verify-installer.ps1 -Installer (Get-Item "$env:RUNNER_TEMP/FlyPin-*-installer.exe").FullName
       - name: Verify modal capture
         run: ./tests/verify-pins.ps1 -CaptureLayersOnly -OutputDirectory artifacts/verification/layers
+      - name: Report smoke process time and peak working set
+        run: |
+          foreach ($folder in "pointer", "layers") {
+            $metrics = @(Get-ChildItem "artifacts/verification/$folder" -Recurse -Filter "metrics-*.txt")
+            $expected = if ($folder -eq "pointer") { 3 } else { 1 }
+            if ($metrics.Count -lt $expected) { throw "Missing $folder metrics" }
+            foreach ($file in $metrics) { Get-Content -LiteralPath $file.FullName }
+          }
       - name: Report pointer positions
         if: always()
         run: |
