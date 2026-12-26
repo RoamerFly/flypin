@@ -24,10 +24,10 @@ def record(path, audio):
         subprocess.run(["xsetroot", "-solid", color], check=True)
     paint("black")
     args = ["ffmpeg", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
-            "-stats_period", "0.1", "-thread_queue_size", "512", "-f", "x11grab",
+            "-stats_period", "0.1", "-probesize", "32", "-thread_queue_size", "512", "-f", "x11grab",
             "-framerate", "20", "-video_size", "320x160", "-draw_mouse", "0", "-i", display]
     if audio:
-        args += ["-thread_queue_size", "512", "-f", "pulse", "-fragment_size", "3840",
+        args += ["-thread_queue_size", "512", "-probesize", "32", "-f", "pulse", "-fragment_size", "3840",
                  "-i", "flypin_test.monitor", "-c:a", "aac"]
     args += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
              "-tune", "zerolatency", "-t", "5", str(path)]
@@ -49,8 +49,10 @@ def record(path, audio):
                         emitter.communicate(pulse.tobytes(), timeout=2)
                         if emitter.returncode:
                             raise RuntimeError("Test playback failed")
-            wait_until(start + 3)
+            wait_until(start + 3.6)
             capture.communicate(b"q", timeout=10)
+            subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                            "stream=codec_name,start_time,duration", str(path)], check=True)
             if capture.returncode:
                 raise RuntimeError("Capture failed")
         finally:

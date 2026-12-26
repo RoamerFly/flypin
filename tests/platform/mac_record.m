@@ -87,12 +87,19 @@ int main(int argc, char **argv) {
             check(failure == nil, failure.localizedDescription);
         }];
         waitFor(^BOOL{ return delegate.started; });
-        for (int i = 0; i < 60; ++i) {
+        // Rendering on a software GPU can exceed a frame interval. Schedule
+        // changes against the monotonic clock so that slow paints skip ticks.
+        double start = NSProcessInfo.processInfo.systemUptime;
+        while (YES) {
+            double elapsed = NSProcessInfo.processInfo.systemUptime - start;
+            if (elapsed >= 3.0) break;
+            int i = (int)(elapsed * 20);
             BOOL bright = (i >= 12 && i < 22) || (i >= 36 && i < 46);
             CGFloat intensity = (bright ? .90 : .04) + .04 * (i % 2);
             window.backgroundColor = [NSColor colorWithWhite:intensity alpha:1];
             [window display];
-            pump(0.05);
+            double deadline = start + (i + 1) / 20.0;
+            pump(MAX(0.001, deadline - NSProcessInfo.processInfo.systemUptime));
         }
         [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
             check(failure == nil, failure.localizedDescription);
