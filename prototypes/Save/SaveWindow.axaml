@@ -26,11 +26,14 @@
         <TextBlock Text="FlyPin" FontSize="21" FontWeight="Bold" Foreground="#007563"/>
         <TextBlock Text="保存图片" FontSize="19" FontWeight="SemiBold"/>
       </StackPanel>
-      <Button Grid.Column="2" Click="ChooseImage">打开图片</Button>
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <Button Click="ChooseImage">打开图片</Button>
+        <Button Click="CaptureScreen" Classes="accent">截图  F1</Button>
+      </StackPanel>
     </Grid>
     <Border Grid.Row="1" Background="#F0F4F3" CornerRadius="12" ClipToBounds="True">
       <Grid Margin="18">
-        <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#55736D" Text="打开一张图片开始编辑"/>
+        <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#55736D" Text="按 F1 截图，或打开图片开始编辑"/>
         <Image x:Name="Preview" Stretch="Uniform"/>
       </Grid>
     </Border>

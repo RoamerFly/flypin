@@ -30,7 +30,12 @@ public partial class SaveWindow : Window
         Format.SelectionChanged += (_, _) => UpdatePreview();
         PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
-        Closed += (_, _) => { preview?.Dispose(); source?.Dispose(); };
+        KeyDown += (_, e) => {
+            if (e.Key != Avalonia.Input.Key.F1) return;
+            e.Handled = true;
+            CaptureScreen(this, e);
+        };
+        Closed += (_, _) => { closed = true; preview?.Dispose(); source?.Dispose(); };
     }
 
     internal void Report(string message)
@@ -68,12 +73,47 @@ public partial class SaveWindow : Window
         if (Recent.SelectedItem is string path) Folder.Text = path;
     }
 
-    internal void LoadImage(string path)
+    private bool capturing, closed;
+
+    private async void CaptureScreen(object? sender, RoutedEventArgs e)
     {
-        using var file = File.OpenRead(path);
-        using var codec = SKCodec.Create(file) ?? throw new IOException("无法读取图片");
-        CheckSize(codec.Info.Width, codec.Info.Height);
-        var bitmap = SKBitmap.Decode(codec) ?? throw new IOException("图片解码失败");
+        try { await Capture(); }
+        catch (OperationCanceledException) { Report("截图已超时，请重试。"); }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null)
+    {
+        if (capturing || closed) return;
+        capturing = true;
+        try
+        {
+            var area = fixture ?? Screens.Primary?.Bounds ?? Screens.All.First().Bounds;
+            Hide();
+            await Task.Delay(400);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var frame = await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token);
+            if (frame == null || closed) return;
+            var region = select == null ? await RegionPicker.Select(frame, area.Position)
+                : select(new PixelSize(frame.Width, frame.Height));
+            if (region is not PixelRect r || closed) return;
+            using var part = new SKBitmap();
+            if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
+                throw new IOException("选区无效。");
+            SetSource(part.Copy() ?? throw new IOException("无法复制截图。"));
+            Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        }
+        finally
+        {
+            capturing = false;
+            if (!closed) { Show(); Activate(); }
+        }
+    }
+
+    internal void LoadImage(string path) => SetSource(DesktopCapture.ReadImage(path));
+
+    private void SetSource(SKBitmap bitmap)
+    {
         source?.Dispose();
         source = bitmap;
         Info.Text = $"原图   {source.Width} × {source.Height} px";
@@ -207,6 +247,51 @@ public partial class SaveWindow : Window
     {
         try { WriteImage(); }
         catch (Exception ex) { Report(ex.Message); }
+    }
+
+    internal async Task VerifyCapture()
+    {
+        if (DesktopCapture.UsesPortal) throw new InvalidOperationException("Use a dedicated portal test session");
+        var grid = new Grid { ColumnDefinitions = new("*,*"), RowDefinitions = new("*,*") };
+        var colors = new[] { Avalonia.Media.Brushes.Red, Avalonia.Media.Brushes.Lime,
+                             Avalonia.Media.Brushes.Blue, Avalonia.Media.Brushes.Yellow };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            var tile = new Border { Background = colors[i] };
+            Grid.SetColumn(tile, i % 2);
+            Grid.SetRow(tile, i / 2);
+            grid.Children.Add(tile);
+        }
+        var fixture = new Window { Width = 320, Height = 160, Content = grid, Topmost = true,
+            WindowDecorations = WindowDecorations.None, Position = new PixelPoint(120,120) };
+        fixture.Show();
+        try
+        {
+            await Task.Delay(650);
+            var a = grid.PointToScreen(new Point(0,0));
+            var b = grid.PointToScreen(new Point(320,160));
+            var rect = new PixelRect(a, new PixelSize(b.X-a.X, b.Y-a.Y));
+            var before = encoded;
+            await Capture(rect, _ => null);
+            if (!IsVisible || before == null || before != encoded) throw new Exception("Cancel changed image");
+            await Capture(rect, size => {
+                var content = new Rect(10, 20, 400, 200);
+                if (RegionPicker.ToPixels(content, size, new Point(-5,-5), new Point(500,500)).Size != size)
+                    throw new Exception("Clamping failed");
+                return RegionPicker.ToPixels(content, size, new Point(310,170), new Point(110,70));
+            });
+            if (!IsVisible || before == encoded) throw new Exception("Image missing");
+            var img = source!;
+            var samples = new[] { SKColors.Red, SKColors.Lime, SKColors.Blue, SKColors.Yellow };
+            for (int i = 0; i < 4; i++)
+            {
+                var c = img.GetPixel(img.Width * (1 + 2*(i%2))/4, img.Height * (1 + 2*(i/2))/4);
+                var v = samples[i];
+                if (Math.Abs(c.Red-v.Red)+Math.Abs(c.Green-v.Green)+Math.Abs(c.Blue-v.Blue) > 110)
+                    throw new IOException($"Unexpected captured color {i} {c} at {rect}");
+            }
+        }
+        finally { fixture.Close(); }
     }
 
     internal void Verify(string output, long opened)

@@ -20,6 +20,22 @@ def run(dll, root):
     finally:
         if (result / "failure.txt").exists():
             print((result / "failure.txt").read_text(encoding="utf8"))
+    if "--capture" in sys.argv:
+        capture = root / "截图"
+        try:
+            subprocess.run(["dotnet", dll, "--capture-smoke", source, capture], timeout=35, check=True)
+        finally:
+            if (capture / "failure.txt").exists():
+                print((capture / "failure.txt").read_text(encoding="utf8"))
+        for extension in ("png", "jpg"):
+            with Image.open(capture / "导出 目录" / ("测试图片." + extension)) as saved:
+                w, h = saved.size
+                assert abs(2*w-h) <= 2 and w >= 30, saved.size
+                expected = [(0,0,255), (255,0,0), (255,255,0), (0,255,0)]
+                for i, rgb in enumerate(expected):
+                    pixel = saved.convert("RGBA").getpixel((w*(1+2*(i%2))//4,h*(1+2*(i//2))//4))
+                    assert pixel[3] == 255 and sum(abs(a-b) for a,b in zip(pixel,rgb)) < 115, pixel
+        print("PASS desktop capture cancel reverse-crop rotate", (capture / "result.txt").read_text(encoding="utf8"))
     assert source.read_bytes() == original
     folder = result / "导出 目录"
     assert len(list(folder.iterdir())) == 2
