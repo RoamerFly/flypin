@@ -150,7 +150,7 @@ if os.getenv("FLYPIN_XVFB_TEST") == "1":
                                     "-show_entries", "stream=index", "-of", "csv=p=0", movie]).strip()
         if os.getenv("FLYPIN_TOOLBAR_APP"):
             from verify_toolbar_audio import run
-            for mode in (1, 2, 3):
+            for mode in range(0 if os.getenv('FLYPIN_XVFB_CAMERA') == '1' else 1, 4):
                 a,b=pick()
                 run(mode, click, key, window, color)
         x.XUnmapWindow(d,panel)

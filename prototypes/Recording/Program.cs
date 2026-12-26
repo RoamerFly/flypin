@@ -10,6 +10,14 @@ if (args.Length >= 7 && args[^5] == "--region")
         width > 32768 || height > 32768 || (long)width * height > 32000000) return 2;
     args = args[..^5];
 }
+int corner = -1;
+if (args.Length >= 4 && args[^2] == "--pip")
+{
+    if (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") != "1" ||
+        !int.TryParse(args[^1], out corner) || corner is < 0 or > 3 ||
+        width < 64 || height < 48) return 2;
+    args = args[..^2];
+}
 string size = FormattableString.Invariant($"{width}x{height}");
 bool mix = args.Length == 3 && args[2] == "--mix";
 bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
@@ -76,36 +84,51 @@ try
                     RecordingExport.Fps.ToString(), "-video_size", size, "-draw_mouse", "0",
                     "-thread_queue_size", "512", "-i", FormattableString.Invariant($"{display}+{left},{top}") }
             };
-            if (audio)
+            void Add(params string[] options)
             {
-                void Add(params string[] options)
-                {
-                    foreach (var option in options) info.ArgumentList.Add(option);
-                }
-                if (monitor) Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
-                    "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
-                const string align = "aresample=48000,asetpts=N/SR/TB";
-                if (mic)
-                {
-                    microphone = new Microphone();
-                    microphone.SetMuted(muted);
-                    Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
-                        "-ar", "48000", "-ac", "1", "-i", microphone.Input);
-                    if (mix) Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
-                        "[sys][2:a]amix=inputs=2:duration=first:normalize=1[mixed]",
-                        "-map", "0:v:0", "-map", "[mixed]");
-                    else Add("-map", "0:v:0", "-map", "1:a:0");
-                }
-                else Add("-map", "0:v:0", "-map", "1:a:0", "-af", align);
-                Add("-ac", "1", "-c:a", "pcm_s16le");
+                foreach (var option in options) info.ArgumentList.Add(option);
             }
-            else info.ArgumentList.Add("-an");
+
+            int nextInput = 1;
+            if (monitor)
+            {
+                Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
+                    "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
+                nextInput++;
+            }
+            if (mic)
+            {
+                microphone = new Microphone();
+                microphone.SetMuted(muted);
+                Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
+                    "-ar", "48000", "-ac", "1", "-i", microphone.Input);
+                nextInput++;
+            }
+
             // x11grab paces reads at a fixed rate but labels frames with wall
             // time. A host clock correction must not delete or duplicate frames.
-            foreach (var arg in new[] { "-vf", $"setpts=N/({RecordingExport.Fps}*TB),pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                    "-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
-                    "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() })
-                info.ArgumentList.Add(arg);
+            const string pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+            string timeline = $"setpts=N/({RecordingExport.Fps}*TB)";
+            if (corner >= 0)
+            {
+                // Synthetic 4:3 input exercises the same second-video graph
+                // without opening a physical camera in an unattended session.
+                Add("-re", "-f", "lavfi", "-i", $"testsrc2=size=320x240:rate={RecordingExport.Fps}");
+                Add("-filter_complex", PictureInPicture.Compose(nextInput, width, height, corner, timeline, pad),
+                    "-map", "[composite]");
+            }
+            else Add("-map", "0:v:0", "-vf", timeline + "," + pad);
+
+            const string align = "aresample=48000,asetpts=N/SR/TB";
+            if (mix)
+                Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
+                    "[sys][2:a]amix=inputs=2:duration=first:normalize=1[mixed]", "-map", "[mixed]");
+            else if (monitor) Add("-map", "1:a:0", "-af", align);
+            else if (mic) Add("-map", "1:a:0");
+            if (audio) Add("-ac", "1", "-c:a", "pcm_s16le");
+            else Add("-an");
+            Add("-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
+                "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin());
             capture = RecorderProcess.Start(info);
             while (true)
             {

@@ -175,6 +175,43 @@ os.execv(os.environ["REAL_FFMPEG"], ["ffmpeg", *args])
     print("PASS 1.4s forward and backward timestamp jumps")
 
 
+def camera_end(exe, root):
+    # Inject end-of-stream in the secondary input, without limiting X11.
+    import shutil
+    shim = root / "camera"
+    shim.mkdir()
+    wrapper = shim / "ffmpeg"
+    wrapper.write_text("""#!/usr/bin/env python3
+import os, sys
+args = [s + ":duration=1" if s.startswith("testsrc2=") else s for s in sys.argv[1:]]
+os.execv(os.environ["REAL_FFMPEG"], ["ffmpeg", *args])
+""")
+    wrapper.chmod(0o700)
+    folder = root / "第二路画面中断"
+    env = dict(os.environ, REAL_FFMPEG=shutil.which("ffmpeg"), PATH=str(shim)+":"+os.environ["PATH"],
+               FLYPIN_XVFB_CAMERA="1")
+    paint("black")
+    with sp.Popen([exe, folder, "False", "--pip", "3"], env=env, text=True,
+                  stdin=sp.PIPE, stdout=sp.PIPE) as app:
+        command(app, "READY 0 0 0")
+        command(app, "RECORDING", "start")
+        time.sleep(1.65)
+        paint("white")
+        time.sleep(.65)
+        total = int(command(app, "PAUSED 1 ", "pause")[2])
+        command(app, f"EXPORTED {total}", "export")
+        print("quit", file=app.stdin, flush=True)
+        assert app.wait(timeout=5) == 0
+    # Top-left crop is animated during the first second. It must return to
+    # desktop black, then switch to white after losing the second video.
+    pixels = decode(folder/"output.mp4", "-fps_mode", "passthrough", "-vf",
+                    "crop=48:36:0:0,scale=1:1,format=gray")
+    print("PiP EOS", total, list(pixels))
+    assert len(pixels) == total >= 27
+    assert min(pixels[2:10]) > 40 and max(pixels[14:18]) < 25 and min(pixels[-5:]) > 225
+    print("PASS secondary video ended without freezing desktop capture")
+
+
 def early_exit(exe, root):
     # Even a zero exit code cannot make an unexpectedly short capture complete.
     import shutil
@@ -518,5 +555,6 @@ elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_
     test_active_interrupt(sys.argv[2], Path.cwd())
     early_exit(sys.argv[2], Path.cwd())
     clock_jump(sys.argv[2], Path.cwd())
+    camera_end(sys.argv[2], Path.cwd())
 else:
     sys.exit("Pass the Linux recording fixture executable")

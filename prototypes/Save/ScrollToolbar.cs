@@ -9,9 +9,9 @@ namespace FlyPin.Desktop;
 
 internal static class ScrollToolbar
 {
-    internal static PixelPoint? Placement(PixelRect area, PixelRect target, double scale)
+    internal static PixelPoint? Placement(PixelRect area, PixelRect target, double scale, int toolbarWidth = 514)
     {
-        int width = (int)Math.Ceiling(514 * scale), height = (int)Math.Ceiling(60 * scale);
+        int width = (int)Math.Ceiling(toolbarWidth * scale), height = (int)Math.Ceiling(60 * scale);
         int gap = (int)Math.Ceiling(12 * scale);
         int x = Math.Clamp(target.X, area.X, Math.Max(area.X, area.Right - width));
         int y = Math.Clamp(target.Y, area.Y, Math.Max(area.Y, area.Bottom - height));

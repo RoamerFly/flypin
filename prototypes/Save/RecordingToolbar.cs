@@ -19,7 +19,15 @@ internal static class RecordingToolbar
         if (!Available || region.Width < 2 || region.Height < 2)
             throw new IOException("请重新选择录屏区域。");
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
-        var placement = ScrollToolbar.Placement(area, target, scale);
+        bool hasCamera = Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1" &&
+            region.Width >= 64 && region.Height >= 48;
+        int barWidth = hasCamera ? 664 : 514;
+        var placement = ScrollToolbar.Placement(area, target, scale, barWidth);
+        var pip = new ComboBox { Width = 138, IsVisible = hasCamera, SelectedIndex = 0,
+            Background = Brushes.White, Foreground = Brush.Parse("#153631"),
+            ItemsSource = new[] { "关闭画中画", "画中画 · 右下", "画中画 · 左下", "画中画 · 右上", "画中画 · 左上" } };
+        pip.SelectedIndex = 0;
+        ToolTip.SetTip(pip, "测试视频位置 · 不访问摄像头");
         bool compact = placement == null;
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
@@ -40,8 +48,8 @@ internal static class RecordingToolbar
         var finish = new Button { Content = "取消", Width = 100, HorizontalContentAlignment = HorizontalAlignment.Center };
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
             Margin = new Thickness(16,0), VerticalAlignment = VerticalAlignment.Center,
-            Children = { status, source, sound, toggle, finish } };
-        var bar = new Window { Title = "FlyPin 区域录屏", Width = 514, Height = 60,
+            Children = { status, source, sound, toggle, finish, pip } };
+        var bar = new Window { Title = "FlyPin 区域录屏", Width = barWidth, Height = 60,
             Position = position, WindowDecorations = WindowDecorations.None, CanResize = false,
             Topmost = true, Background = Brush.Parse("#173E3B"), Content = panel };
         var clock = new Stopwatch();
@@ -94,6 +102,11 @@ internal static class RecordingToolbar
                     ArgumentList = { session, "False", "--region", target.X.ToString(), target.Y.ToString(),
                         target.Width.ToString(), target.Height.ToString() }
                 };
+                if (pip.SelectedIndex > 0)
+                {
+                    info.ArgumentList.Insert(2, "--pip");
+                    info.ArgumentList.Insert(3, (pip.SelectedIndex - 1).ToString());
+                }
                 if (source.SelectedIndex > 0) info.ArgumentList.Insert(2, modes[source.SelectedIndex]);
                 source.IsVisible = false;
                 sound.IsVisible = hasAudio;
@@ -134,7 +147,7 @@ internal static class RecordingToolbar
         {
             if (busy || completed.Task.IsCompleted) return;
             busy = true;
-            source.IsEnabled = sound.IsEnabled = toggle.IsEnabled = finish.IsEnabled = false;
+            pip.IsEnabled = source.IsEnabled = sound.IsEnabled = toggle.IsEnabled = finish.IsEnabled = false;
             try
             {
                 if (changeMic)

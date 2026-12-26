@@ -50,9 +50,40 @@ def check(path, mode):
             assert (amplitude > 2500 if present else amplitude < 100), levels
 
 
+def check_picture(path, corner):
+    # The 321x161 selection is padded to 322x162 after composition.
+    raw = sp.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", path, "-fps_mode",
+                           "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    from PIL import Image, ImageChops
+    size = 322*162*3
+    footprints, pictures = [], set()
+    for pos in range(0, len(raw), size):
+        frame = Image.frombytes("RGB", (322,162), raw[pos:pos+size])
+        r, g, b = frame.split()
+        chroma = ImageChops.lighter(ImageChops.difference(r,g), ImageChops.difference(g,b))
+        bounds = chroma.point(lambda value: 255 if value > 55 else 0).getbbox()
+        if bounds is None:
+            continue
+        x, y, right, bottom = bounds
+        assert 44 <= right-x <= 58 and 34 <= bottom-y <= 44, bounds
+        assert (x <= 3 if corner in (1, 3) else right >= 317), bounds
+        assert (bottom >= 157 if corner < 2 else y <= 3), bounds
+        footprints.append(bounds)
+        pictures.add(frame.crop(bounds).resize((12,9)).tobytes())
+    assert len(footprints) >= .85*(len(raw)//size) and len(pictures) >= 5, (corner, len(footprints), len(pictures))
+    print("PASS animated PiP", corner, footprints[0], len(footprints), "frames", flush=True)
+
+
 def run(mode, click, key, window, color):
     assert os.environ["PULSE_SINK"] == "flypin_test"
     old = set(Path.cwd().glob("FlyPin_*.mp4"))
+    camera = os.getenv("FLYPIN_XVFB_CAMERA") == "1"
+    if camera:
+        click(616)
+        key(0xff50)
+        for _ in range(mode + 1):
+            key(0xff54)
+        key(0xff0d)
     click(221)
     key(0xff50)  # Home
     for _ in range(mode):
@@ -85,6 +116,12 @@ def run(mode, click, key, window, color):
     click(460)
     window("保存图片")
     movie, = set(Path.cwd().glob("FlyPin_*.mp4")) - old
-    check(movie, mode)
+    if camera:
+        check_picture(movie, mode)
+    if mode:
+        check(movie, mode)
+    else:
+        assert not sp.check_output(["ffprobe", "-v", "error", "-select_streams", "a",
+                                   "-show_entries", "stream=index", "-of", "csv=p=0", movie]).strip()
     assert not list(Path.cwd().glob(".FlyPin-*"))
     print("PASS toolbar audio mode", mode, flush=True)

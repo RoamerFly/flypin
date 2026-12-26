@@ -37,6 +37,7 @@ jobs:
           python prototypes/Save/verify_workspace.py /tmp/save-linux
           python prototypes/Save/verify_drag.py /tmp/save-linux
           dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o /tmp/flypin-recorder
+          python prototypes/Recording/verify_resume.py /tmp/flypin-recorder/FlyPin.Recording
           FLYPIN_TOOLBAR_APP=/tmp/save-linux bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify_scroll.py /tmp/save-linux/FlyPin.Save
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
