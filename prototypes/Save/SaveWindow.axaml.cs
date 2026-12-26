@@ -379,6 +379,9 @@ public partial class SaveWindow : Window
             var a = grid.PointToScreen(new Point(0,0));
             var b = grid.PointToScreen(new Point(320,160));
             var rect = new PixelRect(a, new PixelSize(b.X-a.X, b.Y-a.Y));
+            if (Environment.GetEnvironmentVariable("FLYPIN_TEST_NATIVE_F1") == "1" &&
+                (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+                await ShortcutChecks.VerifyPointer(rect);
             var before = encoded;
             await Capture(rect, _ => null);
             if (!IsVisible || before == null || before != encoded) throw new Exception("Cancel changed image");

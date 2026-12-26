@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Avalonia;
+using SkiaSharp;
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -31,6 +33,56 @@ internal static class ShortcutChecks
     [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
     private static extern void CFRelease(nint value);
     [DllImport("user32")] private static extern void keybd_event(byte key, byte scan, uint flags, nuint info);
+
+    [DllImport("user32")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint info);
+    [StructLayout(LayoutKind.Sequential)] private struct CursorPoint { public double X, Y; }
+    [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, CursorPoint point, uint button);
+    [DllImport(CG)] private static extern uint CGMainDisplayID();
+    [DllImport(CG)] private static extern nuint CGDisplayPixelsWide(uint display);
+
+    // Only invoked on a disposable runner while the native fixture is visible.
+    internal static async Task VerifyPointer(PixelRect rect)
+    {
+        int desktopWidth = OperatingSystem.IsMacOS() ? (int)CGDisplayPixelsWide(CGMainDisplayID()) : 0;
+        const int scroll = 190;
+        using var stamp = new ScrollPointer(false);
+        using var frame = new SKBitmap(rect.Width, rect.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        frame.Erase(SKColors.DarkSlateBlue);
+        foreach (int offset in new[] { 0, scroll })
+        {
+            int x = rect.X + (offset == 0 ? rect.Width / 4 : rect.Width / 2);
+            int y = rect.Y + rect.Height / 2;
+            if (OperatingSystem.IsWindows())
+            {
+                mouse_event(1, 2, 1, 0, 0);
+                if (!SetCursorPos(x, y)) throw new IOException("Cannot move fixture pointer");
+            }
+            else
+            {
+                var evt = CGEventCreateMouseEvent(0, 5, new CursorPoint { X=x, Y=y }, 0);
+                if (evt == 0) throw new IOException("Cannot create pointer event");
+                CGEventPost(0, evt);
+                CFRelease(evt);
+            }
+            await Task.Delay(350);
+            stamp.Remember(rect, offset, 0, frame, desktopWidth);
+        }
+        using var result = new SKBitmap(rect.Width, rect.Height+scroll);
+        result.Erase(SKColors.DarkSlateBlue);
+        stamp.Draw(result);
+        int changed = 0;
+        for (int y = 0; y < result.Height; y++)
+            for (int x = 0; x < result.Width; x++)
+            {
+                if (result.GetPixel(x,y) == SKColors.DarkSlateBlue) continue;
+                if (Math.Abs(x-rect.Width/2) > 64 || Math.Abs(y-rect.Height/2-scroll) > 64)
+                    throw new IOException($"Unexpected pointer pixels at {x},{y}");
+                changed++;
+            }
+        if (changed < 4) throw new IOException($"Missing pointer in {rect}, display width {desktopWidth}");
+        Console.WriteLine($"PASS native single pointer final position changed={changed}");
+    }
 
     // Only used on disposable CI desktops after successfully claiming F1.
     internal static async Task VerifyNative(Window window)

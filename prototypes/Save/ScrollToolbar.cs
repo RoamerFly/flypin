@@ -11,7 +11,7 @@ internal static class ScrollToolbar
 {
     private static PixelPoint? Placement(PixelRect area, PixelRect target, double scale)
     {
-        int width = (int)Math.Ceiling(438 * scale), height = (int)Math.Ceiling(60 * scale);
+        int width = (int)Math.Ceiling(514 * scale), height = (int)Math.Ceiling(60 * scale);
         int gap = (int)Math.Ceiling(12 * scale);
         int x = Math.Clamp(target.X, area.X, Math.Max(area.X, area.Right - width));
         int y = Math.Clamp(target.Y, area.Y, Math.Max(area.Y, area.Bottom - height));
@@ -33,20 +33,24 @@ internal static class ScrollToolbar
             Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        var trim = new CheckBox { Content = "回滚裁切", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
-        var done = new Button { Content = "完成", Classes = { "accent" } };
-        var cancel = new Button { Content = "取消" };
-        var next = new Button { Content = "下一帧", IsVisible = manual };
+        var trim = new CheckBox { Width = 96, Content = "回滚裁切", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+        using var pointer = new ScrollPointer(horizontal);
+        var include = new CheckBox { Width = 68, Content = "指针", IsVisible = !DesktopCapture.UsesPortal,
+            Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+        include.IsCheckedChanged += (_, _) => pointer.Clear();
+        var done = new Button { Width = 66, Content = "完成", Classes = { "accent" } };
+        var cancel = new Button { Width = 66, Content = "取消" };
+        var next = new Button { Width = 76, Content = "下一帧", IsVisible = manual };
         var controls = new StackPanel {
             Orientation = Orientation.Horizontal, Spacing = 8,
-            VerticalAlignment = VerticalAlignment.Center, Children = { trim, next, cancel, done }
+            VerticalAlignment = VerticalAlignment.Center, Children = { include, trim, next, cancel, done }
         };
         var grid = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new Thickness(12, 0) };
         Grid.SetColumn(controls, 1);
         grid.Children.Add(status);
         grid.Children.Add(controls);
         var bar = new Window {
-            Title = "FlyPin 滚动截图", Width = 438, Height = 60, CanResize = false,
+            Title = "FlyPin 滚动截图", Width = 514, Height = 60, CanResize = false,
             WindowDecorations = WindowDecorations.None, Topmost = true, ShowActivated = false,
             Background = Brush.Parse("#173E3B"), Content = grid,
             Position = position ?? area.Position
@@ -84,7 +88,13 @@ internal static class ScrollToolbar
                     timeout.CancelAfter(TimeSpan.FromSeconds(90));
                     using var frame = await GrabNext(area, target, desktop, region, timeout.Token);
                     if (frame == null) { status.Text = "已取消，可重试"; continue; }
+                    int previous = session.Position;
                     int? delta = await Task.Run(() => session.Append(frame, cut), token);
+                    if (delta is int shift && include.IsChecked == true)
+                    {
+                        var bounds = OperatingSystem.IsMacOS() ? region : target;
+                        pointer.Remember(bounds, session.Position, Math.Max(0, -previous - shift), frame, desktop.Width);
+                    }
                     if (delta == null) status.Text = "未对齐，请回滚重试";
                     else if (delta != 0 || manual) status.Text = $"已拼接 {session.Length} px";
                 }
@@ -108,7 +118,10 @@ internal static class ScrollToolbar
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally { if (!closed) bar.Close(); }
-        return accepted ? session.Finish() : null;
+        if (!accepted) return null;
+        var result = session.Finish();
+        if (include.IsChecked == true) pointer.Draw(result);
+        return result;
     }
 
     private static async Task<SKBitmap?> GrabNext(PixelRect area, PixelRect target, PixelSize size,

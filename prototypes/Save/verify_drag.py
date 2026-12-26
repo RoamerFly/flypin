@@ -185,7 +185,15 @@ with sp.Popen(["/usr/bin/python3", "-u", str(gtk), str(out/"table"), "--live"],
                 move(0,0)
                 button(0)
                 bw,bh,bx,by=window('FlyPin 滚动截图')
-                move(1250,800)
+                if dynamic:
+                    # Toggle pointer capture in the live toolbar. Move between
+                    # samples so retaining any older stamp fails the pixel check.
+                    move(bx+204,by+bh//2)
+                    button(1)
+                    button(0)
+                    move(110, 84)
+                else:
+                    move(1250,800)
                 time.sleep(.8)
                 for index, value in enumerate(values[1:len(values)//2+1]):
                     if index == 2:
@@ -196,6 +204,7 @@ with sp.Popen(["/usr/bin/python3", "-u", str(gtk), str(out/"table"), "--live"],
                         flush()
                         time.sleep(.6)
                     if dynamic:
+                        move(295,150)
                         x.XSetWindowBackground(d,badge,0x117840+index*0x153134)
                         x.XClearWindow(d,badge)
                         x.XMapRaised(d,badge)
@@ -221,7 +230,16 @@ with sp.Popen(["/usr/bin/python3", "-u", str(gtk), str(out/"table"), "--live"],
                 if dynamic:
                     # The animation has no single correct color. Check the rest of
                     # the image without ignoring any row or column in the table body.
-                    assert ImageChops.difference(result,reference).getbbox()
+                    assert ImageChops.difference(result.crop((0,0,50,result.height)),
+                                                reference.crop((0,0,50,result.height))).getbbox()
+                    pointer=ImageChops.difference(result.crop((50,0,result.width,result.height)),
+                                                 reference.crop((50,0,result.width,result.height))).getbbox()
+                    assert pointer, "Missing final pointer"
+                    x0,y0,x1,y1=pointer
+                    end=150+max(values)
+                    assert 245-40 <= x0 < x1 <= 245+40 and end-40 <= y0 < y1 <= end+40, pointer
+                    print("PASS single pointer at final scroll offset",pointer,flush=True)
+                    result.paste(reference.crop((x0+50,y0,x1+50,y1)),(x0+50,y0))
                     visible=(50,0,reference.width,reference.height)
                     result,reference=result.crop(visible),reference.crop(visible)
                 difference=ImageChops.difference(result,reference).getbbox()

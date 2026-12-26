@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-internal static class DesktopCapture
+internal static partial class DesktopCapture
 {
     internal static bool UsesPortal => OperatingSystem.IsLinux() &&
         !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
