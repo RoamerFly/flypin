@@ -79,7 +79,7 @@ jobs:
         run: ./tests/verify-image-save.ps1
   wayland:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
@@ -100,10 +100,15 @@ jobs:
           export FLYPIN_RULES="$RUNNER_TEMP/flypin-wayland/env/desktop"
           dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained false -o "$RUNNER_TEMP/flypin-wayland"
           python prototypes/Save/verify_rules.py "$RUNNER_TEMP/flypin-wayland"
+      - name: Install Wayland desktop dependencies
+        run: |
           sudo apt-get update -qq
           packages="gnome-shell xdg-desktop-portal-gnome xvfb xauth xdotool x11-utils wl-clipboard"
           if [[ "${{ matrix.desktop }}" == KDE ]]; then
             packages="xvfb xauth xdotool x11-utils kwin-wayland xdg-desktop-portal-kde qtwayland5 plasma-framework plasma-workspace"
           fi
           sudo apt-get install -y --no-install-recommends $packages dbus-daemon pipewire wireplumber xdg-desktop-portal fonts-noto-cjk libxkbcommon0
-          FLYPIN_SAVE_PROBE=1 bash tests/platform/run-portals.sh "${{ matrix.desktop }}"
+      - name: Exercise the editor on the nested Wayland desktop
+        env:
+          FLYPIN_RULES: ${{ runner.temp }}/flypin-wayland/env/desktop
+        run: FLYPIN_SAVE_PROBE=1 bash tests/platform/run-portals.sh "${{ matrix.desktop }}"

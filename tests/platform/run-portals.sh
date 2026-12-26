@@ -69,12 +69,31 @@ for attempt in {1..250}; do
     sleep 0.1
 done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+# The nested compositor creates its socket before Shell exports Screenshot.
+# Starting the portal too early can leave it without a Screenshot backend.
+wait_interface() {
+    local service=$1 object=$2 interface=$3
+    for _ in {1..80}; do
+        if timeout 3 gdbus introspect --session --dest "$service" --object-path "$object" 2>/dev/null |
+            grep -F "interface $interface {" >/dev/null; then
+            echo "Ready: $interface"
+            return
+        fi
+        sleep .25
+    done
+    echo "Missing $interface at $service $object" >&2
+    return 1
+}
+if [[ $1 == GNOME ]]; then
+    gdbus wait --session --timeout 25 org.gnome.Shell.Screenshot
+    wait_interface org.gnome.Shell.Screenshot /org/gnome/Shell/Screenshot org.gnome.Shell.Screenshot
+fi
 if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
     test -z "${DISPLAY:-}"
     cd ../../prototypes/Save
     gdbus wait --session --activate=org.freedesktop.portal.Desktop --timeout 25 org.freedesktop.portal.Desktop
     if [[ $1 == GNOME ]]; then
-        sleep 2
+        wait_interface org.freedesktop.impl.portal.desktop.gnome /org/freedesktop/portal/desktop org.freedesktop.impl.portal.Screenshot
         gnome-extensions info pin-above@flypin || true
         host_window=$(DISPLAY=$host xdotool search --onlyvisible --class 'gnome-shell' | head -1 || true)
         if [[ -z $host_window ]]; then
