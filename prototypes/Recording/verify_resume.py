@@ -276,6 +276,94 @@ def switch_monitor(exe, root):
             select_output("flypin_test")
 
 
+def mixed_input(exe, root, mic_only=False):
+    from concurrent.futures import ThreadPoolExecutor
+    folder = root / ("仅麦克风" if mic_only else "双路混录")
+    supported = b"strip_fps" in sp.check_output(["ffmpeg", "-hide_banner", "-h", "filter=setpts"])
+
+    def attach():
+        module = sp.check_output(["pactl", "load-module", "module-null-sink",
+            "sink_name=flypin_mic", "rate=48000"], text=True).strip()
+        time.sleep(.9)
+        return module
+
+    def pair():
+        with ThreadPoolExecutor(2) as pool:
+            mic = pool.submit(marker, 1200, "white", "flypin_mic")
+            marker(800)
+            mic.result()
+        time.sleep(.25)
+
+    device = attach()
+    with sp.Popen([exe, folder, str(supported), "--mic" if mic_only else "--mix"], text=True,
+                  stdin=sp.PIPE, stdout=sp.PIPE) as app:
+        try:
+            command(app, "READY 0 0 0")
+            paint("black")
+            command(app, "RECORDING", "start")
+            time.sleep(.4)
+            pair()
+            command(app, "MUTED", "mute")
+            pair()
+            command(app, "UNMUTED", "unmute")
+            sp.run(["pactl", "unload-module", device], check=True)
+            time.sleep(.85)
+            marker(800)
+            time.sleep(.25)
+            device = attach()
+            pair()
+            total = int(command(app, "PAUSED 1 ", "pause")[2])
+            command(app, f"EXPORTED {total}", "export")
+            print("quit", file=app.stdin, flush=True)
+            assert app.wait(timeout=5) == 0
+        finally:
+            if app.poll() is None:
+                app.kill()
+                app.wait(timeout=5)
+
+    sp.run(["pactl", "unload-module", device], check=True)
+    movie = folder / "output.mp4"
+    frames = decode(movie, "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray")
+    assert len(frames) == total
+    pcm = array("h", sp.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", movie,
+        "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]))
+    assert abs(len(pcm) - total * 4000) <= 1024
+    starts = [n for n in range(1, total) if frames[n] > 225 and frames[n-1] < 30]
+    ends = [n for n in range(1, total) if frames[n] < 30 and frames[n-1] > 225]
+    print("mixed frames", starts, ends)
+    assert len(ends) == 4, ends
+    assert len(starts) == 4, starts
+
+    def amplitude(samples, hz):
+        angle = 2 * math.pi * hz / 48000
+        return round(2 * math.hypot(*(sum(v * f(i * angle) for i, v in enumerate(samples))
+                                     for f in (math.cos, math.sin))) / len(samples))
+
+    for hz in (800, 1200):
+        active = [i//960 for i in range(0, len(pcm)-959, 960) if amplitude(pcm[i:i+960], hz) > 2400]
+        if mic_only and hz == 800:
+            assert not active, active
+            continue
+        edges = [i for i in active if i-1 not in active]
+        tails = [i+1 for i in active if i+1 not in active]
+        expected = [0, 1, 2, 3] if hz == 800 else [0, 3]
+        print(hz, "edges", edges, tails)
+        assert len(edges) == len(tails) == len(expected)
+        drift = [abs(k*.02 - frameset[i]/12) for times, frameset in ((edges, starts), (tails, ends))
+                 for k, i in zip(times, expected, strict=True)]
+        print(hz, "drift ms", [round(t*1000) for t in drift])
+        assert max(drift) <= .15, drift
+    for n, present in zip(starts, [True, False, False, True], strict=True):
+        center = n * 4000 + 12000
+        window = pcm[center-4800:center+4800]
+        system, mic = (amplitude(window, hz) for hz in (800, 1200))
+        print("mixed marker", n, "system", system, "mic", mic, "expected mic", present)
+        assert (system < 100 if mic_only else 3000 < system < 7000), system
+        target = 10500 if mic_only else 5250
+        assert (abs(mic - target) < 1700 if present else mic < 100), mic
+    print("PASS", "mic only" if mic_only else "mixed input", "mute, disconnect, reconnect and export", total, "frames")
+
+
 if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--audio"):
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, FLYPIN_XVFB_TEST="1")
@@ -287,6 +375,8 @@ elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio
     for interrupt in (False, True):
         with_audio(sys.argv[2], Path.cwd(), interrupt)
     switch_monitor(sys.argv[2], Path.cwd())
+    mixed_input(sys.argv[2], Path.cwd())
+    mixed_input(sys.argv[2], Path.cwd(), mic_only=True)
 elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     test(sys.argv[2], Path.cwd())
     test_active_interrupt(sys.argv[2], Path.cwd())

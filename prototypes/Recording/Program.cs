@@ -1,7 +1,12 @@
 using System.Diagnostics;
 
 // Private desktop fixture only. No system microphone, camera or host desktop.
-bool audio = args.Length == 3 && args[2] == "--monitor";
+bool mix = args.Length == 3 && args[2] == "--mix";
+bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
+bool mic = mix || (args.Length == 3 && args[2] == "--mic");
+bool audio = monitor || mic;
+Microphone? microphone = null;
+bool muted = false;
 if ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
     Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
     Environment.GetEnvironmentVariable("DISPLAY") is not string display ||
@@ -22,6 +27,15 @@ catch (InvalidDataException error)
 using var store = session;
 Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}");
 Process? capture = null;
+Task? progress = null;
+int latestFrame = 0;
+var recordingTime = new Stopwatch();
+async Task Drain(Process p)
+{
+    while (await p.StandardOutput.ReadLineAsync() is string line)
+        if (line.StartsWith("frame="))
+            Volatile.Write(ref latestFrame, int.Parse(line[6..]));
+}
 var route = new MonitorRoute();
 CancellationTokenSource? stop = null;
 Task? watcher = null;
@@ -37,11 +51,13 @@ async Task StopWatching()
 }
 try
 {
-    while (Console.ReadLine() is string command)
+    // Do not block the worker that must keep the PCM pipe supplied.
+    while (await Task.Factory.StartNew(Console.ReadLine, CancellationToken.None,
+               TaskCreationOptions.LongRunning, TaskScheduler.Default) is string command)
     {
         if (command == "start" && capture == null)
         {
-            var output = audio ? await MonitorRoute.DefaultOutput() : "";
+            var output = monitor ? await MonitorRoute.DefaultOutput() : "";
             var info = new ProcessStartInfo("ffmpeg")
             {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
@@ -51,11 +67,28 @@ try
                     "-thread_queue_size", "512", "-i", display }
             };
             if (audio)
-                foreach (var arg in new[] { "-thread_queue_size", "512", "-probesize", "32",
-                    "-f", "pulse", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor",
-                    "-map", "0:v:0", "-map", "1:a:0", "-af", "aresample=48000:async=1:first_pts=0",
-                    "-ac", "1", "-c:a", "pcm_s16le" })
-                    info.ArgumentList.Add(arg);
+            {
+                void Add(params string[] options)
+                {
+                    foreach (var option in options) info.ArgumentList.Add(option);
+                }
+                if (monitor) Add("-thread_queue_size", "512", "-probesize", "32", "-f", "pulse",
+                    "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840", "-i", output + ".monitor");
+                const string align = "aresample=48000:async=1:first_pts=0";
+                if (mic)
+                {
+                    microphone = new Microphone();
+                    microphone.SetMuted(muted);
+                    Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
+                        "-ar", "48000", "-ac", "1", "-i", microphone.Input);
+                    if (mix) Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
+                        "[sys][2:a]amix=inputs=2:duration=first:normalize=1[mixed]",
+                        "-map", "0:v:0", "-map", "[mixed]");
+                    else Add("-map", "0:v:0", "-map", "1:a:0");
+                }
+                else Add("-map", "0:v:0", "-map", "1:a:0", "-af", align);
+                Add("-ac", "1", "-c:a", "pcm_s16le");
+            }
             else info.ArgumentList.Add("-an");
             foreach (var arg in new[] { "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-t", "20",
                     "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() })
@@ -67,23 +100,46 @@ try
                 if (line == null) throw new IOException("No captured frames");
                 if (line.StartsWith("frame=")) break;
             }
-            if (audio)
+            // Drain -progress throughout recording. A full stdout pipe stalls
+            // the encoder before it can flush the last second at pause.
+            latestFrame = 0;
+            recordingTime.Restart();
+            progress = Drain(capture);
+            if (monitor)
             {
                 stop = new CancellationTokenSource();
                 watcher = route.Watch(capture, output, stop.Token);
             }
             Console.WriteLine("RECORDING");
         }
+        else if (microphone != null && command is "mute" or "unmute")
+        {
+            muted = command == "mute";
+            microphone.SetMuted(muted);
+            Console.WriteLine(muted ? "MUTED" : "UNMUTED");
+        }
         else if (command == "pause" && capture != null)
         {
+            recordingTime.Stop();
+            int minimum = (int)(recordingTime.Elapsed.TotalSeconds * RecordingExport.Fps) - 2;
             await StopWatching();
-            var remaining = capture.StandardOutput.ReadToEndAsync();
+            // A lagging encoder may still have screens in its input queue.
+            // Let it catch up before 'q' discards them. Never silently seal a short recording.
+            for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)
+                await Task.Delay(20);
             await capture.StandardInput.WriteLineAsync("q");
             await capture.StandardInput.FlushAsync();
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (microphone != null)
+            {
+                await microphone.DisposeAsync();
+                microphone = null;
+            }
             if (capture.ExitCode != 0) throw new IOException("Encoder failed");
-            var last = (await remaining).Split('\n').Last(x => x.StartsWith("frame="));
-            await store.SealAsync(int.Parse(last[6..]));
+            await progress!;
+            if (latestFrame < minimum)
+                throw new IOException($"Encoder stopped early at {latestFrame} frames, expected at least {minimum}. Fragment retained.");
+            await store.SealAsync(latestFrame);
             capture.Dispose();
             capture = null;
             Console.WriteLine($"PAUSED {store.Count} {store.Frames}");
@@ -154,6 +210,7 @@ finally
         if (!capture.HasExited) { capture.Kill(); capture.WaitForExit(); }
         capture.Dispose();
     }
+    if (microphone != null) await microphone.DisposeAsync();
     await StopWatching();
 }
 return 0;
