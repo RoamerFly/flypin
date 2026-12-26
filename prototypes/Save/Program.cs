@@ -25,7 +25,12 @@ internal class Program : Application
         {
             if (!RecordingRecovery.Available) return 2;
             var session = RecordingRecovery.Find(directory).Single();
-            RecordingRecovery.Export(session, false).GetAwaiter().GetResult();
+            try { RecordingRecovery.Export(session, false).GetAwaiter().GetResult(); }
+            catch (IOException error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 5;
+            }
             return 0;
         }
         if (OperatingSystem.IsLinux() && args is ["--probe-portal"])

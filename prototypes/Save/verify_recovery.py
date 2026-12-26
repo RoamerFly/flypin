@@ -63,6 +63,47 @@ def run(publish, encoder):
                             env=env, cwd=root, timeout=30, capture_output=True)
         assert incomplete.returncode == 5 and digest(short) == before, incomplete
         print("PASS short sealed clip rejected without output")
+        def refused(parent):
+            src, = parent.glob(".FlyPin-*")
+            before = digest(src)
+            result = sp.run([exe, "--recovery-smoke", parent], cwd=root, env=env,
+                            timeout=45, capture_output=True)
+            assert result.returncode == 5, result
+            assert digest(src) == before and list(parent.iterdir()) == [src]
+            return result.stderr
+
+        broken = root/"截断"
+        damaged = broken/session.name
+        shutil.copytree(session, damaged)
+        next(damaged.glob("pending-*.mkv")).unlink()
+        sealed = next(damaged.glob("clip-*.mkv"))
+        sealed.write_bytes(sealed.read_bytes()[:sealed.stat().st_size//2])
+        refused(broken)
+        print("PASS half-truncated single recording rejected, source retained and no partial output")
+
+        # Optional small private tmpfs supplied by the isolated Linux runner.
+        limit = os.getenv("FLYPIN_LIMITED_TMPFS")
+        if limit:
+            size = shutil.disk_usage(limit)
+            assert sys.platform=="linux" and os.path.ismount(limit) and size.total==4*1024*1024
+            with tempfile.TemporaryDirectory(dir=limit) as tmpdir:
+                parent = Path(tmpdir)
+                src = parent/session.name
+                shutil.copytree(session, src)
+                reserve = parent/"reserve"
+                reserve.write_bytes(bytes(shutil.disk_usage(parent).free - 32768))
+                # Keep the reserve outside the folder scanned for recovered files.
+                work = parent/"test"
+                work.mkdir()
+                src = src.rename(work/src.name)
+                message = refused(work)
+                assert "空间不足".encode() in message, message
+                reserve.unlink()
+                sp.run([exe,"--recovery-smoke",work],cwd=root,env=env,timeout=60,check=True)
+                recovered, = work.glob("FlyPin_*.mp4")
+                assert digest(src)==original and not list(work.glob(".recover-*"))
+                assert len(ff("-i",recovered,"-vf","scale=1:1,format=gray","-f","rawvideo","-"))==24
+                print("PASS limited volume, no incomplete output, retry recovered 24 frames")
         sp.run([exe, "--recovery-smoke", folder], cwd=root, env=env, timeout=60, check=True)
         output, = folder.glob("FlyPin_*.mp4")
         frames = ff("-i",output,"-fps_mode","passthrough","-vf","scale=1:1,format=gray",

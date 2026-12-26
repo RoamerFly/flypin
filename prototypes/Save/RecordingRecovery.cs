@@ -154,6 +154,16 @@ internal static class RecordingRecovery
 
     internal static async Task<string> Export(Session entry, bool sealedOnly)
     {
+        try { return await ExportCopy(entry, sealedOnly); }
+        catch (IOException e) when (OperatingSystem.IsWindows()
+            ? (e.HResult & 0xffff) is 39 or 112 : e.HResult == 28)
+        {
+            throw new IOException("保存目录空间不足。请释放空间后重试，原始片段已保留。", e);
+        }
+    }
+
+    private static async Task<string> ExportCopy(Session entry, bool sealedOnly)
+    {
         var root = new DirectoryInfo(entry.Path);
         if (!root.Exists || root.LinkTarget != null) throw new IOException("录屏目录已移动，请重新查找。");
         var lease = new FileInfo(Path.Combine(root.FullName, "session.lock"));
