@@ -45,6 +45,8 @@ def receive(conn,sender,path,interface,method,args,reply):
     print(method,flush=True)
     calls.append(interface.split(".")[-1]+method if method=="Close" else method)
     if method=="Close":
+        if mode=="timeout" and interface.endswith(".Request"):
+            conn.emit_signal(sender,session,"org.freedesktop.portal.Session","Closed",V("(a{sv})",({},)))
         reply.return_value(V("()",()))
         return
     values=args.unpack()

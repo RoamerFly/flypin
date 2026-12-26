@@ -94,7 +94,8 @@ internal sealed class WindowCast : IAsyncDisposable
             opened = await cast.Start(cancel, onStart);
             return opened ? cast : null;
         }
-        catch (OperationCanceledException) when (cast.Revoked.IsCancellationRequested)
+        // KDE may emit Session.Closed while acknowledging our Request.Close.
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested && cast.Revoked.IsCancellationRequested)
         {
             throw new IOException("窗口共享已结束。");
         }
