@@ -28,6 +28,7 @@ jobs:
             "$RUNNER_TEMP/recorder" "$RUNNER_TEMP/recording-$n.mp4"
             python tests/platform/check_record.py "$RUNNER_TEMP/recording-$n.mp4" --ffmpeg "$ffmpeg" --tail
           done
+          python tests/platform/check_mac_load.py "$ffmpeg" "$RUNNER_TEMP/recorder"
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

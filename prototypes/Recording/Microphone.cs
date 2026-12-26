@@ -38,7 +38,7 @@ internal sealed class Microphone : IAsyncDisposable
                     "--property=node.dont-reconnect=true", "--channels=1", "--format=s16le",
                     "--rate=48000", "--latency-msec=20" }
             };
-            using var source = Process.Start(info) ?? throw new IOException("Cannot open virtual mic");
+            using var source = RecorderProcess.Start(info);
             try
             {
                 while (true)

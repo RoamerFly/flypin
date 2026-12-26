@@ -349,7 +349,7 @@ def switch_monitor(exe, root):
             select_output("flypin_test")
 
 
-def mixed_input(exe, root, mic_only=False):
+def mixed_input(exe, root, mic_only=False, interrupted=False):
     from concurrent.futures import ThreadPoolExecutor
     folder = root / ("仅麦克风" if mic_only else "双路混录")
     supported = b"strip_fps" in sp.check_output(["ffmpeg", "-hide_banner", "-h", "filter=setpts"])
@@ -368,31 +368,89 @@ def mixed_input(exe, root, mic_only=False):
         time.sleep(.25)
 
     device = attach()
-    with sp.Popen([exe, folder, str(supported), "--mic" if mic_only else "--mix"], text=True,
-                  stdin=sp.PIPE, stdout=sp.PIPE) as app:
-        try:
-            command(app, "READY 0 0 0")
-            paint("black")
+    if interrupted:
+        folder = root / "混录恢复"
+        launch = [exe, folder, str(supported), "--mix"]
+        with sp.Popen(launch, text=True, stdin=sp.PIPE, stdout=sp.PIPE, start_new_session=True) as app:
+            try:
+                command(app, "READY 0 0 0")
+                paint("black")
+                command(app, "RECORDING", "start")
+                begin = time.monotonic()
+                for offset in (.5, 30, 60):
+                    time.sleep(max(0, begin + offset - time.monotonic()))
+                    assert app.poll() is None
+                    pair()
+                    print("long mixed marker", offset, flush=True)
+                time.sleep(.6)
+                # Only the parent dies. Check its actual recorder children,
+                # independent of app health, before reopening the recording.
+                children = {}
+                for file in Path(f"/proc/{app.pid}/task").glob("*/children"):
+                    for pid in file.read_text().split():
+                        name = Path("/proc", pid, "comm")
+                        if name.exists():
+                            children[name.read_text().strip()] = int(pid)
+                assert {"pacat", "ffmpeg"} <= children.keys(), children
+                app.kill()
+                assert app.wait(timeout=4) != 0
+                for _ in range(40):
+                    alive = [name for name in ("ffmpeg", "pacat")
+                             if Path("/proc", str(children[name]), "exe").exists()]
+                    if not alive:
+                        break
+                    time.sleep(.05)
+                assert not alive, alive
+                print("PASS parent-only kill stopped ffmpeg and pacat")
+            finally:
+                try:
+                    os.killpg(app.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        raw, = folder.glob("*.part.mkv")
+        original = raw.read_bytes()
+        known = sp.check_output(["ffmpeg", "-v", "error", "-i", raw, "-map", "0:v:0",
+            "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"])
+        assert len(known) >= 720, len(known)
+        with sp.Popen(launch, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as app:
+            command(app, "READY 0 0 1")
+            split = int(command(app, "RECOVERED 1 ", "recover")[2])
+            assert split == len(known), (split, len(known))
+            command(app, "NO_UNIQUE_FRAGMENT", "recover")
             command(app, "RECORDING", "start")
-            time.sleep(.4)
+            time.sleep(.5)
             pair()
-            command(app, "MUTED", "mute")
-            pair()
-            command(app, "UNMUTED", "unmute")
-            sp.run(["pactl", "unload-module", device], check=True)
-            time.sleep(.85)
-            marker(800)
-            time.sleep(.25)
-            device = attach()
-            pair()
-            total = int(command(app, "PAUSED 1 ", "pause")[2])
+            total = int(command(app, "PAUSED 2 ", "pause")[2])
             command(app, f"EXPORTED {total}", "export")
             print("quit", file=app.stdin, flush=True)
             assert app.wait(timeout=5) == 0
-        finally:
-            if app.poll() is None:
-                app.kill()
-                app.wait(timeout=5)
+            assert raw.read_bytes() == original
+    else:
+        with sp.Popen([exe, folder, str(supported), "--mic" if mic_only else "--mix"], text=True,
+                      stdin=sp.PIPE, stdout=sp.PIPE) as app:
+            try:
+                command(app, "READY 0 0 0")
+                paint("black")
+                command(app, "RECORDING", "start")
+                time.sleep(.4)
+                pair()
+                command(app, "MUTED", "mute")
+                pair()
+                command(app, "UNMUTED", "unmute")
+                sp.run(["pactl", "unload-module", device], check=True)
+                time.sleep(.85)
+                marker(800)
+                time.sleep(.25)
+                device = attach()
+                pair()
+                total = int(command(app, "PAUSED 1 ", "pause")[2])
+                command(app, f"EXPORTED {total}", "export")
+                print("quit", file=app.stdin, flush=True)
+                assert app.wait(timeout=5) == 0
+            finally:
+                if app.poll() is None:
+                    app.kill()
+                    app.wait(timeout=5)
 
     sp.run(["pactl", "unload-module", device], check=True)
     movie = folder / "output.mp4"
@@ -419,14 +477,14 @@ def mixed_input(exe, root, mic_only=False):
             continue
         edges = [i for i in active if i-1 not in active]
         tails = [i+1 for i in active if i+1 not in active]
-        expected = [0, 1, 2, 3] if hz == 800 else [0, 3]
+        expected = [0, 1, 2, 3] if hz == 800 or interrupted else [0, 3]
         print(hz, "edges", edges, tails)
         assert len(edges) == len(tails) == len(expected)
         drift = [abs(k*.02 - frameset[i]/12) for times, frameset in ((edges, starts), (tails, ends))
                  for k, i in zip(times, expected, strict=True)]
         print(hz, "drift ms", [round(t*1000) for t in drift])
         assert max(drift) <= .15, drift
-    for n, present in zip(starts, [True, False, False, True], strict=True):
+    for n, present in zip(starts, [True, interrupted, interrupted, True], strict=True):
         center = n * 4000 + 12000
         window = pcm[center-4800:center+4800]
         system, mic = (amplitude(window, hz) for hz in (800, 1200))
@@ -434,6 +492,10 @@ def mixed_input(exe, root, mic_only=False):
         assert (system < 100 if mic_only else 3000 < system < 7000), system
         target = 10500 if mic_only else 5250
         assert (abs(mic - target) < 1700 if present else mic < 100), mic
+    if interrupted:
+        assert starts[2] >= 719 and starts[3] > split
+        print("PASS mixed recovery", split, total-split, "frames")
+        return
     print("PASS", "mic only" if mic_only else "mixed input", "mute, disconnect, reconnect and export", total, "frames")
 
 
@@ -443,13 +505,14 @@ if len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--audio"):
         env.pop("WAYLAND_DISPLAY", None)
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 320x160x24 -noreset -nolisten tcp",
                 sys.executable, "-u", str(Path(__file__).resolve()), "--child",
-                str(Path(sys.argv[1]).resolve()), *sys.argv[2:]], env=env, cwd=tmp, timeout=60, check=True)
+                str(Path(sys.argv[1]).resolve()), *sys.argv[2:]], env=env, cwd=tmp, timeout=180, check=True)
 elif len(sys.argv) == 4 and sys.argv[1] == "--child" and sys.argv[3] == "--audio" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     for interrupt in (False, True):
         with_audio(sys.argv[2], Path.cwd(), interrupt)
     switch_monitor(sys.argv[2], Path.cwd())
     mixed_input(sys.argv[2], Path.cwd())
     mixed_input(sys.argv[2], Path.cwd(), mic_only=True)
+    mixed_input(sys.argv[2], Path.cwd(), interrupted=True)
 elif len(sys.argv) == 3 and sys.argv[1] == "--child" and os.getenv("FLYPIN_XVFB_TEST") == "1":
     test(sys.argv[2], Path.cwd())
     test_active_interrupt(sys.argv[2], Path.cwd())

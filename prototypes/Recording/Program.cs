@@ -93,10 +93,10 @@ try
             // x11grab paces reads at a fixed rate but labels frames with wall
             // time. A host clock correction must not delete or duplicate frames.
             foreach (var arg in new[] { "-vf", $"setpts=N/({RecordingExport.Fps}*TB)",
-                    "-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-t", "20",
+                    "-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
                     "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin() })
                 info.ArgumentList.Add(arg);
-            capture = Process.Start(info) ?? throw new IOException("Capture launch failed");
+            capture = RecorderProcess.Start(info);
             while (true)
             {
                 var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(6));
@@ -177,12 +177,13 @@ try
                 foreach (var arg in new[] { "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le" })
                     info.ArgumentList.Add(arg);
             else info.ArgumentList.Add("-an");
-            info.ArgumentList.Add(store.Begin(repairing: true));
+            var repaired = store.Begin(repairing: true);
+            info.ArgumentList.Add(repaired);
             using var repair = Process.Start(info) ?? throw new IOException("Cannot open interrupted clip");
             try
             {
                 var output = repair.StandardOutput.ReadToEndAsync();
-                await repair.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                await RecorderProcess.WaitForOutput(repair, repaired);
                 if (repair.ExitCode != 0) throw new IOException("Cannot decode interrupted clip");
                 var last = (await output).Split('\n').Last(x => x.StartsWith("frame="));
                 await store.SealAsync(int.Parse(last[6..]));
@@ -200,7 +201,7 @@ try
                 { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
             try
             {
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                await RecorderProcess.WaitForOutput(process, temp);
                 if (process.ExitCode != 0) throw new IOException("Export failed");
                 File.Move(temp, target);
             }

@@ -90,7 +90,7 @@ internal sealed class ClipStore : IDisposable
             using var sync = Process.Start(info) ?? throw new IOException("Cannot align audio");
             try
             {
-                await sync.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                await RecorderProcess.WaitForOutput(sync, candidate);
                 if (sync.ExitCode != 0) throw new IOException("Cannot align recorded audio");
             }
             finally { if (!sync.HasExited) { sync.Kill(); sync.WaitForExit(); } }
