@@ -12,7 +12,9 @@ internal static class RecordingToolbar
 {
     internal static string Backend => Path.Combine(AppContext.BaseDirectory, "env", "recorder",
         OperatingSystem.IsWindows() ? "FlyPin.Recording.exe" : "FlyPin.Recording");
-    internal static bool Available => OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
+    internal static bool Available => OperatingSystem.IsWindows()
+        ? File.Exists(Backend) && File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg.exe"))
+        : OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
         File.Exists(Backend) && (RecordingHost.Fixture || (RecordingHost.LocalX11 &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg"))));
 
@@ -75,6 +77,7 @@ internal static class RecordingToolbar
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         string session = Path.Combine(folder, ".FlyPin-" + Guid.NewGuid().ToString("N"));
+        IDisposable? windowsJob = null;
         Process? child = null;
         bool busy = false, recording = false;
         void Display()
@@ -111,7 +114,7 @@ internal static class RecordingToolbar
         {
             if (compact)
             {
-                pauseKey = GlobalShortcut.RegisterRecordingPause(() => {
+                pauseKey = GlobalShortcut.RegisterRecordingPause(bar, () => {
                     if (recording) Handle(false);
                 });
                 bar.Hide();
@@ -136,12 +139,18 @@ internal static class RecordingToolbar
                 }
                 if (source.SelectedIndex >= 2) info.RedirectStandardError = true;
                 if (source.SelectedIndex > 0) info.ArgumentList.Insert(2, modes[source.SelectedIndex]);
-                if (!RecordingHost.Fixture) info.ArgumentList.Insert(2, "--x11");
+                if (OperatingSystem.IsWindows())
+                {
+                    info.CreateNoWindow = true;
+                    info.ArgumentList.Insert(2, "--windows");
+                }
+                else if (!RecordingHost.Fixture) info.ArgumentList.Insert(2, "--x11");
                 source.IsVisible = false;
                 sound.IsVisible = hasAudio;
                 sound.Content = source.SelectedIndex >= 2 ? "关闭麦克风" : labels[source.SelectedIndex];
                 ToolTip.SetTip(sound, labels[source.SelectedIndex]);
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
+                if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
                 if (info.RedirectStandardError)
                 {
                     child.ErrorDataReceived += (_, e) => {
@@ -244,15 +253,21 @@ internal static class RecordingToolbar
         try
         {
             bar.Show();
+            if (OperatingSystem.IsWindows()) bar.Position = position;
             return await completed.Task;
         }
         finally
         {
             timer.Stop();
             pauseKey?.Dispose();
+            windowsJob?.Dispose();
             if (child != null)
             {
-                if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); }
+                if (!child.HasExited)
+                {
+                    if (windowsJob == null) child.Kill();
+                    await child.WaitForExitAsync();
+                }
                 child.Dispose();
             }
             bar.Close();

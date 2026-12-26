@@ -1,6 +1,12 @@
 using System.Diagnostics;
 
-// Desktop capture requires the X11 toolbar or an isolated test session.
+// Offline restore must never grant access to a capture backend.
+bool windows = args.Length == 8 && args[2] == "--windows" && args[3] == "--region";
+if (windows)
+{
+    if (!OperatingSystem.IsWindows() || !File.Exists(RecorderProcess.BundledEncoder)) return 2;
+    args = [.. args[..2], .. args[3..]];
+}
 bool desktop = args.Length > 2 && args[2] == "--x11";
 if (desktop) args = [.. args[..2], .. args[3..]];
 int left = 0, top = 0, width = 320, height = 160;
@@ -8,7 +14,7 @@ if (args.Length >= 7 && args[^5] == "--region")
 {
     if (!int.TryParse(args[^4], out left) || !int.TryParse(args[^3], out top) ||
         !int.TryParse(args[^2], out width) || !int.TryParse(args[^1], out height) ||
-        left < 0 || top < 0 || width < 2 || height < 2 || left > 32768 || top > 32768 ||
+        (!windows && (left < 0 || top < 0)) || width < 2 || height < 2 || left > 32768 || top > 32768 ||
         width > 32768 || height > 32768 || (long)width * height > 32000000) return 2;
     args = args[..^5];
 }
@@ -43,7 +49,7 @@ string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
 if (desktop && (restoring || (audio && !RecordingHost.LocalAudio) || !RecordingHost.LocalX11 ||
     !File.Exists(RecorderProcess.BundledEncoder) || device == "fixture" || (corner >= 0 && device == null)))
     return 2;
-if (!restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
+if (!windows && !restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
     (!desktop && (!RecordingHost.Fixture ||
         !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
     return 2;
@@ -134,15 +140,22 @@ try
             {
                 RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
                 ArgumentList = { "-v", "error", "-n", "-nostats", "-progress", "pipe:1",
-                    "-stats_period", "0.1", "-probesize", "32", "-f", "x11grab", "-framerate",
+                    "-stats_period", "0.1", "-probesize", "32", "-f", windows ? "gdigrab" : "x11grab", "-framerate",
                     RecordingExport.Fps.ToString(), "-video_size", size, "-draw_mouse", "0",
-                    "-thread_queue_size", "512", "-i", FormattableString.Invariant($"{display}+{left},{top}") }
+                    "-thread_queue_size", windows ? "8" : "512" }
             };
             void Add(params string[] options)
             {
                 foreach (var option in options) info.ArgumentList.Add(option);
             }
 
+            if (windows)
+            {
+                info.CreateNoWindow = true;
+                Add("-offset_x", FormattableString.Invariant($"{left}"), "-offset_y", FormattableString.Invariant($"{top}"),
+                    "-i", "desktop");
+            }
+            else Add("-i", FormattableString.Invariant($"{display}+{left},{top}"));
             int nextInput = 1;
             if (monitor)
             {
@@ -192,7 +205,8 @@ try
             else Add("-an");
             Add("-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
                 "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin());
-            capture = RecorderProcess.Start(info);
+            capture = windows ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
+                : RecorderProcess.Start(info);
             while (true)
             {
                 var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(6));
@@ -295,7 +309,7 @@ try
             var options = RecordingExport.Arguments(Path.GetFileName(await store.WriteManifestAsync(restoring ? temporary : null)), Path.GetFileName(temp), 0, store.Frames,
                                                      1, audio, "", bool.Parse(args[1]));
             using var process = Process.Start(new ProcessStartInfo(RecorderProcess.Encoder, "-nostdin -n -v error -xerror " + options)
-                { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
+                { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
             try
             {
                 await RecorderProcess.WaitForOutput(process, temp);

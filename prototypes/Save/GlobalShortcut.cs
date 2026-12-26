@@ -15,10 +15,14 @@ internal abstract class GlobalShortcut : IDisposable
         return new XShortcut(pressed);
     }
 
-    internal static GlobalShortcut RegisterRecordingPause(Action pressed)
+    internal static GlobalShortcut RegisterRecordingPause(Window toolbar, Action pressed)
     {
-        if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal) throw new PlatformNotSupportedException();
-        try { return new XShortcut(pressed, 0xffc5); }
+        try
+        {
+            if (OperatingSystem.IsWindows()) return new WindowsShortcut(toolbar, pressed, 0x77);
+            if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal) throw new PlatformNotSupportedException();
+            return new XShortcut(pressed, 0xffc5);
+        }
         catch (InvalidOperationException ex)
         {
             throw new InvalidOperationException("F8 已被占用，未启动全屏录制。请释放快捷键或缩小选区。", ex);
@@ -37,12 +41,12 @@ internal abstract class GlobalShortcut : IDisposable
         private readonly Window owner;
         private readonly Action pressed;
 
-        internal WindowsShortcut(Window window, Action callback)
+        internal WindowsShortcut(Window window, Action callback, uint key = 0x70)
         {
             owner = window;
             pressed = callback;
             handle = window.TryGetPlatformHandle()?.Handle ?? 0;
-            if (handle == 0 || !RegisterHotKey(handle, Id, 0x4000, 0x70)) throw Conflict();
+            if (handle == 0 || !RegisterHotKey(handle, Id, 0x4000, key)) throw Conflict();
             Win32Properties.AddWndProcHookCallback(owner, OnMessage);
         }
 

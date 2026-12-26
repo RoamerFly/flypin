@@ -123,6 +123,11 @@ jobs:
           python -m pip install imageio-ffmpeg
           python prototypes/Save/verify_recovery.py "artifacts/desktop-$rid"
           python tests/verify_recording_matrix.py verify artifacts/inputs "artifacts/desktop-$rid"
+      - name: Exercise Windows desktop recording and process cleanup
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install psutil
+          python -u tests/verify_windows_recording.py artifacts/desktop-win-x64
       - if: runner.os != 'Linux'
         env:
           FLYPIN_TEST_NATIVE_F1: '1'

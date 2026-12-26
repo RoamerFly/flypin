@@ -29,9 +29,16 @@ internal static class PinTarget
             window.Activate();
             var id = System.Diagnostics.Process.GetCurrentProcess().Id;
             var reader = new Thread(() => {
-                while (Console.ReadLine() == "state")
+                string command;
+                while ((command = Console.ReadLine()) != null)
                 {
+                    if (command != "state" && command != "green" && command != "red" && command != "blue") break;
                     window.Invoke((Action)(() => {
+                        if (command != "state")
+                        {
+                            window.BackColor = Color.FromName(command);
+                            window.Refresh();
+                        }
                         Console.WriteLine("{0} {1} {2} {3}", id, window.Handle.ToInt64(), clicks,
                             GetForegroundWindow() == window.Handle ? 1 : 0);
                         Console.Out.Flush();
