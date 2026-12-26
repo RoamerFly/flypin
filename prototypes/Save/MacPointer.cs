@@ -33,6 +33,23 @@ internal static class MacPointer
 
     // AppKit reports the native target under the cursor independently of the
     // Avalonia input handlers. Query only the synthetic test window on CI.
+    internal static PixelPoint VisibleSample(Avalonia.Controls.Window pin)
+    {
+        var number = Send(pin.TryGetPlatformHandle()!.Handle, sel_registerName("windowNumber"));
+        var screen = CGDisplayBounds(CGMainDisplayID());
+        var windows = objc_getClass("NSWindow");
+        var query = sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:");
+        // Keep all candidates inside the opaque half of the known test image.
+        foreach (double y in new[] { .4, .15, .27 })
+        foreach (double x in new[] { .4, .1, .9, .25, .75, .6 })
+        {
+            var sample = pin.PointToScreen(new Point(pin.Bounds.Width * x, pin.Bounds.Height * y));
+            var point = new Pair { X = sample.X, Y = screen.Size.Y - sample.Y };
+            if (AtPoint(windows, query, point, 0) == number) return sample;
+        }
+        throw new IOException("No exposed opaque sample on the test pin");
+    }
+
     internal static void CheckTarget(nint window)
     {
         var point = GetPair(objc_getClass("NSEvent"), sel_registerName("mouseLocation"));
@@ -40,6 +57,7 @@ internal static class MacPointer
             sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), point, 0);
         var number = Send(window, sel_registerName("windowNumber"));
         Console.WriteLine($"AppKit pointer {point.X},{point.Y} top={target} expected={number}");
+        if (target != number) throw new IOException("Unexpected window at click target");
     }
 
     internal static (PixelPoint, SKBitmap)? Read(PixelRect target, int desktopWidth)

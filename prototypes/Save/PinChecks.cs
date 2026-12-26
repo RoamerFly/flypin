@@ -65,6 +65,7 @@ public partial class SaveWindow
         {
             pin.Activate();
             for (int n = 0; n < 20 && !pin.IsActive; n++) await Task.Delay(100);
+            if (OperatingSystem.IsMacOS()) point = MacPointer.VisibleSample(pin);
             Console.WriteLine($"Test click {point} pin={pin.Position} scale={pin.RenderScaling} active={pin.IsActive}");
             pin.AddHandler(InputElement.PointerPressedEvent, (_, _) => hits++, RoutingStrategies.Tunnel);
             var local = receiver.PointToClient(point);
