@@ -3,15 +3,17 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $files = @(
-    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/lib/zxing.dll', 'env/lib/NAudio.dll', 'env/licenses/NAudio-LICENSE.txt',
+    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/licenses/NAudio-LICENSE.txt',
     'env/ocr/ocr.cjs', 'env/ocr/tesseract-core-lstm.js', 'env/ocr/tesseract-core-lstm.wasm',
     'env/ocr/models/chi_sim.traineddata', 'env/ocr/models/eng.traineddata', 'env/ocr/LICENSE',
     'env/licenses/FFmpeg-LICENSE.txt', 'env/licenses/Node-LICENSE.txt',
     'env/licenses/OCR-LICENSE.txt', 'env/licenses/ZXing-LICENSE.txt'
 )
 if ($PublicRelease) {
-    $files = @($files | Where-Object { $_ -notin 'env/bin/ffmpeg.exe','env/licenses/FFmpeg-LICENSE.txt' })
-    $files += @('install-recording.cmd','install-recording.ps1')
+    $encoder = Join-Path $PSScriptRoot 'env/bin/ffmpeg.exe'
+    if ((Get-FileHash -LiteralPath $encoder).Hash -ne '09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73') {
+        throw 'Use install-recording.ps1 to prepare the verified FFmpeg build.'
+    }
 }
 if (!$OutputPath) {
     $version = (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'FlyPin.exe')).VersionInfo.FileVersion

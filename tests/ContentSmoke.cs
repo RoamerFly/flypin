@@ -239,13 +239,65 @@ internal static partial class PinSmoke
                 history.Close();
             });
             Tray("截图历史…");
+            fixture.Hide();
+            CaptureErrorDialog(selector);
+            fixture.Show();
+            fixture.Refresh();
             ThemeChecks();
             CustomRegionChecks(area);
             File.WriteAllText(Path.Combine(output,"capture-layers.txt"),
-                "PASS: eight capture layers through the hotkey, Escape unwinds each layer; nested pixels match the toolbar and caption; with modal history open, global capture hotkey, tray left click and tray capture menu all open the capture selector without losing history.");
+                "PASS: eight capture layers through the hotkey, Escape unwinds each layer; nested pixels match the toolbar and caption; with modal history open, global capture hotkey, tray left click and tray capture menu all open the capture selector without losing history; a failed quick save can be captured and copied while its error dialog stays open.");
         }
         finally { Cursor.Position=cursor; }
     }
+    static void CaptureErrorDialog(Func<Form,bool> selector)
+    {
+        var prefs = Field(app,"prefs");
+        var folder = prefs.GetType().GetField("QuickFolder");
+        var original = folder.GetValue(prefs);
+        var blocked = Path.Combine(output,"file-as-directory.txt");
+        File.WriteAllText(blocked,"This file cannot be a save directory.");
+        bool copied = false;
+        try
+        {
+            folder.SetValue(prefs,blocked);
+            OnLayoutWindow(selector, first => {
+                Call(first,"Stage",new Rectangle(30,30,180,100));
+                Key(first,Keys.Control | Keys.Shift | Keys.S);
+            });
+            OnLayoutWindow(f=>f.Text=="截图" && f.Modal, dialog => {
+                Check(!(bool)Field(app,"capturing"),"error dialog held capture lock");
+                dialog.Activate();
+                dialog.Refresh();
+                var bounds = dialog.RectangleToScreen(dialog.ClientRectangle);
+                using (var expected = new Bitmap(bounds.Width,bounds.Height))
+                {
+                    using (var graphics = Graphics.FromImage(expected))
+                        graphics.CopyFromScreen(bounds.Location,Point.Empty,bounds.Size);
+                    bool selected = false;
+                    OnLayoutWindow(selector, next => {
+                        selected = true;
+                        Call(next,"Stage",next.RectangleToClient(bounds));
+                        Key(next,Keys.Control | Keys.C);
+                    });
+                    PostMessage(app.Handle,0x312,(IntPtr)1,IntPtr.Zero);
+                    HistoryPump(()=>selected && Field(app,"activeSelector")==null);
+                    using (var image = (Bitmap)Clipboard.GetImage())
+                    {
+                        Check(image.Size == bounds.Size && dialog.Visible,"error window copy or return failed");
+                        Match(expected,image,"copied error dialog");
+                        image.Save(Path.Combine(output,"captured-error.png"));
+                    }
+                }
+                copied = true;
+                ((Button)dialog.AcceptButton).PerformClick();
+            });
+            Call(app,"CaptureNew");
+            Check(copied,"capture error was not copied");
+        }
+        finally { folder.SetValue(prefs,original); }
+    }
+
     static void CustomRegionChecks(Rectangle monitor)
     {
         var request=new Rectangle(monitor.Left+100,monitor.Top+120,320,160);

@@ -22,7 +22,7 @@ public class Preferences
     public bool NestedCaptureCursor=true, OcrDirectCopy;
     public SelectionMouseAction CaptureDoubleClick = SelectionMouseAction.Copy, CaptureMiddleClick;
     public bool CheckUpdatesOnStartup = true;
-    public bool HideFromCapture = true;
+    public bool HideFromCapture;
     public string SkippedUpdateVersion = "";
     public int GuideMode, MagnifierZoom=11;
     public bool GuideCursor=true, GuideCenter=true, GuideEdges=true, GuideMagnifier=true, GuideThirds;
@@ -365,7 +365,7 @@ internal partial class SettingsWindow : AuroraWindow
             Group("启动与窗口");
             Switch("关闭主窗口时收至托盘", Draft.CloseToTray, b => Draft.CloseToTray = b);
             Switch("录制隐形", Draft.HideFromCapture, b => Draft.HideFromCapture = b);
-            Info("默认开启：整屏录制和共享时隐藏 FlyPin 的全部窗口、问答弹窗、菜单和标注。关闭后允许采集；点击应用设置后生效。");
+            Info("默认关闭。开启后，截图、录屏和屏幕共享可能看不到 FlyPin 窗口、错误弹窗和标注。点击应用设置后生效。");
             Switch("登录 Windows 后启动", AutoStart, b => AutoStart = b);
             Switch("启动时检查更新", Draft.CheckUpdatesOnStartup, b => Draft.CheckUpdatesOnStartup = b);
             Switch("在资源管理器右键菜单中显示 FlyPin", ExplorerMenu, b => {

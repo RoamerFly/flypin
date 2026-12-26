@@ -1,0 +1,59 @@
+name: Windows package checks
+on:
+  push:
+    branches: ['ci/windows-baseline']
+  pull_request:
+    paths:
+      - '*.cs'
+      - '*.ps1'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/windows-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and check update and image export
+        run: |
+          ./build.ps1 -NodePath (Get-Command node.exe).Source
+          ./tests/verify-update.ps1
+          ./tests/verify-image-save.ps1
+      - name: Verify modal capture and repeat cursor sampling
+        run: |
+          ./tests/verify-pins.ps1 -CaptureLayersOnly -OutputDirectory artifacts/verification/layers
+          foreach ($attempt in 1..3) {
+            ./tests/verify-scroll.ps1 -PresentationOnly -OutputDirectory artifacts/verification/pointer
+          }
+      - name: Build offline ZIP and installer in runner storage
+        run: |
+          ./install-recording.ps1
+          $zip = Join-Path $env:RUNNER_TEMP 'FlyPin-portable.zip'
+          ./package.ps1 -PublicRelease -OutputPath $zip
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          }
+          ./scripts/New-Installer.ps1 -PortableZip $zip -Compiler $compiler
+          ./tests/verify-portable.ps1 -PortableZip $zip
+          ./tests/verify-installer.ps1 -Installer (Get-Item "$env:RUNNER_TEMP/FlyPin-*-installer.exe").FullName
+      - name: Report pointer positions
+        if: always()
+        run: |
+          Get-ChildItem artifacts/verification/pointer -Recurse -Filter pointer.txt -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-Content -LiteralPath $_.FullName }

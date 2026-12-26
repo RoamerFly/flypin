@@ -84,15 +84,15 @@ internal static class CapturePrivacySmoke
         var enabled=privacy.GetProperty("Enabled",BindingFlags.Static|BindingFlags.NonPublic);
         var preferences=app.GetType("Preferences");
         var pref=Activator.CreateInstance(preferences);
-        if(!(bool)preferences.GetField("HideFromCapture").GetValue(pref)) throw new Exception("Default must be enabled");
+        if((bool)preferences.GetField("HideFromCapture").GetValue(pref)) throw new Exception("Default must be disabled");
         var prefPath=Path.Combine(folder,"preferences.xml");
         File.WriteAllText(prefPath,"<Preferences />");
         var loaded=preferences.GetMethod("Read").Invoke(null,new object[]{prefPath});
-        if(!(bool)preferences.GetField("HideFromCapture").GetValue(loaded)) throw new Exception("Legacy preference default");
-        preferences.GetField("HideFromCapture").SetValue(loaded,false);
+        if((bool)preferences.GetField("HideFromCapture").GetValue(loaded)) throw new Exception("Legacy preference default");
+        preferences.GetField("HideFromCapture").SetValue(loaded,true);
         preferences.GetMethod("Write").Invoke(loaded,new object[]{prefPath});
         loaded=preferences.GetMethod("Read").Invoke(null,new object[]{prefPath});
-        if((bool)preferences.GetField("HideFromCapture").GetValue(loaded)) throw new Exception("Disabled preference persistence");
+        if(!(bool)preferences.GetField("HideFromCapture").GetValue(loaded)) throw new Exception("Enabled preference persistence");
         var privateForm=app.GetType("CapturePrivateForm");
         foreach (string name in new[]{"AuroraWindow","Workbench","Pin","Selector","LongCaptureShade","Workbench+TranslationProgress","RecordingInkSurface"})
             if (!privateForm.IsAssignableFrom(app.GetType(name))) throw new Exception("Unprotected form: "+name);
@@ -115,18 +115,20 @@ internal static class CapturePrivacySmoke
                     pin.Controls[pin.Controls.Count-1].BringToFront();
                 }
                 dialog.ShowInTaskbar=false;
-                Check(dialog.Handle);
+                Check(dialog.Handle,0);
                 using(var settings=(Form)Activator.CreateInstance(app.GetType("SettingsWindow"),new object[]{pref,false})) {
-                    Check(settings.Handle);
+                    Check(settings.Handle,0);
                     var toggle=FindToggle(settings);
-                    if(toggle==null || !(bool)toggle.GetType().GetProperty("Checked").GetValue(toggle,null))
+                    if(toggle==null || (bool)toggle.GetType().GetProperty("Checked").GetValue(toggle,null))
                         throw new Exception("Settings toggle default missing");
-                    toggle.GetType().GetProperty("Checked").SetValue(toggle,false,null);
+                    toggle.GetType().GetProperty("Checked").SetValue(toggle,true,null);
                     var draft=app.GetType("SettingsWindow").GetField("Draft",flags).GetValue(settings);
-                    if((bool)preferences.GetField("HideFromCapture").GetValue(draft)) throw new Exception("Settings draft toggle failed");
-                    if(!(bool)preferences.GetField("HideFromCapture").GetValue(pref)) throw new Exception("Canceled settings changed original");
+                    if(!(bool)preferences.GetField("HideFromCapture").GetValue(draft)) throw new Exception("Settings draft toggle failed");
+                    if((bool)preferences.GetField("HideFromCapture").GetValue(pref)) throw new Exception("Canceled settings changed original");
                 }
                 typeof(Control).GetMethod("RecreateHandle",flags).Invoke(dialog,null);
+                Check(dialog.Handle,0);
+                enabled.SetValue(null,true,null);
                 Check(dialog.Handle);
                 var parent=new ToolStripMenuItem("submenu");
                 parent.DropDownItems.Add("child");
@@ -164,7 +166,7 @@ internal static class CapturePrivacySmoke
                 };
                 Application.Run(background);
                 if(visible<5) { File.WriteAllText(Path.Combine(folder,"native.txt"),"FAIL: visible="+visible+" ticks="+ticks); return 2; }
-                File.WriteAllText(Path.Combine(folder,"native.txt"),"PASS: settings toggle/default/cancel, legacy preferences, persisted disable, live toggle for existing/new windows, native save dialog on/off, native Form hook, recreated HWNDs, menus, submenus, visible overlay; samples="+visible);
+                File.WriteAllText(Path.Combine(folder,"native.txt"),"PASS: settings toggle/default/cancel, legacy preferences, persisted enable, live toggle for existing/new windows, native save dialog on/off, native Form hook, recreated HWNDs, menus, submenus, visible overlay; samples="+visible);
             }
         }
         File.WriteAllText(Path.Combine(folder,"stop.txt"),"stop");

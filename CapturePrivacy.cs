@@ -30,7 +30,7 @@ internal static class CapturePrivacy
     static readonly Dictionary<uint,IntPtr> hooks = new Dictionary<uint,IntPtr>();
     [ThreadStatic] static IntPtr threadHook;
     [ThreadStatic] static bool applying;
-    static bool enabled = true;
+    static bool enabled;
     internal static string LastHookError;
 
     static CapturePrivacy()

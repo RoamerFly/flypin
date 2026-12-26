@@ -378,6 +378,7 @@ internal static class MediaChecks
     public static void Run(string output)
     {
         Directory.CreateDirectory(output);
+        Check(typeof(NAudio.Wave.WaveFormat).Assembly.GetName().Name == "NAudio", "音频组件加载失败");
         using (var qr = new ZXing
                             .BarcodeWriter { Format = ZXing.BarcodeFormat.QR_CODE,
                                              Options = new ZXing.Common.EncodingOptions { Width = 240, Height = 240 } }

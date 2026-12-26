@@ -1,22 +1,42 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 internal static class Program
 {
+    // A browser download can mark extracted DLLs as remote. Use the exact
+    // assemblies verified by build.ps1, including after an EXE-only upgrade.
+    static readonly Lazy<Assembly> audio = new Lazy<Assembly>(() => LoadBundled("NAudio"));
+    static readonly Lazy<Assembly> barcode = new Lazy<Assembly>(() => LoadBundled("zxing"));
+
+    static Assembly LoadBundled(string name)
+    {
+        using (var stream = typeof(Program).Assembly.GetManifestResourceStream("FlyPin." + name + ".dll"))
+        {
+            if (stream == null) throw new FileNotFoundException("缺少内置组件 " + name);
+            using (var reader = new BinaryReader(stream))
+                return Assembly.Load(reader.ReadBytes(checked((int)stream.Length)));
+        }
+    }
+
+    static Assembly ResolveBundled(object sender, ResolveEventArgs args)
+    {
+        switch (new AssemblyName(args.Name).Name)
+        {
+            case "NAudio": return audio.Value;
+            case "zxing": return barcode.Value;
+            default: return null;
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
-        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
-        {
-            string name = new System.Reflection.AssemblyName(e.Name).Name;
-            return name == "zxing" || name == "NAudio"
-                       ? System.Reflection.Assembly.LoadFrom(Path.Combine(Portable.Root, "lib", name + ".dll"))
-                       : null;
-        };
+        AppDomain.CurrentDomain.AssemblyResolve += ResolveBundled;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         CapturePrivacy.InstallForCurrentThread();
@@ -53,7 +73,7 @@ internal static class Program
                 }
                 MediaChecks.Run(folder);
                 File.WriteAllText(Path.Combine(folder, "result.txt"),
-                                  "PASS: QR, live pin window and verified frozen frame, offline Chinese OCR, six numeric table cells, Word, " +
+                                  "PASS: NAudio, QR, live pin window and verified frozen frame, offline Chinese OCR, six numeric table cells, Word, " +
                                       "down-scroll pixel comparison, MP4/GIF/WebP capture.");
                 return 0;
             }

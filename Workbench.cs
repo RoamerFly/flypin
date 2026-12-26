@@ -661,10 +661,13 @@ internal partial class Workbench : CapturePrivateForm
     void CaptureCore(bool copyOnly, decimal seconds, CaptureSetup setup, CaptureAction primary = CaptureAction.Copy)
     {
         if(RevealLongCapture() || capturing) return;
+        string error = null;
         capturing=true;
         try { CaptureAndDeliver(copyOnly,seconds,setup,primary); }
-        catch(Exception ex) { JadeDialog.Show(ex.Message,"截图"); }
+        catch(Exception ex) { error = ex.Message; }
         finally { capturing=false; }
+        // The modal error pumps hotkeys. Release the capture lock before showing it.
+        if (error != null) JadeDialog.Show(error,"截图");
     }
     void CaptureAndDeliver(bool copyOnly, decimal seconds, CaptureSetup setup, CaptureAction primary)
     {
