@@ -24,6 +24,9 @@ static void waitFor(BOOL (^condition)(void)) {
 @interface Recorder : NSObject <SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, strong) AVAssetWriter *writer;
 @property(nonatomic, strong) AVAssetWriterInput *track;
+@property(nonatomic, strong) AVAssetWriterInputPixelBufferAdaptor *pixels;
+@property(nonatomic, strong) dispatch_queue_t encoder;
+@property(nonatomic, strong) dispatch_semaphore_t capacity;
 @property(nonatomic) CMTime lastPTS;
 @property(atomic) BOOL armed;
 @property(atomic) BOOL stopped;
@@ -63,15 +66,14 @@ static void waitFor(BOOL (^condition)(void)) {
     }
     if (!self.started) {
         self.firstTime = CMTimeGetSeconds(timestamp);
-        [self.writer startSessionAtSourceTime:timestamp];
+        dispatch_async(self.encoder, ^{ [self.writer startSessionAtSourceTime:timestamp]; });
     } else if (CMTimeCompare(timestamp, self.lastPTS) <= 0) {
         return;
     }
-    check(self.track.readyForMoreMediaData, @"Encoder backpressure on the fixture");
-    check([self.track appendSampleBuffer:sample], self.writer.error.localizedDescription);
     self.lastPTS = timestamp;
     self.started = YES;
-    if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
+    check(CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess,
+          @"Cannot map captured frame");
     const uint8_t *data = CVPixelBufferGetBaseAddress(buffer);
     if (data && CVPixelBufferGetHeight(buffer) && CVPixelBufferGetWidth(buffer)) {
         const uint8_t *pixel = data + (CVPixelBufferGetHeight(buffer) / 2) *
@@ -85,7 +87,29 @@ static void waitFor(BOOL (^condition)(void)) {
         if (pixel[0] >= 60 && pixel[0] < 122 && pixel[1] >= 60 && pixel[1] < 122 &&
             pixel[2] >= 60 && pixel[2] < 122) self.sawTail = YES;
     }
+    // Don't hold ScreenCaptureKit's limited IOSurfaces while H.264 starts.
+    // 40 owned 320x160 BGRA frames bound this test queue to about 8 MiB.
+    check(dispatch_semaphore_wait(self.capacity, DISPATCH_TIME_NOW) == 0, @"Video queue full");
+    size_t width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer);
+    check(data && width == 320 && height == 160, @"Unexpected capture dimensions");
+    CVPixelBufferRef owned = NULL;
+    check(CVPixelBufferCreate(NULL, width, height, kCVPixelFormatType_32BGRA, NULL, &owned) == kCVReturnSuccess,
+          @"Cannot allocate a video frame");
+    check(CVPixelBufferLockBaseAddress(owned, 0) == kCVReturnSuccess, @"Cannot map a video frame");
+    uint8_t *out = CVPixelBufferGetBaseAddress(owned);
+    for (size_t y = 0; y < height; y++)
+        memcpy(out + y * CVPixelBufferGetBytesPerRow(owned), data + y * CVPixelBufferGetBytesPerRow(buffer), 4 * width);
+    CVPixelBufferUnlockBaseAddress(owned, 0);
     CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    dispatch_async(self.encoder, ^{
+        double limit = NSProcessInfo.processInfo.systemUptime + 2.0;
+        while (!self.track.readyForMoreMediaData && NSProcessInfo.processInfo.systemUptime < limit)
+            [NSThread sleepForTimeInterval:.002];
+        check(self.track.readyForMoreMediaData, @"Video encoder stalled");
+        check([self.pixels appendPixelBuffer:owned withPresentationTime:timestamp], self.writer.error.localizedDescription);
+        CVPixelBufferRelease(owned);
+        dispatch_semaphore_signal(self.capacity);
+    });
 }
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     check(NO, error.localizedDescription);
@@ -148,6 +172,11 @@ int main(int argc, char **argv) {
                              AVVideoCompressionPropertiesKey: @{AVVideoAllowFrameReorderingKey: @NO}}];
         delegate.track.expectsMediaDataInRealTime = YES;
         check([delegate.writer canAddInput:delegate.track], @"Unsupported H.264 settings");
+        delegate.pixels = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:delegate.track
+            sourcePixelBufferAttributes:@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                          (__bridge NSString *)kCVPixelBufferWidthKey: @320, (__bridge NSString *)kCVPixelBufferHeightKey: @160}];
+        delegate.encoder = dispatch_queue_create("org.flypin.fixture.encoder", DISPATCH_QUEUE_SERIAL);
+        delegate.capacity = dispatch_semaphore_create(40);
         [delegate.writer addInput:delegate.track];
         check([delegate.writer startWriting], delegate.writer.error.localizedDescription);
         dispatch_queue_t queue = dispatch_queue_create("org.flypin.fixture.samples", DISPATCH_QUEUE_SERIAL);
@@ -212,6 +241,8 @@ int main(int argc, char **argv) {
         waitFor(^BOOL{ return delegate.stopped; });
         dispatch_sync(queue, ^{
             delegate.armed = NO;
+        });
+        dispatch_sync(delegate.encoder, ^{
             [delegate.writer endSessionAtSourceTime:CMTimeAdd(delegate.lastPTS, CMTimeMake(1, 20))];
             [delegate.track markAsFinished];
         });
