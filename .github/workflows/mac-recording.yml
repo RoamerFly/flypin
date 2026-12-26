@@ -31,13 +31,17 @@ jobs:
           clang -fobjc-arc -mmacosx-version-min=13.0 -framework Cocoa -framework CoreMedia -framework CoreGraphics -framework CoreVideo -framework ScreenCaptureKit prototypes/Recording/mac_capture.m -o artifacts/app/env/recorder/FlyPin.Capture
           mic=(-fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -Wl,-sectcreate,__TEXT,__info_plist,prototypes/Recording/Microphone.plist prototypes/Recording/mac_microphone.m)
           clang "${mic[@]}" -o artifacts/FlyPin.Microphone
+          python -c 'from pathlib import Path; assert Path("prototypes/Recording/Microphone.plist").read_bytes() in Path("artifacts/FlyPin.Microphone").read_bytes()'
           clang "${mic[@]}" -DFLYPIN_MIC_FIXTURE -o artifacts/app/env/recorder/FlyPin.Microphone
           python -m pip install imageio-ffmpeg pillow
       - name: Decode ScreenCaptureKit recording from the desktop toolbar
         run: python -u tests/verify_mac_recording.py artifacts/app
       - name: Record independent system playback across two segments
+        if: ${{ !cancelled() }}
         run: python -u tests/verify_mac_recording.py artifacts/app --monitor
       - name: Microphone fixture and muted resume
+        if: ${{ !cancelled() }}
         run: python -u tests/verify_mac_recording.py artifacts/app --mic
       - name: Mix independent system audio, mute and disconnect input
+        if: ${{ !cancelled() }}
         run: python -u tests/verify_mac_recording.py artifacts/app --mix
