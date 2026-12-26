@@ -28,12 +28,15 @@ with tempfile.TemporaryDirectory() as tmp:
     movie, = target.glob("*.mp4")
     raw = sp.check_output([tool, "-v", "error", "-xerror", "-i", movie, "-fps_mode",
                            "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], timeout=25)
-    length = 320*160*3
+    width, height = map(int, (target/'crop.txt').read_text().split())
+    length = width*height*3
     assert len(raw)%length == 0
     colors = []
     for pos in range(0, len(raw), length):
-        image = Image.frombytes("RGB", (320, 160), raw[pos:pos+length])
-        rgb = image.resize((1, 1)).getpixel((0, 0))
+        image = Image.frombytes("RGB", (width, height), raw[pos:pos+length]).resize((320, 160))
+        box = image.convert("L").point(lambda x: 255 if x > 18 else 0).getbbox()
+        assert box and all(abs(a-b) <= 3 for a,b in zip(box,(32,24,288,136))), (pos//length, box)
+        rgb = image.crop((40,32,280,128)).resize((1, 1)).getpixel((0, 0))
         assert max(rgb)>200 and sorted(rgb)[1]<55, rgb
         colors.append(rgb.index(max(rgb)))
     print("Mac capture frames", colors)
@@ -73,5 +76,8 @@ with tempfile.TemporaryDirectory() as tmp:
                       input="recover\nexport\nquit\n", text=True, capture_output=True, timeout=20)
     print(restored.stdout, restored.stderr)
     restored.check_returncode()
-    assert "EXPORTED" in restored.stdout and (session/"output.mp4").exists()
+    count = int(restored.stdout.split("EXPORTED ")[1].split()[0])
+    decoded = sp.check_output([tool,"-v","error","-xerror","-i",session/"output.mp4",
+                               "-vf","scale=1:1,format=gray","-fps_mode","passthrough","-f","rawvideo","-"])
+    assert len(decoded)==count and count>=18, (count,len(decoded))
     print("PASS capture process loss and offline export")

@@ -152,7 +152,8 @@ internal static class RecordingToolbar
                     };
                 }
                 else pauseKey = GlobalShortcut.RegisterRecordingPause(bar, () => {
-                    if (recording) Handle(false);
+                    if (busy && !recording) pauseRequested = true;
+                    else if (recording) Handle(false);
                 });
                 bar.Hide();
                 await Task.Delay(250);
@@ -161,7 +162,9 @@ internal static class RecordingToolbar
                 {
                     pauseRequested = false;
                     owner.PauseSharedScreen = null;
-                    if (child == null) status.Text = $"{region.Width} × {region.Height}";
+                    pauseKey?.Dispose();
+                    pauseKey = null;
+                    if (child == null) status.Text = monitor ? $"{region.Width} × {region.Height}" : "F8 暂停";
                     else Display();
                     bar.Show();
                     bar.Activate();

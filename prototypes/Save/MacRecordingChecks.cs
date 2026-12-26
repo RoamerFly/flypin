@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Layout;
 using Avalonia.VisualTree;
 
 namespace FlyPin.Desktop;
@@ -17,9 +18,16 @@ public partial class SaveWindow
         Folder.Text = folder;
         var (areas, index) = DesktopCapture.Displays(Screens);
         var area = areas[index];
+        // An off-centre marker with black margins exposes incorrect display
+        // origins, axis inversions and point-to-pixel scaling.
+        var marker = new Border {
+            Width = 256, Height = 112, Margin = new Thickness(176, 160, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Background = Brushes.Lime
+        };
         var target = new Window {
             Title = "FlyPin recording test", WindowDecorations = WindowDecorations.None,
-            Background = Brushes.Lime, Position = area.Position, Width = area.Width, Height = area.Height
+            Background = Brushes.Black, Content = marker, Position = area.Position, Width = area.Width, Height = area.Height
         };
         target.Show();
         MacPointer.CoverDisplay(target, area);
@@ -28,7 +36,10 @@ public partial class SaveWindow
             await Task.Delay(850);
             var recording = Capture(record: true, select: size => {
                 Console.WriteLine($"Display {area} screenshot {size}");
-                return new PixelRect(size.Width / 2 - 160, size.Height / 2 - 80, 320, 160);
+                int X(int n) => (int)Math.Round((double)n * size.Width / area.Width);
+                int Y(int n) => (int)Math.Round((double)n * size.Height / area.Height);
+                File.WriteAllText(Path.Combine(folder, "crop.txt"), $"{X(320)} {Y(160)}");
+                return new PixelRect(X(144), Y(136), X(320), Y(160));
             });
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(65));
             async Task<Button> Find(string title)
@@ -62,9 +73,9 @@ public partial class SaveWindow
                 await Find("继续录制");
                 if (title == "开始录制")
                 {
-                    target.Background = Brushes.Red;
+                    marker.Background = Brushes.Red;
                     await Task.Delay(900);
-                    target.Background = Brushes.Blue;
+                    marker.Background = Brushes.Blue;
                     await Task.Delay(550);
                 }
             }
