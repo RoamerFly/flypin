@@ -153,9 +153,21 @@ async Task StopWatching()
 try
 {
     // Do not block the worker that must keep the PCM pipe supplied.
-    while (await Task.Factory.StartNew(Console.ReadLine, CancellationToken.None,
-               TaskCreationOptions.LongRunning, TaskScheduler.Default) is string command)
+    while (true)
     {
+        var input = Task.Factory.StartNew(Console.ReadLine, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        if (mac && transfer != null && capture != null)
+        {
+            // If ScreenCaptureKit loses the display or the encoder stops, the
+            // toolbar must not keep counting a recording that no longer exists.
+            if (await Task.WhenAny(input, transfer, progress!) != input)
+            {
+                Console.WriteLine("INTERRUPTED");
+                return 4;
+            }
+        }
+        if (await input is not string command) break;
         if (restoring && command is not ("recover" or "export" or "quit")) return 2;
         if (command == "start" && capture == null)
         {
@@ -283,7 +295,9 @@ try
                 var source = new ProcessStartInfo(helper) {
                     RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
                 };
-                foreach (var arg in displayBounds.Concat(new[] { left, top, width, height, RecordingExport.Fps }.Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture)))) source.ArgumentList.Add(arg);
+                foreach (var arg in displayBounds) source.ArgumentList.Add(arg);
+                foreach (int number in new[] { left, top, width, height, RecordingExport.Fps })
+                    source.ArgumentList.Add(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 screen = Process.Start(source) ?? throw new IOException("Cannot start ScreenCaptureKit");
             }
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")

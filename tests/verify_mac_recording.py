@@ -1,5 +1,8 @@
 """Verify the Mac toolbar on a disposable native desktop."""
 import os
+import signal
+import time
+import ctypes
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -38,3 +41,37 @@ with tempfile.TemporaryDirectory() as tmp:
     assert colors.count(1)>=18 and colors.count(2)>=18
     assert not list(target.glob(".FlyPin-*"))
     print("PASS ScreenCaptureKit crop, static frames, pause, resume and MP4 export")
+
+    # On a disposable Mac, interrupt the helper with the parent still waiting
+    # for input. It must stop reporting a live recording without a pause click.
+    class Bounds(ctypes.Structure):
+        _fields_ = [(key, ctypes.c_double) for key in ("x", "y", "w", "h")]
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGDisplayBounds.restype = Bounds
+    b = cg.CGDisplayBounds(cg.CGMainDisplayID())
+    width, height = str(int(b.w)), str(int(b.h))
+    worker = app/"env/recorder/FlyPin.Recording"
+    session = Path(tmp)/"interrupted"
+    args = [worker, session, "False", "--mac", "0", "0", width, height, width, height,
+            "--region", "80", "80", "320", "160"]
+    with sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as proc:
+        try:
+            assert proc.stdout.readline().startswith("READY")
+            print("start", file=proc.stdin, flush=True)
+            assert proc.stdout.readline().strip()=="RECORDING"
+            time.sleep(2)
+            entries = sp.check_output(["ps", "-axo", "ppid=,pid=,comm="], text=True).splitlines()
+            helper, = [int(parts[1]) for line in entries if len(parts:=line.split(None,2))==3
+                       and parts[0]==str(proc.pid) and Path(parts[2]).name=="FlyPin.Capture"]
+            os.kill(helper, signal.SIGKILL)
+            assert proc.wait(timeout=8)==4
+            assert "INTERRUPTED" in proc.stdout.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    restored = sp.run([worker,session,"False","--restore","--region","0","0","320","160"],
+                      input="recover\nexport\nquit\n", text=True, capture_output=True, timeout=20)
+    print(restored.stdout, restored.stderr)
+    restored.check_returncode()
+    assert "EXPORTED" in restored.stdout and (session/"output.mp4").exists()
+    print("PASS capture process loss and offline export")
