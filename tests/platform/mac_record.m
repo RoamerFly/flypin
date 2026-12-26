@@ -21,10 +21,14 @@ static void waitFor(BOOL (^condition)(void)) {
     check(condition(), @"ScreenCaptureKit callback timeout");
 }
 
-@interface Recorder : NSObject <SCRecordingOutputDelegate, SCStreamDelegate, SCStreamOutput>
+@interface Recorder : NSObject <SCStreamDelegate, SCStreamOutput>
+@property(nonatomic, strong) AVAssetWriter *writer;
+@property(nonatomic, strong) AVAssetWriterInput *track;
+@property(nonatomic) CMTime lastPTS;
+@property(atomic) BOOL armed;
+@property(atomic) BOOL stopped;
 @property(atomic) BOOL sawTail;
 @property(atomic) NSUInteger samples;
-@property(nonatomic) BOOL measuring;
 @property(nonatomic) BOOL bright;
 @property(nonatomic) double firstTime;
 @property(atomic) BOOL started;
@@ -32,21 +36,37 @@ static void waitFor(BOOL (^condition)(void)) {
 @end
 
 @implementation Recorder
-// Observe the synthetic window only. No frame or audio is persisted by this
-// callback. The MP4 decoder independently verifies what reached the encoder.
+// Serial capture queue. Feed original timestamps to the encoder, then
+// verify the resulting file independently. Only the test window is captured.
 - (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
         ofType:(SCStreamOutputType)type {
     if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample)) return;
     CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
     if (!buffer || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA) return;
+    NSArray *meta = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    NSDictionary *frameInfo = meta.firstObject;
+    NSNumber *status = frameInfo[SCStreamFrameInfoStatus];
+    if (!status || status.integerValue != SCFrameStatusComplete) return;
+    CMTime timestamp = CMSampleBufferGetPresentationTimeStamp(sample);
+    if (!CMTIME_IS_NUMERIC(timestamp)) return;
+    self.samples++;
+    if (!self.armed) return;
+    if (!self.started) {
+        self.firstTime = CMTimeGetSeconds(timestamp);
+        [self.writer startSessionAtSourceTime:timestamp];
+    } else if (CMTimeCompare(timestamp, self.lastPTS) <= 0) {
+        return;
+    }
+    check(self.track.readyForMoreMediaData, @"Encoder backpressure on the fixture");
+    check([self.track appendSampleBuffer:sample], self.writer.error.localizedDescription);
+    self.lastPTS = timestamp;
+    self.started = YES;
     if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
     const uint8_t *data = CVPixelBufferGetBaseAddress(buffer);
     if (data && CVPixelBufferGetHeight(buffer) && CVPixelBufferGetWidth(buffer)) {
         const uint8_t *pixel = data + (CVPixelBufferGetHeight(buffer) / 2) *
             CVPixelBufferGetBytesPerRow(buffer) + 4 * (CVPixelBufferGetWidth(buffer) / 2);
         double pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
-        if (self.started && !self.measuring) { self.measuring = YES; self.firstTime = pts; }
-        self.samples++;
         BOOL bright = pixel[1] > 128;
         if (bright != self.bright) {
             self.bright = bright;
@@ -56,15 +76,6 @@ static void waitFor(BOOL (^condition)(void)) {
             pixel[2] >= 60 && pixel[2] < 122) self.sawTail = YES;
     }
     CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
-}
-- (void)recordingOutputDidStartRecording:(SCRecordingOutput *)output {
-    self.started = YES;
-}
-- (void)recordingOutputDidFinishRecording:(SCRecordingOutput *)output {
-    self.finished = YES;
-}
-- (void)recordingOutput:(SCRecordingOutput *)output didFailWithError:(NSError *)error {
-    check(NO, error.localizedDescription);
 }
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     check(NO, error.localizedDescription);
@@ -115,12 +126,18 @@ int main(int argc, char **argv) {
         config.capturesAudio = NO;
         Recorder *delegate = [Recorder new];
         SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:delegate];
-        SCRecordingOutputConfiguration *file = [SCRecordingOutputConfiguration new];
-        file.outputURL = [NSURL fileURLWithPath:@(argv[1])];
-        file.outputFileType = AVFileTypeMPEG4;
-        file.videoCodecType = AVVideoCodecTypeH264;
-        SCRecordingOutput *output = [[SCRecordingOutput alloc] initWithConfiguration:file delegate:delegate];
         NSError *error = nil;
+        delegate.writer = [[AVAssetWriter alloc] initWithURL:[NSURL fileURLWithPath:@(argv[1])]
+            fileType:AVFileTypeMPEG4 error:&error];
+        check(delegate.writer != nil, error.localizedDescription);
+        delegate.track = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
+            outputSettings:@{AVVideoCodecKey: AVVideoCodecTypeH264,
+                             AVVideoWidthKey: @320, AVVideoHeightKey: @160,
+                             AVVideoCompressionPropertiesKey: @{AVVideoAllowFrameReorderingKey: @NO}}];
+        delegate.track.expectsMediaDataInRealTime = YES;
+        check([delegate.writer canAddInput:delegate.track], @"Unsupported H.264 settings");
+        [delegate.writer addInput:delegate.track];
+        check([delegate.writer startWriting], delegate.writer.error.localizedDescription);
         dispatch_queue_t queue = dispatch_queue_create("org.flypin.fixture.samples", DISPATCH_QUEUE_SERIAL);
         BOOL observing = [stream addStreamOutput:delegate type:SCStreamOutputTypeScreen
             sampleHandlerQueue:queue error:&error];
@@ -141,8 +158,7 @@ int main(int argc, char **argv) {
         }];
         waitFor(^BOOL{ return delegate.samples >= 20; });
         NSLog(@"P05 prepared in %.3f s", NSProcessInfo.processInfo.systemUptime - prepare);
-        BOOL added = [stream addRecordingOutput:output error:&error];
-        check(added, error.localizedDescription);
+        delegate.armed = YES;
         waitFor(^BOOL{ return delegate.started; });
         NSUInteger previousSamples = delegate.samples;
         // Submit the complete synthetic schedule once. A busy UI thread
@@ -178,7 +194,18 @@ int main(int argc, char **argv) {
         NSLog(@"P05 source elapsed %.3f samples %lu tail %d",
               NSProcessInfo.processInfo.systemUptime - start, (unsigned long)(delegate.samples - previousSamples), delegate.sawTail);
         [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
+            delegate.stopped = YES;
             check(failure == nil, failure.localizedDescription);
+        }];
+        waitFor(^BOOL{ return delegate.stopped; });
+        dispatch_sync(queue, ^{
+            delegate.armed = NO;
+            [delegate.writer endSessionAtSourceTime:CMTimeAdd(delegate.lastPTS, CMTimeMake(1, 20))];
+            [delegate.track markAsFinished];
+        });
+        [delegate.writer finishWritingWithCompletionHandler:^{
+            check(delegate.writer.status == AVAssetWriterStatusCompleted, delegate.writer.error.localizedDescription);
+            delegate.finished = YES;
         }];
         waitFor(^BOOL{ return delegate.finished; });
         puts("P05 ScreenCaptureKit finished writing single-window MP4");
