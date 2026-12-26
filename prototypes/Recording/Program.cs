@@ -120,11 +120,15 @@ try
             else Add("-map", "0:v:0", "-vf", timeline + "," + pad);
 
             const string align = "aresample=48000,asetpts=N/SR/TB";
+            // A screen change between samples first appears in the next frame.
+            // Align continuous audio to the centre of this sampling interval.
+            // Apply only to live capture, never on repair, concatenation or export.
+            string center = $"adelay={48000 / (2 * RecordingExport.Fps)}S:all=1";
             if (mix)
                 Add("-filter_complex", $"[1:a]{align},aformat=channel_layouts=mono[sys];" +
-                    "[sys][2:a]amix=inputs=2:duration=first:normalize=1[mixed]", "-map", "[mixed]");
-            else if (monitor) Add("-map", "1:a:0", "-af", align);
-            else if (mic) Add("-map", "1:a:0");
+                    $"[sys][2:a]amix=inputs=2:duration=first:normalize=1,{center}[mixed]", "-map", "[mixed]");
+            else if (monitor) Add("-map", "1:a:0", "-af", align + "," + center);
+            else if (mic) Add("-map", "1:a:0", "-af", center);
             if (audio) Add("-ac", "1", "-c:a", "pcm_s16le");
             else Add("-an");
             Add("-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
