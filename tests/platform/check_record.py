@@ -32,7 +32,7 @@ def verify(exe, path, audio, tail=False):
     if tail:
         # Decode the original last sample as well as checking timeline length.
         # A frame-rate filter can repeat the preceding frame at end-of-file.
-        raw = decode(exe, path, "-an", "-vsync", "0", "-vf", "scale=1:1,format=gray", "-f", "rawvideo")
+        raw = decode(exe, path, "-an", "-fps_mode", "passthrough", "-vf", "scale=1:1,format=gray", "-f", "rawvideo")
         print("P05 original samples", len(raw), "last luma", raw[-1], flush=True)
         assert 60 <= raw[-1] < 122, "tail marker lost"
         assert 2.90 <= len(frames)/20 <= 3.60, "unexpected duration"

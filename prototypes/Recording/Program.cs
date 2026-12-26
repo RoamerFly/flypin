@@ -1,0 +1,82 @@
+using System.Diagnostics;
+
+// Private desktop fixture only. No system microphone, camera or host desktop.
+if (args.Length != 2 || !OperatingSystem.IsLinux() ||
+    Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") != "1" ||
+    Environment.GetEnvironmentVariable("DISPLAY") is not string display ||
+    !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$"))
+    return 2;
+
+using var store = new ClipStore(args[0]);
+Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}");
+Process? capture = null;
+try
+{
+    while (Console.ReadLine() is string command)
+    {
+        if (command == "start" && capture == null)
+        {
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,
+                ArgumentList = { "-v", "error", "-n", "-nostats", "-progress", "pipe:1",
+                    "-stats_period", "0.1", "-probesize", "32", "-f", "x11grab", "-framerate",
+                    RecordingExport.Fps.ToString(), "-video_size", "320x160", "-draw_mouse", "0",
+                    "-i", display, "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-an", "-t", "20", store.Begin() }
+            };
+            capture = Process.Start(info) ?? throw new IOException("Capture launch failed");
+            while (true)
+            {
+                var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                if (line == null) throw new IOException("No captured frames");
+                if (line.StartsWith("frame=")) break;
+            }
+            Console.WriteLine("RECORDING");
+        }
+        else if (command == "pause" && capture != null)
+        {
+            var remaining = capture.StandardOutput.ReadToEndAsync();
+            await capture.StandardInput.WriteLineAsync("q");
+            await capture.StandardInput.FlushAsync();
+            await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (capture.ExitCode != 0) throw new IOException("Encoder failed");
+            var last = (await remaining).Split('\n').Last(x => x.StartsWith("frame="));
+            store.Seal(int.Parse(last[6..]));
+            capture.Dispose();
+            capture = null;
+            Console.WriteLine($"PAUSED {store.Count} {store.Frames}");
+        }
+        else if (command == "export" && capture == null)
+        {
+            var target = Path.Combine(Path.GetFullPath(args[0]), "output.mp4");
+            var temp = Path.Combine(Path.GetFullPath(args[0]), Guid.NewGuid().ToString("N") + ".mp4");
+            var options = RecordingExport.Arguments(Path.GetFileName(store.WriteManifest()), Path.GetFileName(temp), 0, store.Frames,
+                                                     1, false, "", bool.Parse(args[1]));
+            using var process = Process.Start(new ProcessStartInfo("ffmpeg", "-nostdin -n -v error -xerror " + options)
+                { UseShellExecute = false, WorkingDirectory = Path.GetFullPath(args[0]) }) ?? throw new IOException("Export launch failed");
+            try
+            {
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                if (process.ExitCode != 0) throw new IOException("Export failed");
+                File.Move(temp, target);
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(); process.WaitForExit(); }
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            Console.WriteLine($"EXPORTED {store.Frames}");
+        }
+        else if (command == "quit") return 0;
+        else throw new InvalidOperationException("Unexpected transition");
+    }
+}
+finally
+{
+    if (capture != null)
+    {
+        if (!capture.HasExited) { capture.Kill(); capture.WaitForExit(); }
+        capture.Dispose();
+    }
+}
+return 0;

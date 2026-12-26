@@ -1,0 +1,83 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+// M1: a paused recording is a directory of sealed, same-format clips.
+// Only files atomically renamed by Seal participate in the timeline.
+internal sealed class ClipStore : IDisposable
+{
+    private readonly string root;
+    private readonly FileStream lease;
+    private readonly List<(string Name, int Frames)> clips = new();
+    private string? staging;
+    public int Frames { get; private set; }
+    public int Count => clips.Count;
+    public int Interrupted { get; }
+
+    public ClipStore(string directory)
+    {
+        root = Directory.CreateDirectory(directory).FullName;
+        lease = File.Open(Path.Combine(root, "session.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            Interrupted = Directory.GetFiles(root, "*.part.mkv").Length;
+            foreach (string file in Directory.GetFiles(root, "clip-*.mkv").Order(StringComparer.Ordinal))
+            {
+                string name = Path.GetFileName(file);
+                var match = Regex.Match(name, @"^clip-([0-9]{6})-([0-9]{10})\.mkv\z");
+                if (!match.Success || int.Parse(match.Groups[1].Value) != clips.Count ||
+                    !int.TryParse(match.Groups[2].Value, out int frames) || frames < 1 ||
+                    new FileInfo(file).Length == 0 || File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("录制片段缺失或损坏，已保留原文件。");
+                clips.Add((name, frames));
+                Frames = checked(Frames + frames);
+            }
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
+    public string Begin()
+    {
+        if (staging != null) throw new InvalidOperationException("已有录制中的片段。");
+        if (Count >= 1000000) throw new IOException("录制片段过多。");
+        return staging = Path.Combine(root, Guid.NewGuid().ToString("N") + ".part.mkv");
+    }
+
+    public void Seal(int frames)
+    {
+        if (staging == null || frames <= 0) throw new InvalidOperationException("没有可保存的画面。");
+        int total = checked(Frames + frames);
+        var name = FormattableString.Invariant($"clip-{Count:D6}-{frames:D10}.mkv");
+        using (var file = File.Open(staging, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (file.Length == 0) throw new InvalidDataException("空的录制片段。");
+            file.Flush(true);
+        }
+        File.Move(staging, Path.Combine(root, name));
+        clips.Add((name, frames));
+        Frames = total;
+        staging = null;
+    }
+
+    public string WriteManifest()
+    {
+        if (staging != null || Count == 0) throw new InvalidOperationException("请暂停录制后再导出。");
+        var text = new StringBuilder("ffconcat version 1.0\n");
+        foreach (var clip in clips)
+        {
+            var duration = (clip.Frames / (double)RecordingExport.Fps).ToString("0.########", CultureInfo.InvariantCulture);
+            text.Append("file ").Append(clip.Name).Append("\nduration ").Append(duration).Append('\n');
+        }
+        string manifest = Path.Combine(root, "session.ffconcat");
+        string temp = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            File.WriteAllText(temp, text.ToString(), new UTF8Encoding(false));
+            File.Move(temp, manifest, true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+        return manifest;
+    }
+
+    public void Dispose() => lease.Dispose();
+}
