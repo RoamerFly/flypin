@@ -167,6 +167,19 @@ public partial class SaveWindow
         if (pins.Count != 0 || Directory.EnumerateFiles(store).Any())
             throw new IOException("Closed pin left saved data");
         Console.WriteLine("PASS pin restore, cross-process clipboard RGBA and snapshot cleanup");
+        if (nested)
+        {
+            Hide();
+            try
+            {
+                await WaylandClicks.CrossApplication(() => {
+                    PinCurrent(null, new RoutedEventArgs());
+                    return pins.Single();
+                });
+            }
+            finally { Show(); Activate(); }
+            await Task.Delay(400);
+        }
     }
 
     internal async Task CheckFiles(string output)

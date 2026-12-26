@@ -111,6 +111,93 @@ internal static class WaylandClicks
         await Task.Delay(550);
     }
 
+    // Find a solid part of the synthetic pin on the private compositor. A
+    // click through a transparent quadrant would not prove visible overlap.
+    private static async Task<PixelPoint> RedCenter()
+    {
+        var info = new ProcessStartInfo("python") { UseShellExecute = false, RedirectStandardOutput = true };
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add("""
+            import os
+            from PIL import ImageGrab, ImageChops
+            im = ImageGrab.grab(xdisplay=os.environ['FLYPIN_POINTER_HOST']).convert('RGB')
+            r,g,b = im.split()
+            red = ImageChops.multiply(r.point(lambda c: 255 if c>150 else 0),
+                                      ImageChops.lighter(g,b).point(lambda c: 255 if c<75 else 0))
+            box = red.getbbox()
+            assert box and red.histogram()[255] >= 20000, box
+            x,y = (box[0]+box[2])//2, (box[1]+box[3])//2
+            assert red.getpixel((x,y)) == 255, box
+            print(x,y)
+            """);
+        using var process = Process.Start(info) ?? throw new IOException("No test pixel probe");
+        var result = await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await process.WaitForExitAsync();
+        var parts = result.Trim().Split(' ');
+        if (process.ExitCode != 0 || parts.Length != 2) throw new IOException("Missing red test pin");
+        return new PixelPoint(int.Parse(parts[0]), int.Parse(parts[1]));
+    }
+
+    internal static async Task CrossApplication(Func<PinWindow> open)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") != "wayland-flypin" ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
+            throw new IOException("Expected isolated Wayland session");
+        var info = new ProcessStartInfo("/usr/bin/python3", "-B wayland_receiver.py")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardInput = true
+        };
+        info.Environment.Remove("WAYLAND_DEBUG");
+        info.Environment["GDK_BACKEND"] = "wayland";
+        using var target = Process.Start(info) ?? throw new IOException("GTK receiver unavailable");
+        PinWindow? pin = null;
+        try
+        {
+            async Task<string?> Read() => await target.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (await Read() != $"READY {target.Id}") throw new IOException("GTK receiver did not maximize");
+            await Task.Delay(500);
+            pin = open();
+            int hits = 0;
+            pin.AddHandler(InputElement.PointerPressedEvent, (_, _) => hits++, RoutingStrategies.Tunnel);
+            await Task.Delay(750);
+            var point = await RedCenter();
+            await Input($"mousemove {point.X} {point.Y}");
+            await Task.Delay(250);
+            if (!pin.IsPointerOver) throw new IOException($"Expected pointer within pin at {point}");
+            async Task Check(string phase, int expectedHits, int expectedGTK)
+            {
+                await Task.Delay(400);
+                var before = await RedCenter();
+                await Click();
+                await target.StandardInput.WriteLineAsync("count");
+                await target.StandardInput.FlushAsync();
+                var count = await Read();
+                var after = await RedCenter();
+                Console.WriteLine($"External {phase}: red {point} -> {before} -> {after}, pin={hits}, GTK={count}");
+                if (hits != expectedHits || count != expectedGTK.ToString() || before != point || after != point)
+                    throw new IOException("External click or pin position mismatch: " + phase);
+            }
+            await Check("initial", 1, 0);
+            pin.PassThrough();
+            if (pin.IsHitTestVisible) throw new IOException("Pass-through rejected");
+            await Check("through", 1, 1);
+            pin.Recover(0);
+            await Check("restored", 2, 1);
+            Console.WriteLine("PASS stationary Wayland clicks pin / independent GTK / pin");
+        }
+        finally
+        {
+            pin?.Close();
+            if (!target.HasExited)
+            {
+                target.StandardInput.Close();
+                try { await target.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+                catch (TimeoutException) { target.Kill(); await target.WaitForExitAsync(); }
+            }
+        }
+    }
+
     internal static async Task Visible(string phase)
     {
         // Sample only the disposable nested host; never export desktop pixels.

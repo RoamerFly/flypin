@@ -107,7 +107,7 @@ jobs:
           if [[ "${{ matrix.desktop }}" == KDE ]]; then
             packages="xvfb xauth xdotool x11-utils kwin-wayland xdg-desktop-portal-kde qtwayland5 plasma-framework plasma-workspace"
           fi
-          sudo apt-get install -y --no-install-recommends $packages dbus-daemon pipewire wireplumber xdg-desktop-portal fonts-noto-cjk libxkbcommon0
+          sudo apt-get install -y --no-install-recommends $packages python3-gi gir1.2-gtk-3.0 dbus-daemon pipewire wireplumber xdg-desktop-portal fonts-noto-cjk libxkbcommon0
       - name: Exercise the editor on the nested Wayland desktop
         env:
           FLYPIN_RULES: ${{ runner.temp }}/flypin-wayland/env/desktop
