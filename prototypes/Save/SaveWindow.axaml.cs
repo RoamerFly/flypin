@@ -145,48 +145,78 @@ public partial class SaveWindow : Window
         capturing = true;
         try
         {
-            var area = fixture ?? Screens.Primary?.Bounds ?? Screens.All.First().Bounds;
+            var (displays, current) = DesktopCapture.Displays(Screens);
+            bool multiple = displays.Length > 1 && fixture == null && select == null;
+            bool allowCombined = multiple && !OperatingSystem.IsMacOS() && !record && horizontal == null;
+            bool combined = false;
             if (IsVisible) Hide();
-            await Task.Delay(400);
-            using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(90));
-            using var frame = await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token);
-            if (frame == null || closed) return;
-            var region = select == null ? await RegionPicker.Select(frame, area.Position)
-                : select(new PixelSize(frame.Width, frame.Height));
-            if (region is not PixelRect r || closed) return;
-            if (record)
+            while (!closed)
             {
-                frame.Dispose();
-                string folder = (Folder.Text ?? "").Trim();
-                if (!Directory.Exists(folder)) throw new IOException("请先选择可用的保存目录。");
-                var path = await RecordingToolbar.Run(area, r,
-                    Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder);
-                Report(path == null ? "已取消录屏。" : "已保存   " + Path.GetFileName(path));
+                await Task.Delay(400);
+                if (closed) return;
+                var display = displays[current];
+                var area = fixture ?? (combined ? DesktopCapture.Combined(displays) : display);
+                using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(90));
+                using var frame = await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token);
+                if (frame == null || closed) return;
+                int? change = null;
+                var region = select == null ? await RegionPicker.Select(frame, display,
+                    multiple ? step => change = step : null, allowCombined, combined)
+                    : select(new PixelSize(frame.Width, frame.Height));
+                if ((change != null || region != null) && !DesktopCapture.UsesPortal &&
+                    !DesktopCapture.Displays(Screens).Areas.SequenceEqual(displays))
+                    throw new IOException("显示器布局已变化，请重新截图。");
+                if (change is int step)
+                {
+                    if (step == 0) combined = !combined;
+                    else
+                    {
+                        current = (current + step + displays.Length) % displays.Length;
+                        combined = false;
+                    }
+                    continue;
+                }
+                if (region is PixelRect r && !closed)
+                    await UseSelection(frame, area, r, horizontal, record);
                 return;
             }
-            using var part = new SKBitmap();
-            if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
-                throw new IOException("选区无效。");
-            if (horizontal is bool across)
-            {
-                var size = new PixelSize(frame.Width, frame.Height);
-                var session = new ScrollSession(part, across);
-                // ExtractSubset shares storage with the original desktop buffer.
-                part.Dispose();
-                frame.Dispose();
-                var result = await ScrollToolbar.Run(session, area, r, size,
-                    Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across);
-                if (result == null) return;
-                SetSource(result, across);
-            }
-            else SetSource(part.Copy() ?? throw new IOException("无法复制截图。"));
-            Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
         }
         finally
         {
             capturing = false;
             if (!closed) { Show(); Activate(); }
         }
+    }
+
+    private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record)
+    {
+        if (record)
+        {
+            frame.Dispose();
+            string folder = (Folder.Text ?? "").Trim();
+            if (!Directory.Exists(folder)) throw new IOException("请先选择可用的保存目录。");
+            var path = await RecordingToolbar.Run(area, r,
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder);
+            Report(path == null ? "已取消录屏。" : "已保存   " + Path.GetFileName(path));
+            return;
+        }
+        using var part = new SKBitmap();
+        if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
+            throw new IOException("选区无效。");
+        if (horizontal is bool across)
+        {
+            var size = new PixelSize(frame.Width, frame.Height);
+            var session = new ScrollSession(part, across);
+            // ExtractSubset shares storage with the original desktop buffer.
+            part.Dispose();
+            frame.Dispose();
+            var result = await ScrollToolbar.Run(session, area, r, size,
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across);
+            if (result == null) return;
+            SetSource(result, across);
+        }
+        else SetSource(part.Copy() ?? throw new IOException("无法复制截图。"));
+        Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
     }
 
     internal void LoadImage(string path) => SetSource(DesktopCapture.ReadImage(path));
@@ -380,6 +410,15 @@ public partial class SaveWindow : Window
     internal async Task VerifyCapture()
     {
         if (DesktopCapture.UsesPortal) throw new InvalidOperationException("Use a dedicated portal test session");
+        var union = DesktopCapture.Combined([new PixelRect(-1920,-180,1920,1080),new PixelRect(0,0,2560,1440)]);
+        if (union != new PixelRect(-1920,-180,4480,1620)) throw new IOException("Incorrect virtual desktop");
+        foreach (var scale in new[]{1.25,1.5,2})
+        {
+            var rect = new Rect(12,20,1920/scale,1080/scale);
+            var crop = RegionPicker.ToPixels(rect,new PixelSize(1920,1080),
+                new Point(rect.X+1500/scale,rect.Y+840/scale),new Point(rect.X+120/scale,rect.Y+96/scale));
+            if (crop != new PixelRect(120,96,1380,744)) throw new IOException("Scaled crop changed");
+        }
         var grid = new Grid { ColumnDefinitions = new("*,*"), RowDefinitions = new("*,*") };
         var colors = new[] { Avalonia.Media.Brushes.Red, Avalonia.Media.Brushes.Lime,
                              Avalonia.Media.Brushes.Blue, Avalonia.Media.Brushes.Yellow };

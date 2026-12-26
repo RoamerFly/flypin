@@ -42,7 +42,7 @@ internal static partial class DesktopCapture
             info.ArgumentList.Add("-x");
             info.ArgumentList.Add("-t");
             info.ArgumentList.Add("png");
-            info.ArgumentList.Add(fixture
+            info.ArgumentList.Add(fixture || region.Position != default
                 ? $"-R{region.X},{region.Y},{region.Width},{region.Height}" : "-m");
             info.ArgumentList.Add(path);
             using var process = Process.Start(info) ?? throw new IOException("无法启动系统截图工具。");

@@ -93,7 +93,7 @@ internal static class ScrollToolbar
                     if (delta is int shift && include.IsChecked == true)
                     {
                         var bounds = OperatingSystem.IsMacOS() ? region : target;
-                        pointer.Remember(bounds, session.Position, Math.Max(0, -previous - shift), frame, desktop.Width);
+                        pointer.Remember(bounds, session.Position, Math.Max(0, -previous - shift), frame, desktop.Width, area);
                     }
                     if (delta == null) status.Text = "未对齐，请回滚重试";
                     else if (delta != 0 || manual) status.Text = $"已拼接 {session.Length} px";

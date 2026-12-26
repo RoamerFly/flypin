@@ -12,6 +12,7 @@ namespace FlyPin.Desktop;
 internal sealed class RegionPicker : Control
 {
     private readonly Bitmap image;
+    private string switches = "";
     private Point? anchor;
     private Point cursor;
     private readonly Action<PixelRect> confirm;
@@ -48,7 +49,7 @@ internal sealed class RegionPicker : Control
         context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
         context.DrawImage(image, area);
         context.FillRectangle(shade, area);
-        string hint = "拖动选择区域   ·   Enter 使用整张   ·   Esc 取消";
+        string hint = "拖动选择区域   ·   Enter 使用整张   ·   Esc 取消" + switches;
         if (anchor.HasValue)
         {
             var box = new Rect(anchor.Value, cursor).Normalize().Intersect(area);
@@ -94,8 +95,11 @@ internal sealed class RegionPicker : Control
         if (box.Width >= 2 && box.Height >= 2) confirm(box);
     }
 
-    internal static async Task<PixelRect?> Select(SKBitmap frame, PixelPoint origin)
+    internal static async Task<PixelRect?> Select(SKBitmap frame, PixelRect display,
+        Action<int>? switchScreen = null, bool allowCombined = false, bool combined = false)
     {
+        var origin = display.Position;
+        bool manual = OperatingSystem.IsMacOS() || switchScreen != null;
         using var pixels = frame.Copy(SKColorType.Bgra8888);
         using var image = new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,
             pixels.AlphaType == SKAlphaType.Opaque ? Avalonia.Platform.AlphaFormat.Opaque :
@@ -106,20 +110,31 @@ internal sealed class RegionPicker : Control
             WindowDecorations = WindowDecorations.None, Position = origin,
             // A native macOS fullscreen Space consumes Escape while entering or
             // leaving fullscreen, keeping the capture task alive behind it.
-            WindowState = OperatingSystem.IsMacOS() ? WindowState.Normal : WindowState.FullScreen
+            WindowState = manual ? WindowState.Normal : WindowState.FullScreen
         };
         // Some X11 sessions have no window manager to honor the fullscreen hint.
-        if ((OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal) &&
-            host.Screens.ScreenFromPoint(origin) is { } screen)
+        if (manual || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
         {
             host.WindowStartupLocation = WindowStartupLocation.Manual;
-            host.Width = screen.Bounds.Width / screen.Scaling;
-            host.Height = screen.Bounds.Height / screen.Scaling;
+            var scale = host.Screens.ScreenFromPoint(origin)?.Scaling ?? 1;
+            host.Width = display.Width / scale;
+            host.Height = display.Height / scale;
         }
         var done = new TaskCompletionSource<PixelRect?>(TaskCreationOptions.RunContinuationsAsynchronously);
         PixelRect? result = null;
         void Accept(PixelRect rect) { result = rect; host.Close(); }
         var picker = new RegionPicker(image, Accept) { Focusable = true };
+        if (switchScreen != null)
+        {
+            picker.switches = "   ·   Tab 切屏";
+            if (allowCombined) picker.switches += combined ? "   ·   A 返回单屏" : "   ·   A 全部屏幕";
+            host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
+                if (picker.anchor != null || (e.Key != Key.Tab && !(allowCombined && e.Key == Key.A))) return;
+                e.Handled = true;
+                switchScreen(e.Key == Key.A ? 0 : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
+                host.Close();
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        }
         host.Content = picker;
         host.Closed += (_, _) => done.TrySetResult(result);
         host.KeyDown += (_, e) => {
@@ -127,7 +142,8 @@ internal sealed class RegionPicker : Control
             else if (e.Key == Key.Enter) Accept(new PixelRect(0, 0, frame.Width, frame.Height));
         };
         host.Show();
-        if (OperatingSystem.IsMacOS() && origin == default) MacPointer.CoverMainDisplay(host);
+        if (OperatingSystem.IsMacOS()) MacPointer.CoverDisplay(host, display);
+        else if (manual) host.Position = origin;
         host.Activate();
         picker.Focus();
         return await done.Task;

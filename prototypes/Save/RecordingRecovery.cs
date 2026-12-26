@@ -101,7 +101,7 @@ internal static class RecordingRecovery
                 using var frame = await DesktopCapture.Grab(screen.Bounds,
                     OperatingSystem.IsMacOS() && !screen.IsPrimary, limit.Token);
                 if (frame == null || !dialog.IsVisible) return;
-                var region = await RegionPicker.Select(frame, screen.Bounds.Position);
+                var region = await RegionPicker.Select(frame, screen.Bounds);
                 if (region is not PixelRect r || !dialog.IsVisible) return;
                 using var part = new SkiaSharp.SKBitmap();
                 if (!frame.ExtractSubset(part, new SkiaSharp.SKRectI(r.X, r.Y, r.Right, r.Bottom)))

@@ -34,13 +34,35 @@ internal static class MacPointer
     [DllImport(Obj, EntryPoint = "objc_msgSend")]
     private static extern void SetFrame(nint window, nint selector, Bounds frame, byte display);
 
-    internal static void CoverMainDisplay(Avalonia.Controls.Window host)
+    [DllImport(CG)] private static extern int CGGetActiveDisplayList(uint max, [Out] uint[] ids, out uint count);
+
+    internal static PixelRect[] Displays(out PixelPoint? cursor)
+    {
+        cursor = null;
+        var evt = CGEventCreate(0);
+        if (evt != 0)
+        {
+            var mouse = CGEventGetLocation(evt);
+            CFRelease(evt);
+            cursor = new PixelPoint((int)Math.Floor(mouse.X),(int)Math.Floor(mouse.Y));
+        }
+        uint[] ids = new uint[64];
+        if (CGGetActiveDisplayList((uint)ids.Length,ids,out uint count)!=0) return [];
+        return ids.Take((int)count).Select(CGDisplayBounds).Select(b =>
+            new PixelRect((int)b.Origin.X,(int)b.Origin.Y,(int)b.Size.X,(int)b.Size.Y)).ToArray();
+    }
+
+    internal static void CoverDisplay(Avalonia.Controls.Window host, PixelRect area)
     {
         // Avalonia constrains the initial content size to the work area. Place
         // this borderless picker in screen points after AppKit orders it in.
         var handle = host.TryGetPlatformHandle();
         if (handle?.HandleDescriptor != "NSWindow") return;
-        SetFrame(handle.Handle, sel_registerName("setFrame:display:"), CGDisplayBounds(CGMainDisplayID()), 1);
+        var frame = new Bounds {
+            Origin = new Pair { X = area.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - area.Bottom },
+            Size = new Pair { X = area.Width, Y = area.Height }
+        };
+        SetFrame(handle.Handle, sel_registerName("setFrame:display:"), frame, 1);
     }
 
     internal static bool ReceiverAt(nint number, int x, int y)
@@ -88,15 +110,17 @@ internal static class MacPointer
         if (target != number) throw new IOException("Unexpected window at click target");
     }
 
-    internal static (PixelPoint, SKBitmap)? Read(PixelRect target, int desktopWidth)
+    internal static (PixelPoint, SKBitmap)? Read(PixelRect target, int desktopWidth, PixelRect? area)
     {
         // CGEvent positions and AppKit hotspots are points. The screencapture
-        // bitmap is in primary-display pixels, including the Retina scale.
+        // bitmap uses pixels local to the selected display, including Retina scaling.
         var evt = CGEventCreate(0);
         if (evt == 0) return null;
         var point = CGEventGetLocation(evt);
         CFRelease(evt);
-        double scale = desktopWidth / CGDisplayBounds(CGMainDisplayID()).Size.X;
+        point.X -= area?.X ?? 0;
+        point.Y -= area?.Y ?? 0;
+        double scale = desktopWidth / (area is { } bounds ? (double)bounds.Width : CGDisplayBounds(CGMainDisplayID()).Size.X);
         int Px(double value) => (int)Math.Round(value * scale);
         if (!target.Contains(new PixelPoint(Px(point.X), Px(point.Y)))) return null;
         var cursorClass = objc_getClass("NSCursor");

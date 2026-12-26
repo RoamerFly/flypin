@@ -38,6 +38,7 @@ jobs:
           python prototypes/Save/verify_pin.py /tmp/save-linux
           python prototypes/Save/verify_workspace.py /tmp/save-linux
           python prototypes/Save/verify_drag.py /tmp/save-linux
+          python prototypes/Save/verify_displays.py /tmp/save-linux
           dotnet publish prototypes/Recording -c Release -r linux-x64 --self-contained true -o /tmp/flypin-recorder
           cp -a /tmp/flypin-recorder /tmp/save-linux/env/recorder
           (
@@ -91,6 +92,25 @@ jobs:
         run: ./build.ps1
       - if: runner.os == 'Windows'
         run: ./tests/verify-image-save.ps1
+  writer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install isolated office test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation2 fonts-noto-cjk python3-pil ffmpeg dbus-daemon libxtst6 x11-utils xvfb xauth
+      - name: Compare Writer wheel captures with the independent reference
+        run: |
+          dotnet publish prototypes/Save -c Release -r linux-x64 --self-contained true -o /tmp/writer-app
+          /usr/bin/python3 -B prototypes/Save/verify_writer.py /tmp/writer-app
+          FLYPIN_WRITER_LAYOUT=natural /usr/bin/python3 -B prototypes/Save/verify_writer.py /tmp/writer-app
   wayland:
     runs-on: ubuntu-24.04
     timeout-minutes: 18

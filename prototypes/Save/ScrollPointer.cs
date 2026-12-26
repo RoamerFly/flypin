@@ -14,12 +14,12 @@ internal sealed class ScrollPointer : IDisposable
 
     internal ScrollPointer(bool horizontal) => this.horizontal = horizontal;
 
-    internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth)
+    internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth, PixelRect? area = null)
     {
         PixelPoint Shift(int n) => horizontal ? new PixelPoint(n, 0) : new PixelPoint(0, n);
         if (image != null) position += Shift(prepended);
         var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame)
-            : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth) : XPointer.Read(target);
+            : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
         if (sample == null) return;
         image?.Dispose();
         (position, image) = sample.Value;
