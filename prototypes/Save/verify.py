@@ -20,6 +20,17 @@ def run(dll, root):
     finally:
         if (result / "failure.txt").exists():
             print((result / "failure.txt").read_text(encoding="utf8"))
+    if "--portal-recovery" in sys.argv:
+        restored = root / "恢复"
+        try:
+            subprocess.run(["dotnet", dll, "--portal-timeout-smoke", source, restored], timeout=30, check=True)
+        finally:
+            if (restored / "failure.txt").exists():
+                print((restored / "failure.txt").read_text(encoding="utf8"))
+        with Image.open(restored / "导出 目录" / "测试图片.png") as recovered:
+            assert recovered.size == (320, 160)
+            assert recovered.getpixel((240, 120)) == (240, 10, 20, 255)
+        print("PASS saved original edit after native portal cancellation")
     if "--capture" in sys.argv:
         capture = root / "截图"
         try:

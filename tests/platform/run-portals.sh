@@ -38,9 +38,9 @@ test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
 if [[ ${FLYPIN_SAVE_PROBE:-} == 1 ]]; then
     test -z "${DISPLAY:-}"
     cd ../../prototypes/Save
-    python verify.py bin/Release/net10.0/FlyPin.Save.dll
     gdbus wait --session --activate=org.freedesktop.portal.Desktop --timeout 25 org.freedesktop.portal.Desktop
-    timeout 15 dotnet bin/Release/net10.0/FlyPin.Save.dll --probe-portal
+    python verify.py bin/Release/net10.0/FlyPin.Save.dll --portal-recovery
+    dbus-run-session -- timeout 40 /usr/bin/python3 portal_fixture.py --window dotnet bin/Release/net10.0/FlyPin.Save.dll
     exit
 fi
 /usr/bin/python3 wayland_probe.py

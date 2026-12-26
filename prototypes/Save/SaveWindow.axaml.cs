@@ -124,7 +124,8 @@ public partial class SaveWindow : Window
         catch (Exception ex) { Report(ex.Message); }
     }
 
-    internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null)
+    internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
+        TimeSpan? limit = null)
     {
         if (capturing || closed) return;
         capturing = true;
@@ -133,7 +134,7 @@ public partial class SaveWindow : Window
             var area = fixture ?? Screens.Primary?.Bounds ?? Screens.All.First().Bounds;
             if (IsVisible) Hide();
             await Task.Delay(400);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(90));
             using var frame = await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token);
             if (frame == null || closed) return;
             var region = select == null ? await RegionPicker.Select(frame, area.Position)
@@ -289,6 +290,48 @@ public partial class SaveWindow : Window
     {
         try { WriteImage(); }
         catch (Exception ex) { Report(ex.Message); }
+    }
+
+    internal async Task VerifyPortalRecovery(bool realPortal)
+    {
+        if (!DesktopCapture.UsesPortal || !CopyCommand.IsVisible || GlobalF1.IsVisible)
+            throw new IOException("Expected portal shortcut UI");
+        Rotate(null, new RoutedEventArgs());
+        var previous = encoded;
+        var name = Stem.Text;
+        void AssertRestored()
+        {
+            if (closed || capturing || !IsVisible || previous == null || encoded != previous ||
+                rotation != 1 || Stem.Text != name || !Save.IsEnabled)
+                throw new IOException("Portal request lost editor state");
+        }
+        if (realPortal)
+        {
+            try
+            {
+                await Capture(select: _ => null, limit: TimeSpan.FromSeconds(3));
+                Console.WriteLine("Portal returned before client timeout");
+            }
+            catch (OperationCanceledException) { Console.WriteLine("Portal timed out in editor"); }
+            AssertRestored();
+            Console.WriteLine("PASS native portal editor recovery");
+            return;
+        }
+        await Capture(select: _ => throw new IOException("Declined request returned pixels"));
+        AssertRestored();
+        try
+        {
+            await Capture(select: _ => null);
+            throw new InvalidOperationException("Invalid URI was accepted");
+        }
+        catch (IOException ex) when (ex.Message.Contains("授权")) { }
+        AssertRestored();
+        await Capture(select: _ => null);
+        AssertRestored();
+        await Capture(select: size => new PixelRect(0, 0, size.Width, size.Height));
+        if (source?.Width != 48 || source.Height != 24 || rotation != 0 || !IsVisible || !Save.IsEnabled)
+            throw new IOException("Retry did not replace source");
+        Console.WriteLine("PASS simulated portal decline, invalid URI, cancel and retry in editor");
     }
 
     internal async Task VerifyCapture()

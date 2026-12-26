@@ -18,6 +18,8 @@ node = Gio.DBusNodeInfo.new_for_xml("""<node>
 <interface name="org.freedesktop.portal.Request"><method name="Close"/></interface>
 </node>""")
 closed = []
+window = sys.argv[1] == "--window"
+sequence = ["declined", "invalid", "image", "image"]
 
 
 def receive(conn, sender, path, interface, method, args, reply):
@@ -28,11 +30,12 @@ def receive(conn, sender, path, interface, method, args, reply):
     parent, options = args.unpack()
     assert options["interactive"]
     request = root + "/request/" + sender[1:].replace(".", "_") + "/" + options["handle_token"]
-    if mode == "cancelled":
+    case = sequence.pop(0) if window else mode
+    if case == "cancelled":
         conn.register_object(request, node.interfaces[1], receive)
     else:
-        uri = image.as_uri() if mode == "image" else "https://invalid.example/image"
-        result = V("(ua{sv})", (int(mode == "declined"), {"uri": V("s", uri)}))
+        uri = image.as_uri() if case == "image" else "https://invalid.example/image"
+        result = V("(ua{sv})", (int(case == "declined"), {"uri": V("s", uri)}))
         conn.emit_signal(sender, request, "org.freedesktop.portal.Request", "Response", result)
     reply.return_value(V("(o)", (request,)))
 
@@ -47,11 +50,18 @@ assert owner == 1
 bus.register_object(root, node.interfaces[0], receive)
 with tempfile.TemporaryDirectory() as folder:
     image = Path(folder) / "测试 图片.png"
-    image.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0))
-                      + chunk(b"IDAT", zlib.compress(bytes(7))) + chunk(b"IEND", b""))
-    for mode in ("image", "declined", "invalid", "cancelled"):
-        process = subprocess.Popen([*sys.argv[1:], "--probe-portal"], stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True)
+    def make_png(width, height):
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(bytes((width*3+1)*height))) + chunk(b"IEND", b""))
+    image.write_bytes(make_png(48, 24) if window else make_png(2, 1))
+    source = Path(folder) / "原图.png"
+    source.write_bytes(make_png(128, 80))
+    target = Path(folder) / "export"
+    for mode in (["window"] if window else ["image", "declined", "invalid", "cancelled"]):
+        args = ([*sys.argv[2:], "--portal-window-smoke", source, target] if window else
+                [*sys.argv[1:], "--probe-portal"])
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         def poll():
             if process.poll() is None:
                 return True
@@ -61,9 +71,15 @@ with tempfile.TemporaryDirectory() as folder:
         GLib.timeout_add(50, poll)
         loop.run()
         out, error = process.communicate()
-        if mode == "invalid":
+        if window:
+            if (target / "failure.txt").exists():
+                print((target / "failure.txt").read_text(encoding="utf8"))
+            print(out, error)
+            assert process.returncode == 0 and not sequence
+            assert "PASS 12x24" in (target / "result.txt").read_text()
+        elif mode == "invalid":
             assert process.returncode == 1 and "IOException" in error, error
         else:
             assert process.returncode == 0 and out.strip() == ("image 2x1" if mode == "image" else mode), (out, error)
         print("PASS portal", mode)
-    assert len(closed) == 1
+    assert len(closed) == int(not window)
