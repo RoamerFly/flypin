@@ -33,9 +33,8 @@ jobs:
           ./build.ps1 -NodePath (Get-Command node.exe).Source
           ./tests/verify-update.ps1
           ./tests/verify-image-save.ps1
-      - name: Verify modal capture and repeat cursor sampling
+      - name: Repeat cursor sampling
         run: |
-          ./tests/verify-pins.ps1 -CaptureLayersOnly -OutputDirectory artifacts/verification/layers
           foreach ($attempt in 1..3) {
             ./tests/verify-scroll.ps1 -PresentationOnly -OutputDirectory artifacts/verification/pointer
           }
@@ -52,6 +51,8 @@ jobs:
           ./scripts/New-Installer.ps1 -PortableZip $zip -Compiler $compiler
           ./tests/verify-portable.ps1 -PortableZip $zip
           ./tests/verify-installer.ps1 -Installer (Get-Item "$env:RUNNER_TEMP/FlyPin-*-installer.exe").FullName
+      - name: Verify modal capture
+        run: ./tests/verify-pins.ps1 -CaptureLayersOnly -OutputDirectory artifacts/verification/layers
       - name: Report pointer positions
         if: always()
         run: |

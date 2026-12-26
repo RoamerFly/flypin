@@ -576,7 +576,11 @@ internal static class ScrollSmoke
                         }
                     if (presentation)
                     {
-                        Check(cursorPixels > 12, "missing final pointer");
+                        if (cursorPixels <= 12)
+                        {
+                            var samples = File.ReadAllLines(Path.Combine(output,"pointer.txt"));
+                            throw new InvalidOperationException("missing final pointer: " + samples.First() + " / " + samples.Last());
+                        }
                         File.AppendAllText(Path.Combine(output, "scroll.txt"),
                             "PASS: external blue pointer overlay removed; all " + cursorPixels +
                             " changed pixels confined to the single pointer at its final document position.\r\n");
