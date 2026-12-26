@@ -20,6 +20,7 @@ internal abstract class GlobalShortcut : IDisposable
         try
         {
             if (OperatingSystem.IsWindows()) return new WindowsShortcut(toolbar, pressed, 0x77);
+            if (OperatingSystem.IsMacOS()) return new MacShortcut(pressed, 0x64);
             if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal) throw new PlatformNotSupportedException();
             return new XShortcut(pressed, 0xffc5);
         }
@@ -85,11 +86,11 @@ internal abstract class GlobalShortcut : IDisposable
         private readonly Handler callback;
         private readonly nint handler, key;
 
-        internal MacShortcut(Action pressed)
+        internal MacShortcut(Action pressed, uint code = 0x7a)
         {
             var target = GetApplicationEventTarget();
             var spec = new Pair { First = 0x6b657962, Second = 5 }; // keyb, kEventHotKeyPressed
-            var id = new Pair { First = 0x4650696e, Second = 1 }; // FPin
+            var id = new Pair { First = 0x4650696e, Second = code }; // FPin
             callback = (_, evt, _) => {
                 if (GetEventParameter(evt, 0x2d2d2d2d, 0x686b6964, 0, 8, 0, out var value) != 0 ||
                     value.First != id.First || value.Second != id.Second) return -9874;
@@ -97,7 +98,7 @@ internal abstract class GlobalShortcut : IDisposable
                 return 0;
             };
             if (InstallEventHandler(target, callback, 1, ref spec, 0, out handler) != 0) throw Conflict();
-            if (RegisterEventHotKey(0x7a, 0, id, target, 0, out key) != 0)
+            if (RegisterEventHotKey(code, 0, id, target, 0, out key) != 0)
             {
                 RemoveEventHandler(handler);
                 throw Conflict();

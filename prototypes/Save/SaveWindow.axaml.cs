@@ -23,6 +23,11 @@ public partial class SaveWindow : Window
     {
         InitializeComponent();
         Record.IsVisible = RecordingToolbar.Available;
+        if (DesktopCapture.UsesPortal)
+        {
+            Record.Content = "窗口录屏";
+            ToolTip.SetTip(Record, "选择共享窗口后框选录制区域，默认不录声音和摄像头  Ctrl+Shift+R");
+        }
         Recover.IsVisible = RecordingRecovery.Available;
         RecordActions.IsVisible = Record.IsVisible || Recover.IsVisible;
         if (!DesktopCapture.UsesPortal && (Screens.Primary ?? Screens.All.FirstOrDefault()) is { } primary)
@@ -106,6 +111,23 @@ public partial class SaveWindow : Window
         if (Recent.SelectedItem is string path) Folder.Text = path;
     }
 
+    private bool canReactivate;
+    internal Action? PauseSharedScreen { get; set; }
+
+    internal void ListenForActivation(DesktopActivation channel)
+    {
+        channel.Listen(capture => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (PauseSharedScreen is { } pause) pause();
+            else ActivateEditor(capture);
+        }));
+        canReactivate = true;
+        if (DesktopCapture.UsesPortal)
+        {
+            Record.Content = "屏幕录制";
+            ToolTip.SetTip(Record, "选择窗口或显示器。拖选区域或按 Enter 录制全部，默认不录声音和摄像头。");
+        }
+    }
+
     internal Action? CaptureDialog { get; set; }
     private bool capturing, closed;
 
@@ -174,15 +196,15 @@ public partial class SaveWindow : Window
                 var display = displays[current];
                 var area = fixture ?? (combined ? DesktopCapture.Combined(displays) : display);
                 using var timeout = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(90));
-                bool automatic = DesktopCapture.UsesPortal && horizontal.HasValue && WindowSharing.IsChecked == true;
-                await using var cast = automatic ? await WindowCast.Open(timeout.Token) : null;
+                bool automatic = DesktopCapture.UsesPortal && (record || (horizontal.HasValue && WindowSharing.IsChecked == true));
+                await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
                 using var frame = cast == null ? await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);
                 if (frame == null || closed) return;
                 int? change = null;
                 var region = select == null ? await RegionPicker.Select(frame, display,
-                    multiple ? step => change = step : null, allowCombined, combined, cast?.Revoked ?? default)
+                    multiple && cast == null ? step => change = step : null, allowCombined, combined, cast?.Revoked ?? default)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
                 if ((change != null || region != null) && !DesktopCapture.UsesPortal &&
@@ -214,11 +236,10 @@ public partial class SaveWindow : Window
     {
         if (record)
         {
-            frame.Dispose();
             string folder = (Folder.Text ?? "").Trim();
             if (!Directory.Exists(folder)) throw new IOException("请先选择可用的保存目录。");
-            var path = await RecordingToolbar.Run(area, r,
-                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder);
+            var path = await RecordingToolbar.Run(this, area, r,
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder, cast, frame);
             Report(path == null ? "已取消录屏。" : "已保存   " + Path.GetFileName(path));
             return;
         }

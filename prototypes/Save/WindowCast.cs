@@ -4,7 +4,7 @@ using Tmds.DBus.Protocol;
 
 namespace FlyPin.Desktop;
 
-// One non-persistent, user-selected window. The PipeWire connection comes
+// One non-persistent, user-selected window or recording monitor. The PipeWire connection comes
 // exclusively from the portal, never from the user's default video server.
 internal sealed class WindowCast : IAsyncDisposable
 {
@@ -15,6 +15,7 @@ internal sealed class WindowCast : IAsyncDisposable
     private const string Request = "org.freedesktop.portal.Request";
     private readonly DBusConnection connection = new(DBusAddress.Session ?? throw new IOException("未找到桌面会话。"));
     private readonly CancellationTokenSource revoked = new();
+    internal bool HideRecordingControls { get; private set; }
     internal CancellationToken Revoked => revoked.Token;
     private string? session;
     private IDisposable? watch;
@@ -75,7 +76,7 @@ internal sealed class WindowCast : IAsyncDisposable
             if (returned != path) throw new IOException("桌面共享请求标识异常。");
             var response = await ready.Task.WaitAsync(cancel);
             if (response.Status == 1) return null;
-            if (response.Status != 0) throw new IOException("桌面未允许窗口共享。可关闭自动长截图后逐帧截取。");
+            if (response.Status != 0) throw new IOException("桌面未允许窗口共享，请检查共享权限。");
             return response.Values;
         }
         catch (OperationCanceledException)
@@ -85,13 +86,13 @@ internal sealed class WindowCast : IAsyncDisposable
         }
     }
 
-    internal static async Task<WindowCast?> Open(CancellationToken cancel, Action? onStart = null)
+    internal static async Task<WindowCast?> Open(CancellationToken cancel, Action? onStart = null, bool allowMonitor = false)
     {
         var cast = new WindowCast();
         bool opened = false;
         try
         {
-            opened = await cast.Start(cancel, onStart);
+            opened = await cast.Start(cancel, onStart, allowMonitor);
             return opened ? cast : null;
         }
         // KDE may emit Session.Closed while acknowledging our Request.Close.
@@ -102,7 +103,7 @@ internal sealed class WindowCast : IAsyncDisposable
         finally { if (!opened) await cast.DisposeAsync(); }
     }
 
-    private async Task<bool> Start(CancellationToken cancel, Action? onStart)
+    private async Task<bool> Start(CancellationToken cancel, Action? onStart, bool allowMonitor)
     {
         await Task.Run(PipeWireVideo.Check, cancel);
         await connection.ConnectAsync().AsTask().WaitAsync(cancel);
@@ -117,18 +118,22 @@ internal sealed class WindowCast : IAsyncDisposable
         }, static (_,_) => true, _ => revoked.Cancel(), false);
         using var until = CancellationTokenSource.CreateLinkedTokenSource(cancel,Revoked);
         if (await Ask("SelectSources",new() {
-            ["types"] = VariantValue.UInt32(2), ["multiple"] = VariantValue.Bool(false)
+            ["types"] = VariantValue.UInt32(allowMonitor ? 3u : 2u), ["multiple"] = VariantValue.Bool(false)
         },until.Token) == null) return false;
         onStart?.Invoke();
         var started = await Ask("Start",new(),until.Token);
         if (started == null) return false;
         var streams = started["streams"];
-        if (streams.Count != 1) throw new IOException("请选择一个窗口。");
+        if (streams.Count != 1) throw new IOException("一次只能共享一个画面。");
         var stream = streams.GetItem(0);
         uint id = stream.GetItem(0).GetUInt32();
         var properties = stream.GetItem(1).GetDictionary<string,VariantValue>();
-        if (properties.TryGetValue("source_type",out var type) && type.GetUInt32()!=2)
-            throw new IOException("自动长截图只支持共享单个窗口。");
+        // Older portals may omit the type. Never assume controls are outside the
+        // selected stream when a monitor was offered.
+        uint? kind = properties.TryGetValue("source_type", out var type) ? type.GetUInt32() : null;
+        if (kind != null && kind != 2 && !(allowMonitor && kind == 1))
+            throw new IOException("共享来源不受支持，请重新选择。");
+        HideRecordingControls = allowMonitor && kind != 2;
         ulong? serial = properties.TryGetValue("pipewire-serial",out var number) ? number.GetUInt64() : null;
         remote = await connection.CallMethodAsync(Method("OpenPipeWireRemote",new()),
             static (m,_) => m.GetBodyReader().ReadHandle<SafeFileHandle>()).WaitAsync(until.Token);

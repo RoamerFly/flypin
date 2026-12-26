@@ -1,20 +1,51 @@
 using System.Diagnostics;
 
 // Offline restore must never grant access to a capture backend.
-bool pattern = args.Length == 9 && args[2] == "--windows-pattern";
-bool windows = args.Length is 8 or 9 && (args[2] == "--windows" || pattern) && args[^5] == "--region";
+bool mac = args.Length == 14 && args[2] == "--mac" && args[^5] == "--region";
+string helper = Path.Combine(AppContext.BaseDirectory, "FlyPin.Capture");
+string[] displayBounds = [];
+Process? screen = null;
+Task? transfer = null;
+if (mac)
+{
+    if (!OperatingSystem.IsMacOS() || !File.Exists(helper) || !File.Exists(RecorderProcess.BundledEncoder) ||
+        !args[3..9].All(v => int.TryParse(v, out _))) return 2;
+    displayBounds = args[3..9];
+    args = [..args[..2], ..args[9..]];
+}
+
+static async Task ForwardFrames(Process input, Process output)
+{
+    try { await input.StandardOutput.BaseStream.CopyToAsync(output.StandardInput.BaseStream); }
+    finally { output.StandardInput.Close(); }
+}
+
+bool pattern = args.Length is 9 or 12 or 13 && args[2] == "--windows-pattern";
+bool windows = args.Length is 8 or 9 or 12 or 13 && (args[2] == "--windows" || pattern) && args[^5] == "--region";
 #if WINDOWS_AUDIO
 WindowsAudio? windowsAudio = null;
 #else
-if (windows && args.Length == 9) return 2;
+if (windows && args.Length is 9 or 13) return 2;
 #endif
 if (windows)
 {
     if (!OperatingSystem.IsWindows() || !File.Exists(RecorderProcess.BundledEncoder) ||
-        (args.Length == 9 && args[3] is not ("--mic" or "--mix" or "--monitor"))) return 2;
+        (args.Length >= 12 && (args[^9] != "--pip" || args[^7] != "--camera")) ||
+        (args.Length is 9 or 13 && args[3] is not ("--mic" or "--mix" or "--monitor"))) return 2;
     args = [.. args[..2], .. args[3..]];
 }
+string? window = null;
+if (args.Length > 3 && args[2] == "--portal-window")
+{
+    window = args[3];
+    if (!OperatingSystem.IsLinux() || args.Length < 9 || args[^5] != "--region" ||
+        !File.Exists(RecorderProcess.BundledEncoder) || !Path.IsPathFullyQualified(window) ||
+        Path.GetDirectoryName(Path.GetDirectoryName(window)) != Path.TrimEndingDirectorySeparator(Path.GetTempPath()) ||
+        !System.Text.RegularExpressions.Regex.IsMatch(window, @"/flypin-window-[a-zA-Z0-9_.-]+/v\z")) return 2;
+    args = [.. args[..2], .. args[4..]];
+}
 bool desktop = args.Length > 2 && args[2] == "--x11";
+if (desktop && window != null) return 2;
 if (desktop) args = [.. args[..2], .. args[3..]];
 int left = 0, top = 0, width = 320, height = 160;
 if (args.Length >= 7 && args[^5] == "--region")
@@ -33,6 +64,7 @@ if (args.Length >= 6 && args[^2] == "--camera")
     if (args[^4] != "--pip" || !(device == "fixture" &&
         Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1" || CameraDevices.IsSelection(device)))
         return 2;
+    if (windows && (pattern != (device == "fixture"))) return 2;
     args = args[..^2];
 }
 int corner = -1;
@@ -48,7 +80,7 @@ bool mix = args.Length == 3 && args[2] == "--mix";
 bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
 bool mic = mix || (args.Length == 3 && args[2] == "--mic");
 bool restoring = args.Length == 3 && args[2] == "--restore";
-if (restoring && corner >= 0) return 2;
+if ((windows && corner >= 0 && device == null) || (restoring && corner >= 0)) return 2;
 bool audio = monitor || mic;
 Microphone? microphone = null;
 bool muted = false;
@@ -56,12 +88,15 @@ string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
 if (desktop && (restoring || (audio && !RecordingHost.LocalAudio) || !RecordingHost.LocalX11 ||
     !File.Exists(RecorderProcess.BundledEncoder) || device == "fixture" || (corner >= 0 && device == null)))
     return 2;
-if (!windows && !restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
+if (window != null && (restoring || (args.Length != 2 && !audio) || left != 0 || top != 0 ||
+    (audio && !RecordingHost.PortalAudio) || (corner >= 0 && device == null) ||
+    (device == "fixture" && !RecordingHost.Fixture))) return 2;
+if (!mac && window == null && !windows && !restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
     (!desktop && (!RecordingHost.Fixture ||
         !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
     return 2;
 
-if (!desktop && !windows && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+if (window == null && !desktop && !windows && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
               Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
               Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
     return 2;
@@ -101,7 +136,7 @@ async Task Drain(Process p)
             Volatile.Write(ref latestFrame, int.Parse(line[6..]));
 }
 var temporary = new List<string>();
-var route = new MonitorRoute(desktop);
+var route = new MonitorRoute(desktop || window != null);
 string? microphoneName = null;
 CancellationTokenSource? stop = null;
 Task? watcher = null;
@@ -136,7 +171,7 @@ try
             }
             if (mic && !windows && microphoneName == null)
             {
-                try { microphoneName = desktop ? await MonitorRoute.DefaultMicrophone() : "flypin_mic.monitor"; }
+                try { microphoneName = desktop || window != null ? await MonitorRoute.DefaultMicrophone() : "flypin_mic.monitor"; }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
                 {
                     Console.WriteLine("NO_MICROPHONE");
@@ -167,6 +202,13 @@ try
                 }
                 else Add("-offset_x", FormattableString.Invariant($"{left}"), "-offset_y", FormattableString.Invariant($"{top}"),
                     "-i", "desktop");
+            }
+            else if (window != null || mac)
+            {
+                info.ArgumentList.Clear();
+                Add("-n", "-v", "error", "-nostats", "-progress", "pipe:1", "-stats_period", "0.1",
+                    "-probesize", "32", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", size,
+                    "-framerate", RecordingExport.Fps.ToString(), "-i", mac ? "pipe:0" : "unix:" + window);
             }
             else Add("-i", FormattableString.Invariant($"{display}+{left},{top}"));
             int nextInput = 1;
@@ -236,11 +278,21 @@ try
             else Add("-an");
             Add("-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
                 "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin());
-            capture = windows ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
+            if (mac)
+            {
+                var source = new ProcessStartInfo(helper) {
+                    RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false
+                };
+                foreach (var arg in displayBounds.Concat(new[] { left, top, width, height, RecordingExport.Fps }.Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture)))) source.ArgumentList.Add(arg);
+                screen = Process.Start(source) ?? throw new IOException("Cannot start ScreenCaptureKit");
+            }
+            capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
+            if (screen != null) transfer = ForwardFrames(screen, capture);
             while (true)
             {
-                var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(mac ? 12 : 6));
+                if (line == null && mac) { Console.WriteLine("NO_MAC_SCREEN"); return 3; }
                 if (line == null) throw new IOException("No captured frames");
                 if (line.StartsWith("frame=")) break;
             }
@@ -275,7 +327,22 @@ try
             for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)
                 await Task.Delay(20);
             bool endedEarly = capture.HasExited;
-            if (!endedEarly)
+            if (screen != null)
+            {
+                if (screen.HasExited) endedEarly = true;
+                else
+                {
+                    try { await screen.StandardInput.WriteLineAsync("q"); await screen.StandardInput.FlushAsync(); }
+                    catch (IOException) { endedEarly = true; }
+                }
+                await screen.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
+                await transfer!.WaitAsync(TimeSpan.FromSeconds(6));
+                endedEarly |= screen.ExitCode != 0;
+                screen.Dispose();
+                screen = null;
+                transfer = null;
+            }
+            else if (!endedEarly)
             {
                 try
                 {
@@ -381,6 +448,11 @@ catch (Exception error) when (restoring)
 }
 finally
 {
+    if (screen != null)
+    {
+        if (!screen.HasExited) { screen.Kill(); screen.WaitForExit(); }
+        screen.Dispose();
+    }
     foreach (var file in temporary) File.Delete(file);
     stop?.Cancel();
     if (capture != null)

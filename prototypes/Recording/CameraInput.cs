@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.Diagnostics;
 using System.Net.Sockets;
 
@@ -7,16 +8,28 @@ internal sealed class CameraInput : IAsyncDisposable
 {
     private const int Bytes = 320 * 240 * 4;
     private readonly CancellationTokenSource stop = new();
-    private readonly Socket listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-    private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("flypin-camera-");
+    private readonly Socket? listener;
+    private readonly NamedPipeServerStream? pipe;
+    private readonly DirectoryInfo? directory;
     private readonly Task pump;
     private readonly string path;
     private readonly Lock gate = new();
     private byte[]? latest;
-    internal string Input => "unix:" + path;
+    internal string Input => pipe == null ? "unix:" + path : path;
 
     internal CameraInput(string device)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            string name = "FlyPin-Camera-" + Guid.NewGuid().ToString("N");
+            path = @"\\.\pipe\" + name;
+            pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            pump = Task.WhenAll(Read(device, stop.Token), Feed(stop.Token));
+            return;
+        }
+        listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        directory = Directory.CreateTempSubdirectory("flypin-camera-");
         path = Path.Combine(directory.FullName, "v");
         try
         {
@@ -33,12 +46,23 @@ internal sealed class CameraInput : IAsyncDisposable
         {
             var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
-                RedirectStandardOutput = true, UseShellExecute = false,
+                CreateNoWindow = true, RedirectStandardOutput = true, UseShellExecute = false,
                 ArgumentList = { "-v", "error", "-nostdin" }
             };
             if (device == "fixture" && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1")
+            {
+                if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "1")
+                    foreach (var arg in new[] { "-t", "1.5" }) info.ArgumentList.Add(arg);
                 foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=12" })
                     info.ArgumentList.Add(arg);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                var devices = await CameraDevices.WindowsList(RecorderProcess.Encoder, token);
+                if (!devices.ContainsKey(device)) return;
+                foreach (var arg in new[] { "-f", "dshow", "-use_video_device_timestamps", "false", "-i", "video=" + device })
+                    info.ArgumentList.Add(arg);
+            }
             else
             {
                 if (!CameraDevices.List().Contains(device)) return;
@@ -48,7 +72,10 @@ internal sealed class CameraInput : IAsyncDisposable
                 "format=rgba,pad=320:240:(ow-iw)/2:(oh-ih)/2:color=black@0",
                 "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1" })
                 info.ArgumentList.Add(arg);
-            using var process = RecorderProcess.Start(info);
+            token.ThrowIfCancellationRequested();
+            using var process = OperatingSystem.IsWindows()
+                ? Process.Start(info) ?? throw new IOException("Camera launch failed")
+                : RecorderProcess.Start(info);
             try
             {
                 bool first = true;
@@ -58,7 +85,8 @@ internal sealed class CameraInput : IAsyncDisposable
                 {
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                     deadline.CancelAfter(first ? 5000 : 1200);
-                    await process.StandardOutput.BaseStream.ReadExactlyAsync(frame, deadline.Token);
+                    await process.StandardOutput.BaseStream.ReadExactlyAsync(frame, deadline.Token)
+                        .AsTask().WaitAsync(deadline.Token);
                     lock (gate)
                     {
                         latest = frame;
@@ -87,8 +115,10 @@ internal sealed class CameraInput : IAsyncDisposable
         var output = new byte[Bytes];
         try
         {
-            using var socket = await listener.AcceptAsync(token);
-            using var stream = new NetworkStream(socket);
+            using var socket = listener == null ? null : await listener.AcceptAsync(token);
+            using var network = socket == null ? null : new NetworkStream(socket);
+            if (pipe != null) await pipe.WaitForConnectionAsync(token);
+            Stream stream = (Stream?)pipe ?? network!;
             var clock = Stopwatch.StartNew();
             long sent = 0;
             while (true)
@@ -110,6 +140,6 @@ internal sealed class CameraInput : IAsyncDisposable
     {
         stop.Cancel();
         try { await pump; }
-        finally { listener.Dispose(); stop.Dispose(); directory.Delete(true); }
+        finally { pipe?.Dispose(); listener?.Dispose(); stop.Dispose(); directory?.Delete(true); }
     }
 }

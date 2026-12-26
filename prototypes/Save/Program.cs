@@ -95,7 +95,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
+            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--mac-record-smoke" or "--cast-record-smoke" or "--cast-interrupt-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -119,7 +119,7 @@ internal class Program : Application
                 });
             }
             else desktop.MainWindow = window;
-            activation?.Listen(capture => Dispatcher.UIThread.Post(() => window.ActivateEditor(capture)));
+            if (activation != null) window.ListenForActivation(activation);
             bool started = false;
             window.Opened += async (_, _) => {
                 if (started) return;
@@ -150,6 +150,18 @@ internal class Program : Application
                     if (args[0] == "--recovery-window-smoke")
                     {
                         await window.VerifyRecoveryWindow(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--mac-record-smoke")
+                    {
+                        await window.VerifyMacRecording(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] is "--cast-record-smoke" or "--cast-interrupt-smoke")
+                    {
+                        await window.VerifyWindowRecording(Path.GetFullPath(args[2]), args[0] == "--cast-interrupt-smoke");
                         desktop.Shutdown(0);
                         return;
                     }

@@ -14,22 +14,32 @@ internal static class RecordingToolbar
         OperatingSystem.IsWindows() ? "FlyPin.Recording.exe" : "FlyPin.Recording");
     internal static bool Available => OperatingSystem.IsWindows()
         ? File.Exists(Backend) && File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg.exe"))
-        : OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
-        File.Exists(Backend) && (RecordingHost.Fixture || (RecordingHost.LocalX11 &&
+        : OperatingSystem.IsMacOS()
+        ? File.Exists(Backend) && File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg")) &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "recorder", "FlyPin.Capture"))
+        : OperatingSystem.IsLinux() &&
+        File.Exists(Backend) && (RecordingHost.Fixture || ((RecordingHost.LocalX11 || DesktopCapture.UsesPortal) &&
             File.Exists(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg"))));
 
-    internal static async Task<string?> Run(PixelRect area, PixelRect region, double scale, string folder)
+    internal static async Task<string?> Run(SaveWindow owner, PixelRect area, PixelRect region, double scale, string folder,
+        WindowCast? cast, SkiaSharp.SKBitmap frame)
     {
-        if (!Available || region.Width < 2 || region.Height < 2)
+        if (!Available || DesktopCapture.UsesPortal != (cast != null) || region.Width < 2 || region.Height < 2)
             throw new IOException("请重新选择录屏区域。");
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
+        var previewSize = new PixelSize(frame.Width, frame.Height);
         bool fixture = RecordingHost.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
-        string[] cameras = fixture ? ["fixture"] : CameraDevices.List();
+        var windowsDevices = OperatingSystem.IsWindows() && !fixture && region.Width >= 64 && region.Height >= 48
+            ? await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg.exe"))
+            : null;
+        string[] cameras = fixture ? ["fixture"] : windowsDevices?.Keys.ToArray() ?? CameraDevices.List();
         bool hasCamera = cameras.Length > 0 && region.Width >= 64 && region.Height >= 48;
         var choices = new List<string> { "关闭画中画" };
         foreach (var camera in cameras)
         {
-            string label = fixture ? "测试视频" : Path.GetFileName(camera).Replace("-video-index0", "");
+            string label = fixture ? "测试视频" : windowsDevices?[camera] ?? Path.GetFileName(camera).Replace("-video-index0", "");
+            if (windowsDevices != null && windowsDevices.Values.Count(value => value == label) > 1)
+                label += $" ({Array.IndexOf(cameras, camera) + 1})";
             foreach (string corner in new[] { "右下", "左下", "右上", "左上" })
                 choices.Add($"{corner} · {label}");
         }
@@ -40,17 +50,21 @@ internal static class RecordingToolbar
             ItemsSource = choices };
         pip.SelectedIndex = 0;
         ToolTip.SetTip(pip, fixture ? "测试视频位置 · 不访问摄像头" : "选择摄像头与位置，开始录制时打开，暂停时关闭");
-        bool compact = placement == null;
+        bool monitor = cast?.HideRecordingControls == true;
+        bool compact = OperatingSystem.IsMacOS() || monitor || (cast == null && placement == null);
         var position = placement ?? area.Position;
         GlobalShortcut? pauseKey = null;
-        bool hasAudio = !RecordingHost.Fixture ? OperatingSystem.IsWindows() || RecordingHost.LocalAudio : Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
+        bool hasAudio = cast != null ? RecordingHost.PortalAudio :
+            !RecordingHost.Fixture ? OperatingSystem.IsWindows() || RecordingHost.LocalAudio :
+            Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
         string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
         string[] modes = ["", "--monitor", "--mic", "--mix"];
         var source = new ComboBox { Width = 138, ItemsSource = labels, SelectedIndex = 0,
             Background = Brushes.White, Foreground = Brush.Parse("#153631"), IsVisible = hasAudio };
-        ToolTip.SetTip(source, "录音来源 · 开始后可切换麦克风静音");
+        ToolTip.SetTip(source, cast == null ? "录音来源 · 开始后可切换麦克风静音" :
+            "系统声音包含默认输出设备播放的所有应用声音。麦克风可在录制时静音。");
         var sound = new Button { Width = 138, IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Center };
         bool muted = false, micLost = false;
         void UpdateMic()
@@ -62,7 +76,7 @@ internal static class RecordingToolbar
             else ToolTip.SetTip(sound, micLost ? "无法读取输入。请检查麦克风权限与连接，正在重试原设备。" : labels[source.SelectedIndex]);
         }
         var status = new TextBlock { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 14, Width = hasAudio ? 92 : 242, Text = compact ? "F8 暂停" : $"{region.Width} × {region.Height}" };
+            FontSize = 14, Width = hasAudio ? 92 : 242, Text = compact && !monitor ? "F8 暂停" : $"{region.Width} × {region.Height}" };
         var toggle = new Button { Content = "开始录制", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center,
             Background = Brush.Parse("#A1F0D4"), Foreground = Brush.Parse("#0A4037") };
         var finish = new Button { Content = "取消", Width = 100, HorizontalContentAlignment = HorizontalAlignment.Center };
@@ -72,16 +86,26 @@ internal static class RecordingToolbar
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12,
             Margin = new Thickness(16,0), VerticalAlignment = VerticalAlignment.Center,
             Children = { status, source, sound, toggle, finish, pip, cameraWarning } };
-        var bar = new Window { Title = "FlyPin 区域录屏", Width = barWidth, Height = 60,
+        panel.Height = 60;
+        var hint = new TextBlock {
+            Text = "录制时控制栏将隐藏。再次打开 FlyPin 或使用已绑定的截图快捷键可暂停并保存。",
+            Foreground = Brushes.White, FontSize = 12, Margin = new Thickness(16, 0, 12, 10)
+        };
+        var bar = new Window { Title = "FlyPin 区域录屏", Width = barWidth, Height = monitor ? 90 : 60,
             Position = position, WindowDecorations = WindowDecorations.None, CanResize = false,
-            Topmost = true, Background = Brush.Parse("#173E3B"), Content = panel };
+            Topmost = true, Background = Brush.Parse("#173E3B"), Content = monitor ? new StackPanel { Children = { panel, hint } } : panel };
         var clock = new Stopwatch();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         string session = Path.Combine(folder, ".FlyPin-" + Guid.NewGuid().ToString("N"));
+        void Failed(string message) => completed.TrySetException(new IOException(message +
+            (Directory.Exists(session) ? $" 未完成的录屏可从保存目录恢复。{session}" : "")));
+        using var revocation = cast?.Revoked.Register(() => Failed("窗口共享已结束。"));
+        await using var feed = cast == null ? null : new WindowRecording(cast, frame, region, Failed);
+        frame.Dispose();
         IDisposable? windowsJob = null;
         Process? child = null;
-        bool busy = false, recording = false;
+        bool busy = false, recording = false, pauseRequested = false;
         void Display()
         {
             status.Text = (recording ? "● " : "Ⅱ ") + clock.Elapsed.ToString(@"hh\:mm\:ss");
@@ -104,6 +128,8 @@ internal static class RecordingToolbar
                 reply = command is "export" or "pause" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (reply == "NO_MAC_SCREEN")
+                throw new IOException("无法录制选中的显示器。请检查屏幕录制权限和显示器布局。");
             if (reply == "NO_WINDOWS_AUDIO")
                 throw new IOException("无法打开所选音源。请检查默认播放设备、麦克风权限，或选择不录声音。");
             if (reply == "NO_MONITOR")
@@ -118,11 +144,29 @@ internal static class RecordingToolbar
         {
             if (compact)
             {
-                pauseKey = GlobalShortcut.RegisterRecordingPause(bar, () => {
+                if (monitor)
+                {
+                    owner.PauseSharedScreen = () => {
+                        if (busy) pauseRequested = true;
+                        else if (recording) Handle(false);
+                    };
+                }
+                else pauseKey = GlobalShortcut.RegisterRecordingPause(bar, () => {
                     if (recording) Handle(false);
                 });
                 bar.Hide();
                 await Task.Delay(250);
+                if (completed.Task.IsCompleted) return;
+                if (pauseRequested)
+                {
+                    pauseRequested = false;
+                    owner.PauseSharedScreen = null;
+                    if (child == null) status.Text = $"{region.Width} × {region.Height}";
+                    else Display();
+                    bar.Show();
+                    bar.Activate();
+                    return;
+                }
             }
             if (child == null)
             {
@@ -154,6 +198,21 @@ internal static class RecordingToolbar
                 {
                     info.CreateNoWindow = true;
                     info.ArgumentList.Insert(2, "--windows");
+                }
+                else if (OperatingSystem.IsMacOS())
+                {
+                    info.ArgumentList[3] = region.X.ToString();
+                    info.ArgumentList[4] = region.Y.ToString();
+                    int index = 2;
+                    info.ArgumentList.Insert(index++, "--mac");
+                    foreach (int number in new[] { area.X, area.Y, area.Width, area.Height, previewSize.Width, previewSize.Height })
+                        info.ArgumentList.Insert(index++, number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                else if (feed != null)
+                {
+                    info.ArgumentList[^4] = info.ArgumentList[^3] = "0";
+                    info.ArgumentList.Insert(2, "--portal-window");
+                    info.ArgumentList.Insert(3, feed.Address);
                 }
                 else if (!RecordingHost.Fixture) info.ArgumentList.Insert(2, "--x11");
                 source.IsVisible = false;
@@ -211,6 +270,8 @@ internal static class RecordingToolbar
             recording = false;
             if (compact)
             {
+                owner.PauseSharedScreen = null;
+                pauseRequested = false;
                 pauseKey?.Dispose();
                 pauseKey = null;
                 bar.Show();
@@ -259,6 +320,8 @@ internal static class RecordingToolbar
                 busy = false;
                 source.IsEnabled = toggle.IsEnabled = finish.IsEnabled = true;
                 sound.IsEnabled = source.SelectedIndex >= 2;
+                if (recording && pauseRequested && !completed.Task.IsCompleted)
+                    Dispatcher.UIThread.Post(() => Handle(false));
             }
         }
         sound.Click += (_, _) => Handle(false, true);
@@ -281,6 +344,7 @@ internal static class RecordingToolbar
         finally
         {
             timer.Stop();
+            owner.PauseSharedScreen = null;
             pauseKey?.Dispose();
             windowsJob?.Dispose();
             if (child != null)

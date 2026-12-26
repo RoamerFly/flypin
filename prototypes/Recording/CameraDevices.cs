@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 internal static class RecordingHost
@@ -7,11 +8,15 @@ internal static class RecordingHost
         string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) &&
         Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") != "wayland" &&
         Regex.IsMatch(Environment.GetEnvironmentVariable("DISPLAY") ?? "", @"^:[0-9]+(?:\.0)?\z");
-    internal static bool LocalAudio
+    internal static bool LocalAudio => LocalX11 && PulseAvailable;
+    internal static bool PortalAudio => OperatingSystem.IsLinux() &&
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && PulseAvailable;
+
+    private static bool PulseAvailable
     {
         get
         {
-            if (!LocalX11 || Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
+            if (Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
                 !Path.IsPathFullyQualified(runtime)) return false;
             var socket = Path.Combine(runtime, "pulse", "native");
             var server = Environment.GetEnvironmentVariable("PULSE_SERVER");
@@ -27,8 +32,60 @@ internal static class CameraDevices
         (!RecordingHost.Fixture || Environment.GetEnvironmentVariable("FLYPIN_V4L2") == "1");
 
     internal static bool IsSelection(string path) =>
+        OperatingSystem.IsWindows() ? Regex.IsMatch(path, @"^@device_[^:""\r\n]+\z") :
         Enabled &&
         Regex.IsMatch(path, @"^/dev/v4l/by-id/[^/\r\n]+-video-index0\z");
+
+    internal static Dictionary<string, string> ParseDevices(string report)
+    {
+        var devices = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? label = null;
+        bool unknown = false;
+        foreach (var line in report.Split('\n'))
+        {
+            var name = Regex.Match(line, @"""([^""]+)"" \((video|audio|none)\)");
+            if (name.Success)
+            {
+                unknown = name.Groups[2].Value == "none";
+                label = name.Groups[2].Value == "audio" ? null : name.Groups[1].Value;
+                continue;
+            }
+            if (label == null) continue;
+            var alt = Regex.Match(line, @"Alternative name ""([^""]+)""");
+            if (!alt.Success) continue;
+            string id = alt.Groups[1].Value;
+            if (IsSelection(id) && (!unknown || id.Contains("860BB310", StringComparison.OrdinalIgnoreCase)))
+                devices.TryAdd(id, label);
+            label = null;
+        }
+        return devices;
+    }
+
+    internal static async Task<Dictionary<string, string>> WindowsList(string encoder, CancellationToken token = default)
+    {
+        var info = new ProcessStartInfo(encoder)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+            ArgumentList = { "-nostdin", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy" }
+        };
+        try
+        {
+            using var process = Process.Start(info);
+            if (process == null) return [];
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(5000);
+            try
+            {
+                var read = process.StandardError.ReadToEndAsync(deadline.Token);
+                await process.WaitForExitAsync(deadline.Token);
+                return ParseDevices(await read);
+            }
+            finally { if (!process.HasExited) process.Kill(); }
+        }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        { return []; }
+    }
 
     private static bool Present(string path)
     {
