@@ -22,7 +22,7 @@ def levels(samples, seconds):
     return level(800), level(1200)
 
 
-def verify(publish, encoder):
+def verify(publish, encoder, marked=False):
     assert sys.platform == "win32"
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "音频 测试"
@@ -33,6 +33,18 @@ def verify(publish, encoder):
         shutil.copy2(encoder, tool)
         for name in ["NAudio.Core.dll","NAudio.Wasapi.dll"]:
             assert (exe.parent/name).stat().st_size > 10000
+        def check_markers():
+            assert all(stream.read_bytes() == marker for stream in streams)
+            assert all(path.stat().st_size > 0 for path in files)
+        if marked:
+            # Emulate a downloaded ZIP extracted to an NTFS directory. Leave the
+            # markers in place until this temporary copy is discarded.
+            files = [p for p in app.rglob("*") if p.is_file()]
+            streams = [Path(str(p)+":Zone.Identifier") for p in files]
+            marker = b"[ZoneTransfer]\r\nZoneId=3\r\n"
+            for stream in streams:
+                stream.write_bytes(marker)
+            check_markers()
         for mode in ("--monitor","--mic","--mix"):
             folder = app/mode
             args = [exe,folder,"False","--windows-pattern",mode,"--region","0","0","320","160"]
@@ -79,12 +91,18 @@ def verify(publish, encoder):
                 assert (system > 3000 if mode!="--mic" else system < 100)
                 assert (mic > 3000 if mode!="--monitor" and i in (0,3) else mic < 100)
             print("PASS Windows generated audio",mode,"frames",total,flush=True)
+        if marked:
+            check_markers()
+            print("PASS Internet zone markers retained on",len(files),"files")
 
 
 if __name__ == "__main__":
+    marked = "--marked" in sys.argv[2:]
+    if marked:
+        sys.argv.remove("--marked")
     if len(sys.argv)==3:
         tool = sys.argv[2]
     else:
         from imageio_ffmpeg import get_ffmpeg_exe
         tool = get_ffmpeg_exe()
-    verify(Path(sys.argv[1]),tool)
+    verify(Path(sys.argv[1]), tool, marked)

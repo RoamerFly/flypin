@@ -3,6 +3,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import io
 import hashlib
+import math
 import os
 from pathlib import Path
 import shutil
@@ -70,12 +71,18 @@ def mouse(x, y, state):
     time.sleep(.14)
 
 
-def click(x):
+def click(x, switch=None):
     left, top, right, bottom = window(toolbar)
     scale = (right-left)/514
     pos = left+round(x*scale), (top+bottom)//2
     mouse(*pos, 2)
-    mouse(*pos, 4)
+    if switch is None:
+        mouse(*pos, 4)
+    else:
+        # Release the mute button and change the independent WinForms scene
+        # together. Compare encoded media directly, without using the UI clock.
+        u.mouse_event(4, 0, 0, 0, 0)
+        set_scene(switch)
 
 
 def select(full=False):
@@ -187,13 +194,13 @@ with tempfile.TemporaryDirectory() as tmp:
                     keys(0x23)  # End selects mixed audio
                     keys(0x0d)
                     start()
-                    click(180)  # mute microphone
+                    click(180, "blue")  # mute microphone
                     time.sleep(1)
                     click(325)
                     part, = wait(lambda: list(output.glob(".FlyPin-*/clip-*.mkv")), "audio pause")
                     split = int(part.stem.split("-")[-1])/12
                     start()
-                    click(180)  # unmute after resume
+                    click(180, "green")  # unmute after resume
                     time.sleep(1.4)
                     click(460)
                     window(editor)
@@ -205,6 +212,23 @@ with tempfile.TemporaryDirectory() as tmp:
                     for i, (system, mic) in enumerate(values):
                         assert system > 3000 and (mic > 3000 if i in (0,3) else mic < 100), values
                     print("PASS Windows toolbar defaults silent, mixed synthetic sources and retained mute", values)
+                    raw = sp.check_output([encoder,"-nostdin","-v","error","-xerror","-i",mixed,"-vf",
+                        "crop=310:150:4:4,scale=1:1,format=rgb24","-fps_mode","passthrough",
+                        "-f","rawvideo","-"], timeout=20)
+                    video = [g>b for g,b in zip(raw[1::3],raw[2::3])]
+                    assert abs(len(pcm)-4000*len(video)) <= 1024
+                    edges = [i/12 for i in range(1,len(video)) if video[i]!=video[i-1]]
+                    phase = math.tau*1200/48000
+                    filters = [[fn(i*phase) for i in range(960)] for fn in (math.sin, math.cos)]
+                    active = [math.hypot(*(sum(a*b for a,b in zip(pcm[i:i+960],f)) for f in filters))
+                              > 3000*480 for i in range(0,len(pcm)-959,960)]
+                    audio_edges = [i/50 for i in range(1,len(active)) if active[i]!=active[i-1] and
+                                   min(abs(i/50-t) for t in (0,split,len(pcm)/48000))>.5]
+                    print("Windows mute markers video", edges, "audio", audio_edges, "pause",split)
+                    assert len(edges)==len(audio_edges)==2
+                    assert all(abs(a-v)<=1/12+.02 for a,v in zip(audio_edges,edges))
+                    print("PASS Windows toolbar relative audio/video timing ms",
+                          [round(1000*(a-v)) for a,v in zip(audio_edges,edges)])
                     assert u.RegisterHotKey(None, 710, 0, 0x77)
                     u.UnregisterHotKey(None, 710)
                     select()
