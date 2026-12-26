@@ -201,6 +201,8 @@ internal static class RecordingRecovery
             {
                 worker.StandardInput.AutoFlush = true;
                 string[] ready = (await worker.StandardOutput.ReadLineAsync() ?? "").Split(' ');
+                if (ready[0] == "INVALID_STREAMS")
+                    throw new IOException("无法核对录屏尺寸或音轨，原件已保留。请检查片段和配置是否匹配。");
                 if (ready.Length != 4 || ready[0] != "READY" || !int.TryParse(ready[3], out var pending))
                     throw new IOException("录屏配置或片段序号异常，原件已保留。");
                 if (pending > 1) throw new IOException("发现多个中断片段，无法确定顺序。可仅导出完整片段。");

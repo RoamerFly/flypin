@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 internal sealed class ClipStore : IDisposable
 {
     private readonly string root;
-    private readonly bool audio;
+    private bool audio;
     private readonly FileStream lease;
     private readonly List<(string Name, int Frames)> clips = new();
     private string? staging;
@@ -30,8 +30,7 @@ internal sealed class ClipStore : IDisposable
                 File.WriteAllText(geometry, size);
             if ((File.Exists(geometry) ? File.ReadAllText(geometry) : "320x160") != size)
                 throw new InvalidDataException("请按原片段尺寸恢复录制。");
-            // A folder without a profile from the original silent prototype
-            // is video-only. Never silently discard the audio on resume.
+            // Offline recovery checks the actual streams before accepting a legacy profile.
             var profile = Path.Combine(root, "format.txt");
             if (!File.Exists(profile) && !Directory.EnumerateFiles(root, "*.mkv").Any())
                 File.WriteAllText(profile, audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent");
@@ -62,6 +61,27 @@ internal sealed class ClipStore : IDisposable
             if (candidates.Length == 1) InterruptedClip = candidates[0];
         }
         catch { lease.Dispose(); throw; }
+    }
+
+    // Called once, under the session lease, before accepting offline commands.
+    public async Task<bool> InspectRecoveryAsync(int width, int height)
+    {
+        var files = clips.Select(clip => Path.Combine(root, clip.Name)).ToList();
+        if (Interrupted == 1 && InterruptedClip != null) files.Add(InterruptedClip);
+        RecoveryStreams? expected = null;
+        bool hasSize = File.Exists(Path.Combine(root, "size.txt"));
+        bool hasProfile = File.Exists(Path.Combine(root, "format.txt"));
+        foreach (string file in files)
+        {
+            var actual = await RecoveryStreams.Read(file);
+            // Odd desktop selections are padded on the right and bottom by the recorder.
+            if ((expected != null && expected != actual) || (hasProfile && actual.HasAudio != audio) ||
+                (hasSize && (actual.Width != width + width % 2 || actual.Height != height + height % 2)))
+                throw new InvalidDataException("录屏片段与会话尺寸或音轨不一致。");
+            expected = actual;
+        }
+        if (expected.HasValue) audio = expected.Value.HasAudio;
+        return audio;
     }
 
     public string Begin(bool repairing = false)

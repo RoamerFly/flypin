@@ -66,6 +66,16 @@ catch (InvalidDataException error)
     return 3;
 }
 using var store = session;
+if (restoring)
+{
+    try { audio = await store.InspectRecoveryAsync(width, height); }
+    catch (Exception error) when (error is IOException or InvalidDataException or TimeoutException)
+    {
+        Console.Error.WriteLine(error.Message);
+        Console.WriteLine("INVALID_STREAMS");
+        return 5;
+    }
+}
 Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}");
 Process? capture = null;
 Task? progress = null;
