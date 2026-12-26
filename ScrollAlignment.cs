@@ -57,6 +57,14 @@ internal sealed class ScrollAlignment
         return true;
     }
 
+    // The 96 sample columns can miss a thin grid line beside a sticky header.
+    // Keep the cut inside the shared body, bounding the amount we re-copy on
+    // every small movement. Leave TryMatch's reported fixed region unchanged.
+    internal static int SeamInset(int top, int end, int delta)
+    {
+        return Math.Min(12, Math.Max(0, (end - top - Math.Abs(delta)) / 2));
+    }
+
     static double Error(byte[] reference, byte[] next, int shift, int top, int end, int samples, int left = 0,
                         int right = RowBytes)
     {

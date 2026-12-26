@@ -16,13 +16,21 @@ function Test-BrowserStitch([string]$axis, [bool]$reverse) {
     $horizontal = $axis -eq 'horizontal'
     $positions = @(0,93,186,279,372,464)
     if ($reverse) { [array]::Reverse($positions) }
+    $indices = $positions
+    if (Test-Path -LiteralPath "$folder/positions.txt") {
+        $trace = @(Get-Content -LiteralPath "$folder/positions.txt" | Select-Object -Skip 1 | ForEach-Object { [int]$_ })
+        $middle = [int](($trace.Count - 1) / 2)
+        $indices = if ($reverse) { $middle..($trace.Count - 1) } else { 0..$middle }
+        $positions = $trace[$indices]
+    }
     $previous = $positions[0]
-    $first = Read-ScrollFrame $previous
+    $first = Read-ScrollFrame $indices[0]
     $reference = [Drawing.Bitmap]::new((Resolve-Path "$folder/reference.png").Path)
     try {
         $capture = [Activator]::CreateInstance($type, [object[]]@($first))
-        foreach ($offset in $positions[1..5]) {
-            $frame = Read-ScrollFrame $offset
+        for ($i = 1; $i -lt $positions.Count; $i++) {
+            $offset = $positions[$i]
+            $frame = Read-ScrollFrame $indices[$i]
             try {
                 $delta = $capture.Append($frame)
                 if ($delta -ne [Math]::Abs($offset - $previous)) { throw "Bad delta $delta at $offset" }
@@ -35,11 +43,11 @@ function Test-BrowserStitch([string]$axis, [bool]$reverse) {
         for ($y = 0; $y -lt $reference.Height; $y++) {
             for ($x = 0; $x -lt $reference.Width; $x++) {
                 if ($actual.GetPixel($x,$y).ToArgb() -ne $reference.GetPixel($x,$y).ToArgb()) {
-                    throw "Browser pixels differ at $x,$y"
+                    throw "Viewport pixels differ at $x,$y"
                 }
             }
         }
-        Write-Output "PASS $axis reverse=$reverse FlyPin LongCapture.Append and Finish match expanded browser viewport $($actual.Size)"
+        Write-Output "PASS $axis reverse=$reverse FlyPin LongCapture.Append and Finish match expanded viewport $($actual.Size)"
     } finally {
         if ($actual) { $actual.Dispose() }
         if ($capture) { $capture.Dispose() }

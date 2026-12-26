@@ -39,7 +39,11 @@ internal static class AlignmentSmoke
 
     public static void Main(string[] args)
     {
-        foreach (string directory in args) BrowserAlignment.Run(directory);
+        foreach (string directory in args)
+        {
+            if (System.IO.File.Exists(System.IO.Path.Combine(directory, "positions.txt"))) TableAlignment.Run(directory);
+            else BrowserAlignment.Run(directory);
+        }
         var first = Frame(0, 0);
         Verify(first, first, 0);
         Verify(first, Frame(0, 0, 89937), null);

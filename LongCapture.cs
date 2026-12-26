@@ -65,6 +65,9 @@ internal sealed class LongCapture : IDisposable
         if (!new ScrollAlignment(height, previous).TryMatch(next, out delta, out top, out end))
             return -1;
         if (delta == 0) return 0;
+        int inset = ScrollAlignment.SeamInset(top, end, delta);
+        top += inset;
+        end -= inset;
         int start = ViewStart + delta;
         int bottom = start + height;
         int added = Math.Max(0, -start) + Math.Max(0, bottom - TotalHeight);
