@@ -48,6 +48,14 @@ jobs:
           bash prototypes/Recording/check_audio.sh /tmp/flypin-recorder/FlyPin.Recording
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify_scroll.py /tmp/save-linux/FlyPin.Save
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" python prototypes/Save/verify.py prototypes/Save/bin/Release/net10.0/FlyPin.Save.dll --capture
+      - name: Build independent WinForms click target
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$env:RUNNER_TEMP\PinTarget.exe" tests\platform\PinTarget.cs
+      - name: Build independent AppKit click target
+        if: runner.os == 'macOS'
+        run: swiftc tests/platform/PinTarget.swift -o "$RUNNER_TEMP/PinTarget"
       - name: Verify the self-contained app on its target desktop
         if: runner.os != 'Linux'
         shell: bash
@@ -61,6 +69,7 @@ jobs:
           dotnet publish prototypes/Save -c Release -r "$rid" --self-contained true -o "artifacts/desktop-$rid"
           python prototypes/Save/check_publish.py "artifacts/desktop-$rid" "$rid"
           python prototypes/Save/verify.py "artifacts/desktop-$rid/$app"
+          python prototypes/Save/verify.py "artifacts/desktop-$rid/$app" --external
           dotnet publish prototypes/Recording -c Release -r "$rid" --self-contained true -o "artifacts/desktop-$rid/env/recorder"
           python -m pip install imageio-ffmpeg
           python prototypes/Save/verify_recovery.py "artifacts/desktop-$rid"

@@ -73,7 +73,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
+            var smoke = args.Length == 3 && args[0] is "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -122,6 +122,12 @@ internal class Program : Application
                     if (!smoke) return;
                     long opened = Startup.ElapsedMilliseconds;
                     await Task.Delay(500);
+                    if (args[0] == "--external-smoke")
+                    {
+                        await window.VerifyExternalDesktop();
+                        desktop.Shutdown(0);
+                        return;
+                    }
                     if (args[0] is "--portal-window-smoke" or "--portal-timeout-smoke")
                         await window.VerifyPortalRecovery(args[0] == "--portal-timeout-smoke");
                     else if (args[0] == "--capture-smoke") await window.VerifyCapture();

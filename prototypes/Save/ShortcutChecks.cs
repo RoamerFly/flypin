@@ -45,7 +45,7 @@ internal static class ShortcutChecks
     [DllImport(CG)] private static extern uint CGMainDisplayID();
     [DllImport(CG)] private static extern nuint CGDisplayPixelsWide(uint display);
 
-    internal static async Task ClickFixture(PixelPoint position, nint expected)
+    internal static async Task ClickFixture(PixelPoint position, nint expected, bool external = false)
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             throw new InvalidOperationException("Expected disposable desktop");
@@ -68,7 +68,7 @@ internal static class ShortcutChecks
                 if (type == 5)
                 {
                     await Task.Delay(250);
-                    MacPointer.CheckTarget(expected);
+                    MacPointer.CheckTarget(expected, external);
                     var sample = CGEventCreate(0);
                     if (sample == 0) throw new IOException("Cannot inspect cursor location");
                     var actual = CGEventGetLocation(sample);
@@ -124,27 +124,34 @@ internal static class ShortcutChecks
         Console.WriteLine($"PASS native single pointer final position changed={changed}");
     }
 
+    internal static void TestKey(byte key, byte scan, ushort macCode)
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
+            throw new InvalidOperationException("Expected disposable desktop");
+        if (OperatingSystem.IsWindows())
+        {
+            keybd_event(key, scan, 0, 0);
+            keybd_event(key, scan, 2, 0);
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            foreach (byte state in new byte[] { 1, 0 })
+            {
+                var evt = CGEventCreateKeyboardEvent(0, macCode, state);
+                if (evt == 0) throw new IOException("Cannot create key event");
+                CGEventPost(0, evt);
+                CFRelease(evt);
+            }
+        }
+    }
+
     // Only used on disposable CI desktops after successfully claiming F1.
     internal static async Task VerifyNative(Window window)
     {
         int count = 0;
         using (GlobalShortcut.Register(window, () => count++))
         {
-            if (OperatingSystem.IsWindows())
-            {
-                keybd_event(0x70, 0x3b, 0, 0);
-                keybd_event(0x70, 0x3b, 2, 0);
-            }
-            else if (OperatingSystem.IsMacOS())
-            {
-                foreach (byte state in new byte[] { 1, 0 })
-                {
-                    var evt = CGEventCreateKeyboardEvent(0, 0x7a, state);
-                    if (evt == 0) throw new IOException("Cannot create F1 event");
-                    CGEventPost(0, evt);
-                    CFRelease(evt);
-                }
-            }
+            TestKey(0x70, 0x3b, 0x7a);
             await Task.Delay(800);
             if (count != 1) throw new IOException($"Expected one global F1 event, received {count}");
         }

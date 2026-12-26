@@ -58,12 +58,12 @@ internal static class MacPointer
         throw new IOException("No exposed opaque sample on the test pin");
     }
 
-    internal static void CheckTarget(nint window)
+    internal static void CheckTarget(nint window, bool nativeNumber)
     {
         var point = GetPair(objc_getClass("NSEvent"), sel_registerName("mouseLocation"));
         var target = AtPoint(objc_getClass("NSWindow"),
             sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), point, 0);
-        var number = Send(window, sel_registerName("windowNumber"));
+        var number = nativeNumber ? window : Send(window, sel_registerName("windowNumber"));
         Console.WriteLine($"AppKit pointer {point.X},{point.Y} top={target} expected={number}");
         if (target != number) throw new IOException("Unexpected window at click target");
     }

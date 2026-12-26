@@ -15,6 +15,14 @@ def run(dll, root):
     image.paste((32, 128, 255, 128), (0, 160, 320, 320))
     image.save(source)
     original = source.read_bytes()
+    if "--external" in sys.argv:
+        probe = root / "独立窗口"
+        try:
+            subprocess.run([*launch, "--external-smoke", source, probe], timeout=86, check=True)
+        finally:
+            if (probe / "failure.txt").exists():
+                print((probe / "failure.txt").read_text(encoding="utf8"))
+        return
     result = root / "测试 结果"
     try:
         subprocess.run([*launch, "--smoke", source, result], timeout=58, check=True)
