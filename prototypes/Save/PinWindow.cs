@@ -75,9 +75,7 @@ internal sealed class PinWindow : Window
         };
         PositionChanged += (_, _) => ScheduleSave();
         debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
-        Screens.Changed += ScreenLayoutChanged;
         Closed += (_, _) => {
-            Screens.Changed -= ScreenLayoutChanged;
             debounce.Stop();
             if (!exiting && persisted) Forget();
             bitmap.Dispose();
@@ -96,10 +94,13 @@ internal sealed class PinWindow : Window
         ScheduleSave();
     }
 
-    private void Center(int index)
+    private void Center(int index, PixelRect? fallback = null)
     {
-        var screen = Screens.Primary ?? Screens.All.First();
-        var area = screen.WorkingArea;
+        var screen = (fallback is PixelRect r ? Screens.ScreenFromPoint(r.Position) : null)
+            ?? Screens.Primary ?? Screens.All.First();
+        var bounds = fallback ?? screen.Bounds;
+        var area = screen.WorkingArea.Intersect(bounds);
+        if (area.Width <= 0 || area.Height <= 0) area = bounds;
         double fit = Math.Min(area.Width / (double)bitmap.PixelSize.Width, area.Height / (double)bitmap.PixelSize.Height);
         ResizeTo(Math.Min(1, fit * .72 / screen.Scaling));
         int dx = Math.Max(0, (int)(area.Width - Width * screen.Scaling));
@@ -108,14 +109,24 @@ internal sealed class PinWindow : Window
                                   area.Y + Math.Min(dy, dy/2 + 24*(index % 6)));
     }
 
-    private bool Reachable(PixelPoint position) => Screens.All.Any(s =>
-        s.WorkingArea.Contains(position) && s.WorkingArea.Right - position.X >= 24 &&
-        s.WorkingArea.Bottom - position.Y >= 24);
+    private static bool Reachable(PixelRect area, PixelPoint point) =>
+        area.Contains(point) && area.Right - point.X >= 24 && area.Bottom - point.Y >= 24;
 
-    private void ScreenLayoutChanged(object? sender, EventArgs e)
+    private bool Reachable(PixelPoint position) =>
+        Screens.All.Any(s => Reachable(s.WorkingArea.Intersect(s.Bounds), position));
+
+    internal void CheckMonitors(PixelRect[] monitors, int index)
     {
-        if (IsVisible && Screens.All.Count > 0 && !Reachable(Position))
-            Center(0);
+        if (exiting || !IsVisible || monitors.Length == 0 || monitors.Any(a => Reachable(a, Position))) return;
+        var primary = Screens.Primary?.Bounds;
+        Center(index, primary is PixelRect area && monitors.Contains(area) ? area : monitors[0]);
+        ScheduleSave();
+    }
+
+    internal void CheckWorkArea(int index)
+    {
+        if (!exiting && IsVisible && Screens.All.Count > 0 && !Reachable(Position))
+            Center(index);
     }
 
     internal void Display(int index)
@@ -316,14 +327,54 @@ internal sealed class PinWindow : Window
 public partial class SaveWindow
 {
     private readonly List<PinWindow> pins = new();
+    private DispatcherTimer? pinMonitorCheck;
+    private PixelRect[] lastMonitors = [];
+
+    private void PinScreensChanged(object? sender, EventArgs args)
+    {
+        lastMonitors = [];
+        for (int i = 0; i < pins.Count; i++) pins[i].CheckWorkArea(i);
+    }
+
+    private void CheckPinMonitors(object? sender, EventArgs args)
+    {
+        // RandR logical monitor removal can leave the framebuffer unchanged
+        // without a screen event. One timer serves all pins on X11 only.
+        if (closed || pins.Count == 0 || Screens.All.Count == 0) return;
+        PixelRect[] monitors;
+        try { monitors = DesktopCapture.Displays(Screens, queryPointer: false).Areas; }
+        catch (IOException) { return; }
+        if (monitors.SequenceEqual(lastMonitors)) return;
+        lastMonitors = monitors;
+        for (int i = 0; i < pins.Count; i++) pins[i].CheckMonitors(monitors,i);
+    }
 
     private void AddPin(PinWindow pin)
     {
         try { pin.Display(pins.Count); }
         catch { pin.ExitSession(false); throw; }
         pins.Add(pin);
+        if (pins.Count == 1) Screens.Changed += PinScreensChanged;
         RecoverPins.IsVisible = true;
-        pin.Closed += (_, _) => { pins.Remove(pin); RecoverPins.IsVisible = pins.Count != 0; };
+        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+        {
+            lastMonitors = [];
+            if (pinMonitorCheck == null)
+            {
+                pinMonitorCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                pinMonitorCheck.Tick += CheckPinMonitors;
+            }
+            pinMonitorCheck.Start();
+        }
+        pin.Closed += (_, _) => {
+            pins.Remove(pin);
+            RecoverPins.IsVisible = pins.Count != 0;
+            if (pins.Count == 0)
+            {
+                Screens.Changed -= PinScreensChanged;
+                pinMonitorCheck?.Stop();
+            }
+        };
     }
 
     private async void PastePins(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

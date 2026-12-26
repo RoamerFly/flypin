@@ -36,6 +36,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" dbus-run-session -- python prototypes/Save/verify.py /tmp/save-linux/FlyPin.Save
           python prototypes/Save/verify_rules.py /tmp/save-linux
           python prototypes/Save/verify_pin.py /tmp/save-linux
+          python tests/verify_pin_monitors.py /tmp/save-linux
           python prototypes/Save/verify_workspace.py /tmp/save-linux
           python prototypes/Save/verify_drag.py /tmp/save-linux
           python prototypes/Save/verify_displays.py /tmp/save-linux

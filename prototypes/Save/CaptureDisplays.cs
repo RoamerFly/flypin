@@ -45,7 +45,7 @@ internal static partial class DesktopCapture
         finally { XRRFreeMonitors(list); }
     }
 
-    internal static (PixelRect[] Areas, int Current) Displays(Screens screens)
+    internal static (PixelRect[] Areas, int Current) Displays(Screens screens, bool queryPointer = true)
     {
         var primary = screens.Primary ?? screens.All.First();
         if (UsesPortal) return ([primary.Bounds],0);
@@ -53,9 +53,9 @@ internal static partial class DesktopCapture
         var areas = screens.All.Select(s => s.Bounds).ToArray();
         if (OperatingSystem.IsWindows())
         {
-            if (GetCursorPos(out var p)) cursor = new PixelPoint(p.X,p.Y);
+            if (queryPointer && GetCursorPos(out var p)) cursor = new PixelPoint(p.X,p.Y);
         }
-        else if (OperatingSystem.IsMacOS())
+        else if (OperatingSystem.IsMacOS() && queryPointer)
         {
             var native = MacPointer.Displays(out cursor);
             if (native.Length>0) areas = native;
@@ -67,7 +67,7 @@ internal static partial class DesktopCapture
             try
             {
                 nint root = XDefaultRootWindow(d);
-                if (XQueryPointer(d,root,out _,out _,out int x,out int y,out _,out _,out _)!=0)
+                if (queryPointer && XQueryPointer(d,root,out _,out _,out int x,out int y,out _,out _,out _)!=0)
                     cursor = new PixelPoint(x,y);
                 var native = XMonitors(d,root);
                 if (native.Length>0) areas = native;
