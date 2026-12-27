@@ -213,6 +213,10 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
             wait_for(lambda: len(list(right.glob("FlyPin_*.png")))==1,secondary)
             check_png(right,(93,62),(32,115,88))
             assert primary.poll() is None
+        if sys.platform=="darwin":
+            # Closing another process may leave Finder active. Separate the focus
+            # request from the checked click so no cached active flag is reused.
+            click(primary,"focus")
         click(primary,"favorite")
         wait_for(lambda: favorites()==[a,b],primary)
         assert ET.parse(xml).findtext("LastFolder")==b

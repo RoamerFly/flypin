@@ -59,6 +59,9 @@ if !app.isActive, let frame = editor() {
     }
     print("refocused exposed editor",app.isActive)
 }
+// The next invocation queries activation in a fresh AppKit client.
+if CommandLine.arguments[2] == "focus" { exit(0) }
+
 func target(_ rect: CGRect) -> CGPoint {
     let point: CGPoint
     switch CommandLine.arguments[2] {
