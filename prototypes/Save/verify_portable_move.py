@@ -42,21 +42,59 @@ def windows_click(app, action):
     wait_for(editor, app)
     hwnd = w.HWND(editor())
     ui.SetForegroundWindow(hwnd)
-    time.sleep(.8)
+    wait_for(lambda: ui.IsWindowVisible(hwnd) and ui.GetForegroundWindow()==hwnd.value,app)
+    time.sleep(.4)
     assert ui.GetForegroundWindow() == hwnd.value == editor()
     if action == "close":
         assert ui.PostMessageW(hwnd, 0x10, 0, 0)
         return
-    rect, origin = w.RECT(), w.POINT()
-    assert ui.GetClientRect(hwnd, c.byref(rect)) and ui.ClientToScreen(hwnd, c.byref(origin))
+    rect = w.RECT()
+    assert ui.GetClientRect(hwnd, c.byref(rect))
     scale = ui.GetDpiForWindow(hwnd)/96
     assert scale and rect.right >= 810*scale and rect.bottom >= 580*scale
-    x = origin.x + rect.right - round((62 if action=="favorite" else 145)*scale)
-    y = origin.y + (round(160*scale) if action=="favorite" else rect.bottom-round(42*scale))
+    # A Win32 handle can be visible while Avalonia is still loading the image.
+    # Sample only this test window. Require the enabled save button and locate
+    # the favorite button by its rendered background, away from its label.
+    ui.GetDC.restype = w.HDC
+    gdi = c.WinDLL("gdi32")
+    gdi.GetPixel.argtypes = [w.HDC,c.c_int,c.c_int]
+    gdi.GetPixel.restype = w.DWORD
+
+    def client_point():
+        if ui.GetForegroundWindow()!=hwnd.value or editor()!=hwnd.value:
+            return None
+        dc = w.HDC(ui.GetDC(hwnd))
+        try:
+            assert ui.GetClientRect(hwnd,c.byref(rect))
+            def matches(right,top,color):
+                value = gdi.GetPixel(dc,rect.right-round(right*scale),round(top*scale))
+                return all(abs(((value >> (8*i)) & 255)-component)<=5 for i,component in enumerate(color))
+            if not matches(90,rect.bottom/scale-42,(0,117,99)):
+                return None
+            if action=="save":
+                return rect.right-round(145*scale),rect.bottom-round(42*scale)
+            row = [top for top in range(136,191) if matches(30,top,(237,243,242))]
+            if len(row)<18:
+                return None
+            return rect.right-round(62*scale),round(row[len(row)//2]*scale)
+        finally:
+            ui.ReleaseDC(hwnd,dc)
+
+    # Previous launch may have left the cursor over Save, changing its hover color.
+    neutral = w.POINT(50,50)
+    assert ui.ClientToScreen(hwnd,c.byref(neutral)) and ui.SetCursorPos(neutral.x,neutral.y)
+    wait_for(client_point,app)
+    time.sleep(.35)
+    px,py = client_point()
+    origin = w.POINT()
+    assert ui.ClientToScreen(hwnd,c.byref(origin))
+    x,y = origin.x+px,origin.y+py
+    print("verified editor",action,rect.right,rect.bottom,scale,px,py)
     assert ui.SetCursorPos(x,y)
     time.sleep(.15)
     assert ui.GetForegroundWindow() == hwnd.value == editor()
     ui.mouse_event(2,0,0,0,0)
+    time.sleep(.08)
     ui.mouse_event(4,0,0,0,0)
 
 
