@@ -97,7 +97,8 @@ if action == "cancel" || action == "choose" {
         key(0,.maskCommand)
         // Type directly in the focused Go to Folder field. The remote panel
         // may ignore pasteboard changes made by a background helper.
-        for char in folder + "/" {
+        key(51)
+        for char in folder {
             guard panelOpen() else { exit(12) }
             let units = Array(String(char).utf16)
             for down in [true,false] {
@@ -113,9 +114,14 @@ if action == "cancel" || action == "choose" {
         NSPasteboard.general.clearContents()
         key(8,.maskCommand)
         let pasted = NSPasteboard.general.string(forType:.string)
-        print("Go to Folder matches requested path", pasted == folder + "/", pasted?.count ?? 0)
-        guard pasted == folder + "/" || pasted == folder else {
-            print("Refusing to confirm a different folder", pasted?.prefix(12) ?? "")
+        // The panel may copy paths containing spaces in shell-quoted form.
+        let matches = [folder,folder + "/"].contains { path in
+            pasted == path || pasted == "'" + path + "'" ||
+                pasted == path.replacingOccurrences(of:" ",with:"\\ ")
+        }
+        print("Go to Folder matches requested path", matches, pasted?.count ?? 0)
+        guard matches else {
+            print("Refusing to confirm a different folder", String(reflecting:pasted), "requested",folder)
             exit(15)
         }
         key(124)
