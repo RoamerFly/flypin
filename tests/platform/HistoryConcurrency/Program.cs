@@ -63,6 +63,12 @@ class Program
             view.Remember("initial", ".jpg");
             return 0;
         }
+        if (id == "delayed")
+        {
+            File.WriteAllText("waiting", "");
+            view.Remember("delayed", ".png");
+            return 0;
+        }
         if (id == "hold")
         {
             view.Update(next => {

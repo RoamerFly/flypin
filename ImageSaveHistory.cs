@@ -40,7 +40,7 @@ public class ImageSaveHistory
             // Wait for a writer already using this profile, then reopen the final name.
             if (File.Exists(path + ".lock"))
             {
-                try { using (Acquire(path)) return Read(path); }
+                try { using (Acquire(path, 20)) return Read(path); }
                 catch { }
             }
             return new ImageSaveHistory();
@@ -48,7 +48,7 @@ public class ImageSaveHistory
         catch { return new ImageSaveHistory(); }
     }
 
-    static FileStream Acquire(string path)
+    static FileStream Acquire(string path, int retries)
     {
         // Keep the lock file in place so all writers lock the same inode across XML replacement.
         for (int attempt = 0; ; attempt++)
@@ -56,7 +56,7 @@ public class ImageSaveHistory
             try { return File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException)
             {
-                if (attempt >= 20) throw;
+                if (attempt >= retries) throw;
                 Thread.Sleep(15);
             }
         }
@@ -66,7 +66,8 @@ public class ImageSaveHistory
     {
         var path = FilePath;
         Directory.CreateDirectory(Portable.Data);
-        using (Acquire(path))
+        // A burst of editors can queue behind several cold serializer starts.
+        using (Acquire(path, 60))
         {
             ImageSaveHistory next;
             try { next = Read(path); }

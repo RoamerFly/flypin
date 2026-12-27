@@ -60,6 +60,18 @@ with tempfile.TemporaryDirectory(prefix="FlyPin 历史 ") as temp:
 
     with sp.Popen([*launch,"hold"],cwd=data) as holder:
         wait_for(data/"held",holder)
+        with sp.Popen([*launch,"delayed"],cwd=data) as writer:
+            wait_for(data/"waiting",writer)
+            time.sleep(.45)
+            (data/"release").touch()
+            assert holder.wait(timeout=10)==0 and writer.wait(timeout=10)==0
+    assert ET.parse(xml).findtext("LastFolder")=="delayed"
+    (data/"held").unlink()
+    (data/"release").unlink()
+    print("PASS delayed writer commits after 450 ms contention")
+
+    with sp.Popen([*launch,"hold"],cwd=data) as holder:
+        wait_for(data/"held",holder)
         try:
             run("reject")
         finally:

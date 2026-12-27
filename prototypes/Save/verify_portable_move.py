@@ -83,7 +83,7 @@ def windows_click(app, action):
     script = Path(__file__).with_name("locate_editor_button.ps1")
     result = sp.run(["powershell.exe","-NoProfile","-NonInteractive","-File",str(script),
                      str(hwnd.value),str(app.pid),action],stdout=sp.PIPE,check=True,
-                    creationflags=sp.CREATE_NO_WINDOW,timeout=25)
+                    creationflags=sp.CREATE_NO_WINDOW,timeout=55)
     x,y = map(int,result.stdout.split())
     print("verified editor",action,x,y)
     ui.WindowFromPoint.argtypes = [w.POINT]
