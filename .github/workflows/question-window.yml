@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Exercise stale writers, lock contention and malformed profiles
+        run: |
+          dotnet build tests/platform/HistoryConcurrency -c Release -o artifacts/history
+          python -Bu tests/platform/HistoryConcurrency/verify.py artifacts/history/HistoryConcurrency.dll
       - run: python -m pip install pillow
       - run: dotnet publish prototypes/Save -c Release -r ${{ matrix.rid }} --self-contained true -o artifacts/app
       - run: python prototypes/Save/check_publish.py artifacts/app ${{ matrix.rid }}

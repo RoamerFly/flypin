@@ -213,21 +213,21 @@ public partial class SaveWindow : Window
     private void ToggleFavorite(object? sender, RoutedEventArgs e)
     {
         var path = CurrentFolder;
-        var before = history.Favorites.ToList();
-        bool removed = history.Favorites.RemoveAll(p => SameFolder(p, path)) > 0;
-        if (!removed)
+        bool removed = history.Favorites.Any(p => SameFolder(p, path));
+        if (!removed && (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)))
         {
-            if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path))
-            {
-                Report("请先选择可用的完整目录。");
-                return;
-            }
-            history.Favorites.Insert(0, StoredPlace(path));
+            Report("请先选择可用的完整目录。");
+            return;
         }
-        try { history.Persist(); }
+        try
+        {
+            history.Update(next => {
+                next.Favorites.RemoveAll(p => SameFolder(p, path));
+                if (!removed) next.Favorites.Insert(0, StoredPlace(path));
+            });
+        }
         catch (Exception ex)
         {
-            history.Favorites = before;
             Report("收藏更新失败。" + ex.Message);
             return;
         }
@@ -573,8 +573,8 @@ public partial class SaveWindow : Window
         finally { if (File.Exists(temp)) File.Delete(temp); }
         try
         {
-            history.Recent.RemoveAll(p => SameFolder(p, CurrentFolder));
-            history.Remember(StoredPlace(folder), extension);
+            var current = CurrentFolder;
+            history.Remember(StoredPlace(folder), extension, p => SameFolder(p, current));
             RefreshPlaces();
             Report("已保存   " + Path.GetFileName(path));
         }

@@ -110,8 +110,13 @@ public partial class SaveWindow
             LastFolder = missing, LastFormat = ".jpg",
             Favorites = [missing, "env/data/收藏", mapped], Recent = [mapped, missing]
         };
-        old.Persist();
         var xml = Path.Combine(moved, "image-save.xml");
+        void Seed()
+        {
+            using var file = File.Create(xml);
+            new System.Xml.Serialization.XmlSerializer(typeof(ImageSaveHistory)).Serialize(file, old);
+        }
+        Seed();
         var before = File.ReadAllBytes(xml);
         var editor = new SaveWindow();
         try
@@ -125,7 +130,7 @@ public partial class SaveWindow
             if (!File.ReadAllBytes(xml).SequenceEqual(before) || !editor.Relink.IsVisible)
                 throw new IOException("Failed relink modified profile");
             old.LastFormat = ".png";
-            old.Persist();
+            Seed();
             try { editor.ReplacePlace(missing, target); throw new Exception("Overwrote newer history"); }
             catch (IOException) { }
             if (ImageSaveHistory.Load().LastFormat != ".png") throw new IOException("Lost concurrent change");

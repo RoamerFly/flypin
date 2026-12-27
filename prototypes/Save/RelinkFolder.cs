@@ -50,23 +50,14 @@ public partial class SaveWindow
             }
             return result;
         }
-        var next = new ImageSaveHistory {
-            LastFolder = SameFolder(history.LastFolder, old) ? replacement : history.LastFolder,
-            LastFormat = history.LastFormat,
-            Recent = Replace(history.Recent),
-            Favorites = Replace(history.Favorites)
-        };
-        // Keep the old profile usable if backup or atomic replacement fails.
-        var file = Path.Combine(Portable.Data, "image-save.xml");
-        var current = ImageSaveHistory.Load();
-        if (current.LastFolder != history.LastFolder || current.LastFormat != history.LastFormat ||
-            !current.Favorites.SequenceEqual(history.Favorites) || !current.Recent.SequenceEqual(history.Recent))
-            throw new IOException("目录记录已变更，请重新打开保存窗口。");
-        File.Copy(file, file + "." + Guid.NewGuid().ToString("N") + ".bak");
-        next.Persist();
-        history.LastFolder = next.LastFolder;
-        history.Recent = next.Recent;
-        history.Favorites = next.Favorites;
+        history.Update(next => {
+            if (next.LastFolder != history.LastFolder || next.LastFormat != history.LastFormat ||
+                !next.Favorites.SequenceEqual(history.Favorites) || !next.Recent.SequenceEqual(history.Recent))
+                throw new IOException("目录记录已变更，请重新打开保存窗口。");
+            if (SameFolder(next.LastFolder, old)) next.LastFolder = replacement;
+            next.Recent = Replace(next.Recent);
+            next.Favorites = Replace(next.Favorites);
+        }, backup: true);
         ClearMissingPlace();
         Folder.Text = path;
         RefreshPlaces();
