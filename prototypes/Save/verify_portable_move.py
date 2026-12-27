@@ -48,48 +48,17 @@ def windows_click(app, action):
     if action == "close":
         assert ui.PostMessageW(hwnd, 0x10, 0, 0)
         return
-    rect = w.RECT()
-    assert ui.GetClientRect(hwnd, c.byref(rect))
-    scale = ui.GetDpiForWindow(hwnd)/96
-    assert scale and rect.right >= 810*scale and rect.bottom >= 580*scale
-    # A Win32 handle can be visible while Avalonia is still loading the image.
-    # Sample only this test window. Require the enabled save button and locate
-    # the favorite button by its rendered background, away from its label.
-    ui.GetDC.restype = w.HDC
-    gdi = c.WinDLL("gdi32")
-    gdi.GetPixel.argtypes = [w.HDC,c.c_int,c.c_int]
-    gdi.GetPixel.restype = w.DWORD
-
-    def client_point():
-        if ui.GetForegroundWindow()!=hwnd.value or editor()!=hwnd.value:
-            return None
-        dc = w.HDC(ui.GetDC(hwnd))
-        try:
-            assert ui.GetClientRect(hwnd,c.byref(rect))
-            def matches(right,top,color):
-                value = gdi.GetPixel(dc,rect.right-round(right*scale),round(top*scale))
-                return all(abs(((value >> (8*i)) & 255)-component)<=5 for i,component in enumerate(color))
-            if not matches(90,rect.bottom/scale-42,(0,117,99)):
-                return None
-            if action=="save":
-                return rect.right-round(145*scale),rect.bottom-round(42*scale)
-            row = [top for top in range(136,191) if matches(30,top,(237,243,242))]
-            if len(row)<18:
-                return None
-            return rect.right-round(62*scale),round(row[len(row)//2]*scale)
-        finally:
-            ui.ReleaseDC(hwnd,dc)
-
-    # Previous launch may have left the cursor over Save, changing its hover color.
-    neutral = w.POINT(50,50)
-    assert ui.ClientToScreen(hwnd,c.byref(neutral)) and ui.SetCursorPos(neutral.x,neutral.y)
-    wait_for(client_point,app)
-    time.sleep(.35)
-    px,py = client_point()
-    origin = w.POINT()
-    assert ui.ClientToScreen(hwnd,c.byref(origin))
-    x,y = origin.x+px,origin.y+py
-    print("verified editor",action,rect.right,rect.bottom,scale,px,py)
+    # Query the test window's live accessibility tree rather than assuming
+    # coordinates, font metrics, compositing mode or a particular button theme.
+    script = Path(__file__).with_name("locate_editor_button.ps1")
+    result = sp.run(["powershell.exe","-NoProfile","-NonInteractive","-File",str(script),
+                     str(hwnd.value),str(app.pid),action],stdout=sp.PIPE,check=True,
+                    creationflags=sp.CREATE_NO_WINDOW,timeout=25)
+    x,y = map(int,result.stdout.split())
+    print("verified editor",action,x,y)
+    ui.WindowFromPoint.argtypes = [w.POINT]
+    ui.WindowFromPoint.restype = w.HWND
+    assert ui.WindowFromPoint(w.POINT(x,y))==hwnd.value==editor()
     assert ui.SetCursorPos(x,y)
     time.sleep(.15)
     assert ui.GetForegroundWindow() == hwnd.value == editor()
@@ -140,7 +109,11 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
             try:
                 click(app,"favorite")
                 expected = [] if stage==1 else [relative]
-                wait_for(lambda: favorites()==expected,app)
+                try:
+                    wait_for(lambda: favorites()==expected,app)
+                except TimeoutError:
+                    print("favorite state",stage,favorites(),"profile files",[p.name for p in data.iterdir()])
+                    raise
                 click(app,"save")
                 wait_for(lambda: len(list(exports.glob("FlyPin_*.jpg")))==stage+1,app)
                 click(app,"close")
