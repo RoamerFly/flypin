@@ -90,7 +90,7 @@ public partial class SaveWindow : Window
             RecordActions.Margin = wrap ? new Thickness(0,0,0,8) : new Thickness(0,0,8,0);
         };
         var lastFolder = ResolvePlace(history.LastFolder);
-        Folder.Text = Path.IsPathFullyQualified(lastFolder) && Directory.Exists(lastFolder) ? lastFolder :
+        Folder.Text = Path.IsPathFullyQualified(lastFolder) ? lastFolder :
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
         Format.ItemsSource = new[] { "PNG", "JPEG", "PDF" };
@@ -102,6 +102,8 @@ public partial class SaveWindow : Window
             if (!FolderComparer.Equals(missingPlace, CurrentFolder)) ClearMissingPlace();
             UpdateFavorite();
         };
+        if (Path.IsPathFullyQualified(lastFolder) && !Directory.Exists(lastFolder))
+            ShowMissingPlace();
         Format.SelectionChanged += (_, _) => UpdatePreview();
         PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
         PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
@@ -151,7 +153,8 @@ public partial class SaveWindow : Window
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions {
                 Title = "选择保存目录"
             });
-            if (folders.FirstOrDefault()?.TryGetLocalPath() is string path) Folder.Text = path;
+            using var selected = folders.FirstOrDefault();
+            if (selected?.TryGetLocalPath() is string path) Folder.Text = path;
         }
         catch (Exception ex) { Report(ex.Message); }
     }
@@ -250,9 +253,7 @@ public partial class SaveWindow : Window
         Recent.SelectedIndex = -1;
         ClearMissingPlace();
         if (Path.IsPathFullyQualified(path) && Directory.Exists(path)) { Report(""); return; }
-        missingPlace = path;
-        Relink.IsVisible = true;
-        Report("目录不可用。重新定位可更新收藏和保存记录，也可点“更改”只切换本次位置。");
+        ShowMissingPlace();
     }
 
     private bool canReactivate;
@@ -536,7 +537,7 @@ public partial class SaveWindow : Window
             int pages = ((across ? width : height) + ImagePages.Span - 1) / ImagePages.Span;
             string label = pdf ? $"PDF · {pages} 页" : "输出";
             Estimate.Text = $"{label}   {width} × {height} px     {encoded.Length / 1024.0:F1} KB";
-            Report("");
+            Report(missingPlace == null ? "" : MissingNotice);
             Save.IsEnabled = true;
         }
         catch (Exception ex) { Report(ex.Message); }
@@ -546,8 +547,15 @@ public partial class SaveWindow : Window
     {
         if (!Save.IsEnabled || encoded == null) throw new InvalidOperationException("请先检查图片尺寸。");
         var folder = (Folder.Text ?? "").Trim();
-        if (!Directory.Exists(folder) || !Path.IsPathFullyQualified(folder))
+        if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
+        {
+            if (Path.IsPathFullyQualified(folder) && HasPlace(CurrentFolder))
+            {
+                ShowMissingPlace();
+                throw new IOException(MissingNotice);
+            }
             throw new IOException("请选择可用的完整目录。");
+        }
         string name = (Stem.Text ?? "").Trim();
         var extension = Extensions[Format.SelectedIndex];
         // Strip only a known suffix. Path helpers can discard a directory before validation.
@@ -571,6 +579,7 @@ public partial class SaveWindow : Window
             File.Move(temp, path);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
+        ClearMissingPlace();
         try
         {
             var current = CurrentFolder;

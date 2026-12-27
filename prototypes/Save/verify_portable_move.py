@@ -307,8 +307,6 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
         return all([node.text for node in doc.findall(key)]==[expected_path]
                    for key in ("LastFolder","Recent/string","Favorites/string"))
     with editor(sample) as app:
-        click(app,"recent")
-        time.sleep(.6)
         choose(app)
         time.sleep(.6)
         assert xml.read_bytes()==old and not list(profile.glob("*.bak"))

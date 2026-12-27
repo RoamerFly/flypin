@@ -70,6 +70,10 @@ def run(dll, root):
                 saved.load()
                 assert saved.size == image.size and saved.format == "JPEG"
         assert len(list(moved.glob("image-save.xml.*.bak"))) == 1
+        with Image.open(moved/"导出 图片"/"目录恢复后.jpg") as saved:
+            saved.load()
+            assert saved.size == image.size and saved.format == "JPEG"
+        print("PASS unavailable last folder, disconnect while editing and retry after return")
         print("PASS relink missing folder, conflict, backup, deduplication and reopen")
         print("PASS relocated legacy profile, recent deduplication, favorites, JPEG before and after")
     if "--portal-recovery" in sys.argv:

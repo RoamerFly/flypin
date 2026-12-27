@@ -96,12 +96,12 @@ public partial class SaveWindow
                 if (Directory.Exists(profile)) throw new IOException("Recreated old profile");
             }
             finally { second.Close(); }
-            VerifyRelink(profile, moved);
+            VerifyRelink(profile, moved, source);
         }
         finally { Portable.Data = previous; }
     }
 
-    private static void VerifyRelink(string oldProfile, string moved)
+    private static void VerifyRelink(string oldProfile, string moved, string source)
     {
         var missing = Path.Combine(oldProfile, "旧位置");
         var target = Path.Combine(moved, "导出 图片");
@@ -122,6 +122,16 @@ public partial class SaveWindow
         try
         {
             editor.Show();
+            editor.LoadImage(source);
+            if (!editor.Relink.IsVisible || editor.Folder.Text != missing || editor.Message.Text != MissingNotice)
+                throw new IOException("Missing last folder silently redirected after image load");
+            try { editor.WriteImage(); throw new Exception("Saved to unavailable directory"); }
+            catch (IOException) { }
+            if (!File.ReadAllBytes(xml).SequenceEqual(before) || Directory.Exists(missing))
+                throw new IOException("Opening missing last folder changed profile or disk");
+            editor.Recent.SelectedIndex = 1;
+            if (editor.Relink.IsVisible || editor.Message.Text == MissingNotice)
+                throw new IOException("Missing folder prompt remained on a valid choice");
             editor.Recent.SelectedIndex = 0;
             if (!editor.Relink.IsVisible || editor.Folder.Text != missing)
                 throw new IOException("Missing path cannot be relocated");
@@ -150,6 +160,21 @@ public partial class SaveWindow
             reopened.Show();
             if (reopened.Folder.Text != target || reopened.Recent.ItemCount != 2 || Directory.Exists(oldProfile))
                 throw new IOException("Relink did not survive reopen");
+            reopened.LoadImage(source);
+            reopened.Stem.Text = "目录恢复后";
+            var offline = target + ".offline";
+            var snapshot = File.ReadAllBytes(xml);
+            Directory.Move(target, offline);
+            try
+            {
+                try { reopened.WriteImage(); throw new Exception("Saved while folder offline"); }
+                catch (IOException) { }
+                if (!reopened.Relink.IsVisible || !snapshot.SequenceEqual(File.ReadAllBytes(xml)))
+                    throw new IOException("Lost recovery option while folder offline");
+            }
+            finally { Directory.Move(offline, target); }
+            if (!File.Exists(reopened.WriteImage()) || reopened.Relink.IsVisible)
+                throw new IOException("Could not retry after folder returned");
         }
         finally { reopened.Close(); }
     }

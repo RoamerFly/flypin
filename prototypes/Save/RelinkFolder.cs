@@ -7,8 +7,18 @@ public partial class SaveWindow
 {
     private string? missingPlace;
 
+    private const string MissingNotice = "目录不可用。点“重新定位目录”更新收藏和记录，或点“更改”另选保存位置。";
+
+    private void ShowMissingPlace()
+    {
+        missingPlace = CurrentFolder;
+        Relink.IsVisible = true;
+        Report(MissingNotice);
+    }
+
     private void ClearMissingPlace()
     {
+        if (Message.Text == MissingNotice) Report("");
         missingPlace = null;
         Relink.IsVisible = false;
     }

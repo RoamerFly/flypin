@@ -44,11 +44,13 @@ func panelOpen() -> Bool {
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
                                                      kCGNullWindowID) as? [[String:Any]] else { return false }
     for info in windows {
-        guard info[kCGWindowOwnerPID as String] as? Int32 == pid,
+        guard let owner = info[kCGWindowOwnerPID as String] as? Int32,
               let box = info[kCGWindowBounds as String] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation:box),
-              bounds != frame, bounds.width >= 350, bounds.height >= 200 else { continue }
-        return true
+              bounds != frame, bounds.width >= 350, bounds.height >= 200,
+              bounds.intersects(frame) else { continue }
+        if owner == pid || NSRunningApplication(processIdentifier:owner)?.bundleIdentifier ==
+            "com.apple.appkit.xpc.openAndSavePanelService" { return true }
     }
     return false
 }
@@ -58,7 +60,19 @@ if action == "cancel" || action == "choose" {
         if panelOpen() { break }
         Thread.sleep(forTimeInterval:0.1)
     }
-    guard panelOpen() else { print("Missing native folder sheet", app.isActive); exit(11) }
+    guard panelOpen() else {
+        print("Missing native folder sheet", app.isActive)
+        if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
+                                                 kCGNullWindowID) as? [[String:Any]] {
+            for info in list {
+                guard let owner = info[kCGWindowOwnerPID as String] as? Int32,
+                      let box = info[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation:box), bounds.width > 200 else { continue }
+                print("Window",owner,NSRunningApplication(processIdentifier:owner)?.bundleIdentifier ?? "-",bounds)
+            }
+        }
+        exit(11)
+    }
     func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
         guard panelOpen() else { exit(12) }
         for down in [true,false] {
