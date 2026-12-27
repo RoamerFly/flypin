@@ -56,20 +56,47 @@ if !app.isActive, let frame = editor() {
     }
     print("refocused exposed editor",app.isActive)
 }
-guard let rect = editor(), app.isActive else { print("No active FlyPin editor"); exit(5) }
-print("editor", rect)
-let point: CGPoint
-switch CommandLine.arguments[2] {
-case "recent": point = CGPoint(x:rect.maxX-210, y:rect.minY+188)
-case "favorite": point = CGPoint(x:rect.maxX-62, y:rect.minY+188)
-case "save": point = CGPoint(x:rect.maxX-145, y:rect.maxY-42)
-case "close": point = CGPoint(x:rect.minX+14, y:rect.minY+14)
-default: exit(2)
+func target(_ rect: CGRect) -> CGPoint {
+    let point: CGPoint
+    switch CommandLine.arguments[2] {
+    case "recent": point = CGPoint(x:rect.maxX-210, y:rect.minY+188)
+    case "favorite": point = CGPoint(x:rect.maxX-62, y:rect.minY+188)
+    case "save": point = CGPoint(x:rect.maxX-145, y:rect.maxY-42)
+    case "close": point = CGPoint(x:rect.minX+14, y:rect.minY+14)
+    default: exit(2)
+    }
+    return point
 }
+
+// WindowServer can report a provisional frame during startup or focus changes.
+func readyFrame() -> CGRect? {
+    var last: CGRect?
+    var stable = 0
+    for _ in 0..<80 {
+        if let frame = editor(), app.isActive, exposed(target(frame)) {
+            stable = last == frame ? stable + 1 : 1
+            last = frame
+            if stable >= 5 { return frame }
+        } else {
+            stable = 0
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow:0.1))
+    }
+    return nil
+}
+guard let rect = readyFrame() else {
+    print("Editor not ready", pid, app.isActive, String(describing:editor()))
+    exit(5)
+}
+let point = target(rect)
+print("editor", pid, rect, point)
 for kind: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
     guard app.isActive, editor() == rect, exposed(point),
           let event = CGEvent(mouseEventSource:nil, mouseType:kind, mouseCursorPosition:point,
-                              mouseButton:.left) else { fatalError("Lost test target") }
+                              mouseButton:.left) else {
+        print("Lost test target", kind.rawValue, app.isActive, String(describing:editor()), exposed(point))
+        exit(10)
+    }
     event.setIntegerValueField(.mouseEventClickState, value:1)
     event.post(tap:.cghidEventTap)
     Thread.sleep(forTimeInterval:0.12)
