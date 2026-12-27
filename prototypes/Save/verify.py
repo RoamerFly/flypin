@@ -69,6 +69,8 @@ def run(dll, root):
             with Image.open(path) as saved:
                 saved.load()
                 assert saved.size == image.size and saved.format == "JPEG"
+        assert len(list(moved.glob("image-save.xml.*.bak"))) == 1
+        print("PASS relink missing folder, conflict, backup, deduplication and reopen")
         print("PASS relocated legacy profile, recent deduplication, favorites, JPEG before and after")
     if "--portal-recovery" in sys.argv:
         restored = root / "恢复"

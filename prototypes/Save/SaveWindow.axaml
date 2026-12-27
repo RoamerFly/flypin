@@ -79,7 +79,11 @@
         </UniformGrid>
         <TextBlock x:Name="Estimate" Foreground="#526A63" Margin="0,6,0,0"/>
       </StackPanel>
-      <TextBlock x:Name="Message" Grid.Row="1" TextWrapping="Wrap" VerticalAlignment="Bottom" Margin="0,8,0,12" Foreground="#8E3927"/>
+      <StackPanel Grid.Row="1" VerticalAlignment="Bottom" Margin="0,8,0,12" Spacing="6">
+        <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="#8E3927"/>
+        <Button x:Name="Relink" IsVisible="False" Click="RelinkFolder"
+                ToolTip.Tip="更新这个位置的收藏和保存记录，原文件不移动">重新定位目录…</Button>
+      </StackPanel>
       <Button x:Name="Save" IsEnabled="False" Grid.Row="2" HorizontalAlignment="Stretch" Height="44" FontWeight="SemiBold"
               Foreground="White" Background="#007563" Click="SaveImage">保存</Button>
     </Grid>

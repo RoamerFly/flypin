@@ -96,7 +96,56 @@ public partial class SaveWindow
                 if (Directory.Exists(profile)) throw new IOException("Recreated old profile");
             }
             finally { second.Close(); }
+            VerifyRelink(profile, moved);
         }
         finally { Portable.Data = previous; }
+    }
+
+    private static void VerifyRelink(string oldProfile, string moved)
+    {
+        var missing = Path.Combine(oldProfile, "旧位置");
+        var target = Path.Combine(moved, "导出 图片");
+        const string mapped = "env/data/导出 图片";
+        var old = new ImageSaveHistory {
+            LastFolder = missing, LastFormat = ".jpg",
+            Favorites = [missing, "env/data/收藏", mapped], Recent = [mapped, missing]
+        };
+        old.Persist();
+        var xml = Path.Combine(moved, "image-save.xml");
+        var before = File.ReadAllBytes(xml);
+        var editor = new SaveWindow();
+        try
+        {
+            editor.Show();
+            editor.Recent.SelectedIndex = 0;
+            if (!editor.Relink.IsVisible || editor.Folder.Text != missing)
+                throw new IOException("Missing path cannot be relocated");
+            try { editor.ReplacePlace(missing, oldProfile); throw new Exception("Accepted missing replacement"); }
+            catch (IOException) { }
+            if (!File.ReadAllBytes(xml).SequenceEqual(before) || !editor.Relink.IsVisible)
+                throw new IOException("Failed relink modified profile");
+            old.LastFormat = ".png";
+            old.Persist();
+            try { editor.ReplacePlace(missing, target); throw new Exception("Overwrote newer history"); }
+            catch (IOException) { }
+            if (ImageSaveHistory.Load().LastFormat != ".png") throw new IOException("Lost concurrent change");
+            File.WriteAllBytes(xml, before);
+            editor.ReplacePlace(missing, target);
+            var updated = ImageSaveHistory.Load();
+            if (editor.Relink.IsVisible || editor.Folder.Text != target || updated.LastFolder != mapped ||
+                updated.LastFormat != ".jpg" || !updated.Recent.SequenceEqual([mapped]) ||
+                !updated.Favorites.SequenceEqual([mapped, "env/data/收藏"]) ||
+                !File.ReadAllBytes(Directory.GetFiles(moved, "image-save.xml.*.bak").Single()).SequenceEqual(before))
+                throw new IOException("Incorrect relink, deduplication or backup");
+        }
+        finally { editor.Close(); }
+        var reopened = new SaveWindow();
+        try
+        {
+            reopened.Show();
+            if (reopened.Folder.Text != target || reopened.Recent.ItemCount != 2 || Directory.Exists(oldProfile))
+                throw new IOException("Relink did not survive reopen");
+        }
+        finally { reopened.Close(); }
     }
 }

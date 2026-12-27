@@ -3,8 +3,7 @@ import AppKit
 // Only drive the window owned by the temporary copy launched by the test.
 guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
       CommandLine.arguments.count == 3,
-      let pid = Int32(CommandLine.arguments[1]),
-      let app = NSRunningApplication(processIdentifier: pid) else { exit(2) }
+      let pid = Int32(CommandLine.arguments[1]) else { exit(2) }
 
 func editor() -> CGRect? {
     guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
@@ -12,10 +11,10 @@ func editor() -> CGRect? {
     for info in windows {
         guard info[kCGWindowOwnerPID as String] as? Int32 == pid,
               info[kCGWindowLayer as String] as? Int == 0,
-              let box = info[kCGWindowBounds as String] as? [String: CGFloat],
-              let x = box["X"], let y = box["Y"], let w = box["Width"], let h = box["Height"],
-              w >= 820, h >= 595 else { continue }
-        return CGRect(x:x, y:y, width:w, height:h)
+              let box = info[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation:box),
+              frame.width >= 820, frame.height >= 595 else { continue }
+        return frame
     }
     return nil
 }
@@ -24,9 +23,11 @@ for _ in 0..<150 {
     if editor() != nil { break }
     Thread.sleep(forTimeInterval: 0.1)
 }
-app.activate(options: [.activateIgnoringOtherApps])
+guard editor() != nil else { print("Timed out waiting for FlyPin editor"); exit(3) }
+guard let app = NSRunningApplication(processIdentifier: pid) else { print("No AppKit process"); exit(4) }
+app.activate(options: [])
 Thread.sleep(forTimeInterval: 1)
-guard let rect = editor(), app.isActive else { fatalError("No active FlyPin editor") }
+guard let rect = editor(), app.isActive else { print("No active FlyPin editor"); exit(5) }
 print("editor", rect)
 let point: CGPoint
 switch CommandLine.arguments[2] {

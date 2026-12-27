@@ -99,6 +99,7 @@ public partial class SaveWindow : Window
         Folder.TextChanged += (_, _) =>
         {
             ToolTip.SetTip(Folder, Folder.Text);
+            if (!FolderComparer.Equals(missingPlace, CurrentFolder)) ClearMissingPlace();
             UpdateFavorite();
         };
         Format.SelectionChanged += (_, _) => UpdatePreview();
@@ -195,7 +196,7 @@ public partial class SaveWindow : Window
     {
         var entries = new List<ComboBoxItem>();
         var seen = new HashSet<string>(FolderComparer);
-        foreach (var stored in history.Favorites.Concat(history.Recent))
+        foreach (var stored in history.Favorites.Concat(history.Recent).Append(history.LastFolder))
         {
             var path = ResolvePlace(stored);
             if (path.Length == 0 || !seen.Add(path)) continue;
@@ -231,6 +232,7 @@ public partial class SaveWindow : Window
             return;
         }
         RefreshPlaces();
+        if (!HasPlace(path)) ClearMissingPlace();
         Report(removed ? "已取消收藏" : "已收藏当前目录");
     }
 
@@ -246,7 +248,11 @@ public partial class SaveWindow : Window
         if (Recent.SelectedItem is not ComboBoxItem { Tag: string path }) return;
         Folder.Text = path;
         Recent.SelectedIndex = -1;
-        Report(Directory.Exists(path) ? "" : "目录不可用，请更改路径或取消收藏。");
+        ClearMissingPlace();
+        if (Path.IsPathFullyQualified(path) && Directory.Exists(path)) { Report(""); return; }
+        missingPlace = path;
+        Relink.IsVisible = true;
+        Report("目录不可用。重新定位可更新收藏和保存记录，也可点“更改”只切换本次位置。");
     }
 
     private bool canReactivate;
