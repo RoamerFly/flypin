@@ -1,3 +1,5 @@
+using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 
@@ -20,6 +22,15 @@ public partial class SaveWindow
                 var result = await FolderPortal.Choose(title, lifetime.Token);
                 if (result.Available || closed) return result.Folder;
             }
+            // Only the managed Wayland fallback lacks an Escape binding.
+            // Scope the handler to the current picker, never other owned dialogs.
+            using var escape = DesktopCapture.UsesPortal ? KeyDownEvent.AddClassHandler<Window>((window, e) =>
+            {
+                if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None ||
+                    window.Owner != this || window.Title != title) return;
+                e.Handled = true;
+                window.Close();
+            }, RoutingStrategies.Tunnel) : null;
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
             using var selected = folders.FirstOrDefault();
             return selected?.TryGetLocalPath();

@@ -9,6 +9,12 @@ import threading
 def run_queue(command):
     requests = []
     long_requests = []
+    answers = []
+    release = threading.Event()
+    def event(content):
+        delta = {"choices":[{"delta":{"content":content}}]}
+        return ("data: "+json.dumps(delta,ensure_ascii=False)+"\n\n").encode()
+    line = event("中文🙂")*32 + event("\n")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -16,6 +22,24 @@ def run_queue(command):
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/answer":
+                answers.append(body["messages"])
+                turn = len(answers)
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                if turn == 1:
+                    self.wfile.write(line*64 + event("暂停点"))
+                    self.wfile.flush()
+                    release.wait(12)
+                    return
+                release.set()
+                if turn == 2:
+                    self.wfile.write(line*512 + event("末尾"))
+                else:
+                    self.wfile.write(event("后续回答"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
             if self.path == "/long":
                 long_requests.append(body["messages"])
                 self.send_response(200)
@@ -42,6 +66,7 @@ def run_queue(command):
             env = dict(os.environ, FLYPIN_TEST_QUEUE_PORT=str(server.server_port))
             subprocess.run(command, env=env, check=True, timeout=68)
         finally:
+            release.set()
             server.shutdown()
             thread.join()
 
@@ -67,3 +92,9 @@ def run_queue(command):
         assert question["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
         history.extend([question, {"role": "assistant", "content": f"reply{index}"}])
     print("PASS 64 queued images, rolling 12-turn context, overflow draft and transcript")
+
+
+    assert len(answers)==3 and answers[0]==answers[1]==[{"role":"user","content":"长文"}]
+    expected = ("中文🙂"*32+"\n")*512+"末尾"
+    assert answers[2]==answers[1]+[{"role":"assistant","content":expected},{"role":"user","content":"下一问"}]
+    print("PASS 16897 SSE deltas, stop, retry, full Unicode follow-up context and independent draft")

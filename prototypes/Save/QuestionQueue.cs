@@ -182,6 +182,34 @@ public partial class QuestionWindow
         }
     }
 
+    // Reporting each SSE delta via Progress<T> queues one UI callback per
+    // fragment, even when rendering is throttled. Drain one batch per frame.
+    private sealed class StreamPreview : IProgress<string>
+    {
+        private readonly System.Text.StringBuilder text = new();
+        private bool dirty;
+
+        public void Report(string part)
+        {
+            if (part.Length == 0) return;
+            lock (text)
+            {
+                text.Append(part);
+                dirty = true;
+            }
+        }
+
+        internal string? ReadChanges()
+        {
+            lock (text)
+            {
+                if (!dirty) return null;
+                dirty = false;
+                return text.ToString();
+            }
+        }
+    }
+
     private async Task<bool> SendTurn(Turn turn, ChatConnection target)
     {
         var user = ChatClient.User(turn.Prompt, turn.Images.Select(p => p.Data).ToArray());
@@ -193,18 +221,16 @@ public partial class QuestionWindow
         running = operation;
         RefreshActions();
         Status.Text = "正在等待回答，可继续输入并排队。";
-        var partial = new System.Text.StringBuilder();
-        long lastRender = Environment.TickCount64 - 50;
-        var progress = new Progress<string>(part =>
+        var progress = new StreamPreview();
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        timer.Tick += (_, _) =>
         {
             if (closed || running != operation || deadline.IsCancellationRequested) return;
-            partial.Append(part);
-            long now = Environment.TickCount64;
-            if (now - lastRender < 40) return;
-            lastRender = now;
+            if (progress.ReadChanges() is not { } partial) return;
             Display(prefix + partial);
             Status.Text = "正在接收回答，可继续输入并排队。";
-        });
+        };
+        timer.Start();
         try
         {
             int first = ContextStart(turn.Cost);
@@ -228,7 +254,7 @@ public partial class QuestionWindow
         catch (OperationCanceledException) { Status.Text = operation.IsCancellationRequested ? "已停止，待发内容保留。" : "请求超时，请重试。"; }
         catch (InvalidDataException ex) { Status.Text = ex.Message; }
         catch (Exception) { Status.Text = "无法完成回答，请检查连接和接口格式后重试。"; }
-        finally { running = null; }
+        finally { timer.Stop(); running = null; }
         return false;
     }
 }

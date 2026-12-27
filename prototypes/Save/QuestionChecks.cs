@@ -90,9 +90,39 @@ public partial class QuestionWindow
         history.Clear();
         Transcript.Text = transcript = "";
         await CheckLongQueue(port);
+        history.Clear();
+        Transcript.Text = transcript = "";
+        await CheckLongAnswer(port);
         connection = null;
         history.Clear();
         Transcript.Text = transcript = "";
+    }
+
+    private async Task CheckLongAnswer(ushort port)
+    {
+        connection = ChatConnection.Create($"http://127.0.0.1:{port}/answer", "fixture", "");
+        Draft.Text = "长文";
+        var first = SubmitAsync();
+        for (int attempt = 0; attempt < 250 && Transcript.Text?.Contains("暂停点") != true; attempt++)
+            await Task.Delay(20);
+        if (Transcript.Text?.Contains("暂停点") != true || running == null)
+            throw new IOException("Streaming preview not visible before completion");
+        Draft.Text = "保留草稿";
+        await SubmitAsync();
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        if (history.Count != 0 || queue.Count != 1 || Transcript.Text != "" || Draft.Text != "保留草稿")
+            throw new IOException("Stopped stream contaminated the next turn");
+        var retry = SubmitAsync();
+        Draft.Text = "下一问";
+        QueueDraft(null, new RoutedEventArgs());
+        Draft.Text = "保留草稿";
+        await retry.WaitAsync(TimeSpan.FromSeconds(25));
+        string line = string.Concat(Enumerable.Repeat("中文🙂", 32)) + "\n";
+        var answer = string.Concat(Enumerable.Repeat(line, 512)) + "末尾";
+        if (history.Count != 2 || queue.Count != 0 || Draft.Text != "保留草稿" ||
+            !transcript.Contains(answer) || !transcript.Contains("后续回答") ||
+            transcript.Contains("暂停点") || Transcript.Text != transcript)
+            throw new IOException("Long reply, follow-up or draft mismatch");
     }
 
     private async Task CheckLongQueue(ushort port)
