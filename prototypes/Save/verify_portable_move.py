@@ -29,6 +29,30 @@ def wait_for(test, app):
     raise TimeoutError("Expected FlyPin window or saved data")
 
 
+def profile_snapshot(path):
+    if sys.platform!="win32":
+        return ET.parse(path)
+    # Match the app's sharing mode. Ordinary Python open() on Windows can
+    # block File.Replace while the external verifier is reading the old XML.
+    import ctypes as c
+    import msvcrt
+    from ctypes import wintypes as w
+    kernel = c.WinDLL("kernel32",use_last_error=True)
+    create = kernel.CreateFileW
+    create.restype = w.HANDLE
+    create.argtypes = [w.LPCWSTR,w.DWORD,w.DWORD,w.LPVOID,w.DWORD,w.DWORD,w.HANDLE]
+    handle = create(str(path),0x80000000,1|4,None,3,0,None)
+    if handle==w.HANDLE(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
+    except OSError:
+        kernel.CloseHandle(w.HANDLE(handle))
+        raise
+    with os.fdopen(fd,"rb") as stream:
+        return ET.parse(stream)
+
+
 def windows_click(app, action):
     import ctypes as c
     from ctypes import wintypes as w
@@ -115,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
         relative = "env/data/导出 图片"
 
         def favorites():
-            return [p.text for p in ET.parse(xml).findall("Favorites/string")]
+            return [p.text for p in profile_snapshot(xml).findall("Favorites/string")]
 
         with sp.Popen([folder/binary.name,sample],cwd=root) as app:
             try:

@@ -59,11 +59,17 @@ if !app.isActive, let frame = editor() {
     }
     print("refocused exposed editor",app.isActive)
 }
-// A visible accessory app can remain inactive after a second copy exits.
-// Only the named PID may receive mouse input then. Keyboard input still
-// requires an active application and never uses this path.
-let directed = !app.isActive && CommandLine.arguments[2] != "recent"
-if directed { print("PID-directed mouse input for inactive editor", pid) }
+// Mouse events can activate a visible window. Require the exact frontmost
+// normal window, even for activation clicks. Never type into an inactive app.
+func mouseReady(_ point: CGPoint) -> Bool {
+    guard frontEditor(point) else { return false }
+    if app.isActive { return true }
+    guard CommandLine.arguments[2] != "recent",
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                kCGNullWindowID) as? [[String: Any]],
+          let top = list.first(where: { $0[kCGWindowLayer as String] as? Int == 0 }) else { return false }
+    return top[kCGWindowOwnerPID as String] as? Int32 == pid
+}
 
 func target(_ rect: CGRect) -> CGPoint {
     let point: CGPoint
@@ -82,7 +88,7 @@ func readyFrame() -> CGRect? {
     var last: CGRect?
     var stable = 0
     for _ in 0..<80 {
-        if let frame = editor(), (app.isActive || directed), frontEditor(target(frame)) {
+        if let frame = editor(), mouseReady(target(frame)) {
             stable = last == frame ? stable + 1 : 1
             last = frame
             if stable >= 5 { return frame }
@@ -98,16 +104,16 @@ guard let rect = readyFrame() else {
     exit(5)
 }
 let point = target(rect)
-print("editor", pid, rect, point)
+print("editor", pid, rect, point, "active", app.isActive)
 for kind: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    guard (app.isActive || directed), editor() == rect, frontEditor(point),
+    guard editor() == rect, mouseReady(point),
           let event = CGEvent(mouseEventSource:nil, mouseType:kind, mouseCursorPosition:point,
                               mouseButton:.left) else {
         print("Lost test target", kind.rawValue, app.isActive, String(describing:editor()), frontEditor(point))
         exit(10)
     }
     event.setIntegerValueField(.mouseEventClickState, value:1)
-    if directed { event.postToPid(pid) } else { event.post(tap:.cghidEventTap) }
+    event.post(tap:.cghidEventTap)
     Thread.sleep(forTimeInterval:0.12)
 }
 
