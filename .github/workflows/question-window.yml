@@ -36,6 +36,10 @@ jobs:
           FLYPIN_TEST_CONTEXT_MENU: "1"
         run: python prototypes/Save/verify.py artifacts/app/${{ matrix.app }}
 
+      - if: runner.os != 'Linux'
+        name: Move the portable directory across three native launches
+        run: python -Bu prototypes/Save/verify_portable_move.py artifacts/app/${{ matrix.app }}
+
       - if: runner.os == 'Linux'
         name: Test dialogs, legacy folders, IBus and local streaming service
         run: |
