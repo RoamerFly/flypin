@@ -215,7 +215,7 @@ public partial class QuestionWindow : Window
                     if (next != connection)
                     {
                         history.Clear();
-                        Transcript.Text = transcript = "";
+                        Display(transcript = "");
                     }
                     connection = next;
                     Destination.Text = next.Model + " · " + next.Address.Host;
@@ -241,7 +241,7 @@ public partial class QuestionWindow : Window
             {
                 ClearImages();
                 history.Clear();
-                Transcript.Text = transcript = "";
+                Display(transcript = "");
                 Draft.Clear();
                 ClearQueue();
                 RefreshActions();
@@ -249,12 +249,6 @@ public partial class QuestionWindow : Window
             }
         }
         finally { configuring = false; if (!closed) Draft.Focus(); }
-    }
-
-    private void Display(string value)
-    {
-        Transcript.Text = value;
-        Transcript.CaretIndex = value.Length;
     }
 
 }

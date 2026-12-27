@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Input.Platform;
 using SkiaSharp;
 
 namespace FlyPin.Desktop;
@@ -88,14 +89,86 @@ public partial class QuestionWindow
         if (queue.Count != 0 || history.Count != 3 || Skip.IsVisible || Draft.Text != "独立草稿" ||
             !transcript.Contains("答四")) throw new IOException("Queue did not drain exactly once");
         history.Clear();
-        Transcript.Text = transcript = "";
+        Display(transcript = "");
         await CheckLongQueue(port);
         history.Clear();
-        Transcript.Text = transcript = "";
+        Display(transcript = "");
         await CheckLongAnswer(port);
+        history.Clear();
+        Display(transcript = "");
+        await CheckSustainedAnswers(port);
+        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_PAGE_CLIPBOARD") == "1" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("FLYPIN_TEST_CONTEXT_MENU") == "1")
+        {
+            var clipboard = Clipboard ?? throw new IOException("Missing test clipboard");
+            Earlier.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            CopyAll.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            for (int attempt = 0; attempt < 80 && Status.Text != "已复制当前对话全文。"; attempt++)
+                await Task.Delay(30);
+            if ((await clipboard.TryGetTextAsync())?.ReplaceLineEndings("\n") != transcript)
+                throw new IOException("Copy all did not include every transcript page");
+            Console.WriteLine("PASS full transcript copied while reading a previous page");
+        }
         connection = null;
         history.Clear();
-        Transcript.Text = transcript = "";
+        Display(transcript = "");
+        if (PageBar.IsVisible || pageContent.Length != 0 || Transcript.Text != "")
+            throw new IOException("Conversation reset retained an old page");
+    }
+
+    private void CheckTranscriptPages()
+    {
+        if (!PageBar.IsVisible || Later.IsEnabled || !Earlier.IsEnabled || pageContent != transcript)
+            throw new IOException("Long answer did not open on its latest page");
+        void Click(Avalonia.Controls.Button button) =>
+            button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        for (int i = pageStarts.Count - 1; i > 0; i--) Click(Earlier);
+        if (page != 0 || Earlier.IsEnabled) throw new IOException("Cannot reach first page");
+        string? first = Transcript.Text;
+        Display(transcript + "正在回答");
+        if (page != 0 || Transcript.Text != first) throw new IOException("Incoming text displaced the reader");
+        Display(transcript);
+        var joined = new System.Text.StringBuilder();
+        for (int i = 0; i < pageStarts.Count; i++)
+        {
+            if (i != 0) Click(Later);
+            if (page != i || string.IsNullOrEmpty(Transcript.Text) || Transcript.Text.Length > PageSize)
+                throw new IOException("Invalid page navigation");
+            joined.Append(Transcript.Text);
+        }
+        if (joined.ToString() != transcript) throw new IOException("Missing text across page boundaries");
+        Click(Earlier);
+        Click(Latest);
+        if (page != pageStarts.Count-1 || Later.IsEnabled) throw new IOException("Latest page unavailable");
+        foreach (var symbol in new[] { "🙂", "e\u0301", "👩‍💻", "\r\n" })
+        {
+            string unbroken = new string('x', PageSize-1) + symbol + "结束";
+            if (PageEnd(unbroken, 0) != PageSize-1) throw new IOException("Split grapheme or line ending");
+        }
+    }
+
+    private async Task CheckSustainedAnswers(ushort port)
+    {
+        connection = ChatConnection.Create($"http://127.0.0.1:{port}/pages", "fixture", "");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var start = GC.GetTotalAllocatedBytes();
+        long slowest = 0;
+        for (int i = 1; i <= 14; i++)
+        {
+            long before = elapsed.ElapsedMilliseconds;
+            Draft.Text = $"问题{i}";
+            var response = SubmitAsync();
+            Draft.Text = "保留草稿";
+            await response.WaitAsync(TimeSpan.FromSeconds(12));
+            Transcript.UpdateLayout();
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
+            if (queue.Count != 0 || Draft.Text != "保留草稿" || !transcript.EndsWith($"末尾{i}\n\n"))
+                throw new IOException("Multi-turn response lost the draft or reply");
+            slowest = Math.Max(slowest, elapsed.ElapsedMilliseconds - before);
+        }
+        Console.WriteLine($"MULTITURN ms={elapsed.ElapsedMilliseconds} max_turn_ms={slowest} chars={transcript.Length} allocated={GC.GetTotalAllocatedBytes()-start} rss={Environment.WorkingSet}");
+        CheckTranscriptPages();
     }
 
     private async Task CheckLongAnswer(ushort port)
@@ -121,8 +194,9 @@ public partial class QuestionWindow
         var answer = string.Concat(Enumerable.Repeat(line, 512)) + "末尾";
         if (history.Count != 2 || queue.Count != 0 || Draft.Text != "保留草稿" ||
             !transcript.Contains(answer) || !transcript.Contains("后续回答") ||
-            transcript.Contains("暂停点") || Transcript.Text != transcript)
+            transcript.Contains("暂停点") || pageContent != transcript)
             throw new IOException("Long reply, follow-up or draft mismatch");
+        CheckTranscriptPages();
     }
 
     private async Task CheckLongQueue(ushort port)

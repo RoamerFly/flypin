@@ -23,8 +23,18 @@
       <Button Grid.Column="1" x:Name="Connect" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
       <Button Grid.Column="2" x:Name="Reset" Click="StartOver">新对话</Button>
     </Grid>
-    <TextBox Grid.Row="1" x:Name="Transcript" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+    <Grid Grid.Row="1" RowDefinitions="*,Auto">
+      <TextBox x:Name="Transcript" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
              Background="#F3F7F6" BorderThickness="0" FontSize="15" PlaceholderText="添加图片，输入问题。发送前可移除任意一张图。"/>
+      <Grid Grid.Row="1" x:Name="PageBar" IsVisible="False" Margin="0,6,0,0"
+            ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="6">
+        <Button x:Name="Earlier" Click="PreviousPage">上一页</Button>
+        <TextBlock Grid.Column="1" x:Name="PageNumber" VerticalAlignment="Center" Foreground="#42605A"/>
+        <Button Grid.Column="2" x:Name="Later" Click="NextPage">下一页</Button>
+        <Button Grid.Column="4" x:Name="Latest" Click="LatestPage">回到最新</Button>
+        <Button Grid.Column="5" x:Name="CopyAll" Click="CopyConversation">复制全文</Button>
+      </Grid>
+    </Grid>
     <ScrollViewer Grid.Row="2" MaxHeight="78" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
       <StackPanel Orientation="Horizontal" Spacing="8" x:Name="Attachments"/>
     </ScrollViewer>

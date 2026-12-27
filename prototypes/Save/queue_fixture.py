@@ -10,6 +10,7 @@ def run_queue(command):
     requests = []
     long_requests = []
     answers = []
+    pages = []
     release = threading.Event()
     def event(content):
         delta = {"choices":[{"delta":{"content":content}}]}
@@ -22,6 +23,13 @@ def run_queue(command):
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/pages":
+                pages.append(body["messages"])
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                self.wfile.write(line*32 + event(f"末尾{len(pages)}") + b"data: [DONE]\n\n")
+                return
             if self.path == "/answer":
                 answers.append(body["messages"])
                 turn = len(answers)
@@ -98,3 +106,11 @@ def run_queue(command):
     expected = ("中文🙂"*32+"\n")*512+"末尾"
     assert answers[2]==answers[1]+[{"role":"assistant","content":expected},{"role":"user","content":"下一问"}]
     print("PASS 16897 SSE deltas, stop, retry, full Unicode follow-up context and independent draft")
+
+    assert len(pages)==14
+    prior = []
+    for index, messages in enumerate(pages,1):
+        prompt = {"role":"user","content":f"问题{index}"}
+        assert messages==prior[-24:]+[prompt],index
+        prior.extend([prompt,{"role":"assistant","content":("中文🙂"*32+"\n")*32+f"末尾{index}"}])
+    print("PASS 14 long Unicode replies, exact rolling 12-turn context")
