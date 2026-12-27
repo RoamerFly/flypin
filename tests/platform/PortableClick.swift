@@ -89,10 +89,18 @@ if action == "cancel" || action == "choose" {
               FileManager.default.fileExists(atPath:folder) else { exit(14) }
         key(5,[.maskCommand,.maskShift])
         NSPasteboard.general.clearContents()
-        guard NSPasteboard.general.setString(folder,forType:.string) else { exit(15) }
+        guard NSPasteboard.general.setString(folder + "/",forType:.string) else { exit(15) }
         key(9,.maskCommand)
+        // Allow the Go to Folder sheet to finish resolving path completions.
+        Thread.sleep(forTimeInterval:1.5)
         key(36)
+        Thread.sleep(forTimeInterval:1.5)
         if panelOpen() { key(36) }
+        Thread.sleep(forTimeInterval:1.5)
+        if panelOpen() {
+            print("Folder sheet still open after navigation, confirming selection")
+            key(36)
+        }
     }
     for _ in 0..<80 {
         if !panelOpen() { exit(0) }
