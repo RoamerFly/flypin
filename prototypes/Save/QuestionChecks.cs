@@ -87,15 +87,15 @@ public partial class QuestionWindow
             throw new IOException("Queue did not preserve its failed head");
         await SubmitAsync().WaitAsync(TimeSpan.FromSeconds(12));
         if (queue.Count != 0 || history.Count != 3 || Skip.IsVisible || Draft.Text != "独立草稿" ||
-            !transcript.Contains("答四")) throw new IOException("Queue did not drain exactly once");
+            !string.Concat(pages).Contains("答四")) throw new IOException("Queue did not drain exactly once");
         history.Clear();
-        Display(transcript = "");
+        ResetTranscript();
         await CheckLongQueue(port);
         history.Clear();
-        Display(transcript = "");
+        ResetTranscript();
         await CheckLongAnswer(port);
         history.Clear();
-        Display(transcript = "");
+        ResetTranscript();
         await CheckSustainedAnswers(port);
         if (Environment.GetEnvironmentVariable("FLYPIN_TEST_PAGE_CLIPBOARD") == "1" ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
@@ -106,41 +106,43 @@ public partial class QuestionWindow
             CopyAll.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             for (int attempt = 0; attempt < 80 && Status.Text != "已复制当前对话全文。"; attempt++)
                 await Task.Delay(30);
-            if ((await clipboard.TryGetTextAsync())?.ReplaceLineEndings("\n") != transcript)
+            if ((await clipboard.TryGetTextAsync())?.ReplaceLineEndings("\n") != string.Concat(pages))
                 throw new IOException("Copy all did not include every transcript page");
             Console.WriteLine("PASS full transcript copied while reading a previous page");
         }
         connection = null;
         history.Clear();
-        Display(transcript = "");
-        if (PageBar.IsVisible || pageContent.Length != 0 || Transcript.Text != "")
+        ResetTranscript();
+        if (PageBar.IsVisible || pages.Count != 1 || pages[0] != "" || committedTail != "" || Transcript.Text != "")
             throw new IOException("Conversation reset retained an old page");
     }
 
     private void CheckTranscriptPages()
     {
-        if (!PageBar.IsVisible || Later.IsEnabled || !Earlier.IsEnabled || pageContent != transcript)
+        if (!PageBar.IsVisible || Later.IsEnabled || !Earlier.IsEnabled || pages.Count != committedPages || pages[^1] != committedTail)
             throw new IOException("Long answer did not open on its latest page");
         void Click(Avalonia.Controls.Button button) =>
             button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
-        for (int i = pageStarts.Count - 1; i > 0; i--) Click(Earlier);
+        for (int i = pages.Count - 1; i > 0; i--) Click(Earlier);
         if (page != 0 || Earlier.IsEnabled) throw new IOException("Cannot reach first page");
         string? first = Transcript.Text;
-        Display(transcript + "正在回答");
+        var snapshot = pages.ToArray();
+        DisplayTurn(new string('x', PageSize * 2) + "正在回答");
         if (page != 0 || Transcript.Text != first) throw new IOException("Incoming text displaced the reader");
-        Display(transcript);
+        DisplayTurn("");
+        if (!pages.SequenceEqual(snapshot)) throw new IOException("Preview rollback changed the transcript");
         var joined = new System.Text.StringBuilder();
-        for (int i = 0; i < pageStarts.Count; i++)
+        for (int i = 0; i < pages.Count; i++)
         {
             if (i != 0) Click(Later);
             if (page != i || string.IsNullOrEmpty(Transcript.Text) || Transcript.Text.Length > PageSize)
                 throw new IOException("Invalid page navigation");
             joined.Append(Transcript.Text);
         }
-        if (joined.ToString() != transcript) throw new IOException("Missing text across page boundaries");
+        if (joined.ToString() != string.Concat(pages)) throw new IOException("Missing text across page boundaries");
         Click(Earlier);
         Click(Latest);
-        if (page != pageStarts.Count-1 || Later.IsEnabled) throw new IOException("Latest page unavailable");
+        if (page != pages.Count-1 || Later.IsEnabled) throw new IOException("Latest page unavailable");
         foreach (var symbol in new[] { "🙂", "e\u0301", "👩‍💻", "\r\n" })
         {
             string unbroken = new string('x', PageSize-1) + symbol + "结束";
@@ -154,7 +156,8 @@ public partial class QuestionWindow
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var start = GC.GetTotalAllocatedBytes();
         long slowest = 0;
-        for (int i = 1; i <= 14; i++)
+        int turns = Environment.GetEnvironmentVariable("FLYPIN_TEST_SOAK") == "1" ? 256 : 14;
+        for (int i = 1; i <= turns; i++)
         {
             long before = elapsed.ElapsedMilliseconds;
             Draft.Text = $"问题{i}";
@@ -163,11 +166,19 @@ public partial class QuestionWindow
             await response.WaitAsync(TimeSpan.FromSeconds(12));
             Transcript.UpdateLayout();
             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
-            if (queue.Count != 0 || Draft.Text != "保留草稿" || !transcript.EndsWith($"末尾{i}\n\n"))
+            if (queue.Count != 0 || Draft.Text != "保留草稿" || !pages[^1].EndsWith($"末尾{i}\n\n"))
                 throw new IOException("Multi-turn response lost the draft or reply");
             slowest = Math.Max(slowest, elapsed.ElapsedMilliseconds - before);
+            if (i % 32 == 0)
+                Console.WriteLine($"SOAK turn={i} ms={elapsed.ElapsedMilliseconds} allocated={GC.GetTotalAllocatedBytes()-start} rss={Environment.WorkingSet}");
         }
-        Console.WriteLine($"MULTITURN ms={elapsed.ElapsedMilliseconds} max_turn_ms={slowest} chars={transcript.Length} allocated={GC.GetTotalAllocatedBytes()-start} rss={Environment.WorkingSet}");
+        Console.WriteLine($"MULTITURN ms={elapsed.ElapsedMilliseconds} max_turn_ms={slowest} chars={pages.Sum(p => p.Length)} allocated={GC.GetTotalAllocatedBytes()-start} rss={Environment.WorkingSet}");
+        var expected = new System.Text.StringBuilder();
+        string block = string.Concat(Enumerable.Repeat(string.Concat(Enumerable.Repeat("中文🙂", 32)) + "\n", 32));
+        for (int i = 1; i <= turns; i++)
+            expected.Append($"我\n问题{i}\n\n回答\n").Append(block).Append($"末尾{i}\n\n");
+        if (string.Concat(pages) != expected.ToString())
+            throw new IOException("Multi-turn transcript differs from replies");
         CheckTranscriptPages();
     }
 
@@ -193,8 +204,8 @@ public partial class QuestionWindow
         string line = string.Concat(Enumerable.Repeat("中文🙂", 32)) + "\n";
         var answer = string.Concat(Enumerable.Repeat(line, 512)) + "末尾";
         if (history.Count != 2 || queue.Count != 0 || Draft.Text != "保留草稿" ||
-            !transcript.Contains(answer) || !transcript.Contains("后续回答") ||
-            transcript.Contains("暂停点") || pageContent != transcript)
+            !string.Concat(pages).Contains(answer) || !string.Concat(pages).Contains("后续回答") ||
+            string.Concat(pages).Contains("暂停点") || pages.Count != committedPages || pages[^1] != committedTail)
             throw new IOException("Long reply, follow-up or draft mismatch");
         CheckTranscriptPages();
     }
@@ -242,7 +253,7 @@ public partial class QuestionWindow
             throw new IOException("Queue overflow lost the editable draft");
         await SubmitAsync().WaitAsync(TimeSpan.FromSeconds(30));
         if (queue.Count != 0 || history.Count != 12 || pending.Count != 1 || Draft.Text != "独立草稿" ||
-            !transcript.Contains("长队列1\n") || !transcript.Contains("长队列64\n"))
+            !string.Concat(pages).Contains("长队列1\n") || !string.Concat(pages).Contains("长队列64\n"))
             throw new IOException("Incorrect long queue history or draft");
         ClearImages();
     }

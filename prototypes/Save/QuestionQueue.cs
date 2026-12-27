@@ -133,7 +133,7 @@ public partial class QuestionWindow
         {
             if (!await Confirm(this, "移除首条", $"移除这条问题和 {first.Images.Length} 张图片？\n{first.Summary}", "移除") || closed) return;
             queue.Dequeue().Release();
-            Display(transcript);
+            DisplayTurn("");
             RefreshActions();
             Status.Text = queue.Count > 0 ? "已移除首条，点击继续发送剩余问题。" : "已移除首条，草稿保留。";
         }
@@ -155,7 +155,7 @@ public partial class QuestionWindow
             if (closed) return;
             if (!success)
             {
-                Display(transcript);
+                DisplayTurn("");
                 if (queue.Count == 1 && pending.Count == 0 && string.IsNullOrEmpty(Draft.Text) && !selecting)
                 {
                     queue.Dequeue();
@@ -213,8 +213,8 @@ public partial class QuestionWindow
     private async Task<bool> SendTurn(Turn turn, ChatConnection target)
     {
         var user = ChatClient.User(turn.Prompt, turn.Images.Select(p => p.Data).ToArray());
-        string prefix = transcript + $"{turn.Heading}\n{turn.Prompt}\n\n回答\n";
-        Display(prefix);
+        string prefix = $"{turn.Heading}\n{turn.Prompt}\n\n回答\n";
+        DisplayTurn(prefix);
         using var operation = new CancellationTokenSource();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
@@ -227,7 +227,7 @@ public partial class QuestionWindow
         {
             if (closed || running != operation || deadline.IsCancellationRequested) return;
             if (progress.ReadChanges() is not { } partial) return;
-            Display(prefix + partial);
+            DisplayTurn(prefix + partial);
             Status.Text = "正在接收回答，可继续输入并排队。";
         };
         timer.Start();
@@ -247,8 +247,7 @@ public partial class QuestionWindow
             history.RemoveRange(0, first);
             history.Add(new Exchange(user, new { role = "assistant", content = reply }, turn.Cost + (long)reply.Length));
             history.RemoveRange(0, ContextStart(0));
-            transcript = prefix + reply + "\n\n";
-            Display(transcript);
+            DisplayTurn(prefix + reply + "\n\n", commit: true);
             return true;
         }
         catch (OperationCanceledException) { Status.Text = operation.IsCancellationRequested ? "已停止，待发内容保留。" : "请求超时，请重试。"; }

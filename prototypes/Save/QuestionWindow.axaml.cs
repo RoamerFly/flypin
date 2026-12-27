@@ -12,7 +12,6 @@ public partial class QuestionWindow : Window
 {
     private readonly SaveWindow? editor;
     private readonly List<(ChatImage Data, Bitmap Preview)> pending = [];
-    private string transcript = "";
     private ChatConnection? connection;
     private CancellationTokenSource? running;
     private bool closed, selecting, configuring;
@@ -202,7 +201,7 @@ public partial class QuestionWindow : Window
                 try
                 {
                     var next = ChatConnection.Create(address.Text ?? "", model.Text ?? "", secret.Text ?? "");
-                    if (connection != null && next != connection && (transcript.Length > 0 || queue.Count > 0))
+                    if (connection != null && next != connection && (pages[0].Length > 0 || queue.Count > 0))
                     {
                         var detail = queue.Count > 0
                             ? $"保留 {queue.Count} 条排队内容。点击继续后将按顺序发往新连接。"
@@ -215,7 +214,7 @@ public partial class QuestionWindow : Window
                     if (next != connection)
                     {
                         history.Clear();
-                        Display(transcript = "");
+                        ResetTranscript();
                     }
                     connection = next;
                     Destination.Text = next.Model + " · " + next.Address.Host;
@@ -241,7 +240,7 @@ public partial class QuestionWindow : Window
             {
                 ClearImages();
                 history.Clear();
-                Display(transcript = "");
+                ResetTranscript();
                 Draft.Clear();
                 ClearQueue();
                 RefreshActions();

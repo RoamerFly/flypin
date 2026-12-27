@@ -11,6 +11,7 @@ def run_queue(command):
     long_requests = []
     answers = []
     pages = []
+    turns = 256 if os.getenv("FLYPIN_TEST_SOAK") == "1" else 14
     release = threading.Event()
     def event(content):
         delta = {"choices":[{"delta":{"content":content}}]}
@@ -72,7 +73,7 @@ def run_queue(command):
         thread.start()
         try:
             env = dict(os.environ, FLYPIN_TEST_QUEUE_PORT=str(server.server_port))
-            subprocess.run(command, env=env, check=True, timeout=68)
+            subprocess.run(command, env=env, check=True, timeout=300 if turns > 14 else 68)
         finally:
             release.set()
             server.shutdown()
@@ -107,10 +108,10 @@ def run_queue(command):
     assert answers[2]==answers[1]+[{"role":"assistant","content":expected},{"role":"user","content":"下一问"}]
     print("PASS 16897 SSE deltas, stop, retry, full Unicode follow-up context and independent draft")
 
-    assert len(pages)==14
+    assert len(pages)==turns
     prior = []
     for index, messages in enumerate(pages,1):
         prompt = {"role":"user","content":f"问题{index}"}
         assert messages==prior[-24:]+[prompt],index
         prior.extend([prompt,{"role":"assistant","content":("中文🙂"*32+"\n")*32+f"末尾{index}"}])
-    print("PASS 14 long Unicode replies, exact rolling 12-turn context")
+    print(f"PASS {turns} long Unicode replies, exact rolling 12-turn context")

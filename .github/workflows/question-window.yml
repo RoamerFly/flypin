@@ -38,6 +38,7 @@ jobs:
       - if: runner.os != 'Linux'
         env:
           FLYPIN_TEST_CONTEXT_MENU: "1"
+          FLYPIN_TEST_SOAK: "1"
         run: python prototypes/Save/verify.py artifacts/app/${{ matrix.app }}
 
       - if: runner.os != 'Linux'
@@ -49,7 +50,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends fonts-noto-cjk python3-pil dbus-daemon libxtst6 x11-utils xvfb xauth weston ibus ibus-libpinyin python3-gi gir1.2-ibus-1.0 xdotool xclip
-          xvfb-run -a dbus-run-session -- /usr/bin/python3 -Bu prototypes/Save/verify.py artifacts/app/FlyPin.Save
+          FLYPIN_TEST_SOAK=1 xvfb-run -a dbus-run-session -- /usr/bin/python3 -Bu prototypes/Save/verify.py artifacts/app/FlyPin.Save
           /usr/bin/python3 -Bu prototypes/Save/verify_places.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_history_writers.py artifacts/app
           /usr/bin/python3 -Bu prototypes/Save/verify_ime.py artifacts/app
