@@ -39,6 +39,55 @@ func frontEditor(_ point: CGPoint) -> Bool {
     return false
 }
 
+func panelOpen() -> Bool {
+    guard app.isActive, let frame = editor(),
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
+                                                     kCGNullWindowID) as? [[String:Any]] else { return false }
+    for info in windows {
+        guard info[kCGWindowOwnerPID as String] as? Int32 == pid,
+              let box = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation:box),
+              bounds != frame, bounds.width >= 350, bounds.height >= 200 else { continue }
+        return true
+    }
+    return false
+}
+let action = CommandLine.arguments[2]
+if action == "cancel" || action == "choose" {
+    for _ in 0..<100 {
+        if panelOpen() { break }
+        Thread.sleep(forTimeInterval:0.1)
+    }
+    guard panelOpen() else { print("Missing native folder sheet", app.isActive); exit(11) }
+    func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+        guard panelOpen() else { exit(12) }
+        for down in [true,false] {
+            guard let event = CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:down) else { exit(13) }
+            event.flags = flags
+            event.post(tap:.cghidEventTap)
+        }
+        Thread.sleep(forTimeInterval:0.75)
+    }
+    Thread.sleep(forTimeInterval:0.7)
+    if action == "cancel" { key(53) }
+    else {
+        guard let folder = ProcessInfo.processInfo.environment["FLYPIN_TEST_FOLDER"],
+              FileManager.default.fileExists(atPath:folder) else { exit(14) }
+        key(5,[.maskCommand,.maskShift])
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(folder,forType:.string) else { exit(15) }
+        key(9,.maskCommand)
+        key(36)
+        if panelOpen() { key(36) }
+    }
+    for _ in 0..<80 {
+        if !panelOpen() { exit(0) }
+        Thread.sleep(forTimeInterval:0.1)
+    }
+    print("Native folder sheet did not close")
+    exit(16)
+}
+
 // Closing a second application process can leave Finder active. Pump AppKit
 // notifications and click the exposed title bar before sending an editor action.
 app.activate(options: [])
@@ -76,6 +125,7 @@ func target(_ rect: CGRect) -> CGPoint {
     switch CommandLine.arguments[2] {
     case "recent": point = CGPoint(x:rect.maxX-210, y:rect.minY+188)
     case "favorite": point = CGPoint(x:rect.maxX-62, y:rect.minY+188)
+    case "relink": point = CGPoint(x:rect.maxX-265, y:rect.maxY-95)
     case "save": point = CGPoint(x:rect.maxX-145, y:rect.maxY-42)
     case "close": point = CGPoint(x:rect.minX+14, y:rect.minY+14)
     default: exit(2)

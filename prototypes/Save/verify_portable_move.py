@@ -257,3 +257,73 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
     assert ET.parse(xml).findtext("LastFolder")==b and sample.read_bytes()==original
     assert not list(profile.glob("*.tmp"))
     print("PASS two native editor processes, merged favorites, latest folder and read-only profile retry")
+
+    def choose(app, destination=None):
+        click(app,"relink")
+        if sys.platform=="darwin":
+            sp.run([helper,str(app.pid),"choose" if destination else "cancel"],
+                   env=dict(os.environ,FLYPIN_TEST_FOLDER=str(destination or "")),check=True,timeout=35)
+            return
+        import ctypes as c
+        from ctypes import wintypes as w
+        ui = c.WinDLL("user32")
+        ui.GetForegroundWindow.restype = ui.GetDlgItem.restype = w.HWND
+        ui.SendMessageW.restype = c.c_ssize_t
+        def picker():
+            hwnd = w.HWND(ui.GetForegroundWindow())
+            pid = w.DWORD()
+            ui.GetWindowThreadProcessId(hwnd,c.byref(pid))
+            name = c.create_unicode_buffer(256)
+            ui.GetClassNameW(hwnd,name,256)
+            if pid.value==app.pid and name.value=="#32770":
+                ui.GetWindowTextW(hwnd,name,256)
+                if "选择新目录" in name.value:
+                    return hwnd
+        wait_for(picker,app)
+        dialog = picker()
+        if destination:
+            # The Shell folder picker has a file-name edit and an IDOK button.
+            wait_for(lambda: ui.GetDlgItem(dialog,1152),app)
+            edit = w.HWND(ui.GetDlgItem(dialog,1152))
+            assert ui.SendMessageW(edit,0xC,0,c.c_wchar_p(str(destination)))
+            time.sleep(.4)
+        assert picker().value==dialog.value
+        button = w.HWND(ui.GetDlgItem(dialog,1 if destination else 2))
+        assert button.value and ui.IsWindowEnabled(button)
+        assert ui.PostMessageW(button,0xF5,0,0)
+        wait_for(lambda: not ui.IsWindow(dialog),app)
+
+    missing = profile/"旧路径"
+    new = profile/"新目录 含空格"
+    new.mkdir()
+    entry = "env/data/旧路径"
+    old = f"""<ImageSaveHistory><LastFolder>{entry}</LastFolder><LastFormat>.jpg</LastFormat>
+        <Recent><string>{entry}</string></Recent>
+        <Favorites><string>{entry}</string></Favorites></ImageSaveHistory>""".encode()
+    xml.write_bytes(old)
+    expected_path = "env/data/新目录 含空格"
+    def linked():
+        doc = profile_snapshot(xml)
+        return all([node.text for node in doc.findall(key)]==[expected_path]
+                   for key in ("LastFolder","Recent/string","Favorites/string"))
+    with editor(sample) as app:
+        click(app,"recent")
+        time.sleep(.6)
+        choose(app)
+        time.sleep(.6)
+        assert xml.read_bytes()==old and not list(profile.glob("*.bak"))
+        print("PASS cancelled native folder picker kept profile intact")
+        choose(app,new)
+        wait_for(linked,app)
+        backup, = profile.glob("image-save.xml.*.bak")
+        assert backup.read_bytes()==old and not missing.exists()
+    with editor(sample) as app:
+        click(app,"save")
+        wait_for(lambda: len(list(new.glob("FlyPin_*.jpg")))==1,app)
+    saved, = new.glob("FlyPin_*.jpg")
+    with Image.open(saved) as img:
+        img.load()
+        assert img.size==(117,79) and img.format=="JPEG"
+        assert all(abs(a-b)<=4 for a,b in zip(img.getpixel((50,35)),(220,55,30)))
+    assert linked() and backup.read_bytes()==old and not missing.exists() and sample.read_bytes()==original
+    print("PASS native picker relink, backup, restart and JPEG export")

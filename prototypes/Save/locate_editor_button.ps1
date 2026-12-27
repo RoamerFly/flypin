@@ -1,4 +1,4 @@
-﻿param([long]$Handle, [int]$OwnerId, [ValidateSet('favorite','save','recent')][string]$Action)
+﻿param([long]$Handle, [int]$OwnerId, [ValidateSet('favorite','save','recent','relink')][string]$Action)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for disposable CI desktops' }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
@@ -10,7 +10,7 @@ $control = if ($Action -eq 'recent') { [System.Windows.Automation.ControlType]::
 $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     $control)
-$labels = if ($Action -eq 'recent') { @('Recent','收藏和最近目录') } elseif ($Action -eq 'save') { @('Save', '保存') } else { @('Favorite', '收藏', '取消收藏') }
+$labels = if ($Action -eq 'recent') { @('Recent','收藏和最近目录') } elseif ($Action -eq 'relink') { @('Relink','重新定位目录…') } elseif ($Action -eq 'save') { @('Save', '保存') } else { @('Favorite', '收藏', '取消收藏') }
 for ($i=0; $i -lt 50; $i++) {
     $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
     $seen = @()
