@@ -1,4 +1,4 @@
-﻿param([long]$Handle, [int]$OwnerId, [ValidateSet('favorite','save')][string]$Action)
+﻿param([long]$Handle, [int]$OwnerId, [ValidateSet('favorite','save','recent')][string]$Action)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for disposable CI desktops' }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
@@ -6,10 +6,11 @@ Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Dis
 [void][DisplayMode]::SetProcessDPIAware()
 $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Handle)
 if ($root.Current.ProcessId -ne $OwnerId) { throw 'Not the test application' }
+$control = if ($Action -eq 'recent') { [System.Windows.Automation.ControlType]::ComboBox } else { [System.Windows.Automation.ControlType]::Button }
 $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    [System.Windows.Automation.ControlType]::Button)
-$labels = if ($Action -eq 'save') { @('Save', '保存') } else { @('Favorite', '收藏', '取消收藏') }
+    $control)
+$labels = if ($Action -eq 'recent') { @('Recent','收藏和最近目录') } elseif ($Action -eq 'save') { @('Save', '保存') } else { @('Favorite', '收藏', '取消收藏') }
 for ($i=0; $i -lt 50; $i++) {
     $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
     $seen = @()

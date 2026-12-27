@@ -1,5 +1,6 @@
 """Move an unmodified self-contained app and its profile between real process launches."""
 import os
+import contextlib
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -28,16 +29,16 @@ def windows_click(app, action):
     from ctypes import wintypes as w
     ui = c.WinDLL("user32")
     ui.SetProcessDPIAware()
-    ui.FindWindowW.restype = ui.GetForegroundWindow.restype = w.HWND
-    ui.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
-    ui.GetDpiForWindow.argtypes = [w.HWND]
+    ui.FindWindowExW.restype = ui.GetForegroundWindow.restype = w.HWND
+    ui.FindWindowExW.argtypes = [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]
 
     def editor():
-        hwnd = ui.FindWindowW(None, "FlyPin  ·  保存图片")
-        if hwnd:
+        hwnd = None
+        while hwnd := ui.FindWindowExW(None, hwnd, None, "FlyPin  ·  保存图片"):
             pid = w.DWORD()
             ui.GetWindowThreadProcessId(w.HWND(hwnd), c.byref(pid))
-            return hwnd if pid.value == app.pid else None
+            if pid.value == app.pid:
+                return hwnd
 
     wait_for(editor, app)
     hwnd = w.HWND(editor())
@@ -65,6 +66,12 @@ def windows_click(app, action):
     ui.mouse_event(2,0,0,0,0)
     time.sleep(.08)
     ui.mouse_event(4,0,0,0,0)
+    if action=="recent":
+        for code in (0x28,0x0D):
+            time.sleep(.3)
+            assert ui.GetForegroundWindow()==hwnd.value
+            ui.keybd_event(code,0,0,0)
+            ui.keybd_event(code,0,2,0)
 
 
 def click(app, action):
@@ -134,3 +141,90 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
                 assert all(abs(a-b)<=4 for a,b in zip(img.getpixel((50,35)),(220,55,30)))
         print("PASS portable process",stage+1,"favorite",bool(expected),"JPEG count",stage+1)
         previous = folder
+
+    @contextlib.contextmanager
+    def editor(picture):
+        with sp.Popen([first/binary.name,picture],cwd=root) as app:
+            try:
+                yield app
+                click(app,"close")
+                assert app.wait(timeout=12)==0
+            finally:
+                if app.poll() is None:
+                    app.terminate()
+
+    @contextlib.contextmanager
+    def deny_creation(directory):
+        # Only modify this test's newly created empty child directories.
+        assert directory.parent==profile and not list(directory.iterdir())
+        if sys.platform=="win32":
+            sid = sp.check_output(["powershell.exe","-NoProfile","-Command",
+                                   "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
+                                  text=True,creationflags=sp.CREATE_NO_WINDOW).strip()
+            assert sid.startswith("S-1-")
+            sp.run(["icacls",directory,"/deny",f"*{sid}:(WD)"],check=True)
+        else:
+            directory.chmod(0o555)
+        try:
+            try:
+                (directory/"must-not-exist").touch()
+                raise AssertionError("Expected an unwritable export folder")
+            except PermissionError:
+                pass
+            yield
+        finally:
+            if sys.platform=="win32":
+                sp.run(["icacls",directory,"/remove:d","*"+sid],check=True)
+            else:
+                directory.chmod(0o755)
+
+    def check_png(directory,size,color):
+        result, = directory.glob("FlyPin_*.png")
+        with Image.open(result) as img:
+            img.load()
+            assert img.format=="PNG" and img.size==size and img.convert("RGB").getpixel((22,22))==color
+        assert not list(directory.glob("*.tmp"))
+
+    left, right = profile/"主窗口", profile/"第二窗口"
+    left.mkdir()
+    right.mkdir()
+    fresh = root/"另一张.png"
+    Image.new("RGB",(93,62),(32,115,88)).save(fresh)
+    a,b = "env/data/主窗口","env/data/第二窗口"
+    baseline = f"""<ImageSaveHistory><LastFolder>{a}</LastFolder>
+        <Recent><string>{b}</string></Recent></ImageSaveHistory>""".encode()
+    xml.write_bytes(baseline)
+    with editor(sample) as primary:
+        with deny_creation(left):
+            click(primary,"save")
+            time.sleep(1)
+            assert not list(left.iterdir()) and xml.read_bytes()==baseline
+        print("PASS read-only export left no partial files or history writes")
+        with editor(fresh) as secondary:
+            click(secondary,"recent")
+            click(secondary,"favorite")
+            wait_for(lambda: favorites()==[b],secondary)
+            click(secondary,"save")
+            wait_for(lambda: len(list(right.glob("FlyPin_*.png")))==1,secondary)
+            check_png(right,(93,62),(32,115,88))
+            assert primary.poll() is None
+        click(primary,"favorite")
+        wait_for(lambda: favorites()==[a,b],primary)
+        assert ET.parse(xml).findtext("LastFolder")==b
+        before = xml.read_bytes()
+        protected = xml if sys.platform=="win32" else profile
+        mode = protected.stat().st_mode
+        protected.chmod(0o444 if sys.platform=="win32" else 0o555)
+        try:
+            click(primary,"save")
+            wait_for(lambda: len(list(left.glob("FlyPin_*.png")))==1,primary)
+            time.sleep(.7)
+            check_png(left,(117,79),(220,55,30))
+            assert xml.read_bytes()==before
+        finally:
+            protected.chmod(mode)
+        click(primary,"favorite")
+        wait_for(lambda: favorites()==[b],primary)
+    assert ET.parse(xml).findtext("LastFolder")==b and sample.read_bytes()==original
+    assert not list(profile.glob("*.tmp"))
+    print("PASS two native editor processes, merged favorites, latest folder and read-only profile retry")

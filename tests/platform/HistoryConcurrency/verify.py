@@ -62,6 +62,23 @@ with tempfile.TemporaryDirectory(prefix="FlyPin 历史 ") as temp:
     run("seed")
     assert not list(data.glob("*.tmp"))
     print("PASS busy writer preserved XML and lock reusable")
+    (data/"held").unlink()
+    (data/"release").unlink()
+    before = xml.read_bytes()
+    with sp.Popen([*launch,"hold"],cwd=data) as holder:
+        wait_for(data/"held",holder)
+        holder.kill()
+        assert holder.wait(timeout=10)!=0
+    assert xml.read_bytes()==before
+    run("seed")
+    print("PASS interrupted writer released lock, previous XML intact")
+    if os.name=="nt":
+        xml.chmod(0o444)
+        try:
+            run("reject")
+        finally:
+            xml.chmod(0o666)
+        print("PASS read-only XML on Windows")
     if os.name=="posix" and os.geteuid()!=0:
         (data/"image-save.xml.lock").unlink()
         data.chmod(0o555)

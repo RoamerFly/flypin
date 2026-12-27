@@ -31,6 +31,7 @@ guard let rect = editor(), app.isActive else { print("No active FlyPin editor");
 print("editor", rect)
 let point: CGPoint
 switch CommandLine.arguments[2] {
+case "recent": point = CGPoint(x:rect.maxX-210, y:rect.minY+188)
 case "favorite": point = CGPoint(x:rect.maxX-62, y:rect.minY+188)
 case "save": point = CGPoint(x:rect.maxX-145, y:rect.maxY-42)
 case "close": point = CGPoint(x:rect.minX+14, y:rect.minY+14)
@@ -43,4 +44,15 @@ for kind: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
     event.setIntegerValueField(.mouseEventClickState, value:1)
     event.post(tap:.cghidEventTap)
     Thread.sleep(forTimeInterval:0.12)
+}
+
+if CommandLine.arguments[2] == "recent" {
+    for key: CGKeyCode in [125, 36] {
+        Thread.sleep(forTimeInterval:0.3)
+        guard app.isActive else { exit(6) }
+        for down in [true,false] {
+            guard let event = CGEvent(keyboardEventSource:nil, virtualKey:key, keyDown:down) else { exit(7) }
+            event.post(tap:.cghidEventTap)
+        }
+    }
 }
