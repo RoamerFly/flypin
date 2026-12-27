@@ -315,7 +315,14 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
         assert xml.read_bytes()==old and not list(profile.glob("*.bak"))
         print("PASS cancelled native folder picker kept profile intact")
         choose(app,new)
-        wait_for(linked,app)
+        try:
+            wait_for(linked,app)
+        except TimeoutError:
+            doc = profile_snapshot(xml)
+            print("Expected portable child",new,"actual entries",
+                  [node.text for key in ("LastFolder","Recent/string","Favorites/string")
+                   for node in doc.findall(key)],"backup",len(list(profile.glob("*.bak"))))
+            raise
         backup, = profile.glob("image-save.xml.*.bak")
         assert backup.read_bytes()==old and not missing.exists()
     with editor(sample) as app:

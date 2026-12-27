@@ -86,16 +86,6 @@ if action == "cancel" || action == "choose" {
         send(code,false,flags)
         if flags.contains(.maskCommand) { send(55,false,[]) }
         RunLoop.current.run(until:Date(timeIntervalSinceNow:0.75))
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
-                                                   kCGNullWindowID) as? [[String:Any]] ?? []
-        for info in windows {
-            guard let owner = info[kCGWindowOwnerPID as String] as? Int32,
-                  owner == pid || NSRunningApplication(processIdentifier:owner)?.bundleIdentifier ==
-                  "com.apple.appkit.xpc.openAndSavePanelService",
-                  let box = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation:box), bounds.width >= 150 else { continue }
-            print("After key", code, "owner",owner,bounds)
-        }
     }
     Thread.sleep(forTimeInterval:0.7)
     if action == "cancel" { key(53) }
@@ -108,6 +98,12 @@ if action == "cancel" || action == "choose" {
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.setString(folder + "/",forType:.string) else { exit(15) }
         key(9,.maskCommand)
+        key(0,.maskCommand)
+        NSPasteboard.general.clearContents()
+        key(8,.maskCommand)
+        let pasted = NSPasteboard.general.string(forType:.string)
+        print("Go to Folder matches requested path", pasted == folder + "/", pasted?.count ?? 0)
+        key(124)
         // Allow the Go to Folder sheet to finish resolving path completions.
         Thread.sleep(forTimeInterval:1.5)
         key(36)
