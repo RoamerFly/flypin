@@ -125,7 +125,7 @@ public partial class SaveWindow : Window
             e.Handled = true;
             CaptureScreen(this, e);
         };
-        Closed += (_, _) => { closed = true; preview?.Dispose(); source?.Dispose(); };
+        Closed += (_, _) => { closed = true; folderPicker?.Cancel(); preview?.Dispose(); source?.Dispose(); };
     }
 
     internal void Report(string message)
@@ -150,11 +150,9 @@ public partial class SaveWindow : Window
     {
         try
         {
-            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions {
-                Title = "选择保存目录"
-            });
-            using var selected = folders.FirstOrDefault();
-            if (selected?.TryGetLocalPath() is string path) Folder.Text = path;
+            var previous = CurrentFolder;
+            var path = await PickFolder("选择保存目录");
+            if (!closed && path != null && FolderComparer.Equals(CurrentFolder, previous)) Folder.Text = path;
         }
         catch (Exception ex) { Report(ex.Message); }
     }

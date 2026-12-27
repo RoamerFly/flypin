@@ -6,6 +6,31 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     private string? missingPlace;
+    private CancellationTokenSource? folderPicker;
+
+    private async Task<string?> PickFolder(string title)
+    {
+        if (folderPicker != null || closed) return null;
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        folderPicker = lifetime;
+        try
+        {
+            if (DesktopCapture.UsesPortal)
+            {
+                var result = await FolderPortal.Choose(title, lifetime.Token);
+                if (result.Available || closed) return result.Folder;
+            }
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
+            using var selected = folders.FirstOrDefault();
+            return selected?.TryGetLocalPath();
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            if (!closed) Report("目录选择已超时，请重试。");
+            return null;
+        }
+        finally { folderPicker = null; }
+    }
 
     private const string MissingNotice = "目录不可用。点“重新定位目录”更新收藏和记录，或点“更改”另选保存位置。";
 
@@ -31,11 +56,8 @@ public partial class SaveWindow
         if (missingPlace is not { } old || !FolderComparer.Equals(old, CurrentFolder)) return;
         try
         {
-            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions {
-                Title = "选择新目录，更新收藏和保存记录"
-            });
-            using var selected = folders.FirstOrDefault();
-            if (!closed && selected?.TryGetLocalPath() is string path) ReplacePlace(old, path);
+            var path = await PickFolder("选择新目录，更新收藏和保存记录");
+            if (!closed && path != null) ReplacePlace(old, path);
         }
         catch (Exception ex) { Report("未更新目录记录。" + ex.Message); }
     }
