@@ -81,7 +81,7 @@ def windows_click(app, action):
 
 def click(app, action):
     if sys.platform=="darwin":
-        sp.run([helper,str(app.pid),action],check=True,timeout=23)
+        sp.run([helper,str(app.pid),action],check=True,timeout=35)
     else:
         windows_click(app,action)
 

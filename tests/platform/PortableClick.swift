@@ -25,11 +25,14 @@ for _ in 0..<150 {
 }
 guard editor() != nil else { print("Timed out waiting for FlyPin editor"); exit(3) }
 guard let app = NSRunningApplication(processIdentifier: pid) else { print("No AppKit process"); exit(4) }
-func exposed(_ point: CGPoint) -> Bool {
+// Compare application windows at the editor's normal window level. WindowServer
+// also lists system overlays (including non-interactive surfaces) above apps.
+func frontEditor(_ point: CGPoint) -> Bool {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                 kCGNullWindowID) as? [[String: Any]] else { return false }
     for info in list {
-        guard let box = info[kCGWindowBounds as String] as? NSDictionary,
+        guard info[kCGWindowLayer as String] as? Int == 0,
+              let box = info[kCGWindowBounds as String] as? NSDictionary,
               let frame = CGRect(dictionaryRepresentation:box), frame.contains(point) else { continue }
         return info[kCGWindowOwnerPID as String] as? Int32 == pid
     }
@@ -42,7 +45,7 @@ app.activate(options: [])
 RunLoop.current.run(until: Date(timeIntervalSinceNow:1))
 if !app.isActive, let frame = editor() {
     let title = CGPoint(x:frame.midX, y:frame.minY+14)
-    guard exposed(title) else { print("FlyPin title is covered"); exit(8) }
+    guard frontEditor(title) else { print("FlyPin title is covered"); exit(8) }
     for kind: CGEventType in [.mouseMoved,.leftMouseDown,.leftMouseUp] {
         guard let event = CGEvent(mouseEventSource:nil, mouseType:kind, mouseCursorPosition:title,
                                   mouseButton:.left) else { exit(9) }
@@ -73,7 +76,7 @@ func readyFrame() -> CGRect? {
     var last: CGRect?
     var stable = 0
     for _ in 0..<80 {
-        if let frame = editor(), app.isActive, exposed(target(frame)) {
+        if let frame = editor(), app.isActive, frontEditor(target(frame)) {
             stable = last == frame ? stable + 1 : 1
             last = frame
             if stable >= 5 { return frame }
@@ -91,10 +94,10 @@ guard let rect = readyFrame() else {
 let point = target(rect)
 print("editor", pid, rect, point)
 for kind: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    guard app.isActive, editor() == rect, exposed(point),
+    guard app.isActive, editor() == rect, frontEditor(point),
           let event = CGEvent(mouseEventSource:nil, mouseType:kind, mouseCursorPosition:point,
                               mouseButton:.left) else {
-        print("Lost test target", kind.rawValue, app.isActive, String(describing:editor()), exposed(point))
+        print("Lost test target", kind.rawValue, app.isActive, String(describing:editor()), frontEditor(point))
         exit(10)
     }
     event.setIntegerValueField(.mouseEventClickState, value:1)
