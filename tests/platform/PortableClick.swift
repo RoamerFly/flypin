@@ -25,8 +25,37 @@ for _ in 0..<150 {
 }
 guard editor() != nil else { print("Timed out waiting for FlyPin editor"); exit(3) }
 guard let app = NSRunningApplication(processIdentifier: pid) else { print("No AppKit process"); exit(4) }
+func exposed(_ point: CGPoint) -> Bool {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                kCGNullWindowID) as? [[String: Any]] else { return false }
+    for info in list {
+        guard let box = info[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation:box), frame.contains(point) else { continue }
+        return info[kCGWindowOwnerPID as String] as? Int32 == pid
+    }
+    return false
+}
+
+// Closing a second application process can leave Finder active. Pump AppKit
+// notifications and click the exposed title bar before sending an editor action.
 app.activate(options: [])
-Thread.sleep(forTimeInterval: 1)
+RunLoop.current.run(until: Date(timeIntervalSinceNow:1))
+if !app.isActive, let frame = editor() {
+    let title = CGPoint(x:frame.midX, y:frame.minY+14)
+    guard exposed(title) else { print("FlyPin title is covered"); exit(8) }
+    for kind: CGEventType in [.mouseMoved,.leftMouseDown,.leftMouseUp] {
+        guard let event = CGEvent(mouseEventSource:nil, mouseType:kind, mouseCursorPosition:title,
+                                  mouseButton:.left) else { exit(9) }
+        event.setIntegerValueField(.mouseEventClickState, value:1)
+        event.post(tap:.cghidEventTap)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow:0.12))
+    }
+    for _ in 0..<30 {
+        if app.isActive { break }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow:0.1))
+    }
+    print("refocused exposed editor",app.isActive)
+}
 guard let rect = editor(), app.isActive else { print("No active FlyPin editor"); exit(5) }
 print("editor", rect)
 let point: CGPoint
@@ -38,7 +67,7 @@ case "close": point = CGPoint(x:rect.minX+14, y:rect.minY+14)
 default: exit(2)
 }
 for kind: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    guard app.isActive, editor() == rect,
+    guard app.isActive, editor() == rect, exposed(point),
           let event = CGEvent(mouseEventSource:nil, mouseType:kind, mouseCursorPosition:point,
                               mouseButton:.left) else { fatalError("Lost test target") }
     event.setIntegerValueField(.mouseEventClickState, value:1)
