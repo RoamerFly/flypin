@@ -32,7 +32,19 @@ public class ImageSaveHistory
 
     internal static ImageSaveHistory Load()
     {
-        try { return Read(FilePath); }
+        var path = FilePath;
+        try { return Read(path); }
+        catch (IOException)
+        {
+            // A concurrent replacement can briefly make the destination unavailable.
+            // Wait for a writer already using this profile, then reopen the final name.
+            if (File.Exists(path + ".lock"))
+            {
+                try { using (Acquire(path)) return Read(path); }
+                catch { }
+            }
+            return new ImageSaveHistory();
+        }
         catch { return new ImageSaveHistory(); }
     }
 

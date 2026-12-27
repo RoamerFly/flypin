@@ -18,8 +18,13 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform not in ("win32", "
 def wait_for(test, app):
     for _ in range(150):
         assert app.poll() is None, app.returncode
-        if test():
-            return
+        try:
+            if test():
+                return
+        except (FileNotFoundError, PermissionError):
+            # An independent reader can observe a Windows replace in progress.
+            # A persistent failure still fails the wait and all final XML checks.
+            pass
         time.sleep(.1)
     raise TimeoutError("Expected FlyPin window or saved data")
 

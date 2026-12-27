@@ -32,6 +32,31 @@ class Program
         var file = Path.Combine(Portable.Data, "image-save.xml");
         var id = args.Single();
         var view = ImageSaveHistory.Load();
+        if (id == "reader")
+        {
+            File.WriteAllText("reader-ready", "");
+            Wait("replacing");
+            File.WriteAllText("reading", "");
+            var reopened = ImageSaveHistory.Load();
+            Check(reopened.LastFolder == "initial" && reopened.Favorites.SequenceEqual(new[] { "initial" }),
+                "Reader opened an empty profile during replacement");
+            return 0;
+        }
+        if (id == "replace")
+        {
+            using (File.Open(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                File.Move(file, file + ".old");
+                try
+                {
+                    File.WriteAllText("replacing", "");
+                    Wait("reading");
+                    Thread.Sleep(70);
+                }
+                finally { File.Move(file + ".old", file); }
+            }
+            return 0;
+        }
         if (id == "seed")
         {
             view.Favorites.Add("initial");

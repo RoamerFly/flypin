@@ -30,6 +30,12 @@ with tempfile.TemporaryDirectory(prefix="FlyPin 历史 ") as temp:
 
     run("seed")
     seed = xml.read_bytes()
+    with sp.Popen([*launch,"reader"],cwd=data) as reader:
+        wait_for(data/"reader-ready",reader)
+        run("replace")
+        assert reader.wait(timeout=10)==0
+    assert xml.read_bytes()==seed
+    print("PASS concurrent reader waited for replacement and restored history")
     for attempt in range(3):
         xml.write_bytes(seed)
         with contextlib.ExitStack() as cleanup:

@@ -85,7 +85,11 @@ with server("old") as old, server("new") as new, sp.Popen(["./FlyPin.Save",sampl
 
         connect(old)
         focus("截图问答")
-        draft("第一问")
+        draft()
+        keys(*"nihao","space")
+        keys(*"ce","Escape")
+        keys("Return",*"shijie","space")
+        assert selected()=="你好\n世界" and not old.events
         send()
         wait(old,1)
         keys("F1")
@@ -96,7 +100,10 @@ with server("old") as old, server("new") as new, sp.Popen(["./FlyPin.Save",sampl
         ui.button(1,0)
         ui.flush(.6)
         focus("截图问答")
-        draft("第二问")
+        draft()
+        keys(*"shijie","space")
+        keys(*"ce","Escape")
+        assert selected()=="世界" and len(old.events)==1
         keys("ctrl+Return")
         draft("第三问")
         ui.click(x+w-145,y+h-38)
@@ -107,12 +114,13 @@ with server("old") as old, server("new") as new, sp.Popen(["./FlyPin.Save",sampl
         assert all(key=="Bearer fixture-only" for key,_ in old.events)
         first,second = [event["messages"] for _,event in old.events]
         assert len(first)==1 and second[:-1]==first+[{"role":"assistant","content":"old1"}]
-        assert first[0]["content"][0]["text"]=="第一问"
+        assert first[0]["content"][0]["text"]=="你好\n世界"
         retry = second[-1]
-        assert retry["content"][0]["text"]=="第二问" and len(retry["content"])==2
+        assert retry["content"][0]["text"]=="世界" and len(retry["content"])==2
         assert first[0]["content"][1]!=retry["content"][1]
         draft()
         assert selected()=="未提交的草稿"
+        print("PASS libpinyin in multiline draft and after F1, candidate cancelled, exact payload")
         print("PASS F1 while receiving, ordered images, 503 paused the queue, separate draft")
         connect(new)
         dw,dh,dx,dy = focus("切换模型")
