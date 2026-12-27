@@ -95,14 +95,29 @@ if action == "cancel" || action == "choose" {
         // Slash opens Go to Folder. Replace that initial slash with the full path.
         key(44)
         key(0,.maskCommand)
-        NSPasteboard.general.clearContents()
-        guard NSPasteboard.general.setString(folder + "/",forType:.string) else { exit(15) }
-        key(9,.maskCommand)
+        // Type directly in the focused Go to Folder field. The remote panel
+        // may ignore pasteboard changes made by a background helper.
+        for char in folder + "/" {
+            guard panelOpen() else { exit(12) }
+            let units = Array(String(char).utf16)
+            for down in [true,false] {
+                guard let event = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:down) else { exit(13) }
+                event.flags = []
+                event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
+                event.post(tap:.cghidEventTap)
+            }
+            Thread.sleep(forTimeInterval:0.018)
+        }
+        Thread.sleep(forTimeInterval:0.6)
         key(0,.maskCommand)
         NSPasteboard.general.clearContents()
         key(8,.maskCommand)
         let pasted = NSPasteboard.general.string(forType:.string)
         print("Go to Folder matches requested path", pasted == folder + "/", pasted?.count ?? 0)
+        guard pasted == folder + "/" || pasted == folder else {
+            print("Refusing to confirm a different folder", pasted?.prefix(12) ?? "")
+            exit(15)
+        }
         key(124)
         // Allow the Go to Folder sheet to finish resolving path completions.
         Thread.sleep(forTimeInterval:1.5)
