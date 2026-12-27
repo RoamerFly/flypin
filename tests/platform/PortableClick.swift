@@ -115,10 +115,13 @@ if action == "cancel" || action == "choose" {
         key(8,.maskCommand)
         let pasted = NSPasteboard.general.string(forType:.string)
         // The panel may copy paths containing spaces in shell-quoted form.
-        let matches = [folder,folder + "/"].contains { path in
-            pasted == path || pasted == "'" + path + "'" ||
-                pasted == path.replacingOccurrences(of:" ",with:"\\ ")
+        var candidates: Set<String> = []
+        for path in [folder,folder + "/"] {
+            candidates.insert(path)
+            candidates.insert("'" + path + "'")
+            candidates.insert(path.replacingOccurrences(of:" ",with:"\\ "))
         }
+        let matches = candidates.contains(pasted ?? "")
         print("Go to Folder matches requested path", matches, pasted?.count ?? 0)
         guard matches else {
             print("Refusing to confirm a different folder", String(reflecting:pasted), "requested",folder)
