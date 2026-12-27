@@ -75,19 +75,36 @@ if action == "cancel" || action == "choose" {
     }
     func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
         guard panelOpen() else { exit(12) }
-        for down in [true,false] {
-            guard let event = CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:down) else { exit(13) }
-            event.flags = flags
+        func send(_ vk: CGKeyCode, _ down: Bool, _ mask: CGEventFlags) {
+            guard let event = CGEvent(keyboardEventSource:nil,virtualKey:vk,keyDown:down) else { exit(13) }
+            event.flags = mask
             event.post(tap:.cghidEventTap)
+            Thread.sleep(forTimeInterval:0.07)
         }
-        Thread.sleep(forTimeInterval:0.75)
+        if flags.contains(.maskCommand) { send(55,true,.maskCommand) }
+        send(code,true,flags)
+        send(code,false,flags)
+        if flags.contains(.maskCommand) { send(55,false,[]) }
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:0.75))
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
+                                                   kCGNullWindowID) as? [[String:Any]] ?? []
+        for info in windows {
+            guard let owner = info[kCGWindowOwnerPID as String] as? Int32,
+                  owner == pid || NSRunningApplication(processIdentifier:owner)?.bundleIdentifier ==
+                  "com.apple.appkit.xpc.openAndSavePanelService",
+                  let box = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation:box), bounds.width >= 150 else { continue }
+            print("After key", code, "owner",owner,bounds)
+        }
     }
     Thread.sleep(forTimeInterval:0.7)
     if action == "cancel" { key(53) }
     else {
         guard let folder = ProcessInfo.processInfo.environment["FLYPIN_TEST_FOLDER"],
               FileManager.default.fileExists(atPath:folder) else { exit(14) }
-        key(5,[.maskCommand,.maskShift])
+        // Slash opens Go to Folder. Replace that initial slash with the full path.
+        key(44)
+        key(0,.maskCommand)
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.setString(folder + "/",forType:.string) else { exit(15) }
         key(9,.maskCommand)

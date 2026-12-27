@@ -261,8 +261,11 @@ with tempfile.TemporaryDirectory(prefix="FlyPin-") as temp:
     def choose(app, destination=None):
         click(app,"relink")
         if sys.platform=="darwin":
-            sp.run([helper,str(app.pid),"choose" if destination else "cancel"],
-                   env=dict(os.environ,FLYPIN_TEST_FOLDER=str(destination or "")),check=True,timeout=35)
+            result = sp.run([helper,str(app.pid),"choose" if destination else "cancel"],
+                            env=dict(os.environ,FLYPIN_TEST_FOLDER=str(destination or "")),timeout=40)
+            if result.returncode:
+                print("Picker failed, recorded folder:",profile_snapshot(xml).findtext("LastFolder"))
+                result.check_returncode()
             return
         import ctypes as c
         from ctypes import wintypes as w
