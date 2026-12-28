@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -52,11 +53,12 @@ public partial class SaveWindow
     // spinner takes up more width than the entire 72px quality field.
     private static Grid SaveStepper(NumericUpDown field)
     {
-        var cell = new Grid { ColumnDefinitions = new("*,17"), Height=24, VerticalAlignment=VerticalAlignment.Top };
+        var cell = new Grid { ColumnDefinitions = new("*,17"), Height=23, Margin=new(0,1,0,0),
+            VerticalAlignment=VerticalAlignment.Top };
         field.ShowButtonSpinner=false;
         field.FontSize=12;
         field.MinHeight=field.MinWidth=0;
-        field.Padding=new Thickness(3,0);
+        field.Padding=new Thickness(2,0);
         field.VerticalContentAlignment=VerticalAlignment.Center;
         field.HorizontalAlignment=HorizontalAlignment.Stretch;
         field.CornerRadius=new(0);
@@ -99,6 +101,15 @@ public partial class SaveWindow
             };
         }
         Step(1); Step(-1);
+        // NumericUpDown can omit its outer stroke when its own spinner is
+        // hidden. Draw one frame around the edit field and the stacked keys.
+        var outline=Place(cell,new Border { BorderThickness=new(1), IsHitTestVisible=false },span:2);
+        void Stroke() => outline.BorderBrush=field.IsKeyboardFocusWithin ? Brush.Parse("#147259") :
+            field.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark ? Brush.Parse("#608583") : Brush.Parse("#A5A9B0");
+        field.GotFocus+=(_,_)=>Stroke();
+        field.LostFocus+=(_,_)=>Stroke();
+        field.ActualThemeVariantChanged+=(_,_)=>Stroke();
+        Stroke();
         return cell;
     }
 
@@ -173,8 +184,8 @@ public partial class SaveWindow
         var view = Place(left,new Border { Margin=new(3), Padding=new(10), Child=PreviewArea });
         view.Bind(BackgroundProperty,view.GetResourceObservable("FlyPinField"));
         PreviewArea.Bind(Panel.BackgroundProperty,PreviewArea.GetResourceObservable("FlyPinField"));
-        var tools = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7,
-            Margin = new Thickness(3,5,0,0) }, row: 1);
+        var tools = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+            Margin = new Thickness(7,9,0,0) }, row: 1);
         void AddTool(string name, Action click)
         {
             var tool = ClassicButton(name, click);
@@ -188,7 +199,7 @@ public partial class SaveWindow
         tools.Children.Add(Crop);
         AddTool("还原", () => ResetSize(this, new RoutedEventArgs()));
         AddTool("适应窗口", FitClassicPreview);
-        var info = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new(6,0) }, row: 2);
+        var info = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new(6,0,0,10) }, row: 2);
         (Info.Parent as Panel)?.Children.Remove(Info);
         info.Children.Add(Info);
         Info.TextWrapping = TextWrapping.NoWrap;
@@ -208,10 +219,17 @@ public partial class SaveWindow
         void StyleSaveInput(TextBox field)
         {
             field.CornerRadius=new(10);
+            field.SelectionBrush=Brush.Parse("#0078D7");
+            field.SelectionForegroundBrush=Brushes.White;
+            void FocusEdge() => field.BorderBrush=field.IsKeyboardFocusWithin ? Brush.Parse("#14684F") :
+                field.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark ? Brush.Parse("#39635F") : Brush.Parse("#9AB9AE");
+            field.GotFocus+=(_,_)=>FocusEdge();
+            field.LostFocus+=(_,_)=>FocusEdge();
+            field.ActualThemeVariantChanged+=(_,_)=>FocusEdge();
+            FocusEdge();
             field.Padding=new(7,4);
             field.VerticalContentAlignment=VerticalAlignment.Center;
             field.Bind(BackgroundProperty,field.GetResourceObservable("FlyPinField"));
-            field.Bind(BorderBrushProperty,field.GetResourceObservable("FlyPinEdge"));
         }
         savePlaces = new WrapPanel { Orientation = Orientation.Horizontal };
         Place(right, new ScrollViewer { Content = savePlaces, IsTabStop=false }, row: 2);
@@ -245,11 +263,42 @@ public partial class SaveWindow
         }
         Units.Margin = new(0);
         Place(dimensions, Units, 2);
+        // Retain the actual checkbox for Space, Tab, automation and binding.
+        // The reference uses a 13-pixel mark on a wider clickable label.
+        Locked.MinHeight=0;
+        Locked.Height=24;
+        Locked.VerticalAlignment=VerticalAlignment.Top;
+        Locked.Margin=new(0,4,0,0);
+        Locked.Template=new FuncControlTemplate<CheckBox>((box,scope)=>
+        {
+            var layout=new Grid { ColumnDefinitions=new("13,*"), ColumnSpacing=5, Background=Brushes.Transparent };
+            var tick=new Avalonia.Controls.Shapes.Path
+            {
+                Data=Geometry.Parse("M 2,5 L 4.5,8 L 9,3"), StrokeThickness=1.3, Stroke=Brushes.White
+            };
+            var square=Place(layout,new Border { Width=13, Height=13, UseLayoutRounding=false, CornerRadius=new(2),
+                VerticalAlignment=VerticalAlignment.Center, BorderThickness=new(1), Child=tick });
+            var label=Place(layout,ClassicText(box.Content?.ToString() ?? ""),1);
+            label.Bind(TextBlock.ForegroundProperty,box.GetResourceObservable("FlyPinLight"));
+            void Paint()
+            {
+                bool on=box.IsChecked==true;
+                tick.IsVisible=on;
+                var blue=Brush.Parse(box.IsPointerOver ? "#00589F" : "#0067C0");
+                square.BorderBrush=on ? blue : Brush.Parse("#808080");
+                square.Background=on ? blue : Brushes.Transparent;
+            }
+            box.IsCheckedChanged+=(_,_)=>Paint();
+            box.PointerEntered+=(_,_)=>Paint();
+            box.PointerExited+=(_,_)=>Paint();
+            Paint();
+            return layout;
+        });
         Place(right, Locked, row: 7);
         var quality = Place(right, new Grid { ColumnDefinitions = new("76,72,*"), Margin = new(0,6,0,0) }, row: 8);
         var caption = Place(quality, ClassicText("JPEG 质量"));
         caption.VerticalAlignment=VerticalAlignment.Top;
-        caption.Margin=new(4,3,0,0);
+        caption.Margin=new(6,3,0,0);
         JpegQuality.Width=double.NaN;
         Place(quality, SaveStepper(JpegQuality), 1);
         Avalonia.Automation.AutomationProperties.SetName(JpegQuality,"JPEG 质量");
@@ -366,14 +415,14 @@ public partial class SaveWindow
         {
             var name = FolderComparer.Equals(path,desktop) ? "桌面" : Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
             var button = ClassicButton(string.IsNullOrEmpty(name) ? path : name, () => UseSavePlace(path));
-            button.MaxWidth = 160; button.MinWidth = 72; button.Margin = new(3,2);
+            button.MaxWidth = 160; button.MinWidth = 73; button.Height=26; button.MinHeight=26; button.Margin = new(3,8,5,2);
             ToolTip.SetTip(button, path);
             button.ContextMenu = SavePlaceMenu(path, preferred);
             savePlaces.Children.Add(button);
         }
         var add = ClassicButton("添加目录", AddPlace);
         add.ContextMenu = SavePlaceMenu(null, preferred);
-        add.Margin = new(3,2);
+        add.Height=26; add.MinHeight=26; add.Margin = new(3,8,5,2);
         savePlaces.Children.Add(add);
     }
 

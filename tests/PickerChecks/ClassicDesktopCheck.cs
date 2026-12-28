@@ -49,6 +49,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "region-tools" => host.VerifyRegionTools(Root),
                     "settings-detail" => host.VerifySettingsInteraction(Root),
                     "glyphs" => RegionPicker.CheckLanguageIcons(),
+                    "save-look" => host.CheckSaveLook(),
                     "relink-place" => host.CheckRelinkPlace(),
                     "save-transform" => host.CheckSaveTransform(app),
                     "size-preview" => host.CheckSizePreview(app),
@@ -565,6 +566,7 @@ public partial class SaveWindow
         await dialog.pendingPreview;
         await Capture(dialog,"save");
         await task;
+        if (Environment.GetEnvironmentVariable("FLYPIN_GALLERY_WINDOW")=="save") return;
 
         ShowPreferences();
         await Task.Delay(200);

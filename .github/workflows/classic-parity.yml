@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-output-${{ github.ref }}
+  group: flypin-parity-controls-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.31'
+  FLYPIN_VERSION: '0.0.32'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -23,18 +23,18 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: xcode-27
+            runner: macos-15
             package: true
-            mac: 'format-files relink-place save-transform size-preview'
+            mac: 'save-look explicit-save marked-handoff selection-exit question-capture save-path save-retry save-crop layout-long'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'format-files relink-place save-transform size-preview'
+            mac: 'save-look'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'format-files relink-place save-transform size-preview'
-            wayland: 'format-files relink-place save-transform size-preview'
+            x11: 'save-look'
+            wayland: 'save-look'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -110,22 +110,6 @@ jobs:
             export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
             python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
           '
-      - name: Independently decode the new saved files
-        if: always() && !cancelled()
-        run: |
-          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/classic-decoder" Pillow==11.3.0
-          export PYTHONPATH="$RUNNER_TEMP/classic-decoder"
-          fail=0
-          if [[ "$RID" == "linux-x64" ]]; then displays="x11 wayland"; else displays="$RID"; fi
-          for display in $displays; do
-            if python3 -Bu tests/PickerChecks/format_pixels.py "artifacts/parity/$display/format-files"; then
-              echo "::notice title=$display decoded::PASS"
-            else
-              echo "::error title=$display decoded::Check independent raster or PDF readback"
-              fail=1
-            fi
-          done
-          exit "$fail"
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6

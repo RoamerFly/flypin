@@ -13,6 +13,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RegionCaptionCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ShortcutLifecycleCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TrayDeliveryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SaveLookCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RelinkPlaceCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SaveTransformCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SizePreviewCase.cs" />
