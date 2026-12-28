@@ -169,6 +169,17 @@ internal sealed partial class PinWindow : Window
             if (!editingForSave && shadowEnabled) view.BoxShadow = PinGlow(RenderScaling);
         };
         WireView(view);
+        // Without a window manager (Xvfb), opening a pin need not activate
+        // it. Avalonia can use the first arrow to establish keyboard focus
+        // before the window's bubbling KeyDown handler gets that key.
+        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+            AddHandler(KeyDownEvent, (_,e) =>
+            {
+                if (bitmap == null || paths != null || editingForSave || Editing || cropping != null ||
+                    view.ContextMenu?.IsOpen == true || e.KeyModifiers != KeyModifiers.None ||
+                    e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down)) return;
+                e.Handled = AppearanceKey(e);
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         KeyDown += (_, e) => {
             if (editingForSave)
             {

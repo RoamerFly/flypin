@@ -163,7 +163,10 @@ internal sealed partial class PinWindow
     {
         long now = Environment.TickCount64;
         bool x11 = OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal;
-        var from = x11 && requestedPosition is { } pending && now-lastPositionRequest<400 ? pending : Position;
+        // A queued move has not been sent to X11 yet, regardless of the
+        // elapsed time (e.g. while the UI thread was busy).
+        var from = x11 && requestedPosition is { } pending &&
+            (positionQueued || now-lastPositionRequest<400) ? pending : Position;
         var target = new PixelPoint(from.X + (key==Key.Left ? -1 : key==Key.Right ? 1 : 0),
             from.Y + (key==Key.Up ? -1 : key==Key.Down ? 1 : 0));
         if (x11)

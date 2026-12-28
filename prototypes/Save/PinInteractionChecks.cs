@@ -194,6 +194,9 @@ internal sealed partial class PinWindow
                 async Task AwaitMove(PixelPoint target)
                 {
                     if (DesktopCapture.UsesPortal) return;
+                    if (OperatingSystem.IsLinux())
+                        check(requestedPosition==target,
+                            $"X11 combined arrow input before dispatch ({requestedPosition}, expected {target})");
                     for (int i=0; i<40 && Position!=target; i++) await Task.Delay(15);
                 }
                 Press(Key.Right);

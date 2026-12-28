@@ -61,18 +61,25 @@ internal sealed partial class RegionPicker
                 Math.Abs(list.Bounds.Width-305)<1 && Math.Abs(edit.ClientSize.Width-540)<1 &&
                 Math.Abs(edit.ClientSize.Height-414)<1,"classic 19 actions in 540x414 editor");
             using var pointer = new Pointer(475,PointerType.Mouse,true);
+            // Avalonia 12 interprets pointer coordinates in the presentation root.
+            // On Wayland the decorated client Window can start below that root.
+            var root = list.GetPresentationSource()?.RootVisual ?? throw new IOException("No layout editor root");
             var first = (ListBoxItem)list.Items[0]!;
-            var a = first.TranslatePoint(new Point(63,14),edit)!.Value;
-            var b = ((ListBoxItem)list.Items[3]!).TranslatePoint(new Point(71,16),edit)!.Value;
-            first.RaiseEvent(new PointerPressedEventArgs(first,pointer,edit,a,1,
+            var fourth = (ListBoxItem)list.Items[3]!;
+            var a = first.TranslatePoint(new Point(63,14),root)!.Value;
+            var b = fourth.TranslatePoint(new Point(71,16),root)!.Value;
+            first.RaiseEvent(new PointerPressedEventArgs(first,pointer,root,a,1,
                 new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
             var captured = pointer.Captured?.GetType().Name;
-            list.RaiseEvent(new PointerEventArgs(PointerMovedEvent,list,pointer,edit,b,2,
-                new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0));
-            list.RaiseEvent(new PointerReleasedEventArgs(list,pointer,edit,b,3,
+            var move = new PointerEventArgs(PointerMovedEvent,list,pointer,root,b,2,
+                new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0);
+            var hit = move.GetPosition(fourth);
+            list.RaiseEvent(move);
+            int whileHeld = list.SelectedIndex;
+            list.RaiseEvent(new PointerReleasedEventArgs(list,pointer,root,b,3,
                 new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
-            Check(list.SelectedIndex==3 && placement.SelectedIndex==0,
-                $"drag first row to fourth before release (index {list.SelectedIndex}, mode {placement.SelectedIndex}, {a} to {b}, row {first.Bounds.Height}, captured {captured})");
+            Check(whileHeld==3 && list.SelectedIndex==3 && placement.SelectedIndex==0,
+                $"drag first row to fourth before release (held {whileHeld}, index {list.SelectedIndex}, mode {placement.SelectedIndex}, {a} to {b}, fourth hit {hit}, row {first.Bounds.Height}, captured {captured})");
             Click(ButtonFor(edit,"上移"));
             Check(list.SelectedIndex==2,"up follows selected action");
             Click(ButtonFor(edit,"下移"));
