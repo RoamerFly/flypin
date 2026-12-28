@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-ui-${{ github.ref }}
+  group: flypin-parity-ui-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[intel-package]') }}
   cancel-in-progress: false
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -93,4 +93,60 @@ jobs:
         with:
           name: classic-proof-${{ matrix.rid }}
           path: artifacts/parity/
+          retention-days: 7
+  intel-package:
+    name: Intel Mac native package and pending checks
+    if: contains(github.event.head_commit.message, '[intel-package]')
+    runs-on: macos-26-intel
+    timeout-minutes: 32
+    env:
+      FLYPIN_VERSION: '0.0.19'
+      FLYPIN_BUILD_ONLY: '1'
+      PACKAGE_REVISION: a00a57ea84dde9a6a380c69c5f9735e208dc6c45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ env.PACKAGE_REVISION }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Native Intel build at the exact same revision as Windows and ARM
+        run: |
+          test "$(git rev-parse HEAD)" = "$PACKAGE_REVISION"
+          bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop osx-x64
+      - name: Save unsigned internal package
+        uses: actions/upload-artifact@v6
+        with:
+          name: classic-build-osx-x64
+          path: artifacts/ci-desktop/osx-x64/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Check pending archive and quick-save interactions
+        if: always() && !cancelled()
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
+            -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          mkdir -p artifacts/parity
+          git rev-parse HEAD > artifacts/parity/revision.txt
+          python3 tests/PickerChecks/classic_native.py osx-x64 archive quick
+      - name: Check installed history filtering and local question queue
+        if: always() && !cancelled()
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_MAC_CASES: 'F05-history,F08-queue'
+        run: bash scripts/ci/mac-acceptance.sh osx-x64
+      - name: Save evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: classic-proof-osx-x64
+          path: |
+            artifacts/parity/
+            artifacts/acceptance/
+            artifacts/ci-macos-evidence/
           retention-days: 7
