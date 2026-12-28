@@ -20,6 +20,22 @@ public partial class SaveWindow
         }
     }
 
+    private static Task<SKBitmap?> CaptureFrame(PixelRect area, bool fixture, CancellationToken cancel)
+    {
+#if CLASSIC_NATIVE
+        if (testCaptureSource != null) return testCaptureSource(area, cancel);
+#endif
+        return DesktopCapture.Grab(area,fixture,cancel);
+    }
+
+    private Task PublishSelection(byte[] png)
+    {
+#if CLASSIC_NATIVE
+        if (testCaptureOutput != null) return testCaptureOutput(png);
+#endif
+        return PinWindow.PublishBitmap(this,png);
+    }
+
     private static SKBitmap RenderSelectedPixels(SKBitmap part, CaptureShape? shape, PinMark[] marks)
     {
         using var masked = shape?.Apply(part);

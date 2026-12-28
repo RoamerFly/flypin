@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-// Test-only entry point. Never registers global shortcuts or installs a tray icon.
+// Test-only entry point. Only x11-flow registers its hotkey in a dedicated CI Xvfb session.
 // Run on an isolated native desktop with a fresh directory, no real documents.
 internal sealed class ClassicDesktopCheck : Application
 {
@@ -48,6 +48,12 @@ internal sealed class ClassicDesktopCheck : Application
                     "pin-detail" => host.VerifyPinInteraction(Root),
                     "region-tools" => host.VerifyRegionTools(Root),
                     "settings-detail" => host.VerifySettingsInteraction(Root),
+                    "glyphs" => RegionPicker.CheckLanguageIcons(),
+                    "tray-delivery" => host.CheckTrayDelivery(app,false),
+                    "x11-flow" => host.CheckTrayDelivery(app,true),
+                    "modal-retake" => host.CheckModalRetake(Root),
+                    "nested-cursor" => RegionPicker.CheckNestedCursor(app),
+                    "shortcut-life" => host.VerifyShortcutLifecycle(Root),
                     "nested" => host.VerifyNestedLayers(Root),
                     "text-delivery" => host.VerifyTextDelivery(Root),
                     "scroll-finish" => host.VerifyScrollCompletion(Root),
@@ -57,6 +63,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "keys" => RegionPicker.CheckRestoredKeys(app,timeout.Token),
                     "captions" => RegionPicker.CheckClassicCaptions(),
                     "edges" => RegionPicker.CheckClassicEdges(app),
+                    "upgrade-release" => RegionPicker.CheckUpgradedRelease(app),
                     "ratios" => RegionPicker.CheckClassicRatios(),
                     "canvas" => RegionPicker.CheckClassicCanvas(app),
                     "masks" => RegionPicker.CheckClassicMasks(app),

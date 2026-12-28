@@ -94,22 +94,34 @@ public partial class SaveWindow
                 // surface. Offer only our own dialog, without any desktop snap targets.
                 limit.Token.ThrowIfCancellationRequested();
                 desktop = null;
-                double scale = screen.Scaling;
-                var pixels = new PixelSize((int)Math.Ceiling(dialog.Bounds.Width * scale),
-                    (int)Math.Ceiling(dialog.Bounds.Height * scale));
-                DesktopCapture.CheckImageSize(pixels.Width, pixels.Height);
-                using var view = new RenderTargetBitmap(pixels, new Vector(96 * scale, 96 * scale));
-                view.Render(dialog);
-                using var output = new MemoryStream();
-                view.Save(output, new PngBitmapEncoderOptions());
-                output.Position = 0;
-                return SkiaSharp.SKBitmap.Decode(output) ?? throw new IOException("无法读取弹窗内容。");
+                return RenderDialog(dialog, screen.Scaling);
             }
         }
         using var frame = await ReadFrame();
         if (frame == null || !dialog.IsVisible) return false;
+        return await SelectDialogRegion(dialog, frame, screen.Bounds, desktop, cancel, PinWindow.PublishBitmap);
+    }
+
+    private static SkiaSharp.SKBitmap RenderDialog(Window dialog, double scale)
+    {
+        // A save error can change the layout just before F1 is pressed.
+        dialog.UpdateLayout();
+        var pixels = new PixelSize((int)Math.Ceiling(dialog.Bounds.Width * scale),
+            (int)Math.Ceiling(dialog.Bounds.Height * scale));
+        DesktopCapture.CheckImageSize(pixels.Width, pixels.Height);
+        using var view = new RenderTargetBitmap(pixels, new Vector(96 * scale, 96 * scale));
+        view.Render(dialog);
+        using var output = new MemoryStream();
+        view.Save(output, new PngBitmapEncoderOptions());
+        output.Position = 0;
+        return SkiaSharp.SKBitmap.Decode(output) ?? throw new IOException("无法读取弹窗内容。");
+    }
+
+    private static async Task<bool> SelectDialogRegion(Window dialog, SkiaSharp.SKBitmap frame,
+        PixelRect display, PixelRect? desktop, CancellationToken cancel, Func<Window, byte[], Task> publish)
+    {
         CaptureShape? shape = null;
-        var region = await RegionPicker.Select(frame, screen.Bounds, revoked: cancel,
+        var region = await RegionPicker.Select(frame, display, revoked: cancel,
             picked: value => shape = value, desktop: desktop);
         cancel.ThrowIfCancellationRequested();
         if (region is not PixelRect r || !dialog.IsVisible) return false;
@@ -118,7 +130,7 @@ public partial class SaveWindow
             throw new IOException("截图选区不可用。");
         using var masked = shape?.Apply(part);
         using var png = (masked ?? part).Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        await PinWindow.PublishBitmap(dialog, png.ToArray());
+        await publish(dialog, png.ToArray());
         return true;
     }
 

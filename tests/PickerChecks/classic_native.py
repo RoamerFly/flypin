@@ -7,7 +7,7 @@ import sys
 display, *suites = sys.argv[1:]
 if display not in ("x11", "wayland", "osx-arm64", "osx-x64") or not suites:
     raise SystemExit("Choose platform and explicit cases")
-if not set(suites) <= {"ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+if not set(suites) <= {"tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display
@@ -36,6 +36,10 @@ for case in suites:
             raise RuntimeError("probe returned " + str(probe.returncode))
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         failed.append(case)
+        status = directory / "checks.txt"
+        if status.is_file():
+            progress = status.read_text(encoding="utf-8").splitlines()
+            print(f"::notice title={display} {case} progress::{len(progress)} checks, last {progress[-1:]}")
         detail = directory / "error.txt"
         reason = str(error)
         if detail.is_file():

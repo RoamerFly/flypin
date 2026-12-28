@@ -9,6 +9,37 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
+    internal static async Task CheckLanguageIcons()
+    {
+        var path = Environment.GetEnvironmentVariable("FLYPIN_CLASSIC_SAMPLE");
+        using Bitmap sample = !string.IsNullOrEmpty(path) ? new Bitmap(path) :
+            new RenderTargetBitmap(new PixelSize(1024,544),new Vector(96,96));
+        var p = new RegionPicker(sample,_=>throw new IOException("icon check dispatched output")) {
+            Focusable=true,picked=_=>{},regionAction=_=>{},primary=RegionAction.Copy,
+            recalled=new PixelRect(61,100,873,295)
+        };
+        var window = new Window { Content=p.Surface(),Width=1024,Height=544,WindowDecorations=WindowDecorations.None };
+        window.Show();
+        try
+        {
+            p.UpdateActionBar();
+            await Snap(window,"language-icons");
+            var ocr = (Avalonia.Controls.Shapes.Path)p.toolButtons[RegionAction.Ocr].Content!;
+            var translate = (Avalonia.Controls.Shapes.Path)p.toolButtons[RegionAction.Translate].Content!;
+            Check(ocr.Data!.Bounds == new Rect(2,2,18,18) && ocr.StrokeThickness == 1.5 &&
+                  ocr.RenderTransform == null && ocr.StrokeLineCap == Avalonia.Media.PenLineCap.Flat,
+                  "F01-21 original text scan brackets span 18 pixels without the standard icon scale");
+            var pen = new Avalonia.Media.Pen(translate.Stroke,translate.StrokeThickness);
+            bool OnLine(double x, double y) => translate.Data!.StrokeContains(pen,new Point(x,y));
+            Check(OnLine(1,6) && OnLine(6,1) && OnLine(6,11) && OnLine(4,4) && OnLine(6,6) &&
+                  !OnLine(13,5) && OnLine(5,13) && OnLine(5,18) && OnLine(15,11) && OnLine(15,17),
+                  "F01-21 translate globe and two scripts share a single vector icon");
+            Check(p.Child is Border b && b.CornerRadius == new CornerRadius(12),
+                  "F01-21 runtime toolbar region retains 1.0.1 radius");
+        }
+        finally { window.Close(); }
+    }
+
     internal static async Task CheckClassicCaptions()
     {
         var path = Environment.GetEnvironmentVariable("FLYPIN_CLASSIC_SAMPLE");

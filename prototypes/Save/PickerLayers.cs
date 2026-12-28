@@ -16,7 +16,8 @@ internal sealed partial class RegionPicker
     // Re-render the authorized image and picker in source pixels. Never make a
     // second desktop/portal request or include letterboxing in the result.
     internal sealed class Layers(Action<Action?> register, ShortcutBinding? captureKey,
-        Func<bool> registered, string? portalLabel = null) : IDisposable
+        Func<bool> registered, string? portalLabel = null,
+        Func<PixelRect,PixelSize,DesktopCapture.LayerPointer?>? readPointer = null) : IDisposable
     {
         internal Layers(Action<Action?> register) : this(register, ShortcutBinding.Parse(ShortcutProfile.Defaults[0]), () => false) { }
 
@@ -65,12 +66,24 @@ internal sealed partial class RegionPicker
             RenderTargetBitmap? surface = null;
             try
             {
+                // Like 1.0.1 CreateSelector, freeze the pointer before rendering
+                // the parent, including when the pointer is over its toolbar.
+                using var pointer = parent.guides.NestedCaptureCursor && canvas.physicalBounds is PixelRect desktop
+                    ? (readPointer ?? DesktopCapture.ReadLayerPointer)(desktop,size) : null;
                 surface = new RenderTargetBitmap(size,new Vector(96,96));
                 using (var dc = surface.CreateDrawingContext())
                 using (dc.PushTransform(Matrix.CreateTranslation(-area.X,-area.Y) *
                     Matrix.CreateScale(size.Width/area.Width,size.Height/area.Height)))
                 {
-                    parent.DrawPicker(dc, true);
+                    // SnapshotLayer included the visible selection controls,
+                    // guides, magnifier and hover caption, not just final ink.
+                    var previous = parent.virtualFrom;
+                    try
+                    {
+                        if (!parent.guides.NestedCaptureCursor) parent.virtualFrom = null;
+                        parent.DrawPicker(dc, false);
+                    }
+                    finally { parent.virtualFrom = previous; }
                     // Nested captures should be able to document the visible controls, too.
                     if (parent.Child is { IsVisible: true } bar && bar.Bounds.Width > 0 && bar.Bounds.Height > 0)
                     {
@@ -81,9 +94,8 @@ internal sealed partial class RegionPicker
                         controls.Render(bar);
                         dc.DrawImage(controls,bar.Bounds);
                     }
-                    if (parent.guides.NestedCaptureCursor && parent.hasPointer && area.Contains(parent.cursor))
-                        DrawCrosshair(dc, parent.cursor);
                 }
+                pointer?.Paint(surface);
                 var child = new RegionPicker(surface,accept) { Focusable = true, depth = stack.Count+1, picked = parent.picked };
                 parent.FinishSelectionDrag(adjust: true);
                 parent.ReleasePreview();
@@ -97,21 +109,6 @@ internal sealed partial class RegionPicker
                 parent.layerWarning = "再次截图失败。" + error.Message;
                 parent.InvalidateVisual();
             }
-        }
-
-        // The selector uses a cross cursor. Reproduce its hotspot without
-        // querying the desktop or drawing selection guides into the image.
-        private static void DrawCrosshair(DrawingContext drawing, Point point)
-        {
-            void Stroke(Pen pen)
-            {
-                drawing.DrawLine(pen, point.WithX(point.X - 10), point.WithX(point.X - 2));
-                drawing.DrawLine(pen, point.WithX(point.X + 2), point.WithX(point.X + 10));
-                drawing.DrawLine(pen, point.WithY(point.Y - 10), point.WithY(point.Y - 2));
-                drawing.DrawLine(pen, point.WithY(point.Y + 2), point.WithY(point.Y + 10));
-            }
-            Stroke(new Pen(Brushes.Black, 3));
-            Stroke(new Pen(Brushes.White, 1));
         }
 
         internal void Pop(Action<RegionPicker> display)

@@ -11,7 +11,12 @@
     <Compile Include="$(MSBuildThisFileDirectory)RegionRecallCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionMouseCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionCaptionCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ShortcutLifecycleCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TrayDeliveryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ModalRetakeCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)NestedCursorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionEdgeCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionUpgradeCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionRatioCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionCanvasCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionMaskCase.cs" />

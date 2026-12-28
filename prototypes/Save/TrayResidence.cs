@@ -7,6 +7,15 @@ public partial class SaveWindow
 {
     private bool checkingTrayHost;
 
+    private async Task<bool> CanReturnToTray()
+    {
+#if CLASSIC_NATIVE
+        if (testCaptureTray is bool available) return available;
+#endif
+        return canReactivate && tray is { IsVisible: true } &&
+            (!OperatingSystem.IsLinux() || await HasLinuxTrayHost());
+    }
+
     // Programmatic Close includes explicit tray exit and package update handoff.
     // Do not intercept those, owner shutdown, OS shutdown or child save dialogs.
     private bool ShouldHideWorkbench(bool programmatic, WindowCloseReason reason, bool trayVisible)

@@ -149,8 +149,12 @@ internal sealed partial class RegionPicker
             RegionAction.Undo => "M3 1 V7 H9 M3 7 C13 -4 26 6 15 16 L9 21",
             RegionAction.Copy => "M2 16 V1 H11 L16 6 M7 6 H15 L20 11 V21 H7 Z M15 6 V11 H20",
             RegionAction.Pin => "M2 10 H8 L10 7 H16 L20 5 V17 L16 15 H10 L8 12 H2 M8 6 V16",
-            RegionAction.Ocr => "M3 7 V3 H7 M15 3 H19 V7 M19 15 V19 H15 M7 19 H3 V15 M7 16 L11 6 L15 16 M8 13 H14",
-            RegionAction.Translate => "M2 5 H14 M8 2 V5 M12 5 Q10 13 3 16 M5 8 Q7 12 10 14 M11 19 L15.5 9 L20 19 M12.5 16 H18.5",
+            // Aurora.SoftButton.DrawTextScan uses an unscaled 18 × 18 frame centered in the button.
+            RegionAction.Ocr => "M2 6 V2 H6 M16 2 H20 V6 M20 16 V20 H16 M6 20 H2 V16 M7 16 L11 6 L15 16 M9 12 H13",
+            // The classic translation button combines a globe, a Latin A and a character.
+            RegionAction.Translate => "M1 6 A5 5 0 1 0 11 6 A5 5 0 1 0 1 6 M1 6 H11 " +
+                "M6 1 C3 3 3 9 6 11 C9 9 9 3 6 1 M2 21 L5 13 L8 21 M3 18 H7 " +
+                "M15 9 V11 M10 14 V11 H20 V14 M12 14 H18 L15 16 V21 H13 M10 17 H20",
             RegionAction.Ask => "M1 2 H21 V16 H8 L3 21 V16 H1 Z",
             RegionAction.QuickSave => "M3 3 H16 L19 6 V19 H3 Z M7 3 V9 H14 V3 M7 19 V13 H15 V19",
             RegionAction.Save => "M11 1 V16 M5 10 L11 16 L17 10 M5 21 H17",
@@ -163,13 +167,15 @@ internal sealed partial class RegionPicker
             RegionAction.Print => "M5 7 V2 H17 V7 M5 16 H2 V7 H20 V16 H17 M5 13 H17 V20 H5 Z",
             _ => "M3 11 h0.5 M11 11 h0.5 M19 11 h0.5"
         };
+        bool scan = kind == RegionAction.Ocr;
         return new Avalonia.Controls.Shapes.Path
         {
             Data = StreamGeometry.Parse(path), Width = 22, Height = 22, Stretch = Stretch.None,
-            Stroke = InkForeground, StrokeThickness = kind == null ? 2 : 1.15,
+            Stroke = InkForeground, StrokeThickness = scan ? 1.5 : kind == null ? 2 : 1.15,
             RenderTransformOrigin = new RelativePoint(.5,.5,RelativeUnit.Relative),
-            RenderTransform = new ScaleTransform(.82,.82),
-            StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round
+            RenderTransform = scan ? null : new ScaleTransform(.82,.82),
+            StrokeLineCap = scan ? PenLineCap.Flat : PenLineCap.Round,
+            StrokeJoin = scan ? PenLineJoin.Miter : PenLineJoin.Round
         };
     }
 

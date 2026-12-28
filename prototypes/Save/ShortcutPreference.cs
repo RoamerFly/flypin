@@ -8,6 +8,11 @@ public partial class SaveWindow
 {
     private const string RetryShortcutLabel = "重新注册快捷键";
     private Dictionary<ShortcutBinding,int> bindings = new();
+    private bool shortcutProfileRead;
+    private Func<Window,ShortcutBinding,Action,GlobalShortcut> bindShortcut = GlobalShortcut.Bind;
+#if CLASSIC_NATIVE
+    private Func<int,bool>? interceptShortcut { get; set; }
+#endif
     private readonly Dictionary<ShortcutBinding,GlobalShortcut> registered = new();
     private GlobalShortcut? shortcut => registered.GetValueOrDefault(new("F1",0));
     private readonly DispatcherTimer fullscreenTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
@@ -50,10 +55,12 @@ public partial class SaveWindow
 
     // Only the primary editor owns the desktop shortcut. The saved choice
     // stays enabled while an external fullscreen application owns the key.
-    internal void SetupShortcut(bool owner)
+    internal void SetupShortcut(bool owner) => SetupShortcut(owner, DesktopCapture.UsesPortal);
+
+    private void SetupShortcut(bool owner, bool portal)
     {
-        GlobalF1.IsVisible = owner && !DesktopCapture.UsesPortal;
-        if (owner && canReactivate && DesktopCapture.UsesPortal) SetupWaylandShortcuts();
+        GlobalF1.IsVisible = owner && !portal;
+        if (owner && canReactivate && portal) SetupWaylandShortcuts();
         if (!GlobalF1.IsVisible) return;
         if (GlobalF1.ContextMenu is { } menu)
         {
@@ -61,17 +68,16 @@ public partial class SaveWindow
             retry.Click += (_, _) => Report(RetryShortcuts());
             menu.Items.Add(retry);
         }
-        try { bindings = ShortcutProfile.Parse(ShortcutProfile.Read(Portable.Data)); }
-        catch (Exception error) { Report("快捷键读取失败，请重新设置。" + error.Message); }
+        ReadShortcutProfile();
         PauseFullscreen.IsVisible = true;
         PauseFullscreen.IsChecked = PauseFullscreen.IsVisible && ReadSwitch("pause-fullscreen", "全屏暂停");
         GlobalF1.IsChecked = ReadSwitch("global-f1", "全局 F1");
         try
         {
             if (!File.Exists(Path.Combine(Portable.Data,"pause-fullscreen")))
-                PauseFullscreen.IsChecked = HistorySettings.LegacyValue(Portable.Data,"PauseFullscreen") == "true";
+                PauseFullscreen.IsChecked = HistorySettings.LegacyValue(Portable.Data,"PauseFullscreen")?.Trim() is "true" or "1";
             if (!File.Exists(Path.Combine(Portable.Data,"global-f1")) && bindings.Count > 0)
-                GlobalF1.IsChecked = HistorySettings.LegacyValue(Portable.Data,"Hotkeys") switch
+                GlobalF1.IsChecked = HistorySettings.LegacyValue(Portable.Data,"Hotkeys")?.Trim() switch
                 {
                     null => canReactivate, // A fresh desktop profile. Detached checks must not grab shortcuts.
                     "true" or "1" => true,
@@ -119,8 +125,36 @@ public partial class SaveWindow
         return new(Register, null, () => false);
     }
 
+    private void ReadShortcutProfile()
+    {
+        shortcutProfileRead = true;
+        try { bindings = ShortcutProfile.Parse(ShortcutProfile.Read(Portable.Data)); }
+        catch (Exception error) { Report("快捷键读取失败，请重新设置。" + error.Message); }
+    }
+
+    // Do not dispatch an editor KeyDown twice when the same native hotkey
+    // is already registered. Detached editors can still use the saved keys.
+    private bool TryLocalShortcut(Avalonia.Input.KeyEventArgs e)
+    {
+        if (closed || EditingShortcut) return false;
+        if (!shortcutProfileRead && bindings.Count == 0) ReadShortcutProfile();
+        foreach (var (key, index) in bindings)
+        {
+            if (!key.Matches(e)) continue;
+            if (!registered.ContainsKey(key) && !ShouldPause) InvokeShortcut(index);
+            return true;
+        }
+        return false;
+    }
+
     private void InvokeShortcut(int index)
     {
+        // Alt+1 while choosing a delay must not start a screenshot of the
+        // setup dialog. F1 remains available for an intentional recapture.
+        if (index == 2 && (capturing || CaptureDialog != null)) return;
+#if CLASSIC_NATIVE
+        if (interceptShortcut?.Invoke(index) == true) return;
+#endif
         if (index is 0 or 2 or 5)
         {
             ActivateDesktop(index == 0 ? DesktopAction.Capture : index == 2 ? DesktopAction.Custom : DesktopAction.Copy);
@@ -141,7 +175,7 @@ public partial class SaveWindow
     private GlobalShortcut RegisterBinding(ShortcutBinding key)
     {
         GlobalShortcut? registration = null;
-        registration = GlobalShortcut.Bind(this,key,() => {
+        registration = bindShortcut(this,key,() => {
             if (closed || registration == null || registered.GetValueOrDefault(key) != registration ||
                 !bindings.TryGetValue(key,out int action)) return;
             if (EditingShortcut) return;
@@ -191,7 +225,7 @@ public partial class SaveWindow
 
     private string RetryShortcuts()
     {
-        if (closed || !GlobalF1.IsVisible || DesktopCapture.UsesPortal)
+        if (closed || !GlobalF1.IsVisible)
             return "请使用系统快捷键命令。";
         if (GlobalF1.IsChecked != true) return "全局快捷键已关闭。请在托盘取消勾选“禁用全局快捷键”。";
         if (bindings.Count == 0) return "尚未设置快捷键。请先设置并保存。";

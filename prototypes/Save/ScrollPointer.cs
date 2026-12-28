@@ -51,6 +51,8 @@ internal sealed class ScrollPointer : IDisposable
     internal void Clear() { image?.Dispose(); image = null; }
     public void Dispose() => Clear();
 
+    internal static (PixelPoint, SKBitmap)? ReadX11(PixelRect target) => XPointer.Read(target);
+
     private static class XPointer
     {
         [StructLayout(LayoutKind.Sequential)]

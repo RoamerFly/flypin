@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Avalonia.Input;
+using FlyPin.Core;
 
 namespace FlyPin.Desktop;
 
@@ -32,6 +34,18 @@ internal readonly record struct ShortcutBinding(string Key, uint Mods)
         }
     }
 
+    internal bool Matches(KeyEventArgs e)
+    {
+        var name = Key.Length == 1 && char.IsDigit(Key[0]) ? "D" + Key : Key;
+        if (!Enum.TryParse<Avalonia.Input.Key>(name,true,out var key) || e.Key != key) return false;
+        var modifiers = KeyModifiers.None;
+        if ((Mods & 1) != 0) modifiers |= KeyModifiers.Alt;
+        if ((Mods & 2) != 0) modifiers |= KeyModifiers.Control;
+        if ((Mods & 4) != 0) modifiers |= KeyModifiers.Shift;
+        if ((Mods & 8) != 0) modifiers |= KeyModifiers.Meta;
+        return e.KeyModifiers == modifiers;
+    }
+
     internal static ShortcutBinding? Parse(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
@@ -49,7 +63,9 @@ internal readonly record struct ShortcutBinding(string Key, uint Mods)
             else
             {
                 if (key != null || part == "") throw new InvalidDataException("每项只能填写一个主键。");
-                key = part switch { "SNAPSHOT" => "PRINTSCREEN", "RETURN" => "ENTER", "ESC" => "ESCAPE",
+                // WinForms accepts D0–D9 in addition to bare top-row digits.
+                key = part switch { ['D', >= '0' and <= '9'] => part[1..],
+                    "SNAPSHOT" => "PRINTSCREEN", "RETURN" => "ENTER", "ESC" => "ESCAPE",
                     "PRIOR" => "PAGEUP", "NEXT" => "PAGEDOWN", _ => part };
             }
         }
@@ -96,8 +112,8 @@ internal static class ShortcutProfile
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
-        if (!File.Exists(Path.Combine(data,"settings.xml"))) return [.. Defaults];
-        return Fields.Select((key,i) => HistorySettings.LegacyValue(data,key) ?? Defaults[i]).ToArray();
+        var prefs = LegacyPreferences.Load(data);
+        return Fields.Select((key,i) => prefs.Value(key) ?? Defaults[i]).ToArray();
     }
 
     internal static void Write(string data,string[] values)

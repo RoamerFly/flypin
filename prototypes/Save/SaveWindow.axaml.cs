@@ -249,33 +249,13 @@ public partial class SaveWindow : Window
                 ShowGroups();
                 return;
             }
-            if (e.Key == Avalonia.Input.Key.D2 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control)
-            {
-                e.Handled = true;
-                PinCurrent(this, e);
-                return;
-            }
-            if (e.Key == Avalonia.Input.Key.D3 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control)
-            {
-                e.Handled = true;
-                InvokeShortcut(3);
-                return;
-            }
             if (e.Key == Avalonia.Input.Key.OemComma && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control && GlobalF1.IsVisible)
             {
                 e.Handled = true;
                 EditBindings(this,e);
                 return;
             }
-            if (e.Key == Avalonia.Input.Key.D1 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Alt)
-            {
-                e.Handled = true;
-                DelayScreen(this, e);
-                return;
-            }
-            if (e.Key != Avalonia.Input.Key.F1) return;
-            e.Handled = true;
-            CaptureScreen(this, e);
+            if (TryLocalShortcut(e)) e.Handled = true;
         };
         Closed += (_, _) =>
         {
@@ -702,6 +682,14 @@ public partial class SaveWindow : Window
             bool allowCombined = multiple && !OperatingSystem.IsMacOS() && !record && horizontal == null;
             bool combined = allowCombined && !DesktopCapture.UsesPortal && review == null && attachment == null &&
                 (sourceArea == null || !displays.Contains(sourceArea.Value));
+            // Workbench.NoOverlay in 1.0.1 leaves the draft in the tray.
+            // An explicit Edit action reopens it. Keep the fallback window
+            // available where the desktop has no working tray.
+            if (restore && workbench && !pinExport && !record && horizontal == null &&
+                review == null && attachment == null && fixture == null && select == null &&
+                await CanReturnToTray())
+                restore = false;
+            if (closed || selection.IsCancellationRequested) return;
             if (IsVisible) Hide();
             while (!closed)
             {
@@ -716,7 +704,7 @@ public partial class SaveWindow : Window
                     requestWheel: !record && horizontal.HasValue && allowSharedWheel) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
                 if (review != null) await review.CheckWindow(displays, false, timeout.Token);
-                using var frame = cast == null ? await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token)
+                using var frame = cast == null ? await CaptureFrame(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);
                 if (review != null) await review.CheckWindow(displays, true, timeout.Token);
                 if (frame == null || closed || selection.IsCancellationRequested) return;
@@ -937,7 +925,7 @@ public partial class SaveWindow : Window
             using (captured)
             using (var png = ChatImage.EncodePng(captured,captured.Width,captured.Height))
             {
-                await PinWindow.PublishBitmap(this,png.ToArray());
+                await PublishSelection(png.ToArray());
                 archive?.Save(ArchiveTrigger.Copy, captured);
             }
             Report("已复制截图。" + warning);
