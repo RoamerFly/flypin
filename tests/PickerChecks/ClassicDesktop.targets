@@ -2,8 +2,11 @@
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <StartupObject>FlyPin.Desktop.ClassicDesktopCheck</StartupObject>
     <OutputType>Exe</OutputType>
+    <DefineConstants>$(DefineConstants);CLASSIC_NATIVE</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)ClassicDesktopCheck.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionKeysCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TiffCase.cs" />
   </ItemGroup>
 </Project>

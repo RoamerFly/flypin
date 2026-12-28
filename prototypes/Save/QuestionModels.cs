@@ -215,6 +215,7 @@ public partial class QuestionWindow
                     RememberModel(remember.IsChecked == true ? next.Model : "");
                     if (next != connection)
                     {
+                        retryHead = false;
                         history.Clear();
                         ResetTranscript();
                         ClearInterruptedReply();

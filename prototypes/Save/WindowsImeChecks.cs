@@ -22,8 +22,17 @@ internal static class WindowsImeKeys
                 throw new IOException("Foreground, focus or modifiers changed. Input stopped.");
             byte code=checked((byte)key);
             byte scan=(byte)MapVirtualKeyW(code,0);
-            keybd_event(code,scan,0,0);
-            keybd_event(code,scan,2,0);
+            // Enter submits the question. The multiline IME fixture inserts
+            // its line break with Shift+Enter, like the classic chat editor.
+            bool shift = key == '\r' && field.AcceptsReturn;
+            byte shiftScan=(byte)MapVirtualKeyW(16,0);
+            if (shift) keybd_event(16,shiftScan,0,0);
+            try
+            {
+                keybd_event(code,scan,0,0);
+                keybd_event(code,scan,2,0);
+            }
+            finally { if (shift) keybd_event(16,shiftScan,2,0); }
             await Task.Delay(110);
         }
         await Task.Delay(320);

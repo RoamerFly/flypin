@@ -199,6 +199,13 @@ public partial class SaveWindow : Window
                 OpenImagePins(this, e);
                 return;
             }
+            if (e.Key == Avalonia.Input.Key.P && e.KeyModifiers == (Avalonia.Input.KeyModifiers.Shift |
+                (OperatingSystem.IsMacOS() ? Avalonia.Input.KeyModifiers.Meta : Avalonia.Input.KeyModifiers.Control)))
+            {
+                e.Handled = true;
+                PrintPreviewImage(this, e);
+                return;
+            }
             if (e.Key == Avalonia.Input.Key.J &&
                 (e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift) ||
                  e.KeyModifiers == (Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Shift)))

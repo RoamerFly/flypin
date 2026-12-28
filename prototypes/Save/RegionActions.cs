@@ -132,7 +132,7 @@ internal sealed partial class RegionPicker
             button.IsEnabled = Enabled(kind);
             button.Background = selected ? Brush.Parse(Dark ? "#135044" : "#CEDFD9") : Brushes.Transparent;
             button.Foreground = selected ? InkAccent : InkForeground;
-            if (button.Content is Avalonia.Controls.Shapes.Path path) path.Stroke = button.Foreground;
+            if (button.Content is Avalonia.Controls.Shapes.Path path) path.Stroke = button.IsEnabled ? button.Foreground : Brush.Parse(Dark ? "#A4C2BD" : "#657F76");
         }
     }
 
@@ -152,7 +152,7 @@ internal sealed partial class RegionPicker
             RegionAction.Translate => "M2 5 H14 M8 2 V5 M12 5 Q10 13 3 16 M5 8 Q7 12 10 14 M11 19 L15.5 9 L20 19 M12.5 16 H18.5",
             RegionAction.Ask => "M1 2 H21 V16 H8 L3 21 V16 H1 Z",
             RegionAction.QuickSave => "M3 3 H16 L19 6 V19 H3 Z M7 3 V9 H14 V3 M7 19 V13 H15 V19",
-            RegionAction.Save => "M11 1 V18 M5 12 L11 18 L17 12",
+            RegionAction.Save => "M11 1 V16 M5 10 L11 16 L17 10 M5 21 H17",
             RegionAction.Edit => "M11 6 H2 V18 H18 V11 M13 10 L21 2 M15 2 H21 V8",
             RegionAction.Scroll => "M5 8 L11 2 L17 8 M5 14 L11 20 L17 14",
             RegionAction.ScrollHorizontal => "M8 5 L2 11 L8 17 M14 5 L20 11 L14 17",
@@ -172,27 +172,97 @@ internal sealed partial class RegionPicker
         };
     }
 
+    // Layout follows SelectionToolbar.PlaceToolbar in the original desktop app.
+    // Keep both final actions together. A divider belongs to the following icon
+    // and never occupies a slot at the beginning or end of a wrapped row.
+    private sealed class SelectionButtons(bool textMode, IBrush line) : Panel
+    {
+        private readonly List<Border> dividers = new();
+
+        internal void AddDividers()
+        {
+            if (textMode) return;
+            for (int i=0; i<2; ++i)
+            {
+                var divider = new Border { Background = line, IsHitTestVisible = false };
+                dividers.Add(divider);
+                Children.Add(divider);
+            }
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            foreach (var button in Children)
+                button.Measure(new Size(Math.Max(0,availableSize.Width-10),34));
+            return LayoutBar(availableSize.Width,false);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            // The legacy measure retains four pixels after the final icon.
+            LayoutBar(finalSize.Width+1,true);
+            return finalSize;
+        }
+
+        private Size LayoutBar(double available, bool arrange)
+        {
+            double x = 5, y = 4, widest = 0;
+            int divider = 0;
+            int count = Children.Count - dividers.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var button = Children[i];
+                bool group = !textMode && button.Tag is RegionAction.Edit or null;
+                double gap = group && x > 5 ? 7 : 0;
+                double width = button.DesiredSize.Width;
+                double pair = button.Tag is RegionAction.Copy && i+1 < count &&
+                    Children[i+1].Tag is RegionAction.Cancel ? Children[i+1].DesiredSize.Width+2 : 0;
+                if (x > 5 && x+gap+width+pair+5 > Math.Max(96,available))
+                {
+                    x = 5;
+                    y += 37;
+                }
+                else if (gap > 0)
+                {
+                    x += gap;
+                    if (arrange) dividers[divider++].Arrange(new Rect(x-5,y+9,1,16));
+                }
+                if (arrange) button.Arrange(new Rect(x,y,width,34));
+                x += width+2;
+                widest = Math.Max(widest,x+2);
+            }
+            if (arrange)
+                while (divider < dividers.Count) dividers[divider++].Arrange(default);
+            return new Size(widest,y+37);
+        }
+    }
+
     private Border CreateActionBar()
     {
         toolButtons.Clear();
-        var buttons = new WrapPanel();
+        var buttons = new SelectionButtons(toolbar.TextButtons, Brush.Parse(Dark ? "#39635F" : "#9AB9AE"))
+        { UseLayoutRounding = false };
         var more = new List<Control>();
         string mod = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
 
         Button AddButton(RegionAction? kind, string label, string hint)
         {
-            if (!toolbar.TextButtons && kind is RegionAction.Edit or null)
-                buttons.Children.Add(new Border { Width = 1, Height = 23, Background = Brush.Parse("#709AB9AE"), Margin = new(3,0) });
             var button = new Button
             {
                 Content = toolbar.TextButtons ? label : ActionIcon(kind),
-                Focusable = false, Padding = new(toolbar.TextButtons ? 8 : 0, 0), Margin = new(0,0,2,0),
-                Height = 34, Width = toolbar.TextButtons ? double.NaN : 34, MinWidth = 0, MinHeight = 0,
+                Tag = kind, UseLayoutRounding = false, Focusable = false, Padding = new(toolbar.TextButtons ? 10 : 0, 0),
+                Height = 34, Width = toolbar.TextButtons ? double.NaN : 34, MinWidth = toolbar.TextButtons ? 58 : 0, MinHeight = 0,
                 HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
                 VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
-                BorderThickness = new(0), CornerRadius = new(6), Foreground = InkForeground,
+                BorderThickness = new(0), CornerRadius = new(9), Foreground = InkForeground,
                 Background = Brushes.Transparent
             };
+            if (!toolbar.TextButtons)
+            {
+                button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
+                button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(Dark ? "#1D4039" : "#DAEBE4");
+                button.Resources["ButtonBackgroundPressed"] = Brush.Parse(Dark ? "#265549" : "#C8DED5");
+            }
             AutomationProperties.SetName(button, label);
             ToolTip.SetTip(button, hint);
             buttons.Children.Add(button);
@@ -282,7 +352,8 @@ internal sealed partial class RegionPicker
         menu.ItemsSource = more;
         moreButton = AddButton(null, "更多", "更多操作和工具栏样式");
         moreButton.Flyout = menu;
-        return new Border { Child = buttons, Padding = new(5,4,2,3), Background = BarBackground, CornerRadius = new(0),
+        buttons.AddDividers();
+        return new Border { Child = buttons, UseLayoutRounding = false, Background = BarBackground, CornerRadius = new(12),
             Cursor = new Cursor(StandardCursorType.Hand) };
     }
 

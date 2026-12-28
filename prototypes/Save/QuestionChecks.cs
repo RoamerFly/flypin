@@ -458,19 +458,20 @@ public partial class SaveWindow
         InstallTray();
         var first = tray;
         InstallTray();
-        var actions = new List<string> { "截图", "自定义 / 延时截图", "截图并复制", "打开 FlyPin", "截图问答", "贴出剪贴板内容", "打开图片为贴图…" };
-        if (LocalWindowCast.Supported) actions.Add("实时窗口贴图");
-        actions.AddRange(["多图拼接…  Ctrl+J", "网页录课…", "剪辑录屏…  Ctrl+Shift+J", "打印图片…  Ctrl+P",
-            "截图历史", "贴图组", "恢复上次关闭的贴图", "关闭全部贴图", "找回贴图"]);
-        if (!DesktopCapture.UsesPortal) actions.Add("重新注册快捷键");
-        actions.Add("设置与关于…  Alt+S");
-        if (PortableLaunch.Managed)
-            actions.AddRange([PortableLaunch.ManagedBundle ? "检查更新…" : "检查便携更新…",
-                "更新设置…  Ctrl+Alt+U", "回退到旧版…  Ctrl+Shift+B"]);
-        actions.Add("退出 FlyPin");
+        var actions = new List<string> {
+            "截图", "自定义 / 延时截图", "截图并复制", "打开图片 / 多图拼接…", "网页录课…", "截图历史…",
+            "贴出剪贴板内容", "打开图片为贴图…", "恢复上次关闭的贴图", "关闭全部贴图", "显示全部贴图",
+            "禁用全局快捷键", "全屏时暂停快捷键", RetryShortcutLabel, "当前贴图（0）", "贴图组",
+            "清除本地记录…", "打开工作台", "配置…", "检查与修复组件…", "检查更新…"
+        };
+        if (PortableLaunch.Managed) actions.Add("回退到旧版…");
+        actions.AddRange(["使用说明", "退出 FlyPin"]);
+        var visible = first?.Menu?.Items.OfType<NativeMenuItem>().Where(item => item.IsVisible &&
+            (string.IsNullOrEmpty(shortcutError) || item.Header != shortcutError))
+            .Select(item => (item.Header ?? "").Split("    ",StringSplitOptions.None)[0]);
         if (first == null || first != tray || !first.IsVisible || first.Icon == null ||
             TrayIcon.GetIcons(Application.Current!)?.Single() != first ||
-            first.Menu?.Items.Where(item => item is not NativeMenuItemSeparator).Cast<NativeMenuItem>().Select(item => item.Header).SequenceEqual(actions) != true)
+            visible?.SequenceEqual(actions) != true)
             throw new IOException($"Tray registration failed. Visible={first?.IsVisible}, icon={first?.Icon != null}, items={string.Join(",", first?.Menu?.Items.OfType<NativeMenuItem>().Select(item => item.Header) ?? [])}, attached={TrayIcon.GetIcons(Application.Current!)?.Count}");
         int snapshots = 0;
         CaptureDialog = () => snapshots++;

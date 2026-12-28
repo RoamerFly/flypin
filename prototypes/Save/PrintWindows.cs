@@ -51,17 +51,19 @@ internal static class PrintWindows
         int x, int y, int width, int height, int sx, int sy, int sw, int sh,
         nint pixels, ref Dib dib, int usage, int operation);
 
-    private static void Paper(nint mode, PrintLayout layout)
+    private static void Paper(nint mode, bool landscape, PrintLayout? layout)
     {
         var ptr = GlobalLock(mode);
         if (ptr == 0) return;
         try
         {
             // Public DEVMODEW fields following the 32-character device name.
-            // Keep driver-specific data, remove explicit paper width and length.
+            // Direct print keeps the driver's default paper, including custom sizes.
             if (Marshal.ReadInt16(ptr, 68) < 80) return;
-            Marshal.WriteInt32(ptr, 72, (Marshal.ReadInt32(ptr, 72) & ~12) | 3);
-            Marshal.WriteInt16(ptr, 76, (short)(layout.Width > layout.Height ? 2 : 1));
+            Marshal.WriteInt32(ptr, 72, Marshal.ReadInt32(ptr, 72) | 1);
+            Marshal.WriteInt16(ptr, 76, (short)(landscape ? 2 : 1));
+            if (layout == null) return;
+            Marshal.WriteInt32(ptr, 72, (Marshal.ReadInt32(ptr, 72) & ~12) | 2);
             Marshal.WriteInt16(ptr, 78, (short)(layout.Paper switch {
                 PrintPaper.A4 => 9, PrintPaper.A3 => 8, _ => 1
             }));
@@ -69,26 +71,28 @@ internal static class PrintWindows
         finally { GlobalUnlock(mode); }
     }
 
-    internal static async Task<bool> Send(nint owner, SKBitmap image, PrintLayout layout, CancellationToken token)
+    internal static async Task<bool> Send(nint owner, SKBitmap image, PrintLayout? layout, CancellationToken token)
     {
         const uint defaults = 0x400, returnDC = 0x100, noSelection = 4, driverCopies = 0x40000,
             hidePrintToFile = 0x100000, pageNumbers = 2;
+        int pageCount = layout?.Pages.Count ?? 1;
         var dialog = new Dialog { Size = Marshal.SizeOf<Dialog>(), Owner = owner, Flags = defaults };
         try
         {
             // With no default printer, still allow choosing one interactively.
-            if (PrintDlgW(ref dialog) && dialog.Mode != 0) Paper(dialog.Mode, layout);
+            if (PrintDlgW(ref dialog) && dialog.Mode != 0) Paper(dialog.Mode, PrintOutput.Landscape(image, layout), layout);
             dialog.Flags = returnDC | noSelection | driverCopies | hidePrintToFile;
+            if (pageCount == 1) dialog.Flags |= 8; // PD_NOPAGENUMS
             dialog.From = dialog.Min = dialog.Copies = 1;
-            dialog.To = dialog.Max = (ushort)layout.Pages.Count;
+            dialog.To = dialog.Max = (ushort)pageCount;
             if (!PrintDlgW(ref dialog))
             {
                 if (CommDlgExtendedError() == 0) return false;
                 throw new IOException("无法打开系统打印窗口，请检查打印服务或保存为 PDF。");
             }
             int first = (dialog.Flags & pageNumbers) == 0 ? 1 : dialog.From;
-            int last = (dialog.Flags & pageNumbers) == 0 ? layout.Pages.Count : dialog.To;
-            if (first < 1 || last > layout.Pages.Count || first > last || dialog.DC == 0)
+            int last = (dialog.Flags & pageNumbers) == 0 ? pageCount : dialog.To;
+            if (first < 1 || last > pageCount || first > last || dialog.DC == 0)
                 throw new IOException("打印机或页码范围无效。");
             await Task.Run(() => Spool(dialog.DC, image, layout, first, last, token), token);
             return true;
@@ -101,7 +105,37 @@ internal static class PrintWindows
         }
     }
 
-    private static void Spool(nint dc, SKBitmap image, PrintLayout layout, int first, int last, CancellationToken token)
+    internal static SKRectI Position(int imageWidth, int imageHeight, int width, int height, int dx, int dy,
+        int physicalWidth, int physicalHeight, int left, int top)
+    {
+        if (width <= 0 || height <= 0 || dx <= 0 || dy <= 0)
+            throw new IOException("打印机未返回可用的纸张或分辨率。");
+        if (left < 0 || physicalWidth < width + left) { physicalWidth = width; left = 0; }
+        if (top < 0 || physicalHeight < height + top) { physicalHeight = height; top = 0; }
+        double x = 72.0 / dx, y = 72.0 / dy;
+        var sheet = new PrintSheet(physicalWidth * x, physicalHeight * y, left * x, top * y,
+            (physicalWidth - left - width) * x, (physicalHeight - top - height) * y);
+        var page = sheet.Fit(imageWidth, imageHeight);
+        int w = Math.Clamp((int)Math.Round(page.Width / x), 1, width);
+        int h = Math.Clamp((int)Math.Round(page.Height / y), 1, height);
+        return SKRectI.Create(Math.Clamp((int)Math.Round(page.X / x) - left, 0, width - w),
+            Math.Clamp((int)Math.Round(page.Y / y) - top, 0, height - h), w, h);
+    }
+
+    internal static SKBitmap OnWhite(SKBitmap image)
+    {
+        var pixels = new SKBitmap(image.Width, image.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        try
+        {
+            using var canvas = new SKCanvas(pixels);
+            canvas.Clear(SKColors.White);
+            canvas.DrawBitmap(image, 0, 0);
+            return pixels;
+        }
+        catch { pixels.Dispose(); throw; }
+    }
+
+    private static void Spool(nint dc, SKBitmap image, PrintLayout? layout, int first, int last, CancellationToken token)
     {
         static void Require(int result)
         {
@@ -110,8 +144,21 @@ internal static class PrintWindows
         int width = GetDeviceCaps(dc, 8), height = GetDeviceCaps(dc, 10);
         int dx = GetDeviceCaps(dc, 88), dy = GetDeviceCaps(dc, 90);
         Require(width); Require(height); Require(dx); Require(dy);
-        double scale = Math.Min((double)width / dx / layout.Width, (double)height / dy / layout.Height);
-        int w = (int)Math.Round(scale * dx * layout.Width), h = (int)Math.Round(scale * dy * layout.Height);
+        SKRectI target;
+        if (layout == null)
+        {
+            // Read the DC *after* confirmation. The user may have switched to
+            // another printer, paper size, orientation or non-square resolution.
+            target = Position(image.Width, image.Height, width, height, dx, dy, GetDeviceCaps(dc, 110),
+                GetDeviceCaps(dc, 111), GetDeviceCaps(dc, 112), GetDeviceCaps(dc, 113));
+        }
+        else
+        {
+            double scale = Math.Min((double)width / dx / layout.Width, (double)height / dy / layout.Height);
+            int w = Math.Clamp((int)Math.Round(scale * dx * layout.Width), 1, width);
+            int h = Math.Clamp((int)Math.Round(scale * dy * layout.Height), 1, height);
+            target = SKRectI.Create((width - w) / 2, (height - h) / 2, w, h);
+        }
         var doc = new Doc { Size = Marshal.SizeOf<Doc>(), Title = "FlyPin 截图" };
         token.ThrowIfCancellationRequested();
         Require(StartDocW(dc, ref doc));
@@ -120,11 +167,12 @@ internal static class PrintWindows
             for (int page = first; page <= last; page++)
             {
                 token.ThrowIfCancellationRequested();
-                using var bitmap = PrintOutput.Raster(image, layout, page - 1, 3);
+                using var bitmap = layout == null ? OnWhite(image) : PrintOutput.Raster(image, layout, page - 1, 3);
                 var dib = new Dib { Size = Marshal.SizeOf<Dib>(), Width = bitmap.Width, Height = -bitmap.Height,
                     Planes = 1, Bits = 32 };
+                token.ThrowIfCancellationRequested();
                 Require(StartPage(dc));
-                Require(StretchDIBits(dc, (width - w) / 2, (height - h) / 2, w, h, 0, 0,
+                Require(StretchDIBits(dc, target.Left, target.Top, target.Width, target.Height, 0, 0,
                     bitmap.Width, bitmap.Height, bitmap.GetPixels(), ref dib, 0, 0x00CC0020));
                 Require(EndPage(dc));
             }

@@ -22,7 +22,10 @@ internal static class RasterExport
 
     internal static SKBitmap ReadTiff(Stream file)
     {
-        var (w, h) = RasterEncoder.ReadTiffHeader(file);
+        // Preserve the direct path for FlyPin's known single-strip layout.
+        int w,h;
+        try { (w,h) = RasterEncoder.ReadTiffHeader(file); }
+        catch (IOException) { return new TiffImport(file).Decode(file); }
         DesktopCapture.CheckImageSize(w, h);
         var result = new SKBitmap(w, h, SKColorType.Rgba8888, SKAlphaType.Premul);
         try

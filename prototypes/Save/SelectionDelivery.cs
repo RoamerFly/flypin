@@ -73,7 +73,7 @@ public partial class SaveWindow
                 await ShowImageSave(item.Image, item.Ticket);
                 break;
             case RegionAction.Print:
-                await PrintPreview(item.Image);
+                await PrintDirect(item.Image, this);
                 break;
             case RegionAction.Ocr:
                 await ReadSelectionText(item.Image, item.Ticket);

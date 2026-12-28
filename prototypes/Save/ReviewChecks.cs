@@ -287,6 +287,16 @@ public partial class SaveWindow
 
     internal async Task CheckReviews(string folder, string output)
     {
+        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_WINDOW_RETAKE") == "1")
+        {
+            await CheckWindowRetake(output);
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_CLASSIC_HISTORY") == "1")
+        {
+            await CheckClassicHistory(output);
+            return;
+        }
         folder = Path.GetFullPath(folder);
         var (items, errors) = await Task.Run(() => LegacyReview.Scan(folder, CancellationToken.None));
         if (items.Count != 3 || errors != 2 || !items[0].Retake || LegacyReview.Search(items, "2048").Length != 1)

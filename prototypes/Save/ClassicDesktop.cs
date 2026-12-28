@@ -102,6 +102,11 @@ public partial class SaveWindow
         Add("导出图片…", ExportWorkbench);
         Add("快速保存", () => QuickEditor(this, new RoutedEventArgs()));
         Add("打印…", () => PrintImage(this, new RoutedEventArgs()));
+        var previewPrint = new MenuItem { Header = "打印预览 / 分页 PDF…",
+            InputGesture = new KeyGesture(Key.P, KeyModifiers.Shift |
+                (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) };
+        previewPrint.Click += PrintPreviewImage;
+        actions.Children[^1].ContextMenu = new ContextMenu { Items = { previewPrint } };
         Add("识别图片文字", () => RecognizeText(this, new RoutedEventArgs()));
         Add("翻译图片", () => TranslateImage(this, new RoutedEventArgs()));
         Add("公式 / 版面", OpenClassicFormula);

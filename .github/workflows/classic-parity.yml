@@ -5,17 +5,15 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-increment-${{ github.ref }}
+  group: flypin-parity-ui-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.19'
-  FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   native:
-    if: contains(github.event.head_commit.message, '[build-classic]')
+    if: contains(github.event.head_commit.message, '[ui-classic]')
     strategy:
       fail-fast: false
       matrix:
@@ -23,21 +21,14 @@ jobs:
         include:
           - rid: osx-arm64
             runner: xcode-27
-            package: true
-            mac: 'archive quick'
-            installed: 'F05-history,F08-queue'
+            mac: 'toolbar keys tiff history-admin'
           - rid: osx-x64
             runner: macos-15-intel
-            package: true
-            mac: 'archive quick'
-            installed: 'F05-history,F08-queue'
+            mac: 'toolbar keys tiff history-admin'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: true
-            x11: 'archive quick'
-            wayland: 'archive quick'
-            installed: 'deb-review'
-            media: 'x11 scroll revoke live liveend liveclose livehide livecancel record interrupt resize'
+            x11: 'toolbar keys tiff history-admin'
+            wayland: 'toolbar keys tiff history-admin'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -57,21 +48,17 @@ jobs:
         with:
           python-version: '3.12'
       - name: Minimal virtual desktops for incremental tests
-        if: runner.os == 'Linux' && !matrix.package
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             xvfb xauth dbus-daemon weston xdotool fonts-noto-cjk fonts-dejavu-core \
             libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1 libxcomposite1 \
             libxmu6 libxtst6 libxkbcommon0 libgl1-mesa-dri
-      - name: Assemble native unsigned packages
-        if: matrix.package
+      - name: Generate isolated TIFF fixtures for both import paths
         run: |
-          if [[ "$RID" == "linux-x64" ]]; then
-            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
-          else
-            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
-          fi
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps Pillow==11.3.0
+          python3 -Bu tests/PickerChecks/prepare_tiff_case.py artifacts/tiff-fixture
       - name: Build isolated interaction target
         if: always() && !cancelled()
         run: |
@@ -100,52 +87,10 @@ jobs:
           for step in {1..80}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           dbus-run-session -- python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
-      - name: Check installed package features
-        if: always() && !cancelled() && matrix.installed && matrix.package
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          FLYPIN_CASES: ${{ matrix.installed }}
-          FLYPIN_MAC_CASES: ${{ matrix.installed }}
-        run: |
-          if [[ "$RID" == "linux-x64" ]]; then
-            bash scripts/ci/linux-acceptance.sh "$RID"
-          else
-            bash scripts/ci/mac-acceptance.sh "$RID"
-          fi
-      - name: Supply the private X11 display and PipeWire fixtures
-        if: always() && !cancelled() && matrix.media
-        run: |
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            ffmpeg python3-gi python3-pil pipewire pipewire-bin wireplumber \
-            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-pipewire
-          mkdir -p artifacts/media
-          tar -xzf "artifacts/ci-desktop/linux-x64/FlyPin-$FLYPIN_VERSION-linux-x64.tar.gz" --no-same-owner -C "$RUNNER_TEMP"
-      - name: Exercise only outstanding capture paths
-        if: always() && !cancelled() && matrix.media
-        env:
-          MEDIA_CASES: ${{ matrix.media }}
-          FLYPIN_CAST_RECORD: '1'
-          FLYPIN_CAST_LIVE: '1'
-        run: |
-          python3 -Bu scripts/ci/classic_media.py "$RUNNER_TEMP/flypin/FlyPin.Save"
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: classic-proof-${{ matrix.rid }}
-          path: |
-            artifacts/parity/
-            artifacts/media/
-            artifacts/acceptance/
-            artifacts/ci-macos-evidence/
-            artifacts/ci-linux-evidence/
+          path: artifacts/parity/
           retention-days: 7
-      - name: Keep unsigned packages for testing
-        if: always() && matrix.package
-        uses: actions/upload-artifact@v6
-        with:
-          name: classic-build-${{ matrix.rid }}
-          path: artifacts/ci-desktop/${{ matrix.rid }}/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 3

@@ -8,15 +8,19 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using FlyPin.Core;
 using SkiaSharp;
-using System.Diagnostics;
 
 namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
-    private async void PrintImage(object? sender, RoutedEventArgs e)
+    private bool printBusy;
+
+    private void PrintImage(object? sender, RoutedEventArgs e) => PrintCurrent(false);
+    private void PrintPreviewImage(object? sender, RoutedEventArgs e) => PrintCurrent(true);
+
+    private async void PrintCurrent(bool preview)
     {
-        if (closed || capturing || savingImage || !IsEnabled ||
+        if (printBusy || closed || capturing || savingImage || !IsEnabled ||
             CaptureDialog != null || OwnedWindows.Any(w => w.IsVisible)) return;
         if (source == null) { Report("请先截图或打开图片，再进行打印。"); return; }
         if (!Save.IsEnabled) { Report("请等待预览完成，并检查图片尺寸。"); return; }
@@ -32,9 +36,33 @@ public partial class SaveWindow
                     w == OriginalWidth && h == OriginalHeight, flipX, flipY));
             }
             image.SetImmutable();
-            await PrintPreview(image);
+            if (preview) await PrintPreview(image);
+            else await PrintDirect(image, this);
         }
         catch (Exception error) { if (!closed) Report(error.Message); }
+    }
+
+    private async Task PrintDirect(SKBitmap image, Window owner)
+    {
+        if (printBusy || closed) return;
+        printBusy = true;
+        using var job = new CancellationTokenSource();
+        void Cancel(object? sender, EventArgs e) => job.Cancel();
+        owner.Closed += Cancel;
+        try
+        {
+            if (await PrintOutput.Confirm(owner, image, null, job.Token) && !closed) Report("已提交打印。");
+        }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!closed) await ShowDesktopNotice(ex.Message, "打印图片");
+        }
+        finally
+        {
+            owner.Closed -= Cancel;
+            printBusy = false;
+        }
     }
 
     private async Task PrintPreview(SKBitmap image)
@@ -51,7 +79,7 @@ public partial class SaveWindow
             SelectedIndex = image.Width > image.Height ? 1 : 0 };
         var mode = new ComboBox { ItemsSource = new[] { "单页适应", "长图分页" }, SelectedIndex = 0 };
         var pdf = new Button { Content = "保存为 PDF…" };
-        var print = new Button { Content = OperatingSystem.IsWindows() ? "选择打印机…" : "打印到默认打印机" };
+        var print = new Button { Content = "选择打印机…" };
         print.Classes.Add("accent");
         var cancel = new Button { Content = "取消", IsCancel = true };
         var options = new StackPanel { Spacing = 10, Children = {
@@ -94,8 +122,8 @@ public partial class SaveWindow
                 next.IsEnabled = page + 1 < layout.Pages.Count;
                 count.Text = $"第 {page + 1} / {layout.Pages.Count} 页";
                 pdf.IsEnabled = true;
-                print.IsEnabled = OperatingSystem.IsWindows() || PrintOutput.Cups != null;
-                note.Text = print.IsEnabled ? $"将输出全部 {layout.Pages.Count} 页。" : "未找到打印服务，可先保存 PDF。";
+                print.IsEnabled = true;
+                note.Text = $"共 {layout.Pages.Count} 页，在系统窗口中确认打印。";
             }
             catch (Exception error)
             {
@@ -128,12 +156,7 @@ public partial class SaveWindow
                         WriteFile(new ImageExport(Path.GetDirectoryName(path)!, path, ".pdf", bytes), existing);
                     }, job.Token);
                 }
-                else if (OperatingSystem.IsWindows())
-                {
-                    var owner = dialog.TryGetPlatformHandle()?.Handle ?? 0;
-                    if (!await PrintWindows.Send(owner, image, plan, job.Token)) return;
-                }
-                else await PrintOutput.SendCups(image, plan, job.Token);
+                else if (!await PrintOutput.Confirm(dialog, image, plan, job.Token)) return;
                 active = null;
                 dialog.Close(true);
                 Report(save ? "已保存打印版 PDF。" : "已将图片提交到打印队列。");
@@ -182,7 +205,20 @@ public partial class SaveWindow
 
 internal static class PrintOutput
 {
-    internal static string? Cups => File.Exists("/usr/bin/lp") ? "/usr/bin/lp" : null;
+    // A null plan is the classic single sheet. Only the explicit preview supplies
+    // preset media, rotation and page breaks. Never fall back to a silent queue.
+    internal static Task<bool> Confirm(Window owner, SKBitmap image, PrintLayout? plan, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (OperatingSystem.IsWindows())
+            return PrintWindows.Send(owner.IsVisible ? owner.TryGetPlatformHandle()?.Handle ?? 0 : 0, image, plan, token);
+        if (OperatingSystem.IsMacOS()) return PrintMac.Send(image, plan, token);
+        if (OperatingSystem.IsLinux()) return PrintPortal.Send(owner, image, plan, token);
+        throw new PlatformNotSupportedException("此系统不支持打印，请在打印预览中保存 PDF。");
+    }
+
+    internal static bool Landscape(SKBitmap image, PrintLayout? plan) =>
+        plan == null ? image.Width > image.Height : plan.Width > plan.Height;
 
     private static void Draw(SKCanvas canvas, SKBitmap image, PrintPage page)
     {
@@ -210,49 +246,31 @@ internal static class PrintOutput
     }
 
     internal static byte[] Pdf(SKBitmap image, PrintLayout layout, CancellationToken token)
+        => Pdf(image, layout.Width, layout.Height, layout.Pages, token);
+
+    internal static byte[] SinglePdf(SKBitmap image, PrintSheet sheet, CancellationToken token)
+        => Pdf(image, sheet.Width, sheet.Height, [sheet.Fit(image.Width, image.Height)], token);
+
+    // PDFKit fits this content-only PDF to the media selected in its print panel.
+    // Do not bake A4 or a second set of margins into the direct-print document.
+    internal static byte[] ContentPdf(SKBitmap image, CancellationToken token) =>
+        Pdf(image, image.Width, image.Height,
+            [new PrintPage(new PixelBox(0, 0, image.Width, image.Height), 0, 0, image.Width, image.Height)], token);
+
+    private static byte[] Pdf(SKBitmap image, double width, double height, IReadOnlyList<PrintPage> pages,
+        CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         using var stream = new MemoryStream();
         using var document = SKDocument.CreatePdf(stream) ?? throw new IOException("无法创建 PDF。");
-        foreach (var page in layout.Pages)
+        foreach (var page in pages)
         {
             token.ThrowIfCancellationRequested();
-            using var canvas = document.BeginPage(layout.Width, layout.Height);
+            using var canvas = document.BeginPage((float)width, (float)height);
             Draw(canvas, image, page);
             document.EndPage();
         }
         document.Close();
         return stream.ToArray();
-    }
-
-    internal static async Task SendCups(SKBitmap image, PrintLayout plan, CancellationToken token)
-    {
-        var command = Cups ?? throw new IOException("未找到打印服务，请保存 PDF。");
-        var pdf = await Task.Run(() => Pdf(image, plan, token), token);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        var start = new ProcessStartInfo(command) {
-            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true,
-            RedirectStandardOutput = true, ArgumentList = { "-t", "FlyPin", "-o", "media=" + plan.Paper, "-o", "fit-to-page" }
-        };
-        token.ThrowIfCancellationRequested();
-        using var child = Process.Start(start) ?? throw new IOException("无法打开打印服务，请保存 PDF。");
-        using var stop = timeout.Token.Register(() => {
-            try { if (!child.HasExited) child.Kill(true); }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        });
-        try
-        {
-            var output = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
-            await child.StandardInput.BaseStream.WriteAsync(pdf, timeout.Token);
-            child.StandardInput.Close();
-            await Task.WhenAll(child.WaitForExitAsync(timeout.Token), output, errors);
-            if (child.ExitCode != 0) throw new IOException("请检查默认打印机或保存 PDF。");
-        }
-        catch when (timeout.IsCancellationRequested)
-        {
-            token.ThrowIfCancellationRequested();
-            throw new IOException("提交超时，请先核对打印队列，避免重复打印。");
-        }
     }
 }

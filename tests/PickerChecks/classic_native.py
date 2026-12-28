@@ -7,7 +7,7 @@ import sys
 display, *suites = sys.argv[1:]
 if display not in ("x11", "wayland", "osx-arm64", "osx-x64") or not suites:
     raise SystemExit("Choose platform and explicit cases")
-if not set(suites) <= {"archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+if not set(suites) <= {"history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display
@@ -19,6 +19,8 @@ failed = []
 for case in suites:
     directory = root / case
     env = dict(os.environ, FLYPIN_CHECK_INCREMENT=case)
+    if case == "tiff":
+        env["FLYPIN_TIFF_CASE"] = str(Path("artifacts/tiff-fixture").resolve(strict=True))
     try:
         probe = subprocess.run(["dotnet", str(target), str(directory)], timeout=51, env=env)
         report = (directory / "checks.txt").read_text(encoding="utf-8").splitlines()

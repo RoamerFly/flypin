@@ -75,7 +75,7 @@ public partial class SaveWindow
                 using var input = File.OpenRead(path);
                 int width, height;
                 if (Path.GetExtension(path).ToLowerInvariant() is ".tif" or ".tiff")
-                    (width, height) = RasterEncoder.ReadTiffHeader(input);
+                    (width, height) = new TiffImport(input).Dimensions;
                 else
                 {
                     long bytes = input.Length;

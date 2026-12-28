@@ -113,7 +113,7 @@ public partial class SaveWindow
                 canvas.DrawBitmap(frame, new SKRect(0,0,size.Width,size.Height));
             }
             sheet.SetImmutable();
-            await PrintPreview(sheet);
+            await PrintDirect(sheet, pin);
         }
         catch (Exception error) { if (!closed) Report(error.Message); }
     }

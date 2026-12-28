@@ -333,6 +333,12 @@ public partial class QuestionWindow : Window
     private async void StartOver(object? sender, RoutedEventArgs e)
     {
         if (configuring || selecting || running != null) return;
+        if (queue.Count == 0 && history.Count == 0 && interruptedReply == null &&
+            pending.Count == 0 && string.IsNullOrEmpty(Draft.Text))
+        {
+            ClearConversation();
+            return;
+        }
         configuring = true;
         try
         {

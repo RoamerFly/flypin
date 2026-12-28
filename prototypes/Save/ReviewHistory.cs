@@ -48,6 +48,8 @@ public partial class SaveWindow
 {
     private Window? reviewHistory;
     private bool openingReview;
+    private static LegacyReview[] HistorySelection(ListBox list) =>
+        list.Selection.SelectedIndexes.Order().Select(i => (LegacyReview)list.Items[i]!).ToArray();
 
     private async Task OpenReview(string path, bool retake, Action<string>? feedback = null,
                                   CancellationToken cancel = default)
@@ -142,7 +144,6 @@ public partial class SaveWindow
         var list = new ListBox { Name = "records", SelectionMode = SelectionMode.Multiple,
             BorderThickness = new Thickness(0) };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
-        LegacyReview[] Selected() => list.Selection.SelectedIndexes.Order().Select(i => (LegacyReview)list.Items[i]!).ToArray();
         var message = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         message.PropertyChanged += (_,e) => { if (e.Property == TextBlock.TextProperty) ToolTip.SetTip(message,message.Text); };
         var location = new TextBlock { TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
@@ -422,7 +423,7 @@ public partial class SaveWindow
         };
         bin.Click += async (_, _) => await Reload(trash);
         move.Click += async (_, _) => {
-            var items = Selected();
+            var items = HistorySelection(list);
             if (items.Length == 0 || !move.IsEffectivelyEnabled) return;
             bool restore = location.Text == trash;
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
@@ -482,7 +483,7 @@ public partial class SaveWindow
         }
         async Task Export(bool merge)
         {
-            var items = Selected();
+            var items = HistorySelection(list);
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             try
             {

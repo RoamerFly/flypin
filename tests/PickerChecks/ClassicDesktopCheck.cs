@@ -42,8 +42,13 @@ internal sealed class ClassicDesktopCheck : Application
                 var host = new SaveWindow();
                 host.ConfigureWorkbench();
                 app.MainWindow = host;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
                 var suite = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") switch
                 {
+                    "keys" => RegionPicker.CheckRestoredKeys(app,timeout.Token),
+                    "tiff" => host.RunDesktopCase(Root,timeout.Token),
+                    "history-admin" => host.CheckHistoryManagement(),
+                    "toolbar" => RegionPicker.CheckToolbarGeometry(),
                     "archive" => host.CheckArchiveAndLocations(),
                     "quick" => host.CheckQuickNotice(),
                     "workbench" => host.CheckWorkbench(),
@@ -94,6 +99,57 @@ internal sealed partial class RegionPicker
 {
     [System.Runtime.InteropServices.DllImport("user32",EntryPoint="PostMessageW",SetLastError=true)]
     private static extern bool PostToTestWindow(nint window, uint message, nint key, nint param);
+
+    internal static async Task CheckToolbarGeometry()
+    {
+        var path = Environment.GetEnvironmentVariable("FLYPIN_CLASSIC_SAMPLE");
+        using Bitmap sample = !string.IsNullOrEmpty(path) ? new Bitmap(path) :
+            new RenderTargetBitmap(new PixelSize(1024,544),new Vector(96,96));
+        var picker = new RegionPicker(sample,_=>{}) {
+            Focusable=true, picked=_=>{}, regionAction=_=>{}, primary=RegionAction.Copy,
+            recalled=new PixelRect(61,100,873,295)
+        };
+        var surface = new Window { Width=1024,Height=544,Content=picker.Surface(),WindowDecorations=WindowDecorations.None };
+        surface.Show();
+        try
+        {
+            picker.UpdateActionBar();
+            await ClassicDesktopCheck.Snap(surface,"toolbar");
+            var bar = picker.Child ?? throw new IOException("Missing toolbar");
+            var actual = bar.Bounds;
+            File.WriteAllText(Path.Combine(ClassicDesktopCheck.Root,"geometry.txt"),
+                $"{surface.ClientSize} / {picker.Bounds} / {actual}");
+            ClassicDesktopCheck.Check(Math.Abs(actual.Width-669)<1.1 && Math.Abs(actual.Height-41)<1.1 &&
+                Math.Abs(actual.Right-934)<1.1 && Math.Abs(actual.Y-405)<1.1,
+                "F01-22 toolbar right edge and gap match the legacy 1024x544 capture");
+            var controls = bar.GetVisualDescendants().OfType<Button>().ToArray();
+            RegionAction[] required = [RegionAction.Box,RegionAction.Arrow,RegionAction.Pen,RegionAction.Erase,
+                RegionAction.Annotate,RegionAction.Undo,RegionAction.Edit,RegionAction.Scroll,RegionAction.Record,
+                RegionAction.Pin,RegionAction.Save,RegionAction.Translate,RegionAction.Ocr,RegionAction.Ask,
+                RegionAction.Refresh,RegionAction.Copy,RegionAction.Cancel];
+            ClassicDesktopCheck.Check(controls.Length==18 && controls.Last()==picker.moreButton &&
+                controls.Take(17).Select(b=>(RegionAction)b.Tag!).SequenceEqual(required) &&
+                controls.All(b=>b.Content is Avalonia.Controls.Shapes.Path),
+                "F01-21 seventeen icons and more in 1.0.1 order");
+            foreach (var text in new[]{false,true})
+            {
+                picker.SyncToolbar(picker.toolbar with {TextButtons=text});
+                var toolbar = (Border)picker.Child!;
+                var buttons = (SelectionButtons)toolbar.Child!;
+                for (var w=262; w<=685; w+=9)
+                {
+                    buttons.Measure(new Size(w,double.PositiveInfinity));
+                    buttons.Arrange(new Rect(0,0,buttons.DesiredSize.Width,buttons.DesiredSize.Height));
+                    var copy = picker.toolButtons[RegionAction.Copy].Bounds;
+                    var cancel = picker.toolButtons[RegionAction.Cancel].Bounds;
+                    ClassicDesktopCheck.Check(Math.Abs(copy.Top-cancel.Top)<1 &&
+                        buttons.Children.All(b=>b.Bounds.Right<=w+1 && b.Bounds.Bottom<=buttons.Bounds.Height+1),
+                        "F01-22 copy + cancel stay together, " + (text ? "labels" : "icons") + ", width " + w);
+                }
+            }
+        }
+        finally { surface.Close(); }
+    }
 
     internal static async Task CheckNativeDrag(IClassicDesktopStyleApplicationLifetime app)
     {
@@ -328,6 +384,8 @@ public partial class SaveWindow
         else if (suite=="pin") await CheckClassicPin(ClassicDesktopCheck.Root);
         else await CheckClassicScroll(ClassicDesktopCheck.Root);
     }
+
+    internal Task CheckHistoryManagement() => CheckClassicHistory(ClassicDesktopCheck.Root);
 
     internal async Task CheckArchiveAndLocations()
     {

@@ -31,6 +31,7 @@ public partial class QuestionWindow
     }
 
     private readonly Queue<Turn> queue = new();
+    private bool retryHead;
     private const int MaxPendingTurns = 64, MaxPendingImages = 128, MaxPendingCharacters = 32_000_000;
     // Match ScreenshotChat's context window. Never split a turn, or retain thumbnail controls in history.
     private const int ContextCharacters = 16_000_000, ContextTurns = 12;
@@ -83,6 +84,7 @@ public partial class QuestionWindow
     private void ClearQueue()
     {
         allowCaptureSend = false;
+        retryHead = false;
         while (queue.TryDequeue(out var turn)) turn.Release();
     }
 
@@ -98,7 +100,7 @@ public partial class QuestionWindow
         Enqueue.IsEnabled = Skip.IsEnabled = !selecting;
         Skip.IsVisible = paused;
         Send.IsEnabled = !stopping && (active || !selecting);
-        Send.Content = stopping ? "正在停止" : active ? "停止" : paused ? "继续" : "发送";
+        Send.Content = stopping ? "正在停止" : active ? "停止" : retryHead ? "重试" : paused ? "继续" : "发送";
         QueueInfo.Text = active ? $"排队 {queue.Count - 1} 条" : paused ? $"待发 {queue.Count} 条" : "";
         ToolTip.SetTip(QueueInfo, queue.Count == 0 ? null : string.Join("\n", queue.Select((item,index) =>
             $"{index+1}. {item.Images.Length} 张图 · {(item.Instructions.Length > 0 ? "含统一要求 · " : "")}{item.Summary}")));
@@ -125,7 +127,7 @@ public partial class QuestionWindow
         if (connection == null)
             Status.Text = $"待发送 {queue.Count} 条 · 请设置模型连接，连接后自动发送";
         else if (running == null && !allowCaptureSend)
-            Status.Text = "队列暂停中。点击继续发送待发截图。";
+            Status.Text = retryHead ? "队列暂停中。点击重试后继续发送待发截图。" : "队列暂停中。点击继续发送待发截图。";
         return true;
     }
 
@@ -170,6 +172,7 @@ public partial class QuestionWindow
         {
             if (!await Confirm(this, "移除首条", $"移除这条问题和 {first.Images.Length} 张图片？\n{first.Summary}", "移除") || closed) return;
             queue.Dequeue().Release();
+            retryHead = false;
             DisplayTurn("");
             RefreshActions();
             Status.Text = queue.Count > 0 ? "已移除首条，点击继续发送剩余问题。" : "已移除首条，草稿保留。";
@@ -198,6 +201,7 @@ public partial class QuestionWindow
         // now, before the reply arrives and the user might focus another control.
         else FocusDraft();
         allowCaptureSend = false;
+        retryHead = false;
         var target = connection;
         while (!closed && queue.TryPeek(out var turn))
         {
@@ -207,6 +211,7 @@ public partial class QuestionWindow
             {
                 DisplayTurn("");
                 Transcript.ShowError(Status.Text ?? "未能完成回答。");
+                retryHead = true;
                 if (!turn.Capture && queue.Count == 1 && pending.Count == 0 && string.IsNullOrEmpty(Draft.Text) && !selecting &&
                     turn.Instructions == instructions)
                 {
@@ -215,12 +220,11 @@ public partial class QuestionWindow
                     pending.AddRange(turn.Images);
                     foreach (var button in turn.Buttons) Attachments.Children.Add(button);
                     RefreshActions();
-                    Send.Content = "重试";
                 }
                 else
                 {
                     RefreshActions();
-                    Status.Text += " 队列暂停，点击继续可重试首条。";
+                    Status.Text += " 队列暂停，点击重试后继续。";
                 }
                 if (!selecting) FocusDraft();
                 return;
