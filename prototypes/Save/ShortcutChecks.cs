@@ -9,6 +9,7 @@ namespace FlyPin.Desktop;
 
 internal static class ShortcutChecks
 {
+#if FLYPIN_DIAGNOSTICS
     // Exercise cross-process forwarding in an isolated namespace on every desktop.
     internal static async Task VerifyChannel()
     {
@@ -38,6 +39,7 @@ internal static class ShortcutChecks
             throw new IOException("Shortcut did not reach editor");
     }
 
+#endif
     private const string CG = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
     [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint evt, uint field, long value);

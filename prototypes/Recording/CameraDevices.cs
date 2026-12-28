@@ -36,7 +36,11 @@ internal sealed record RecordingAudioSelection(string? Output = null, string? Mi
 
 internal static class RecordingHost
 {
+#if FLYPIN_DIAGNOSTICS
     internal static bool Fixture => Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") == "1";
+#else
+    internal static bool Fixture => false;
+#endif
     internal static bool LocalX11 => OperatingSystem.IsLinux() &&
         string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) &&
         Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") != "wayland" &&

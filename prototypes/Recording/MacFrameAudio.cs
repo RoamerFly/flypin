@@ -52,8 +52,12 @@ internal sealed class MacFrameAudio : IDisposable
         var block = new byte[Math.Min(frameBytes, 131072)];
         var pcm = new byte[48000 * 2 / RecordingExport.Fps];
         NetworkStream? sound = null;
+#if FLYPIN_DIAGNOSTICS
         var peaks = audio != null && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
             Environment.GetEnvironmentVariable("FLYPIN_TEST_PEAKS") == "1" ? new Peaks() : null;
+#else
+        Peaks? peaks = null;
+#endif
         try
         {
             while (true)

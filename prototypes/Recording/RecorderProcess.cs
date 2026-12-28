@@ -10,7 +10,7 @@ internal static class RecorderProcess
         "bin", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg"));
 
     internal static string Encoder => File.Exists(BundledEncoder) ? BundledEncoder :
-        OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") == "1"
+        OperatingSystem.IsLinux() && RecordingHost.Fixture
             ? "ffmpeg" : throw new FileNotFoundException("缺少 env/bin 中的 FFmpeg 组件。");
 
     internal static Process Start(ProcessStartInfo info)

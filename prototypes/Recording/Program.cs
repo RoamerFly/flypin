@@ -64,8 +64,11 @@ static async Task ForwardFrames(Process input, Process output, MacFrameAudio? so
     finally { camera?.FinishFrames(); output.StandardInput.Close(); }
 }
 
+bool windows = args.Length is 8 or 9 or 12 or 13 && args[2] == "--windows" && args[^5] == "--region";
+#if FLYPIN_DIAGNOSTICS
 bool pattern = args.Length is 9 or 12 or 13 && args[2] == "--windows-pattern";
-bool windows = args.Length is 8 or 9 or 12 or 13 && (args[2] == "--windows" || pattern) && args[^5] == "--region";
+windows |= pattern && args[^5] == "--region";
+#endif
 #if WINDOWS_AUDIO
 WindowsAudio? windowsAudio = null;
 #else
@@ -105,17 +108,25 @@ CameraInput? camera = null;
 if (args.Length >= 6 && args[^2] == "--camera")
 {
     device = args[^1];
-    if (args[^4] != "--pip" || !(device == "fixture" &&
-        Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1" || CameraDevices.IsSelection(device)))
-        return 2;
-    if (windows && (pattern != (device == "fixture"))) return 2;
+    if (args[^4] != "--pip") return 2;
+#if FLYPIN_DIAGNOSTICS
+    bool fixture = device == "fixture" && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
+    if (!fixture && !CameraDevices.IsSelection(device)) return 2;
+    if (windows && pattern != fixture) return 2;
+    if (fixture && (desktop || (window != null && !RecordingHost.Fixture))) return 2;
+#else
+    if (!CameraDevices.IsSelection(device)) return 2;
+#endif
     args = args[..^2];
 }
 int corner = -1;
 if (args.Length >= 4 && args[^2] == "--pip")
 {
-    if ((device == null && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") != "1") ||
-        !int.TryParse(args[^1], out corner) || corner is < 0 or > 3 ||
+    bool hasCamera = device != null;
+#if FLYPIN_DIAGNOSTICS
+    hasCamera |= Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
+#endif
+    if (!hasCamera || !int.TryParse(args[^1], out corner) || corner is < 0 or > 3 ||
         width < 64 || height < 48) return 2;
     args = args[..^2];
 }
@@ -129,7 +140,10 @@ if (selectedAudio)
 {
     // Reject wrong-direction IDs and disappeared devices before opening a
     // source. An explicit choice must not fall back to another device.
-    if (restoring || pattern || (!windows && !mac && !desktop && window == null) ||
+#if FLYPIN_DIAGNOSTICS
+    if (pattern) return 2;
+#endif
+    if (restoring || (!windows && !mac && !desktop && window == null) ||
         selection != selection.ForMode(monitor && !mac, mic)) return 2;
     bool present;
     try { present = selection.Matches(await ListAudioDevices()); }
@@ -145,20 +159,28 @@ PulseInput? microphone = null, systemSound = null;
 bool muted = false;
 string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
 if (desktop && (restoring || !RecordingHost.LocalX11 ||
-    !File.Exists(RecorderProcess.BundledEncoder) || device == "fixture" || (corner >= 0 && device == null)))
+    !File.Exists(RecorderProcess.BundledEncoder) || (corner >= 0 && device == null)))
     return 2;
 if (window != null && (restoring || (args.Length != 2 && !audio) || left != 0 || top != 0 ||
-    (corner >= 0 && device == null) ||
-    (device == "fixture" && !RecordingHost.Fixture))) return 2;
-if (!mac && window == null && !windows && !restoring && ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux() ||
-    (!desktop && (!RecordingHost.Fixture ||
-        !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$")))))
-    return 2;
-
-if (!mac && window == null && !desktop && !windows && audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
-              Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
-              Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
-    return 2;
+    (corner >= 0 && device == null))) return 2;
+if (!mac && window == null && !windows && !restoring)
+{
+    if ((args.Length != 2 && !audio) || !OperatingSystem.IsLinux()) return 2;
+    // Real Linux capture always selects X11 explicitly or passes a portal socket.
+    if (!desktop)
+    {
+#if FLYPIN_DIAGNOSTICS
+        if (!RecordingHost.Fixture || !System.Text.RegularExpressions.Regex.IsMatch(display, @"^:[0-9]+$"))
+            return 2;
+        if (audio && (Environment.GetEnvironmentVariable("PULSE_SINK") != "flypin_test" ||
+            Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is not string runtime ||
+            Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native"))
+            return 2;
+#else
+        return 2;
+#endif
+    }
+}
 if ((desktop || window != null) && audio)
 {
     bool available = desktop ? RecordingHost.LocalAudio : RecordingHost.PortalAudio;
@@ -260,8 +282,14 @@ try
             }
             if (mic && !windows && !mac && microphoneName == null)
             {
-                try { microphoneName = desktop || window != null
-                    ? selection.Mic ?? await MonitorRoute.DefaultMicrophone() : "flypin_mic.monitor"; }
+                try
+                {
+#if FLYPIN_DIAGNOSTICS
+                    if (!desktop && window == null) microphoneName = "flypin_mic.monitor";
+                    else
+#endif
+                    microphoneName = selection.Mic ?? await MonitorRoute.DefaultMicrophone();
+                }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
                 {
                     Console.WriteLine("NO_MICROPHONE");
@@ -284,6 +312,7 @@ try
             if (windows)
             {
                 info.CreateNoWindow = true;
+#if FLYPIN_DIAGNOSTICS
                 if (pattern && Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW") is string marker)
                 {
                     // Use the real Windows screen grabber, scoped to the test
@@ -297,7 +326,9 @@ try
                     Add("-n", "-v", "error", "-nostats", "-progress", "pipe:1", "-stats_period", "0.1",
                         "-re", "-f", "lavfi", "-i", $"color=green:s={size}:r={RecordingExport.Fps}");
                 }
-                else Add("-offset_x", FormattableString.Invariant($"{left}"), "-offset_y", FormattableString.Invariant($"{top}"),
+                else
+#endif
+                Add("-offset_x", FormattableString.Invariant($"{left}"), "-offset_y", FormattableString.Invariant($"{top}"),
                     "-i", "desktop");
             }
             else if (window != null || mac)
@@ -312,9 +343,12 @@ try
 #if WINDOWS_AUDIO
             if (windows && audio)
             {
-                bool test = pattern || (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                bool syntheticAudio = false;
+#if FLYPIN_DIAGNOSTICS
+                syntheticAudio = pattern || (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
                     Environment.GetEnvironmentVariable("FLYPIN_WINDOWS_TONES") == "1");
-                try { windowsAudio = new WindowsAudio(monitor, mic, muted, test, selection.Output, selection.Mic); }
+#endif
+                try { windowsAudio = new WindowsAudio(monitor, mic, muted, syntheticAudio, selection.Output, selection.Mic); }
                 catch (Exception e)
                 {
                     Console.Error.WriteLine(e.GetType().Name);
@@ -392,11 +426,13 @@ try
             string timeline = $"setpts=N/({RecordingExport.Fps}*TB)";
             if (corner >= 0)
             {
+#if FLYPIN_DIAGNOSTICS
                 if (device == null)
                     Add("-re", "-f", "lavfi", "-i", $"testsrc2=size=320x240:rate={RecordingExport.Fps}");
                 else
+#endif
                 {
-                    camera = new CameraInput(device);
+                    camera = new CameraInput(device!);
                     if (mac) await camera.WarmUp();
                     Add("-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba",
                         "-video_size", "320x240", "-framerate", RecordingExport.Fps.ToString(), "-i", camera.Input);
@@ -455,7 +491,7 @@ try
             progress = Drain(capture);
             Console.WriteLine("RECORDING");
         }
-#if WINDOWS_AUDIO
+#if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS
         else if (pattern && windowsAudio != null && command is
             "test-output-A" or "test-output-B" or "test-output-off" or "test-mic-A" or "test-mic-B" or "test-mic-off")
         {

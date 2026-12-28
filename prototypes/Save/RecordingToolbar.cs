@@ -26,7 +26,11 @@ internal static class RecordingToolbar
             throw new IOException("请重新选择录屏区域。");
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
         var previewSize = new PixelSize(frame.Width, frame.Height);
+#if FLYPIN_DIAGNOSTICS
         bool fixture = RecordingHost.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
+#else
+        bool fixture = false;
+#endif
         const int barWidth = 446, barHeight = 192;
         var actual = area.Size == previewSize ? target : CastMonitor.Map(area,previewSize,region);
         var placement = cast == null && actual.HasValue
@@ -317,7 +321,11 @@ internal static class RecordingToolbar
                 if (OperatingSystem.IsWindows())
                 {
                     info.CreateNoWindow = true;
+#if FLYPIN_DIAGNOSTICS
                     info.ArgumentList.Insert(2, windowsPattern ? "--windows-pattern" : "--windows");
+#else
+                    info.ArgumentList.Insert(2, "--windows");
+#endif
                 }
                 else if (OperatingSystem.IsMacOS())
                 {
@@ -343,8 +351,12 @@ internal static class RecordingToolbar
                 if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
                 if (info.RedirectStandardError)
                 {
+#if FLYPIN_DIAGNOSTICS
                     bool peaks = OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
                         && Environment.GetEnvironmentVariable("FLYPIN_TEST_PEAKS") == "1";
+#else
+                    bool peaks = false;
+#endif
                     child.ErrorDataReceived += (sender, e) => {
                         if (peaks && (e.Data?.StartsWith("AUDIO_PEAKS ") == true ||
                             e.Data?.StartsWith("ScreenCaptureKit ") == true ||

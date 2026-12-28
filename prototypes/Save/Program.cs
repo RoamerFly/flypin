@@ -5,11 +5,12 @@ using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.Platform.Storage;
 using FlyPin.Desktop;
-using System.Diagnostics;
 
 internal class Program : Application
 {
-    internal static readonly Stopwatch Startup = new Stopwatch();
+#if FLYPIN_DIAGNOSTICS
+    private static readonly System.Diagnostics.Stopwatch Startup = new();
+#endif
 
     private static DesktopActivation? activation;
     private static bool initialized;
@@ -28,6 +29,7 @@ internal class Program : Application
     [STAThread]
     public static int Main(string[] args)
     {
+#if FLYPIN_DIAGNOSTICS
         if (args is ["--recovery-smoke", var directory] &&
             Environment.GetEnvironmentVariable("FLYPIN_RESTORE_TEST") == "1")
         {
@@ -47,6 +49,7 @@ internal class Program : Application
             }
             return 0;
         }
+#endif
         if (args is ["--snap-controls"]) return DesktopCapture.RunControlWorker();
         if (args is ["--snap-boxes"]) return DesktopCapture.RunSnapWorker();
         if (args is ["--live-window-worker"])
@@ -56,6 +59,7 @@ internal class Program : Application
             if (OperatingSystem.IsWindows()) return DesktopCapture.RunWinWindowWorker();
             return OperatingSystem.IsLinux() ? DesktopCapture.RunWindowWorker() : 2;
         }
+#if FLYPIN_DIAGNOSTICS
         if (OperatingSystem.IsLinux() && args is ["--probe-window-cast"])
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -81,10 +85,19 @@ internal class Program : Application
             return check.IsOwner ? 3 : check.Forward(DesktopAction.Capture).GetAwaiter().GetResult();
         }
         Startup.Start();
+#endif
         var action = Command(args);
         var documents = DesktopActivation.DocumentArguments(args, out bool pin);
+#if FLYPIN_DIAGNOSTICS
         using var channel = pin || args.Length <= 1 || !args[0].StartsWith("--", StringComparison.Ordinal)
             ? new DesktopActivation(Portable.ActivationScope) : null;
+#else
+        // Unknown switches cannot open a document, notify a running editor or
+        // bypass the resident workbench by entering a standalone save window.
+        if (action == DesktopAction.Open && !pin && args.Length > 0 &&
+            args[0].StartsWith("--", StringComparison.Ordinal)) return 2;
+        using var channel = new DesktopActivation(Portable.ActivationScope);
+#endif
         if (channel is { IsOwner: false })
         {
             if (documents != null) return channel.ForwardDocuments(documents, pin).GetAwaiter().GetResult();
@@ -124,8 +137,10 @@ internal class Program : Application
             bool software = threshold is > 0 and <= 384L * 1024 * 1024;
             if (software)
                 builder.With(new WaylandPlatformOptions { GlProfiles = [] });
+#if FLYPIN_DIAGNOSTICS
             if (args is ["--image-queue-smoke", _, _])
                 Console.WriteLine($"WAYLAND high_bytes={threshold} rendering={(software ? "software" : "default")}");
+#endif
             if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
                 builder.UseWayland();
             else
@@ -140,6 +155,7 @@ internal class Program : Application
         }
     }
 
+#if FLYPIN_DIAGNOSTICS
     private static async Task<int> ProbeCast(CancellationToken cancel)
     {
         await using var session = await WindowCast.Open(cancel, () => Console.Error.WriteLine("ScreenCast Start"));
@@ -148,6 +164,7 @@ internal class Program : Application
         Console.WriteLine($"window {frame.Width}x{frame.Height}");
         return 0;
     }
+#endif
 
     public override void Initialize()
     {
@@ -160,6 +177,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
+#if FLYPIN_DIAGNOSTICS
             var smoke = args.Length == 3 && args[0] is "--pin-session-smoke" or "--pin-exchange-smoke" or "--review-smoke" or "--code-smoke" or "--table-smoke" or "--ocr-long-smoke" or "--ocr-smoke" or "--profile-smoke" or "--memory-smoke" or "--preview-smoke" or "--conflict-smoke" or "--editing-smoke" or "--formats-smoke" or "--places-smoke" or "--win-record-smoke" or "--win-ime-smoke" or "--image-queue-smoke" or "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--mac-record-smoke" or "--x11-record-smoke" or "--cast-record-smoke" or "--cast-interrupt-smoke" or "--cast-resize-smoke" or "--win-live-smoke" or "--cast-live-smoke" or "--cast-liveend-smoke" or "--cast-liveclose-smoke" or "--cast-livehide-smoke" or "--cast-livecancel-smoke" or "--cast-follow-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
             if (smoke)
             {
@@ -171,6 +189,9 @@ internal class Program : Application
                 if (args[0] != "--profile-smoke")
                     Portable.Data = Path.Combine(target, "env", "data");
             }
+#else
+            const bool smoke = false;
+#endif
             string? importNotice = null;
             if (!smoke && activation != null)
             {
@@ -229,7 +250,11 @@ internal class Program : Application
                 window.Opened -= StartOnce;
                 StartSession();
             }
+#if FLYPIN_DIAGNOSTICS
             async void StartSession()
+#else
+            void StartSession()
+#endif
             {
                 try
                 {
@@ -250,6 +275,7 @@ internal class Program : Application
                         Dispatcher.UIThread.Post(() => window.ActivateDesktop(action));
                         return;
                     }
+#if FLYPIN_DIAGNOSTICS
                     if (smoke && args[0] == "--review-smoke")
                     {
                         await window.CheckReviews(args[1], args[2]);
@@ -300,6 +326,7 @@ internal class Program : Application
                         desktop.Shutdown(0);
                         return;
                     }
+#endif
                     if (!smoke && DesktopActivation.DocumentArguments(args, out bool pinFile) is { } paths)
                     {
                         window.OpenDocuments(paths, pinFile);
@@ -311,6 +338,7 @@ internal class Program : Application
                         else window.CheckDesktopAccess();
                         return;
                     }
+#if FLYPIN_DIAGNOSTICS
                     await window.OpenImageAsync(args[1]);
                     long opened = Startup.ElapsedMilliseconds;
                     await Task.Delay(500);
@@ -451,12 +479,19 @@ internal class Program : Application
                     if (args[0] == "--smoke" && Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTIONS") == "1")
                         await SaveWindow.VerifyMovedPlaces(args[1], Path.GetFullPath(args[2]));
                     desktop.Shutdown(0);
+#endif
                 }
                 catch (Exception ex)
                 {
-                    if (!smoke) { window.ShowDesktopError(ex.Message); return; }
-                    File.WriteAllText(Path.Combine(args[2], "failure.txt"), ex.ToString());
-                    desktop.Shutdown(1);
+#if FLYPIN_DIAGNOSTICS
+                    if (smoke)
+                    {
+                        File.WriteAllText(Path.Combine(args[2], "failure.txt"), ex.ToString());
+                        desktop.Shutdown(1);
+                        return;
+                    }
+#endif
+                    window.ShowDesktopError(ex.Message);
                 }
             }
         }

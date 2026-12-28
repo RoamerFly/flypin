@@ -6,6 +6,7 @@
     <Company>RoamerFly</Company>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <DefineConstants Condition="'$(FlyPinDiagnostics)' == 'true'">$(DefineConstants);FLYPIN_DIAGNOSTICS</DefineConstants>
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>

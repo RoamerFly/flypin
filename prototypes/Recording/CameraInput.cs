@@ -77,6 +77,7 @@ internal sealed class CameraInput : IAsyncDisposable
                 CreateNoWindow = true, RedirectStandardOutput = true, UseShellExecute = false,
                 ArgumentList = { "-v", "error", "-nostdin" }
             };
+#if FLYPIN_DIAGNOSTICS
             if (device == "fixture" && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1")
             {
                 if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "1")
@@ -84,7 +85,9 @@ internal sealed class CameraInput : IAsyncDisposable
                 foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=12" })
                     info.ArgumentList.Add(arg);
             }
-            else if (OperatingSystem.IsMacOS())
+            else
+#endif
+            if (OperatingSystem.IsMacOS())
             {
                 info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FlyPin.Camera")) {
                     RedirectStandardInput = true, RedirectStandardOutput = true,

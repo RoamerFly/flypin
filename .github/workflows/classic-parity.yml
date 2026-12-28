@@ -4,12 +4,14 @@ on:
     branches: [ci/classic-101]
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: flypin-parity-selection-${{ github.ref }}
+  group: flypin-parity-packages-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.25'
+  FLYPIN_VERSION: '0.0.26'
   FLYPIN_BUILD_ONLY: '1'
+  FlyPinDiagnostics: 'false'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
@@ -22,24 +24,16 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: xcode-27
-            package: true
-            mac: 'captions canvas edges masks ratios'
+            runner: macos-15
+            mac: 'customize outline nested scroll-finish text-delivery'
           - rid: osx-x64
-            runner: macos-26-intel
-            package: true
-            mac: 'captions canvas edges masks ratios'
+            runner: macos-15-intel
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: true
-            x11: 'captions canvas edges masks ratios'
-            wayland: 'captions canvas edges masks ratios'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
-      X11_CASES: ${{ matrix.x11 }}
-      WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
       RID: ${{ matrix.rid }}
     steps:
@@ -53,41 +47,43 @@ jobs:
         with:
           python-version: '3.12'
       - name: Assemble native unsigned packages
-        if: matrix.package
         run: |
           if [[ "$RID" == "linux-x64" ]]; then
             bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
           else
             bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
           fi
+      - name: Check packaged commands and local data exclusions
+        run: |
+          python3 -B tests/PickerChecks/distribution_inputs.py "artifacts/ci-desktop/$RID" --output artifacts/parity/distribution.json
+      - name: Select only Mac cases without an allocated runner
+        id: pending
+        if: runner.os == 'macOS'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {data} = await github.rest.actions.listJobsForWorkflowRun({
+              ...context.repo, run_id: 52284639387
+            });
+            const previous = data.jobs.find(job => job.name === process.env.RID);
+            const cases = (process.env.MAC_CASES || '').split(' ').filter(Boolean);
+            if (previous?.status === 'completed' && previous.conclusion !== 'success' &&
+                !previous.steps?.some(step => step.name === 'Check outstanding Mac interactions' &&
+                  step.started_at && step.conclusion !== 'skipped')) {
+              cases.push('captions', 'canvas', 'edges', 'masks', 'ratios');
+            }
+            core.setOutput('cases', cases.join(' '));
       - name: Build isolated interaction target
-        if: always() && !cancelled()
+        if: runner.os == 'macOS' && steps.pending.outputs.cases != ''
         run: |
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
             -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-          mkdir -p artifacts/parity
           git rev-parse HEAD > artifacts/parity/revision.txt
-      - name: Check outstanding Mac interactions
-        if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
-        run: python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
-      - name: Check outstanding X11 interactions
-        if: always() && !cancelled() && runner.os == 'Linux' && matrix.x11
-        run: |
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
-            python3 tests/PickerChecks/classic_native.py x11 $X11_CASES
-      - name: Check Wayland window layout in Weston
-        if: always() && !cancelled() && runner.os == 'Linux' && matrix.wayland
-        run: |
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          chmod 700 "$XDG_RUNTIME_DIR"
-          unset DISPLAY
-          export WAYLAND_DISPLAY=flypin-check
-          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston.log" &
-          compositor=$!
-          trap 'kill "$compositor" 2>/dev/null || true' EXIT
-          for step in {1..80}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
-          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          dbus-run-session -- python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
+      - name: Check only outstanding Mac interactions
+        if: runner.os == 'macOS' && steps.pending.outputs.cases != ''
+        env:
+          OUTSTANDING: ${{ steps.pending.outputs.cases }}
+        run: python3 tests/PickerChecks/classic_native.py "$RID" $OUTSTANDING
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -99,7 +95,7 @@ jobs:
             artifacts/ci-linux-evidence/
           retention-days: 7
       - name: Keep unsigned packages for testing
-        if: always() && matrix.package
+        if: always()
         uses: actions/upload-artifact@v6
         with:
           name: classic-build-${{ matrix.rid }}
