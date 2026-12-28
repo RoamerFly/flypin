@@ -32,8 +32,7 @@ public partial class SaveWindow
     private void ResetSaveTransform()
     {
         CancelCrop();
-        previewZoom = null;
-        previewPan = default;
+        FitClassicPreview();
         UpdateSaveInfo();
         SetSize(OriginalWidth,OriginalHeight);
     }
@@ -43,6 +42,7 @@ public partial class SaveWindow
         CaptureSaveOriginal();
         if (saveOriginal == null) return;
         var archive = currentArchive;
+        FitClassicPreview();
         SetSource(HoldPixels(saveOriginal),scrollAxis,editorAnchor);
         currentArchive = archive;
         UpdateSaveInfo();
@@ -317,6 +317,8 @@ public partial class SaveWindow
             if (args.Source is Control target && (viewport.ScrollBarMaximum.X>0 || viewport.ScrollBarMaximum.Y>0))
                 target.BringIntoView();
         });
+        PreviewArea.SizeChanged += (_,_) => { if (previewZoom.HasValue) ApplyClassicZoom(); };
+        ScalingChanged += (_,_) => { if (previewZoom.HasValue) ApplyClassicZoom(); };
         PreviewArea.AddHandler(InputElement.PointerWheelChangedEvent, (_,e) =>
         {
             if (CropLayer.IsVisible || e.Delta.Y == 0 || preview == null) return;
@@ -332,23 +334,8 @@ public partial class SaveWindow
             bool shortcut = e.Key == Key.S && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
             if (!shortcut && (!enter || e.Source is Button)) return;
             e.Handled = true;
-            SaveFromKeyboard();
+            _ = SaveLatestPreview();
         }, RoutingStrategies.Tunnel);
-    }
-
-    private async void SaveFromKeyboard()
-    {
-        if (savingImage || closed) return;
-        // Commit an in-progress numeric edit before deciding which bytes to write.
-        Stem.Focus();
-        var request = pendingPreview;
-        try
-        {
-            await request;
-            if (!closed && request == pendingPreview && Save.IsEnabled && !savingImage && !CropLayer.IsVisible)
-                await SaveImageAsync();
-        }
-        catch (Exception error) { if (!closed) Report(error.Message); }
     }
 
     private async Task<bool> EnsureRequestedSaveFolder(string folder)
@@ -372,20 +359,20 @@ public partial class SaveWindow
         if (savePlaces == null) return;
         savePlaces.Children.Clear();
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        var preferred = DefaultPlace(history);
         var paths = new[] { desktop }.Concat(history.Favorites.Select(ResolvePlace))
             .Concat(history.Recent.Select(ResolvePlace)).Where(Path.IsPathFullyQualified).Distinct(FolderComparer);
         foreach (var path in paths.Take(8))
         {
             var name = FolderComparer.Equals(path,desktop) ? "桌面" : Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-            var button = ClassicButton(string.IsNullOrEmpty(name) ? path : name, () => Folder.Text = path);
+            var button = ClassicButton(string.IsNullOrEmpty(name) ? path : name, () => UseSavePlace(path));
             button.MaxWidth = 160; button.MinWidth = 72; button.Margin = new(3,2);
             ToolTip.SetTip(button, path);
-            var remove = new MenuItem { Header = "整理收藏…" };
-            remove.Click += (_, e) => ManageFavorites(this, e);
-            button.ContextMenu = new ContextMenu { Items = { remove } };
+            button.ContextMenu = SavePlaceMenu(path, preferred);
             savePlaces.Children.Add(button);
         }
         var add = ClassicButton("添加目录", AddPlace);
+        add.ContextMenu = SavePlaceMenu(null, preferred);
         add.Margin = new(3,2);
         savePlaces.Children.Add(add);
     }

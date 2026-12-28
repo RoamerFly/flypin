@@ -1240,7 +1240,54 @@ public partial class SaveWindow : Window
     private async void SaveImage(object? sender, RoutedEventArgs e)
     {
         if (workbench) ExportWorkbench();
+        else if (classicImageSave) await SaveLatestPreview();
         else await SaveImageAsync();
+    }
+
+    private bool waitingToSave;
+
+    private bool ValidSaveInputs(bool committed = false)
+    {
+        // An unfinished edit can leave the previous Value in the spinner.
+        // Do not export those old pixels if the displayed text is invalid.
+        bool Valid(NumericUpDown field, string label)
+        {
+            if (int.TryParse(field.Text, out var value) && value >= field.Minimum &&
+                value <= field.Maximum && (!committed || value == field.Value)) return true;
+            Report($"请填写有效的{label}（{field.Minimum}–{field.Maximum} 的整数）。");
+            field.Focus();
+            return false;
+        }
+        return Valid(PixelsWide,"输出宽度") && Valid(PixelsHigh,"输出高度") &&
+            (Format.SelectedIndex != 1 || Valid(JpegQuality,"JPEG 质量"));
+    }
+
+    private async Task SaveLatestPreview()
+    {
+        if (closed || savingImage || waitingToSave || CropLayer.IsVisible || !ValidSaveInputs()) return;
+        waitingToSave = true;
+        try
+        {
+            Stem.Focus();
+            while (!closed && !savingImage && !CropLayer.IsVisible)
+            {
+                var request = pendingPreview;
+                if (!request.IsCompleted)
+                {
+                    await request;
+                    // Cancellation can complete inline before UpdatePreview
+                    // installs its replacement. Observe the finished UI edit.
+                    await Task.Yield();
+                }
+                // A change during the debounce or encoder run supersedes it.
+                if (request != pendingPreview) continue;
+                if (!closed && !CropLayer.IsVisible && Save.IsEnabled && encoded != null && ValidSaveInputs(true))
+                    await SaveImageAsync();
+                break;
+            }
+        }
+        catch (Exception error) { if (!closed) Report(error.Message); }
+        finally { waitingToSave = false; }
     }
 
     private async Task SaveImageAsync(Func<string,bool>? probe = null)
@@ -1252,6 +1299,8 @@ public partial class SaveWindow : Window
         try
         {
             var export = PrepareImage();
+            string? requestedStem = Stem.Text;
+            if (classicImageSave) Save.IsEnabled = false;
             ArchiveCurrent(ArchiveTrigger.Save);
             if (classicImageSave && probe == null && !FolderComparer.Equals(missingPlace, export.Folder))
             {
@@ -1281,6 +1330,16 @@ public partial class SaveWindow : Window
                         existing = null;
                     }
                 }
+                // Folder probes and overwrite confirmation may yield while
+                // the user changes the image. The old bytes (or permission to
+                // replace an existing file) cannot be reused for another edit.
+                if (closed) return;
+                if (classicImageSave && (!ReferenceEquals(export.Bytes,editableBytes ?? encoded) ||
+                    !FolderComparer.Equals(export.Folder,CurrentFolder) || requestedStem!=Stem.Text))
+                {
+                    Report("图片或输出设置已更改，请确认后重新保存。");
+                    return;
+                }
                 await Task.Run(() => WriteFile(export, existing));
             }
             catch (IOException)
@@ -1307,6 +1366,8 @@ public partial class SaveWindow : Window
             bool exit = (closeAfterWrite || pinExport) && saved;
             closeAfterWrite = false;
             if (!closed) Save.Content = classicImageSave ? "保存图片" : "保存";
+            if (!closed && classicImageSave && !exit)
+                Save.IsEnabled = !loadingImage && !CropLayer.IsVisible && (encoded != null || !pendingPreview.IsCompleted);
             if (exit && !closed) Close();
         }
     }

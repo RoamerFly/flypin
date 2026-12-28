@@ -142,8 +142,11 @@ public partial class SaveWindow
             int limit = extension == ".gif" ? 128000 : 512000;
             if (classicImageSave || width * height > limit || source.Width * source.Height > limit)
             {
-                Estimate.Text = "正在生成预览…";
+                Estimate.Text = classicImageSave ? "正在计算文件大小…" : "正在生成预览…";
                 pendingPreview = RenderLater(spec);
+                // The classic dialog accepts Save while the size estimate is
+                // pending. Its click and keyboard routes both await these bytes.
+                if (classicImageSave && !loadingImage && !savingImage) Save.IsEnabled = true;
             }
             else ShowRendered(spec, RenderImage(source, spec, CancellationToken.None));
         }
@@ -182,6 +185,7 @@ public partial class SaveWindow
         {
             if (!closed && !token.IsCancellationRequested)
             {
+                if (spec.Classic) Save.IsEnabled = false;
                 Estimate.Text = "";
                 Report(ex.Message);
             }
@@ -214,7 +218,7 @@ public partial class SaveWindow
         }
         if (editableBytes != null) Estimate.Text = $"可编辑副本   {editableBytes.Length / 1024.0:F1} KB";
         if (Message.Text == PendingPinNotice) Report("");
-        Save.IsEnabled = !loadingImage;
+        Save.IsEnabled = !loadingImage && (!spec.Classic || !savingImage && !CropLayer.IsVisible);
     }
 
     private static (Bitmap Preview, byte[] Bytes) RenderImage(SKBitmap source, PreviewSpec size, CancellationToken token)

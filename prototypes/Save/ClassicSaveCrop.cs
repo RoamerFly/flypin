@@ -8,9 +8,13 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     private SaveCropOverlay? saveCrop;
+    // Unlike the workbench, 1.0.1 measures zoom relative to the current
+    // fitted image. Keep the ratio across window and screen scale changes.
+    private double classicZoomRatio = 1;
 
     private void FitClassicPreview()
     {
+        classicZoomRatio = 1;
         previewZoom = null;
         previewPan = default;
         LayoutPreview();
@@ -19,9 +23,19 @@ public partial class SaveWindow
 
     private void ZoomClassicPreview(double steps)
     {
+        if (steps == 0 || !double.IsFinite(steps) || FitScale() <= 0) return;
+        // A high resolution wheel can send fractions or several ticks per
+        // event. The classic preview uses the direction once per event.
+        double ratio = previewZoom.HasValue ? classicZoomRatio : 1;
+        classicZoomRatio = Math.Clamp(ratio * (steps > 0 ? 1.2 : 1 / 1.2), .25, 8);
+        ApplyClassicZoom();
+    }
+
+    private void ApplyClassicZoom()
+    {
         var fit = FitScale();
         if (fit <= 0) return;
-        previewZoom = Math.Clamp((previewZoom ?? fit)*Math.Pow(1.2,Math.Clamp(steps,-4,4)),fit*.25,fit*8);
+        previewZoom = fit * classicZoomRatio;
         LayoutPreview();
         saveCrop?.InvalidateVisual();
     }

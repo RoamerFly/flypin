@@ -112,15 +112,61 @@ public partial class SaveWindow
         Relink.IsVisible = false;
     }
 
-    private bool HasPlace(string path) => history.Favorites.Concat(history.Recent).Append(history.LastFolder)
-        .Any(entry => SameFolder(entry, path));
+    // Old profiles may still keep their default in settings.xml. Only create
+    // an override in image-save.xml when this particular location is repaired.
+    private static string DefaultPlace(ImageSaveHistory profile)
+    {
+        try { return ResolvePlace(profile.ConfiguredFolder()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or System.Xml.XmlException) { return ""; }
+    }
 
-    private async void RelinkFolder(object? sender, RoutedEventArgs e)
+    private bool HasPlace(string path) => history.Favorites.Concat(history.Recent).Append(history.LastFolder)
+        .Any(entry => SameFolder(entry, path)) || SameFolder(DefaultPlace(history), path);
+
+    private void UseSavePlace(string path)
+    {
+        Folder.Text = path;
+        ClearMissingPlace();
+        CheckSavedFolder(CurrentFolder);
+    }
+
+    private ContextMenu SavePlaceMenu(string? path, string preferred)
+    {
+        var menu = new ContextMenu();
+        void Item(string caption, Action action)
+        {
+            var item = new MenuItem { Header = caption };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        if (path != null)
+            Item("打开目录", async () =>
+            {
+                // Open the right-clicked shortcut even if the field contains
+                // another directory. Never create a missing destination here.
+                Folder.Text = path;
+                ClearMissingPlace();
+                try { await OpenCurrentFolder(); }
+                catch (Exception error) { if (!closed) Report("未能打开目录。" + error.Message); }
+            });
+        Item("整理收藏…", () => ManageFavorites(this, new RoutedEventArgs()));
+        if (Path.IsPathFullyQualified(preferred))
+            Item("选用默认保存目录", () => UseSavePlace(preferred));
+        var last = ResolvePlace(history.LastFolder);
+        if (Path.IsPathFullyQualified(last) && !FolderComparer.Equals(last, preferred))
+            Item("选用上次保存目录", () => UseSavePlace(last));
+        return menu;
+    }
+
+    private async void RelinkFolder(object? sender, RoutedEventArgs e) => await RelinkMissing(PickFolder);
+
+    private async Task RelinkMissing(Func<string, Task<string?>> choose)
     {
         if (missingPlace is not { } old || !FolderComparer.Equals(old, CurrentFolder)) return;
         try
         {
-            var path = await PickFolder("选择新目录，更新收藏和保存记录");
+            var path = await choose("选择新目录，更新关联的默认目录、收藏和保存记录");
             if (!closed && path != null) ReplacePlace(old, path);
         }
         catch (Exception ex) { Report("未更新目录记录。" + ex.Message); }
@@ -168,14 +214,23 @@ public partial class SaveWindow
             }
             return result;
         }
+        bool isDefault = SameFolder(DefaultPlace(history), old);
         var restore = history.UpdateWithUndo(next => {
-            if (next.LastFolder != history.LastFolder || next.LastFormat != history.LastFormat ||
+            if (next.DefaultFolderSpecified != history.DefaultFolderSpecified ||
+                next.DefaultFolder != history.DefaultFolder ||
+                next.LastFolder != history.LastFolder || next.LastFormat != history.LastFormat ||
                 !next.Favorites.SequenceEqual(history.Favorites) || !next.Recent.SequenceEqual(history.Recent))
                 throw new IOException("目录记录已变更，请重新打开保存窗口。");
+            if (isDefault)
+            {
+                next.DefaultFolderSpecified = true;
+                next.DefaultFolder = replacement;
+            }
             if (SameFolder(next.LastFolder, old)) next.LastFolder = replacement;
             next.Recent = Replace(next.Recent);
             next.Favorites = Replace(next.Favorites);
-        });
+        }, allowCreate: isDefault && !history.DefaultFolderSpecified && history.LastFolder == "" &&
+            history.Recent.Count == 0 && history.Favorites.Count == 0);
         undoRelink = () =>
         {
             restore();
