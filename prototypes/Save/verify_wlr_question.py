@@ -6,6 +6,7 @@ FLYPIN_SWAY_MODE selects nested (default, Weston 13), legacy (Sway 1.9,
 GTK 3 and Xwayland), or native (direct Wayland on a recent compositor).
 """
 
+import io
 import json
 import os
 import re
@@ -16,8 +17,10 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
-from PIL import Image, ImageGrab
+from PIL import Image, ImageChops, ImageGrab
 
 recording = os.getenv("FLYPIN_SWAY_RECORD") in ("fixture", "portal", "scroll")
 installed = os.getenv("FLYPIN_WLR_INSTALLED")
@@ -39,6 +42,13 @@ if len(sys.argv) == 2:
         else:
             shutil.copytree(sys.argv[1], app, ignore=shutil.ignore_patterns("data", "plugin") if recording else shutil.ignore_patterns("env"))
             (app / "env/data").mkdir(parents=True)
+        if not recording:
+            # A document argument opens the workbench unless the user's file
+            # preference requests a pin. Set only the isolated test profile.
+            profile = home / "data/FlyPin/data" if installed else app / "env/data"
+            profile.mkdir(parents=True, exist_ok=True)
+            (profile / "open-as-pins").write_bytes(b"0")
+            (profile / "close-to-tray").write_bytes(b"0")
         env = dict(
             os.environ,
             TMPDIR=tmp,
@@ -94,6 +104,8 @@ assert (
 )
 outer = dict(os.environ, DISPLAY=os.environ["OUTER_SCREEN"])
 outer.pop("WAYLAND_DISPLAY")
+profile = home / "data/FlyPin/data" if installed else Path.cwd() / "env/data"
+workbench = "截图与复拍"
 
 
 def portal_state():
@@ -132,27 +144,62 @@ def screen():
     return ImageGrab.grab(xdisplay=outer["DISPLAY"]).convert("RGB")
 
 
-def question(attached):
-    return wait_until(f"focused draft and {int(attached)} new screenshot", lambda: draft_pixels(attached), 6)
+def question():
+    return wait_until("original teal thumbnail and question draft", draft_pixels, 9)
 
 
-def draft_pixels(attached):
+def draft_pixels():
     im = screen()
-    # Weston repositions the window on Show(). Locate the focused draft border.
-    for y in range(120, im.height - 96):
-        if not any(im.getpixel((i, y)) == (0, 120, 215) for i in (400, 800, 1200)):
+    # The 520 x 630 question window can move when Weston maps it again.
+    # Its 48 x 34 teal attachment is a stable anchor across themes, including
+    # when the editor behind it shows the same image at a much larger size.
+    red, green, blue = im.split()
+    zero = red.point(lambda value: 255 if value <= 2 else 0)
+    teal = lambda value: 255 if abs(value - 128) <= 2 else 0
+    mask = ImageChops.multiply(zero, ImageChops.multiply(green.point(teal), blue.point(teal)))
+    for run in re.finditer(rb"(?<!\xff)\xff{38,54}(?!\xff)", mask.tobytes()):
+        y, x = divmod(run.start(), im.width)
+        if y < 425 or x + 460 >= im.width or y + 82 >= im.height:
             continue
-        line = [x for x in range(im.width) if im.getpixel((x, y)) == (0, 120, 215)]
-        if len(line) != 592:
+        if mask.getpixel((x + 18, y - 1)) or mask.getpixel((x + 18, y + 37)):
             continue
-        x = line[0] - 9
-        # The status between the thumbnails and draft can wrap on this desktop.
-        for row in range(y - 45, max(0, y - 160), -1):
-            if im.getpixel((x + 35, row)) != (0, 128, 128):
-                continue
-            if (im.getpixel((x + 135, row)) == (222, 75, 37)) == attached:
-                return im.crop((x + 10, y + 8, x + 75, y + 33)).tobytes()
+        if mask.crop((x + 4, y + 3, x + 35, y + 31)).getextrema() != (255, 255):
+            continue
+        # Read text inside the 54px draft row, apart from the blinking caret
+        # and corners. The queue is independent of the editable follow-up.
+        draft = im.crop((x + 17, y + 52, x + 48, y + 80)).tobytes()
+        queue = im.crop((x + 77, y - 420, x + 455, y - 396)).convert("L")
+        return draft, queue
     return None
+
+
+def check_question(expected_draft, empty_queue, queued):
+    actual, queue = question()
+    assert actual == expected_draft, "The typed follow-up changed"
+    diff = ImageChops.difference(empty_queue, queue)
+    changed = sum(diff.histogram()[18:])
+    assert (changed > 50) == queued, ("Queue controls did not match capture state", queued, changed)
+
+
+def verify_selection():
+    # F1 creates a separate screenshot turn in 1.0.1. Its preview is not a
+    # second draft attachment. Verify the selected portal pixels in history.
+    archives = sorted((profile / "history").glob("*.flypin"))
+    assert len(archives) == 1, ("Expected exactly one non-cancelled capture", len(archives))
+    with ZipFile(archives[0]) as bundle:
+        anchor = ET.fromstring(bundle.read("review.xml")).find("Anchor")
+        assert anchor is not None and anchor.findtext("CaptureSource") == "portal"
+        def dimensions(tag):
+            return tuple(int(anchor.findtext(tag + "/" + field)) for field in ("Width", "Height"))
+        frame = dimensions("Frame")
+        selected = dimensions("Selection")
+        assert all(20 < size < extent for size, extent in zip(selected, frame)), (selected, frame)
+        with Image.open(io.BytesIO(bundle.read("baseline.png"))) as pixels:
+            assert pixels.size == selected, (pixels.size, selected)
+            colors = pixels.convert("RGB").getcolors(maxcolors=4096)
+            assert colors and max(colors)[1] == (222, 75, 37) and max(colors)[0] >= .95 * pixels.width * pixels.height, (
+                "Missing solid portal selection", pixels.size, max(colors) if colors else None)
+    print("PASS selected portal pixels", selected, "within", frame)
 
 
 def focused_window():
@@ -223,7 +270,7 @@ def wait_picker(number):
 
 def test(app):
     if mode != "nested":
-        window = wait_window(app, "保存图片", 25)
+        window = wait_window(app, workbench, 25)
         print("PASS FlyPin window", window["shell"], app.pid)
 
     # Wait for the source to finish loading, not just a mapped, empty window.
@@ -237,20 +284,21 @@ def test(app):
     event("key", "ctrl+shift+q")
     if mode != "nested":
         wait_window(app, "截图问答")
-    empty = question(False)
+    empty, empty_queue = question()
     event("type", "FlyPin-test")
-    draft = question(False)
-    assert draft != empty
+    draft, _ = question()
+    assert draft != empty, "The initial question draft did not accept input"
     if mode != "nested":
         round_trip(app, "截图问答")
-        assert question(False) == draft
+        check_question(draft, empty_queue, False)
     event("key", "F1")
     wait_picker(1)
     event("key", "Escape")
     wait_until("portal cancellation", lambda: len(portal_state()[1]) >= 1)
     if mode != "nested":
         wait_window(app, "截图问答")
-    assert question(False) == draft
+    check_question(draft, empty_queue, False)
+    assert not list((profile / "history").glob("*.flypin"))
     print("PASS cancelled system selection, draft and single attachment retained")
     event("key", "F1")
     wait_picker(2)
@@ -277,30 +325,48 @@ def test(app):
     assert count == 2, count
     if mode != "nested":
         round_trip(app, "选择截图区域")
+    else:
+        time.sleep(.8)
+    # Slurp authorised the source. Now draw a smaller region in FlyPin.
+    # Releasing must keep the selection and toolbar until explicit Enter.
+    event("mousemove", 475, 330, "mousedown", 1, "sleep", .2,
+          "mousemove", 920, 640, "sleep", .2, "mouseup", 1)
+    if mode != "nested":
+        wait_window(app, "选择截图区域", 3)
+    def staged():
+        view = screen()
+        return (view.getpixel((690, 490)) == (222, 75, 37) and
+                view.getpixel((420, 490)) != (222, 75, 37))
+
+    wait_until("unshaded selection over a dimmed portal image", staged, 5)
+    assert not list((profile / "history").glob("*.flypin")), "Release committed before Enter"
     event("key", "Return")
     if mode != "nested":
         wait_window(app, "截图问答")
-    assert question(True) == draft
+    check_question(draft, empty_queue, True)
+    verify_selection()
     event("key", "Home", "X")
-    assert question(True) != draft
+    edited, _ = question()
+    assert edited != draft, "The restored draft was not editable"
     event("key", "BackSpace", "End")
-    assert question(True) == draft
+    check_question(draft, empty_queue, True)
     if mode != "nested":
         round_trip(app, "截图问答")
-        assert question(True) == draft
+        check_question(draft, empty_queue, True)
         chat = focused_window()
         sway_command(f"[con_id={chat['id']}] kill")
-        editor = wait_window(app, "保存图片")
+        editor = wait_window(app, workbench)
         assert editor.get("pid") == app.pid and editor["id"] != chat["id"], editor.get(
             "name"
         )
-        assert "保存图片" in editor["name"]
+        assert workbench in editor["name"] and "保存图片" not in editor["name"]
+        wait_until("original teal document in restored workbench", loaded, 6)
         print("PASS closed chat via compositor", editor["name"])
         sway_command(f"[con_id={editor['id']}] kill")
         assert app.wait(timeout=6) == 0
         print("PASS closed editor via compositor")
     print(
-        "PASS real wlr screenshot attached, original attachment and editable draft preserved"
+        "PASS real wlr screenshot queued, original attachment and editable draft preserved"
     )
 
 
