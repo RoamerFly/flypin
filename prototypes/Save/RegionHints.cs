@@ -30,7 +30,7 @@ internal sealed partial class RegionPicker
             if (x != 0 || y != 0)
                 kind = x == 0 ? StandardCursorType.SizeNorthSouth : y == 0 ? StandardCursorType.SizeWestEast :
                     x == y ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner;
-            else if (box.Contains(cursor) && !inkMode) kind = StandardCursorType.SizeAll;
+            else if ((moving != null || box.Contains(cursor)) && !inkMode) kind = StandardCursorType.SizeAll;
         }
         Cursor = GripCursor(kind,TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
     }

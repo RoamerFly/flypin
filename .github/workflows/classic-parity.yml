@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-position-${{ github.ref }}
+  group: flypin-parity-selection-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.24'
+  FLYPIN_VERSION: '0.0.25'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
@@ -22,14 +22,18 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-26
-            package: false
-            mac: 'customize outline nested scroll-finish text-delivery'
+            runner: xcode-27
+            package: true
+            mac: 'captions canvas edges masks ratios'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: true
+            mac: 'captions canvas edges masks ratios'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'pin-offset'
-            wayland: 'customize'
+            x11: 'captions canvas edges masks ratios'
+            wayland: 'captions canvas edges masks ratios'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

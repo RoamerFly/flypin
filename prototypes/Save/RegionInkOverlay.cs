@@ -280,7 +280,9 @@ internal sealed partial class RegionPicker
 
     private void DrawSelection(DrawingContext dc, PixelRect box, Rect bounds, Geometry outline, bool snapshot)
     {
-        if (ink?.Preview is { Length: > 0 } marks)
+        // A grip drag temporarily hides the canvas. Keep marks in screen pixels
+        // and redraw the visible portion against the released selection.
+        if (moving == null && ink?.Preview is { Length: > 0 } marks)
         {
             using var clip = dc.PushGeometryClip(outline);
             dc.DrawImage(RenderInk(box, marks), bounds);

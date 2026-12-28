@@ -10,5 +10,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)TiffCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionRecallCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionMouseCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionCaptionCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionEdgeCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionRatioCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionCanvasCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionMaskCase.cs" />
   </ItemGroup>
 </Project>

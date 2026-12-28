@@ -19,35 +19,38 @@ public static class SelectionGeometry
         int right = horizontal > 0 ? Shift(r.Right,dx,r.X+2,frame.Width) : r.Right;
         int bottom = vertical > 0 ? Shift(r.Bottom,dy,r.Y+2,frame.Height) : r.Bottom;
         var candidate = new PixelBox(l,t,right-l,bottom-t);
-        if (ratio is not PixelExtent size) return candidate;
-        if (horizontal == 0 || vertical == 0)
-            return Resize(r,candidate,frame,horizontal < 0 ? SelectionEdge.Left : horizontal > 0 ? SelectionEdge.Right :
-                vertical < 0 ? SelectionEdge.Up : SelectionEdge.Down,size);
-        bool byWidth = Math.Abs((double)candidate.Width/r.Width-1) >= Math.Abs((double)candidate.Height/r.Height-1);
-        double maxScale = Math.Min((horizontal < 0 ? r.Right : frame.Width-r.X)/(double)size.Width,
-            (vertical < 0 ? r.Bottom : frame.Height-r.Y)/(double)size.Height);
-        double scale = Math.Min(maxScale,byWidth ? (double)candidate.Width/size.Width : (double)candidate.Height/size.Height);
-        scale = Math.Min(maxScale,Math.Max(scale,2.0/Math.Min(size.Width,size.Height)));
-        int w = (int)Math.Round(size.Width*scale), h = (int)Math.Round(size.Height*scale);
-        return new(horizontal < 0 ? r.Right-w : r.X, vertical < 0 ? r.Bottom-h : r.Y,w,h);
+        return ratio is PixelExtent size ? WithAspectRatio(r,candidate,frame,horizontal,vertical,size) : candidate;
     }
 
     public static PixelBox Resize(PixelBox before, PixelBox candidate, PixelExtent frame, SelectionEdge edge, PixelExtent ratio)
     {
-        bool horizontal = edge is SelectionEdge.Left or SelectionEdge.Right;
+        int horizontal = edge == SelectionEdge.Left ? -1 : edge == SelectionEdge.Right ? 1 : 0;
+        int vertical = edge == SelectionEdge.Up ? -1 : edge == SelectionEdge.Down ? 1 : 0;
+        return WithAspectRatio(before,candidate,frame,horizontal,vertical,ratio);
+    }
+
+    private static PixelBox WithAspectRatio(PixelBox before, PixelBox candidate, PixelExtent frame,
+        int horizontal, int vertical, PixelExtent ratio)
+    {
+        if (ratio.Width <= 0 || ratio.Height <= 0) return candidate;
+        double aspect = (double)ratio.Width / ratio.Height;
         int cx = before.X + before.Width/2, cy = before.Y + before.Height/2;
-        int maxW = horizontal ? (edge == SelectionEdge.Left ? before.Right : frame.Width-before.X) : 2*Math.Min(cx,frame.Width-cx);
-        int maxH = !horizontal ? (edge == SelectionEdge.Up ? before.Bottom : frame.Height-before.Y) : 2*Math.Min(cy,frame.Height-cy);
-        if (candidate == before) return before;
-        double aspect = (double)ratio.Width/ratio.Height;
-        int width = horizontal ? Math.Min(candidate.Width,(int)Math.Floor(maxH*aspect)) :
-            (int)Math.Round(Math.Min(candidate.Height,Math.Floor(maxW/aspect))*aspect);
-        int height = horizontal ? (int)Math.Round(width/aspect) : Math.Min(candidate.Height,(int)Math.Floor(maxW/aspect));
-        if (width < 2 || height < 2 || width > maxW || height > maxH ||
-            (candidate.Width > before.Width && width < before.Width) ||
-            (candidate.Height > before.Height && height < before.Height)) return before;
-        int x = horizontal ? (edge == SelectionEdge.Left ? before.Right-width : before.X) : cx-width/2;
-        int y = !horizontal ? (edge == SelectionEdge.Up ? before.Bottom-height : before.Y) : cy-height/2;
+        int availableWidth = horizontal < 0 ? before.Right : horizontal > 0 ? frame.Width - before.X :
+            2 * Math.Min(cx,frame.Width-cx);
+        int availableHeight = vertical < 0 ? before.Bottom : vertical > 0 ? frame.Height - before.Y :
+            2 * Math.Min(cy,frame.Height-cy);
+
+        // The classic picker takes the larger relative change at a corner. Even
+        // vertical drags first round and constrain width, then derive height.
+        bool useWidth = horizontal != 0 && (vertical == 0 ||
+            Math.Abs((double)candidate.Width / before.Width - 1) >= Math.Abs((double)candidate.Height / before.Height - 1));
+        double minWidth = Math.Ceiling(Math.Max(2,2 * aspect));
+        double maxWidth = Math.Min(availableWidth,Math.Floor(availableHeight * aspect));
+        if (maxWidth < minWidth) return before;
+        int width = (int)Math.Clamp(Math.Round(useWidth ? candidate.Width : candidate.Height * aspect),minWidth,maxWidth);
+        int height = (int)Math.Clamp(Math.Round(width / aspect),2,availableHeight);
+        int x = horizontal < 0 ? before.Right - width : horizontal > 0 ? before.X : cx - width/2;
+        int y = vertical < 0 ? before.Bottom - height : vertical > 0 ? before.Y : cy - height/2;
         return new(x,y,width,height);
     }
 }

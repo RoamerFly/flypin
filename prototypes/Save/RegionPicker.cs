@@ -219,6 +219,12 @@ internal sealed partial class RegionPicker : Decorator
 
     private void DrawPicker(DrawingContext context, bool snapshot)
     {
+        DrawScene(context, snapshot);
+        DrawCaption(context);
+    }
+
+    private void DrawScene(DrawingContext context, bool snapshot)
+    {
         if (Browsing) { browser!.Draw(context,this); return; }
         var area = ContentRect();
         context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));

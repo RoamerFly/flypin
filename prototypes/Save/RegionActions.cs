@@ -96,6 +96,7 @@ internal sealed partial class RegionPicker
     {
         if (!CanChooseAction || toolbarHidden)
         {
+            ClearCaption();
             if (Child != null) Child.IsVisible = false;
             return;
         }
@@ -264,7 +265,7 @@ internal sealed partial class RegionPicker
                 button.Resources["ButtonBackgroundPressed"] = Brush.Parse(Dark ? "#265549" : "#C8DED5");
             }
             AutomationProperties.SetName(button, label);
-            ToolTip.SetTip(button, hint);
+            RegisterCaption(button, hint);
             buttons.Children.Add(button);
             if (kind.HasValue) toolButtons.Add(kind.Value,button);
             return button;
@@ -285,12 +286,19 @@ internal sealed partial class RegionPicker
                 RegionAction.Print => mod + "+P", RegionAction.QuickSave => mod + "+Shift+S",
                 RegionAction.Refresh => "F5", RegionAction.Cancel => "Esc", _ => ""
             };
-            string hint = keys.Length == 0 ? label : $"{label}（{keys}）";
+            string hint = ToolbarCaption(kind,label,keys);
             if (entry.Place == RegionButtonPlace.More)
             {
                 var item = new MenuItem { Header = label + "    " + keys };
                 AutomationProperties.SetName(item, label);
-                menu.Opening += (_, _) => item.IsEnabled = Enabled(kind);
+                ToolTip.SetTip(item, hint);
+                menu.Opening += (_, _) =>
+                {
+                    item.IsEnabled = Enabled(kind);
+                    bool selected = inkMode && ink != null && ActionTool(kind) == ink.Tool;
+                    item.ToggleType = selected ? MenuItemToggleType.CheckBox : MenuItemToggleType.None;
+                    item.IsChecked = selected;
+                };
                 item.Click += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => ChooseAction(kind));
                 more.Add(item);
             }
@@ -350,7 +358,8 @@ internal sealed partial class RegionPicker
         };
         more.Add(customize);
         menu.ItemsSource = more;
-        moreButton = AddButton(null, "更多", "更多操作和工具栏样式");
+        moreButton = AddButton(null, "更多", "更多");
+        menu.Opening += (_, _) => ClearCaption();
         moreButton.Flyout = menu;
         buttons.AddDividers();
         return new Border { Child = buttons, UseLayoutRounding = false, Background = BarBackground, CornerRadius = new(12),
@@ -396,7 +405,9 @@ internal sealed partial class RegionPicker
         double y = box.Bottom + gap;
         if (y + h > display.Bottom)
             y = box.Top - gap - h >= display.Top ? box.Top - gap - h : Math.Max(display.Top,display.Bottom - h - 3);
-        bar.Arrange(new Rect(x, y, w, h));
+        var bounds = new Rect(x, y, w, h);
+        if (bar.Bounds != bounds) ClearCaption();
+        bar.Arrange(bounds);
         return finalSize;
     }
 }
