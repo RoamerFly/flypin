@@ -134,6 +134,7 @@ def prepare(args, work):
         run(args, args.dotnet, "publish", ROOT / "prototypes" / project, "-c", "Release", "-r", args.rid,
             "--self-contained", "true", "--artifacts-path", work / "artifacts", "--source", args.cache,
             "-p:NuGetAudit=false", "-p:EnableSourceControlManagerQueries=false", "-p:EnableSourceLink=false",
+            "-p:DebugType=None", "-p:DebugSymbols=false",
             "-p:Version=" + args.version, "-o", work / project, *team)
     script(args, "stage_ocr", work / "Save", args.rid, args.assets, "--assets", args.ocr)
     stage = work / "stage"

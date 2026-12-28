@@ -17,7 +17,7 @@ DIAGNOSTICS = {APP: ["--recovery-smoke", "--test-signal", "--smoke", "--probe-po
                MEDIA: ["--windows-pattern", "FLYPIN_XVFB_TEST", "FLYPIN_XVFB_CAMERA",
                        "FLYPIN_TEST_SYNC_WINDOW"]}
 DISALLOWED = {"settings.xml", "preferences.xml", "settings.json", "history.db", "checks.txt",
-              "failure.txt", "error.txt", "classicdesktopcheck.cs", "flypin.save.pdb"}
+              "failure.txt", "error.txt", "classicdesktopcheck.cs"}
 
 def require(ok, message):
     if not ok:
@@ -47,7 +47,7 @@ def package(path):
         require(str(p) not in paths, f"duplicate package path {p}")
         paths.add(str(p))
         require(not re.search(r"(^|/)env/(data|temp|logs?|cache|history|screenshots?)/", str(p), re.I)
-                and base not in DISALLOWED and not base.endswith((".log", ".sqlite", ".db-wal")),
+                and base not in DISALLOWED and not base.endswith((".log", ".sqlite", ".db-wal", ".pdb")),
                 f"unexpected local data or test record: {p}")
         if p.name in NEEDED:
             require(p.name not in found, f"multiple {p.name} files")

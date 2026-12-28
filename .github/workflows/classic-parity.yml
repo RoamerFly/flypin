@@ -4,12 +4,11 @@ on:
     branches: [ci/classic-101]
 permissions:
   contents: read
-  actions: read
 concurrency:
-  group: flypin-parity-archives-${{ github.ref }}
+  group: flypin-parity-mac-symbols-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.26'
+  FLYPIN_VERSION: '0.0.27'
   FLYPIN_BUILD_ONLY: '1'
   FlyPinDiagnostics: 'false'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -24,12 +23,10 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-15
-            mac: 'customize outline nested scroll-finish text-delivery'
+            runner: xcode-27
+            mac: 'customize outline nested scroll-finish text-delivery captions canvas edges masks ratios'
           - rid: osx-x64
-            runner: macos-15-intel
-          - rid: linux-x64
-            runner: ubuntu-24.04
+            runner: macos-26-intel
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -47,43 +44,20 @@ jobs:
         with:
           python-version: '3.12'
       - name: Assemble native unsigned packages
-        run: |
-          if [[ "$RID" == "linux-x64" ]]; then
-            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
-          else
-            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
-          fi
+        run: bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
       - name: Check packaged commands and local data exclusions
         run: |
           python3 -B tests/PickerChecks/distribution_inputs.py "artifacts/ci-desktop/$RID" --output artifacts/parity/distribution.json
-      - name: Select only Mac cases without an allocated runner
-        id: pending
-        if: runner.os == 'macOS'
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const {data} = await github.rest.actions.listJobsForWorkflowRun({
-              ...context.repo, run_id: 52284639387
-            });
-            const previous = data.jobs.find(job => job.name === process.env.RID);
-            const cases = (process.env.MAC_CASES || '').split(' ').filter(Boolean);
-            if (previous?.status === 'completed' && previous.conclusion !== 'success' &&
-                !previous.steps?.some(step => step.name === 'Check outstanding Mac interactions' &&
-                  step.started_at && step.conclusion !== 'skipped')) {
-              cases.push('captions', 'canvas', 'edges', 'masks', 'ratios');
-            }
-            core.setOutput('cases', cases.join(' '));
       - name: Build isolated interaction target
-        if: runner.os == 'macOS' && steps.pending.outputs.cases != ''
+        if: always() && !cancelled() && matrix.mac
         run: |
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
             -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          mkdir -p artifacts/parity
           git rev-parse HEAD > artifacts/parity/revision.txt
       - name: Check only outstanding Mac interactions
-        if: runner.os == 'macOS' && steps.pending.outputs.cases != ''
-        env:
-          OUTSTANDING: ${{ steps.pending.outputs.cases }}
-        run: python3 tests/PickerChecks/classic_native.py "$RID" $OUTSTANDING
+        if: always() && !cancelled() && matrix.mac
+        run: python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -103,52 +77,3 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
-  check-caption:
-    if: contains(github.event.head_commit.message, '[caption-intel]')
-    runs-on: macos-26-intel
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Build the isolated caption target
-        run: |
-          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
-            -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-      - name: Check only the Intel Mac hover case
-        run: python3 tests/PickerChecks/classic_native.py osx-x64 captions
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: classic-proof-mac-caption
-          path: artifacts/parity/
-          retention-days: 7
-  inspect-intel-packages:
-    if: contains(github.event.head_commit.message, '[inspect-mac-package]')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52286292727
-          name: classic-build-osx-x64
-          path: artifacts/native
-      - name: Inspect existing Mac archives with no rebuild
-        run: |
-          python3 -B tests/PickerChecks/distribution_inputs.py artifacts/native --output artifacts/report.json
-      - uses: actions/upload-artifact@v6
-        if: success()
-        with:
-          name: distribution-osx-x64
-          path: artifacts/report.json
-          retention-days: 7

@@ -218,13 +218,16 @@ def prepare(args, work):
         require(not (source / "env/data").exists(), "Unexpected user data")
         require(not (source / "env/notices").exists(), "Use clean builds without previous notices")
         require(not any(p.is_symlink() for p in source.rglob("*")), "Unexpected input link")
-    shutil.copytree(args.desktop, binary)
+    # Filter the input tree before collecting notices and computing the
+    # stage hashes. Both the portable app and managed ZIP consume this stage.
+    symbols = shutil.ignore_patterns("*.pdb", "*.PDB")
+    shutil.copytree(args.desktop, binary, ignore=symbols)
     notices = binary / "env/notices"
     notices.mkdir()
     rid, _, _ = collect(binary, args.cache, notices)
     require(rid == args.rid, "Desktop architecture mismatch")
     recorder = binary / "env/recorder"
-    shutil.copytree(args.recorder, recorder)
+    shutil.copytree(args.recorder, recorder, ignore=symbols)
     nested = notices / "recorder"
     nested.mkdir()
     backend, _, _ = collect(recorder, args.cache, nested, "FlyPin.Recording")
@@ -243,7 +246,7 @@ def prepare(args, work):
                 all(p.is_file() and not p.is_symlink() for p in args.host.iterdir()),
                 "Use a clean host publish without subdirectories or links")
         host = work / "host"
-        shutil.copytree(args.host, host)
+        shutil.copytree(args.host, host, ignore=symbols)
         notices = work / "host-notices"
         notices.mkdir()
         backend, _, _ = collect(host, args.cache, notices, "FlyPin.Host")
