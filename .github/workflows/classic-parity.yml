@@ -5,15 +5,17 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-ui-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[intel-package]') }}
+  group: flypin-parity-increment-${{ github.ref }}
   cancel-in-progress: false
 env:
+  FLYPIN_VERSION: '0.0.20'
+  FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   native:
-    if: contains(github.event.head_commit.message, '[ui-classic]')
+    if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:
       fail-fast: false
       matrix:
@@ -21,14 +23,17 @@ jobs:
         include:
           - rid: osx-arm64
             runner: xcode-27
-            mac: 'toolbar keys tiff history-admin'
+            package: true
+            mac: 'details scroll-behavior'
           - rid: osx-x64
-            runner: macos-15-intel
-            mac: 'toolbar keys tiff history-admin'
+            runner: macos-26-intel
+            package: true
+            mac: 'details scroll-behavior'
           - rid: linux-x64
             runner: ubuntu-24.04
-            x11: 'toolbar keys tiff history-admin'
-            wayland: 'toolbar keys tiff history-admin'
+            package: true
+            x11: 'details scroll-behavior'
+            wayland: 'details scroll-behavior'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -47,18 +52,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Minimal virtual desktops for incremental tests
-        if: runner.os == 'Linux'
+      - name: Assemble native unsigned packages
+        if: matrix.package
         run: |
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            xvfb xauth dbus-daemon weston xdotool fonts-noto-cjk fonts-dejavu-core \
-            libfontconfig1 libice6 libsm6 libxrandr2 libxi6 libxcursor1 libxcomposite1 \
-            libxmu6 libxtst6 libxkbcommon0 libgl1-mesa-dri
-      - name: Generate isolated TIFF fixtures for both import paths
-        run: |
-          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps Pillow==11.3.0
-          python3 -Bu tests/PickerChecks/prepare_tiff_case.py artifacts/tiff-fixture
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
       - name: Build isolated interaction target
         if: always() && !cancelled()
         run: |
@@ -92,61 +93,17 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: classic-proof-${{ matrix.rid }}
-          path: artifacts/parity/
+          path: |
+            artifacts/parity/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
           retention-days: 7
-  intel-package:
-    name: Intel Mac native package and pending checks
-    if: contains(github.event.head_commit.message, '[intel-package]')
-    runs-on: macos-26-intel
-    timeout-minutes: 32
-    env:
-      FLYPIN_VERSION: '0.0.19'
-      FLYPIN_BUILD_ONLY: '1'
-      PACKAGE_REVISION: a00a57ea84dde9a6a380c69c5f9735e208dc6c45
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          ref: ${{ env.PACKAGE_REVISION }}
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Native Intel build at the exact same revision as Windows and ARM
-        run: |
-          test "$(git rev-parse HEAD)" = "$PACKAGE_REVISION"
-          bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop osx-x64
-      - name: Save unsigned internal package
+      - name: Keep unsigned packages for testing
+        if: always() && matrix.package
         uses: actions/upload-artifact@v6
         with:
-          name: classic-build-osx-x64
-          path: artifacts/ci-desktop/osx-x64/
+          name: classic-build-${{ matrix.rid }}
+          path: artifacts/ci-desktop/${{ matrix.rid }}/
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
-      - name: Check pending archive and quick-save interactions
-        if: always() && !cancelled()
-        run: |
-          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
-            -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-          mkdir -p artifacts/parity
-          git rev-parse HEAD > artifacts/parity/revision.txt
-          python3 tests/PickerChecks/classic_native.py osx-x64 archive quick
-      - name: Check installed history filtering and local question queue
-        if: always() && !cancelled()
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          FLYPIN_MAC_CASES: 'F05-history,F08-queue'
-        run: bash scripts/ci/mac-acceptance.sh osx-x64
-      - name: Save evidence
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: classic-proof-osx-x64
-          path: |
-            artifacts/parity/
-            artifacts/acceptance/
-            artifacts/ci-macos-evidence/
-          retention-days: 7

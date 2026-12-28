@@ -94,6 +94,7 @@ public partial class SaveWindow
     private void ConfigureImageSave()
     {
         classicImageSave = true;
+        ClassicCaptureFields.Apply(this);
         CaptureSaveOriginal();
         Closed += (_,_) => { saveOriginal?.Dispose(); saveOriginal = null; };
         Title = "保存图片";
@@ -120,9 +121,14 @@ public partial class SaveWindow
         }
         var shell = new Grid { Margin = new Thickness(20), ColumnDefinitions = new("*,350"), ColumnSpacing = 20 };
         var left = Place(shell, new Grid { RowDefinitions = new("*,46,28") });
-        PreviewArea.Margin = new(3);
-        Place(left, PreviewArea);
-        PreviewArea.Bind(Panel.BackgroundProperty, PreviewArea.GetResourceObservable("FlyPinField"));
+        // 1.0.1 fits the bitmap inside a 10 px inset. Give crop and zoom the
+        // same smaller viewport so the drawn rectangle keeps its pixel mapping.
+        if (PreviewArea.Parent is Panel parent) parent.Children.Remove(PreviewArea);
+        PreviewArea.Margin = new(0);
+        Grid.SetRow(PreviewArea,0);
+        var view = Place(left,new Border { Margin=new(3), Padding=new(10), Child=PreviewArea });
+        view.Bind(BackgroundProperty,view.GetResourceObservable("FlyPinField"));
+        PreviewArea.Bind(Panel.BackgroundProperty,PreviewArea.GetResourceObservable("FlyPinField"));
         var tools = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7,
             Margin = new Thickness(3,5,0,0) }, row: 1);
         void AddTool(string name, Action click)

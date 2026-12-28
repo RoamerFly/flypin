@@ -69,9 +69,7 @@ internal static partial class MacPointer
 
         // The caller supplies global Quartz points, including negative monitor
         // offsets. Only AppKit's hit test uses a bottom-left origin.
-        var appKitPoint = new Pair { X = center.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - center.Y };
-        nint hit = AtPoint(objc_getClass("NSWindow"),
-            sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), appKitPoint, 0);
+        nint hit = ScrollWindowAt(center);
         if (hit <= 0) throw new IOException(missing);
 
         var list = CGWindowListCopyWindowInfo(1 | 16, 0);

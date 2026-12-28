@@ -211,7 +211,7 @@ internal static class PrintOutput
     {
         token.ThrowIfCancellationRequested();
         if (OperatingSystem.IsWindows())
-            return PrintWindows.Send(owner.IsVisible ? owner.TryGetPlatformHandle()?.Handle ?? 0 : 0, image, plan, token);
+            return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);
         if (OperatingSystem.IsMacOS()) return PrintMac.Send(image, plan, token);
         if (OperatingSystem.IsLinux()) return PrintPortal.Send(owner, image, plan, token);
         throw new PlatformNotSupportedException("此系统不支持打印，请在打印预览中保存 PDF。");

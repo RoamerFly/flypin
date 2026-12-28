@@ -72,9 +72,9 @@ internal sealed class ScrollDriver : IDisposable
     // direction when a page changes independently or alignment fails.
     internal string? Observe(int? shift)
     {
-        if (shift == null) return "未能对齐，自动滚动已停止。请回滚后重试。";
+        if (shift == null) return "画面重叠不足，请慢慢回滚到上一处，再继续。";
         if (shift == 0)
-            return ++steady >= 3 ? "画面连续三次未变，自动滚动已停止。" : null;
+            return ++steady >= 3 ? "画面连续未变，已停止自动滚动。" : null;
         steady = 0;
         return Math.Sign(shift.Value) == direction ? null : "滚动方向改变，已停下。可手动滚动后再开启。";
     }

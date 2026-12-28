@@ -47,6 +47,16 @@ public partial class SaveWindow
         Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
     };
 
+    internal static Border ClassicTitleStrip(string title)
+    {
+        var label = ClassicText(title);
+        label.Margin = new Thickness(19,0,0,0);
+        label.FontWeight = FontWeight.SemiBold;
+        label.Bind(TextBlock.ForegroundProperty,label.GetResourceObservable("FlyPinLight"));
+        return new Border { Height = 41, ClipToBounds = true,
+            Child = new Grid { Children = { new AuroraSky(), label } } };
+    }
+
     internal void ConfigureWorkbench()
     {
         if (workbench) return;

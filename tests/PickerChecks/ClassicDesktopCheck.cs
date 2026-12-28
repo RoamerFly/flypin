@@ -48,6 +48,9 @@ internal sealed class ClassicDesktopCheck : Application
                     "keys" => RegionPicker.CheckRestoredKeys(app,timeout.Token),
                     "tiff" => host.RunDesktopCase(Root,timeout.Token),
                     "history-admin" => host.CheckHistoryManagement(),
+                    "details" => host.CheckVisualDetails(app),
+                    "scroll-behavior" => host.CheckScrollingDetails(),
+                    "gallery" => host.CheckVisualGallery(app),
                     "toolbar" => RegionPicker.CheckToolbarGeometry(),
                     "archive" => host.CheckArchiveAndLocations(),
                     "quick" => host.CheckQuickNotice(),
@@ -385,6 +388,92 @@ public partial class SaveWindow
         else await CheckClassicScroll(ClassicDesktopCheck.Root);
     }
 
+    internal async Task CheckVisualDetails(IClassicDesktopStyleApplicationLifetime app)
+    {
+        ShowPreferences();
+        await Task.Delay(220);
+        var settings = app.Windows.OfType<ClassicPreferences>().Single();
+        await ClassicDesktopCheck.Snap(settings,"settings");
+        settings.Close(false);
+        await Task.Delay(130);
+        ShowReviewHistory();
+        await Task.Delay(210);
+        var historyWindow = app.Windows.Single(w=>w.Title=="截图历史");
+        await ClassicDesktopCheck.Snap(historyWindow,"history");
+        var more = historyWindow.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="更多 ▾");
+        void Tools() => historyWindow.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Name=="search").RaiseEvent(new KeyEventArgs{
+            Key=Key.M, KeyModifiers=KeyModifiers.Alt, RoutedEvent=InputElement.KeyDownEvent});
+        Tools();
+        for (int i=0;i<24 && more.Opacity<1;++i) await Task.Delay(20);
+        ClassicDesktopCheck.Check(more.Opacity==1 && more.Content as string=="收起 ▴", $"F05-07 Alt+M reveals recovery and extra actions ({more.Content} opacity {more.Opacity})");
+        Tools();
+        ClassicDesktopCheck.Check(more.Content as string=="更多 ▾","F05-07 close extra tools without leaving history");
+        historyWindow.Close();
+        await Task.Delay(100);
+        using var pixels = new SKBitmap(43,21);
+        pixels.Erase(SKColors.Green);
+        LoadSelection(pixels,null,[],null,null);
+        var questions = new QuestionWindow(this);
+        questions.Show();
+        await Task.Delay(140);
+        var remove = questions.FindControl<Button>("RemovePasted")!;
+        var row = questions.FindControl<StackPanel>("Attachments")!;
+        var draft = questions.FindControl<TextBox>("Draft")!;
+        draft.Text = "保留草稿";
+        ClassicDesktopCheck.Check(remove.IsEnabled && row.Children.Count==1, "F08-12 initial removable attachment");
+        var menu = draft.ContextMenu!.Items.OfType<MenuItem>().ToList();
+        ClassicDesktopCheck.Check(menu.Any(i=>i.Header as string=="粘贴图片"), "F08-15 image paste in draft menu");
+        remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ClassicDesktopCheck.Check(!remove.IsEnabled && row.Children.Count==0 && draft.Text=="保留草稿", "F08-12 remove only the attachment");
+        menu.Single(i=>i.Header as string=="添加原图").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        ClassicDesktopCheck.Check(remove.IsEnabled && row.Children.Count==1 && draft.Text=="保留草稿", "F08-12 add source through context menu");
+        questions.Close();
+    }
+
+    internal async Task CheckVisualGallery(IClassicDesktopStyleApplicationLifetime app)
+    {
+        var path = Environment.GetEnvironmentVariable("FLYPIN_CLASSIC_SAMPLE") ??
+            throw new IOException("Provide the synthetic 1024x544 list comprehension sample");
+        using var image = DesktopCapture.ReadImage(path);
+        if (image.Width != 1024 || image.Height != 544) throw new IOException("Unexpected sample dimensions");
+        async Task Capture(Window window,string name)
+        {
+            await Task.Delay(180);
+            await ClassicDesktopCheck.Snap(window, name);
+            File.AppendAllText(Path.Combine(ClassicDesktopCheck.Root,"gallery.txt"),
+                $"{name} {window.Title} {window.ClientSize}{Environment.NewLine}");
+            window.Close();
+            await Task.Delay(140);
+        }
+        var task = ShowImageSave(image,null);
+        await Task.Delay(140);
+        if (task.IsCompleted) await task;
+        var dialog = pinEditor!;
+        dialog.Stem.Text = "FlyPin_notes";
+        dialog.Folder.Text = OperatingSystem.IsWindows() ? @"C:\" : Path.GetPathRoot(Portable.Data);
+        await dialog.pendingPreview;
+        await Capture(dialog,"save");
+        await task;
+
+        ShowPreferences();
+        await Task.Delay(200);
+        await Capture(app.Windows.OfType<ClassicPreferences>().Single(),"settings");
+
+        var chat = new QuestionWindow(this);
+        chat.Show();
+        await Capture(chat,"questions");
+
+        ShowReviewHistory();
+        await Task.Delay(190);
+        await Capture(app.Windows.Single(w=>w.Title=="截图历史"),"history");
+
+        var delay = DelayedCapture.Choose(this,CancellationToken.None);
+        await Task.Delay(170);
+        await Capture(app.Windows.Single(w=>w.Title=="自定义截图"),"delay");
+        await delay;
+    }
+
+    internal Task CheckScrollingDetails() => CheckScrollBehavior(ClassicDesktopCheck.Root);
     internal Task CheckHistoryManagement() => CheckClassicHistory(ClassicDesktopCheck.Root);
 
     internal async Task CheckArchiveAndLocations()

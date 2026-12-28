@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using SkiaSharp;
@@ -32,18 +33,25 @@ internal static class ScrollToolbar
         };
     }
 
-    internal static Task<SKBitmap?> Run(ScrollSession session, PixelRect area, PixelRect region,
+    internal static async Task<SKBitmap?> Run(ScrollSession session, PixelRect area, PixelRect region,
         PixelSize desktop, double scale, bool horizontal, WindowCast? cast = null,
         SaveWindow.ArchiveTicket? archive = null, Action<bool>? directionChanged = null)
     {
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
-        return RunSession(session, area, region, desktop, scale, horizontal, cast, archive, cast?.Revoked ?? default,
-            token => GrabNext(area, target, desktop, region, cast, token), directionChanged);
+        var mapped = desktop == area.Size ? target : CastMonitor.Map(area,desktop,region);
+        var (guard,release) = cast == null && mapped is PixelRect rect ? DesktopCapture.GuardScroll(rect) : default;
+        try
+        {
+            return await RunSession(session, area, region, desktop, scale, horizontal, cast, archive, cast?.Revoked ?? default,
+                token => GrabNext(area, target, desktop, region, cast, token), directionChanged,guard);
+        }
+        finally { release?.Invoke(); }
     }
 
     internal static async Task<SKBitmap?> RunSession(ScrollSession session, PixelRect area, PixelRect region,
         PixelSize desktop, double scale, bool horizontal, WindowCast? cast, SaveWindow.ArchiveTicket? archive,
-        CancellationToken revoked, Func<CancellationToken, Task<SKBitmap?>> read, Action<bool>? directionChanged = null)
+        CancellationToken revoked, Func<CancellationToken, Task<SKBitmap?>> read, Action<bool>? directionChanged = null,
+        ScrollVisibility? guard = null, Func<IScrollWheel>? virtualWheel = null)
     {
         LongCaptureSettings settings;
         try { settings = LongCaptureSettings.Read(Portable.Data); }
@@ -64,16 +72,22 @@ internal static class ScrollToolbar
             SelectedIndex = horizontal ? 1 : 0, Width = 90, Height = 34, IsEnabled = !session.HasScrolled };
         Avalonia.Automation.AutomationProperties.SetName(axis,"拼接方向");
         using var pointer = new ScrollPointer(horizontal);
-        var trim = new MenuItem { Header = "回滚裁切", ToggleType = MenuItemToggleType.CheckBox, IsChecked = settings.LongTrimReverse };
-        var include = new MenuItem { Header = "保留指针", IsVisible = !DesktopCapture.UsesPortal, ToggleType = MenuItemToggleType.CheckBox,
+        var trim = new MenuItem { Header = "反向滚动时裁去末端", ToggleType = MenuItemToggleType.CheckBox, IsChecked = settings.LongTrimReverse };
+        var include = new MenuItem { Header = "长图保留一个鼠标指针", IsVisible = !DesktopCapture.UsesPortal, ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = !DesktopCapture.UsesPortal && settings.LongIncludeCursor };
         include.Click += (_,_) => pointer.Clear();
         var auto = new CheckBox { Name = "auto", Content = "自动", Width = 64, Height = 34, MinHeight = 24,
             IsEnabled = !DesktopCapture.UsesPortal || cast?.CanScroll == true };
         Avalonia.Automation.AutomationProperties.SetName(auto, "自动滚动");
-        ToolTip.SetTip(auto, !auto.IsEnabled ? "在设置 → 截图 → 长截图允许共享窗口滚动，需桌面授权。"
-            : cast != null ? "把指针移到共享选区中心并滚动。移回控制栏可停止。"
-            : "滚动选区中心的窗口，沿用上一次手动滚动方向。");
+        void UpdateAutoTip()
+        {
+            string label = auto.IsChecked == true ? "停止自动滚动" : "开始自动滚动";
+            if (settings.LongShortcuts) label += "（A）";
+            ToolTip.SetTip(auto, !auto.IsEnabled ? "在设置 → 截图 → 长截图允许共享窗口滚动，需桌面授权。"
+                : label + "。"+ (cast != null ? "把指针移到共享选区中心并滚动。移回控制栏可停止。"
+                : horizontal ? "向右滚动选区中心的窗口。" : "滚动选区中心的窗口，沿用上一次手动滚动方向。"));
+        }
+        UpdateAutoTip();
         var editor = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
         var grip = new TextBlock { Text = "⠿", Width = 18, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Stretch,Padding = new Thickness(0,7) };
@@ -119,7 +133,7 @@ internal static class ScrollToolbar
         bool reviewing = false, matched = true;
         TaskCompletionSource? resumeAction = null;
         ScrollDriver? driver = null;
-        int direction = 1;
+        int direction = 1, missed = 0;
         void Message(string text)
         {
             status.Text = text.StartsWith("已拼接") || text.StartsWith("已继续") ? Dimensions() : text;
@@ -137,12 +151,13 @@ internal static class ScrollToolbar
         }
         auto.IsCheckedChanged += (_, _) =>
         {
+            UpdateAutoTip();
             if (auto.IsChecked == true && auto.IsEnabled && !capture.IsCancellationRequested && !previewRequested)
             {
-                driver = new ScrollDriver(area, desktop, region, cast, horizontal, direction, capture.Token);
+                driver = new ScrollDriver(area, desktop, region, cast, horizontal, direction, capture.Token,virtualWheel?.Invoke());
                 take = false;
                 next.IsEnabled = false;
-                Message(horizontal ? direction > 0 ? "正在向右滚动" : "正在向左滚动" :
+                Message(horizontal ? "正在向右滚动" :
                     direction > 0 ? "正在向下滚动" : "正在向上滚动");
             }
             else if (driver != null) StopAuto("已停止自动滚动");
@@ -205,27 +220,32 @@ internal static class ScrollToolbar
         save.Click += (_,_) => RequestAction(ScrollAction.Save);
         copy.Click += (_,_) => RequestAction(ScrollAction.Copy);
         bar.Closed += (_, _) => { closed = true; stop.Cancel(); };
-        bar.KeyDown += (_, e) => {
-            if (e.Key == Key.Escape) { e.Handled = true; stop.Cancel(); return; }
-            if (!settings.LongShortcuts || !preview.IsEnabled) return;
-            if (editor != null && ScrollActions.Command(e.Key, e.KeyModifiers) is ScrollAction choice)
+        bar.AddHandler(InputElement.KeyDownEvent, (_, e) => {
+            var action = ScrollActions.ToolbarCommand(e.Key,e.KeyModifiers,settings.LongShortcuts && preview.IsEnabled);
+            if (action == null) return;
+            e.Handled = true;
+            switch (action.Value)
             {
-                e.Handled = true;
-                RequestAction(choice);
-                return;
+                case ScrollAction.Cancel: stop.Cancel(); break;
+                case ScrollAction.Done: Complete(); break;
+                case ScrollAction.Auto:
+                    if (auto.IsEnabled) auto.IsChecked = auto.IsChecked != true;
+                    break;
+                default:
+                    if (editor != null) RequestAction(action.Value);
+                    break;
             }
-            if (e.KeyModifiers != KeyModifiers.None) return;
-            if (e.Key == Key.A && auto.IsEnabled)
-            {
-                e.Handled = true;
-                auto.IsChecked = auto.IsChecked != true;
-            }
-            if (e.Key == Key.E || e.Key == Key.Enter && !manual && !axis.IsDropDownOpen && !controls.Children.Any(c => c.IsFocused))
-            {
-                e.Handled = true;
-                Complete();
-            }
-        };
+        },RoutingStrategies.Tunnel);
+        const string blocked = "目标被遮挡，请移开其他窗口后继续。";
+        bool Occluded()
+        {
+            if (guard == null || guard.Visible()) return false;
+            StopAuto(blocked);
+            if (matched) panels.Update(session,false);
+            matched = false;
+            missed = 0;
+            return true;
+        }
         var token = stop.Token;
         try
         {
@@ -272,6 +292,8 @@ internal static class ScrollToolbar
                             horizontal = across;
                             directionChanged?.Invoke(across);
                             direction = 1;
+                            missed = 0;
+                            UpdateAutoTip();
                             pointer.Reset(across);
                             matched = true;
                             panels.Update(session,true);
@@ -287,9 +309,11 @@ internal static class ScrollToolbar
                             }
                             if (manual || panels.OverlapsSelection) bar.Hide();
                             await Task.Delay(350, capture.Token);
+                            if (Occluded()) continue;
                             using var request = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
                             request.CancelAfter(TimeSpan.FromSeconds(90));
                             using var fresh = await read(request.Token);
+                            if (Occluded()) continue;
                             if (fresh == null) Message("未获得新画面，已保留原拼接");
                             else
                             {
@@ -299,6 +323,7 @@ internal static class ScrollToolbar
                                 session = replacement;
                                 pointer.Clear();
                                 direction = 1;
+                                missed = 0;
                                 matched = true;
                                 panels.Update(session,true);
                                 Message("已从当前画面重新开始");
@@ -308,7 +333,7 @@ internal static class ScrollToolbar
                         {
                             using var snapshot = await Task.Run(session.Finish, token);
                             token.ThrowIfCancellationRequested();
-                            if (include.IsChecked == true) pointer.Draw(snapshot);
+                            if (include.IsChecked == true) pointer.Draw(snapshot,allowPartial:true);
                             snapshot.SetImmutable();
                             if (action == ScrollAction.Preview)
                             {
@@ -357,7 +382,8 @@ internal static class ScrollToolbar
                 try
                 {
                     capture.Token.ThrowIfCancellationRequested();
-                    if (pulse != null)
+                    if (Occluded()) { await Task.Delay(220,token); continue; }
+                    if (pulse != null && missed == 0)
                     {
                         if (pulse != driver || previewRequested) continue;
                         try
@@ -378,30 +404,44 @@ internal static class ScrollToolbar
                     timeout.CancelAfter(TimeSpan.FromSeconds(90));
                     using var frame = await read(timeout.Token);
                     capture.Token.ThrowIfCancellationRequested();
+                    if (Occluded()) { await Task.Delay(220,token); continue; }
                     if (frame == null)
                     {
                         if (pulse != null && pulse == driver && pulse.Observe(0) is string idle) StopAuto(idle);
                         if (manual) status.Text = "已取消，可重试";
                         continue;
                     }
-                    int previous = session.Position;
+                    int previous = session.Position, length = session.Length;
                     int? delta = await Task.Run(() => session.Append(frame, cut), capture.Token);
                     capture.Token.ThrowIfCancellationRequested();
+                    bool recovered = !matched && delta != null;
                     if (delta != 0 || !matched)
                     {
                         matched = delta.HasValue;
                         panels.Update(session,matched);
                     }
-                    if (session.HasScrolled) axis.IsEnabled = false;
+                    axis.IsEnabled = !session.HasScrolled && !previewRequested;
                     if (delta is int shift && include.IsChecked == true)
                     {
                         var bounds = OperatingSystem.IsMacOS() ? region : target;
-                        pointer.Remember(bounds, session.Position, Math.Max(0, -previous - shift), frame, desktop.Width, area);
+                        pointer.Remember(bounds, session.Position, Math.Max(0, -previous - shift), frame, desktop.Width, area,
+                            documentLength:session.Length);
                     }
-                    if (pulse != null && pulse == driver && pulse.Observe(delta) is string end) StopAuto(end);
-                    else if (delta == null) Message("未对齐，请移开遮挡或回滚重试");
-                    else if (delta != 0 || manual) Message($"已拼接 {session.Length} px");
-                    if (pulse == null && delta is int moved && moved != 0) direction = Math.Sign(moved);
+                    if (delta == null)
+                    {
+                        // Let a slow page finish repainting before sending another wheel event.
+                        if (++missed < 3) Message("正在重新读取当前画面…");
+                        else StopAuto("画面重叠不足，请慢慢回滚到上一处，再继续。");
+                    }
+                    else
+                    {
+                        missed = 0;
+                        if (length > session.Length && driver != null) StopAuto("反向滚动已裁去末端，自动滚动已停止。");
+                        else if (pulse != null && pulse == driver && pulse.Observe(delta) is string end) StopAuto(end);
+                        else if (delta != 0 || manual || recovered) Message($"已拼接 {session.Length} px");
+                    }
+                    // 1.0.1 sends horizontal wheel events to the right even after a manual rollback.
+                    if (pulse == null && !horizontal && delta is int moved && moved != 0) direction = Math.Sign(moved);
                 }
                 catch (Exception) when (revoked.IsCancellationRequested && !token.IsCancellationRequested)
                 {
@@ -410,6 +450,15 @@ internal static class ScrollToolbar
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)
                 {
                     StopAuto("取帧超时，可重试");
+                }
+                catch (ScrollLimitException ex)
+                {
+                    StopAuto(ex.Message);
+                    matched = false;
+                    panels.Update(session,false);
+                    manual = true;
+                    next.IsVisible = true;
+                    bar.Height = 60;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -439,7 +488,7 @@ internal static class ScrollToolbar
         if (!accepted && (session.Length <= (horizontal ? region.Width : region.Height) ||
             archive?.Wants(ArchiveTrigger.Long) != true)) return null;
         var result = session.Finish();
-        if (include.IsChecked == true) pointer.Draw(result);
+        if (include.IsChecked == true) pointer.Draw(result,allowPartial:true);
         if (!accepted)
         {
             using (result) archive?.Save(ArchiveTrigger.Long, result);

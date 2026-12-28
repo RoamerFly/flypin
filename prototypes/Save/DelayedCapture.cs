@@ -22,23 +22,26 @@ internal static class DelayedCapture
     {
         if (token.IsCancellationRequested) return null;
         bool portal = DesktopCapture.UsesPortal;
-        var dialog = new Window { Title = "自定义截图", Width = 512, Height = 276,
+        var dialog = new Window { Title = "自定义截图", Width = 512, Height = 317,
             CanResize = false, CanMinimize = false, CanMaximize = false, ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        ClassicCaptureFields.Apply(dialog);
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false, Margin = new(0,3) };
         status.Bind(TextBlock.ForegroundProperty, status.GetResourceObservable("FlyPinWarning"));
         void Problem(string message)
         {
             status.Text = message + "\n按 F1 框选并复制错误信息。";
             status.IsVisible = true;
-            dialog.Height = 340;
+            dialog.Height = 381;
         }
         CapturePlan last;
         try { last = CapturePlan.Read(Portable.Data); }
         catch (Exception) { last = new(); Problem("无法读取上次设置，已恢复默认值。"); }
         var layout = new Grid { Margin = new(16,8), ColumnDefinitions = new("142,*,*"),
             RowDefinitions = new("41,41,41,41,41,Auto,*") };
-        dialog.Content = layout;
+        Grid.SetRow(layout,1);
+        dialog.Content = new Grid { RowDefinitions = new("41,*"),
+            Children = { SaveWindow.ClassicTitleStrip("自定义截图"),layout } };
         void Place(Control item,int column,int row,int span = 1)
         {
             Grid.SetRow(item,row);
@@ -48,26 +51,46 @@ internal static class DelayedCapture
             item.VerticalAlignment = VerticalAlignment.Center;
             layout.Children.Add(item);
         }
-        void Caption(int row,string label) => Place(new TextBlock { Text = label },0,row);
-        static Button MakeButton(string label,string id, double width = double.NaN)
+        void Caption(int row,string label) => Place(new TextBlock { Text = label,Padding = new(3,0,0,0) },0,row);
+        static void StyleChoice(ComboBox choice)
         {
-            var button = new Button { Content = label, Name = id, Width = width, Height = 35,
-                Padding = new Thickness(4,2), CornerRadius = new(9),
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            button.Bind(Button.BackgroundProperty,button.GetResourceObservable("FlyPinField"));
-            button.Bind(Button.ForegroundProperty,button.GetResourceObservable("FlyPinLight"));
+            choice.Height = 33;
+            choice.MinHeight = 0;
+            choice.CornerRadius = new(12);
+            choice.BorderThickness = new(1);
+            choice.Padding = new(12,1,8,1);
+            choice.VerticalContentAlignment = VerticalAlignment.Center;
+            choice.FontSize = 12;
+            choice.Bind(ComboBox.BackgroundProperty,choice.GetResourceObservable("FlyPinField"));
+            choice.Bind(ComboBox.ForegroundProperty,choice.GetResourceObservable("FlyPinLight"));
+            choice.Bind(ComboBox.BorderBrushProperty,choice.GetResourceObservable("FlyPinEdge"));
+        }
+        static Button MakeButton(string label,string id, double width = double.NaN,bool primary = false)
+        {
+            var button = new Button { Content = label, Name = id, Width = width, Height = 33, MinHeight = 0,
+                FontSize = 12, FontWeight = FontWeight.Normal, Padding = new(2,0), CornerRadius = new(12),
+                BorderThickness = new(1), HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center };
+            button.Bind(Button.BackgroundProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinPanel"));
+            button.Bind(Button.ForegroundProperty,button.GetResourceObservable(primary ? "FlyPinAccentText" : "FlyPinLight"));
+            button.Bind(Button.BorderBrushProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinEdge"));
             return button;
         }
         TextBox Number(int column,int row,string name,string title,decimal n,int low,int high,bool fraction = false)
         {
             var culture = fraction ? CultureInfo.CurrentCulture : CultureInfo.InvariantCulture;
             string Format(decimal v) => v.ToString(fraction ? "0.0" : "0",culture);
-            var field = new TextBox { Name = name, Text = Format(n), MaxLength = 10, Height = 34,
-                TextAlignment = TextAlignment.Center, Padding = new Thickness(2,2), VerticalContentAlignment = VerticalAlignment.Center };
+            var field = new TextBox { Name = name, Text = Format(n), MaxLength = 10, Height = 35,
+                BorderThickness = new(0), CornerRadius = new(0), FontSize = 12, TextAlignment = TextAlignment.Center,
+                Padding = new(2,0), VerticalContentAlignment = VerticalAlignment.Center };
+            field.Bind(TextBox.BackgroundProperty,field.GetResourceObservable("FlyPinField"));
+            field.Bind(TextBox.ForegroundProperty,field.GetResourceObservable("FlyPinLight"));
             AutomationProperties.SetName(field,title);
-            var less = MakeButton("−",name+"Less",30);
-            var more = MakeButton("+",name+"More",30);
+            var less = MakeButton("−",name+"Less",28);
+            var more = MakeButton("+",name+"More",28);
             less.Focusable = more.Focusable = false;
+            less.HorizontalAlignment = more.HorizontalAlignment = HorizontalAlignment.Center;
             AutomationProperties.SetName(less,title+"，减少");
             AutomationProperties.SetName(more,title+"，增加");
             void Step(int direction)
@@ -86,6 +109,7 @@ internal static class DelayedCapture
                 e.Handled = true;
             };
             var group = new Grid { ColumnDefinitions = new("30,*,30"), Children = { less,field,more } };
+            group.Bind(Grid.BackgroundProperty,group.GetResourceObservable("FlyPinField"));
             Grid.SetColumn(field,1);
             Grid.SetColumn(more,2);
             Place(group,column,row);
@@ -94,6 +118,7 @@ internal static class DelayedCapture
         var placement = new ComboBox { Name = "capturePlacement", HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = new[] { "自由框选", portal ? "图像居中的指定尺寸" : "鼠标附近的指定尺寸", "指定坐标与尺寸" },
             SelectedIndex = last.Placement };
+        StyleChoice(placement);
         AutomationProperties.SetName(placement,"初始选区");
         Caption(0,"初始选区");
         Place(placement,1,0,2);
@@ -108,10 +133,11 @@ internal static class DelayedCapture
         Caption(2,"宽 / 高（像素）");
         var width = Number(1,2,"captureWidth","宽度",last.Width,2,32768);
         var height = Number(2,2,"captureHeight","高度",last.Height,2,32768);
-        var ratio = new CheckBox { Name = "captureRatio", Content = "锁定宽高比", IsChecked = last.LockRatio };
+        var ratio = new CheckBox { Name = "captureRatio", Content = "锁定宽高比", FontSize = 12, IsChecked = last.LockRatio };
         Place(ratio,0,3);
         var presets = new ComboBox { Name = "capturePresets", HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = new[] { "尺寸预设…", "500 × 500", "640 × 480", "1280 × 720", "1920 × 1080" }, SelectedIndex = 0 };
+        StyleChoice(presets);
         AutomationProperties.SetName(presets,"尺寸预设");
         Place(presets,1,3);
         var swap = MakeButton("交换宽高","swapDimensions");
@@ -123,15 +149,17 @@ internal static class DelayedCapture
         Grid.SetRow(status,5);
         Grid.SetColumnSpan(status,3);
         layout.Children.Add(status);
-        var cancel = MakeButton("取消","cancelCustomCapture",88);
-        var copy = MakeButton("直接复制","copyCustomCapture",100);
-        var start = MakeButton("开始截图","beginCustomCapture",116);
-        start.Bind(Button.BackgroundProperty,start.GetResourceObservable("FlyPinMint"));
-        start.Bind(Button.ForegroundProperty,start.GetResourceObservable("FlyPinAccentText"));
+        var cancel = MakeButton("取消","cancelCustomCapture",86);
+        var copy = MakeButton("直接复制","copyCustomCapture",98);
+        var start = MakeButton("开始截图","beginCustomCapture",114,true);
+        cancel.Height = copy.Height = start.Height = 34;
         start.IsDefault = true;
         cancel.IsCancel = true;
-        Place(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 6, Children = { cancel,copy,start } },0,6,3);
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8, Children = { cancel,copy,start } };
+        Place(footer,0,6,3);
+        footer.VerticalAlignment = VerticalAlignment.Top;
+        footer.Margin = new(3,7,7,3);
         void Update()
         {
             bool fixedSize = placement.SelectedIndex != 0;
@@ -178,7 +206,7 @@ internal static class DelayedCapture
         start.Click += (_,_) => Accept(false);
         copy.Click += (_,_) => Accept(true);
         cancel.Click += (_,_) => dialog.Close();
-        dialog.Opened += (_,_) => { delay.Focus(); delay.SelectAll(); };
+        dialog.Opened += (_,_) => placement.Focus();
         using var stop = token.Register(() => Dispatcher.UIThread.Post(() => {
             if (dialog.IsVisible) dialog.Close();
         }));

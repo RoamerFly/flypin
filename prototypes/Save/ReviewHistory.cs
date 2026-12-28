@@ -106,10 +106,15 @@ public partial class SaveWindow
     private void ShowReviewHistory()
     {
         if (reviewHistory != null) { reviewHistory.Activate(); return; }
-        var window = new Window { Title = "截图历史", Width = 822, Height = 456,
+        var window = new Window { Title = "截图历史", Width = 822, Height = 497,
             MinWidth = 640, MinHeight = 390, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         reviewHistory = window;
-        var search = new TextBox { Name = "search", PlaceholderText = "日期、时间、名称或备注", MaxLength = 128 };
+        ClassicCaptureFields.Apply(window);
+        var search = new TextBox { Name = "search", MaxLength = 128, Height = 32, CornerRadius = new(9),
+            Padding = new Thickness(9,3), VerticalContentAlignment = VerticalAlignment.Center };
+        search.Bind(BackgroundProperty,search.GetResourceObservable("FlyPinField"));
+        search.Bind(BorderBrushProperty,search.GetResourceObservable("FlyPinEdge"));
+        ToolTip.SetTip(search, "支持日期、时间、名称或备注。按 Ctrl+F 重新搜索。");
         ConfigureEditor(search);
         string home = Path.Combine(Portable.Data, "history");
         var browse = new Button { Content = "选择历史目录" };
@@ -119,7 +124,7 @@ public partial class SaveWindow
         ToolTip.SetTip(legacy, "只读查看旧版单独保存的基准。点“导入本机”可保留历史副本。");
         var import = new Button { Content = "导入本机", IsEnabled = false };
         var original = new Button { Content = "贴出原图", IsEnabled = false };
-        var open = new Button { Name = "open", Content = "打开截图", IsEnabled = false, Classes = { "accent" } };
+        var open = new Button { Name = "open", Content = "打开截图", IsEnabled = false };
         var follow = new Button { Content = "窗口基准" };
         var reconnect = new Button { Content = "窗口复拍", IsEnabled = false };
         ToolTip.SetTip(follow, "选择一个窗口并框选基准。跟随期间可多次复拍。");
@@ -147,25 +152,53 @@ public partial class SaveWindow
         var message = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         message.PropertyChanged += (_,e) => { if (e.Property == TextBlock.TextProperty) ToolTip.SetTip(message,message.Text); };
         var location = new TextBlock { TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
-        var more = new Button { Content = "更多 ▾", Padding = new Thickness(12,5) };
-        var find = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center,
-            Children = { new TextBlock { Text = "搜索日期或名称", VerticalAlignment = VerticalAlignment.Center }, search, more } };
+        list.Bind(BackgroundProperty,list.GetResourceObservable("FlyPinPanel"));
+        message.Bind(TextBlock.ForegroundProperty,message.GetResourceObservable("FlyPinMuted"));
+        var head = new Grid { Children = { ClassicTitleStrip("截图历史") } };
+        var more = new Button { Content = "更多 ▾", Padding = new Thickness(12,3), CornerRadius = new(9),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0,0,14,0), Opacity = 0 };
+        ToolTip.SetTip(more,"回收站、导入和复拍  Alt+M");
+        more.Bind(BackgroundProperty,more.GetResourceObservable("FlyPinPanel"));
+        more.Bind(BorderBrushProperty,more.GetResourceObservable("FlyPinEdge"));
+        head.Children.Add(more);
+        var find = new Grid { ColumnDefinitions = new("130,*"), VerticalAlignment = VerticalAlignment.Center,
+            Children = { new TextBlock { Text = "搜索日期或名称", Margin = new Thickness(3,0),
+                VerticalAlignment = VerticalAlignment.Center }, search } };
         Grid.SetColumn(search,1);
-        Grid.SetColumn(more,2);
-        var panel = new Grid { Margin = new Thickness(14,8), RowDefinitions = new("45,*,31,43,Auto"),
+        var panel = new Grid { Margin = new Thickness(17,0,17,10), RowDefinitions = new("56,*,35,40,Auto"),
             ColumnDefinitions = new("35*,65*"), ColumnSpacing = 8 };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             Children = { move,rename,pdf,export,open } };
-        foreach (var action in actions.Children) { action.Width = 104; action.Height = 34; }
+        actions.Margin = new Thickness(0,0,4,0);
+        foreach (var action in actions.Children.OfType<Button>())
+        {
+            action.Width = 102; action.Height = 32; action.CornerRadius = new(10);
+            action.HorizontalContentAlignment = HorizontalAlignment.Center;
+            action.VerticalContentAlignment = VerticalAlignment.Center;
+            action.Bind(BackgroundProperty,action.GetResourceObservable("FlyPinPanel"));
+            action.Bind(BorderBrushProperty,action.GetResourceObservable("FlyPinEdge"));
+            action.Bind(ForegroundProperty,action.GetResourceObservable("FlyPinLight"));
+        }
         var capture = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 5, LineSpacing = 5,
             Children = { local,legacy,browse,bin,import,compare,repeat,original,baseline,again,rebind,follow,reconnect,policy,ranges } };
         var extras = new StackPanel { Spacing = 5, IsVisible = false, Children = { location, capture } };
-        more.Click += (_,_) =>
+        void SetToolsVisibility() => more.Opacity = extras.IsVisible || head.IsPointerOver || more.IsFocused ? 1 : 0;
+        head.PointerEntered += (_,_) => SetToolsVisibility();
+        head.PointerExited += (_,_) => SetToolsVisibility();
+        more.GotFocus += (_,_) => SetToolsVisibility();
+        more.LostFocus += (_,_) => SetToolsVisibility();
+        void ToggleTools()
         {
             extras.IsVisible = !extras.IsVisible;
             more.Content = extras.IsVisible ? "收起 ▴" : "更多 ▾";
-        };
+            SetToolsVisibility();
+        }
+        more.Click += (_,_) => ToggleTools();
+        var tools = new MenuItem { Header = "更多操作 / 回收站", InputGesture = new KeyGesture(Key.M,KeyModifiers.Alt) };
+        tools.Click += (_,_) => ToggleTools();
+        list.ContextMenu = new ContextMenu { Items = { tools } };
         var summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var images = new PinHistoryPreview(list,message);
         capture.Bind(IsEnabledProperty, actions.GetObservable(IsEnabledProperty));
@@ -183,7 +216,9 @@ public partial class SaveWindow
         Cell(message,2,1);
         Cell(actions,3,0,2);
         Cell(extras,4,0,2);
-        window.Content = panel;
+        var shell = new Grid { RowDefinitions = new("41,*"), Children = { head,panel } };
+        Grid.SetRow(panel,1);
+        window.Content = shell;
         var lifetime = new CancellationTokenSource();
         window.Closed += (_, _) => { lifetime.Cancel(); images.Dispose(); reviewHistory = null; baselineAdded = null; };
         List<LegacyReview> entries = [];
@@ -293,6 +328,8 @@ public partial class SaveWindow
         rename.Click += async (_, _) => await RenameSelected();
         window.AddHandler(InputElement.KeyDownEvent, async (_, e) =>
         {
+            if (e.Key == Key.M && e.KeyModifiers == KeyModifiers.Alt)
+            { e.Handled = true; ToggleTools(); return; }
             if (e.Key == Key.Escape) { e.Handled = true; window.Close(); return; }
             if (!actions.IsEnabled) return;
             if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)

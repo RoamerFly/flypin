@@ -17,12 +17,23 @@ internal sealed class ScrollPointer : IDisposable
     internal void Reset(bool across) { Clear(); horizontal = across; }
 
     internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth, PixelRect? area = null,
-        bool allowPartial = false)
+        bool allowPartial = false, int documentLength = int.MaxValue)
+    {
+        var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame, true, !allowPartial)
+            : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
+        RememberSample(origin,prepended,documentLength,sample);
+    }
+
+    internal void RememberSample(int origin,int prepended,int documentLength,(PixelPoint Position,SKBitmap Image)? sample)
     {
         PixelPoint Shift(int n) => horizontal ? new PixelPoint(n, 0) : new PixelPoint(0, n);
-        if (image != null) position += Shift(prepended);
-        var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame, allowPartial)
-            : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
+        if (image != null)
+        {
+            position += Shift(prepended);
+            // Never bring a pointer on a removed row back when the user
+            // scrolls forward again after trimming the trailing edge.
+            if ((horizontal ? position.X : position.Y) >= documentLength) Clear();
+        }
         if (sample == null) return;
         image?.Dispose();
         (position, image) = sample.Value;
@@ -68,7 +79,8 @@ internal sealed class ScrollPointer : IDisposable
                 data = XFixesGetCursorImage(display);
                 if (data == 0) return null;
                 var cursor = Marshal.PtrToStructure<Cursor>(data);
-                if (!target.Contains(new PixelPoint(cursor.X, cursor.Y)) || cursor.Pixels == 0 ||
+                if (cursor.X < target.X || cursor.Y < target.Y || cursor.X >= target.Right || cursor.Y >= target.Bottom ||
+                    cursor.Pixels == 0 ||
                     cursor.Width is 0 or > 512 || cursor.Height is 0 or > 512) return null;
                 var bitmap = new SKBitmap(cursor.Width, cursor.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
                 var pixels = MemoryMarshal.Cast<byte, uint>(bitmap.GetPixelSpan());
@@ -107,10 +119,13 @@ internal static partial class DesktopCapture
         out nint pixels, nint section, uint offset);
     [DllImport("gdi32")] private static extern bool GdiFlush();
 
-    internal static (PixelPoint, SKBitmap)? WindowsPointer(PixelRect target, SKBitmap frame, bool allowPartial = false)
+    internal static (PixelPoint, SKBitmap)? WindowsPointer(PixelRect target, SKBitmap frame, bool allowPartial = false,
+        bool requireInside = false)
     {
         var state = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
         if (!GetCursorInfo(ref state) || (state.Flags & 1) == 0) return null;
+        if (requireInside && (state.X < target.X || state.X >= target.Right || state.Y < target.Y || state.Y >= target.Bottom))
+            return null;
         return ComposePointer(target,frame,state.Handle,new PixelPoint(state.X,state.Y),allowPartial);
     }
 

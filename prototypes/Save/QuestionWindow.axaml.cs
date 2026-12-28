@@ -18,16 +18,53 @@ public partial class QuestionWindow : Window
     private bool closed, selecting, configuring;
     private CancellationTokenSource? captureRequest;
 
-    public QuestionWindow() => InitializeComponent();
+    private readonly MenuItem Add = new() { Header = "添加原图" };
+    private readonly MenuItem PasteImage = new() { Header = "粘贴图片",
+        InputGesture = new KeyGesture(Key.V,KeyModifiers.Control | KeyModifiers.Shift) };
+
+    public QuestionWindow()
+    {
+        InitializeComponent();
+        ClassicCaptureFields.Apply(this);
+        Add.Click += AddCurrent;
+        PasteImage.Click += PasteAttachment;
+        var images = new ContextMenu();
+        images.Items.Add(Add);
+        images.Items.Add(PasteImage);
+        AttachmentRow.ContextMenu = images;
+        Attachments.Children.CollectionChanged += (_,_) => RemovePasted.IsEnabled = Attachments.Children.Count != 0;
+    }
+
+    private void RemoveLastAttachment(object? sender,RoutedEventArgs e)
+    {
+        if (!selecting && !configuring && Attachments.Children.LastOrDefault() is Button last)
+            last.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private void AddImageCommands()
+    {
+        // The draft retains the normal text editing menu. The image commands
+        // use the very same handlers and availability as the attachment row.
+        if (Draft.ContextMenu is not { } menu) return;
+        menu.Items.Add(new Separator());
+        foreach (var original in new[] { Add,PasteImage })
+        {
+            var item = new MenuItem { Header = original.Header, InputGesture = original.InputGesture };
+            item.Bind(MenuItem.IsEnabledProperty,original.GetObservable(MenuItem.IsEnabledProperty));
+            item.Click += (_,_) => original.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Items.Add(item);
+        }
+    }
 
     internal QuestionWindow(SaveWindow owner, SKBitmap? selection = null) : this()
     {
         editor = owner;
         SaveWindow.ConfigureEditor(Draft);
+        AddImageCommands();
         SaveWindow.ConfigureEditor(SharedRules);
         PositionChat();
         foreground = new FullscreenFocus(this,SetPassive,BlockEditorActivation);
-        Status.Text = "请先设置模型连接，连接后问答截图会自动发送。";
+        ToolTip.SetTip(Connect,"设置模型连接，连接后问答截图会自动发送。");
         LoadInstructions();
         SharedRules.Text = instructions;
         SharedRules.TextChanging += (_, _) =>
@@ -83,6 +120,12 @@ public partial class QuestionWindow : Window
                     (pending.Count != 0 || !string.IsNullOrWhiteSpace(Draft.Text))) QueueDraft(null, new RoutedEventArgs());
                 else Submit(null, new RoutedEventArgs());
             }
+            else if (e.Key == Key.V && (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) ||
+                OperatingSystem.IsMacOS() && e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Shift)))
+            {
+                e.Handled = true;
+                if (PasteImage.IsEnabled) PasteAttachment(PasteImage,e);
+            }
             else if (Draft.IsFocused && IsPasteKey(e.Key, e.KeyModifiers))
             {
                 e.Handled = true;
@@ -110,7 +153,11 @@ public partial class QuestionWindow : Window
         try
         {
             using var image = editor?.CurrentPixels();
-            if (image == null) { Status.Text = "可以按 F1 截图，或直接输入问题。"; return; }
+            if (image == null)
+            {
+                if (sender != null) Status.Text = "可以按 F1 截图，或直接输入问题。";
+                return;
+            }
             Attach(image);
         }
         catch (Exception) { Status.Text = "图片处理失败，请缩小选区再试。"; }
@@ -189,11 +236,12 @@ public partial class QuestionWindow : Window
         var panel = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6 };
         panel.Children.Add(new Image { Source = preview, Width = Math.Clamp(preview.PixelSize.Width, 22, 64),
             Height = 34, Stretch = Avalonia.Media.Stretch.Uniform });
-        if (image.Tiles.Count > 1)
-            panel.Children.Add(new TextBlock { Text = (image.Vertical ? "竖长图" : "横长图") + $" · {image.Tiles.Count} 段",
-                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-        panel.Children.Add(new TextBlock { Text = "×", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+        string caption = image.Tiles.Count > 1
+            ? (image.Vertical ? "竖长图" : "横长图") + $" · {image.Tiles.Count} 段" : "待发图片";
+        panel.Children.Add(new TextBlock { Text = caption + $" · {source.Width} × {source.Height}",
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
         var button = new Button { Content = panel, Height = 40, Padding = new Thickness(4,2),
+            Background = Avalonia.Media.Brushes.Transparent, BorderThickness = new Thickness(0),
             Focusable = ShowActivated };
         ToolTip.SetTip(button, $"原图 {source.Width} × {source.Height}，点击移除");
         button.Click += (_, _) =>
@@ -269,7 +317,7 @@ public partial class QuestionWindow : Window
     {
         PasteDraft.IsVisible = passive;
         Draft.Focusable = SharedRules.Focusable = !passive;
-        foreach (var button in new[] { Latest,Connect,Send,Again,Reset,PasteDraft,PasteImage,Add,
+        foreach (var button in new[] { Latest,Connect,Send,Again,Reset,PasteDraft,RemovePasted,
             Rules,Skip,Enqueue,InterruptedReply,Earlier,Later,CopyAll }.Concat(Attachments.Children.OfType<Button>()))
             button.Focusable = !passive;
     }

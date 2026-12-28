@@ -18,6 +18,20 @@ internal static class PrintWindows
         public nint Instance, Custom, PrintHook, SetupHook, PrintName, SetupName, PrintTemplate, SetupTemplate;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ExtendedDialog
+    {
+        public int Size;
+        public nint Owner, Mode, Names, DC;
+        public uint Flags, Flags2, ExclusionFlags, RangeCount, MaxRanges;
+        public nint Ranges;
+        public uint Min, Max, Copies;
+        public nint Instance, Template, Callback;
+        public uint PageCount;
+        public nint Pages;
+        public uint StartPage, Action;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct Doc
     {
@@ -36,6 +50,7 @@ internal static class PrintWindows
     }
 
     [DllImport("comdlg32.dll", ExactSpelling = true)] private static extern bool PrintDlgW(ref Dialog dialog);
+    [DllImport("comdlg32.dll", ExactSpelling = true)] private static extern int PrintDlgExW(ref ExtendedDialog dialog);
     [DllImport("comdlg32.dll")] private static extern int CommDlgExtendedError();
     [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint handle);
     [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(nint handle);
@@ -71,6 +86,38 @@ internal static class PrintWindows
         finally { GlobalUnlock(mode); }
     }
 
+    internal static bool RequestedPrint(int status, uint action)
+    {
+        if (status != 0) throw new IOException("无法打开系统打印窗口，请检查打印服务或保存为 PDF。");
+        return action == 1; // PD_RESULT_PRINT only. Apply, Cancel and unknown results never spool.
+    }
+
+    private static bool SelectPrinter(ref Dialog dialog, bool direct)
+    {
+        // UseEXDialog in 1.0.1. PrintDlgEx requires a valid owner HWND. A tray
+        // selection before the workbench exists still gets the interactive chooser.
+        if (direct && dialog.Owner != 0)
+        {
+            const uint noCurrentPage = 0x00800000, general = 0xffffffff;
+            var sheet = new ExtendedDialog
+            {
+                Size = Marshal.SizeOf<ExtendedDialog>(), Owner = dialog.Owner,
+                Mode = dialog.Mode, Names = dialog.Names, Flags = dialog.Flags | noCurrentPage,
+                Min = 1, Max = 1, Copies = 1, StartPage = general
+            };
+            int status = PrintDlgExW(ref sheet);
+            // A driver may replace the DEVMODE and DEVNAMES handles even when
+            // the user only applied settings. Release the final handles once.
+            dialog.Mode = sheet.Mode;
+            dialog.Names = sheet.Names;
+            dialog.DC = sheet.DC;
+            return RequestedPrint(status, sheet.Action);
+        }
+        if (PrintDlgW(ref dialog)) return true;
+        if (CommDlgExtendedError() == 0) return false;
+        throw new IOException("无法打开系统打印窗口，请检查打印服务或保存为 PDF。");
+    }
+
     internal static async Task<bool> Send(nint owner, SKBitmap image, PrintLayout? layout, CancellationToken token)
     {
         const uint defaults = 0x400, returnDC = 0x100, noSelection = 4, driverCopies = 0x40000,
@@ -85,11 +132,7 @@ internal static class PrintWindows
             if (pageCount == 1) dialog.Flags |= 8; // PD_NOPAGENUMS
             dialog.From = dialog.Min = dialog.Copies = 1;
             dialog.To = dialog.Max = (ushort)pageCount;
-            if (!PrintDlgW(ref dialog))
-            {
-                if (CommDlgExtendedError() == 0) return false;
-                throw new IOException("无法打开系统打印窗口，请检查打印服务或保存为 PDF。");
-            }
+            if (!SelectPrinter(ref dialog, layout == null)) return false;
             int first = (dialog.Flags & pageNumbers) == 0 ? 1 : dialog.From;
             int last = (dialog.Flags & pageNumbers) == 0 ? pageCount : dialog.To;
             if (first < 1 || last > pageCount || first > last || dialog.DC == 0)

@@ -2,18 +2,19 @@
         xmlns:local="using:FlyPin.Desktop" x:Class="FlyPin.Desktop.QuestionWindow"
         Title="FlyPin · 截图问答" Width="520" Height="630" MinWidth="385" MinHeight="450"
         Topmost="True" WindowStartupLocation="Manual" Background="{DynamicResource FlyPinNight}"
-        Foreground="{DynamicResource FlyPinLight}" FontSize="13">
+        Foreground="{DynamicResource FlyPinLight}" FontSize="12">
   <Window.Styles>
     <Style Selector="Button">
       <Setter Property="Background" Value="{DynamicResource FlyPinPanel}"/>
       <Setter Property="Foreground" Value="{DynamicResource FlyPinLight}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource FlyPinEdge}"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="CornerRadius" Value="12"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="MinHeight" Value="24"/>
-      <Setter Property="Padding" Value="8,3"/>
+      <Setter Property="Padding" Value="8,2"/>
+      <Setter Property="FontSize" Value="12"/>
     </Style>
     <Style Selector="Button:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource FlyPinChatQuestion}"/>
@@ -25,25 +26,28 @@
       <Setter Property="Background" Value="{DynamicResource FlyPinField}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource FlyPinEdge}"/>
       <Setter Property="Foreground" Value="{DynamicResource FlyPinLight}"/>
-      <Setter Property="Padding" Value="10,6"/>
+      <Setter Property="Padding" Value="9,6"/>
+      <Setter Property="FontSize" Value="12"/>
     </Style>
     <Style Selector="Grid.footer Button">
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
       <Setter Property="VerticalAlignment" Value="Stretch"/>
-      <Setter Property="Margin" Value="3"/>
+      <Setter Property="Margin" Value="4"/>
     </Style>
   </Window.Styles>
   <Grid Margin="12" RowDefinitions="46,28,58,*,28,47,54,42">
-    <local:AuroraSky/>
-    <Border Padding="12,4,8,4">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-        <TextBlock Text="截图问答" VerticalAlignment="Center" FontWeight="SemiBold"/>
+    <Grid Margin="3,3,3,2">
+      <local:AuroraSky/>
+      <Grid Margin="15,4,8,4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+        <TextBlock Text="截图问答" VerticalAlignment="Center"/>
         <TextBlock x:Name="Destination" Grid.Column="1" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}"
                    TextTrimming="CharacterEllipsis"/>
-        <Button Grid.Column="2" x:Name="Connect" Width="94" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
+        <Border Grid.Column="2" Background="{DynamicResource FlyPinNight}" Padding="1,2">
+          <Button x:Name="Connect" Width="92" Height="29" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
+        </Border>
       </Grid>
-    </Border>
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+    </Grid>
+    <Grid Grid.Row="1" Margin="3,0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
       <Button x:Name="Rules" Content="统一要求" Click="EditInstructions" Background="Transparent" BorderThickness="0"
               Foreground="{DynamicResource FlyPinMint}" Padding="4,0" ToolTip.Tip="管理统一要求"/>
       <TextBlock Grid.Column="1" x:Name="QueueInfo" Foreground="{DynamicResource FlyPinMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -51,9 +55,9 @@
       <Button Grid.Column="3" x:Name="Enqueue" Click="QueueDraft" IsVisible="False">排队</Button>
       <Button Grid.Column="4" x:Name="InterruptedReply" IsVisible="False" Click="ShowInterruptedReply" ToolTip.Tip="仅本窗口保留上一次中断的回答">未完成回答</Button>
     </Grid>
-    <TextBox Grid.Row="2" x:Name="SharedRules" Margin="3,0,3,2" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="4000"
-             PlaceholderText="每次提问都要遵循的要求" AutomationProperties.Name="统一要求"/>
-    <Grid Grid.Row="3" RowDefinitions="*,Auto" Margin="3,4,3,2">
+    <TextBox Grid.Row="2" x:Name="SharedRules" Margin="3" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="4000"
+             ToolTip.Tip="每次提问都要遵循的要求" AutomationProperties.Name="统一要求"/>
+    <Grid Grid.Row="3" RowDefinitions="*,Auto" Margin="3">
       <local:ChatTranscript x:Name="Transcript" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"/>
       <Grid Grid.Row="1" x:Name="PageBar" IsVisible="False" Margin="0,4,0,0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
         <Button x:Name="Earlier" Click="PreviousPage">上一页</Button>
@@ -67,21 +71,23 @@
                  ToolTip.Tip="{Binding #Status.Text}"/>
       <Button Grid.Column="1" x:Name="Latest" Width="95" Click="LatestPage" IsVisible="False">最新回答</Button>
     </Grid>
-    <Grid Grid.Row="5" Margin="3,2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+    <Grid x:Name="AttachmentRow" Grid.Row="5" Margin="3" ColumnDefinitions="*,64" ColumnSpacing="5"
+          Background="Transparent" ToolTip.Tip="右键添加原图或粘贴图片，Ctrl+Shift+V 粘贴图片">
       <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
         <StackPanel Orientation="Horizontal" Spacing="6" x:Name="Attachments"/>
       </ScrollViewer>
-      <Button Grid.Column="1" x:Name="Add" Click="AddCurrent">添加原图</Button>
-      <Button Grid.Column="2" x:Name="PasteImage" Click="PasteAttachment" HotKey="Ctrl+Shift+V" ToolTip.Tip="粘贴图片  Ctrl+Shift+V">粘贴图片</Button>
+      <Button Grid.Column="1" x:Name="RemovePasted" Width="62" Height="38" IsEnabled="False"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              Click="RemoveLastAttachment" ToolTip.Tip="移除最后添加的待发图片">移除</Button>
     </Grid>
-    <TextBox Grid.Row="6" x:Name="Draft" Margin="3,0" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="8000"
-             PlaceholderText="补充问题，Enter 发送，Shift + Enter 换行" AutomationProperties.Name="补充问题"/>
-    <Grid Grid.Row="7" Classes="footer" ColumnDefinitions="80,*,108,92">
+    <TextBox Grid.Row="6" x:Name="Draft" Margin="3" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="8000"
+             ToolTip.Tip="补充问题，Enter 发送，Shift + Enter 换行" AutomationProperties.Name="补充问题"/>
+    <Grid Grid.Row="7" Margin="3" Classes="footer" ColumnDefinitions="80,*,108,92">
       <Button x:Name="Reset" Click="StartOver">新对话</Button>
       <Button Grid.Column="1" x:Name="PasteDraft" Click="PasteFollowup" IsVisible="False">粘贴</Button>
       <Button Grid.Column="2" x:Name="Again" Click="ContinueCapture" ToolTip.Tip="继续截图  F1">继续截图</Button>
       <Button Grid.Column="3" x:Name="Send" Click="Submit" Background="{DynamicResource FlyPinMint}"
-              Foreground="{DynamicResource FlyPinAccentText}" FontWeight="SemiBold">发送</Button>
+              Foreground="{DynamicResource FlyPinAccentText}">发送</Button>
     </Grid>
   </Grid>
 </Window>

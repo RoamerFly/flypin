@@ -99,7 +99,7 @@ public partial class SaveWindow
                     Group("启动与窗口");
                     Switch("关闭主窗口时收至托盘", draft.Tray, b => draft.Tray = b);
                     Switch("录制隐形", draft.Privacy, b => draft.Privacy = b, unavailable["privacy"]);
-                    if (DesktopWindowPrivacy.Supported) Info("默认关闭。开启后，支持此选项的录屏和截图工具将排除 FlyPin 的所有窗口，包括贴图、问答与弹窗。");
+                    if (DesktopWindowPrivacy.Supported) Info("默认关闭。开启后，截图、录屏和屏幕共享可能看不到 FlyPin 窗口、错误弹窗和标注。点击应用设置后生效。");
                     Switch(OperatingSystem.IsWindows() ? "登录 Windows 后启动" : "登录后启动 FlyPin",
                         draft.Login, b => draft.Login = b, unavailable["login"]);
                     Switch("启动时检查更新", draft.Updates, b => draft.Updates = b,

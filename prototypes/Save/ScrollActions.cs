@@ -5,12 +5,22 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-internal enum ScrollAction { Preview, Restart, Ocr, Pin, QuickSave, Save, Copy, Pdf, ChangeAxis, TogglePreview }
+internal enum ScrollAction { Preview, Restart, Ocr, Pin, QuickSave, Save, Copy, Pdf, ChangeAxis, TogglePreview, Auto, Done, Cancel }
 
 internal static class ScrollActions
 {
+    internal static ScrollAction? ToolbarCommand(Key key,KeyModifiers modifiers,bool enabled)
+    {
+        if (modifiers == KeyModifiers.None && key == Key.Escape) return ScrollAction.Cancel;
+        if (!enabled) return null;
+        if (modifiers == KeyModifiers.None && key == Key.A) return ScrollAction.Auto;
+        if (modifiers == KeyModifiers.None && key == Key.E) return ScrollAction.Done;
+        return Command(key,modifiers);
+    }
+
     internal static ScrollAction? Command(Key key, KeyModifiers modifiers)
     {
+        if (modifiers.HasFlag(KeyModifiers.Meta) && !OperatingSystem.IsMacOS()) return null;
         if (modifiers == KeyModifiers.None && key == Key.L) return ScrollAction.Restart;
         if (modifiers == KeyModifiers.Shift && key == Key.C) return ScrollAction.Ocr;
         if (modifiers == (KeyModifiers.Control | KeyModifiers.Shift) ||

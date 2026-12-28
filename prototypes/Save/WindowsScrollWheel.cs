@@ -30,6 +30,8 @@ internal sealed class WindowsScrollWheel : IScrollWheel
         uint flags, uint milliseconds, out nuint result);
 
     private readonly record struct Target(nint Window, uint ProcessId, uint ThreadId);
+    internal static nint WindowAt(PixelPoint point) =>
+        GetAncestor(WindowFromPhysicalPoint(new ScreenPoint(point.X,point.Y)),2);
     private readonly ScreenPoint point;
     private readonly (Target Root, Target Child) initial;
     private readonly object gate = new();

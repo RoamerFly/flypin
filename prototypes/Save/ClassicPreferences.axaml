@@ -14,18 +14,19 @@
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.navigation">
-      <Setter Property="Height" Value="34"/>
-      <Setter Property="Width" Value="150"/>
-      <Setter Property="Margin" Value="2"/>
-      <Setter Property="Padding" Value="14,0,0,0"/>
+      <Setter Property="Height" Value="31"/>
+      <Setter Property="Width" Value="148"/>
+      <Setter Property="Margin" Value="3,3,3,3.35"/>
+      <Setter Property="Padding" Value="17,0,0,0"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderBrush" Value="Transparent"/>
       <Setter Property="HorizontalContentAlignment" Value="Left"/>
     </Style>
     <Style Selector="Button.navigation.selected">
-      <Setter Property="Background" Value="{DynamicResource FlyPinChatQuestion}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource FlyPinEdge}"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Background" Value="{DynamicResource FlyPinMint}"/>
+      <Setter Property="Foreground" Value="{DynamicResource FlyPinAccentText}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource FlyPinMint}"/>
     </Style>
     <Style Selector="Button:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource FlyPinChatQuestion}"/>
@@ -33,8 +34,9 @@
       <Setter Property="TextElement.Foreground" Value="{DynamicResource FlyPinLight}"/>
     </Style>
     <Style Selector="Button.footer">
-      <Setter Property="Width" Value="105"/>
-      <Setter Property="Height" Value="37"/>
+      <Setter Property="Width" Value="103"/>
+      <Setter Property="Height" Value="33"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.primary">
       <Setter Property="Background" Value="{DynamicResource FlyPinMint}"/>
@@ -52,12 +54,12 @@
     <Style Selector="TextBlock.group">
       <Setter Property="Foreground" Value="{DynamicResource FlyPinMint}"/>
       <Setter Property="FontWeight" Value="Bold"/>
-      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="MinHeight" Value="25"/>
       <Setter Property="Padding" Value="2,8,0,0"/>
     </Style>
     <Style Selector="TextBlock.hint">
       <Setter Property="Foreground" Value="{DynamicResource FlyPinMuted}"/>
-      <Setter Property="Margin" Value="2,2,2,8"/>
+      <Setter Property="Margin" Value="2,2,49,8"/>
     </Style>
     <Style Selector="ToggleButton.switch">
       <Setter Property="Template">
@@ -80,15 +82,14 @@
     <Style Selector="Border.card">
       <Setter Property="Background" Value="{DynamicResource FlyPinPanel}"/>
       <Setter Property="MinHeight" Value="58"/>
-      <Setter Property="CornerRadius" Value="13"/>
-      <Setter Property="Padding" Value="15,10"/>
+      <Setter Property="Padding" Value="14,10,56,10"/>
     </Style>
   </Window.Styles>
   <Grid ColumnDefinitions="185,*" RowDefinitions="80,*,56">
     <Border Grid.RowSpan="3" Background="{DynamicResource FlyPinNight}">
       <ScrollViewer>
         <StackPanel Margin="12,12,4,0" HorizontalAlignment="Left">
-          <TextBlock Text="FlyPin  设置" Height="47" Padding="0,9,0,0" FontSize="20" FontWeight="Bold"/>
+          <TextBlock Text="FlyPin  设置" Height="47" Padding="8,9,0,0" FontSize="21" FontWeight="Bold"/>
           <StackPanel x:Name="Navigation"/>
         </StackPanel>
       </ScrollViewer>
@@ -96,15 +97,15 @@
     <Grid Grid.Column="1" Background="{DynamicResource FlyPinNight}">
       <local:AuroraSky/>
       <Border Background="{DynamicResource FlyPinNight}" Opacity=".29"/>
-      <TextBlock x:Name="Heading" FontSize="28" FontWeight="Bold" Margin="23,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Heading" FontSize="28" FontWeight="Bold" Margin="30,0" VerticalAlignment="Center"/>
     </Grid>
-    <ScrollViewer x:Name="Body" Grid.Column="1" Grid.Row="1" Background="{DynamicResource FlyPinNight}">
-      <StackPanel x:Name="Rows" Margin="14,14,22,14" Spacing="8"/>
+    <ScrollViewer x:Name="Body" Grid.Column="1" Grid.Row="1" Background="{DynamicResource FlyPinPanel}">
+      <StackPanel x:Name="Rows" Margin="22,17,22,14" Spacing="8"/>
     </ScrollViewer>
-    <Grid Grid.Column="1" Grid.Row="2" Margin="12,4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+    <Grid Grid.Column="1" Grid.Row="2" Margin="15,4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <TextBlock x:Name="Feedback" VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2"
                  TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FlyPinErrorInk}"/>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
         <Button x:Name="ResetButton" Classes="footer" Content="恢复默认"/>
         <Button x:Name="DismissButton" Classes="footer" Content="取消" IsCancel="True"/>
         <Button x:Name="ApplyButton" Classes="footer primary" Content="应用设置" IsDefault="True"/>

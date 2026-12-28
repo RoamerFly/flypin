@@ -14,7 +14,7 @@ internal sealed class ScrollSession
 
     internal int Length => rows.Count;
     internal int Position => origin;
-    internal bool HasScrolled { get; private set; }
+    internal bool HasScrolled => Length > height;
     internal int Span => height;
     internal int Cross => width;
     internal bool Horizontal => horizontal;
@@ -24,17 +24,18 @@ internal sealed class ScrollSession
         this.horizontal = horizontal;
         width = horizontal ? first.Height : first.Width;
         height = horizontal ? first.Width : first.Height;
-        if (width < 32 || height < 40) throw new ArgumentException("请扩大长截图选区。");
-        CheckSize(height);
+        CheckSize(width,height);
         using var image = Orient(first, false);
         signature = Sample(image);
         Replace(image, false, 0, height);
     }
 
-    private void CheckSize(int length)
+    internal static void CheckSize(int width,int length)
     {
+        if (width < 32 || length < 40)
+            throw new ArgumentException("选区太小，请按 F1 重新框选。垂直长截图至少 32 × 40 像素，水平至少 40 × 32 像素。");
         if (length > 32000 || (long)width * length > 32000000)
-            throw new IOException("已达到长图上限，请保存当前结果。");
+            throw new ScrollLimitException();
     }
 
     private SKBitmap Orient(SKBitmap image, bool reverse)
@@ -89,7 +90,7 @@ internal sealed class ScrollSession
         int header = top + inset, footer = height - end + inset;
         int start = origin + delta;
         int beyond = start + height - Length;
-        CheckSize(Length + Math.Max(0, -start) + Math.Max(0, beyond));
+        CheckSize(width,Length + Math.Max(0, -start) + Math.Max(0, beyond));
         if (trim && delta < 0 && start >= 0)
             Replace(image, false, footer - beyond, footer);
         else if (start < 0)
@@ -97,7 +98,6 @@ internal sealed class ScrollSession
         else if (beyond > 0)
             Replace(image, false, footer, footer + beyond);
         origin = Math.Max(0, start);
-        HasScrolled = true;
         signature = next;
         return delta;
     }
@@ -138,6 +138,8 @@ internal sealed class ScrollSession
         return Orient(image, true);
     }
 }
+
+internal sealed class ScrollLimitException() : IOException("长图达到大小上限，请先完成并保存。") { }
 
 internal static class ImagePages
 {
