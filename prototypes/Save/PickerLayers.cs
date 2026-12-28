@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -14,8 +15,29 @@ internal sealed partial class RegionPicker
 
     // Re-render the authorized image and picker in source pixels. Never make a
     // second desktop/portal request or include letterboxing in the result.
-    internal sealed class Layers(Action<Action?> register) : IDisposable
+    internal sealed class Layers(Action<Action?> register, ShortcutBinding? captureKey,
+        Func<bool> registered, string? portalLabel = null) : IDisposable
     {
+        internal Layers(Action<Action?> register) : this(register, ShortcutBinding.Parse(ShortcutProfile.Defaults[0]), () => false) { }
+
+        private readonly KeyGesture? local = Gesture(captureKey);
+        internal string? Label { get; } = portalLabel ?? captureKey?.ToString();
+        internal bool GloballyRegistered => registered();
+        internal bool Matches(KeyEventArgs e) => local != null && e.Key == local.Key && e.KeyModifiers == local.KeyModifiers;
+
+        private static KeyGesture? Gesture(ShortcutBinding? key)
+        {
+            if (key is not { } chord) return null;
+            var name = chord.Key.Length == 1 && char.IsDigit(chord.Key[0]) ? "D" + chord.Key : chord.Key;
+            if (!Enum.TryParse<Key>(name, true, out var value)) return null;
+            var modifiers = KeyModifiers.None;
+            if ((chord.Mods & 1) != 0) modifiers |= KeyModifiers.Alt;
+            if ((chord.Mods & 2) != 0) modifiers |= KeyModifiers.Control;
+            if ((chord.Mods & 4) != 0) modifiers |= KeyModifiers.Shift;
+            if ((chord.Mods & 8) != 0) modifiers |= KeyModifiers.Meta;
+            return new KeyGesture(value, modifiers);
+        }
+
         private readonly Stack<(RegionPicker Parent, RenderTargetBitmap Snapshot)> stack = new();
         internal SKBitmap? Selected { get; private set; }
         internal HistoryPageInfo? HistoryPage { get; private set; }
@@ -33,11 +55,9 @@ internal sealed partial class RegionPicker
             var size = canvas.selectionSize;
             var area = canvas.ContentRect();
             if (area.Width <= 0 || area.Height <= 0) return;
-            if (stack.Count >= 8 || (stack.Count+1L)*size.Width*size.Height*4 > 512L*1024*1024 ||
-                parent.anchor != null || parent.moving != null)
+            if (stack.Count >= 8 || (stack.Count+1L)*size.Width*size.Height*4 > 512L*1024*1024)
             {
-                parent.layerWarning = parent.anchor != null || parent.moving != null ?
-                    "请先结束拖动" : "已达到截图层数或内存上限";
+                parent.layerWarning = "已达到截图层数或内存上限";
                 parent.InvalidateVisual();
                 return;
             }
@@ -51,7 +71,7 @@ internal sealed partial class RegionPicker
                     Matrix.CreateScale(size.Width/area.Width,size.Height/area.Height)))
                 {
                     parent.DrawPicker(dc, true);
-                    // F1 should be able to document the visible controls, too.
+                    // Nested captures should be able to document the visible controls, too.
                     if (parent.Child is { IsVisible: true } bar && bar.Bounds.Width > 0 && bar.Bounds.Height > 0)
                     {
                         var scale = new Vector(size.Width/area.Width,size.Height/area.Height);
@@ -64,7 +84,8 @@ internal sealed partial class RegionPicker
                     if (parent.guides.NestedCaptureCursor && parent.hasPointer && area.Contains(parent.cursor))
                         DrawCrosshair(dc, parent.cursor);
                 }
-                var child = new RegionPicker(surface,accept) { Focusable = true, depth = stack.Count+1 };
+                var child = new RegionPicker(surface,accept) { Focusable = true, depth = stack.Count+1, picked = parent.picked };
+                parent.FinishSelectionDrag(adjust: true);
                 parent.ReleasePreview();
                 stack.Push((parent,surface));
                 surface = null;

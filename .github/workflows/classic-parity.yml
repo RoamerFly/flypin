@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-increment-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.21'
+  FLYPIN_VERSION: '0.0.22'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
@@ -24,16 +24,16 @@ jobs:
           - rid: osx-arm64
             runner: xcode-27
             package: true
-            mac: 'mouse recall retention region-tools settings-detail pin-detail'
+            mac: 'customize outline nested scroll-finish text-delivery'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'mouse recall retention region-tools settings-detail pin-detail'
+            mac: 'customize outline nested scroll-finish text-delivery'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'mouse recall retention region-tools settings-detail pin-detail'
-            wayland: 'mouse recall retention region-tools settings-detail pin-detail'
+            x11: 'pin-offset customize outline nested scroll-finish text-delivery'
+            wayland: 'customize outline nested scroll-finish text-delivery'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

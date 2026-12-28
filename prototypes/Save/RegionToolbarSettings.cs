@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using FlyPin.Core;
 
 namespace FlyPin.Desktop;
@@ -41,10 +42,6 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             _ => RegionButtonPlace.Bar
         })).ToArray());
 
-    internal const string VisibilityHint = "请至少保留一个长截图和录屏以外的操作，放在工具栏或更多菜单中。";
-    internal bool HasGeneralAction() => Items.Any(item =>
-        item.Place != RegionButtonPlace.Hidden && !RequiresMedia(item.Action));
-
     internal static string Label(RegionAction action) => Layout.First(item => item.Action == action).Label;
 
     private static RegionToolbarSettings Upgrade(RegionToolbarSettings settings)
@@ -55,8 +52,7 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             RegionAction.Ask,RegionAction.Annotate,RegionAction.QuickSave,RegionAction.Edit,
             RegionAction.Translate,RegionAction.Scroll,RegionAction.ScrollHorizontal,RegionAction.Record];
         if (items.Any(item => item == null) ||
-            !previous.Take(items.Length).ToHashSet().SetEquals(items.Select(i => i.Action)) ||
-            !settings.HasGeneralAction()) return settings;
+            !previous.Take(items.Length).ToHashSet().SetEquals(items.Select(i => i.Action))) return settings;
         var standard = items.Length == 11 && items.Select(i => i.Action).SequenceEqual(new[] {
             RegionAction.Copy,RegionAction.Pin,RegionAction.Ocr,RegionAction.Translate,RegionAction.Ask,
             RegionAction.Annotate,RegionAction.QuickSave,RegionAction.Edit,
@@ -115,7 +111,6 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             Items.Any(item => item == null || !Enum.IsDefined(item.Place)) ||
             !Order.ToHashSet().SetEquals(Items.Select(item => item.Action)))
             throw new InvalidDataException("选区工具栏的操作缺失、重复或无法识别。");
-        if (!HasGeneralAction()) throw new InvalidDataException(VisibilityHint);
         return this;
     }
 
@@ -179,150 +174,179 @@ public partial class SaveWindow
     internal static async Task ShowToolbarSettings(Window owner, Func<Window,Task>? show = null,
         RegionToolbarSettings? initial = null, Action<RegionToolbarSettings>? accept = null)
     {
-        var dialog = new Window { Title = "选区工具栏", Width = 480, Height = 555,
-            MinWidth = 410, MinHeight = 330, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        static TextBlock Note(string text) => new() { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center };
-        var feedback = Note("");
+        var dialog = new Window { Title = "自定义截图工具栏", Width = 540, Height = 414, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        dialog.Bind(Window.BackgroundProperty,dialog.GetResourceObservable("FlyPinNight"));
+        dialog.Bind(Window.ForegroundProperty,dialog.GetResourceObservable("FlyPinLight"));
+        var body = new Canvas();
+        T At<T>(T control, int x, int y, int w, int h) where T : Control
+        {
+            Canvas.SetLeft(control,x);
+            Canvas.SetTop(control,y);
+            control.Width = w;
+            control.Height = h;
+            body.Children.Add(control);
+            return control;
+        }
+        TextBlock Label(string text,string color = "FlyPinLight")
+        {
+            var block = ClassicText(text);
+            block.TextWrapping = TextWrapping.NoWrap;
+            block.TextTrimming = TextTrimming.CharacterEllipsis;
+            block.Bind(TextBlock.ForegroundProperty,block.GetResourceObservable(color));
+            return block;
+        }
+        var tip = At(Label("拖动操作调整顺序","FlyPinMuted"),16,10,506,24);
         RegionToolbarSettings draft;
-        try { draft = initial == null ? RegionToolbarSettings.Read(Portable.Data) :
-            initial with { Items = initial.Items.ToArray() }; }
+        try
+        {
+            var source = initial ?? RegionToolbarSettings.Read(Portable.Data);
+            draft = source with { Items = [..source.Items] };
+        }
         catch (Exception error)
         {
             draft = RegionToolbarSettings.Defaults;
-            feedback.Text = error.Message + " 已显示默认值，保存后才会替换。";
+            tip.Text = error.Message + " 已显示默认值，确定后才会替换。";
+            ToolTip.SetTip(tip,tip.Text);
         }
-        var style = new ComboBox { ItemsSource = new[] { "图标按钮", "文字按钮" },
-            SelectedIndex = draft.TextButtons ? 1 : 0, Width = 132 };
-        AutomationProperties.SetName(style, "选区工具栏样式");
-        var header = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Note("按钮样式"), style } };
-        Grid.SetColumn(style, 1);
-        var rows = new StackPanel { Spacing = 8 };
-        var controls = new List<(TextBlock Label, ComboBox Place, Button Up, Button Down)>();
-        var save = new Button { Content = "保存设置", IsDefault = true, Classes = { "accent" } };
-
-        void CheckVisibility()
-        {
-            save.IsEnabled = draft.HasGeneralAction();
-            feedback.Text = save.IsEnabled ? "" : RegionToolbarSettings.VisibilityHint;
-        }
-        bool refreshing = false;
+        string[] places = ["工具栏", "更多菜单", "隐藏"];
+        var list = At(new ListBox { Name = "actions", BorderThickness = new(0), Padding = new(0),
+            ItemsPanel = new Avalonia.Controls.Templates.FuncTemplate<Panel?>(() => new StackPanel()) },16,40,305,303);
+        list.Bind(ListBox.BackgroundProperty,list.GetResourceObservable("FlyPinPanel"));
+        AutomationProperties.SetName(list,"截图操作顺序");
+        var heading = At(Label(""),342,46,184,29);
+        heading.FontWeight = FontWeight.Bold;
+        At(Label("显示位置","FlyPinMuted"),342,88,180,22);
+        var place = At(new ComboBox { Name = "placement", ItemsSource=places },342,114,182,36);
+        AutomationProperties.SetName(place,"显示位置");
+        var rows = new List<(TextBlock Name,TextBlock Place,ListBoxItem Row,Border Active,TextBlock ActivePlace)>();
+        var up = At(ClassicButton("上移",()=>Move(list.SelectedIndex-1)),342,170,86,36);
+        var down = At(ClassicButton("下移",()=>Move(list.SelectedIndex+1)),438,170,86,36);
+        bool updating = false;
         void Display()
         {
-            refreshing = true;
-            for (int i = 0; i < controls.Count; i++)
+            int current = list.SelectedIndex;
+            if (current < 0) return;
+            updating = true;
+            for (int i = 0; i < rows.Count; i++)
             {
-                var (label, place, up, down) = controls[i];
-                var name = RegionToolbarSettings.Label(draft.Items[i].Action);
-                label.Text = name;
-                place.SelectedIndex = (int)draft.Items[i].Place;
-                AutomationProperties.SetName(place, name + "的位置");
-                AutomationProperties.SetName(up, "上移" + name);
-                AutomationProperties.SetName(down, "下移" + name);
+                var item = draft.Items[i];
+                var (name,location,row,active,activePlace) = rows[i];
+                name.Text = RegionToolbarSettings.Label(item.Action);
+                location.Text = activePlace.Text = places[(int)item.Place];
+                location.IsVisible = i!=current;
+                active.IsVisible = activePlace.IsVisible = i==current;
+                AutomationProperties.SetName(row,name.Text+"　"+location.Text);
+                if (i==current)
+                {
+                    heading.Text = name.Text;
+                    place.SelectedIndex = (int)item.Place;
+                }
             }
-            refreshing = false;
+            up.IsEnabled = current > 0;
+            down.IsEnabled = current < rows.Count-1;
+            updating = false;
         }
-        void Move(int from, int to)
+        void LoadRows()
         {
-            if (to < 0 || to >= controls.Count || from == to) return;
+            list.Items.Clear();
+            rows.Clear();
+            // The horizontal command was keyboard-only in the classic layout.
+            // Respect existing customized profiles where it has been promoted.
+            int count = draft.Items.Length;
+            if (draft.Items[^1] is { Action:RegionAction.ScrollHorizontal, Place:RegionButtonPlace.Hidden }) count--;
+            for (int i=0; i<count; i++)
+            {
+                var name = Label("");
+                var location = Label("","FlyPinMuted");
+                location.TextAlignment = TextAlignment.Right;
+                var grid = new Grid { ColumnDefinitions = new("5,22,*,78,9") };
+                var active = Place(grid,new Border(),span:5);
+                active.Bind(Border.BackgroundProperty,active.GetResourceObservable("FlyPinEdge"));
+                Place(grid,Label("⠿","FlyPinMuted"),1);
+                Place(grid,name,2);
+                Place(grid,location,3);
+                var activePlace = Place(grid,Label("","FlyPinMint"),3);
+                activePlace.TextAlignment = TextAlignment.Right;
+                var row = new ListBoxItem { Content=grid, Padding=new(0), Margin=new(0), MinHeight=0,
+                    Height=33, HorizontalContentAlignment=HorizontalAlignment.Stretch, VerticalContentAlignment=VerticalAlignment.Stretch };
+                rows.Add((name,location,row,active,activePlace));
+                list.Items.Add(row);
+            }
+            list.SelectedIndex=0;
+            list.ScrollIntoView(0);
+        }
+        void Move(int to)
+        {
+            int from = list.SelectedIndex;
+            if (from<0 || to<0 || to>=rows.Count || from==to) return;
             var items = draft.Items;
-            var moving = items[from];
-            if (to > from) Array.Copy(items, from + 1, items, from, to - from);
-            else Array.Copy(items, to, items, to + 1, from - to);
-            items[to] = moving;
-            Display();
-            var row = controls[to];
-            var move = to < from ? row.Up : row.Down;
-            if (move.IsEnabled) move.Focus();
-            else row.Place.Focus();
+            var moved = items[from];
+            if (to>from) Array.Copy(items,from+1,items,from,to-from);
+            else Array.Copy(items,to,items,to+1,from-to);
+            items[to] = moved;
+            list.SelectedIndex = to;
+            list.ScrollIntoView(to);
         }
-        for (int i = 0; i < draft.Items.Length; i++)
-        {
-            int index = i;
-            var name = Note("");
-            var grip = new Border { Background = Brushes.Transparent, Child = name,
-                Cursor = new Cursor(StandardCursorType.SizeAll) };
-            ToolTip.SetTip(grip, "拖动操作名称调整顺序");
-            var place = new ComboBox { ItemsSource = new[] { "工具栏", "更多菜单", "隐藏" }, Width = 122 };
-            var up = new Button { Content = "上移", IsEnabled = i > 0 };
-            var down = new Button { Content = "下移", IsEnabled = i < draft.Items.Length - 1 };
-            var row = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto"), ColumnSpacing = 8,
-                Children = { grip, place, up, down } };
-            Grid.SetColumn(place, 1);
-            Grid.SetColumn(up, 2);
-            Grid.SetColumn(down, 3);
-            rows.Children.Add(row);
-            controls.Add((name, place, up, down));
-            up.Click += (_, _) => Move(index, index - 1);
-            down.Click += (_, _) => Move(index, index + 1);
-            place.SelectionChanged += (_, _) =>
-            {
-                if (refreshing || place.SelectedIndex < 0) return;
-                draft.Items[index] = draft.Items[index] with { Place = (RegionButtonPlace)place.SelectedIndex };
-                CheckVisibility();
-            };
-            int Destination(double y)
-            {
-                for (int j = 0; j < rows.Children.Count - 1; j++)
-                    if (y < rows.Children[j].Bounds.Bottom + rows.Spacing / 2) return j;
-                return rows.Children.Count - 1;
-            }
-            grip.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
-                e.Pointer.Capture(grip);
-                e.Handled = true;
-            };
-            grip.PointerMoved += (_, e) =>
-            {
-                if (e.Pointer.Captured == grip)
-                    feedback.Text = $"将“{name.Text}”移到第 {Destination(e.GetPosition(rows).Y) + 1} 位";
-            };
-            grip.PointerReleased += (_, e) =>
-            {
-                if (e.Pointer.Captured != grip) return;
-                int to = Destination(e.GetPosition(rows).Y);
-                e.Pointer.Capture(null);
-                Move(index, to);
-                e.Handled = true;
-            };
-            grip.PointerCaptureLost += (_, _) => CheckVisibility();
-        }
-        Display();
-
-        var reset = new Button { Content = "恢复默认" };
-        var cancel = new Button { Content = "取消", IsCancel = true };
-        reset.Click += (_, _) =>
-        {
-            draft = RegionToolbarSettings.Defaults;
-            style.SelectedIndex = draft.TextButtons ? 1 : 0;
+        list.SelectionChanged += (_,_) => Display();
+        place.SelectionChanged += (_,_) => {
+            int i = list.SelectedIndex;
+            if (updating || i<0 || place.SelectedIndex<0) return;
+            draft.Items[i] = draft.Items[i] with { Place=(RegionButtonPlace)place.SelectedIndex };
             Display();
-            CheckVisibility();
-            feedback.Text = "已恢复默认布局和样式，保存后生效。";
         };
-        cancel.Click += (_, _) => dialog.Close(false);
-        save.Click += (_, _) =>
+        // Keep the list under the pointer while moving an item, including
+        // off the visible rows. The scrollbar retains native pointer handling.
+        double? start = null;
+        int Hit(double y)
         {
+            var first = rows[0].Row.TranslatePoint(default,list);
+            if (first == null) return -1;
+            return (int)Math.Floor((y-first.Value.Y)/rows[0].Row.Bounds.Height);
+        }
+        list.AddHandler(InputElement.PointerPressedEvent, (_,e) => {
+            if (!e.GetCurrentPoint(list).Properties.IsLeftButtonPressed ||
+                e.Source is not Control source || !rows.Any(x=>x.Row==source || x.Row.IsVisualAncestorOf(source))) return;
+            double y = e.GetPosition(list).Y;
+            int index = Hit(y);
+            if (index<0 || index>=rows.Count) return;
+            list.SelectedIndex=index;
+            list.Focus();
+            start=y;
+            e.Pointer.Capture(list);
+            e.Handled=true;
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        list.PointerMoved += (_,e) => {
+            if (e.Pointer.Captured!=list || start is not double press) return;
+            double y=e.GetPosition(list).Y;
+            if (Math.Abs(y-press)<2 && y>=0 && y<list.Bounds.Height) return;
+            int index=Math.Clamp(Hit(Math.Clamp(y,-1,list.Bounds.Height+1)),0,rows.Count-1);
+            if (index!=list.SelectedIndex) { Move(index); start=y; }
+            e.Handled=true;
+        };
+        list.PointerReleased += (_,e) => {
+            if (e.Pointer.Captured!=list || e.InitialPressMouseButton!=MouseButton.Left) return;
+            e.Pointer.Capture(null);
+            e.Handled=true;
+        };
+        list.PointerCaptureLost += (_,_)=>start=null;
+        At(ClassicButton("恢复默认",()=> {
+            draft = draft with { Items=RegionToolbarSettings.Defaults.Items };
+            LoadRows();
+        }),16,362,104,36);
+        At(ClassicButton("取消",()=>dialog.Close(false)),336,362,86,36).IsCancel=true;
+        At(ClassicButton("确定",()=> {
             try
             {
-                var result = draft with { TextButtons = style.SelectedIndex == 1 };
-                if (accept == null) result.Store(Portable.Data);
-                else accept(result);
+                if (accept==null) draft.Store(Portable.Data);
+                else accept(draft);
                 dialog.Close(true);
             }
-            catch (Exception error) { feedback.Text = error.Message; }
-        };
-        var body = new ScrollViewer { Content = new StackPanel { Spacing = 14, Margin = new(0, 0, 12, 0),
-            Children = { header, Note("拖动操作名称或使用上移、下移调整顺序。隐藏按钮后仍可使用对应快捷键。长截图和录屏仅在单屏、首次截图的矩形选区中可用。"), rows } } };
-        var footer = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 10,
-            Children = { reset, cancel, save } };
-        Grid.SetColumn(cancel, 2);
-        Grid.SetColumn(save, 3);
-        dialog.Content = new Grid { Margin = new(22), RowDefinitions = new("*,Auto,Auto"), RowSpacing = 10,
-            Children = { body, feedback, footer } };
-        Grid.SetRow(feedback, 1);
-        Grid.SetRow(footer, 2);
-        dialog.Opened += (_, _) => style.Focus();
+            catch (Exception error) { tip.Text=error.Message; ToolTip.SetTip(tip,tip.Text); }
+        },true),434,362,90,36).IsDefault=true;
+        dialog.Content=body;
+        LoadRows();
+        dialog.Opened += (_,_)=>list.Focus();
         if (show != null) await show(dialog);
         else await dialog.ShowDialog<bool>(owner);
     }

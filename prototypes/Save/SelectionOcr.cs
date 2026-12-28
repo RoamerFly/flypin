@@ -1,4 +1,3 @@
-using Avalonia.Input.Platform;
 using SkiaSharp;
 
 namespace FlyPin.Desktop;
@@ -9,7 +8,11 @@ public partial class SaveWindow
 
     // Only the explicit OCR action on a new selection can skip the editor.
     // Images opened from a file or a pin always allow review first.
-    private async Task ReadSelectionText(SKBitmap selected, ArchiveTicket? ticket)
+    private Task ReadSelectionText(SKBitmap selected, ArchiveTicket? ticket) =>
+        DeliverSelectionText(selected, ticket, null, null);
+
+    private async Task DeliverSelectionText(SKBitmap selected, ArchiveTicket? ticket, OcrTextTransfer? transfer,
+        Func<SKImage, CancellationToken, Task<string>>? reader)
     {
         if (closed) return;
         selectionOcr?.Cancel();
@@ -37,7 +40,7 @@ public partial class SaveWindow
                 recovered = "";
                 try
                 {
-                    recovered = await OfflineOcr.Read(snapshot, 0, cancel, (part, count) =>
+                    recovered = reader != null ? await reader(snapshot, cancel) : await OfflineOcr.Read(snapshot, 0, cancel, (part, count) =>
                     {
                         if (!closed && !cancel.IsCancellationRequested)
                             Report($"正在本机识字 {part} / {count}，Esc 取消…");
@@ -53,17 +56,10 @@ public partial class SaveWindow
                             reason = "直接复制已关闭，可在此校对文字。";
                         else
                         {
-                            var board = Clipboard ?? throw new IOException("剪贴板不可用。");
-                            await board.SetTextAsync(recovered);
-                            if (closed || cancel.IsCancellationRequested) return;
-                            var written = await board.TryGetTextAsync();
-                            if (closed || cancel.IsCancellationRequested) return;
-                            if (written?.ReplaceLineEndings() == recovered.ReplaceLineEndings())
-                            {
+                            await (transfer ?? OcrTextTransfer.For(this)).Copy(recovered, cancel);
+                            if (!closed && !cancel.IsCancellationRequested)
                                 Report($"已复制 {recovered.Length} 个字符。可在设置 → 截图中关闭直接复制。");
-                                return;
-                            }
-                            reason = "未能确认剪贴板内容，已保留识别结果。请手动复制。";
+                            return;
                         }
                     }
                 }
@@ -77,7 +73,7 @@ public partial class SaveWindow
                 Report("已打开文字校对窗口。");
             }
             var review = new OcrWindow(snapshot, 0, fromSelection: true, recovered: recovered, problem: reason, direct: direct, readFailed: readFailed)
-                { Archive = ticket };
+                { Archive = ticket, TextTransfer = transfer };
             if (IsVisible) review.Show(this); else review.Show();
             snapshot = null; // OcrWindow owns the immutable image until it closes.
         }

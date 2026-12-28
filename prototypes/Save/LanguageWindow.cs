@@ -12,7 +12,8 @@ namespace FlyPin.Desktop;
 
 internal static class SpeechButton
 {
-    internal static void Bind(Button button, Func<string> read, TextBlock status, Window owner)
+    internal static Action Bind(Button button, Func<string> read, TextBlock status, Window owner,
+        Func<int?>? language = null, Func<string, int?, CancellationToken, Task>? speak = null)
     {
         CancellationTokenSource? active = null;
         owner.Closed += (_, _) => active?.Cancel();
@@ -23,11 +24,12 @@ internal static class SpeechButton
             if (string.IsNullOrWhiteSpace(text)) { status.Text = "请先输入或选中要朗读的文字。"; return; }
             using var stop = active = new CancellationTokenSource();
             button.Content = "停止朗读";
-            try { await DesktopSpeech.ReadAsync(text, stop.Token); }
+            try { await (speak ?? DesktopSpeech.ReadAsync)(text, language?.Invoke(), stop.Token); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             catch (Exception error) { status.Text = error.Message; }
             finally { active = null; button.Content = "朗读"; }
         };
+        return () => active?.Cancel();
     }
 }
 
@@ -123,6 +125,21 @@ internal sealed partial class LanguageWindow : Window
     private readonly SaveWindow.ArchiveTicket? archive;
     private CancellationTokenSource? active;
     private bool closed;
+    private int? spokenLanguage;
+    private Action? stopSpeech;
+    internal Func<string, int?, CancellationToken, Task> Speaker { get; init; } = DesktopSpeech.ReadAsync;
+
+    private void ShowTranslatedText(string text)
+    {
+        result.Text = text;
+        // A selection is meaningful only in its own reply. Do not read or
+        // copy the previous reply's character range from the next translation.
+        result.SelectionStart = result.SelectionEnd = result.CaretIndex = 0;
+    }
+
+    private void BindReading(Button read) => stopSpeech = SpeechButton.Bind(read,
+        () => string.IsNullOrEmpty(result.SelectedText) ? result.Text ?? "" : result.SelectedText,
+        feedback, this, () => spokenLanguage, (text, target, cancel) => Speaker(text, target, cancel));
 
     internal LanguageWindow(string text, Func<SKBitmap> snapshot, SaveWindow? editor,
         SaveWindow.ArchiveTicket? archive = null, LanguageTask? initialMode = null)
@@ -150,7 +167,7 @@ internal sealed partial class LanguageWindow : Window
         }};
         var content = BuildOverlayPreview();
         var read = new Button { Content = "朗读" };
-        SpeechButton.Bind(read, () => string.IsNullOrEmpty(result.SelectedText) ? result.Text ?? "" : result.SelectedText, feedback, this);
+        BindReading(read);
         var dismiss = new Button { Content = "关闭", IsCancel = true };
         var actions = new WrapPanel { Children = { copy, read, copyImage, pin, saveOverlay, dismiss } };
         foreach (var item in actions.Children) item.Margin = new Thickness(0, 0, 8, 0);
@@ -223,6 +240,7 @@ internal sealed partial class LanguageWindow : Window
             bool plain = task == LanguageTask.Translate;
             if (plain && (string.IsNullOrWhiteSpace(text) || text.Length > 100000))
                 throw new IOException("请输入 1 到 100000 个字符。");
+            stopSpeech?.Invoke();
             active = stop;
             saveOverlay.IsEnabled = copyImage.IsEnabled = pin.IsEnabled = false;
             mode.IsEnabled = language.IsEnabled = sourceText.IsEnabled =
@@ -249,7 +267,8 @@ internal sealed partial class LanguageWindow : Window
             {
                 var blocks = LanguageTasks.ParseOverlay(answer, pixels.Width, pixels.Height);
                 if (blocks.Length == 0) throw new IOException("没有找到可翻译的文字。");
-                result.Text = string.Join(Environment.NewLine, blocks.Select(b => b.Text));
+                spokenLanguage = language.SelectedIndex;
+                ShowTranslatedText(string.Join(Environment.NewLine, blocks.Select(b => b.Text)));
                 SetOverlay(null);
                 copy.IsEnabled = true;
                 await RenderOverlay(pixels, blocks, token);
@@ -257,7 +276,8 @@ internal sealed partial class LanguageWindow : Window
             else
             {
                 SetOverlay(null);
-                result.Text = answer;
+                spokenLanguage = plain ? language.SelectedIndex : null;
+                ShowTranslatedText(answer);
                 copy.IsEnabled = true;
             }
             if (!closed) feedback.Text = "处理完成。";

@@ -13,6 +13,9 @@ namespace FlyPin.Desktop;
 internal sealed record LanguageService(bool Custom = false, int Language = 0, string AppId = "",
     string YoudaoKey = "", string Address = "", string Model = "", string Token = "")
 {
+    // Shared by default, but tied to this service instance in offline fixtures.
+    internal HttpClient? Transport { get; init; }
+
     internal static readonly string[] Names = ["简体中文", "繁體中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语"];
     private static readonly string[] Codes = ["zh-CHS", "zh-CHT", "en", "ja", "ko", "fr", "de", "es", "ru"];
     internal string LanguageCode => Codes[Language];
@@ -125,7 +128,7 @@ internal sealed record LanguageService(bool Custom = false, int Language = 0, st
             ["salt"] = salt, ["curtime"] = time, ["signType"] = "v3", ["sign"] = signature, ["docType"] = "json", ["render"] = "0"
         });
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://openapi.youdao.com/ocrtransapi/v2") { Content = content };
-        using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await (Transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode) throw new IOException("有道图片翻译返回 HTTP " + (int)response.StatusCode + "。");
         await response.Content.LoadIntoBufferAsync(4 * 1024 * 1024, token);
         return ParseYoudao(await response.Content.ReadAsStringAsync(token), image.Width, image.Height, width, height);
@@ -158,9 +161,12 @@ internal sealed record LanguageService(bool Custom = false, int Language = 0, st
             string[] xy = box.ToString().Split(',');
             if (xy.Length != 4 || !int.TryParse(xy[0], out int x) || !int.TryParse(xy[1], out int y) ||
                 !int.TryParse(xy[2], out int w) || !int.TryParse(xy[3], out int h) || w <= 0 || h <= 0) continue;
-            int X(long value) => (int)Math.Round(Math.Clamp(value * (double)width / encodedWidth, 0, width));
-            int Y(long value) => (int)Math.Round(Math.Clamp(value * (double)height / encodedHeight, 0, height));
-            var area = new PixelBox(X(x), Y(y), X((long)x + w) - X(x), Y((long)y + h) - Y(y));
+            // Enclose the source region after scaling, including partial edge pixels.
+            double X(long value) => Math.Clamp(value * (double)width / encodedWidth, 0, width);
+            double Y(long value) => Math.Clamp(value * (double)height / encodedHeight, 0, height);
+            int left = (int)X(x), top = (int)Y(y);
+            var area = new PixelBox(left, top, (int)Math.Ceiling(X((long)x + w)) - left,
+                (int)Math.Ceiling(Y((long)y + h)) - top);
             if (area.Width >= 8 && area.Height >= 8) blocks.Add((area, part.GetString()!.Trim()));
         }
         return new(text, [.. blocks]);

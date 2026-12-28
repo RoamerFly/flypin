@@ -101,6 +101,24 @@ public partial class SaveWindow
         registered.Clear();
     }
 
+    private RegionPicker.Layers CreateSelectionLayers()
+    {
+        void Register(Action? command) => pushLayer = command;
+        // Portal shortcut labels come from the compositor and may not be a parseable key sequence.
+        if (grantedKeys?.TryGetValue(WaylandShortcutIds[0], out var label) == true)
+            return new(Register, null, () => true, label);
+        var profile = bindings;
+        if (profile.Count == 0)
+        {
+            // Detached windows can have a local capture key without owning global registrations.
+            try { profile = ShortcutProfile.Parse(ShortcutProfile.Read(Portable.Data)); }
+            catch (Exception) { return new(Register, null, () => false); }
+        }
+        foreach (var (key, action) in profile)
+            if (action == 0) return new(Register, key, () => registered.ContainsKey(key));
+        return new(Register, null, () => false);
+    }
+
     private void InvokeShortcut(int index)
     {
         if (index is 0 or 2 or 5)

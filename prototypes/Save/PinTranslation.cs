@@ -19,7 +19,10 @@ internal sealed partial class PinWindow
         if (Translation is not { Length: > 0 } value) return;
         if (Content is Border { ContextMenu: { } menu } && menu.ItemsSource is List<MenuItem> commands)
         {
-            var copy = new MenuItem { Header = "复制译文" };
+            var shortcut = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+            var image = commands.FirstOrDefault(item => item.Header as string == "复制当前图像");
+            if (image != null) image.InputGesture = null;
+            var copy = new MenuItem { Header = "复制译文", InputGesture = shortcut };
             copy.Click += (_, _) => CopyText(value);
             commands.Insert(0, copy);
             menu.ItemsSource = commands.ToArray();
@@ -56,6 +59,8 @@ public partial class SaveWindow
         await TranslateSelection(pixels, ticket, rect, pin, language);
     }
 
+    private Func<bool> translationFullscreen = ForegroundFullscreen.IsActive;
+
     private async Task TranslateSelection(SKBitmap image, ArchiveTicket? ticket, PixelRect selection,
         Window? owner = null, int? language = null)
     {
@@ -76,7 +81,7 @@ public partial class SaveWindow
         var progress = new Window
         {
             Title = "截图翻译", WindowDecorations = WindowDecorations.None, Topmost = true, ShowInTaskbar = false,
-            ShowActivated = !ForegroundFullscreen.IsActive(), CanResize = false, Width = 180, Height = 38,
+            ShowActivated = !translationFullscreen(), CanResize = false, Width = 180, Height = 38,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Position = TranslationPosition(selection, work, (int)(180 * scale), (int)(38 * scale)),
             Content = new Grid { ColumnDefinitions = new("*,Auto"), Children =

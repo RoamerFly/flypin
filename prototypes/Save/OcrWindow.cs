@@ -169,24 +169,42 @@ internal sealed partial class OcrWindow : Window
 
     private readonly bool selectionPreview;
 
+    internal OcrTextTransfer? TextTransfer { private get; init; }
+    private bool copying;
+
     private async Task<bool> CopyText(string text)
     {
+        if (copying || closed) return false;
+        copying = true;
+        bool writable = !editor.IsReadOnly;
+        bool tableEnabled = table.IsEnabled, retryEnabled = retryOcr.IsEnabled;
+        bool rotateEnabled = rotate.IsEnabled, leftEnabled = left.IsEnabled;
+        editor.IsReadOnly = true;
+        autoCopy.IsEnabled = table.IsEnabled = retryOcr.IsEnabled = false;
+        left.IsEnabled = rotate.IsEnabled = false;
+        RefreshTextActions();
         try
         {
-            var board = Clipboard ?? throw new IOException("剪贴板不可用。");
-            await board.SetTextAsync(text);
-            for (int attempt = 0; attempt < 4 && !closed; attempt++)
-            {
-                if ((await board.TryGetTextAsync())?.ReplaceLineEndings() == text.ReplaceLineEndings())
-                {
-                    status.Text = "已复制文字。";
-                    return true;
-                }
-                await Task.Delay(60);
-            }
-            if (!closed) status.Text = "未能确认复制，请选中文字后手动复制。";
+            await (TextTransfer ?? OcrTextTransfer.For(this)).Copy(text, lifetime.Token);
+            if (closed) return false;
+            status.Text = "已复制文字。";
+            return true;
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
+        finally
+        {
+            copying = false;
+            if (!closed)
+            {
+                editor.IsReadOnly = !writable;
+                autoCopy.IsEnabled = true;
+                table.IsEnabled = tableEnabled;
+                retryOcr.IsEnabled = retryEnabled;
+                left.IsEnabled = leftEnabled;
+                rotate.IsEnabled = rotateEnabled;
+                RefreshTextActions();
+            }
+        }
         return false;
     }
 

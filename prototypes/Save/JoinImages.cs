@@ -37,7 +37,9 @@ public partial class SaveWindow
         catch { result.Dispose(); throw; }
     }
 
-    private async void AdvancedJoinImages(object? sender, RoutedEventArgs e)
+    private async void AdvancedJoinImages(object? sender, RoutedEventArgs e) => await EditJoin();
+
+    private async Task EditJoin(Func<Task<string[]>>? choosePaths = null)
     {
         if (closed || pinExport || loadingImage || savingImage || capturing || editingInk || pastingImage ||
             CropLayer.IsVisible || preparingPin || pinEditor != null || CaptureDialog != null || !IsEnabled) return;
@@ -60,8 +62,8 @@ public partial class SaveWindow
         var cancel = new Button { Content = "取消", IsCancel = true };
         var pdf = new Button { Content = "分页 PDF…" };
         ToolTip.SetTip(pdf, $"沿拼接方向每 {ImagePages.Span} 像素分一页，另存后可以继续调整拼图。透明区域以白色显示。");
-        var finish = new Button { Content = "在编辑器中打开", IsDefault = true };
-        ToolTip.SetTip(finish, "用拼图替换编辑器中的当前图片。");
+        var finish = new Button { Content = "送到工作台", IsDefault = true };
+        ToolTip.SetTip(finish, "用拼图替换工作台中的当前图片，继续标注或导出。");
         finish.Classes.Add("accent");
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = {
             files, current, axis, align, new TextBlock { Text = "间距 (px)", VerticalAlignment = VerticalAlignment.Center },
@@ -163,6 +165,7 @@ public partial class SaveWindow
         {
             var paths = new List<string>();
             if (useCurrent) paths.Add("当前图片");
+            else if (choosePaths != null) paths.AddRange(await choosePaths());
             else
             {
                 var chosen = await dialog.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
@@ -238,6 +241,8 @@ public partial class SaveWindow
                 editor.Format.IsEnabled = false;
                 editor.SetSource(joined, horizontal);
                 joined = null;
+                editor.ConfigureImageSave();
+                editor.Title = "多图拼接 · 分页 PDF";
                 await ShowSettingsDialog(editor, dialog);
                 if (closed || token.IsCancellationRequested) return;
                 history = editor.history;
@@ -283,10 +288,12 @@ public partial class SaveWindow
             PreviewJoin();
             if (!await ShowSettingsDialog(dialog, this) || output == null || closed) return;
             if (source != original || loadingImage || capturing || savingImage)
-                throw new IOException("编辑器中的图片已变化，请重新拼接。");
+                throw new IOException("工作台已变化，请重新拼接。");
             SetSource(output, axis.SelectedIndex == 1);
             output = null;
             Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            ActivateEditor(false);
+            Report("拼图已打开，可继续标注或导出。");
         }
         catch (Exception ex) { if (!closed) Report(ex.Message); }
         finally

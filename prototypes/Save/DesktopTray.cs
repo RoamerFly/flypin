@@ -85,6 +85,11 @@ public partial class SaveWindow
         Dispatcher.UIThread.Post(() =>
         {
             if (closed || trayExitPending) return;
+            if (scrollController is { } activeScroll && action == (Action)ShowPreferences)
+            {
+                activeScroll.Configure();
+                return;
+            }
             if (capture && (CaptureDialog != null || pushLayer != null || scrollController != null))
             {
                 ActivateEditor(true);

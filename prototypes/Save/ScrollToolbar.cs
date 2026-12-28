@@ -11,6 +11,11 @@ namespace FlyPin.Desktop;
 
 internal static class ScrollToolbar
 {
+#if CLASSIC_NATIVE
+    // The private desktop launcher supplies deterministic frames without
+    // asking the native capture backend for a desktop, cursor or wheel.
+    internal static Func<CancellationToken,Task<SKBitmap?>>? SyntheticScrollFrame;
+#endif
     internal static PixelPoint? Placement(PixelRect area, PixelRect target, double scale, int toolbarWidth = 514, int toolbarHeight = 60)
     {
         int width = (int)Math.Ceiling(toolbarWidth * scale), height = (int)Math.Ceiling(toolbarHeight * scale);
@@ -37,6 +42,10 @@ internal static class ScrollToolbar
         PixelSize desktop, double scale, bool horizontal, WindowCast? cast = null,
         SaveWindow.ArchiveTicket? archive = null, Action<bool>? directionChanged = null)
     {
+#if CLASSIC_NATIVE
+        if (SyntheticScrollFrame is { } read)
+            return await RunSession(session,area,region,desktop,scale,horizontal,null,archive,default,read,directionChanged);
+#endif
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
         var mapped = desktop == area.Size ? target : CastMonitor.Map(area,desktop,region);
         var (guard,release) = cast == null && mapped is PixelRect rect ? DesktopCapture.GuardScroll(rect) : default;
@@ -165,11 +174,12 @@ internal static class ScrollToolbar
         if (cast?.CanScroll == true)
             bar.PointerEntered += (_, _) => { if (driver != null) StopAuto("指针已返回，自动滚动停止。"); };
         void Complete() { accepted = true; stop.Cancel(); }
-        using var controller = editor?.AttachScrollController(bar, Complete,stop.Cancel);
+        ScrollAction requested = ScrollAction.Preview;
+        using var controller = editor?.AttachScrollController(bar, Complete,stop.Cancel,
+            () => RequestAction(ScrollAction.Configure),placementTarget);
         done.Click += (_, _) => Complete();
         cancel.Click += (_, _) => stop.Cancel();
         next.Click += (_, _) => take = true;
-        ScrollAction requested = ScrollAction.Preview;
         void UpdateAvailability(bool ready)
         {
             preview.IsEnabled = detail.IsEnabled = done.IsEnabled = ready;
@@ -282,6 +292,34 @@ internal static class ScrollToolbar
                                 continue;
                             }
                             action = ScrollAction.Preview;
+                        }
+                        if (action == ScrollAction.Configure && editor != null)
+                        {
+                            // The controller serializes settings with acquisition. The bar
+                            // cannot send a wheel event or append a settings window frame.
+                            if (!bar.IsVisible) bar.Show();
+                            bar.Activate();
+                            await editor.ConfigureActiveScroll(bar);
+                            if (closed || token.IsCancellationRequested) continue;
+                            var updated = LongCaptureSettings.Read(Portable.Data);
+                            if (updated.LongTrimReverse != settings.LongTrimReverse)
+                                trim.IsChecked = updated.LongTrimReverse;
+                            if (updated.LongIncludeCursor != settings.LongIncludeCursor)
+                            {
+                                include.IsChecked = updated.LongIncludeCursor && !DesktopCapture.UsesPortal;
+                                pointer.Clear();
+                            }
+                            settings = updated;
+                            UpdateAutoTip();
+                            ToolTip.SetTip(restart,Hint("重新开始","L"));
+                            ToolTip.SetTip(quick,Hint("快速保存",ctrl+"Shift+S"));
+                            ToolTip.SetTip(ocr,Hint("识字","Shift+C"));
+                            ToolTip.SetTip(pin,Hint("贴图",ctrl+"T"));
+                            ToolTip.SetTip(save,Hint("保存",ctrl+"S"));
+                            ToolTip.SetTip(done,Hint("送到工作台","E"));
+                            ToolTip.SetTip(copy,Hint("复制",ctrl+"C"));
+                            Message($"已拼接 {session.Length} px");
+                            continue;
                         }
                         if (action == ScrollAction.ChangeAxis)
                         {

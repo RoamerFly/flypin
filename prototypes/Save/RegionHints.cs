@@ -98,7 +98,7 @@ internal sealed partial class RegionPicker
             }
             else
             {
-                if (canNest) Add("F1","截取当前层");
+                if (!string.IsNullOrWhiteSpace(layerKeyLabel)) Add(layerKeyLabel,"截取当前层");
                 if (browser != null && !inkMode) Add(", / .","翻阅历史截图");
                 if (recalled == null)
                 {

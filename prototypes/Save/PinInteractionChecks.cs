@@ -191,11 +191,19 @@ internal sealed partial class PinWindow
             case "07":
             {
                 var origin=Position;
+                async Task AwaitMove(PixelPoint target)
+                {
+                    if (DesktopCapture.UsesPortal) return;
+                    for (int i=0; i<40 && Position!=target; i++) await Task.Delay(15);
+                }
                 Press(Key.Right);
                 Press(Key.Down);
-                check(DesktopCapture.UsesPortal || Position==new PixelPoint(origin.X+1,origin.Y+1),"physical one pixel arrow steps");
+                var stepped=new PixelPoint(origin.X+1,origin.Y+1);
+                await AwaitMove(stepped);
+                check(DesktopCapture.UsesPortal || Position==stepped,$"physical one pixel arrow steps ({origin} -> {Position}, expected {stepped})");
                 Press(Key.Left);
                 Press(Key.Up);
+                await AwaitMove(origin);
                 check(Position==origin && Edge(new Point(1,1),0)==(-1,-1),"position restored and top-left grip");
                 var corner = At(319,199);
                 var first=host.TranslatePoint(corner,this)!.Value;

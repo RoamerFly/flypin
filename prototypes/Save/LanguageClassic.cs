@@ -31,11 +31,12 @@ internal sealed partial class LanguageWindow
         Grid.SetRow(layer, 1);
         var images = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 6, Children = { image, layer } };
         Grid.SetColumn(result, 1);
+        SaveWindow.ConfigureEditor(result);
         result.IsReadOnly = true;
         result.Text = "选择目标语言。开始翻译后会将当前截图发送至已配置的服务。";
         var body = new Grid { ColumnDefinitions = new("57*,43*"), ColumnSpacing = 8, Children = { images, result } };
         var read = new Button { Content = "朗读", Width = 89, IsEnabled = false };
-        SpeechButton.Bind(read, () => string.IsNullOrEmpty(result.SelectedText) ? result.Text ?? "" : result.SelectedText, feedback, this);
+        BindReading(read);
         submit.Classes.Add("accent");
         submit.Width = 126;
         submit.Content = "开始翻译";
@@ -71,9 +72,14 @@ internal sealed partial class LanguageWindow
                 if (editor != null && await editor.ConfigureTranslation(this)) Refresh();
                 if (closed || !LanguageService.Current.Ready) return;
             }
+            stopSpeech?.Invoke();
             var target = LanguageService.Current with { Language = language.SelectedIndex };
             using var job = active = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             layer.SelectedIndex = 0;
+            overlay?.Dispose();
+            overlay = null;
+            spokenLanguage = null;
+            result.Text = "正在翻译…";
             settings.IsEnabled = language.IsEnabled = read.IsEnabled = copy.IsEnabled = layer.IsEnabled = saveOverlay.IsEnabled = false;
             submit.Content = "取消翻译";
             feedback.Text = "正在翻译…";
@@ -83,24 +89,35 @@ internal sealed partial class LanguageWindow
                 var reply = await target.WithOverlay(pixels, job.Token);
                 job.Token.ThrowIfCancellationRequested();
                 if (closed) return;
-                result.Text = reply.Text;
-                overlay?.Dispose();
-                overlay = null;
+                ShowTranslatedText(reply.Text);
+                spokenLanguage = target.Language;
                 copy.IsEnabled = read.IsEnabled = true;
                 archive?.Save(ArchiveTrigger.Translate, pixels);
                 if (reply.Blocks.Length > 0)
                 {
                     await RenderOverlay(pixels, reply.Blocks, job.Token);
-                    if (closed) return;
+                    job.Token.ThrowIfCancellationRequested();
+                    if (closed || overlay == null) return;
                     layer.IsEnabled = true;
                     layer.SelectedIndex = 1;
                 }
                 feedback.Text = overlay == null ? "已翻译，未返回可用的文字位置。" : "翻译完成。";
             }
-            catch (OperationCanceledException) { if (!closed) feedback.Text = "已停止或请求超时。"; }
+            catch (OperationCanceledException)
+            {
+                if (closed) return;
+                feedback.Text = "已停止或请求超时。";
+                if (!copy.IsEnabled) result.Text = feedback.Text;
+            }
             catch (Exception e)
             {
-                if (!closed) feedback.Text = e is IOException or InvalidDataException or ArgumentException ? e.Message : "无法完成翻译，请检查服务连接。";
+                if (closed) return;
+                if (copy.IsEnabled) feedback.Text = "译文可用，覆盖图生成失败。";
+                else
+                {
+                    feedback.Text = e is IOException or InvalidDataException or ArgumentException ? e.Message : "无法完成翻译，请检查服务连接。";
+                    result.Text = feedback.Text;
+                }
             }
             finally
             {

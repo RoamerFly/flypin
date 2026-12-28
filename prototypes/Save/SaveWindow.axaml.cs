@@ -724,7 +724,7 @@ public partial class SaveWindow : Window
                 if (closed || picker.IsCancellationRequested) return;
                 CaptureShape? shape = review?.Fixed?.Shape is string encoded ? CaptureShape.Decode(encoded) : null;
                 using var layers = !record && horizontal == null && request?.Direct != true && review == null
-                    ? new RegionPicker.Layers(command => pushLayer = command) : null;
+                    ? CreateSelectionLayers() : null;
                 bool quick = false;
                 PinMark[] annotations = [];
                 RegionAction? selectedAction = null;
@@ -793,7 +793,7 @@ public partial class SaveWindow : Window
                     var selectedFrame = layers?.Selected ?? refreshedFrame ?? frame;
                     if (ordinary && selectedAction == null && !quick)
                         selectedAction = attachment == null ? RegionAction.Copy : RegionAction.Ask;
-                    if (review == null && (attachment == null || ordinary))
+                    if ((review == null || horizontal.HasValue) && (attachment == null || ordinary))
                     {
                         if (plan != null && space != null && space.Local(space.Entry(r)) == null)
                             throw new IOException("选区包含屏幕之间的空隙，请重新定位。");
@@ -950,8 +950,12 @@ public partial class SaveWindow : Window
             if (warning != null) Report(warning);
             return;
         }
+        if (horizontal is bool scrollAcross)
+        {
+            FinishLongCapture(captured,scrollAcross,archive,warning);
+            return;
+        }
         SetSource(captured, horizontal, anchor);
-        if (horizontal.HasValue && !IsVisible && !closed) Show();
         currentArchive = archive;
         if (directAction is null or RegionAction.Edit) archive?.Save(ArchiveTrigger.Edit, captured);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");

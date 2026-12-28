@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -5,7 +6,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-internal enum ScrollAction { Preview, Restart, Ocr, Pin, QuickSave, Save, Copy, Pdf, ChangeAxis, TogglePreview, Auto, Done, Cancel }
+internal enum ScrollAction { Preview, Restart, Ocr, Pin, QuickSave, Save, Copy, Pdf, ChangeAxis, TogglePreview, Auto, Done, Cancel, Configure }
 
 internal static class ScrollActions
 {
@@ -75,7 +76,9 @@ public partial class SaveWindow
 {
     private async void StartLongCapture(bool horizontal)
     {
-        if (closed || capturing || !IsEnabled || savingImage || editingInk) return;
+        if (scrollController != null) { scrollController.Recall(); return; }
+        if (closed || capturing || !IsEnabled || savingImage || editingInk || pinEditor != null ||
+            preparingPin || loadingImage || pinExport || quickBusy || CaptureDialog != null) return;
         if (CurrentReviewAnchor() is not { Shape:null } anchor || DesktopCapture.UsesPortal)
         {
             ActivateEditor(true,horizontal);
@@ -84,22 +87,52 @@ public partial class SaveWindow
         try
         {
             var displays = DesktopCapture.Displays(Screens,false).Areas;
-            var display = anchor.Resolve(displays);
-            if (!displays.Contains(display) && display.Size == anchor.Frame)
-            {
-                var box = SelectionBounds(display,anchor.Frame,anchor.Selection);
-                var single = displays.FirstOrDefault(d => d.Intersect(box) == box);
-                if (single.Width <= 0) throw new IOException("请在单个屏幕上重新框选长截图区域。");
-                anchor = new ReviewAnchor(single,single.Size,new(box.X-single.X,box.Y-single.Y,box.Width,box.Height),
-                    ReviewAnchor.CurrentBackend);
-                display = single;
-            }
-            // Read the current desktop, not the workbench pixels. The saved
-            // frame size prevents a DPI change from silently moving the crop.
-            await Capture(fixture:display,select:size => anchor.Region(size),horizontal:horizontal);
+            var resolved = ResolveScrollAnchor(anchor,displays,horizontal);
+            // The ordinary retake path validates the active window both
+            // before and after grabbing a fresh desktop frame.
+            await Capture(fixture:resolved.Display,review:new ReviewCapture(null,resolved),horizontal:horizontal);
         }
         catch (OperationCanceledException) { if (!closed) Report("已取消长截图。"); }
         catch (Exception error) { if (!closed) Report("无法沿用原选区。" + error.Message); }
+    }
+
+    private static ReviewAnchor ResolveScrollAnchor(ReviewAnchor anchor,PixelRect[] displays,bool horizontal)
+    {
+        if (anchor.Shape != null || anchor.Backend is "portal" or "window")
+            throw new IOException("请重新选择长截图区域。");
+        var display = anchor.Resolve(displays);
+        var selection = anchor.Region(anchor.Frame);
+        ScrollSession.CheckSize(horizontal ? selection.Height : selection.Width,
+            horizontal ? selection.Width : selection.Height);
+        if (displays.Contains(display)) return anchor;
+        // A combined desktop may contain gaps. A window binding also carries
+        // coordinates in its original frame, so never silently drop it here.
+        var box = SelectionBounds(display,anchor.Frame,selection);
+        var single = displays.FirstOrDefault(d => d.Intersect(box) == box);
+        if (single.Width <= 0 || anchor.ActiveWindow != null)
+            throw new IOException("请在单个屏幕上重新框选长截图区域。");
+        return new ReviewAnchor(single,single.Size,new(box.X-single.X,box.Y-single.Y,box.Width,box.Height),
+            ReviewAnchor.CurrentBackend);
+    }
+
+    private void FinishLongCapture(SKBitmap image,bool across,ArchiveTicket? archive,string? warning)
+    {
+        SetSource(image,across);
+        currentArchive = archive;
+        Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (!IsVisible) Show();
+        Activate();
+        Report("长截图已打开，可继续标注或导出。" + warning);
+    }
+
+    internal async Task ConfigureActiveScroll(Window owner)
+    {
+        var dialog = new ClassicPreferences { Icon=Icon, Topmost=owner.Topmost,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner };
+        var pages = new PreferenceEditor(this,dialog);
+        pages.Open("截图");
+        await ShowSettingsDialog(dialog,owner);
     }
 
     // The caller owns the immutable stitched bitmap until this task completes.

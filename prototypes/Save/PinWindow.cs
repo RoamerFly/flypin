@@ -243,7 +243,10 @@ internal sealed partial class PinWindow : Window
                 if (Translation is { Length: > 0 } text) CopyText(text); else Copy();
             }
         };
-        PositionChanged += (_, _) => ScheduleSave();
+        PositionChanged += (_, change) => {
+            if (requestedPosition == change.Point) requestedPosition = null;
+            ScheduleSave();
+        };
         debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
         Closing += ConfirmClosing;
         Closing += (_, args) =>

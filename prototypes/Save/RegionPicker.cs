@@ -36,7 +36,7 @@ internal sealed partial class RegionPicker : Decorator
         InvalidateVisual();
     }
 
-    private bool canNest;
+    private string? layerKeyLabel;
     private Action? cancelSelection;
 
     private bool KeepSelection(KeyModifiers modifiers) =>
@@ -338,7 +338,7 @@ internal sealed partial class RegionPicker : Decorator
     {
         if (!CanChooseAction || recalled is not PixelRect box) return false;
         var bounds = SelectionBounds(box);
-        if (!Browsing && TryGrip(e, box, bounds)) return true;
+        if (!Browsing && TryGrip(e, box, bounds)) { draftPointer = e.Pointer; return true; }
         if (!InSelection(bounds)) return false;
         var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
         if (button == PointerUpdateKind.MiddleButtonPressed)
@@ -355,6 +355,7 @@ internal sealed partial class RegionPicker : Decorator
         else if (!inkMode && !Browsing)
         {
             moving = (Pixel(cursor), box, 0, 0);
+            draftPointer = e.Pointer;
             UpdateActionBar();
             e.Pointer.Capture(this);
         }
@@ -401,6 +402,7 @@ internal sealed partial class RegionPicker : Decorator
                 current = new PixelRect(at.X-current.Width/2,at.Y-current.Height/2,current.Width,current.Height);
             }
             moving = (at,current,h,v);
+            draftPointer = e.Pointer;
             MoveCustom(cursor);
             e.Pointer.Capture(this);
             return;
@@ -493,15 +495,23 @@ internal sealed partial class RegionPicker : Decorator
             e.Handled = true;
             return;
         }
-        if (moving != null && e.InitialPressMouseButton == MouseButton.Left)
+        if (e.InitialPressMouseButton == MouseButton.Left)
+            FinishSelectionDrag(KeepSelection(e.KeyModifiers));
+    }
+
+    // Nested captures freeze the on-screen drag first, then leave a completed
+    // selection on the parent. Only a real release can directly publish it.
+    private void FinishSelectionDrag(bool adjust)
+    {
+        if (moving != null)
         {
             MoveCustom(cursor);
             moving = null;
             UpdateActionBar();
-            e.Pointer.Capture(null);
+            if (draftPointer?.Captured == this) draftPointer.Capture(null);
             return;
         }
-        if (!anchor.HasValue || e.InitialPressMouseButton != MouseButton.Left) return;
+        if (!anchor.HasValue) return;
         var box = ToPixels(ContentRect(), selectionSize, anchor.Value, cursor);
         snapHit = null;
         if ((CanSnap || regionAction != null && mode == CaptureShapeMode.Rectangle) && box.Width < 4 && box.Height < 4)
@@ -512,9 +522,8 @@ internal sealed partial class RegionPicker : Decorator
         }
         hover = null;
         anchor = null;
-        e.Pointer.Capture(null);
+        if (draftPointer?.Captured == this) draftPointer.Capture(null);
         InvalidateVisual();
-        bool adjust = KeepSelection(e.KeyModifiers);
         if (mode == CaptureShapeMode.Freehand)
         {
             Append(cursor);
@@ -625,7 +634,7 @@ internal sealed partial class RegionPicker : Decorator
         var picker = new RegionPicker(image, Accept) { Focusable = true, history = history, picked = picked,
             targets = targets, snapPixels = pixels, regionAction = action, guides = settings,
             guideWarning = unavailable, mouseSettings = mouse, toolbar = buttons, toolbarOnRelease = showToolbar,
-            physicalBounds = desktop, origin = desktop?.Position ?? default, primary = primary, canNest = layers != null, selectionToken = revoked,
+            physicalBounds = desktop, origin = desktop?.Position ?? default, primary = primary, layerKeyLabel = layers?.Label, selectionToken = revoked,
             combinedDisplay = combined, mediaPrompt = mediaPrompt };
         if (combined)
             picker.monitorAreas = DesktopCapture.Displays(host.Screens,false).Areas.Select(m =>
@@ -646,12 +655,38 @@ internal sealed partial class RegionPicker : Decorator
             picker.recalled = seed;
             if (lockRatio) picker.lockedRatio = seed.Size;
         }
+        Key? heldCapture = null;
+        if (layers != null)
+        {
+            void RequestLayer()
+            {
+                if (host.IsVisible && host.IsEnabled && !refresh.Busy && !picker.reviewingText &&
+                    picker.moreMenu?.IsOpen != true && pages?.Busy != true && !revoked.IsCancellationRequested)
+                    layers.Push(picker,Accept,Display);
+            }
+            layers.Register(RequestLayer);
+            // Honor the configured capture chord before screen switching or annotation commands.
+            // A global registration delivers its own callback. Only use the local fallback if
+            // that registration is absent, and ignore auto-repeat even after the picker changes.
+            host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
+                if (!layers.Matches(e) || picker.textEntry != null || picker.reviewingText ||
+                    picker.moreMenu?.IsOpen == true) return;
+                e.Handled = true;
+                if (heldCapture == e.Key) return;
+                heldCapture = e.Key;
+                if (!layers.GloballyRegistered) RequestLayer();
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            host.AddHandler(InputElement.KeyUpEvent, (_, e) => {
+                if (e.Key == heldCapture) heldCapture = null;
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        }
         if (switchScreen != null)
         {
             picker.switches = "   ·   Ctrl+Tab 切屏";
             if (allowCombined) picker.switches += combined ? "   ·   Ctrl+Shift+A 返回单屏" : "   ·   Ctrl+Shift+A 全部屏幕";
             host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
-                if (picker.Browsing || pages?.Busy == true || picker.depth > 0 || picker.anchor != null || picker.textEntry != null ||
+                if (layers?.Matches(e) == true || picker.Browsing || pages?.Busy == true ||
+                    picker.depth > 0 || picker.anchor != null || picker.textEntry != null ||
                     picker.ink?.Active == true || refresh.Busy) return;
                 bool cycle = e.Key == Key.Tab && (picker.picked == null || e.KeyModifiers.HasFlag(KeyModifiers.Control));
                 if (!cycle && !(allowCombined && e.Key == Key.A && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))) return;
@@ -663,7 +698,7 @@ internal sealed partial class RegionPicker : Decorator
         // Tab normally moves focus before Window.KeyDown sees the event.
         // While a shape is still being drawn it belongs to the picker.
         host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
-            if (e.Key != Key.Tab || picker.textEntry != null || picker.reviewingText || picker.confirmPortal ||
+            if (e.Key != Key.Tab || layers?.Matches(e) == true || picker.textEntry != null || picker.reviewingText || picker.confirmPortal ||
                 picker.Browsing || pages?.Busy == true || refresh.Busy || picker.moreMenu?.IsOpen == true ||
                 picker.moving != null || picker.ink?.Active == true) return;
             if (picker.ShapeKey(e)) e.Handled = true;
@@ -691,7 +726,7 @@ internal sealed partial class RegionPicker : Decorator
             value.primary = primary;
             value.selectionToken = revoked;
             if (!value.Browsing && value.depth > 0) value.monitorAreas = pages?.Root.monitorAreas ?? picker.monitorAreas;
-            value.canNest = layers != null;
+            value.layerKeyLabel = layers?.Label;
             value.physicalBounds = desktop;
             value.origin = desktop?.Position ?? default;
             value.PreserveSourceFocus(foreground?.Passive == true);
@@ -702,15 +737,21 @@ internal sealed partial class RegionPicker : Decorator
             if (!value.passive) value.Focus();
         }
         host.Content = action == null ? picker : picker.Surface();
-        if (layers != null) layers.Register(() => {
-            if (host.IsVisible && !refresh.Busy && !picker.reviewingText && pages?.Busy != true && !revoked.IsCancellationRequested) layers.Push(picker,Accept,Display);
-        });
+        host.Closing += (_, e) => {
+            // Alt+F4 / a window close cancels only the current child, like Escape. Accept,
+            // access revocation and shutdown still terminate the entire capture session.
+            if (picker.depth == 0 || result != null || revoked.IsCancellationRequested ||
+                e.CloseReason is not (WindowCloseReason.WindowClosing or WindowCloseReason.Undefined)) return;
+            e.Cancel = true;
+            CancelSelection();
+        };
         host.Closed += (_, _) => {
             picker.targets?.CancelControls();
             done.TrySetResult(result);
         };
         host.Deactivated += (_, _) =>
         {
+            heldCapture = null;
             picker.SetGuideModifier(false);
             if (refresh.Busy) refresh.Cancel();
         };
@@ -808,11 +849,6 @@ internal sealed partial class RegionPicker : Decorator
                 e.Handled = true;
                 if (e.Key==Key.Enter && e.KeyModifiers==KeyModifiers.None && picker.recalled is PixelRect region)
                     Accept(region);
-            }
-            else if (e.Key == Key.F1 && e.KeyModifiers == KeyModifiers.None && layers != null)
-            {
-                e.Handled = true;
-                layers.Push(picker,Accept,Display);
             }
             else if (e.Key == Key.F2 && picker.depth == 0 && picker.targets is { } scene && picker.anchor == null)
             {

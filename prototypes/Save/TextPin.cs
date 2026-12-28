@@ -31,8 +31,14 @@ internal sealed partial class PinWindow
         return StrictUtf8.GetString(File.ReadAllBytes(path));
     }
 
+#if CLASSIC_NATIVE
+    private Action<string>? textCopyFixture;
+#endif
     private async void CopyText(string value)
     {
+#if CLASSIC_NATIVE
+        if (textCopyFixture != null) { textCopyFixture(value); return; }
+#endif
         try
         {
             if (PinInput.IsGnomeWayland(this))

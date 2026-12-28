@@ -132,6 +132,7 @@ internal sealed partial class PinWindow
             if (doubleClickCloses) Close();
             return;
         }
+        requestedPosition = null;
         base.BeginMoveDrag(e);
     }
 
@@ -146,11 +147,30 @@ internal sealed partial class PinWindow
             case Key.L: ToggleLock(); return true;
             case Key.T: ToggleTop(); return true;
             case Key.Left or Key.Right or Key.Up or Key.Down when paths == null:
-                if (!locked) Position = new PixelPoint(Position.X + (e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0),
-                    Position.Y + (e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0));
+                if (!locked) MoveOnePixel(e.Key);
                 return true;
             default: return false;
         }
+    }
+
+    // X11 confirms a move in a later ConfigureNotify. A second key can
+    // arrive first, so accumulate relative to the last requested point.
+    private PixelPoint? requestedPosition;
+    private long lastPositionRequest;
+
+    private void MoveOnePixel(Key key)
+    {
+        long now = Environment.TickCount64;
+        bool x11 = OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal;
+        var from = x11 && requestedPosition is { } pending && now-lastPositionRequest<400 ? pending : Position;
+        var target = new PixelPoint(from.X + (key==Key.Left ? -1 : key==Key.Right ? 1 : 0),
+            from.Y + (key==Key.Up ? -1 : key==Key.Down ? 1 : 0));
+        if (x11)
+        {
+            requestedPosition = target;
+            lastPositionRequest = now;
+        }
+        Position = target;
     }
 
     private void ToggleTop()

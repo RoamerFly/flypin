@@ -298,7 +298,9 @@ internal sealed partial class RegionPicker
             }
         }
         if (Browsing) return;
-        dc.DrawGeometry(null, new Pen(InkAccent, 2), outline);
+        // Masks clip the picture. The eight handles and their connecting
+        // border always describe the editable bounding box, even for an oval.
+        dc.DrawRectangle(null, new Pen(InkAccent, 2), bounds);
         foreach (var x in new[] { bounds.Left, bounds.Center.X, bounds.Right })
             foreach (var y in new[] { bounds.Top, bounds.Center.Y, bounds.Bottom })
                 if (x != bounds.Center.X || y != bounds.Center.Y)
@@ -311,9 +313,10 @@ internal sealed partial class RegionPicker
     {
         var text = new FormattedText($"{origin.X+box.X}, {origin.Y+box.Y}   ·   {box.Width} × {box.Height} px",
             System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 14, InkForeground);
-        double left = Math.Clamp(bounds.Left, 0, Math.Max(0, Bounds.Width-text.Width-14));
-        double y0 = bounds.Top >= 26 ? bounds.Top-23 : Math.Max(0,bounds.Top+4);
-        dc.DrawRectangle(BarBackground, null, new Rect(left, y0, text.Width+14, 23), 4, 4);
-        dc.DrawText(text, new Point(left+7,y0+2));
+        double height = Math.Ceiling(text.Height);
+        double left = Math.Clamp(bounds.Left, 0, Math.Max(0, Bounds.Width-text.Width-12));
+        double y0 = bounds.Top >= height+6 ? bounds.Top-height-6 : bounds.Top+5;
+        dc.DrawRectangle(BarBackground, null, new Rect(left, y0, text.Width+12, height+4), 6, 6);
+        dc.DrawText(text, new Point(left+6,y0+2));
     }
 }

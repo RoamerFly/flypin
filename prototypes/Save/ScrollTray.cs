@@ -8,10 +8,11 @@ public partial class SaveWindow
 {
     private ScrollController? scrollController;
 
-    internal IDisposable AttachScrollController(Window bar, Action finish, Action? cancel = null)
+    internal IDisposable AttachScrollController(Window bar, Action finish, Action? cancel = null,
+        Action? configure = null, PixelRect? selection = null)
     {
         if (scrollController != null) throw new InvalidOperationException("长截图控制窗已打开。");
-        var controller = new ScrollController(this, bar, finish, cancel);
+        var controller = new ScrollController(this, bar, finish, cancel,configure,selection);
         scrollController = controller;
         if (tray?.Menu is { } menu) controller.AttachMenu(menu);
         return controller;
@@ -22,17 +23,22 @@ public partial class SaveWindow
         private readonly SaveWindow owner;
         private readonly Window bar;
         private readonly Action finish;
+        private readonly Action? configure;
+        private readonly PixelRect? selection;
         private readonly NativeMenuItem recallItem = new("找回长截图控制窗");
         private readonly NativeMenuItem finishItem = new("完成长截图");
         private readonly NativeMenuItem stopItem = new("结束长截图");
         private NativeMenu? menu;
         private bool pending, finishing;
 
-        internal ScrollController(SaveWindow owner, Window bar, Action finish, Action? cancel)
+        internal ScrollController(SaveWindow owner, Window bar, Action finish, Action? cancel,
+            Action? configure,PixelRect? selection)
         {
             this.owner = owner;
             this.bar = bar;
             this.finish = finish;
+            this.configure = configure;
+            this.selection = selection;
             recallItem.Click += (_, _) => Dispatcher.UIThread.Post(Recall);
             finishItem.Click += (_, _) => Dispatcher.UIThread.Post(Finish);
             stopItem.Click += (_, _) => Dispatcher.UIThread.Post(() =>
@@ -52,9 +58,10 @@ public partial class SaveWindow
             if (menu == target) return;
             DetachMenu();
             menu = target;
-            menu.Items.Insert(1, recallItem);
-            menu.Items.Insert(2, finishItem);
-            menu.Items.Insert(3, stopItem);
+            int index = Math.Min(1,menu.Items.Count);
+            menu.Items.Insert(index, recallItem);
+            menu.Items.Insert(index+1, finishItem);
+            menu.Items.Insert(index+2, stopItem);
         }
 
         internal void DetachMenu()
@@ -83,12 +90,37 @@ public partial class SaveWindow
 
         internal void Recall()
         {
+            if (owner.scrollController != this || owner.closed || owner.trayExitPending || finishing) return;
+            var dialog = bar.OwnedWindows.LastOrDefault(w=>w.IsVisible);
+            if (dialog != null) { dialog.Activate(); return; }
             if (Blocked) return;
             // The manual next-frame path hides the bar until acquisition ends.
             // Only the capture loop knows when it is safe to show it again.
             if (!bar.IsVisible) { pending = true; return; }
             if (bar.WindowState == WindowState.Minimized) bar.WindowState = WindowState.Normal;
+            if (!DesktopCapture.UsesPortal)
+            {
+                var bounds = new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));
+                if (!bar.Screens.All.Any(s=>s.WorkingArea.Contains(bounds)))
+                {
+                    var screen = (selection is { } target ? bar.Screens.ScreenFromPoint(target.Position) : null) ??
+                        bar.Screens.Primary ?? bar.Screens.All.FirstOrDefault();
+                    if (screen != null)
+                    {
+                        var work = screen.WorkingArea;
+                        bar.Position = selection is { } box
+                            ? ScrollToolbar.Placement(work,box,screen.Scaling,(int)Math.Ceiling(bar.Width),
+                                (int)Math.Ceiling(bar.Height)) ?? work.Position : work.Position;
+                    }
+                }
+            }
             bar.Activate();
+        }
+
+        internal void Configure()
+        {
+            if (Blocked || configure == null) { Recall(); return; }
+            configure();
         }
 
         private void Finish()

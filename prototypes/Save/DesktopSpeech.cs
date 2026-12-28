@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -7,7 +9,37 @@ namespace FlyPin.Desktop;
 
 internal static class DesktopSpeech
 {
-    internal static async Task ReadAsync(string text, CancellationToken token)
+    // Indexes match LanguageService.Names. The completed translation's language
+    // remains authoritative if the user changes the next request's target.
+    private static readonly string[] Locales =
+        ["zh-CN","zh-TW","en-US","ja-JP","ko-KR","fr-FR","de-DE","es-ES","ru-RU"];
+
+    internal static string? Locale(string text, int? language)
+    {
+        if (language is int selected && selected >= 0 && selected < Locales.Length) return Locales[selected];
+        if (text.Any(c => c is >= '\u3040' and <= '\u30ff')) return "ja-JP";
+        if (text.Any(c => c is >= '\uac00' and <= '\ud7a3')) return "ko-KR";
+        if (text.Any(c => c is >= '\u3400' and <= '\u9fff')) return "zh-CN";
+        return null; // For unlabelled OCR keep the system default.
+    }
+
+    private static IOException MissingVoice(string locale) =>
+        new($"本机尚未安装“{CultureInfo.GetCultureInfo(locale).DisplayName}”语音，请在系统语言设置中安装对应语音。");
+
+    internal static int WindowsVoice(string locale, IReadOnlyList<string> voices)
+    {
+        int lcid = CultureInfo.GetCultureInfo(locale).LCID, fallback = -1;
+        for (int i = 0; i < voices.Count; i++)
+        foreach (string id in voices[i].Split(';', StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(id, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int value)) continue;
+            if (value == lcid) return i;
+            if ((value & 1023) == (lcid & 1023) && fallback < 0) fallback = i;
+        }
+        return fallback >= 0 ? fallback : throw MissingVoice(locale);
+    }
+
+    internal static async Task ReadAsync(string text, int? language, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) throw new IOException("没有可以朗读的文字。");
@@ -16,15 +48,15 @@ internal static class DesktopSpeech
         if (text.Contains("[[", StringComparison.Ordinal)) text = text.Replace('[', '［');
         if (text.Any(ch => char.IsControl(ch) && ch is not ('\n' or '\r' or '\t')))
             text = new string(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
-        bool chinese = text.Any(ch => ch is >= '\u3400' and <= '\u9fff');
+        string? locale = Locale(text, language);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(30 + text.Length / 2, 60, 1800)));
         try
         {
             if (OperatingSystem.IsWindows())
-                await SpeakWindowsAsync(text, chinese, deadline.Token);
+                await SpeakWindowsAsync(text, locale, deadline.Token);
             else
-                await SpeakUnix(text, chinese, deadline.Token);
+                await SpeakUnix(text, locale, deadline.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -33,11 +65,11 @@ internal static class DesktopSpeech
     }
 
     [SupportedOSPlatform("windows")]
-    private static Task SpeakWindowsAsync(string text, bool chinese, CancellationToken token) =>
-        Task.Run(() => SpeakWindows(text, chinese, token), token);
+    private static Task SpeakWindowsAsync(string text, string? locale, CancellationToken token) =>
+        Task.Run(() => SpeakWindows(text, locale, token), token);
 
     [SupportedOSPlatform("windows")]
-    private static void SpeakWindows(string text, bool chinese, CancellationToken token)
+    private static void SpeakWindows(string text, string? locale, CancellationToken token)
     {
         const int asynchronous = 1, purge = 2, plainText = 16;
         try
@@ -46,17 +78,22 @@ internal static class DesktopSpeech
             dynamic voice = Activator.CreateInstance(type)!;
             try
             {
-                if (chinese)
+                if (locale != null)
                 {
-                    dynamic voices = voice.GetVoices("Language=804", "");
+                    dynamic voices = voice.GetVoices("", "");
                     try
                     {
-                        if ((int)voices.Count > 0)
+                        var codes = new string[(int)voices.Count];
+                        for (int i = 0; i < codes.Length; i++)
                         {
-                            object selected = voices.Item(0);
-                            try { voice.Voice = selected; }
-                            finally { Marshal.FinalReleaseComObject(selected); }
+                            dynamic candidate = voices.Item(i);
+                            try { codes[i] = (string)candidate.GetAttribute("Language") ?? ""; }
+                            catch (COMException) { codes[i] = ""; }
+                            finally { Marshal.FinalReleaseComObject((object)candidate); }
                         }
+                        object selected = voices.Item(WindowsVoice(locale, codes));
+                        try { voice.Voice = selected; }
+                        finally { Marshal.FinalReleaseComObject(selected); }
                     }
                     finally { Marshal.FinalReleaseComObject((object)voices); }
                 }
@@ -74,14 +111,55 @@ internal static class DesktopSpeech
                 finally { Marshal.FinalReleaseComObject((object)voice); }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not (OperationCanceledException or IOException))
         {
             token.ThrowIfCancellationRequested();
             throw new IOException("无法使用 Windows 朗读，请检查系统语音包和音频输出。");
         }
     }
 
-    private static async Task SpeakUnix(string text, bool chinese, CancellationToken token)
+    internal static string MacVoice(string listing, string locale)
+    {
+        string? fallback = null;
+        foreach (string line in listing.Split('\n'))
+        {
+            var match = Regex.Match(line, @"^(.+?)\s+([a-z]{2,3})[_-]([A-Z]{2})\s+#");
+            if (!match.Success) continue;
+            string language = match.Groups[2].Value;
+            string voice = match.Groups[1].Value.Trim();
+            if (locale == language + "-" + match.Groups[3].Value) return voice;
+            if (locale.StartsWith(language + "-", StringComparison.Ordinal)) fallback ??= voice;
+        }
+        return fallback ?? throw MissingVoice(locale);
+    }
+
+    private static async Task<string> FindMacVoice(string program, string locale, CancellationToken cancel)
+    {
+        var start = new ProcessStartInfo(program)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { "-v", "?" }
+        };
+        using var child = Process.Start(start) ?? throw MissingVoice(locale);
+        try
+        {
+            var listing = child.StandardOutput.ReadToEndAsync(cancel);
+            var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null, cancel);
+            await Task.WhenAll(listing, errors, child.WaitForExitAsync(cancel));
+            if (child.ExitCode != 0) throw MissingVoice(locale);
+            return MacVoice(await listing, locale);
+        }
+        finally
+        {
+            if (!child.HasExited)
+                try { child.Kill(); } catch (InvalidOperationException) { }
+        }
+    }
+
+    internal static string EspeakVoice(string locale, bool ng) =>
+        locale.StartsWith("zh-", StringComparison.Ordinal) ? (ng ? "cmn" : "zh") : locale.Split('-')[0];
+
+    private static async Task SpeakUnix(string text, string? locale, CancellationToken token)
     {
         bool mac = OperatingSystem.IsMacOS();
         string? program = mac ? "/usr/bin/say" :
@@ -100,15 +178,17 @@ internal static class DesktopSpeech
             info.ArgumentList.Add("--stdin");
             info.ArgumentList.Add("-b");
             info.ArgumentList.Add("1");
-            if (chinese)
-            {
-                info.ArgumentList.Add("-v");
-                info.ArgumentList.Add(program.EndsWith("-ng", StringComparison.Ordinal) ? "cmn" : "zh");
-            }
+        }
+        if (locale != null)
+        {
+            info.ArgumentList.Add("-v");
+            info.ArgumentList.Add(mac ? await FindMacVoice(program, locale, token)
+                : EspeakVoice(locale, program.EndsWith("-ng", StringComparison.Ordinal)));
         }
         token.ThrowIfCancellationRequested();
         using var child = new Process { StartInfo = info };
-        const string failure = "本机朗读失败，请检查语音包和音频输出。";
+        string failure = locale == null ? "本机朗读失败，请检查语音包和音频输出。" :
+            $"本机朗读失败，请检查“{CultureInfo.GetCultureInfo(locale).DisplayName}”语音包和音频输出。";
         try
         {
             if (!child.Start()) throw new IOException(failure);
