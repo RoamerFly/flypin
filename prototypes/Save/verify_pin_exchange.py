@@ -4,6 +4,7 @@ import copy
 import hashlib
 import io
 import json
+import sys
 import zipfile
 from pathlib import Path
 
@@ -31,10 +32,15 @@ def read(path):
             return Image.open(io.BytesIO(archive.read(name))).convert("RGBA")
 
         original = image("original.png")
+        if sys.platform == "darwin":
+            from verify_editing import explain_mac_pixels
+            explain_mac_pixels(path.name + " original", original, fixture())
         assert original.size == (800, 480) and original.tobytes() == fixture().tobytes(), "Source pixels changed"
         view = image("baseline.png")
         assert view.size == (760, 450)
         state = json.loads(archive.read("pin.json"))
+        if sys.platform == "darwin" and state["Hidden"]:
+            explain_mac_pixels(path.name + " hidden", view, original.crop((20, 10, 780, 460)))
         assert (view.tobytes() == original.crop((20, 10, 780, 460)).tobytes()) == state["Hidden"]
         return state, view
 

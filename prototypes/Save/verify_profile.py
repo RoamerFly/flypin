@@ -14,7 +14,10 @@ def verify(exe):
     if os.name != "nt" and os.geteuid() == 0:
         raise RuntimeError("Use an unprivileged account")
     with tempfile.TemporaryDirectory(prefix="FlyPin 目录 ") as tmp:
-        root = Path(tmp)
+        # macOS exposes /var/folders via a symlink to /private/var/folders.
+        # The apphost resolves its executable before computing the portable
+        # profile. Keep the exact path assertions, using the same physical root.
+        root = Path(tmp).resolve(strict=True) if sys.platform == "darwin" else Path(tmp)
         app = root / "只读 应用"
         shutil.copytree(exe.parent, app)
         local = app / "env" / "data"

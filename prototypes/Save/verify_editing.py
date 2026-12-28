@@ -66,6 +66,26 @@ def native(command, output):
                 app.kill()
 
 
+def explain_mac_pixels(name, actual, expected):
+    """Locate the first changed byte without relaxing the equality check."""
+    if sys.platform != "darwin":
+        return
+    if actual.size != expected.size:
+        raise AssertionError(f"{name}: image {actual.size} differs from expected {expected.size}")
+    actual = actual.convert("RGBA")
+    expected = expected.convert("RGBA")
+    if actual.tobytes() == expected.tobytes():
+        return
+    from PIL import ImageChops
+    box = ImageChops.difference(actual, expected).getbbox(alpha_only=False)
+    y = box[1]
+    x = next(i for i in range(box[0], box[2]) if actual.getpixel((i, y)) != expected.getpixel((i, y)))
+    swapped = Image.merge("RGBA", [expected.getchannel(c) for c in "BGRA"])
+    raise AssertionError(f"{name} RGBA mismatch {(x, y)} actual={actual.getpixel((x, y))} "
+                         f"expected={expected.getpixel((x, y))} bbox={box} "
+                         f"exact_rb_swap={actual.tobytes() == swapped.tobytes()}")
+
+
 def check(app, use_mouse):
     with tempfile.TemporaryDirectory(prefix="FlyPin 裁剪 ") as folder:
         source = Path(folder) / "原始.png"
@@ -92,6 +112,7 @@ def check(app, use_mouse):
                     saved.size != expected.size
                     or saved.convert("RGBA").tobytes() != expected.tobytes()
                 ):
+                    explain_mac_pixels(name, saved, expected)
                     raise ValueError(
                         f"Pixel mismatch in {name} {saved.size} expected {expected.size}"
                     )
@@ -107,7 +128,9 @@ def check(app, use_mouse):
             from zipfile import ZipFile
             with ZipFile(output/"pin-layers.flypin") as z:
                 assert set(z.namelist()) == {"review.xml","baseline.png","pin.json","original.png"}
-                assert Image.open(io.BytesIO(z.read("original.png"))).convert("RGBA").tobytes() == image.tobytes()
+                pin_source = Image.open(io.BytesIO(z.read("original.png"))).convert("RGBA")
+                explain_mac_pixels("pin-layers original", pin_source, image)
+                assert pin_source.tobytes() == image.tobytes()
                 display = Image.open(io.BytesIO(z.read("baseline.png"))).convert("RGBA")
                 assert display.size == (144,288)
                 assert display.getpixel((18,38)) == (0,51,102,255)

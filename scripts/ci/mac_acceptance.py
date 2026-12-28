@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import resource
 import shutil
 import signal
@@ -37,12 +38,25 @@ def run(*args, timeout=120, code=0, **kwargs):
             child.wait()
             raise
         if child.returncode != code:
-            raise RuntimeError(f"{Path(args[0]).name} {Path(args[1]).name}: exit {child.returncode}, expected {code}, {stderr or ''}")
+            details = (stderr or b"").decode("utf-8", "replace").strip()
+            # The verifier may already have removed its TemporaryDirectory.
+            # Retain the traceback and report the assertion or managed exception,
+            # not just the interpreter exit code or the final .NET stack frame.
+            lines = details.splitlines()
+            reason = next((line for line in reversed(lines) if re.match(
+                r"^[\w.]+(?:Error|Exception)\b", line)), lines[-1] if lines else "")
+            if reason == "AssertionError" and len(lines) >= 2:
+                reason += " " + lines[-2].strip()
+            label = Path(args[2] if args[0] == sys.executable else args[1]).name
+            error = RuntimeError(f"{label} exit {child.returncode}, expected {code}, {reason}")
+            if details:
+                error.add_note(details[-6000:])
+            raise error
         return stdout, stderr
 
 
 def check_script(name, *args, timeout=120):
-    run(sys.executable, "-Bu", TESTS / f"verify_{name}.py", *args, timeout=timeout)
+    run(sys.executable, "-Bu", TESTS / f"verify_{name}.py", *args, timeout=timeout, stderr=sp.PIPE)
 
 
 def digest(path):
@@ -199,6 +213,7 @@ def session(app, home):
     assert lines and all(line.startswith("PASS ") for line in lines), lines
     print(*lines, sep="\n")
 
+
 def annotate(name, status, message):
     safe = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     level = {"PASS": "notice", "FAIL": "error", "BLOCKED": "warning"}[status]
@@ -280,9 +295,13 @@ def main(rid, work):
             entry.update(status="FAIL", message=reason.replace(str(work), "<temporary>")[:400])
         entry["seconds"] = round(time.monotonic() - start, 3)
         entry["children_peak_bytes_to_date"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-        if entry["status"] != "SETUP":
+        if entry["status"] in {"FAIL", "BLOCKED"} or name == "F01-accessibility":
             annotate(name, entry["status"], entry["message"])
         (evidence / "checks.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    # GitHub limits notices per step. Keep all timings visible in one annotation.
+    summary = " ".join(f"{case}={item['status']}@{item['seconds']:.3f}s"
+                       for case, item in report["cases"].items() if item["status"] != "SETUP")
+    print("::notice title=FlyPin mac-summary::" + summary)
     if any(case["status"] not in {"PASS", "SETUP"} for case in report["cases"].values()):
         raise SystemExit(1)
 

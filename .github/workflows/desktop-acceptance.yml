@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: acceptance-${{ github.ref }}
+  cancel-in-progress: true
 env:
   PYTHONDONTWRITEBYTECODE: '1'
   DOTNET_NOLOGO: '1'
@@ -20,10 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: linux-x64, runner: ubuntu-24.04, cases: 'deb-portal' }
-    concurrency:
-      group: acceptance-${{ github.ref }}-${{ matrix.rid }}
-      cancel-in-progress: false
+          - { rid: osx-arm64, runner: macos-26, cases: '' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
