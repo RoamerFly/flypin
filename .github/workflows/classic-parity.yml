@@ -6,7 +6,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: flypin-parity-packages-${{ github.ref }}
+  group: flypin-parity-archives-${{ github.ref }}
   cancel-in-progress: false
 env:
   FLYPIN_VERSION: '0.0.26'
@@ -128,4 +128,27 @@ jobs:
         with:
           name: classic-proof-mac-caption
           path: artifacts/parity/
+          retention-days: 7
+  inspect-intel-packages:
+    if: contains(github.event.head_commit.message, '[inspect-mac-package]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52286292727
+          name: classic-build-osx-x64
+          path: artifacts/native
+      - name: Inspect existing Mac archives with no rebuild
+        run: |
+          python3 -B tests/PickerChecks/distribution_inputs.py artifacts/native --output artifacts/report.json
+      - uses: actions/upload-artifact@v6
+        if: success()
+        with:
+          name: distribution-osx-x64
+          path: artifacts/report.json
           retention-days: 7

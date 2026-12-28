@@ -21,6 +21,7 @@ DISALLOWED = {"settings.xml", "preferences.xml", "settings.json", "history.db", 
 
 def require(ok, message):
     if not ok:
+        print("::error title=package inspection::" + message.replace("%","%25").replace("\n","%0A"), flush=True)
         raise ValueError(message)
 
 def scan(name, data, diagnostic=False):
@@ -43,7 +44,7 @@ def package(path):
         p = PurePosixPath(name)
         base = p.name.lower()
         require(not p.is_absolute() and ".." not in p.parts and "\\" not in name, "invalid path")
-        require(str(p) not in paths, "duplicate package path")
+        require(str(p) not in paths, f"duplicate package path {p}")
         paths.add(str(p))
         require(not re.search(r"(^|/)env/(data|temp|logs?|cache|history|screenshots?)/", str(p), re.I)
                 and base not in DISALLOWED and not base.endswith((".log", ".sqlite", ".db-wal")),
@@ -71,9 +72,15 @@ if __name__ == "__main__":
     parser.add_argument("--output",type=Path,required=True)
     opts=parser.parse_args()
     files=sorted(p for p in opts.directory.glob("FlyPin-*") if
-        p.name.endswith(("-portable.zip","-managed.zip","-linux-x64.tar.gz","-linux-x64-managed.tar.gz")))
+        p.name.endswith(("-portable.zip","-managed.zip","-osx-x64.zip","-osx-arm64.zip","-linux-x64.tar.gz","-linux-x64-managed.tar.gz")))
     require(files,"no package archives found")
-    reports=[package(p) for p in files]
+    reports=[]
+    for p in files:
+        try:
+            reports.append(package(p))
+        except Exception as error:
+            print(f"::error title={p.name}::{type(error).__name__} {str(error)[:310]}", flush=True)
+            raise
     require(all(r["modules"] == reports[0]["modules"] for r in reports), "app bits differ across packages")
     opts.output.parent.mkdir(parents=True,exist_ok=True)
     opts.output.write_text(json.dumps(reports,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
