@@ -7,15 +7,17 @@ on:
       - .github/workflows/desktop-reports.yml
       - .github/workflows/desktop-native.yml
       - scripts/ci/*acceptance*
+      - scripts/ci/mac-folder*
       - scripts/ci/linux-container.sh
       - tests/fixtures/**
       - tests/platform/mac_snap.m
+      - tests/platform/PortableClick.swift
       - prototypes/Save/verify_*.py
 permissions:
   contents: read
 concurrency:
-  group: acceptance-${{ github.ref }}
-  cancel-in-progress: true
+  group: native-desktop-${{ github.ref }}
+  cancel-in-progress: false
 env:
   FLYPIN_VERSION: '0.0.15'
   FLYPIN_BUILD_ONLY: '1'
@@ -30,8 +32,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-arm64, runner: macos-15, evidence: ci-macos-evidence, cases: '' }
-          - { rid: osx-x64, runner: macos-15-intel, evidence: ci-macos-evidence, cases: 'F02-editing,F04-layers,F10-profile' }
+          - { rid: osx-arm64, runner: macos-15, evidence: ci-macos-evidence }
+          - { rid: osx-x64, runner: macos-15-intel, evidence: ci-macos-evidence }
           - { rid: linux-x64, runner: ubuntu-24.04, evidence: ci-linux-evidence }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
@@ -57,7 +59,7 @@ jobs:
           SOURCE_RUN: ${{ github.run_id }}
         run: python3 -Bu scripts/ci/acceptance_input.py "${{ matrix.rid }}"
       - name: Check only outstanding Mac cases
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.cases != ''
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_MAC_CASES: ${{ matrix.cases }}

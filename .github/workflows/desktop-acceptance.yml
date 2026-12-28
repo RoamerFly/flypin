@@ -7,25 +7,57 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: acceptance-${{ github.ref }}
-  cancel-in-progress: true
+  group: installed-checks-${{ github.ref }}
+  cancel-in-progress: false
 env:
   PYTHONDONTWRITEBYTECODE: '1'
   DOTNET_NOLOGO: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  SOURCE_RUN: '52246634160'
-  SOURCE_COMMIT: '8b52207559f8c3d919a59129a094be2163650321'
-  FLYPIN_VERSION: '0.0.14'
+  SOURCE_RUN: '52253454194'
+  SOURCE_COMMIT: '9d4975cffca4baf004d67f462430583e68359d8e'
+  FLYPIN_VERSION: '0.0.15'
 jobs:
+  source:
+    name: Locate the existing native artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Wait for the selected build without launching another compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import os, subprocess, json, time
+          run=os.environ["SOURCE_RUN"]
+          def fetch(route):
+              api=f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}/{route}"
+              return json.loads(subprocess.check_output(["gh","api",api],timeout=20))
+          for attempt in range(9):
+              jobs=fetch("jobs")["jobs"]
+              selected,=[j for j in jobs if j["name"]=="osx-x64"]
+              if selected["head_sha"]!=os.environ["SOURCE_COMMIT"]: raise RuntimeError("Different source")
+              if attempt==0 or attempt==8 or selected["status"]=="completed":
+                  for j in jobs:
+                      step=next((s["name"] for s in j["steps"] if s["status"]=="in_progress" or s["conclusion"]=="failure"),"")
+                      print(f"::notice title=Source {j['name']}::{j['id']} {j['status']} {j['conclusion']} {step}")
+              packages=fetch("artifacts")["artifacts"]
+              name="FlyPin-"+os.environ["FLYPIN_VERSION"]+"-osx-x64"
+              if any(p["name"]==name and not p["expired"] for p in packages):
+                  print("::notice title=Archive::"+" ".join(f"{p['name']} {p['id']}" for p in packages))
+                  break
+              if selected["status"]=="completed" or attempt==8: raise RuntimeError("Intel archive unavailable")
+              time.sleep(50)
+          PY
   installed:
+    needs: source
     name: ${{ matrix.rid }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-arm64, runner: macos-26, cases: '' }
+          - { rid: osx-x64, runner: macos-15-intel, cases: 'F03-folder' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,6 +85,9 @@ jobs:
           FLYPIN_MAC_CASES: ${{ matrix.cases }}
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
+            if [[ "$FLYPIN_MAC_CASES" == F03-folder ]]; then
+              exec bash scripts/ci/mac-folder.sh "${{ matrix.rid }}"
+            fi
             bash scripts/ci/mac-acceptance.sh "${{ matrix.rid }}"
           else
             bash scripts/ci/linux-acceptance.sh "${{ matrix.rid }}"
