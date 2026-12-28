@@ -48,6 +48,14 @@ public partial class SaveWindow
 
     private CancellationTokenSource? folderPicker;
 
+    // Both the native and portal pickers must honor the current text, including
+    // an edited path. Do not pass a stale mount to the system file chooser.
+    private async Task<string?> FolderPickerStart(CancellationToken cancel)
+    {
+        var current = ResolvePlace(CurrentFolder);
+        return await FolderAvailable(current, 500, cancel) ? current : null;
+    }
+
     private async Task<string?> PickFolder(string title)
     {
         if (folderPicker != null || closed) return null;
@@ -55,8 +63,7 @@ public partial class SaveWindow
         folderPicker = lifetime;
         try
         {
-            var current = CurrentFolder;
-            var initial = await FolderAvailable(current, 500, lifetime.Token) ? current : null;
+            var initial = await FolderPickerStart(lifetime.Token);
             lifetime.Token.ThrowIfCancellationRequested();
             if (DesktopCapture.UsesPortal)
             {

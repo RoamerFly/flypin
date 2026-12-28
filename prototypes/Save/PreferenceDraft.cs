@@ -101,7 +101,7 @@ public partial class SaveWindow
                 Theme = DesktopTheme.Index, Look = DesktopTheme.Appearance,
                 History = Read("历史截图", () => HistorySettings.Read(Data), 100),
                 Regions = Read("历史选区", () => HistorySettings.Read(Data, true), 100),
-                SaveFolder = host.history.LastFolder,
+                SaveFolder = Read("PNG 默认保存目录", host.history.ConfiguredFolder, ""),
                 Model = LanguageService.Vision?.Model ?? QuestionWindow.ReadModel(),
                 VisionAddress = LanguageService.Vision?.Address.AbsoluteUri ?? "", VisionKey = LanguageService.Vision?.Token ?? "",
                 Translation = LanguageService.Current,
@@ -198,7 +198,7 @@ public partial class SaveWindow
                     undo.Push(() => HistoryLimits.Write(Data, old.Regions, true));
                 }
                 if (old.SaveFolder != next.SaveFolder)
-                    undo.Push(host.history.UpdateWithUndo(h => h.LastFolder = next.SaveFolder));
+                    undo.Push(host.history.SetDefaultFolder(next.SaveFolder));
                 if (unavailable.GetValueOrDefault("login") == null) Change(old.Login, next.Login, setLogin);
                 if (unavailable.GetValueOrDefault("menu") == null) Change(old.FileMenu, next.FileMenu, FileManagerIntegration.Set);
                 if (unavailable.GetValueOrDefault("documents") == null) Change(old.Documents, next.Documents, enabled => FileManagerIntegration.Documents(enabled));

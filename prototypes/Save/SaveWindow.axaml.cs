@@ -1171,6 +1171,14 @@ public partial class SaveWindow : Window
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 partial = new PartialExport(temp, PartialIdentity(file));
+#if CLASSIC_NATIVE
+                if (failAfterFirstChunk)
+                {
+                    failAfterFirstChunk = false;
+                    file.Write(bytes,0,bytes.Length / 2);
+                    throw new IOException("Test volume full",OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
+                }
+#endif
                 file.Write(bytes);
                 file.Flush(flushToDisk: true);
             }
@@ -1283,6 +1291,14 @@ public partial class SaveWindow : Window
             RememberExport(export);
             if (pinExport) exportedPath = export.Path;
             saved = true;
+        }
+        catch (IOException error) when (OperatingSystem.IsWindows() ? (error.HResult & 0xffff) is 39 or 112 : error.HResult == 28)
+        {
+            if (!closed) ReportSaveFailure("保存位置空间不足，请更换目录或腾出空间后重试。");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            if (!closed) ReportSaveFailure("当前目录或文件不可写，请更换保存位置后重试。");
         }
         catch (Exception ex) { if (!closed) ReportSaveFailure(ex.Message); }
         finally

@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-edits-${{ github.ref }}
+  group: flypin-parity-save-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.29'
+  FLYPIN_VERSION: '0.0.30'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -23,18 +23,18 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: xcode-27
+            runner: macos-latest
             package: true
-            mac: 'explicit-save marked-handoff selection-exit question-capture'
+            mac: 'explicit-save marked-handoff selection-exit question-capture save-path save-retry save-crop layout-long'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'explicit-save marked-handoff selection-exit question-capture'
+            mac: 'save-path save-retry save-crop layout-long'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'explicit-save marked-handoff selection-exit question-capture'
-            wayland: 'explicit-save marked-handoff selection-exit question-capture'
+            x11: 'save-path save-retry save-crop layout-long'
+            wayland: 'save-path save-retry save-crop layout-long question-capture'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -63,7 +63,7 @@ jobs:
           fi
       - name: Prepare isolated X11 keyboard and clipboard
         if: always() && !cancelled() && runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends openbox xclip xdotool xauth xvfb weston dbus-daemon python3-gi python3-tk python3-pil
+        run: sudo apt-get install -y --no-install-recommends openbox xclip xdotool xauth x11-utils scrot xvfb weston dbus-daemon python3-gi python3-tk python3-pil
       - name: Build isolated interaction target
         if: always() && !cancelled()
         run: |
@@ -100,14 +100,27 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           chmod 700 "$XDG_RUNTIME_DIR"
-          unset DISPLAY
-          export WAYLAND_DISPLAY=flypin-check
-          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston.log" &
-          compositor=$!
-          trap 'kill "$compositor" 2>/dev/null || true' EXIT
-          for step in {1..80}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
-          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          dbus-run-session -- python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
+          # A bare headless backend has no keyboard seat. Only Weston sees the
+          # parent X server. The app always connects via its Wayland socket.
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' bash -euc '
+            weston --backend=x11-backend.so --socket=flypin-check --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston.log" &
+            compositor=$!
+            trap "kill $compositor 2>/dev/null || true" EXIT
+            for step in {1..90}; do
+              win=$(xdotool search --onlyvisible --name "Weston" 2>/dev/null | head -1)
+              if test -z "$win"; then
+                win=$(xwininfo -root -tree | sed -nE "s/^ +([0-9a-fx]+) .*1600x1000[+-].*/\\1/p" | head -1)
+              fi
+              if test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win"; then break; fi
+              sleep .1
+            done
+            xwininfo -root -tree > artifacts/parity/weston-host.txt
+            test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win" || { cat artifacts/parity/weston-host.txt; exit 1; }
+            xdotool windowfocus "$win" mousemove --window "$win" 1280 870 click 1
+            unset DISPLAY
+            export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
+            python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
+          '
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6

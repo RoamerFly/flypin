@@ -66,7 +66,7 @@ public static class ProfilePreferences
         "OcrDirectCopy", .. DesktopPages.Keys, .. Keys, .. PinFields
     ];
     private static readonly HashSet<string> Capture = ["Placement", "X", "Y", "Width", "Height", "LockRatio", "DelaySeconds"];
-    private static readonly HashSet<string> Places = ["LastFolder", "LastFormat", "Recent", "Favorites"];
+    private static readonly HashSet<string> Places = ["LastFolder", "DefaultFolder", "LastFormat", "Recent", "Favorites"];
 
     // Only reconstruct settings consumed by the desktop client. Never copy the
     // Windows preferences file or materialize unrelated values from it.
@@ -165,13 +165,15 @@ public static class ProfilePreferences
             result.Add("capture-setup.json", CaptureOptions(prefs!));
         if (places != null || !string.IsNullOrWhiteSpace(Field("SaveFolder")))
         {
-            string last = Folder(places?.Element("LastFolder")?.Value ?? Field("SaveFolder") ?? "");
+            string? preferred = places?.Element("DefaultFolder")?.Value ?? Field("SaveFolder");
+            string last = Folder(places?.Element("LastFolder")?.Value ?? "");
             string format = (places?.Element("LastFormat")?.Value ?? ".png").Trim().ToLowerInvariant();
             if (format is not (".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".pdf"))
                 throw new InvalidDataException("旧版图片保存格式无效。");
             XElement List(string name) => new(name, places?.Element(name)?.Elements("string")
                 .Select(path => new XElement("string", Folder(path.Value))));
             var image = new XElement("ImageSaveHistory", new XElement("LastFolder", last),
+                preferred == null ? null : new XElement("DefaultFolder", Folder(preferred)),
                 new XElement("LastFormat", format), List("Recent"), List("Favorites")).ToString(SaveOptions.DisableFormatting);
             if (image.Length > 65_536) throw new InvalidDataException("旧版保存记录过大。");
             Text("image-save.xml", image);

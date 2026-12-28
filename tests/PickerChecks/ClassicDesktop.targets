@@ -13,6 +13,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)RegionCaptionCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ShortcutLifecycleCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TrayDeliveryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SavePathCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SaveLayoutCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SaveCropCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SaveRetryCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ExplicitSaveCase.cs" />

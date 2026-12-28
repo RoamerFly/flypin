@@ -64,31 +64,75 @@ public partial class SaveWindow
         field.Bind(BorderBrushProperty,field.GetResourceObservable("FlyPinEdge"));
         Place(cell,field);
         var arrows=Place(cell,new Grid { RowDefinitions=new("*,*") },1);
-        field.PropertyChanged+=(_,e)=> { if(e.Property==IsEnabledProperty) arrows.IsEnabled=field.IsEnabled; };
-        arrows.IsEnabled=field.IsEnabled;
+        void SyncAvailability()
+        {
+            // RepeatButton's template does not dim a Path with a custom fill.
+            // Keep the value readable while muting both arrows together.
+            arrows.IsEnabled=field.IsEnabled;
+            arrows.Opacity=field.IsEnabled ? 1 : .38;
+            field.Opacity=field.IsEnabled ? 1 : .7;
+        }
+        field.PropertyChanged+=(_,e)=> { if(e.Property==IsEnabledProperty) SyncAvailability(); };
+        SyncAvailability();
         void Step(int delta)
         {
             var button=Place(arrows,new RepeatButton
             {
-                Focusable=false, MinWidth=0, MinHeight=0, CornerRadius=new(0),
+                Focusable=false, IsTabStop=false, MinWidth=0, MinHeight=0, CornerRadius=new(0),
                 Padding=new(0), BorderThickness=new(0,delta>0?1:0,1,1),
                 VerticalAlignment=VerticalAlignment.Stretch, HorizontalAlignment=HorizontalAlignment.Stretch,
                 Content=new Avalonia.Controls.Shapes.Path
                 {
                     Data=StreamGeometry.Parse(delta>0 ? "M0 4 L4 0 L8 4 Z" : "M0 0 L4 4 L8 0 Z"),
-                    Fill=field.Foreground, Width=8, Height=4
+                    Width=7, Height=4
                 }
             },row:delta>0?0:1);
+            var glyph=(Avalonia.Controls.Shapes.Path)button.Content!;
+            glyph.Bind(Avalonia.Controls.Shapes.Shape.FillProperty,button.GetResourceObservable("FlyPinLight"));
+            button.Bind(BackgroundProperty,button.GetResourceObservable("FlyPinNight"));
             button.Bind(BorderBrushProperty,button.GetResourceObservable("FlyPinEdge"));
             Avalonia.Automation.AutomationProperties.SetName(button,delta>0?"增加":"减少");
             button.Click+=(_,_) =>
             {
-                if(field.IsEnabled) field.Value=Math.Clamp((field.Value??field.Minimum)+delta*field.Increment,
+                if(field.IsEffectivelyEnabled) field.Value=Math.Clamp((field.Value??field.Minimum)+delta*field.Increment,
                     field.Minimum,field.Maximum);
             };
         }
         Step(1); Step(-1);
         return cell;
+    }
+
+    private void FitImageSave(Size workArea)
+    {
+        // The work area is in logical units. Reserve room for the window frame.
+        double width=Math.Max(320,workArea.Width-16), height=Math.Max(260,workArea.Height-48);
+        MinWidth=Math.Min(920,width);
+        MinHeight=Math.Min(650,height);
+        Width=Math.Min(1060,width);
+        Height=Math.Min(720,height);
+    }
+
+    // In 1.0.1 the last successful export and the user's default folder are
+    // distinct. A detached disk must not become a new folder relative to cwd.
+    private static string InitialSaveFolder(ImageSaveHistory profile, string desktop, string pictures, string home)
+    {
+        static bool Available(string path) => Path.IsPathFullyQualified(path) && Directory.Exists(path);
+        string last = ResolvePlace(profile.LastFolder);
+        if (Available(last)) return last;
+        try
+        {
+            string preferred = ResolvePlace(profile.ConfiguredFolder());
+            if (Available(preferred)) return preferred;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+            InvalidDataException or System.Xml.XmlException)
+        {
+            // Unreadable legacy settings should not prevent manual export.
+        }
+        if (Available(desktop)) return desktop;
+        // A minimal Unix session may have no XDG Desktop directory.
+        if (Available(pictures)) return pictures;
+        return Available(home) ? home : "";
     }
 
     private void ConfigureImageSave()
@@ -100,25 +144,25 @@ public partial class SaveWindow
         Title = "保存图片";
         CanMinimize = false;
         Preview.ContextMenu = null;
-        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        var last = ResolvePlace(history.LastFolder);
-        if (Directory.Exists(last)) Folder.Text = last;
-        else if (Directory.Exists(desktop)) Folder.Text = desktop;
+        Folder.Text = InitialSaveFolder(history,
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         MinWidth = 920; MinHeight = 650; Width = 1060; Height = 720;
-        if (Screens.Primary is { } screen && !DesktopCapture.UsesPortal)
+        void SizeForScreen(Avalonia.Platform.Screen screen)
         {
             double dpi = OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
             var available = screen.WorkingArea.Intersect(screen.Bounds);
             if (available.Width > 0 && available.Height > 0)
-            {
-                var w = Math.Max(480,available.Width/dpi-16);
-                var h = Math.Max(420,available.Height/dpi-48);
-                MinWidth = Math.Min(MinWidth,w);
-                MinHeight = Math.Min(MinHeight,h);
-                Width = Math.Min(Width,w);
-                Height = Math.Min(Height,h);
-            }
+                FitImageSave(new Size(available.Width/dpi,available.Height/dpi));
         }
+        if (Screens.Primary is { } screen) SizeForScreen(screen);
+        // ShowDialog attaches its owner after ConfigureImageSave returns.
+        if (!DesktopCapture.UsesPortal) Opened+=(_,_) =>
+        {
+            if (Owner is Window owner && Screens.ScreenFromWindow(owner) is { } display && display!=Screens.Primary)
+                SizeForScreen(display);
+        };
         var shell = new Grid { Margin = new Thickness(20), ColumnDefinitions = new("*,350"), ColumnSpacing = 20 };
         var left = Place(shell, new Grid { RowDefinitions = new("*,46,28") });
         // 1.0.1 fits the bitmap inside a 10 px inset. Give crop and zoom the
@@ -170,7 +214,7 @@ public partial class SaveWindow
             field.Bind(BorderBrushProperty,field.GetResourceObservable("FlyPinEdge"));
         }
         savePlaces = new WrapPanel { Orientation = Orientation.Horizontal };
-        Place(right, new ScrollViewer { Content = savePlaces }, row: 2);
+        Place(right, new ScrollViewer { Content = savePlaces, IsTabStop=false }, row: 2);
         UpdatePlaceButtons();
         Place(right, ClassicText("文件名与格式"), row: 3);
         var file = Place(right, new Grid { ColumnDefinitions = new("*,102"), ColumnSpacing = 6 }, row: 4);
@@ -241,15 +285,38 @@ public partial class SaveWindow
         CancelExport.Padding = new(6,2);
         CancelExport.IsCancel = true;
         SourceActions.IsVisible = DesktopActions.IsVisible = false;
-        if (MinWidth < 920 || MinHeight < 650)
+        // The preview must not measure a long image at its intrinsic height
+        // inside a ScrollViewer. Only the form, never the image, can overflow.
+        var viewport=new ScrollViewer
         {
-            shell.MinWidth = 870;
-            shell.MinHeight = 586;
-            Content = new ScrollViewer { Content = shell,
-                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
+            Content=shell, IsTabStop=false, HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto
+        };
+        bool? stacked=null;
+        void Reflow(Size size)
+        {
+            bool narrow=size.Width<860;
+            if (stacked!=narrow)
+            {
+                stacked=narrow;
+                shell.MinWidth=narrow ? 420 : 800;
+                shell.ColumnDefinitions=new(narrow ? "*" : "*,350");
+                shell.RowDefinitions=new(narrow ? "314,*" : "*");
+                Grid.SetColumn(right,narrow ? 0 : 1);
+                Grid.SetRow(right,narrow ? 1 : 0);
+            }
+            shell.Width=Math.Max(shell.MinWidth,size.Width-40);
+            shell.Height=Math.Max(narrow ? 900 : 586,size.Height-40);
         }
-        else Content = shell;
+        Reflow(new Size(Width,Height));
+        SizeChanged+=(_,args)=>Reflow(args.NewSize);
+        KeyboardNavigation.SetTabNavigation(shell,KeyboardNavigationMode.Cycle);
+        Content=viewport;
+        shell.AddHandler(GotFocusEvent,(_,args)=>
+        {
+            if (args.Source is Control target && (viewport.ScrollBarMaximum.X>0 || viewport.ScrollBarMaximum.Y>0))
+                target.BringIntoView();
+        });
         PreviewArea.AddHandler(InputElement.PointerWheelChangedEvent, (_,e) =>
         {
             if (CropLayer.IsVisible || e.Delta.Y == 0 || preview == null) return;

@@ -57,6 +57,8 @@ public partial class SaveWindow
     {
         private readonly SaveWindow window;
         private PixelPoint? start;
+        private IPointer? activePointer;
+        private PixelRect previous;
         internal PixelRect Selection { get; private set; }
 
         internal SaveCropOverlay(SaveWindow owner)
@@ -66,15 +68,44 @@ public partial class SaveWindow
             ClipToBounds = true;
             Cursor = new Cursor(StandardCursorType.Cross);
             Avalonia.Automation.AutomationProperties.SetName(this,"裁剪选区");
+            // Release before the grid removes this control. On detachment
+            // Avalonia can otherwise transfer capture to the parent visual.
+            window.CropLayer.PropertyChanged += CropVisibilityChanged;
+            DetachedFromVisualTree += (_,_) =>
+            {
+                window.CropLayer.PropertyChanged -= CropVisibilityChanged;
+                ReleaseDrag();
+            };
+        }
+
+        private void CropVisibilityChanged(object? sender,AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property==IsVisibleProperty && !window.CropLayer.IsVisible) ReleaseDrag();
+        }
+
+        private void ReleaseDrag()
+        {
+            var pointer=activePointer;
+            activePointer=null;
+            start=null;
+            if (pointer?.Captured==this) pointer.Capture(null);
         }
 
         private PixelSize SourceSize => new(window.OriginalWidth,window.OriginalHeight);
         private Rect Displayed()
         {
             if (window.preview is not { } preview) return default;
-            double scale = (window.previewZoom ?? window.FitScale())/window.RenderScaling;
-            double w = preview.PixelSize.Width*scale, h = preview.PixelSize.Height*scale;
-            return new Rect((Bounds.Width-w)/2+window.previewPan.X,(Bounds.Height-h)/2+window.previewPan.Y,w,h);
+            // Map the arranged Uniform image, not the size its parent offered.
+            // Fractional DPI can round the two controls differently. TranslatePoint
+            // also accounts for the actual zoom transform and pan offset.
+            var image=window.Preview;
+            var bounds=new Rect(image.Bounds.Size);
+            if (bounds.Width<=0 || bounds.Height<=0) return default;
+            double scale=Math.Min(bounds.Width/preview.Size.Width,bounds.Height/preview.Size.Height);
+            var content=bounds.CenterRect(new Rect(new Size(preview.Size.Width*scale,preview.Size.Height*scale)));
+            if (image.TranslatePoint(content.TopLeft,this) is not Point first ||
+                image.TranslatePoint(content.BottomRight,this) is not Point last) return default;
+            return new Rect(first,last);
         }
 
         private PixelPoint Pixel(Point p)
@@ -82,8 +113,16 @@ public partial class SaveWindow
             var rect = Displayed();
             if (rect.Width <= 0 || rect.Height <= 0) return default;
             var size = SourceSize;
-            return new PixelPoint((int)Math.Clamp((p.X-rect.Left)*size.Width/rect.Width,0,size.Width),
-                (int)Math.Clamp((p.Y-rect.Top)*size.Height/rect.Height,0,size.Height));
+            static int Index(double delta,double span,int count)
+            {
+                // Keep the 1.0.1 floor rule for fractional positions. A point
+                // exactly on a transformed edge may round-trip as n - 1 ulp.
+                double value=Math.Clamp(delta*count/span,0,count);
+                double edge=Math.Round(value);
+                return (int)(Math.Abs(edge-value)<1e-7 ? edge : value);
+            }
+            return new PixelPoint(Index(p.X-rect.Left,rect.Width,size.Width),
+                Index(p.Y-rect.Top,rect.Height,size.Height));
         }
 
         internal void Select(PixelPoint first, PixelPoint last)
@@ -107,10 +146,11 @@ public partial class SaveWindow
 
         protected override void OnPointerPressed(PointerPressedEventArgs e)
         {
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            if (activePointer!=null || e.GetCurrentPoint(this).Properties.PointerUpdateKind!=PointerUpdateKind.LeftButtonPressed) return;
             Focus();
             start = Pixel(e.GetPosition(this));
-            Selection = default;
+            previous=Selection;
+            activePointer=e.Pointer;
             e.Pointer.Capture(this);
             e.Handled = true;
             InvalidateVisual();
@@ -118,21 +158,29 @@ public partial class SaveWindow
 
         protected override void OnPointerMoved(PointerEventArgs e)
         {
-            if (start is PixelPoint first) Select(first,Pixel(e.GetPosition(this)));
+            if (activePointer==e.Pointer && start is PixelPoint first) Select(first,Pixel(e.GetPosition(this)));
         }
 
         protected override void OnPointerReleased(PointerReleasedEventArgs e)
         {
-            if (start is not PixelPoint first || e.InitialPressMouseButton != MouseButton.Left) return;
-            Select(first,Pixel(e.GetPosition(this)));
+            if (activePointer!=e.Pointer || start is not PixelPoint first || e.InitialPressMouseButton != MouseButton.Left) return;
+            var last=Pixel(e.GetPosition(this));
+            if (last!=first) Select(first,last);
             start = null;
+            activePointer=null;
             e.Pointer.Capture(null);
             e.Handled = true;
         }
 
         protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
         {
-            start = null;
+            if (e.Pointer==activePointer)
+            {
+                start=null;
+                activePointer=null;
+                Selection=previous;
+                InvalidateVisual();
+            }
             base.OnPointerCaptureLost(e);
         }
 

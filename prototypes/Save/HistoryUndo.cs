@@ -1,9 +1,18 @@
 public partial class ImageSaveHistory
 {
-    internal Action UpdateWithUndo(Action<ImageSaveHistory> change)
+    internal string ConfiguredFolder() => DefaultFolderSpecified ? DefaultFolder :
+        FlyPin.Core.LegacyPreferences.Load(Portable.Data).Value("SaveFolder") ?? "";
+
+    internal Action SetDefaultFolder(string folder) => UpdateWithUndo(next =>
+    {
+        next.DefaultFolderSpecified = true;
+        next.DefaultFolder = folder;
+    }, allowCreate: true);
+
+    internal Action UpdateWithUndo(Action<ImageSaveHistory> change, bool allowCreate = false)
     {
         string path = FilePath;
-        Update(change, true, out var before, out var after);
+        Update(change, true, out var before, out var after, allowCreate);
         // Keep the original bytes in this editor. Never import an arbitrary .bak file.
         return () =>
         {
@@ -17,6 +26,14 @@ public partial class ImageSaveHistory
                 current.ReadExactly(bytes);
                 if (!bytes.AsSpan().SequenceEqual(after))
                     throw new IOException("保存记录已变更，无法撤销。");
+            }
+            // The first preferences edit may have created this file. Restore
+            // absence only after matching the exact revision our edit wrote.
+            if (before.Length == 0)
+            {
+                File.Delete(path);
+                Adopt(new ImageSaveHistory());
+                return;
             }
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try

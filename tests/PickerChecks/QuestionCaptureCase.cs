@@ -92,6 +92,14 @@ public partial class SaveWindow
                 await Task.Delay(120); // let Opened and any deferred draft focus finish
                 Window target=active ? chat : origin;
                 target.Activate();
+                if (DesktopCapture.UsesPortal && !target.IsActive)
+                {
+                    // Weston grants keyboard focus on map. xdg-activation is
+                    // deliberately unavailable without a recent input serial.
+                    target.Hide();
+                    await Task.Delay(60);
+                    target.Show();
+                }
                 var handle=target.TryGetPlatformHandle()?.Handle ?? 0;
                 if (OperatingSystem.IsWindows() && handle!=0)
                 {

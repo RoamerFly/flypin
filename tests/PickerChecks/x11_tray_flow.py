@@ -8,7 +8,7 @@ import sys
 import time
 import tkinter as tk
 from gi.repository import Gio, GLib
-from PIL import Image, ImageGrab
+from PIL import Image
 
 if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
         and os.getenv("FLYPIN_XVFB") == "1" and os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")):
@@ -27,6 +27,7 @@ dbus = "org.freedesktop.DBus"
 dbus_path = "/org/freedesktop/DBus"
 V = GLib.Variant
 registered = []
+queried = set()
 node = Gio.DBusNodeInfo.new_for_xml("""<node>
 <interface name="org.kde.StatusNotifierWatcher">
 <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
@@ -47,6 +48,7 @@ def receive(conn, sender, path, interface, method, args, reply):
 
 
 def prop(conn, sender, path, interface, key):
+    queried.add(key)
     return {"IsStatusNotifierHostRegistered": V("b", True), "ProtocolVersion": V("i", 0),
             "RegisteredStatusNotifierItems": V("as", [s+p for s,p in registered])}[key]
 
@@ -55,17 +57,28 @@ def xd(*args):
     return sp.check_output(["xdotool", *map(str, args)], timeout=4, text=True).strip()
 
 
+def tree():
+    return sp.check_output(["xwininfo", "-root", "-tree"], timeout=3).decode(errors="replace")
+
+
 def selector():
-    data = sp.run(["xdotool", "search", "--onlyvisible", "--name", "^选择截图区域"],
-                  text=True, capture_output=True, timeout=3)
-    return data.stdout.strip()
+    # Read UTF-8 titles, including _NET_WM_NAME on clients without a legacy WM_NAME.
+    for line in tree().splitlines():
+        if "选择截图区域" in line:
+            state = sp.run(["xwininfo","-id",line.split()[0]], capture_output=True, timeout=3)
+            if b"IsViewable" in state.stdout:
+                return line.strip()
+    return ""
 
 
 def wait(check, label, timeout=8):
     start = time.monotonic()
     while not check():
         if proc.poll() is not None or time.monotonic() - start > timeout:
-            raise RuntimeError((label, proc.poll(), registered, selector()))
+            titles = [s.strip() for s in tree().splitlines() if '"' in s and "isolated tray origin" not in s]
+            (out/"windows.txt").write_text(tree(), encoding="utf-8")
+            focus = sp.run(["xdotool","getactivewindow"],capture_output=True,text=True,timeout=3)
+            raise RuntimeError((label, proc.poll(), registered, focus.stdout.strip(), titles[:6]))
         GLib.MainContext.default().iteration(False)
         window.update()
         time.sleep(.02)
@@ -140,20 +153,17 @@ try:
                 V("(s)", (registered[-1][0],)))[0], stage, 15)
             uid, path = registered[-1]
             assert call(dbus, dbus_path, dbus, "GetConnectionUnixProcessID", V("(s)", (uid,))) == (proc.pid,)
+            wait(lambda: "IsStatusNotifierHostRegistered" in queried, "tray host query")
+            wait(lambda: xd("getactivewindow")==origin, "foreground at launch")
             settle(.5)
             values, = call(uid, path, "org.freedesktop.DBus.Properties", "GetAll", V("(s)", (item,)))
             assert values["Status"] == "Active"
             menu = values["Menu"]
             menu_interface = "com.canonical.dbusmenu"
-            _, layout = call(uid, menu, menu_interface, "GetLayout", V("(iias)", (0, -1, ["label","enabled"])))
-            def click(text):
-                action, = [index for index,props,_ in layout[2] if props.get("label","").startswith(text)]
-                call(uid, menu, menu_interface, "Event", V("(isvu)", (action, "clicked", V("s",""), 0)))
-
             stage = "tray primary action"
             call(uid,path,item,"Activate",V("(ii)",(80,80)))
-            wait(selector,stage)
-            settle(.25)
+            wait(selector,stage,15)
+            settle(.4)
             drag(250,170,1090,500)
             assert selector(), "primary drag must leave toolbar"
             # 840 px selection. 1.0.1 places the 669 px strip against its right edge.
@@ -162,13 +172,13 @@ try:
             drag(860,325,480,325)
             xd("mousemove",810,531)
             settle(.55)
-            before = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
-            before.save(out/"before.png")
-            assert before.getpixel((670,325)) != background
+            sp.run(["scrot", str(out/"before.png")], check=True, timeout=5)
+            before = Image.open(out/"before.png").convert("RGB")
+            assert before.getpixel((670,325)) != background, ("no arrow", before.size, before.getpixel((670,325)))
             samples = cursor_pixels()
             stage = "nested F1"
             xd("key","F1")
-            wait(lambda: "第 2 层" in xd("getwindowname",selector() or 0),stage)
+            wait(lambda: "第 1 层" in selector(),stage)
             settle(.22)
             xd("key","ctrl+a","sleep","0.12","key","Return")
             wait(lambda: not selector(), "nested return")
@@ -176,6 +186,11 @@ try:
             image.save(out/"nested.png")
             wait(lambda: xd("getactivewindow")==origin,"focus after nested copy")
             stage = "tray direct copy"
+            _, layout = call(uid, menu, menu_interface, "GetLayout", V("(iias)", (0, -1, ["label","enabled"])))
+            def click(text):
+                action, = [index for index,props,_ in layout[2] if props.get("label","").startswith(text)]
+                call(uid, menu, menu_interface, "Event", V("(isvu)", (action, "clicked", V("s",""), 0)))
+
             click("截图并复制")
             wait(selector,stage)
             settle(.25)

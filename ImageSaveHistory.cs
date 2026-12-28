@@ -8,6 +8,10 @@ using System.Xml.Serialization;
 public partial class ImageSaveHistory
 {
     public string LastFolder = "", LastFormat = ".png";
+    // Omit this element on untouched 1.0.1 profiles. An explicit empty value
+    // clears an older SaveFolder setting without rewriting settings.xml.
+    public string DefaultFolder = "";
+    [XmlIgnore] public bool DefaultFolderSpecified;
     public List<string> Recent = new List<string>(), Favorites = new List<string>();
     static string FilePath { get { return Path.Combine(Portable.Data,"image-save.xml"); } }
     static readonly XmlSerializer Serializer = new XmlSerializer(typeof(ImageSaveHistory));
@@ -70,6 +74,8 @@ public partial class ImageSaveHistory
 
     void Adopt(ImageSaveHistory verified)
     {
+        DefaultFolder = verified.DefaultFolder;
+        DefaultFolderSpecified = verified.DefaultFolderSpecified;
         LastFolder = verified.LastFolder;
         LastFormat = verified.LastFormat;
         Recent = verified.Recent;
@@ -77,18 +83,20 @@ public partial class ImageSaveHistory
         loadedFavorites = verified.loadedFavorites;
     }
 
-    void Update(Action<ImageSaveHistory> change, bool backup, out byte[] before, out byte[] after)
+    void Update(Action<ImageSaveHistory> change, bool backup, out byte[] before, out byte[] after, bool allowCreate = false)
     {
         var path = FilePath;
         Directory.CreateDirectory(Portable.Data);
         // A burst of editors can queue behind several cold serializer starts.
         using (Acquire(path, 60))
         {
+            bool create = false;
             ImageSaveHistory next;
             try { next = Read(path); }
             catch (FileNotFoundException)
             {
-                if (backup) throw;
+                if (backup && !allowCreate) throw;
+                create = backup;
                 next = new ImageSaveHistory();
             }
             catch (InvalidOperationException error)
@@ -104,9 +112,10 @@ public partial class ImageSaveHistory
                     Serializer.Serialize(stream, next);
                 // Do not replace a readable profile with one exceeding the reader's size limit.
                 var verified = Read(temp);
-                before = backup ? File.ReadAllBytes(path) : new byte[0];
+                before = backup && !create ? File.ReadAllBytes(path) : new byte[0];
                 after = backup ? File.ReadAllBytes(temp) : new byte[0];
-                if (File.Exists(path)) File.Replace(temp, path, backup ? prefix + ".bak" : null);
+                if (create) File.Move(temp, path);
+                else if (File.Exists(path)) File.Replace(temp, path, backup ? prefix + ".bak" : null);
                 else if (!backup) File.Move(temp, path);
                 else throw new IOException("原保存记录已移动，请重新打开保存窗口。");
                 Adopt(verified);
