@@ -654,7 +654,8 @@ public partial class SaveWindow : Window
 
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
         TimeSpan? limit = null, bool? horizontal = null, bool record = false, Action<SKBitmap>? attachment = null,
-        CancellationToken cancel = default, ReviewCapture? review = null, bool delayed = false, bool copyOnly = false)
+        CancellationToken cancel = default, ReviewCapture? review = null, bool delayed = false, bool copyOnly = false,
+        Action<RegionAction>? completed = null)
     {
         if (capturing || closed) return;
         selectionOcr?.Cancel();
@@ -711,7 +712,7 @@ public partial class SaveWindow : Window
                 using var picker = CancellationTokenSource.CreateLinkedTokenSource(selection.Token, cast?.Revoked ?? default);
                 int? change = null;
                 var size = new PixelSize(frame.Width, frame.Height);
-                var space = !record && attachment == null && review == null && cast == null && fixture == null
+                var space = !record && (attachment == null || select == null) && review == null && cast == null && fixture == null
                     ? new RegionSpace(ReviewAnchor.ImageArea(area,size), size, displays, ReviewAnchor.CurrentBackend) : null;
                 var initial = plan?.Initial(area,size,pointer,ReviewAnchor.CurrentBackend);
                 var remembered = space != null && select == null && plan == null
@@ -797,6 +798,8 @@ public partial class SaveWindow : Window
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
                             historyPage: layers?.HistoryPage, snapWindow:snapWindow);
+                        if (!closed && !selection.IsCancellationRequested && selectedAction is { } chosen)
+                            completed?.Invoke(chosen);
                     }
                     else
                     {

@@ -372,17 +372,38 @@ internal sealed partial class RegionPicker : Decorator
     {
         TrackPointer(e);
         if (confirmPortal || browser?.Busy == true || reviewingText) return;
+        bool right = e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.RightButtonPressed;
+        if (OpenMenu is { } menu)
+        {
+            menu.Hide();
+            e.Handled = true;
+            return;
+        }
+        if (frameControls?.Busy == true)
+        {
+            // Esc returns to the frozen frame. A right click delivered to
+            // the selector itself still cancels the capture.
+            if (right) { frameControls.Cancel(); cancelSelection?.Invoke(); }
+            e.Handled = true;
+            return;
+        }
         if (Child is { IsVisible: true } bar && bar.Bounds.Contains(e.GetPosition(this)))
         {
             // Ignore the gaps between buttons as well as the buttons themselves.
             e.Handled = true;
             return;
         }
-        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
+        if (right)
         {
             if (textEntry != null) FinishText(false);
-            else if (inkMode) UseTool(null);
-            else cancelSelection?.Invoke();
+            else if (inkMode && ink!=null && moving==null && recalled is PixelRect box &&
+                (draftPointer?.Captured==this || InSelection(SelectionBounds(box))))
+            {
+                // The old annotation canvas covered only the selected shape.
+                // Its right button finished node tools and ignored other tools.
+                if (ink.IsPathTool) FinishInkLine();
+            }
+            else if (!Browsing) cancelSelection?.Invoke();
             e.Handled = true;
             return;
         }
@@ -442,6 +463,15 @@ internal sealed partial class RegionPicker : Decorator
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         TrackPointer(e);
+        // Some mouse backends deliver an additional button press as a
+        // move while the first button still owns the pointer.
+        if (draftPointer==e.Pointer && (anchor!=null || moving!=null) &&
+            e.GetCurrentPoint(this).Properties.PointerUpdateKind==PointerUpdateKind.RightButtonPressed)
+        {
+            e.Handled=true;
+            cancelSelection?.Invoke();
+            return;
+        }
         TrackGrip();
         if (moving != null) { MoveCustom(cursor); return; }
         if (recalled is PixelRect box && ink is { Active: true })
@@ -667,7 +697,7 @@ internal sealed partial class RegionPicker : Decorator
             void RequestLayer()
             {
                 if (host.IsVisible && host.IsEnabled && !refresh.Busy && !picker.reviewingText &&
-                    picker.moreMenu?.IsOpen != true && pages?.Busy != true && !revoked.IsCancellationRequested)
+                    picker.OpenMenu == null && pages?.Busy != true && !revoked.IsCancellationRequested)
                     layers.Push(picker,Accept,Display);
             }
             layers.Register(RequestLayer);
@@ -676,7 +706,7 @@ internal sealed partial class RegionPicker : Decorator
             // that registration is absent, and ignore auto-repeat even after the picker changes.
             host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
                 if (!layers.Matches(e) || picker.textEntry != null || picker.reviewingText ||
-                    picker.moreMenu?.IsOpen == true) return;
+                    picker.OpenMenu != null) return;
                 e.Handled = true;
                 if (heldCapture == e.Key) return;
                 heldCapture = e.Key;
@@ -705,12 +735,13 @@ internal sealed partial class RegionPicker : Decorator
         // While a shape is still being drawn it belongs to the picker.
         host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
             if (e.Key != Key.Tab || layers?.Matches(e) == true || picker.textEntry != null || picker.reviewingText || picker.confirmPortal ||
-                picker.Browsing || pages?.Busy == true || refresh.Busy || picker.moreMenu?.IsOpen == true ||
+                picker.Browsing || pages?.Busy == true || refresh.Busy || picker.OpenMenu != null ||
                 picker.moving != null || picker.ink?.Active == true) return;
             if (picker.ShapeKey(e)) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         void CancelSelection()
         {
+            if (picker.draftPointer?.Captured==picker) picker.draftPointer.Capture(null);
             if (pages?.Busy == true) { pages.CancelLoad(); return; }
             if (picker.Browsing) { pages!.Leave(); return; }
             if (picker.depth == 0) host.Close();
@@ -767,9 +798,9 @@ internal sealed partial class RegionPicker : Decorator
         };
         host.KeyDown += async (_, e) => {
             if (picker.textEntry != null || picker.reviewingText) return;
-            if (picker.moreMenu?.IsOpen == true)
+            if (picker.OpenMenu is { } openMenu)
             {
-                if (e.Key == Key.Escape) { e.Handled = true; picker.moreMenu.Hide(); }
+                if (e.Key == Key.Escape) { e.Handled = true; openMenu.Hide(); }
                 return;
             }
             if (pages?.Busy == true)
@@ -778,9 +809,9 @@ internal sealed partial class RegionPicker : Decorator
                 e.Handled = true;
                 return;
             }
-            if (refresh.Busy)
+            if (picker.frameControls is { Busy: true } activeRefresh)
             {
-                if (e.Key == Key.Escape) refresh.Cancel();
+                if (e.Key == Key.Escape) activeRefresh.Cancel();
                 e.Handled = true;
                 return;
             }
@@ -809,7 +840,7 @@ internal sealed partial class RegionPicker : Decorator
             if (e.Key == Key.F5 && picker.depth == 0 && picker.anchor == null && picker.moving == null &&
                 picker.ink?.Active != true && picker.frameControls != null)
             {
-                refresh.Begin();
+                picker.frameControls.Begin();
                 e.Handled = true;
                 return;
             }

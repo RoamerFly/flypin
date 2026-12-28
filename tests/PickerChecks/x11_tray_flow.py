@@ -1,0 +1,212 @@
+"""CI-only end-to-end checks for the portable Linux application on an empty Xvfb desktop."""
+import ctypes as c
+import io
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import time
+import tkinter as tk
+from gi.repository import Gio, GLib
+from PIL import Image, ImageGrab
+
+if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+        and os.getenv("FLYPIN_XVFB") == "1" and os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")):
+    raise RuntimeError("Dedicated CI Xvfb desktop required")
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+out = Path("artifacts/parity/x11/tray-host").resolve()
+out.mkdir(parents=True)
+os.environ.update({k: str(out / "profile" / k) for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
+Path(os.environ["HOME"]).mkdir(parents=True)
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+watcher = "org.kde.StatusNotifierWatcher"
+item = "org.kde.StatusNotifierItem"
+dbus = "org.freedesktop.DBus"
+dbus_path = "/org/freedesktop/DBus"
+V = GLib.Variant
+registered = []
+node = Gio.DBusNodeInfo.new_for_xml("""<node>
+<interface name="org.kde.StatusNotifierWatcher">
+<method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+<property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+<property name="ProtocolVersion" type="i" access="read"/>
+<property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+</interface></node>""")
+
+
+def call(name, path, interface, method, args=None):
+    return bus.call_sync(name, path, interface, method, args, None, 0, 4000, None).unpack()
+
+
+def receive(conn, sender, path, interface, method, args, reply):
+    value, = args.unpack()
+    registered.append((sender, value) if value.startswith("/") else (value, "/StatusNotifierItem"))
+    reply.return_value(V("()", ()))
+
+
+def prop(conn, sender, path, interface, key):
+    return {"IsStatusNotifierHostRegistered": V("b", True), "ProtocolVersion": V("i", 0),
+            "RegisteredStatusNotifierItems": V("as", [s+p for s,p in registered])}[key]
+
+
+def xd(*args):
+    return sp.check_output(["xdotool", *map(str, args)], timeout=4, text=True).strip()
+
+
+def selector():
+    data = sp.run(["xdotool", "search", "--onlyvisible", "--name", "^选择截图区域"],
+                  text=True, capture_output=True, timeout=3)
+    return data.stdout.strip()
+
+
+def wait(check, label, timeout=8):
+    start = time.monotonic()
+    while not check():
+        if proc.poll() is not None or time.monotonic() - start > timeout:
+            raise RuntimeError((label, proc.poll(), registered, selector()))
+        GLib.MainContext.default().iteration(False)
+        window.update()
+        time.sleep(.02)
+
+
+def settle(seconds):
+    start = time.monotonic()
+    wait(lambda: time.monotonic()-start > seconds, "settle")
+
+
+def clipboard(size):
+    def copied():
+        data = sp.run(["xclip", "-selection", "clipboard", "-o", "-t", "image/png"], capture_output=True, timeout=3)
+        if data.returncode:
+            return False
+        im = Image.open(io.BytesIO(data.stdout))
+        if im.size == size:
+            images.append(im.convert("RGB"))
+            return True
+        return False
+    images = []
+    wait(copied, f"PNG {size}")
+    return images[-1]
+
+
+def drag(x, y, x2, y2):
+    xd("mousemove", x, y, "mousedown", "1", "sleep", "0.08", "mousemove", x2, y2, "sleep", "0.08", "mouseup", "1")
+    settle(.2)
+
+
+def cursor_pixels():
+    class Cursor(c.Structure):
+        _fields_ = [("x", c.c_short), ("y", c.c_short), ("w", c.c_ushort), ("h", c.c_ushort),
+                    ("hx", c.c_ushort), ("hy", c.c_ushort), ("serial", c.c_ulong),
+                    ("pixels", c.POINTER(c.c_ulong))]
+    x11 = c.CDLL("libX11.so.6")
+    fixes = c.CDLL("libXfixes.so.3")
+    x11.XOpenDisplay.restype = c.c_void_p
+    display = c.c_void_p(x11.XOpenDisplay(None))
+    assert display.value
+    fixes.XFixesGetCursorImage.restype = c.POINTER(Cursor)
+    pointer = fixes.XFixesGetCursorImage(display)
+    try:
+        cur = pointer.contents
+        assert 0 < cur.w <= 512 and 0 < cur.h <= 512
+        result = {}
+        for i in range(cur.w * cur.h):
+            pixel = cur.pixels[i]
+            if (pixel >> 24) & 255 == 255:
+                result[cur.x-cur.hx+i%cur.w, cur.y-cur.hy+i//cur.w] = tuple((pixel>>n)&255 for n in (16,8,0))
+        return result
+    finally:
+        x11.XFree(pointer)
+        x11.XCloseDisplay(display)
+
+
+assert call(dbus, dbus_path, dbus, "RequestName", V("(su)", (watcher, 4))) == (1,)
+bus.register_object("/StatusNotifierWatcher", node.interfaces[0], receive, prop)
+window = tk.Tk()
+window.title("FlyPin isolated tray origin")
+window.geometry("1400x860+30+32")
+window.configure(bg="#384a62")
+window.update()
+origin = xd("search", "--onlyvisible", "--name", "^FlyPin isolated tray origin$")
+xd("windowactivate", origin)
+background = (56,74,98)
+stage = "startup"
+try:
+    with sp.Popen([str(binary)], cwd=binary.parent) as proc:
+        try:
+            wait(lambda: registered and call(dbus, dbus_path, dbus, "NameHasOwner",
+                V("(s)", (registered[-1][0],)))[0], stage, 15)
+            uid, path = registered[-1]
+            assert call(dbus, dbus_path, dbus, "GetConnectionUnixProcessID", V("(s)", (uid,))) == (proc.pid,)
+            settle(.5)
+            values, = call(uid, path, "org.freedesktop.DBus.Properties", "GetAll", V("(s)", (item,)))
+            assert values["Status"] == "Active"
+            menu = values["Menu"]
+            menu_interface = "com.canonical.dbusmenu"
+            _, layout = call(uid, menu, menu_interface, "GetLayout", V("(iias)", (0, -1, ["label","enabled"])))
+            def click(text):
+                action, = [index for index,props,_ in layout[2] if props.get("label","").startswith(text)]
+                call(uid, menu, menu_interface, "Event", V("(isvu)", (action, "clicked", V("s",""), 0)))
+
+            stage = "tray primary action"
+            call(uid,path,item,"Activate",V("(ii)",(80,80)))
+            wait(selector,stage)
+            settle(.25)
+            drag(250,170,1090,500)
+            assert selector(), "primary drag must leave toolbar"
+            # 840 px selection. 1.0.1 places the 669 px strip against its right edge.
+            xd("mousemove",479,531,"click","1")
+            settle(.12)
+            drag(860,325,480,325)
+            xd("mousemove",810,531)
+            settle(.55)
+            before = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+            before.save(out/"before.png")
+            assert before.getpixel((670,325)) != background
+            samples = cursor_pixels()
+            stage = "nested F1"
+            xd("key","F1")
+            wait(lambda: "第 2 层" in xd("getwindowname",selector() or 0),stage)
+            settle(.22)
+            xd("key","ctrl+a","sleep","0.12","key","Return")
+            wait(lambda: not selector(), "nested return")
+            image = clipboard(before.size)
+            image.save(out/"nested.png")
+            wait(lambda: xd("getactivewindow")==origin,"focus after nested copy")
+            stage = "tray direct copy"
+            click("截图并复制")
+            wait(selector,stage)
+            settle(.25)
+            drag(260,185,600,405)
+            wait(lambda:not selector(),"direct drag closes picker")
+            direct = clipboard((340,220))
+            wait(lambda:xd("getactivewindow")==origin,"focus after immediate copy")
+            assert direct.getcolors(2) == [(340*220,background)], direct.getcolors(2)
+            print("::notice title=x11 F01-02::PASS portable tray Activate retains picker, menu direct PNG and source focus")
+            stage = "second layer contents"
+            def same(box, minimum):
+                xs,ys,xe,ye=box
+                coordinates=[(x,y) for x in range(xs,xe) for y in range(ys,ye)]
+                ratio=sum(before.getpixel(q)==image.getpixel(q) for q in coordinates)/len(coordinates)
+                print(box,ratio)
+                assert ratio>=minimum,(box,ratio)
+            same((540,318,790,332),.97)
+            same((430,515,768,545),.9)
+            same((770,561,847,578),.85)
+            assert image.getpixel((670,325))!=background and image.getpixel((670,325))==before.getpixel((670,325))
+            assert any(min(image.getpixel((x,569)))>190 for x in range(776,843)), "missing hover tip"
+            changed={p:rgb for p,rgb in samples.items() if before.getpixel(p)!=rgb}
+            hits=sum(image.getpixel(p)==rgb for p,rgb in changed.items())
+            assert len(changed)>8 and hits>=.90*len(changed),(hits,len(changed))
+            print(f"::notice title=x11 F01-33::PASS actual F1, marked pixels, toolbar, hover tip, {hits}/{len(changed)} cursor pixels")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+except Exception as error:
+    print(f"::error title=x11 tray {stage}::{str(error)[:380]}")
+    raise
+finally:
+    window.destroy()

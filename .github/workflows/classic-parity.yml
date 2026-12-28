@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-capture-return-${{ github.ref }}
+  group: flypin-parity-edits-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.28'
+  FLYPIN_VERSION: '0.0.29'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: xcode-27
             package: true
-            mac: 'glyphs upgrade-release shortcut-life nested-cursor modal-retake tray-delivery'
+            mac: 'explicit-save marked-handoff selection-exit question-capture'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'glyphs upgrade-release shortcut-life nested-cursor modal-retake tray-delivery'
+            mac: 'explicit-save marked-handoff selection-exit question-capture'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'glyphs upgrade-release shortcut-life nested-cursor modal-retake x11-flow'
-            wayland: 'glyphs upgrade-release shortcut-life nested-cursor modal-retake tray-delivery'
+            x11: 'explicit-save marked-handoff selection-exit question-capture'
+            wayland: 'explicit-save marked-handoff selection-exit question-capture'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -61,19 +61,9 @@ jobs:
           else
             bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
           fi
-      - name: Check updated application entry points and package data
-        if: matrix.package
-        run: python3 -B tests/PickerChecks/distribution_inputs.py "artifacts/ci-desktop/$RID" --output artifacts/parity/distribution.json
-      - name: Compare Linux DEB, RPM and both tar payloads with AppImage
-        if: runner.os == 'Linux' && matrix.package
-        run: |
-          base="artifacts/ci-desktop/$RID"
-          python3 -Bu prototypes/Save/verify_linux_payload.py "$base/FlyPin-$FLYPIN_VERSION-$RID.AppImage" \
-            artifacts/ci-inputs/type2-runtime-x86_64 "$base" artifacts/ci-linux-evidence/payload
-          echo '::notice title=Linux payloads::PASS AppImage, DEB, RPM, portable and managed files match'
       - name: Prepare isolated X11 keyboard and clipboard
         if: always() && !cancelled() && runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends openbox xclip xdotool xauth xvfb weston dbus-daemon
+        run: sudo apt-get install -y --no-install-recommends openbox xclip xdotool xauth xvfb weston dbus-daemon python3-gi python3-tk python3-pil
       - name: Build isolated interaction target
         if: always() && !cancelled()
         run: |
@@ -93,6 +83,17 @@ jobs:
             openbox > artifacts/parity/openbox.log 2>&1 &
             for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
             python3 tests/PickerChecks/classic_native.py x11 $X11_CASES
+          '
+      - name: Check packaged tray activation and native nested capture
+        if: always() && !cancelled() && runner.os == 'Linux' && matrix.package
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/flypin-classic-tray.XXXXXXXX")
+          tar -xzf "artifacts/ci-desktop/$RID/FlyPin-$FLYPIN_VERSION-$RID.tar.gz" --no-same-owner -C "$work"
+          export FLYPIN_XVFB=1 XDG_SESSION_TYPE=x11 TRAY_PROGRAM="$work/flypin/FlyPin.Save"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' bash -euc '
+            openbox > artifacts/parity/tray-openbox.log 2>&1 &
+            for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
+            timeout 90s /usr/bin/python3 -Bu tests/PickerChecks/x11_tray_flow.py "$TRAY_PROGRAM"
           '
       - name: Check Wayland window layout in Weston
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.wayland

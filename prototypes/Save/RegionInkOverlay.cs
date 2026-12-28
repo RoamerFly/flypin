@@ -95,10 +95,27 @@ internal sealed partial class RegionPicker
         if (!CanChooseAction || !FinishText(true)) return;
         ink ??= new RegionInk(selectionSize);
         inkMode = tool.HasValue && (!toggle || !inkMode || tool != ink.Tool);
-        if (!inkMode) ink.Cancel();
+        CancelInkGesture();
         ink.Tool = inkMode ? tool!.Value : PinTool.Select;
         RefreshInk();
         if (!passive) Focus();
+    }
+
+    // Canvas.ResetGesture in 1.0.1 clears a dragged selection and its
+    // pointer capture together. The next Escape can then leave the tool.
+    private bool CancelInkGesture()
+    {
+        if (ink == null || !ink.Cancel()) return false;
+        if (ink.Selected >= 0) ink.SelectMark(-1);
+        if (moving == null && draftPointer?.Captured == this) draftPointer.Capture(null);
+        return true;
+    }
+
+    private void FinishInkLine()
+    {
+        // A one-node draft has no line to commit, but still ends.
+        if (ink is { DrawingPath: true } && !ink.FinishPath()) ink.Cancel();
+        RefreshInk();
     }
 
     private bool TryGrip(PointerPressedEventArgs e, PixelRect box, Rect bounds)
@@ -139,7 +156,11 @@ internal sealed partial class RegionPicker
                 ink.Cancel();
                 StartText(mark.Points[0], label.Text);
             }
-            else e.Pointer.Capture(this);
+            else
+            {
+                draftPointer = e.Pointer;
+                e.Pointer.Capture(this);
+            }
         }
         e.Handled = true;
         InvalidateVisual();
@@ -206,6 +227,14 @@ internal sealed partial class RegionPicker
 
     private bool HandleInkKey(KeyEventArgs e)
     {
+        if (e.Key==Key.Escape && moving!=null && inkMode)
+        {
+            inkMode=false;
+            CancelInkGesture();
+            if (ink!=null) ink.Tool=PinTool.Select;
+            RefreshInk();
+            return true;
+        }
         if (!CanChooseAction) return false;
         if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.None)
         {
@@ -216,13 +245,13 @@ internal sealed partial class RegionPicker
         if (ink == null) return false;
         if (e.Key == Key.Escape)
         {
-            if (!ink.Cancel())
+            if (!CancelInkGesture())
             {
                 if (!inkMode) return false;
                 UseTool(null);
             }
         }
-        else if (ink.DrawingPath && e.Key == Key.Enter) ink.FinishPath();
+        else if (ink.DrawingPath && e.Key == Key.Enter) FinishInkLine();
         else if (ink.DrawingPath && (e.Key == Key.Back ||
                  e.Key == Key.Z && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)) ink.PopNode();
         else if (ink.Active) return true;

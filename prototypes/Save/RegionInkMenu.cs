@@ -4,11 +4,18 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
+    private MenuFlyout? inkMenu;
+    private MenuFlyout? OpenMenu => inkMenu?.IsOpen == true ? inkMenu :
+        moreMenu?.IsOpen == true ? moreMenu : null;
+
     private void ShowInkMenu()
     {
         var owner = toolButtons.GetValueOrDefault(RegionAction.Annotate) ?? moreButton;
-        if (owner == null) return;
-        new MenuFlyout { ItemsSource = InkChoices() }.ShowAt(owner);
+        if (owner == null || inkMenu?.IsOpen == true) return;
+        ClearCaption();
+        var menu = inkMenu = new MenuFlyout { ItemsSource = InkChoices() };
+        menu.Closed += (_,_) => { if (inkMenu==menu) inkMenu=null; };
+        menu.ShowAt(owner);
     }
 
     private List<Control> InkChoices()

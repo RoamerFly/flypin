@@ -122,6 +122,9 @@ public partial class SaveWindow
     private async Task ShowImageSave(SKBitmap image, ArchiveTicket? ticket)
     {
         if (pinEditor != null) { pinEditor.Activate(); return; }
+        // Keep a visible workbench's edit target when returning from the modal.
+        // A tray capture has no document window to restore.
+        var previousFocus = IsVisible ? FocusManager?.GetFocusedElement() as Control : null;
         var editor = new SaveWindow { pinExport = true, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         pinEditor = editor;
         try
@@ -144,6 +147,12 @@ public partial class SaveWindow
             if (!editor.closed) editor.Close();
             throw;
         }
-        finally { pinEditor = null; }
+        finally
+        {
+            pinEditor = null;
+            if (!closed && IsVisible && IsEnabled && previousFocus != null &&
+                TopLevel.GetTopLevel(previousFocus) == this && !HasCaptureChild(this))
+                previousFocus.Focus();
+        }
     }
 }

@@ -334,6 +334,13 @@ internal sealed partial class RegionPicker
                     };
                 }
                 else button.Click += (_, e) => { e.Handled = true; ChooseAction(kind); };
+                if (kind==RegionAction.Annotate)
+                    button.AddHandler(PointerPressedEvent, (_,e) =>
+                    {
+                        if (e.GetCurrentPoint(button).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed) return;
+                        e.Handled=true;
+                        ChooseAction(RegionAction.Annotate);
+                    }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             }
         }
         if (more.Count > 0) more.Add(new Separator());

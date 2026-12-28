@@ -269,8 +269,13 @@ public partial class QuestionWindow : Window
         captureRequest = request;
         selecting = true;
         RefreshActions();
-        Hide();
+        // The classic F1 selector freezes the screen with the visible chat
+        // still in place. Only a submitted question brings the chat forward.
+        bool keepVisible = asQuestion && IsVisible;
+        bool wasActive = IsActive;
+        if (!keepVisible) Hide();
         bool added = false;
+        RegionAction? completed = null;
         try
         {
             bool rejected = false;
@@ -278,13 +283,18 @@ public partial class QuestionWindow : Window
             {
                 added = asQuestion ? QueueCapture(image) : Attach(image);
                 rejected = !added;
-            }, cancel: request.Token);
+            }, cancel: request.Token, completed: action => completed = action);
             if (closed || rejected) return;
-            // A portal can report cancellation when its screenshot backend failed.
+            // Copy and other explicit toolbar choices complete the selection
+            // without attaching anything to a question.
             if (!added)
-                Status.Text = DesktopCapture.UsesPortal
-                    ? "未添加截图，草稿已保留。按 F1 重试。"
-                    : "已取消截图，草稿保留。";
+                Status.Text = completed switch
+                {
+                    RegionAction.Copy => "已复制截图，草稿已保留。",
+                    not null => "已处理截图，草稿已保留。",
+                    null when DesktopCapture.UsesPortal => "未添加截图，草稿已保留。按 F1 重试。",
+                    _ => "已取消截图，草稿保留。"
+                };
             else if (!asQuestion) Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
         }
         catch (Exception)
@@ -303,7 +313,12 @@ public partial class QuestionWindow : Window
             {
                 RefreshActions();
                 PrepareForeground();
-                Show(); RestoreForeground(); FocusDraft();
+                if (!keepVisible) Show();
+                if (!keepVisible || added || wasActive)
+                {
+                    RestoreForeground();
+                    FocusDraft();
+                }
                 if (asQuestion && added) DrainCaptures();
             }
         }

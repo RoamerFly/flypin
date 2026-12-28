@@ -182,8 +182,15 @@ public partial class QuestionWindow
 
     private async void Submit(object? sender, RoutedEventArgs e) => await SubmitAsync();
 
+#if CLASSIC_NATIVE
+    private HttpClient? captureTestTransport { get; set; }
+#endif
+
     private async Task SubmitAsync(HttpClient? transport = null)
     {
+#if CLASSIC_NATIVE
+        transport ??= captureTestTransport;
+#endif
         if (running != null)
         {
             if (!running.IsCancellationRequested) running.Cancel();
