@@ -14,6 +14,9 @@ internal sealed class X11Fullscreen : IDisposable
     [DllImport(Lib)] private static extern nint xcb_intern_atom_reply(nint connection, uint cookie, nint error);
     [DllImport(Lib)] private static extern uint xcb_get_property(nint connection, byte delete, uint window,
         uint property, uint type, uint offset, uint length);
+    [DllImport(Lib)] private static extern uint xcb_change_property_checked(nint connection, byte mode, uint window,
+        uint property, uint type, byte format, uint length, [In] uint[] data);
+    [DllImport(Lib)] private static extern nint xcb_request_check(nint connection, uint cookie);
     [DllImport(Lib)] private static extern nint xcb_get_property_reply(nint connection, uint cookie, nint error);
     [DllImport(Lib)] private static extern int xcb_get_property_value_length(nint reply);
     [DllImport(Lib)] private static extern nint xcb_get_property_value(nint reply);
@@ -74,6 +77,37 @@ internal sealed class X11Fullscreen : IDisposable
         uint window = Read(root, active, Window);
         return window != 0 && Read(window, state, AtomType, fullscreen) != 0 &&
                Read(window, pid, Cardinal) != Environment.ProcessId;
+    }
+
+    // ICCCM WM_HINTS InputHint applies only to our overlay. A window manager
+    // that declines the hint still gets Avalonia's nonactivating Show().
+    internal static void SetInputHint(uint window,bool acceptsKeyboard)
+    {
+        if (window == 0) return;
+        const uint WM_HINTS = 35, InputHint = 1;
+        nint c = 0, reply = 0;
+        try
+        {
+            c = xcb_connect(0,0);
+            if (c == 0 || xcb_connection_has_error(c) != 0) return;
+            reply = xcb_get_property_reply(c,xcb_get_property(c,0,window,WM_HINTS,WM_HINTS,0,9),0);
+            if (reply == 0) return;
+            var values = new uint[9];
+            var data = xcb_get_property_value(reply);
+            int count = Math.Min(9,xcb_get_property_value_length(reply)/4);
+            for (int i=0;i<count;i++) values[i] = (uint)Marshal.ReadInt32(data,i*4);
+            if (acceptsKeyboard && ((values[0] & InputHint)==0 || values[1]!=0)) return;
+            values[0] |= InputHint;
+            values[1] = acceptsKeyboard ? 1u : 0u;
+            var request = xcb_change_property_checked(c,0,window,WM_HINTS,WM_HINTS,32,9,values);
+            free(xcb_request_check(c,request));
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
+        finally
+        {
+            if (reply != 0) free(reply);
+            if (c != 0) xcb_disconnect(c);
+        }
     }
 
     public void Dispose()

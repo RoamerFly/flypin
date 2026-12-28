@@ -12,6 +12,25 @@ public partial class SaveWindow
     private bool reviewedUpdate;
 
     private int offerGeneration;
+    private string lastUpdateFailure = "";
+
+    internal void ReportUpdateFailure(string notice)
+    {
+        lastUpdateFailure = notice;
+        Report(notice);
+    }
+
+    private async void CheckClassicUpdate()
+    {
+        if (closed || updateCheck || capturing || savingImage || pinExport || quickBusy ||
+            !IsEnabled || HasCaptureChild(this)) return;
+        try
+        {
+            if (await ShowClassicUpdate(this) is string version)
+                CheckPortableUpdate(false, version);
+        }
+        catch (Exception error) { if (!closed) ReportUpdateFailure(error.Message); }
+    }
 
     private static bool StartupEnabled()
     {
@@ -98,12 +117,16 @@ public partial class SaveWindow
         {
             int generation=++offerGeneration;
             if (!StartupEnabled()) return;
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            if (closed || reviewedUpdate || generation!=offerGeneration || !StartupEnabled()) return;
             string ignored=LegacySkipped();
             var version=await PortableLaunch.OfferAsync(Portable.Data,ignored);
-            if (closed || generation!=offerGeneration || reviewedUpdate || version.Length==0) return;
+            if (closed || generation!=offerGeneration || reviewedUpdate || version.Length==0 || !StartupEnabled()) return;
             offeredVersion=version;
             UpdateLabel.Text="发现本地更新 "+version;
             UpdateNotice.IsVisible=true;
+            if (!capturing && !savingImage && !pinExport && !quickBusy && CaptureDialog == null &&
+                IsEnabled && !HasCaptureChild(this)) CheckClassicUpdate();
         }
         catch (Exception) { } // An unreadable preference must not interrupt startup.
     }
@@ -122,7 +145,7 @@ public partial class SaveWindow
         Report("已跳过 "+version+"。仍可从托盘手动检查更新。");
     }
 
-    private void ReviewOffer(object? sender,Avalonia.Interactivity.RoutedEventArgs args) => CheckPortableUpdate();
+    private void ReviewOffer(object? sender,Avalonia.Interactivity.RoutedEventArgs args) => CheckClassicUpdate();
 
     private bool CanRestart()
     {
@@ -142,8 +165,9 @@ public partial class SaveWindow
         return true;
     }
 
-    private async void CheckPortableUpdate(bool rollback=false)
+    private async void CheckPortableUpdate(bool rollback=false, string? reviewedVersion=null)
     {
+        if (!rollback && reviewedVersion == null) { CheckClassicUpdate(); return; }
         if (!PortableLaunch.Managed || updateCheck || !CanRestart()) return;
         updateCheck=true;
         if (!rollback) reviewedUpdate=true;
@@ -153,6 +177,8 @@ public partial class SaveWindow
             Report(rollback ? "正在核对旧版备份…" : "正在验证更新包…");
             using var pending=await PortableLaunch.PrepareAsync(rollback);
             if (!CanRestart()) return;
+            if (!rollback && pending.VersionText != reviewedVersion)
+                throw new IOException("本地更新版本已变化，请重新检查更新。");
             Message.Text=$"版本 {pending.VersionText} 已通过验证。";
             DesktopTheme.Status(Message, true);
             var cancel=new Button { Content="取消",IsCancel=true,IsDefault=true };
@@ -185,7 +211,7 @@ public partial class SaveWindow
             pending.Accept();
             Close();
         }
-        catch (Exception error) { if (!closed) Report(error.Message); }
+        catch (Exception error) { if (!closed) ReportUpdateFailure(error.Message); }
         finally { updateCheck=false; }
     }
 }

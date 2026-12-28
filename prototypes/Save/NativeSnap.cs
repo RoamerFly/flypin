@@ -35,8 +35,11 @@ internal static partial class DesktopCapture
             if (r.Right - r.Left < 2 || r.Bottom - r.Top < 2) return;
             int index = result.Count;
             result.Add(new(parent, new(r.Left,r.Top,r.Right-r.Left,r.Bottom-r.Top)));
-            if (parent < 0 && windows != null && GetWindowThreadProcessId(handle,out uint pid) != 0)
-                windows[index] = new SnapWindow(handle,pid,result[index].Rect);
+            if (parent < 0 && windows != null)
+            {
+                var thread = GetWindowThreadProcessId(handle,out uint pid);
+                if (thread != 0) windows[index] = new SnapWindow(handle,pid,result[index].Rect,thread);
+            }
             if (depth >= 24) return;
             for (nint child = GetWindow(handle,5); child != 0 && Room(); child = GetWindow(child,2))
             {
@@ -59,8 +62,8 @@ internal static partial class DesktopCapture
         try
         {
             using var output = new BinaryWriter(Console.OpenStandardOutput());
-            var pidAtom = Environment.GetEnvironmentVariable("NO_AT_BRIDGE")=="1"
-                ? 0 : XInternAtom(d,"_NET_WM_PID",1);
+            // X11 client identity is independent of accessibility permission.
+            var pidAtom = XInternAtom(d,"_NET_WM_PID",1);
             int count = 0, visited = 0;
             var elapsed = Stopwatch.StartNew();
             void Walk(nint window, int parent, int x, int y, int depth)

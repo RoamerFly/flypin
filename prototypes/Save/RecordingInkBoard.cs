@@ -173,7 +173,7 @@ internal sealed partial class RecordingInkBoard : Window
     {
         string prefix = OperatingSystem.IsMacOS() ? "Cmd+" : "Ctrl+";
         string[] shortcuts = [
-            .. new[] { "C", "V", "X", "Z", "A", "S", "F", "P", "T", "W", "Shift+Z" }.Select(key => prefix + key),
+            .. new[] { "C", "V", "X", "Z", "Y", "A", "S", "F", "P", "T", "W", "Shift+Z" }.Select(key => prefix + key),
             "Tab", "Enter", "Esc", "Space", "Backspace", "Delete", "Home", "End", "Page Up", "Page Down",
             "Left", "Right", "Up", "Down", .. Enumerable.Range(1, 12).Select(n => "F" + n)
         ];

@@ -23,7 +23,7 @@ internal static partial class MacPointer
         internal static readonly nint Frame = Key("kCGWindowBounds");
     }
 
-    internal static bool ForegroundCoversDisplay()
+    internal static bool ForegroundCoversDisplay(Avalonia.PixelRect? recording = null)
     {
         var workspace = Send(objc_getClass("NSWorkspace"), sel_registerName("sharedWorkspace"));
         var app = Send(workspace, sel_registerName("frontmostApplication"));
@@ -46,6 +46,9 @@ internal static partial class MacPointer
                     GetInteger(CFDictionaryGetValue(window, WindowKeys.Layer), intValue) != 0) continue;
                 var frame = CFDictionaryGetValue(window, WindowKeys.Frame);
                 if (frame == 0 || CGRectMakeWithDictionaryRepresentation(frame, out var rect) == 0) return false;
+                if (recording is { } target)
+                    return rect.Origin.X < target.Right && rect.Origin.Y < target.Bottom &&
+                        rect.Origin.X + rect.Size.X > target.X && rect.Origin.Y + rect.Size.Y > target.Y;
                 uint[] displays = new uint[64];
                 if (CGGetActiveDisplayList((uint)displays.Length, displays, out uint n) != 0) return false;
                 for (int j = 0; j < n; j++)

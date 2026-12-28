@@ -15,6 +15,13 @@ public partial class SaveWindow
 
     private bool HandleOutputShortcut(KeyEventArgs e)
     {
+        if (workbench && e.Key == Key.Q && (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) ||
+            OperatingSystem.IsMacOS() && e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Shift)))
+        {
+            e.Handled = true;
+            if (!capturing && !editingInk && !loadingImage && !savingImage) AskImage(this,e);
+            return true;
+        }
         if (e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta)) return false;
         if (workbenchNote?.IsKeyboardFocusWithin == true && e.Key is Key.C or Key.V) return false;
         if (e.Key is Key.C or Key.V && (e.Source is TextBox || Folder.IsKeyboardFocusWithin ||

@@ -119,12 +119,16 @@ public partial class SaveWindow
 
     private async void StartLive()
     {
-        try { await ShareWindowPin(); }
+        try
+        {
+            var original = workbench && !DesktopCapture.UsesPortal ? CurrentReviewAnchor() : null;
+            await ShareWindowPin(anchor: original is { Shape: null, ActiveWindow: not null } ? original : null);
+        }
         catch (OperationCanceledException) { if (!closed) Report("选择共享窗口已取消或超时。"); }
         catch (Exception ex) { if (!closed) Report(ex.Message); }
     }
 
-    private async Task ShareWindowPin(Func<PixelSize,PixelRect?>? select=null)
+    private async Task ShareWindowPin(Func<PixelSize,PixelRect?>? select=null,ReviewAnchor? anchor=null)
     {
         if (!LocalWindowCast.Supported || capturing || closed || choosingLive!=null) return;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(90));
@@ -138,7 +142,10 @@ public partial class SaveWindow
             PixelRect region;
             try
             {
-                cast=DesktopCapture.UsesPortal ? await WindowCast.Open(limit.Token) : await LocalWindowCast.Open(this,limit.Token);
+                var target=anchor?.ActiveWindow;
+                if (target != null && DesktopCapture.UsesPortal) throw new IOException("请重新授权共享窗口。");
+                cast=DesktopCapture.UsesPortal ? await WindowCast.Open(limit.Token) :
+                    await LocalWindowCast.Open(this,limit.Token,target:target);
                 if (cast==null) { Report("已取消窗口共享。"); return; }
                 if (cast is LocalWindowCast) Report("正在读取窗口画面，按 Esc 取消。");
                 using var first=await cast.Read(true,limit.Token);
@@ -147,7 +154,8 @@ public partial class SaveWindow
                 var (screens,current)=DesktopCapture.Displays(Screens);
                 var display=screens[current];
                 using var cancel=CancellationTokenSource.CreateLinkedTokenSource(limit.Token,cast.Revoked);
-                var selection=select==null ? await RegionPicker.Select(first,display,revoked:cancel.Token) : select(size);
+                var selection=target != null ? target.Crop(size,anchor!.Selection) :
+                    select==null ? await RegionPicker.Select(first,display,revoked:cancel.Token) : select(size);
                 if (selection is not PixelRect r || closed || cancel.IsCancellationRequested)
                 {
                     if (!closed) Report("已取消窗口共享。");

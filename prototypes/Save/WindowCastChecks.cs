@@ -283,6 +283,11 @@ public partial class SaveWindow
 
     internal async Task VerifyLivePin(string folder,string mode)
     {
+        if (mode=="--win-live-smoke" && Environment.GetEnvironmentVariable("FLYPIN_CHECK_BOUND_PIN")=="1")
+        {
+            await VerifyBoundPin(folder);
+            return;
+        }
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(mode=="--win-live-smoke" ? 65 : 18));
         if (mode=="--cast-livecancel-smoke")
         {

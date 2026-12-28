@@ -240,7 +240,7 @@ internal class Program : Application
                         window.EnablePinSession();
                         if (importNotice != null) window.Report(importNotice);
                         if (privacyNotice != null) window.Report(privacyNotice);
-                        if (PortableLaunch.FailureNotice() is { Length: > 0 } notice) window.Report(notice);
+                        if (PortableLaunch.FailureNotice() is { Length: > 0 } notice) window.ReportUpdateFailure(notice);
                         if (!PortableLaunch.Confirm()) { desktop.Shutdown(1); return; }
                         window.CheckLocalOffer();
                     }

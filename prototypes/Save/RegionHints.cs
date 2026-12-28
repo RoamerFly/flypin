@@ -86,48 +86,58 @@ internal sealed partial class RegionPicker
     {
         if (anchor != null || moving != null || regionAction == null || ink?.Active == true) return;
         var monitor = MonitorBounds(area);
-        int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0);
+        int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0) + (passive ? 16 : 0) + (depth > 0 ? 32 : 0);
         if (keyRows == null || state != hintState)
         {
             var rows = new List<(FormattedText Key,FormattedText Action)>();
             void Add(string key, string title) => rows.Add((Caption(key,InkAccent), Caption(title,InkForeground)));
-            if (canNest) Add("F1","截取当前层");
-            if (browser != null && !inkMode) Add(", / .","翻阅历史截图");
-            if (recalled == null)
+            if (passive)
             {
-                Add("WASD","微移鼠标");
-                if (picked != null) Add("Tab","切换选区形状");
-                if (targets != null) Add("F2","切换元素吸附");
-                if (history != null) Add("R / ⇧R","切换历史选区");
-                if (guides.GuideMode == 0) Add("Alt","显示辅助线");
-                Add("M","切换放大镜");
-                if (snapPixels != null) Add("C","复制 HEX 色值");
-                if (switches.Length != 0) Add("Ctrl+Tab","切换屏幕");
-                if (switches.Contains("Ctrl+Shift+A")) Add("Ctrl+Shift+A",combinedDisplay ? "返回单屏" : "全部屏幕");
-            }
-            else if (inkMode)
-            {
-                Add("Ctrl+Z","撤销标注");
-                Add("Ctrl+Y","重做标注");
-                Add("Ctrl+Shift+Z","清除所有标注");
-                Add("Ctrl+C","复制标注图");
-                Add("Ctrl+S","导出标注图");
+                Add("全屏","键盘留在原窗口");
+                if (recalled == null) Add("左键","拖动框选或单击吸附");
+                else Add("左键",inkMode ? "绘制标注" : "移动选区或点击工具栏");
+                Add("右键",inkMode ? "结束当前操作" : depth == 0 ? "取消截图" : "返回上一层");
             }
             else
             {
-                Add("方向键","微移选区");
-                if (shape != null) { Add("Ctrl+C","复制截图"); Add("Ctrl+S","导出截图"); }
+                if (canNest) Add("F1","截取当前层");
+                if (browser != null && !inkMode) Add(", / .","翻阅历史截图");
+                if (recalled == null)
+                {
+                    Add("WASD","微移鼠标");
+                    if (picked != null) Add("Tab","切换选区形状");
+                    if (targets != null) Add("F2","切换元素吸附");
+                    if (history != null) Add("R / ⇧R","切换历史选区");
+                    if (guides.GuideMode == 0) Add("Alt","显示辅助线");
+                    Add("M","切换放大镜");
+                    if (snapPixels != null) Add("C","复制 HEX 色值");
+                    if (switches.Length != 0) Add("Ctrl+Tab","切换屏幕");
+                    if (switches.Contains("Ctrl+Shift+A")) Add("Ctrl+Shift+A",combinedDisplay ? "返回单屏" : "全部屏幕");
+                }
+                else if (inkMode)
+                {
+                    Add("Ctrl+Z","撤销标注");
+                    Add("Ctrl+Y","重做标注");
+                    Add("Ctrl+Shift+Z","清除所有标注");
+                    Add("Ctrl+C","复制标注图");
+                    Add("Ctrl+S","导出标注图");
+                }
                 else
                 {
-                    Add("Shift+C","识字");
-                    if (guides.GuideMode == 0) Add("Alt","显示辅助线");
-                    if (CanStartMedia) Add("L / G","长截图 / 录屏");
+                    Add("方向键","微移选区");
+                    if (shape != null) { Add("Ctrl+C","复制截图"); Add("Ctrl+S","导出截图"); }
+                    else
+                    {
+                        Add("Shift+C","识字");
+                        if (guides.GuideMode == 0) Add("Alt","显示辅助线");
+                        if (CanStartMedia) Add("L / G","长截图 / 录屏");
+                    }
+                    Add("Ctrl+T","置顶贴图");
                 }
-                Add("Ctrl+T","置顶贴图");
+                if (frameControls != null && !inkMode) Add("F5","刷新画面");
+                if (recalled != null && !inkMode) Add("空格","显隐工具栏");
+                Add("Esc", inkMode ? "结束当前操作" : depth == 0 ? "取消截图" : "返回上一层");
             }
-            if (frameControls != null && !inkMode) Add("F5","刷新画面");
-            if (recalled != null && !inkMode) Add("空格","显隐工具栏");
-            Add("Esc", inkMode ? "结束当前操作" : depth == 0 ? "取消截图" : "返回上一层");
             keyRows = rows.ToArray();
             hintState = state;
         }

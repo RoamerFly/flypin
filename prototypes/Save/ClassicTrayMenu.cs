@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Threading;
 
 namespace FlyPin.Desktop;
@@ -26,6 +27,77 @@ public partial class SaveWindow
         }, TimeSpan.FromSeconds(6));
     }
 
+    private void ShowPinSet(string? group)
+    {
+        EndPinSolo();
+        bool hideAll = group == null && pins.Any(p=>p.IsVisible);
+        foreach (var pin in pins.ToArray()) ToggleTrayPin(pin,!hideAll && (group == null || pin.Groups.Contains(group)));
+    }
+
+    private void ChangePinSet(string? oldName, string? next)
+    {
+        var changes = new List<(PinWindow Pin, string[] Groups)>();
+        foreach (var pin in pins)
+        {
+            if (oldName != null && !pin.Groups.Contains(oldName)) continue;
+            var retained = pin.Groups.Where(n=>n!=(oldName ?? next)).ToList();
+            if (next != null && (oldName != null || pin.IsVisible)) retained.Add(next);
+            if (retained.Count>12) throw new IOException("每张贴图最多加入 12 个组。");
+            changes.Add((pin,retained.ToArray()));
+        }
+        foreach (var (pin,names) in changes)
+            if (!names.SequenceEqual(pin.Groups)) pin.ChangeGroups(names);
+        refreshGroups?.Invoke();
+    }
+
+    private async void EditTrayGroup(string? oldName, bool remove = false)
+    {
+        if (closed || CaptureDialog != null) return;
+        try
+        {
+            if (remove && oldName!=null)
+            {
+                if (await ConfirmPreference(this,"移除贴图组",$"移除分组「{oldName}」？组内贴图将保留。","确定") && !closed)
+                    ChangePinSet(oldName,null);
+                return;
+            }
+            var field = new TextBox { MaxLength=40, PlaceholderText=oldName==null?"输入贴图组名称":"新组名",
+                Text=oldName??"" };
+            ConfigureEditor(field);
+            var dialog=new Window { Title=oldName==null?"保存本次会话的贴图组":"重命名贴图组",Width=350,
+                SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterOwner };
+            DesktopTheme.StyleDialog(dialog);
+            var row=new StackPanel { Orientation=Orientation.Horizontal, Spacing=10,
+                HorizontalAlignment=HorizontalAlignment.Right };
+            var cancel=ClassicButton("取消",()=>dialog.Close(false));
+            cancel.IsCancel=true;
+            var ok=ClassicButton("确定",()=>dialog.Close(true),true);
+            ok.IsDefault=true;
+            row.Children.Add(cancel);
+            row.Children.Add(ok);
+            dialog.Content=new StackPanel { Spacing=14, Margin=new(18), Children={field,row} };
+            dialog.Opened+=(_,_)=>{ field.Focus(); field.SelectAll(); };
+            if (!await ShowSettingsDialog(dialog,this) || closed) return;
+            string name=field.Text?.Trim()??"";
+            if (name.Length==0 || oldName==name) return;
+            if (!PinWindow.GroupName(name)) throw new IOException("请输入 1–40 个字符的组名。");
+            if (PinGroupNames().Contains(name))
+            {
+                if (oldName!=null) throw new IOException("这个组名已经存在。");
+                if (!await ConfirmPreference(this,"保存贴图组","使用当前可见贴图替换此分组？","确定") || closed) return;
+            }
+            if (oldName==null && !pins.Any(p=>p.IsVisible)) return;
+            ChangePinSet(oldName,name);
+        }
+        catch(Exception error) { if(!closed) await ShowDesktopNotice(error.Message,"贴图组"); }
+    }
+
+    private async void CheckTrayComponents()
+    {
+        try { await ShowRuntimeRepair(this); }
+        catch (Exception error) { if (!closed) await ShowDesktopNotice(error.Message,"组件检查与修复"); }
+    }
+
     private NativeMenu BuildClassicTrayMenu()
     {
         var menu = new NativeMenu();
@@ -42,6 +114,8 @@ public partial class SaveWindow
         var keys = new Dictionary<int, (string Name, NativeMenuItem Item)>();
         void KeyItem(int index, string name, Action action) =>
             keys.Add(index, (name, Add(name, action, index is 0 or 2 or 5)));
+        var conflict = Add("", () => { });
+        conflict.IsEnabled = false;
         KeyItem(0, "截图", () => ActivateDesktop(DesktopAction.Capture));
         KeyItem(2, "自定义 / 延时截图", () => ActivateDesktop(DesktopAction.Custom));
         KeyItem(5, "截图并复制", () => ActivateDesktop(DesktopAction.Copy));
@@ -52,12 +126,7 @@ public partial class SaveWindow
         Add("打开图片为贴图…", () => OpenImagePins(this, new RoutedEventArgs()));
         KeyItem(3, "恢复上次关闭的贴图", RestoreLastPin);
         KeyItem(4, "关闭全部贴图", CloseAllPins);
-        var toggle = Add("隐藏全部贴图", () =>
-        {
-            EndPinSolo();
-            bool show = !pins.Any(p => p.IsVisible);
-            foreach (var p in pins.ToArray()) ToggleTrayPin(p, show);
-        });
+        var toggle = Add("隐藏全部贴图", () => ShowPinSet(null));
         Split();
         var disable = Add("禁用全局快捷键", () => GlobalF1.IsChecked = GlobalF1.IsChecked != true);
         var pause = Add("全屏时暂停快捷键", () => PauseFullscreen.IsChecked = PauseFullscreen.IsChecked != true);
@@ -76,11 +145,15 @@ public partial class SaveWindow
         Add("打开工作台", () => ActivateEditor(false));
         Add("配置…", ShowPreferences);
         Split();
-        if (PortableLaunch.Managed) Add("检查更新…", () => CheckPortableUpdate());
+        Add("检查与修复组件…", CheckTrayComponents);
+        Add("检查更新…", CheckClassicUpdate);
+        if (PortableLaunch.Managed) Add("回退到旧版…", () => CheckPortableUpdate(true));
         Add("使用说明", OpenClassicHelp);
         Add("退出 FlyPin", Close, exit: true);
         void Refresh()
         {
+            conflict.Header = shortcutError ?? "";
+            conflict.IsVisible = !string.IsNullOrEmpty(shortcutError);
             foreach (var (id, entry) in keys)
             {
                 var chord = bindings.Where(x => x.Value == id).Select(x => x.Key.ToString()).FirstOrDefault();
@@ -108,14 +181,19 @@ public partial class SaveWindow
                 sub.IsChecked = pin.IsVisible;
             }
             groups.Menu!.Items.Clear();
-            Item(groups.Menu, "将可见贴图存为一组…", ShowGroups);
-            foreach (var name in PinGroupNames())
-                Item(groups.Menu, name, () =>
-                {
-                    EndPinSolo();
-                    foreach (var pin in pins.ToArray()) ToggleTrayPin(pin, pin.Groups.Contains(name));
-                });
-            Item(groups.Menu, "管理贴图组…", ShowGroups);
+            Item(groups.Menu, "将可见贴图存为一组…", () => EditTrayGroup(null)).IsEnabled = pins.Any(p=>p.IsVisible);
+            var names = PinGroupNames().ToArray();
+            var rename = new NativeMenuItem("重命名贴图组") { Menu = new NativeMenu(), IsEnabled = names.Length != 0 };
+            var remove = new NativeMenuItem("移除贴图组") { Menu = new NativeMenu(), IsEnabled = names.Length != 0 };
+            foreach (var name in names)
+            {
+                Item(groups.Menu,name,()=>ShowPinSet(name));
+                Item(rename.Menu!,name,()=>EditTrayGroup(name));
+                Item(remove.Menu!,name,()=>EditTrayGroup(name,true));
+            }
+            groups.Menu.Items.Add(new NativeMenuItemSeparator());
+            groups.Menu.Items.Add(rename);
+            groups.Menu.Items.Add(remove);
         }
         Refresh();
         menu.NeedsUpdate += (_, _) => Refresh();

@@ -17,6 +17,7 @@ internal sealed partial class RegionPicker : Decorator
     private SnapTargets? targets;
     private SKBitmap? snapPixels;
     private PixelRect? hover;
+    private (PixelPoint Point, PixelRect Box)? snapHit;
     private bool hasPointer;
     private CaptureGuideSettings guides = new();
     private bool showAltGuides;
@@ -24,10 +25,22 @@ internal sealed partial class RegionPicker : Decorator
     private SelectionMouseSettings mouseSettings = new();
     private RegionToolbarSettings toolbar = RegionToolbarSettings.Defaults;
     private bool toolbarOnRelease;
+    private bool passive;
+    private bool Interactive => Focusable || passive;
+
+    private void PreserveSourceFocus(bool keep)
+    {
+        passive = keep;
+        Focusable = !keep;
+        if (!keep && layerWarning == PassiveTextHint) layerWarning = null;
+        InvalidateVisual();
+    }
+
     private bool canNest;
     private Action? cancelSelection;
 
-    private bool KeepSelection(KeyModifiers modifiers) => toolbarOnRelease != modifiers.HasFlag(KeyModifiers.Shift);
+    private bool KeepSelection(KeyModifiers modifiers) =>
+        (!passive || regionAction != null) && toolbarOnRelease != modifiers.HasFlag(KeyModifiers.Shift);
 
     private void SetGuideModifier(bool pressed)
     {
@@ -46,7 +59,7 @@ internal sealed partial class RegionPicker : Decorator
             cursor = physical;
         }
         SetGuideModifier((e.KeyModifiers & KeyModifiers.Alt) != 0);
-        if (Focusable && (recalled == null || magnify || guides.GuideMode == 1 || guides.GuideMode == 0 && showAltGuides))
+        if (Interactive && (recalled == null || magnify || guides.GuideMode == 1 || guides.GuideMode == 0 && showAltGuides))
             InvalidateVisual();
     }
     private bool CanSnap => targets != null && mode is CaptureShapeMode.Rectangle or CaptureShapeMode.Ellipse or CaptureShapeMode.Blocks;
@@ -77,6 +90,7 @@ internal sealed partial class RegionPicker : Decorator
         set
         {
             if (value == null) ResetInk();
+            if (snapHit?.Box != value) snapHit = null;
             activeRegion = value;
             if (monitorAreas.Length > 0) InvalidateMeasure();
             UpdateActionBar();
@@ -191,6 +205,7 @@ internal sealed partial class RegionPicker : Decorator
                 hint += $" · {target.Width} × {target.Height} px";
             }
         }
+        if (passive && regionAction == null) hint = "全屏中键盘留在原窗口，拖动框选，右键取消。";
         if (notice != null) hint = notice;
         if (recalled is PixelRect selected)
         {
@@ -218,7 +233,7 @@ internal sealed partial class RegionPicker : Decorator
                 hint = $"{pixels.Width} × {pixels.Height} px";
             }
         }
-        if (!snapshot && Focusable && !confirmPortal)
+        if (!snapshot && Interactive && !confirmPortal)
         {
             DrawGuides(context, area);
             if (guideWarning) hint += "\n部分截图设置读取失败。请在设置中重新保存。";
@@ -409,7 +424,13 @@ internal sealed partial class RegionPicker : Decorator
         }
         if (!anchor.HasValue || e.InitialPressMouseButton != MouseButton.Left) return;
         var box = ToPixels(ContentRect(), selectionSize, anchor.Value, cursor);
-        if (CanSnap && box.Width < 4 && box.Height < 4) box = Hit(cursor) ?? default;
+        snapHit = null;
+        if (CanSnap && box.Width < 4 && box.Height < 4)
+        {
+            box = Hit(cursor) ?? default;
+            if (mode == CaptureShapeMode.Rectangle && box.Width >= 2 && box.Height >= 2)
+                snapHit = (Pixel(cursor),box);
+        }
         hover = null;
         anchor = null;
         e.Pointer.Capture(null);
@@ -430,7 +451,7 @@ internal sealed partial class RegionPicker : Decorator
             return;
         }
         if (mode == CaptureShapeMode.Ellipse) shape = new(mode, box.Size, []);
-        if (adjust && Focusable) recalled = box;
+        if (adjust && Interactive) recalled = box;
         else confirm(box);
     }
 
@@ -465,7 +486,7 @@ internal sealed partial class RegionPicker : Decorator
         PixelRect? initial = null, bool lockRatio = false, Layers? layers = null, Action? quickSave = null,
         ReviewAnchor? confirmation = null, Action<RegionAction>? action = null, string? mediaPrompt = null,
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
-        Action<SKBitmap>? refreshed = null)
+        Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null)
     {
         if (mediaPrompt != null && initial == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -496,7 +517,8 @@ internal sealed partial class RegionPicker : Decorator
         // already in virtual-desktop pixels, including negative screen origins.
         display = PickerDisplay(display, desktop, combined, new PixelSize(frame.Width,frame.Height));
         var origin = display.Position;
-        bool manual = combined || OperatingSystem.IsMacOS() || switchScreen != null ||
+        bool keepFocus = confirmation == null && mediaPrompt == null && ForegroundFullscreen.KeepFocus();
+        bool manual = keepFocus || combined || OperatingSystem.IsMacOS() || switchScreen != null ||
             initial != null && action != null && !DesktopCapture.UsesPortal;
         using var pixels = frame.Copy(SKColorType.Bgra8888);
         using var image = new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,
@@ -529,6 +551,7 @@ internal sealed partial class RegionPicker : Decorator
         if (combined)
             picker.monitorAreas = DesktopCapture.Displays(host.Screens,false).Areas.Select(m =>
                 new PixelRect(m.X-origin.X,m.Y-origin.Y,m.Width,m.Height)).ToArray();
+        using var foreground = keepFocus ? new FullscreenFocus(host,passive => picker.PreserveSourceFocus(passive)) : null;
         using var refresh = new FrameRefresh(host,picker,desktop,refreshed,revoked);
         HistoryBrowser? pages = null;
         using var browserLifetime = pages = action != null && layers != null && mediaPrompt == null
@@ -584,11 +607,12 @@ internal sealed partial class RegionPicker : Decorator
             value.canNest = layers != null;
             value.physicalBounds = desktop;
             value.origin = desktop?.Position ?? default;
+            value.PreserveSourceFocus(foreground?.Passive == true);
             picker = value;
             value.regionAction = action;
             host.Content = action == null ? value : value.Surface();
             host.Title = "选择截图区域" + (value.depth > 0 ? $" · 第 {value.depth} 层" : "");
-            value.Focus();
+            if (!value.passive) value.Focus();
         }
         host.Content = action == null ? picker : picker.Surface();
         if (layers != null) layers.Register(() => {
@@ -669,6 +693,7 @@ internal sealed partial class RegionPicker : Decorator
                 picker.mode = CaptureShapeMode.Rectangle;
                 picker.vertices.Clear();
                 picker.notice = null;
+                picker.snapHit = null;
                 picker.recalled = new PixelRect(0,0,picker.selectionSize.Width,picker.selectionSize.Height);
                 picker.InvalidateVisual();
                 e.Handled = true;
@@ -724,6 +749,7 @@ internal sealed partial class RegionPicker : Decorator
                         picker.shape = CaptureShape.Decode(mask);
                         picker.mode = picker.shape.Mode;
                     }
+                    picker.snapHit = null;
                     picker.recalled = history.Areas[picker.regionIndex];
                 }
                 picker.InvalidateVisual();
@@ -766,8 +792,11 @@ internal sealed partial class RegionPicker : Decorator
         host.Show();
         if (OperatingSystem.IsMacOS()) MacPointer.CoverDisplay(host, display);
         else if (manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }
-        host.Activate();
-        picker.Focus();
+        if (!picker.passive)
+        {
+            host.Activate();
+            picker.Focus();
+        }
         using var registration = revoked.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
             if (host.IsVisible) host.Close();
         }));
@@ -776,6 +805,11 @@ internal sealed partial class RegionPicker : Decorator
         layers?.Register(null);
         if (choice != null)
         {
+            // Bind a live pin only to a real click on this frame. A manual
+            // rectangle, an adjusted box or a historical page has no window identity.
+            liveTarget?.Invoke(!picker.Browsing && picker.depth == 0 && picker.shape == null &&
+                picker.snapHit is { } hit && hit.Box == choice.Value
+                ? picker.targets?.LiveTarget(hit.Point,choice.Value) : null);
             if (picker.Browsing) pages!.Accept(layers!);
             else if (picker.depth > 0) layers!.AcceptLayer();
             else refresh.Publish();

@@ -164,6 +164,7 @@ internal sealed partial class RegionPicker
                 Show(pixels,sample,IncludesCursor);
                 parent.targets?.CancelControls();
                 parent.targets = targets;
+                parent.snapHit = null;
                 clean?.Dispose();
                 pointer?.Dispose();
                 clean = pixels;

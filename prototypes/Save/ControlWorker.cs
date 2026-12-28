@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace FlyPin.Desktop;
 
-internal readonly record struct SnapWindow(nint Handle,uint ProcessId,PixelRect Bounds);
+internal readonly record struct SnapWindow(nint Handle,uint ProcessId,PixelRect Bounds,uint ThreadId=0);
 
 internal static partial class DesktopCapture
 {

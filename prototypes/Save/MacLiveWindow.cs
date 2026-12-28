@@ -157,7 +157,12 @@ internal static partial class MacPointer
             if (content==0) return 5;
             var items=Sources(content);
             using var output=new BinaryWriter(Console.OpenStandardOutput(),Encoding.UTF8);
-            int index=DesktopCapture.ChooseClient(output,items.Select(w=>w.Title).ToArray());
+            int index=DesktopCapture.ChooseClient(output,items.Select(w=>w.Title).ToArray(),i =>
+            {
+                var source=items[i];
+                return new LivePinTarget.Identity((nint)source.Id,(uint)source.Pid,0,
+                    (int)Math.Round(source.Width),(int)Math.Round(source.Height));
+            });
             if (index<0) return 0;
             var selected=items[index];
             if (!StillVisible(selected)) return 3;

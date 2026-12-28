@@ -175,7 +175,20 @@ public partial class SaveWindow
                     Group("FlyPin  " + typeof(SaveWindow).Assembly.GetName().Version?.ToString(3) +
                         "  ·  " + System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
                     Info("截图、置顶和复拍对照。开发者 RoamerFly");
-                    ActionRow("版本更新", "从链接更新…", () => host.ShowPackageLink(view));
+                    var check = new Button { Content = "检查更新…", MinWidth = 120, Classes = { "accent" } };
+                    check.Click += async (_, _) =>
+                    {
+                        string? version = null;
+                        await Run(async () => version = await host.ShowClassicUpdate(view));
+                        if (version == null || !view.IsVisible || host.closed) return;
+                        await Apply();
+                        if (view.IsVisible || host.closed) return;
+                        // Wait for the settings modal owner to be restored before
+                        // asking the host to prepare its second confirmation.
+                        await Task.Yield();
+                        host.CheckPortableUpdate(false, version);
+                    };
+                    Row("版本更新", check);
                     ActionRow("检查本地签名清单和完整包", "离线更新", () => host.ShowOfflinePackage(view));
                     ActionRow("录屏、音频与文字识别组件", "检查与修复", () => host.ShowRuntimeRepair(view));
                     Link("开发者", "RoamerFly", "https://github.com/RoamerFly");

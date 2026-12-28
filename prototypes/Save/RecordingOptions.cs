@@ -24,6 +24,7 @@ internal sealed class RecordingOptions : Window
     internal string? Camera => camera.SelectedIndex > 0 ? cameras[camera.SelectedIndex-1] : null;
     internal int Corner => corner.SelectedIndex;
     internal bool Clicks => cues.IsChecked == true;
+    internal bool SupportsCommands { get; }
     internal string? FastPath { get; private set; }
     internal Func<Task<string?>>? ChooseQuickPath { private get; set; }
     internal Func<Task>? PreparePattern { get; set; }
@@ -39,7 +40,12 @@ internal sealed class RecordingOptions : Window
         system.IsEnabled = canSystem;
         mic.IsEnabled = canMic;
         cues.IsEnabled = canSample;
-        ToolTip.SetTip(cues, canSample ? "仅记录选区内的点击。按键提示可手动插入。" : "此录制源不支持自动采集点击事件。");
+        SupportsCommands = canSample && DesktopCapture.RecordingClicks.SupportsShortcuts();
+        if (SupportsCommands) cues.Content = "显示点击和快捷键提示";
+        ToolTip.SetTip(cues, SupportsCommands
+            ? "仅显示选区内点击，以及与选区相交的前台窗口中的常用快捷键和导航键。普通输入不显示，暂停时停用。"
+            : canSample ? "仅显示选区内的点击。按键提示可在标注面板手动插入。"
+            : "此录制源请在标注面板手动插入点击和按键提示。");
         var output = new RecordingAudioPicker.Choices(devices,true,null);
         var input = new RecordingAudioPicker.Choices(devices,false,null);
         output.Box.Name = "systemAudioDevice";

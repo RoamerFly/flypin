@@ -76,6 +76,7 @@ internal static class RecordingToolbar
         int corner = settings.Corner;
         string? fastPath = settings.FastPath;
         bool showClicks = settings.Clicks;
+        bool showCommands = settings.SupportsCommands;
         var sound = new Button { Width = 138, IsVisible = false, Height = 30, Padding = new(3,0), FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center };
         bool muted = false, micLost = false, outputLost = false, routing = false;
@@ -190,6 +191,7 @@ internal static class RecordingToolbar
         AttachInline();
         using var sampler = new DesktopCapture.RecordingClicks(area, region, previewSize,
             (point, right) => ink.Timeline.Insert(clock.Frame, point, right, null),
+            label => ink.Timeline.Insert(clock.Frame, null, false, label),
             message => { showClicks = false; Hint(message); });
         resizeCallback = StopForResize;
         frame.Dispose();
@@ -392,6 +394,7 @@ internal static class RecordingToolbar
                     corner = retry.Corner;
                     fastPath = retry.FastPath;
                     showClicks = retry.Clicks;
+                    showCommands = retry.SupportsCommands;
                     SetMode();
                     if (!compact) bar.Show();
                     await Start();
@@ -551,7 +554,7 @@ internal static class RecordingToolbar
                 ink.Transition(false, recording);
                 content.IsEnabled = true;
                 if (!completed.Task.IsCompleted) inline?.Suspend(false);
-                if (recording && showClicks && !completed.Task.IsCompleted) sampler.Start();
+                if (recording && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
                 sound.IsEnabled = source >= 2;
                 if (resized && !completed.Task.IsCompleted)
                     Dispatcher.UIThread.Post(StopForResize);

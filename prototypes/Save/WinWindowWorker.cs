@@ -6,13 +6,22 @@ namespace FlyPin.Desktop;
 
 internal static partial class DesktopCapture
 {
-    internal static int ChooseClient(BinaryWriter output,string[] labels)
+    internal static int ChooseClient(BinaryWriter output,string[] labels,Func<int,LivePinTarget.Identity?> identify)
     {
         var names=JsonSerializer.SerializeToUtf8Bytes(labels);
         output.Write(names.Length);
         output.Write(names);
         output.Flush();
-        return int.TryParse(Console.ReadLine(),out int n) && n>=0 && n<labels.Length ? n : -1;
+        string? request=Console.ReadLine();
+        if (request?.StartsWith("snap ",StringComparison.Ordinal)==true)
+        {
+            // The worker independently enumerated eligible windows. A stale
+            // identity cannot fall back to a similar title or screen location.
+            for (int i=0;i<labels.Length;i++)
+                if (identify(i) is { Process: > 0 } candidate && candidate.Request==request) return i;
+            return -1;
+        }
+        return int.TryParse(request,out int n) && n>=0 && n<labels.Length ? n : -1;
     }
 
     internal static bool ReadArea(string request,int fullWidth,int fullHeight,
@@ -102,7 +111,11 @@ internal static partial class DesktopCapture
                 return true;
             },0)) return 2;
             using var output=new BinaryWriter(Console.OpenStandardOutput(),Encoding.UTF8);
-            int index=ChooseClient(output,choices.Select(item=>item.Label).ToArray());
+            int index=ChooseClient(output,choices.Select(item=>item.Label).ToArray(),i =>
+            {
+                var source=choices[i].Window;
+                return new LivePinTarget.Identity(source.Handle,source.Process,source.Thread,source.Width,source.Height);
+            });
             if (index<0) return 0;
             var selected=choices[index].Window;
             if (Describe(selected.Handle)!=selected) return 3;

@@ -20,11 +20,22 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: osx-arm64
+            runner: xcode-27
+            package: true
+            mac: 'base workbench access save-layout pin scroll history tray cards'
+            installed: 'F07-english,F07-chinese,F07-tables,F07-codes,F05-history,F03-conflicts'
+          - rid: osx-x64
+            runner: macos-15-intel
+            package: true
+            mac: 'history tray cards'
+            installed: 'F07-english,F07-chinese,F07-tables,F07-codes,F05-history,F03-conflicts'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: false
-            x11: 'pin scroll history'
-            wayland: 'pin scroll history'
+            package: true
+            x11: 'tray cards'
+            wayland: 'tray cards'
+            installed: 'deb-ocr,deb-codes,deb-paste,deb-review,deb-conflict'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -87,6 +98,18 @@ jobs:
           for step in {1..80}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
           dbus-run-session -- python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
+      - name: Check installed package features
+        if: always() && !cancelled() && matrix.installed && matrix.package
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_CASES: ${{ matrix.installed }}
+          FLYPIN_MAC_CASES: ${{ matrix.installed }}
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-acceptance.sh "$RID"
+          else
+            bash scripts/ci/mac-acceptance.sh "$RID"
+          fi
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -94,6 +117,7 @@ jobs:
           name: classic-proof-${{ matrix.rid }}
           path: |
             artifacts/parity/
+            artifacts/acceptance/
             artifacts/ci-macos-evidence/
             artifacts/ci-linux-evidence/
           retention-days: 7

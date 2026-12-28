@@ -44,7 +44,7 @@ internal sealed partial class RegionPicker
                 regionAction!(RegionAction.Ocr);
                 confirm(selected);
             }
-            else Focus();
+            else if (!passive) Focus();
         }
         catch (OperationCanceledException) when (selectionToken.IsCancellationRequested) { }
         catch (Exception error)

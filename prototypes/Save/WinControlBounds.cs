@@ -103,7 +103,6 @@ internal static partial class DesktopCapture
             }
             catch (COMException) { } // A single invalidated element should not discard siblings.
         }
-
     }
 
     private static bool SameSnapWindow(SnapWindow window)

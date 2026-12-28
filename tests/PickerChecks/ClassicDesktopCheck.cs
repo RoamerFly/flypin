@@ -49,7 +49,9 @@ internal sealed class ClassicDesktopCheck : Application
                     "access" => host.CheckAccessAndMedia(app),
                     "save-layout" => host.CheckSaveLayout(app),
                     "drag" => RegionPicker.CheckNativeDrag(app),
+                    "tray" => host.CheckTraySets(app),
                     "history" => host.CheckHistoryLayers(),
+                    "cards" => host.CheckMediaBranch("cards"),
                     "pin" => host.CheckMediaBranch("pin"),
                     "scroll" => host.CheckMediaBranch("scroll"),
                     null or "base" => host.CheckClassic(app),
@@ -174,6 +176,81 @@ internal sealed partial class RegionPicker
 
 public partial class SaveWindow
 {
+    internal async Task CheckTraySets(IClassicDesktopStyleApplicationLifetime app)
+    {
+        void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);
+        using var pixels=new SKBitmap(200,120,SKColorType.Bgra8888,SKAlphaType.Premul);
+        pixels.Erase(SKColors.Teal);
+        for(int i=0;i<3;i++) PinSelection(pixels,new PixelRect(30+i*250,80,200,120),[],null);
+        await Task.Delay(190);
+        NativeMenuItem[] Menu() => BuildClassicTrayMenu().Items.OfType<NativeMenuItem>().Where(x=>x.IsVisible).ToArray();
+        NativeMenuItem[] List() => Menu().Single(x=>x.Header=="当前贴图（3）").Menu!.Items.OfType<NativeMenuItem>().ToArray();
+        var all=Menu().Where(item=>item is not NativeMenuItemSeparator).Select(item=>item.Header??string.Empty).ToList();
+        File.WriteAllLines(Path.Combine(ClassicDesktopCheck.Root,"tray.txt"),all);
+        Check(all.IndexOf("检查与修复组件…")==all.IndexOf("配置…")+1 &&
+            all.IndexOf("检查更新…")==all.IndexOf("检查与修复组件…")+1 &&
+            all[^2]=="使用说明" && all[^1]=="退出 FlyPin" &&
+            all.IndexOf("截图并复制")<all.IndexOf("截图历史…"),"F10-06 tray action order and maintenance");
+        ToggleTrayPin(pins[1],false);
+        Check(List().Select(i=>i.IsChecked).SequenceEqual(new[]{true,false,true}),"F10-07 visibility checkmarks on 3 pins");
+        ChangePinSet(null,"A");
+        ShowPinSet(null);
+        Check(pins.All(p=>!p.IsVisible) && Menu().Any(x=>x.Header=="显示全部贴图"),"F10-07 mixed visibility hides all");
+        ShowPinSet(null);
+        Check(pins.All(p=>p.IsVisible),"F10-07 show all");
+        ToggleTrayPin(pins[0],false);
+        ToggleTrayPin(pins[2],false);
+        ChangePinSet(null,"B");
+        ShowPinSet("A");
+        Check(List().Select(i=>i.IsChecked).SequenceEqual(new[]{true,false,true}),"F10-07 switch to visible group A");
+        ChangePinSet("B","second");
+        ShowPinSet("second");
+        var menu=Menu().Single(i=>i.Header=="贴图组").Menu!;
+        Check(List().Select(i=>i.IsChecked).SequenceEqual(new[]{false,true,false}) &&
+              menu.Items.OfType<NativeMenuItem>().Single(i=>i.Header=="重命名贴图组").Menu!.Items.Count==2,
+              "F04-26 rename and switch to B");
+        MoveToGroup(pins[0],"second");
+        ChangePinSet("second",null);
+        Check(pins.Count==3 && pins[0].Groups.Length==0 && pins[2].Groups.SequenceEqual(new[]{"A"}),
+            "F04-26 moving replaces original group and removing a group keeps pins");
+        ShowPinSet(null);
+        ShowPinSet(null);
+        foreach(var pin in pins.ToArray()) pin.Close();
+        await Task.Delay(130);
+        Check(pins.Count==0 && closedPins.Count>0,"F10-10 isolated closed pins ready");
+        var bounds=new PixelRect(0,0,1280,800);
+        var sample=new PixelRect(40,40,200,120);
+        var space=new RegionSpace(bounds,bounds.Size,[bounds],ReviewAnchor.CurrentBackend);
+        var history=Path.Combine(Portable.Data,"history");
+        bool[] State() => [LegacyReview.Scan(history,CancellationToken.None).Item1.Count!=0,
+            RegionHistory.Load(Portable.Data,space).Areas.Length!=0,File.Exists(LegacyReview.BaselinePath),closedPins.Count>0];
+        await LegacyReview.SaveLimit(Portable.Data,12);
+        await LegacyReview.SaveLimit(Portable.Data,12,true);
+        for(int target=-1;target<4;target++)
+        {
+            var initial=State();
+            if (!initial[0]) await LegacyReview.Archive(Portable.Data,pixels,null,CancellationToken.None);
+            if (!initial[1]) await RegionHistory.Remember(Portable.Data,space.Entry(sample));
+            if (!initial[2]) await LegacyReview.SaveBaseline(LegacyReview.Scan(history,CancellationToken.None)
+                .Item1.Single().WorkbenchData().Seed,null,CancellationToken.None);
+            if(!State().All(x=>x)) throw new IOException("Missing individual store before " + target);
+            ClearLocalHistory();
+            await Task.Delay(90);
+            var window=app.Windows.Single(w=>w.Title=="清除本地记录");
+            var fields=window.GetVisualDescendants().OfType<CheckBox>().ToArray();
+            var button=window.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="清除所选记录");
+            if (fields.Length!=4 || button.IsEnabled) throw new IOException("History choices not empty");
+            fields[Math.Max(target,0)].IsChecked=true;
+            if(!button.IsEnabled) throw new IOException("Cannot clear chosen group");
+            if (target<0) window.Close(false);
+            else button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for(int i=0;i<100 && (CaptureDialog!=null || target>=0 && State()[target]);i++) await Task.Delay(20);
+            if (target<0) await Task.Delay(140);
+            Check(State().SequenceEqual(Enumerable.Range(0,4).Select(i=>i!=target)),
+                target<0 ? "F10-10 cancel has no effect" : "F10-10 only selected store cleared " + target);
+        }
+    }
+
     internal async Task CheckHistoryLayers()
     {
         void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);
@@ -245,7 +322,8 @@ public partial class SaveWindow
     {
         Show();
         await Task.Delay(170);
-        if (suite=="pin") await CheckClassicPin(ClassicDesktopCheck.Root);
+        if (suite=="cards") await CheckCardsAndJoin(ClassicDesktopCheck.Root);
+        else if (suite=="pin") await CheckClassicPin(ClassicDesktopCheck.Root);
         else await CheckClassicScroll(ClassicDesktopCheck.Root);
     }
 

@@ -93,7 +93,8 @@ internal sealed class LocalWindowCast : ILiveWindow
 
     private bool reviewFrames;
 
-    internal static async Task<LocalWindowCast?> Open(Window owner,CancellationToken cancel,bool review=false)
+    internal static async Task<LocalWindowCast?> Open(Window owner,CancellationToken cancel,bool review=false,
+        LivePinTarget? target=null)
     {
         if (OperatingSystem.IsMacOS()) MacPointer.CheckLiveAccess();
         var cast=new LocalWindowCast { reviewFrames=review };
@@ -110,9 +111,19 @@ internal sealed class LocalWindowCast : ILiveWindow
             var names=JsonSerializer.Deserialize<string[]>(data);
             if (names==null || names.Length==0) throw new IOException("没有可共享的可见窗口。");
             using var until=CancellationTokenSource.CreateLinkedTokenSource(cancel,cast.Revoked);
-            int index=await Choose(owner,names,until.Token,review);
-            if (index<0 || until.IsCancellationRequested) return null;
-            await cast.worker.StandardInput.WriteLineAsync(index.ToString());
+            string request;
+            if (target != null)
+            {
+                if (review) throw new IOException("复拍需要重新选择窗口。");
+                request=target.Window.Request;
+            }
+            else
+            {
+                int index=await Choose(owner,names,until.Token,review);
+                if (index<0 || until.IsCancellationRequested) return null;
+                request=index.ToString();
+            }
+            await cast.worker.StandardInput.WriteLineAsync(request);
             selected=true;
             return cast;
         }

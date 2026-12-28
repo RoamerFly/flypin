@@ -8,6 +8,10 @@ namespace FlyPin.Desktop;
 // Desktop units and capture pixels may differ on Retina and portal screenshots.
 internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRect Selection, string Backend, string? Shape = null)
 {
+    // Live targets are transient. The XML representation never serializes
+    // a native handle or restores authorization from a previous process.
+    internal LivePinTarget? ActiveWindow { get; init; }
+
     internal static string CurrentBackend => DesktopCapture.UsesPortal ? "portal" :
         OperatingSystem.IsMacOS() ? "mac" : OperatingSystem.IsWindows() ? "win" : "x11";
     private const string Moved = "屏幕布局、缩放或截图来源已变化，请使用重新框选。";

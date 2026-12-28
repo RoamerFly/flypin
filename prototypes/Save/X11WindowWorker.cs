@@ -106,7 +106,15 @@ internal static partial class DesktopCapture
             }
             finally { if (children!=0) XFree(children); }
             using var output=new BinaryWriter(Console.OpenStandardOutput(),Encoding.UTF8);
-            int index=ChooseClient(output,windows.Select(item=>item.Label).ToArray());
+            uint expectedOwner=0;
+            nint ownerAtom=XInternAtom(d,"_NET_WM_PID",1);
+            int index=ChooseClient(output,windows.Select(item=>item.Label).ToArray(),i =>
+            {
+                nint client=windows[i].Id;
+                expectedOwner=X11Owner(d,client,ownerAtom);
+                return Viewable(d,client,out var details)
+                    ? new LivePinTarget.Identity(client,expectedOwner,0,details.Width,details.Height) : null;
+            });
             if (index<0) return 0;
             nint selected=windows[index].Id;
             XSync(d,0);
@@ -121,7 +129,8 @@ internal static partial class DesktopCapture
             byte[] bytes=[];
             while (Console.ReadLine() is { } request)
             {
-                if (!Viewable(d,selected,out var info) || Lost(d,selected)) return 3;
+                if (!Viewable(d,selected,out var info) || Lost(d,selected) ||
+                    expectedOwner!=0 && X11Owner(d,selected,ownerAtom)!=expectedOwner) return 3;
                 bool review=request=="review-frame";
                 if (review)
                 {

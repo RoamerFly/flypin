@@ -14,6 +14,11 @@ public partial class SaveWindow
             Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
             throw new IOException("Expected Windows editor with recording support");
         Folder.Text = folder;
+        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_SHORTCUT_CUES") == "1")
+        {
+            CheckRecordingCommands(folder);
+            return;
+        }
         if (RecordingToolbar.MissingWindowsComponent() is string missing)
         {
             Record.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

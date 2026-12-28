@@ -84,6 +84,6 @@ public partial class QuestionWindow
             else await dialog.ShowDialog(this);
         }
         catch (Exception) { if (!closed) Status.Text = "无法打开未完成回答，请稍后重试。"; }
-        finally { configuring = false; if (!closed) Draft.Focus(); }
+        finally { configuring = false; if (!closed) FocusDraft(); }
     }
 }

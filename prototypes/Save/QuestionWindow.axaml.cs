@@ -11,6 +11,7 @@ namespace FlyPin.Desktop;
 public partial class QuestionWindow : Window
 {
     private readonly SaveWindow? editor;
+    private readonly FullscreenFocus? foreground;
     private readonly List<(ChatImage Data, Bitmap Preview)> pending = [];
     private ChatConnection? connection;
     private CancellationTokenSource? running;
@@ -25,8 +26,7 @@ public partial class QuestionWindow : Window
         SaveWindow.ConfigureEditor(Draft);
         SaveWindow.ConfigureEditor(SharedRules);
         PositionChat();
-        PrepareForeground();
-        if (OperatingSystem.IsWindows()) Win32Properties.AddWndProcHookCallback(this, MouseActivate);
+        foreground = new FullscreenFocus(this,SetPassive,BlockEditorActivation);
         Status.Text = "请先设置模型连接，连接后问答截图会自动发送。";
         LoadInstructions();
         SharedRules.Text = instructions;
@@ -55,7 +55,6 @@ public partial class QuestionWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
-            if (OperatingSystem.IsWindows()) Win32Properties.RemoveWndProcHookCallback(this, MouseActivate);
             captureRequest?.Cancel();
             running?.Cancel();
             ClearImages();
@@ -178,7 +177,8 @@ public partial class QuestionWindow : Window
             panel.Children.Add(new TextBlock { Text = (image.Vertical ? "竖长图" : "横长图") + $" · {image.Tiles.Count} 段",
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
         panel.Children.Add(new TextBlock { Text = "×", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-        var button = new Button { Content = panel, Height = 40, Padding = new Thickness(4,2) };
+        var button = new Button { Content = panel, Height = 40, Padding = new Thickness(4,2),
+            Focusable = ShowActivated };
         ToolTip.SetTip(button, $"原图 {source.Width} × {source.Height}，点击移除");
         button.Click += (_, _) =>
         {
@@ -244,23 +244,17 @@ public partial class QuestionWindow : Window
         }
     }
 
-    private static bool FullscreenFront()
-    {
-        try
-        {
-            if (!OperatingSystem.IsLinux()) return ForegroundFullscreen.IsActive();
-            if (DesktopCapture.UsesPortal) return false;
-            using var monitor = new X11Fullscreen();
-            return monitor.IsActive();
-        }
-        catch (Exception) { return false; }
-    }
+    private static bool FullscreenFront() => ForegroundFullscreen.KeepFocus();
 
-    internal void PrepareForeground()
+    internal void PrepareForeground() => foreground?.Prepare();
+
+    private void SetPassive(bool passive)
     {
-        bool passive = FullscreenFront();
-        ShowActivated = !passive;
         PasteDraft.IsVisible = passive;
+        Draft.Focusable = SharedRules.Focusable = !passive;
+        foreach (var button in new[] { Latest,Connect,Send,Again,Reset,PasteDraft,PasteImage,Add,
+            Rules,Skip,Enqueue,InterruptedReply,Earlier,Later,CopyAll }.Concat(Attachments.Children.OfType<Button>()))
+            button.Focusable = !passive;
     }
 
     internal void RestoreForeground()
@@ -275,18 +269,11 @@ public partial class QuestionWindow : Window
         if (ShowActivated && IsVisible) Draft.Focus();
     }
 
-    private nint MouseActivate(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
+    private bool BlockEditorActivation()
     {
-        if (message != 0x21) return 0; // WM_MOUSEACTIVATE
-        PrepareForeground();
-        if (ShowActivated) return 0;
-        handled = true;
-        if (Draft.IsPointerOver || SharedRules.IsPointerOver)
-        {
-            Status.Text = "全屏中可粘贴追问，退出全屏后可直接输入。";
-            return 4; // MA_NOACTIVATEANDEAT
-        }
-        return 3; // MA_NOACTIVATE
+        if (!Draft.IsPointerOver && !SharedRules.IsPointerOver) return false;
+        Status.Text = "全屏中可粘贴追问，退出全屏后可直接输入。";
+        return true;
     }
 
     private void PasteFollowup(object? sender, RoutedEventArgs e) => PasteAttachment(null, e);

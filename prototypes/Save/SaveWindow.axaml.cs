@@ -745,6 +745,7 @@ public partial class SaveWindow : Window
                 bool quick = false;
                 PinMark[] annotations = [];
                 RegionAction? selectedAction = null;
+                LivePinTarget? snapWindow = null;
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;
                 refreshedFrame?.Dispose();
@@ -762,7 +763,9 @@ public partial class SaveWindow : Window
                     annotated: ordinary ? value => annotations = value : null,
                     primary: attachment != null ? RegionAction.Ask : RegionAction.Copy,
                     refreshed: ordinary && cast == null && !DesktopCapture.UsesPortal ?
-                        value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null)
+                        value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
+                    liveTarget: ordinary && cast == null && !DesktopCapture.UsesPortal && attachment == null
+                        ? value => snapWindow = value : null)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
@@ -815,7 +818,7 @@ public partial class SaveWindow : Window
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
-                            historyPage: layers?.HistoryPage);
+                            historyPage: layers?.HistoryPage, snapWindow:snapWindow);
                     }
                     else
                     {
@@ -846,9 +849,14 @@ public partial class SaveWindow : Window
                 {
                     if (restore && !IsVisible)
                     {
-                        Show();
-                        Activate();
-                        previousFocus?.Focus();
+                        bool passive = ForegroundFullscreen.KeepFocus();
+                        ShowActivated = !passive;
+                        try
+                        {
+                            Show();
+                            if (!passive) { Activate(); previousFocus?.Focus(); }
+                        }
+                        finally { ShowActivated = true; }
                     }
                     if (!selection.IsCancellationRequested && delivery != null)
                     {
@@ -863,7 +871,7 @@ public partial class SaveWindow : Window
     private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record, WindowCast? cast, bool windowsPattern = false,
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
-        RegionPicker.HistoryPageInfo? historyPage = null)
+        RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null)
     {
         if (record)
         {
@@ -901,7 +909,11 @@ public partial class SaveWindow : Window
             captured = RenderSelectedPixels(part, shape, marks ?? []);
             var frameSize = new PixelSize(frame.Width, frame.Height);
             if (!nested) anchor = new ReviewAnchor(ReviewAnchor.ImageArea(area,frameSize),frameSize,r,
-                ReviewAnchor.CurrentBackend,shape?.Encode());
+                ReviewAnchor.CurrentBackend,shape?.Encode())
+            {
+                ActiveWindow = shape == null && historyPage == null && directAction == RegionAction.Edit
+                    ? snapWindow : null
+            };
         }
         string? warning = request?.Remembered == false ? "未能记住自定义截图设置。" : null;
         if (historyPage != null) anchor = historyPage.Anchor;

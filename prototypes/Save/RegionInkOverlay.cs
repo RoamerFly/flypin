@@ -98,7 +98,7 @@ internal sealed partial class RegionPicker
         if (!inkMode) ink.Cancel();
         ink.Tool = inkMode ? tool!.Value : PinTool.Select;
         RefreshInk();
-        Focus();
+        if (!passive) Focus();
     }
 
     private bool TryGrip(PointerPressedEventArgs e, PixelRect box, Rect bounds)
@@ -146,9 +146,17 @@ internal sealed partial class RegionPicker
         return true;
     }
 
+    private const string PassiveTextHint = "全屏中可用鼠标标注，退出全屏后可输入文字。";
+
     private void StartText(MarkPoint point, string? previous)
     {
         if (ink == null || recalled is not PixelRect box) return;
+        if (passive)
+        {
+            layerWarning = PassiveTextHint;
+            InvalidateVisual();
+            return;
+        }
         editingLabel = previous != null;
         textPoint = point;
         var area = ContentRect();
@@ -192,7 +200,7 @@ internal sealed partial class RegionPicker
         textLayer.Children.Remove(editor);
         layerWarning = null;
         RefreshInk();
-        Focus();
+        if (!passive) Focus();
         return true;
     }
 

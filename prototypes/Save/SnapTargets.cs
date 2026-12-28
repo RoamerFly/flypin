@@ -67,7 +67,7 @@ internal sealed class SnapTargets
                 targets[root] = new(-1,default);
             }
         }
-        if (notice != null || targets.Count == 0) windows.Clear();
+        if (targets.Count == 0) windows.Clear();
         return new(targets,area,frame,elements,windows) { controlNotice = notice };
     }
 
@@ -81,7 +81,8 @@ internal sealed class SnapTargets
     // Called on the picker thread. A window change supersedes the old query.
     internal async Task LoadControls(PixelPoint point,Action refresh)
     {
-        if (windows.Count == 0) return;
+        if (windows.Count == 0 || controlNotice != null ||
+            OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("NO_AT_BRIDGE") == "1") return;
         int root = Elements ? Match(point).Client : -1;
         if (pendingRoot == root) return;
         CancelControls();
@@ -127,6 +128,14 @@ internal sealed class SnapTargets
             if (!Elements) break;
         }
         return (chosen,client);
+    }
+
+    internal LivePinTarget? LiveTarget(PixelPoint point, PixelRect region)
+    {
+        int root = Match(point).Client;
+        if (root < 0 || !windows.TryGetValue(root,out var window) || boxes[root].Rect.Intersect(region) != region)
+            return null;
+        return LivePinTarget.FromHit(window,map,region);
     }
 
     internal PixelRect? Hit(SKBitmap image, PixelPoint point)

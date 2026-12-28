@@ -4,11 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
 
-// Button state only. No hooks, keyboard state, click log or system-wide service.
-// The UI creates this sampler only on request, and only during active capture.
+// Enabled only on request, during active capture. Also routes explicitly
+// enabled presentation commands through the fixed shortcut list.
 internal static partial class DesktopCapture
 {
-    internal sealed class RecordingClicks : IDisposable
+    internal sealed partial class RecordingClicks : IDisposable
     {
         [DllImport("user32")] private static extern short GetAsyncKeyState(int button);
 
@@ -16,18 +16,21 @@ internal static partial class DesktopCapture
         private readonly PixelRect area, region;
         private readonly PixelSize frame;
         private readonly Action<PixelPoint, bool> clicked;
+        private readonly Action<string> shortcut;
         private readonly Action<string> failed;
+        private PixelRect? shortcutTarget;
         private nint display, root;
         private int previous;
         private bool primed;
 
         internal RecordingClicks(PixelRect area, PixelRect region, PixelSize frame,
-            Action<PixelPoint, bool> clicked, Action<string> failed)
+            Action<PixelPoint, bool> clicked, Action<string> shortcut, Action<string> failed)
         {
             this.area = area;
             this.region = region;
             this.frame = frame;
             this.clicked = clicked;
+            this.shortcut = shortcut;
             this.failed = failed;
             timer.Tick += (_, _) => Sample();
         }
@@ -43,9 +46,10 @@ internal static partial class DesktopCapture
             return new PixelPoint(x - region.X, y - region.Y);
         }
 
-        internal void Start()
+        internal void Start(PixelRect? commandsIn)
         {
             if (timer.IsEnabled) return;
+            shortcutTarget = commandsIn != null && SupportsShortcuts() ? commandsIn : null;
             primed = false;
             timer.Start();
             Sample();
@@ -87,6 +91,7 @@ internal static partial class DesktopCapture
                 int pressed = primed ? buttons & ~previous : 0;
                 primed = true;
                 previous = buttons;
+                if (shortcutTarget is { } target && CommandCue(target) is string label) shortcut(label);
                 if (pressed == 0) return;
                 if (pointer == null) throw new IOException("未取得鼠标位置。");
                 if (Map(area, region, frame, pointer.Value) is PixelPoint point)
@@ -103,6 +108,8 @@ internal static partial class DesktopCapture
         internal void Stop()
         {
             timer.Stop();
+            shortcutTarget = null;
+            commands.Reset();
             if (display != 0)
             {
                 XCloseDisplay(display);
