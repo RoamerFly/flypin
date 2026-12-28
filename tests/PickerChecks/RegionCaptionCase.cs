@@ -23,8 +23,11 @@ internal sealed partial class RegionPicker
         try
         {
             p.UpdateActionBar();
-            await Task.Delay(110);
-            window.UpdateLayout();
+            // Wait for the initial native layout and queued focus events. A
+            // delayed first macOS render can otherwise cancel a simulated hover.
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout,
+                Avalonia.Threading.DispatcherPriority.Background);
+            await Snap(window,"before-hover");
             var bar = p.Child!;
             var a = p.toolButtons[RegionAction.Arrow];
             var s = p.toolButtons[RegionAction.Save];
@@ -38,8 +41,15 @@ internal sealed partial class RegionPicker
             Check(p.hoverDelay?.Interval==TimeSpan.FromMilliseconds(280) && p.hoverCaption==null,
                 "F01-21 captions deferred by 280ms");
             p.BeginCaption(a);
-            await Task.Delay(380);
-            var tip = p.hoverCaption ?? throw new IOException("F01-21 missing deferred caption");
+            // Preserve the exact product delay; wait for delivery rather than
+            // assuming a new dispatcher can service its first timer within 100ms.
+            var limit = System.Diagnostics.Stopwatch.StartNew();
+            while (p.hoverCaption == null && p.hoverTarget == a && limit.ElapsedMilliseconds < 3000)
+                await Task.Delay(30);
+            var tip = p.hoverCaption ?? throw new IOException(
+                $"F01-21 missing deferred caption, target={p.hoverTarget?.Tag}, timer={p.hoverDelay?.IsEnabled}, " +
+                $"elapsed={limit.ElapsedMilliseconds}, enabled={a.IsEffectivelyEnabled}, visible={a.IsEffectivelyVisible}, " +
+                $"strip={bar.Bounds}, screen={p.ContentRect()}");
             Check(p.hoverTarget==a && tip.Box.Y==bar.Bounds.Bottom+6 &&
                 Math.Abs(tip.Box.Center.X-a.TranslatePoint(new Point(17,17),p)!.Value.X)<.1,
                 "F01-21 recent hover wins, centered below strip with six pixel gap");
