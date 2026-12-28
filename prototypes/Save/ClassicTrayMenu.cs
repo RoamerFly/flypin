@@ -23,7 +23,7 @@ public partial class SaveWindow
         icon.ToolTipText = hint;
         DispatcherTimer.RunOnce(() =>
         {
-            if (tray == icon && icon.ToolTipText == hint) icon.ToolTipText = "FlyPin · 截图与贴图";
+            if (tray == icon && icon.ToolTipText == hint) icon.ToolTipText = "FlyPin · 截图与复拍";
         }, TimeSpan.FromSeconds(6));
     }
 
@@ -98,6 +98,17 @@ public partial class SaveWindow
         catch (Exception error) { if (!closed) await ShowDesktopNotice(error.Message,"组件检查与修复"); }
     }
 
+    private void ToggleTrayShortcuts(bool pause)
+    {
+        if (!GlobalF1.IsVisible) return;
+        var target = pause ? PauseFullscreen : GlobalF1;
+        target.IsChecked = target.IsChecked != true;
+        RefreshTrayShortcuts();
+    }
+
+    private Action? refreshTrayShortcuts;
+    private void RefreshTrayShortcuts() => refreshTrayShortcuts?.Invoke();
+
     private NativeMenu BuildClassicTrayMenu()
     {
         var menu = new NativeMenu();
@@ -128,8 +139,8 @@ public partial class SaveWindow
         KeyItem(4, "关闭全部贴图", CloseAllPins);
         var toggle = Add("隐藏全部贴图", () => ShowPinSet(null));
         Split();
-        var disable = Add("禁用全局快捷键", () => GlobalF1.IsChecked = GlobalF1.IsChecked != true);
-        var pause = Add("全屏时暂停快捷键", () => PauseFullscreen.IsChecked = PauseFullscreen.IsChecked != true);
+        var disable = Add("禁用全局快捷键", () => ToggleTrayShortcuts(false));
+        var pause = Add("全屏时暂停快捷键", () => ToggleTrayShortcuts(true));
         disable.ToggleType = pause.ToggleType = MenuItemToggleType.CheckBox;
         var retry = Add(RetryShortcutLabel, () => TrayMessage(RetryShortcuts()));
         var interact = Add("退出全部贴图的鼠标穿透", () =>
@@ -150,7 +161,7 @@ public partial class SaveWindow
         if (PortableLaunch.Managed) Add("回退到旧版…", () => CheckPortableUpdate(true));
         Add("使用说明", OpenClassicHelp);
         Add("退出 FlyPin", Close, exit: true);
-        void Refresh()
+        void RefreshKeys()
         {
             conflict.Header = shortcutError ?? "";
             conflict.IsVisible = !string.IsNullOrEmpty(shortcutError);
@@ -159,12 +170,19 @@ public partial class SaveWindow
                 var chord = bindings.Where(x => x.Value == id).Select(x => x.Key.ToString()).FirstOrDefault();
                 entry.Item.Header = chord == null ? entry.Name : entry.Name + "    " + chord;
             }
-            keys[3].Item.IsEnabled = closedPins.Count != 0;
-            keys[4].Item.IsEnabled = toggle.IsEnabled = list.IsEnabled = pins.Count != 0;
-            toggle.Header = pins.Any(p => p.IsVisible) ? "隐藏全部贴图" : "显示全部贴图";
             disable.IsChecked = GlobalF1.IsChecked != true;
             pause.IsChecked = PauseFullscreen.IsChecked == true;
             disable.IsEnabled = pause.IsEnabled = retry.IsEnabled = GlobalF1.IsVisible;
+        }
+        // Some native menu exporters cache the menu until a property changes.
+        // Refresh on successful edits too, not just the next NeedsUpdate event.
+        refreshTrayShortcuts = RefreshKeys;
+        void Refresh()
+        {
+            RefreshKeys();
+            keys[3].Item.IsEnabled = closedPins.Count != 0;
+            keys[4].Item.IsEnabled = toggle.IsEnabled = list.IsEnabled = pins.Count != 0;
+            toggle.Header = pins.Any(p => p.IsVisible) ? "隐藏全部贴图" : "显示全部贴图";
             interact.IsVisible = pins.Any(p => !p.IsHitTestVisible);
             list.Header = $"当前贴图（{pins.Count}）";
             list.Menu!.Items.Clear();

@@ -140,7 +140,9 @@ public partial class SaveWindow
 
         // Only touched files participate. Validate first and reverse completed
         // writes in reverse order if a registration, shortcut or write fails.
-        private async Task Commit()
+        private Task Commit() => CommitPreferences(LoginStartup.Set);
+
+        private async Task CommitPreferences(Action<bool> setLogin)
         {
             var old = original;
             var next = draft;
@@ -197,7 +199,7 @@ public partial class SaveWindow
                 }
                 if (old.SaveFolder != next.SaveFolder)
                     undo.Push(host.history.UpdateWithUndo(h => h.LastFolder = next.SaveFolder));
-                if (unavailable.GetValueOrDefault("login") == null) Change(old.Login, next.Login, LoginStartup.Set);
+                if (unavailable.GetValueOrDefault("login") == null) Change(old.Login, next.Login, setLogin);
                 if (unavailable.GetValueOrDefault("menu") == null) Change(old.FileMenu, next.FileMenu, FileManagerIntegration.Set);
                 if (unavailable.GetValueOrDefault("documents") == null) Change(old.Documents, next.Documents, enabled => FileManagerIntegration.Documents(enabled));
                 if (unavailable.GetValueOrDefault("privacy") == null) Change(old.Privacy, next.Privacy, enabled => DesktopWindowPrivacy.Set(view, enabled));

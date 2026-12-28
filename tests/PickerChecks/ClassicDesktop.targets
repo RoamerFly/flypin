@@ -8,5 +8,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)ClassicDesktopCheck.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionKeysCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TiffCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionRecallCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RegionMouseCase.cs" />
   </ItemGroup>
 </Project>

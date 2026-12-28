@@ -45,9 +45,15 @@ internal sealed class ClassicDesktopCheck : Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
                 var suite = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") switch
                 {
+                    "pin-detail" => host.VerifyPinInteraction(Root),
+                    "region-tools" => host.VerifyRegionTools(Root),
+                    "settings-detail" => host.VerifySettingsInteraction(Root),
                     "keys" => RegionPicker.CheckRestoredKeys(app,timeout.Token),
                     "tiff" => host.RunDesktopCase(Root,timeout.Token),
                     "history-admin" => host.CheckHistoryManagement(),
+                    "retention" => host.VerifyRetention(app,timeout.Token),
+                    "mouse" => RegionPicker.CheckMouseRoutes(),
+                    "recall" => host.VerifyRecall(app,timeout.Token),
                     "details" => host.CheckVisualDetails(app),
                     "scroll-behavior" => host.CheckScrollingDetails(),
                     "gallery" => host.CheckVisualGallery(app),

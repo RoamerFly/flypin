@@ -16,7 +16,20 @@ public readonly record struct MarkPoint(float X, float Y);
 
 public sealed record PinLabel(string Text, int Size, int Orientation, int Style, int Shape, int Opacity)
 {
+    // Keep the integer value for readers of older editable documents. A new
+    // optional field retains subpixel text sizes without changing badge sizes.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? PreciseSize { get; init; }
+    [JsonIgnore] public float EffectiveSize => PreciseSize ?? Size;
+    public PinLabel WithSize(float pixels)
+    {
+        int rounded = checked((int)MathF.Round(pixels));
+        return this with { Size = rounded, PreciseSize = rounded == pixels ? null : pixels };
+    }
+
     public bool Valid(PinTool tool) => Size >= 8 && Size <= (tool == PinTool.Number ? 96 : 128) &&
+        (PreciseSize == null || tool != PinTool.Number && PreciseSize is >= 8 and <= 128 &&
+            MathF.Round(PreciseSize.Value) == Size) &&
         Orientation is >= 0 and <= 7 && Style is >= 0 and <= 2 && Shape is >= 0 and <= 2 &&
         Opacity is >= 5 and <= 100 && Text is { Length: > 0 and <= 2048 } && !string.IsNullOrWhiteSpace(Text);
 

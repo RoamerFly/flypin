@@ -18,52 +18,15 @@ public partial class SaveWindow
             Report("请用选择工具单击要编辑的标注。");
             return;
         }
-        int index = model.Selected;
-        var mark = model.Marks[index];
-        var panel = new StackPanel { Margin = new Thickness(16,12), Spacing = 10 };
-        var dialog = new Window { Title = "编辑标注", Width = 402, SizeToContent = SizeToContent.Height,
-            CanResize = false, Content = panel, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        void Row(string name, Control editor)
+        if (!model.CanEditStyle)
         {
-            var row = new Grid { ColumnDefinitions = new("104,*"), MinHeight = 36 };
-            Place(row,ClassicText(name));
-            Place(row,editor,1);
-            panel.Children.Add(row);
+            Report("此标注没有可调整的样式。");
+            return;
         }
-        var color = new TextBox { Text = $"#{mark.Color & 0xffffff:X6}" };
-        if (mark.Tool != PinTool.Mosaic) Row("颜色",color);
-        var width = new NumericUpDown { Minimum = 1, Maximum = 128, Value = mark.Width, FormatString = "0" };
-        Row(mark.Tool == PinTool.Mosaic ? "方块大小" : "线宽",width);
-        var size = new NumericUpDown { Minimum = 8, Maximum = 96, Value = mark.Label?.Size ?? 16, FormatString = "0" };
-        if (mark.Label != null) Row("字号",size);
-        var status = ClassicText("");
-        panel.Children.Add(status);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        var cancel = ClassicButton("取消", () => dialog.Close(false));
-        cancel.IsCancel = true;
-        var ok = ClassicButton("确定", () =>
+        try
         {
-            var hex = color.Text?.Trim().TrimStart('#');
-            if (hex?.Length != 6 || !uint.TryParse(hex,NumberStyles.HexNumber,CultureInfo.InvariantCulture,out var rgb)
-                || width.Value == null || size.Value == null)
-            {
-                status.Text = "请输入六位十六进制颜色和有效尺寸。";
-                return;
-            }
-            if (board != model || model.Selected != index || model.Marks[index] != mark)
-            {
-                dialog.Close(false);
-                return;
-            }
-            var next = mark with { Color = 0xff000000u | rgb, Width = (int)width.Value };
-            if (mark.Label != null) next = next with { Label = mark.Label with { Size = (int)size.Value } };
-            if (mark == next) { dialog.Close(false); return; }
-            if (!model.Replace(next)) { status.Text = "当前标注不支持此尺寸。"; return; }
-            dialog.Close(true);
-        },true);
-        ok.IsDefault = true;
-        buttons.Children.Add(cancel); buttons.Children.Add(ok); panel.Children.Add(buttons);
-        try { if (await ShowCapturableDialog<bool>(dialog,this)) CommitBoard(true); }
+            if (await EditAnnotationStyle(this,model,()=>board == model)) CommitBoard(true);
+        }
         catch (Exception error) { Report(error.Message); }
     }
 

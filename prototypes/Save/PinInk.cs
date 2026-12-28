@@ -22,12 +22,16 @@ internal sealed partial class PinWindow
     private int activeMark = -1;
     private int arrowStyle;
     private bool altCopy;
-    private const KeyModifiers CopyModifiers = KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt;
+    private KeyModifiers CopyModifiers => editingForSave
+        ? KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt : KeyModifiers.Alt;
     private PinTool tool;
     private int thickness = DesktopTheme.BoxWidth;
     private int blockSize = DesktopTheme.MosaicSize, factor = 2;
     private PinTool StyleTarget => activeMark>=0 ? marks[activeMark].Tool : tool;
     private uint inkColor = DesktopTheme.InkColor;
+    private sealed record InkChoice(uint Color,int Thickness,int Arrow,int Block,int Factor,int Font,
+        int Badge,int NumberStyle,int Shape,int Opacity);
+    private readonly Dictionary<PinTool,InkChoice> inkChoices = new();
     private Action? refreshTools;
     private bool Editing => editingForSave || palette?.IsOpen == true;
     private const int MaxInkBytes = 8*1024*1024;
@@ -153,6 +157,7 @@ internal sealed partial class PinWindow
     {
         if (palette==null || animation!=null || IsLive) return false;
         bool command = (e.KeyModifiers & (KeyModifiers.Control|KeyModifiers.Meta))!=0;
+        if (!editingForSave && e.KeyModifiers==KeyModifiers.None && e.Key==Key.Y) return false;
         if (!editingForSave && e.Key==Key.Space && !command) EditInk(!Editing);
         else if (!editingForSave && e.Key==Key.H && !command) HideInk();
         else if (!Editing) return false;
@@ -201,7 +206,20 @@ internal sealed partial class PinWindow
     {
         CancelStroke();
         activeMark=-1;
-        if (tool != next)
+        if (!editingForSave)
+        {
+            // An existing mark edits only that mark. Each drawing tool keeps
+            // its own palette selection for subsequent strokes on this pin.
+            var choice = inkChoices.GetValueOrDefault(next) ?? new InkChoice(
+                next switch { PinTool.Cover=>0xff000000, PinTool.HighlightBox=>0xff55ff7f, _=>DesktopTheme.InkColor },
+                next switch {
+                    PinTool.Arrow=>DesktopTheme.ArrowWidth,
+                    PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve=>DesktopTheme.PenWidth,
+                    _=>DesktopTheme.BoxWidth
+                },0,DesktopTheme.MosaicSize,2,Math.Clamp((int)Math.Round(DesktopTheme.TextPixels),8,128),16,0,0,45);
+            (inkColor,thickness,arrowStyle,blockSize,factor,fontSize,badgeSize,numberStyle,numberShape,watermarkOpacity)=choice;
+        }
+        else if (tool != next)
             thickness = next switch
             {
                 PinTool.Arrow => DesktopTheme.ArrowWidth,
@@ -226,13 +244,25 @@ internal sealed partial class PinWindow
 
     private void UpdateStyle(bool color)
     {
-        if (activeMark<0) return;
+        if (activeMark<0)
+        {
+            if (!editingForSave)
+                inkChoices[tool] = new(inkColor,thickness,arrowStyle,blockSize,factor,fontSize,badgeSize,
+                    numberStyle,numberShape,watermarkOpacity);
+            return;
+        }
         int index=activeMark;
         var next=marks.ToArray();
-        next[index]=color ? next[index] with { Color=inkColor } :
-            next[index].Label is { } label ? next[index] with { Label=NewLabel(label.Text,label.Orientation) } :
-            next[index] with { Width=StyleTarget==PinTool.Mosaic ? blockSize : thickness, Factor=factor,
-                ArrowStyle=StyleTarget==PinTool.Arrow ? arrowStyle : next[index].ArrowStyle };
+        var current = next[index];
+        next[index] = color ? current with { Color=inkColor } :
+            current.Label is { } label ? current with { Label=StyleTarget == PinTool.Number
+                ? label.WithSize(badgeSize) with { Style=numberStyle, Shape=numberShape }
+                : (label.Size==fontSize ? label : label.WithSize(fontSize)) with {
+                    Opacity=StyleTarget==PinTool.Watermark ? watermarkOpacity : label.Opacity } } :
+            current with { Width=StyleTarget==PinTool.Mosaic ? blockSize : thickness,
+                Factor=StyleTarget==PinTool.Magnify ? factor : current.Factor,
+                ArrowStyle=StyleTarget==PinTool.Arrow ? arrowStyle : current.ArrowStyle };
+        if (next[index]==current) return;
         CommitInk(next);
         activeMark=index;
         refreshTools?.Invoke();
@@ -287,6 +317,17 @@ internal sealed partial class PinWindow
         UpdateStyle(false);
     }
 
+    private void ReadSelectedStyle()
+    {
+        var mark = marks[activeMark];
+        inkColor=mark.Color;
+        if (mark.Tool==PinTool.Arrow) arrowStyle=mark.ArrowStyle;
+        if (mark.Label is { } label) LoadStyle(label);
+        if (mark.Tool==PinTool.Mosaic) blockSize=mark.Width;
+        else thickness=mark.Width;
+        if (mark.Tool==PinTool.Magnify) factor=mark.Factor;
+    }
+
     private void AddInk(Grid host,List<MenuItem> menu)
     {
         editInk = new MenuItem { Header="标注", InputGesture=new KeyGesture(Key.Space), IsVisible=animation==null };
@@ -317,12 +358,7 @@ internal sealed partial class PinWindow
                 preview.InvalidateVisual();
                 if (activeMark<0) { refreshTools?.Invoke(); return; }
                 altCopy=e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-                inkColor=marks[activeMark].Color;
-                if (StyleTarget==PinTool.Arrow) arrowStyle=marks[activeMark].ArrowStyle;
-                if (marks[activeMark].Label is { } label) LoadStyle(label);
-                if (StyleTarget==PinTool.Mosaic) blockSize=marks[activeMark].Width;
-                else thickness=marks[activeMark].Width;
-                if (StyleTarget==PinTool.Magnify) factor=marks[activeMark].Factor;
+                ReadSelectedStyle();
                 refreshTools?.Invoke();
                 if (e.ClickCount == 2 && StyleTarget is PinTool.Text or PinTool.Watermark)
                 {

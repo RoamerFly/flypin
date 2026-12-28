@@ -78,11 +78,15 @@ public partial class SaveWindow
         }, DispatcherPriority.Render);
     }
 
-    private async void CommitBoard(bool changed)
+    private async void CommitBoard(bool changed) => await CommitBoardEdits(changed);
+
+    private async Task CommitBoardEdits(bool changed)
     {
         ClearGesture();
         if (!changed || board == null || editingInk || closed || source == null) return;
         var model = board;
+        bool changedExclusions = workbenchAfter != null && !editorMarks.Where(m => m.Tool == PinTool.Ignore)
+            .SequenceEqual(model.Marks.Where(m => m.Tool == PinTool.Ignore));
         editingInk = true;
         try
         {
@@ -90,6 +94,8 @@ public partial class SaveWindow
             if (board != model) return;
             appliedMarks = editorMarks;
             if (baselineStored) await SaveStoredEdits();
+            if (changedExclusions && board == model && workbenchAfter is { } after)
+                await UpdateIgnoredDifferences(model,after);
         }
         catch (Exception error)
         {
@@ -97,6 +103,24 @@ public partial class SaveWindow
             if (!closed) Report("无法修改标注。" + error.Message);
         }
         finally { editingInk = false; }
+    }
+
+    // Recompute only after an exclusion is added, moved, removed or undone.
+    // Keep the canvas editable instead of replacing it with the split viewer.
+    private async Task UpdateIgnoredDifferences(RegionInk model,byte[] after)
+    {
+        var active = source;
+        var repeated = repeatedAt;
+        bool Current() => !closed && board == model && source == active && workbenchAfter == after;
+        try
+        {
+            var (seed,marks) = await BuildWorkbenchSeed(workbenchNote?.Text ?? "");
+            if (!Current()) return;
+            var count = await Task.Run(() => new ReviewDiff(seed.Baseline,after,marks,repeated,CancellationToken.None)
+                .Regions([],CancellationToken.None).Length);
+            if (Current()) Report(count == 0 ? "未检出显著差异。" : $"复拍图有 {count} 处变化。");
+        }
+        catch (Exception error) { if (Current()) Report("无法重新比较。" + error.Message); }
     }
 
     private MarkPoint? ToSource(Point p, bool clamp)

@@ -264,10 +264,10 @@ internal sealed partial record LegacyReview(string Path, string Note, bool Retak
         PinLabel? label = null;
         if (tool is PinTool.Text or PinTool.Watermark or PinTool.Number)
         {
-            int pixels = tool == PinTool.Number ? Int("NumberSize", 14) :
-                checked((int)Math.Round((double?)mark.Element("TextSize") ?? 16.603));
-            label = new((string?)mark.Element("Text") ?? "", pixels, Int("NumberOrientation", 0),
-                Int("NumberStyle", 0), Int("NumberShape", 0), Int("OpacityPercent", 45));
+            float pixels = tool == PinTool.Number ? Int("NumberSize", 14) :
+                (float?)mark.Element("TextSize") ?? 16.603f;
+            label = new PinLabel((string?)mark.Element("Text") ?? "", 14, Int("NumberOrientation", 0),
+                Int("NumberStyle", 0), Int("NumberShape", 0), Int("OpacityPercent", 45)).WithSize(pixels);
         }
         var result = new PinMark(tool, color, width, points) { Label = label, Factor = Int("Magnification", 2),
             ArrowStyle = tool == PinTool.Arrow ? Int("ArrowStyle", 0) : 0 };

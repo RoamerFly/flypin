@@ -126,6 +126,7 @@ public partial class SaveWindow
         registration = GlobalShortcut.Bind(this,key,() => {
             if (closed || registration == null || registered.GetValueOrDefault(key) != registration ||
                 !bindings.TryGetValue(key,out int action)) return;
+            if (EditingShortcut) return;
             if (ShouldPause) { RefreshShortcut(); return; }
             InvokeShortcut(action);
         });
@@ -174,7 +175,7 @@ public partial class SaveWindow
     {
         if (closed || !GlobalF1.IsVisible || DesktopCapture.UsesPortal)
             return "请使用系统快捷键命令。";
-        if (GlobalF1.IsChecked != true) return "全局快捷键已关闭。请先在主窗口勾选启用。";
+        if (GlobalF1.IsChecked != true) return "全局快捷键已关闭。请在托盘取消勾选“禁用全局快捷键”。";
         if (bindings.Count == 0) return "尚未设置快捷键。请先设置并保存。";
         int previous = registered.Count;
         try
@@ -203,22 +204,7 @@ public partial class SaveWindow
             x11Fullscreen?.Dispose();
             x11Fullscreen = null;
         }
-        if (!enabled || shortcutsPaused)
-        {
-            ReleaseBindings();
-            retryAt = 0;
-        }
-        else if (registered.Count != bindings.Count && (retryNow || Environment.TickCount64 >= retryAt))
-        {
-            foreach (var key in bindings.Keys)
-            {
-                if (registered.ContainsKey(key)) continue;
-                try { registered.Add(key,RegisterBinding(key)); }
-                catch (Exception) { /* Keep unrelated shortcuts active and retry only missing keys. */ }
-            }
-            retryAt = Environment.TickCount64 + 2000;
-        }
-        bool conflict = enabled && !shortcutsPaused && registered.Count != bindings.Count;
+        bool conflict = SyncBindings(enabled, shortcutsPaused, retryNow, RegisterBinding);
         if (watch || conflict)
         {
             if (!fullscreenTimer.IsEnabled) fullscreenTimer.Start();
@@ -232,23 +218,39 @@ public partial class SaveWindow
             if (error != null || Message.Text == shortcutError) Report(error ?? "");
             shortcutError = error;
         }
+        RefreshTrayShortcuts();
         ToolTip.SetTip(GlobalF1,(error ?? (shortcutsPaused ? "退出全屏后自动恢复。" : "")) + "右键可设置或重新注册快捷键。Ctrl+, 打开设置。");
         return !conflict || registered.Count > 0;
     }
 
+    private bool SyncBindings(bool enabled, bool paused, bool retryNow,
+        Func<ShortcutBinding, GlobalShortcut> register)
+    {
+        if (!enabled || paused)
+        {
+            ReleaseBindings();
+            retryAt = 0;
+            return false;
+        }
+        if (registered.Count != bindings.Count && (retryNow || Environment.TickCount64 >= retryAt))
+        {
+            foreach (var key in bindings.Keys)
+            {
+                if (registered.ContainsKey(key)) continue;
+                try { registered.Add(key, register(key)); }
+                catch (Exception) { /* Retain unrelated keys and retry missing bindings only. */ }
+            }
+            retryAt = Environment.TickCount64 + 2000;
+        }
+        return registered.Count != bindings.Count;
+    }
+
     private void ChangeShortcut(object? sender, RoutedEventArgs e)
     {
+        // Even if every key is occupied, keep the explicit user preference.
+        // The timer and the tray retry command can restore it once available.
         retryAt = 0;
-        if (!RefreshShortcut())
-        {
-            GlobalF1.IsCheckedChanged -= ChangeShortcut;
-            try { GlobalF1.IsChecked = false; }
-            finally { GlobalF1.IsCheckedChanged += ChangeShortcut; }
-            string? message = shortcutError;
-            RefreshShortcut();
-            Report(message ?? "无法注册快捷键。");
-            return;
-        }
+        RefreshShortcut();
         if (shortcutError == null) Report("");
         WriteSwitch("global-f1", GlobalF1.IsChecked == true, "全局 F1");
     }

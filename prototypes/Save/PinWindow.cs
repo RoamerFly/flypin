@@ -21,6 +21,22 @@ internal sealed partial class PinWindow : Window
     internal Action<PinWindow>? QuickPin;
     private Bitmap? bitmap;
     private readonly Action<string> report;
+    // All destinations receive an immutable PNG snapshot, never the moving
+    // selection or the disposable bitmap backing this window.
+    private sealed record ImageActions(Func<Window,byte[],Task> Copy,Action<PinWindow,byte[]> Recognize,
+        Func<PinWindow,byte[],int?,Task> Translate);
+    private ImageActions photo = new(PublishBitmap,
+        (pin,png) => new OcrWindow(SkiaSharp.SKImage.FromEncodedData(png),0) { Archive=pin.Archive }.Show(pin),
+        async (pin,png,language) =>
+        {
+            if (pin.SessionOwner is { } host) await host.TranslatePin(pin,png,pin.Archive,language);
+            else
+            {
+                var dialog = new LanguageWindow("", () => SkiaSharp.SKBitmap.Decode(png)
+                    ?? throw new IOException("无法读取贴图快照。"), null, pin.Archive);
+                await dialog.ShowDialog(pin);
+            }
+        });
     private readonly MenuItem keep = new() { Header = "重启后保留" };
     private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private double zoom;
@@ -70,7 +86,7 @@ internal sealed partial class PinWindow : Window
         {
             var read = new MenuItem { Header = "识别" };
             recognize.Click += (_, _) => {
-                try { new OcrWindow(SkiaSharp.SKImage.FromEncodedData(Png()), 0) { Archive = this.Archive }.Show(this); }
+                try { photo.Recognize(this,Png()); }
                 catch (Exception ex) { report(ex.Message); }
             };
             read.Items.Add(recognize);
@@ -81,14 +97,7 @@ internal sealed partial class PinWindow : Window
                 try
                 {
                     if (pen != null || cropping != null) throw new IOException("请先结束绘制或裁剪。");
-                    var png = Png();
-                    if (SessionOwner is { } host) await host.TranslatePin(this, png, Archive, language);
-                    else
-                    {
-                        var dialog = new LanguageWindow("", () => SkiaSharp.SKBitmap.Decode(png)
-                            ?? throw new IOException("无法读取贴图快照。"), null, Archive);
-                        await dialog.ShowDialog(this);
-                    }
+                    await photo.Translate(this,Png(),language);
                 }
                 catch (Exception error) { if (!exiting) report("无法打开翻译与提取。" + error.Message); }
                 finally { if (!exiting) translate.IsEnabled = true; }
@@ -149,7 +158,16 @@ internal sealed partial class PinWindow : Window
             ContextMenu = new ContextMenu { ItemsSource = menu }
         };
         Content = view;
-        view.ContextMenu.Opening += (_, _) => PopulateGroups();
+        view.ContextMenu.Opening += (_, _) =>
+        {
+            PopulateGroups();
+            if (cropMenu != null) cropMenu.IsEnabled = !IsLive;
+            if (effectsMenu != null) effectsMenu.IsEnabled = !IsLive;
+        };
+        ScalingChanged += (_,_) =>
+        {
+            if (!editingForSave && shadowEnabled) view.BoxShadow = PinGlow(RenderScaling);
+        };
         WireView(view);
         KeyDown += (_, e) => {
             if (editingForSave)
@@ -268,8 +286,8 @@ internal sealed partial class PinWindow : Window
         int longest = Math.Max(size.Width, size.Height);
         zoom = Math.Clamp(scale, 1.0 / longest, Math.Min(8, 32768.0/longest));
         double dpi = RenderScaling;
-        Width = Math.Max(1, Math.Round(size.Width * zoom * dpi)) / dpi + 2 * (1 + ShadowPadding);
-        Height = Math.Max(1, Math.Round(size.Height * zoom * dpi)) / dpi + 2 * (1 + ShadowPadding);
+        Width = (Math.Max(1, Math.Round(size.Width * zoom * dpi)) + 2 * InsetPixels(dpi)) / dpi;
+        Height = (Math.Max(1, Math.Round(size.Height * zoom * dpi)) + 2 * InsetPixels(dpi)) / dpi;
         ScheduleSave();
     }
 
@@ -416,7 +434,8 @@ internal sealed partial class PinWindow : Window
         throughPreference = true;
         SaveLayout();
         StartExitBar();
-        report("已开启鼠标穿透。使用贴图边缘按钮或托盘菜单退出。");
+        report(DesktopCapture.UsesPortal ? "已开启鼠标穿透。请从托盘菜单退出。" :
+            "已开启鼠标穿透。使用贴图边缘按钮或托盘菜单退出。");
     }
 
     internal SaveWindow.ArchiveTicket? Archive { get; set; }
@@ -424,7 +443,7 @@ internal sealed partial class PinWindow : Window
     internal async Task CopyBitmap()
     {
         var png = bitmap == null ? ExportSnapshot(PinOutput.View).Png : Png();
-        await PublishBitmap(this, png);
+        await photo.Copy(this, png);
         Archive?.SavePng(ArchiveTrigger.Copy, png);
     }
 
@@ -687,15 +706,27 @@ public partial class SaveWindow
     {
         var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
         var items = (await clipboard.TryGetFilesAsync())?.ToArray();
+        string[]? paths = null;
         if (items is { Length: > 0 })
         {
-            string[] paths;
             try
             {
                 paths = items.Select(i => i.TryGetLocalPath()).OfType<string>()
                     .Where(Path.IsPathFullyQualified).ToArray();
             }
             finally { foreach (var item in items) item.Dispose(); }
+        }
+        await PastePinContent(paths,async ()=>await clipboard.TryGetBitmapAsync(),
+            async ()=>await clipboard.TryGetTextAsync(),testDirectory);
+    }
+
+    // Read lower-priority clipboard formats lazily. File managers often
+    // advertise the same item as a file, a thumbnail and a text path.
+    private async Task PastePinContent(string[]? paths,Func<Task<Bitmap?>> readImage,
+        Func<Task<string?>> readText,string? testDirectory=null)
+    {
+        if (paths != null)
+        {
             if (closed) return;
             if (testDirectory != null && paths.Any(p => Path.GetDirectoryName(p) != testDirectory))
                 throw new IOException("Unexpected clipboard file location");
@@ -707,11 +738,11 @@ public partial class SaveWindow
             return;
         }
         if (testDirectory != null) throw new IOException("Clipboard did not contain files");
-        var image = await clipboard.TryGetBitmapAsync();
+        var image = await readImage();
         if (image == null)
         {
             if (closed) return;
-            var text = await clipboard.TryGetTextAsync();
+            var text = await readText();
             if (closed) return;
             if (string.IsNullOrEmpty(text)) { Report("请先复制图片、文字或文件。"); return; }
             AddPin(new PinWindow(text, Report));

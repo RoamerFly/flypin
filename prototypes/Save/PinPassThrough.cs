@@ -53,17 +53,8 @@ internal sealed partial class PinWindow
         {
             try
             {
-                if (!IsVisible || WindowState == WindowState.Minimized)
-                {
-                    exitBar?.Hide();
-                    return;
-                }
                 DesktopCapture.Displays(Screens, out var cursor);
-                var hit = cursor is { } p && new PixelRect(Position, PixelSize.FromSize(ClientSize,RenderScaling)).Contains(p);
-                if (!hit && dragOffset == null && exitBar?.IsPointerOver != true) { exitBar?.Hide(); return; }
-                if (exitBar == null) CreateExitBar();
-                PlaceExitBar();
-                if (!exitBar!.IsVisible) exitBar.Show(this);
+                UpdateExitBar(cursor);
             }
             catch (Exception error)
             {
@@ -74,15 +65,30 @@ internal sealed partial class PinWindow
         exitHover.Start();
     }
 
+    private void UpdateExitBar(PixelPoint? cursor)
+    {
+        if (!IsVisible || WindowState == WindowState.Minimized || IsHitTestVisible)
+        {
+            exitBar?.Hide();
+            return;
+        }
+        bool hit = cursor is { } p && new PixelRect(Position,PixelSize.FromSize(ClientSize,RenderScaling)).Contains(p);
+        if (!hit && dragOffset == null && exitBar?.IsPointerOver != true) { exitBar?.Hide(); return; }
+        if (exitBar == null) CreateExitBar();
+        PlaceExitBar();
+        if (!exitBar!.IsVisible) exitBar.Show(this);
+    }
+
     private void PlaceExitBar()
     {
         if (exitBar == null || (Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen) return;
         var area = screen.WorkingArea;
         int width = (int)Math.Round(exitBar.Width * screen.Scaling);
         int height = (int)Math.Round(exitBar.Height * screen.Scaling);
-        int y = Position.Y - height;
-        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * RenderScaling);
-        exitBar.Position = new PixelPoint(Math.Clamp(Position.X, area.X, Math.Max(area.X,area.Right-width)),
+        int inset = (int)Math.Round(ShadowPadding*RenderScaling);
+        int y = Position.Y + inset - height;
+        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * RenderScaling) - inset;
+        exitBar.Position = new PixelPoint(Math.Clamp(Position.X + inset, area.X, Math.Max(area.X,area.Right-width)),
             Math.Clamp(y, area.Y, Math.Max(area.Y,area.Bottom-height)));
     }
 
@@ -91,6 +97,7 @@ internal sealed partial class PinWindow
         var grip = new TextBlock { Text = "⠿", Width = 27, VerticalAlignment = VerticalAlignment.Stretch,
             TextAlignment = TextAlignment.Center, Padding = new Thickness(0,6), Cursor = new Cursor(StandardCursorType.SizeAll),
             IsEnabled = !locked && !DesktopCapture.UsesPortal };
+        Avalonia.Automation.AutomationProperties.SetName(grip,"拖动贴图");
         var done = new Button { Content = "退出鼠标穿透", Padding = new Thickness(8,4),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
         var panel = new DockPanel { Children = { grip, done } };

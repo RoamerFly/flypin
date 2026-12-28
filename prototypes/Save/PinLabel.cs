@@ -27,11 +27,13 @@ internal sealed partial record PinMark
         bool number=Tool==PinTool.Number;
         var color=Avalonia.Media.Color.FromUInt32(Color);
         var ink=new SolidColorBrush(color,LabelOpacity);
-        IBrush contrast=BlackContrast ? Brushes.Black : Brushes.White;
-        var face=new Typeface(FontFamily.Default,weight:number ? FontWeight.Bold : FontWeight.Normal);
+        IBrush contrast=BlackContrast ? new SolidColorBrush(Avalonia.Media.Color.FromRgb(27,35,33)) : Brushes.White;
+        var family=number ? new FontFamily("Segoe UI, Arial, sans-serif") :
+            new FontFamily("Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC");
+        var face=new Typeface(family,weight:number || Tool==PinTool.Watermark ? FontWeight.Bold : FontWeight.Normal);
         var text=new FormattedText(label.Text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
-            face,label.Size,number && label.Shape!=1 ? contrast : ink);
-        var size=number ? new Size(Math.Max(label.Size*2,Math.Ceiling(text.Width+label.Size*.6)),label.Size*2)
+            face,label.EffectiveSize,number && label.Shape!=1 ? contrast : ink);
+        var size=number ? new Size(Math.Max(label.Size*2,Math.Ceiling(label.Size*(.8*label.Text.Length+.6))),label.Size*2)
             : new Size(Math.Ceiling(text.WidthIncludingTrailingWhitespace)+4,Math.Ceiling(text.Height)+4);
         if (size.Width>16384 || size.Height>16384 || size.Width*size.Height>16777216)
             throw new IOException("文字区域过大，请减小字号或拆分标注。");

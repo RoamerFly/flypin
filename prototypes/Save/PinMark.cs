@@ -28,7 +28,7 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
             float w=Math.Abs(a.X-b.X)/2, h=Math.Abs(a.Y-b.Y)/2;
             if (x>w+reach || y>h+reach) return false;
             if (Samples || Tool is PinTool.Spotlight or PinTool.Cover or PinTool.HighlightBox) return true;
-            if (Tool==PinTool.Box || w==0 || h==0) return x>=w-reach || y>=h-reach;
+            if (Tool is PinTool.Box or PinTool.Ignore || w==0 || h==0) return x>=w-reach || y>=h-reach;
             return Math.Abs(MathF.Sqrt(x*x/(w*w)+y*y/(h*h))-1)*Math.Min(w,h)<=reach;
         }
         if (Tool==PinTool.Curve && Points.Length>2)
@@ -203,6 +203,10 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
         };
         switch (Tool)
         {
+            case PinTool.Pen when Points.Length==2 && start==end:
+                paint.Style = SKPaintStyle.Fill;
+                canvas.DrawCircle(start.X,start.Y,StrokeWidth*.5f,paint);
+                break;
             case PinTool.Magnify:
             case PinTool.Box: canvas.DrawRect(rect,paint); break;
             case PinTool.Ellipse: canvas.DrawOval(rect,paint); break;

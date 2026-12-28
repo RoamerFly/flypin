@@ -34,7 +34,7 @@ internal sealed partial record LegacyReview
         if (mark.Tool == PinTool.Arrow) xml.Add(new XElement("ArrowStyle",mark.ArrowStyle));
         if (mark.Tool == PinTool.Magnify) xml.Add(new XElement("Magnification",mark.Factor));
         if (mark.Label is { } label)
-            xml.Add(new XElement("Text",label.Text), new XElement("TextSize",label.Size),
+            xml.Add(new XElement("Text",label.Text), new XElement("TextSize",label.EffectiveSize),
                 new XElement("NumberSize",label.Size), new XElement("NumberOrientation",label.Orientation),
                 new XElement("NumberShape",label.Shape), new XElement("NumberStyle",label.Style),
                 new XElement("OpacityPercent",label.Opacity));

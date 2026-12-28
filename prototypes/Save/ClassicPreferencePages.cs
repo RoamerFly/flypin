@@ -20,7 +20,12 @@ public partial class SaveWindow
 
         internal void Open(string? initial = null)
         {
-            original = ReadPreferences();
+            OpenDraft(ReadPreferences(), initial);
+        }
+
+        private void OpenDraft(PreferenceDraft preferences, string? initial)
+        {
+            original = preferences;
             draft = original.Copy();
             foreach (string name in Sections)
             {
@@ -34,7 +39,15 @@ public partial class SaveWindow
             view.ResetButton.Click += async (_, _) => await Run(async () =>
             {
                 if (!await host.ConfirmPreference(view, "恢复默认", "恢复 FlyPin 的默认偏好？点击应用设置后生效。", "恢复默认")) return;
-                draft = new PreferenceDraft();
+                // A reset changes preferences, not authorization. Retain only
+                // the original service accounts, never half-edited endpoints.
+                draft = new PreferenceDraft
+                {
+                    Translation = original.Translation with { Custom = false, Language = 0 },
+                    VisionAddress = original.VisionAddress,
+                    VisionKey = original.VisionKey,
+                    Model = original.VisionAddress.Length == 0 ? "" : original.Model
+                };
                 loadedFromXml = false;
                 pendingColor = null;
                 Display(page);
@@ -102,6 +115,12 @@ public partial class SaveWindow
                     if (DesktopWindowPrivacy.Supported) Info("默认关闭。开启后，截图、录屏和屏幕共享可能看不到 FlyPin 窗口、错误弹窗和标注。点击应用设置后生效。");
                     Switch(OperatingSystem.IsWindows() ? "登录 Windows 后启动" : "登录后启动 FlyPin",
                         draft.Login, b => draft.Login = b, unavailable["login"]);
+                    if (unavailable["login"] != null)
+                        ActionRow("处理启动项冲突或移动程序后", "重新检查", () =>
+                        {
+                            RefreshStartup(LoginStartup.Read);
+                            return Task.CompletedTask;
+                        });
                     Switch("启动时检查更新", draft.Updates, b => draft.Updates = b,
                         PortableLaunch.Managed ? null : "当前启动方式不支持自动检查更新。");
                     Switch(OperatingSystem.IsWindows() ? "在资源管理器右键菜单中显示 FlyPin" :
@@ -132,7 +151,8 @@ public partial class SaveWindow
                 case "快捷键与动作":
                     ShortcutSwitches();
                     foreach (int i in new[] { 0, 2, 5, 1, 3, 4 })
-                        Field(ShortcutProfile.Labels[i], draft.Keys[i], v => draft.Keys[i] = v.Trim(), 64);
+                        Field(i == 3 ? "恢复上次贴图" : ShortcutProfile.Labels[i], draft.Keys[i],
+                            v => draft.Keys[i] = v.Trim(), 64).Classes.Add("shortcut");
                     Info("输入 F1、Ctrl+2 等组合，留空可解除绑定。");
                     ActionRow("在系统中绑定截图、贴图等操作", DesktopCapture.UsesPortal ? "系统快捷键" : "快捷键命令",
                         () => host.ShowShortcutCommands(view));
@@ -141,19 +161,21 @@ public partial class SaveWindow
                     Group("工作台");
                     string mod = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
                     Info($"{mod}+C   复制截图\n{mod}+S   保存图片\n{mod}+Shift+S   快速保存");
-                    Info($"{mod}+Z   撤销标注　{mod}+Y   重做\nDelete   删除选中标注　Esc   取消选择或退出");
+                    Info($"{mod}+Z   撤销标注　{mod}+Y   重做　{mod}+Shift+Z   清空标注\nDelete   删除选中标注　Esc   取消选择或正在绘制的折线");
+                    Info($"{mod}+P   打印　{mod}+Shift+P   打印预览 / 分页 PDF");
                     Group("截图选区");
                     Info("按住 Alt 显示辅助线，F2 临时切换控件或整窗吸附。\nShift+C 识字，T 翻译，Q 加入问答。\nL 长截图，Shift+L 横向拼接，G 打开录屏选项。");
                     break;
                 case "鼠标":
                     Group("截图选区");
-                    string[] choices = ["无操作", "复制", "贴图", "保存", "识字", "快速保存", "取消"];
+                    string[] choices = ["无动作", "复制截图", "置顶贴图", "另存为…", "识字", "快速保存", "取消截图"];
                     Select("左键双击", choices, (int)draft.Mouse.DoubleClick,
                         i => draft.Mouse = draft.Mouse with { DoubleClick = (SelectionMouseAction)i });
                     Select("中键单击", choices, (int)draft.Mouse.MiddleClick,
                         i => draft.Mouse = draft.Mouse with { MiddleClick = (SelectionMouseAction)i });
                     Group("贴图");
                     Switch("双击关闭贴图", draft.Pins.DoubleClickCloses, b => draft.Pins = draft.Pins with { DoubleClickCloses = b });
+                    Info("中键切换原始大小与之前的视图，Shift + 滚轮可在缩略图内浏览。");
                     break;
                 case "视觉识别":
                     Services();
@@ -172,10 +194,11 @@ public partial class SaveWindow
                     ActionRow("单独管理资料迁移、待办和撤销", "管理导入", () => host.ImportProfile(view));
                     break;
                 case "关于":
-                    Group("FlyPin  " + typeof(SaveWindow).Assembly.GetName().Version?.ToString(3) +
-                        "  ·  " + System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
+                    string platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+                    string arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
+                    Group("FlyPin  " + typeof(SaveWindow).Assembly.GetName().Version?.ToString(3) + "  ·  " + platform + " " + arch);
                     Info("截图、置顶和复拍对照。开发者 RoamerFly");
-                    var check = new Button { Content = "检查更新…", MinWidth = 120, Classes = { "accent" } };
+                    var check = new Button { Content = "检查更新…", Classes = { "primary" } };
                     check.Click += async (_, _) =>
                     {
                         string? version = null;
@@ -189,21 +212,32 @@ public partial class SaveWindow
                         host.CheckPortableUpdate(false, version);
                     };
                     Row("版本更新", check);
+                    Link("开发者", "RoamerFly", DeveloperHome);
+                    Link("项目主页", "在 GitHub 打开", ProjectHome);
+                    Link("问题反馈", "查看与提交问题", ProjectHome + "/issues");
+                    Group("帮助与维护");
+                    Link("使用手册", "查看操作说明", ProjectHome + "/blob/main/manual/usage.md");
                     ActionRow("检查本地签名清单和完整包", "离线更新", () => host.ShowOfflinePackage(view));
                     ActionRow("录屏、音频与文字识别组件", "检查与修复", () => host.ShowRuntimeRepair(view));
-                    Link("开发者", "RoamerFly", "https://github.com/RoamerFly");
-                    Link("项目主页", "在 GitHub 打开", "https://github.com/RoamerFly/FlyPin");
-                    Link("使用手册", "查看操作说明", "https://github.com/RoamerFly/FlyPin/blob/main/manual/usage.md");
-                    Link("问题反馈", "查看与提交问题", "https://github.com/RoamerFly/FlyPin/issues");
                     break;
             }
+        }
+
+        private void RefreshStartup(Func<(bool Enabled, string? Unavailable)> read)
+        {
+            var state = read();
+            unavailable["login"] = state.Unavailable;
+            // The integration was disabled while unavailable. Adopt the actual
+            // external value without treating it as a requested registration.
+            if (state.Unavailable == null) original.Login = draft.Login = state.Enabled;
+            Display(page);
         }
 
         private void ShortcutSwitches()
         {
             string? reason = host.GlobalF1.IsVisible ? null : "当前桌面请通过系统快捷键绑定命令。";
             Switch("启用全局快捷键", draft.Global, b => draft.Global = b, reason);
-            Switch("全屏应用前台时暂停", draft.Pause, b => draft.Pause = b, reason);
+            Switch(page == "快捷键与动作" ? "全屏应用前台时暂停快捷键" : "全屏应用前台时暂停", draft.Pause, b => draft.Pause = b, reason);
         }
 
         private void CapturePage()
@@ -337,6 +371,12 @@ public partial class SaveWindow
         private void Row(string title, Control control)
         {
             AutomationProperties.SetName(control, title);
+            if (control is Button button && control is not ToggleButton)
+            {
+                button.Width = 188;
+                button.MinHeight = 38;
+                button.VerticalContentAlignment = VerticalAlignment.Center;
+            }
             control.VerticalAlignment = VerticalAlignment.Center;
             var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 16 };
             Grid.SetColumn(control, 1);
@@ -353,7 +393,7 @@ public partial class SaveWindow
         }
         private void Select(string title, string[] values, int index, Action<int> set)
         {
-            var select = new ComboBox { Width = 190, ItemsSource = values, SelectedIndex = index };
+            var select = new ComboBox { Width = 188, ItemsSource = values, SelectedIndex = index };
             select.SelectionChanged += (_, _) => { if (select.SelectedIndex >= 0) set(select.SelectedIndex); };
             Row(title, select);
         }
@@ -361,14 +401,14 @@ public partial class SaveWindow
             DecimalRow(title, value, min, max, n => set((int)n), "0");
         private void DecimalRow(string title, decimal value, int min, int max, Action<decimal> set, string format = "0.###")
         {
-            var input = new NumericUpDown { Width = 190, Minimum = min, Maximum = max, Increment = 1,
+            var input = new NumericUpDown { Width = 188, Minimum = min, Maximum = max, Increment = 1,
                 Value = value, FormatString = format, ClipValueToMinMax = true };
             input.ValueChanged += (_, _) => { if (input.Value is decimal n) set(n); };
             Row(title, input);
         }
         private TextBox Field(string title, string text, Action<string> set, int length, bool multiline = false, bool secret = false)
         {
-            var input = new TextBox { Width = multiline ? 320 : 260, Text = text, MaxLength = length,
+            var input = new TextBox { Width = multiline ? 320 : 188, Text = text, MaxLength = length,
                 AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap };
             if (multiline) input.Height = 140;
             if (secret) input.PasswordChar = '●';

@@ -14,9 +14,9 @@
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.navigation">
-      <Setter Property="Height" Value="31"/>
-      <Setter Property="Width" Value="148"/>
-      <Setter Property="Margin" Value="3,3,3,3.35"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Width" Value="150"/>
+      <Setter Property="Margin" Value="2"/>
       <Setter Property="Padding" Value="17,0,0,0"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Background" Value="Transparent"/>
@@ -34,8 +34,8 @@
       <Setter Property="TextElement.Foreground" Value="{DynamicResource FlyPinLight}"/>
     </Style>
     <Style Selector="Button.footer">
-      <Setter Property="Width" Value="103"/>
-      <Setter Property="Height" Value="33"/>
+      <Setter Property="Width" Value="105"/>
+      <Setter Property="Height" Value="37"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button.primary">
@@ -51,10 +51,17 @@
       <Setter Property="MinHeight" Value="35"/>
       <Setter Property="BorderBrush" Value="{DynamicResource FlyPinEdge}"/>
     </Style>
+    <Style Selector="TextBox:focus, ComboBox:focus-visible, ComboBox:pointerover">
+      <Setter Property="BorderBrush" Value="{DynamicResource FlyPinMint}"/>
+    </Style>
+    <Style Selector="Button.navigation.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource FlyPinMint}"/>
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource FlyPinAccentText}"/>
+    </Style>
     <Style Selector="TextBlock.group">
       <Setter Property="Foreground" Value="{DynamicResource FlyPinMint}"/>
       <Setter Property="FontWeight" Value="Bold"/>
-      <Setter Property="MinHeight" Value="25"/>
+      <Setter Property="MinHeight" Value="32"/>
       <Setter Property="Padding" Value="2,8,0,0"/>
     </Style>
     <Style Selector="TextBlock.hint">
@@ -82,10 +89,11 @@
     <Style Selector="Border.card">
       <Setter Property="Background" Value="{DynamicResource FlyPinPanel}"/>
       <Setter Property="MinHeight" Value="58"/>
-      <Setter Property="Padding" Value="14,10,56,10"/>
+      <Setter Property="Padding" Value="15,10"/>
+      <Setter Property="CornerRadius" Value="13"/>
     </Style>
   </Window.Styles>
-  <Grid ColumnDefinitions="185,*" RowDefinitions="80,*,56">
+  <Grid ColumnDefinitions="185,*" RowDefinitions="80,*,56" Background="{DynamicResource FlyPinPanel}">
     <Border Grid.RowSpan="3" Background="{DynamicResource FlyPinNight}">
       <ScrollViewer>
         <StackPanel Margin="12,12,4,0" HorizontalAlignment="Left">
@@ -97,10 +105,10 @@
     <Grid Grid.Column="1" Background="{DynamicResource FlyPinNight}">
       <local:AuroraSky/>
       <Border Background="{DynamicResource FlyPinNight}" Opacity=".29"/>
-      <TextBlock x:Name="Heading" FontSize="28" FontWeight="Bold" Margin="30,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Heading" FontSize="28" FontWeight="Bold" Margin="23,0" VerticalAlignment="Center"/>
     </Grid>
     <ScrollViewer x:Name="Body" Grid.Column="1" Grid.Row="1" Background="{DynamicResource FlyPinPanel}">
-      <StackPanel x:Name="Rows" Margin="22,17,22,14" Spacing="8"/>
+      <StackPanel x:Name="Rows" Margin="17,17,36,14" Spacing="8"/>
     </ScrollViewer>
     <Grid Grid.Column="1" Grid.Row="2" Margin="15,4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <TextBlock x:Name="Feedback" VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2"

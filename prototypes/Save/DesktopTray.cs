@@ -8,6 +8,7 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     private TrayIcon? tray;
+    private static DesktopAction TrayPrimaryAction => DesktopAction.Capture;
 
     internal void InstallTray()
     {
@@ -20,8 +21,8 @@ public partial class SaveWindow
             Icon = new WindowIcon(bitmap);
             var menu = BuildClassicTrayMenu();
             scrollController?.AttachMenu(menu);
-            tray = new TrayIcon { IsVisible = false, Icon = Icon, ToolTipText = "FlyPin · 截图与贴图", Menu = menu };
-            tray.Clicked += (_, _) => DispatchTray(() => ActivateEditor(true), true);
+            tray = new TrayIcon { IsVisible = false, Icon = Icon, ToolTipText = "FlyPin · 截图与复拍", Menu = menu };
+            tray.Clicked += (_, _) => DispatchTray(() => ActivateDesktop(TrayPrimaryAction), true);
             TrayIcon.SetIcons(Avalonia.Application.Current!, new TrayIcons { tray });
             tray.IsVisible = true;
             Closed += (_, _) => RemoveTray();
@@ -114,6 +115,7 @@ public partial class SaveWindow
         var app = Avalonia.Application.Current;
         if (app != null && TrayIcon.GetIcons(app)?.Contains(tray) == true)
             TrayIcon.SetIcons(app, new TrayIcons());
+        refreshTrayShortcuts = null;
         tray.Dispose();
         tray = null;
     }

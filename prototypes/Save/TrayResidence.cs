@@ -9,13 +9,18 @@ public partial class SaveWindow
 
     // Programmatic Close includes explicit tray exit and package update handoff.
     // Do not intercept those, owner shutdown, OS shutdown or child save dialogs.
+    private bool ShouldHideWorkbench(bool programmatic, WindowCloseReason reason, bool trayVisible)
+    {
+        if (programmatic || reason != WindowCloseReason.WindowClosing ||
+            pinExport || !canReactivate || !IsVisible || !trayVisible ||
+            !IsEnabled || OwnedWindows.Any(w => w.IsVisible) || CaptureDialog != null) return false;
+        try { return CloseToTrayPreference.Read(Portable.Data); }
+        catch (Exception) { return false; }
+    }
+
     private bool TryCloseToTray(WindowClosingEventArgs e)
     {
-        if (e.IsProgrammatic || e.CloseReason != WindowCloseReason.WindowClosing ||
-            pinExport || !canReactivate || !IsVisible || tray is not { IsVisible: true } ||
-            !IsEnabled || OwnedWindows.Any(w => w.IsVisible) || CaptureDialog != null) return false;
-        try { if (!CloseToTrayPreference.Read(Portable.Data)) return false; }
-        catch (Exception) { return false; }
+        if (!ShouldHideWorkbench(e.IsProgrammatic, e.CloseReason, tray is { IsVisible: true })) return false;
 
         e.Cancel = true;
         if (!OperatingSystem.IsLinux()) Hide();

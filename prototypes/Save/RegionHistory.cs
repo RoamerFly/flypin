@@ -38,29 +38,28 @@ internal sealed record RegionSpace(PixelRect Area, PixelSize Frame, PixelRect[] 
     private bool Covered(PixelRect r) => r.Box().CoveredBy(Displays.Select(d => d.Box()).ToArray());
 }
 
-internal readonly record struct RegionEntry(string Scope, PixelRect Rect, string? Shape = null)
+internal readonly record struct RegionEntry(string Scope, PixelRect Rect)
 {
-    internal StoredRegion Stored => new(Rect.Box(), Scope, Shape);
-    internal static RegionEntry From(StoredRegion item) => new(item.Scope, item.Rect.Rect(), item.Shape);
+    internal StoredRegion Stored => new(Rect.Box(), Scope);
+    internal static RegionEntry From(StoredRegion item) => new(item.Scope, item.Rect.Rect());
 }
 
-internal sealed record RegionHistory(PixelRect[] Areas, string? Notice, string?[]? Shapes = null)
+internal sealed record RegionHistory(PixelRect[] Areas, string? Notice)
 {
     internal const string FileName = RegionHistoryStore.FileName;
 
-    private static RegionHistoryStore Store(string data) => new(data);
+    private static RegionHistoryStore Store(string data) => new(data, boundsOnly: true);
 
-    internal static RegionHistory Load(string data, RegionSpace space, bool includeShapes = true)
+    internal static RegionHistory Load(string data, RegionSpace space)
     {
         try
         {
             int limit = HistorySettings.Read(data, regions: true);
             if (limit == 0) return new([], "历史选区已关闭");
             var areas = new List<PixelRect>();
-            var shapes = new List<string?>();
             foreach (var entry in Store(data).Read(limit).Select(RegionEntry.From))
-                if ((includeShapes || entry.Shape == null) && space.Local(entry) is PixelRect area) { areas.Add(area); shapes.Add(entry.Shape); }
-            return new(areas.ToArray(), areas.Count == 0 ? "当前屏幕没有可用的历史选区" : null, shapes.ToArray());
+                if (space.Local(entry) is PixelRect area) areas.Add(area);
+            return new(areas.ToArray(), areas.Count == 0 ? "当前屏幕没有可用的历史选区" : null);
         }
         catch (Exception ex) { return new([], "无法读取历史选区。" + ex.Message); }
     }

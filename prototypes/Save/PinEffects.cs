@@ -19,6 +19,7 @@ internal sealed partial class PinWindow
         foreach (int index in new[] {1,2,3,4,5,6,7,8,0})
         {
             var item = new MenuItem { Header = EffectLabels[index], InputGesture = new KeyGesture(Key.D0+index) };
+            if (index is 5 or 6) item.ToggleType = MenuItemToggleType.CheckBox;
             item.Click += (_,_) => ChangeEffect(index);
             effectsMenu.Items.Add(item);
         }
@@ -53,12 +54,13 @@ internal sealed partial class PinWindow
         ShowAdjusted(next.Render(bitmap,inkHidden ? null : marks),bitmap);
         effects = next;
         UpdateCropMenu();
-        effectsMenu!.Header = next==default ? "图像处理" : $"图像处理  ·  亮度 {next.Brightness:+0;-0;0}" +
-            (next.Gray ? "  黑白" : "") + (next.Inverse ? "  反色" : "");
+        ((MenuItem)effectsMenu!.Items[4]!).IsChecked = next.Gray;
+        ((MenuItem)effectsMenu.Items[5]!).IsChecked = next.Inverse;
     }
 
     private void ChangeEffect(int index)
     {
+        if (IsLive) return;
         try
         {
             var size = SnapshotSize;

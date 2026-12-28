@@ -55,10 +55,10 @@ internal sealed partial class PinWindow
     {
         // Width/Height are DIPs, Position is a desktop coordinate. The border
         // and glow must sit outside the selection, even on a second monitor.
-        int inset = (int)Math.Round((1 + ShadowPadding) * scale);
+        int inset = InsetPixels(scale);
         zoom = bounds.Width / (SnapshotSize.Width * scale);
-        Width = bounds.Width / scale + (1 + ShadowPadding) * 2;
-        Height = bounds.Height / scale + (1 + ShadowPadding) * 2;
+        Width = (bounds.Width + inset * 2) / scale;
+        Height = (bounds.Height + inset * 2) / scale;
         if (!DesktopCapture.UsesPortal)
             Position = new PixelPoint(bounds.X - inset, bounds.Y - inset);
     }
@@ -91,7 +91,7 @@ internal sealed partial class PinWindow
             return;
         }
         var point = e.GetPosition(this);
-        double inset = 1 + ShadowPadding;
+        double inset = InsetPixels(RenderScaling) / RenderScaling;
         double w = Width, h = Height;
         var start = Position;
         double stepSize = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .01 : .1;
@@ -104,11 +104,11 @@ internal sealed partial class PinWindow
 
     private (int X, int Y) Edge(Point at, KeyModifiers keys)
     {
-        if (locked || Editing || cropping != null || keys.HasFlag(KeyModifiers.Shift))
+        if (locked || Editing || !IsHitTestVisible || paths != null || cropping != null || keys.HasFlag(KeyModifiers.Shift))
             return default;
         int Direction(double p, double length)
         {
-            var border = 1 + ShadowPadding;
+            var border = InsetPixels(RenderScaling) / RenderScaling;
             var edge = Math.Min(6 / RenderScaling, (length - 2 * border) / 4);
             return p < border + edge ? -1 : p >= length - border - edge ? 1 : 0;
         }
@@ -117,6 +117,15 @@ internal sealed partial class PinWindow
 
     private void WireView(Border view)
     {
+        // Converting the full fractional point via PointToScreen truncates
+        // coordinates like 331.999999 at 125% scale, making a grip skip a
+        // pixel. Round the distance from the window origin instead.
+        PixelPoint GripPosition(Point at)
+        {
+            var origin = this.PointToScreen(default);
+            return new PixelPoint(origin.X + (int)Math.Round(at.X*RenderScaling),
+                origin.Y + (int)Math.Round(at.Y*RenderScaling));
+        }
         view.PointerWheelChanged += (_, e) => Wheel(e);
         view.PointerPressed += (_, e) =>
         {
@@ -124,7 +133,7 @@ internal sealed partial class PinWindow
             var at = e.GetPosition(this);
             var edge = Edge(at, e.KeyModifiers);
             if (e.ClickCount == 2 || edge == default) { BeginMoveDrag(e); return; }
-            resizing = new(e.Pointer, this.PointToScreen(at), Position, Width, Height, edge.X, edge.Y, zoom);
+            resizing = new(e.Pointer, GripPosition(at), Position, Width, Height, edge.X, edge.Y, zoom);
             e.Pointer.Capture(view);
             e.Handled = true;
         };
@@ -145,7 +154,7 @@ internal sealed partial class PinWindow
                 return;
             }
             if (grip.Pointer != e.Pointer || locked) return;
-            var p = this.PointToScreen(at);
+            var p = GripPosition(at);
             double w = grip.X == 0 ? 0 : SnapshotSize.Width, h = grip.Y == 0 ? 0 : SnapshotSize.Height;
             double delta = ((p.X-grip.Down.X)*grip.X*w + (p.Y-grip.Down.Y)*grip.Y*h) / (w*w+h*h);
             ResizeTo(Math.Clamp(grip.Zoom * RenderScaling + delta, .1, 8) / RenderScaling);

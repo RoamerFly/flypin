@@ -6,11 +6,15 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private const string ProjectHome = "https://github.com/RoamerFly/FlyPin";
+    private const string DeveloperHome = "https://github.com/RoamerFly";
+    private const string ClassicHelp = ProjectHome + "#readme";
+
     private async void OpenClassicHelp()
     {
         try
         {
-            if (!await Launcher.LaunchUriAsync(new Uri("https://github.com/RoamerFly/FlyPin/blob/main/manual/usage.md")))
+            if (!await Launcher.LaunchUriAsync(new Uri(ClassicHelp)))
                 TrayMessage("无法打开使用说明。");
         }
         catch (Exception error) { ShowDesktopError(error.Message); }

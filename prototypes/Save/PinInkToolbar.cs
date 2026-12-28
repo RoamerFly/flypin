@@ -41,7 +41,8 @@ internal sealed partial class PinWindow
     private Control ClassicInkBar()
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new(4,2) };
+        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new(4,2),
+            MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Center };
         var panel = new StackPanel { Spacing = 4, Children = { row, options } };
         var box = new Border { BorderThickness = new(1), Padding = new(5), CornerRadius = new(9), Child = panel };
         box.Bind(Border.BackgroundProperty,box.GetResourceObservable("FlyPinField"));
@@ -137,8 +138,12 @@ internal sealed partial class PinWindow
 
         bool syncing = false;
         var swatches = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        options.Children.Add(swatches);
-        foreach (uint color in new uint[] {0xffd84a2f,0xffef9e25,0xff14a565,0xff1679d1,0xff914bd1,0xff151e1b,0xffffffff})
+        var custom = new Button { Content="＋",Width=25,Height=25,Padding=new(0),Focusable=false };
+        AutomationProperties.SetName(custom,"自定义颜色");
+        ToolTip.SetTip(custom,"自定义颜色");
+        custom.Click += (_,_) => ShowInkColor();
+        swatches.Children.Add(custom);
+        foreach (uint color in new uint[] {0xffd84a2f,0xffe8b937,0xff4ba36a,0xff4688ed,0xff222426,0xffffffff})
         {
             var chip = new Button { Width = 23, Height = 23, Padding = new(0), CornerRadius = new(12),
                 BorderBrush = Brushes.Gray, Background = new SolidColorBrush(Color.FromUInt32(color)), Focusable = false };
@@ -147,6 +152,23 @@ internal sealed partial class PinWindow
             update.Add(()=>chip.BorderThickness = new Thickness(inkColor == color ? 3 : 1));
             swatches.Children.Add(chip);
         }
+        ComboBox Choice(string name,int width,string[] choices,Action<int> set)
+        {
+            var choice = new ComboBox { Name=name, Width=width, ItemsSource=choices,VerticalAlignment=VerticalAlignment.Center };
+            AutomationProperties.SetName(choice,name);
+            choice.SelectionChanged += (_,_) =>
+            {
+                if (syncing || choice.SelectedIndex < 0) return;
+                set(choice.SelectedIndex);
+                UpdateStyle(false);
+                Focus();
+            };
+            options.Children.Add(choice);
+            return choice;
+        }
+        var arrow = Choice("箭头样式",131,["实心箭头","空心箭头","双向箭头"],i=>arrowStyle=i);
+        var sequence = Choice("编号",104,["1.2.3","A.B.C","a.b.c"],i=>numberStyle=i);
+        var shape = Choice("外形",103,["实心圆","描边圆","方形"],i=>numberShape=i);
         var title = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
         var size = new NumericUpDown { Width = 86, Height = 32, Minimum = 1, Maximum = 128, Increment = 1, FormatString = "0" };
         options.Children.Add(title);
@@ -172,9 +194,6 @@ internal sealed partial class PinWindow
             options.Children.Add(button);
             return button;
         }
-        var arrow = Option(NextArrowStyle);
-        var sequence = Option(()=>{ numberStyle = (numberStyle+1)%3; UpdateStyle(false); });
-        var shape = Option(()=>{ numberShape = (numberShape+1)%3; UpdateStyle(false); });
         var edit = Option(()=>EditLabel(marks[activeMark],activeMark));
         edit.Content = "编辑文字";
         var alpha = new NumericUpDown { Minimum = 5,Maximum = 100,Width = 82,Increment = 1,FormatString = "0" };
@@ -185,37 +204,52 @@ internal sealed partial class PinWindow
             watermarkOpacity = (int)Math.Clamp(alpha.Value.Value,5,100);
             UpdateStyle(false);
         };
+        var opacityLabel = new TextBlock { Text="不透明度 %", VerticalAlignment=VerticalAlignment.Center };
+        AutomationProperties.SetName(alpha,"不透明度 %");
+        options.Children.Add(opacityLabel);
         options.Children.Add(alpha);
+        options.Children.Add(swatches);
+        var hint = new TextBlock { VerticalAlignment=VerticalAlignment.Center };
+        options.Children.Add(hint);
         refreshTools = () =>
         {
             syncing = true;
             foreach (var apply in update) apply();
-            style.IsEnabled = delete.IsEnabled = activeMark >= 0;
+            style.IsEnabled = activeMark >= 0 && StyleTarget is not (PinTool.Spotlight or PinTool.Ignore);
+            delete.IsEnabled = activeMark >= 0;
             back.IsEnabled = undo.Count != 0;
             forward.IsEnabled = redo.Count != 0;
             var target = StyleTarget;
-            options.IsVisible = target is not (PinTool.Select or PinTool.Erase or PinTool.Spotlight);
-            swatches.IsVisible = target is not (PinTool.Mosaic or PinTool.Magnify);
+            hint.Text = target switch {
+                PinTool.Select => "点击标注修改样式，拖动移动，按住 Alt 拖动复制",
+                PinTool.Spotlight => "拖出高亮区域，其他区域自动变暗",
+                PinTool.Erase => "单击或拖动擦除标注，Ctrl+Z 撤销",
+                _ => ""
+            };
+            hint.IsVisible = !string.IsNullOrEmpty(hint.Text);
+            swatches.IsVisible = !hint.IsVisible && target != PinTool.Mosaic;
+            title.IsVisible = size.IsVisible = !hint.IsVisible && target is not (PinTool.Cover or PinTool.HighlightBox);
             var (name,min,max,value) = target switch
             {
-                PinTool.Mosaic => ("色块",2,128,blockSize),
-                PinTool.Magnify => ("倍率",2,5,factor),
-                PinTool.Number => ("字号",8,96,badgeSize),
+                PinTool.Mosaic => ("块大小",2,128,blockSize),
+                PinTool.Magnify => ("放大倍数",2,5,factor),
+                PinTool.Number => ("大小",8,96,badgeSize),
                 PinTool.Text or PinTool.Watermark => ("字号",8,128,fontSize),
                 _ => ("线宽",1,128,thickness)
             };
             title.Text = name;
+            AutomationProperties.SetName(size,name);
             size.Maximum = 128;
             size.Minimum = min;
             size.Maximum = max;
             size.Value = value;
             arrow.IsVisible = target == PinTool.Arrow;
-            arrow.Content = new[] { "实心箭头","线形箭头","双向箭头" }[arrowStyle];
+            arrow.SelectedIndex = arrowStyle;
             sequence.IsVisible = shape.IsVisible = target == PinTool.Number;
-            sequence.Content = new[] { "1 2 3","A B C","a b c" }[numberStyle];
-            shape.Content = new[] { "实心圆","描边圆","方形" }[numberShape];
+            sequence.SelectedIndex = numberStyle;
+            shape.SelectedIndex = numberShape;
             edit.IsVisible = activeMark >= 0 && target is PinTool.Text or PinTool.Watermark;
-            alpha.IsVisible = target == PinTool.Watermark;
+            opacityLabel.IsVisible = alpha.IsVisible = target == PinTool.Watermark;
             alpha.Value = watermarkOpacity;
             syncing = false;
         };
@@ -225,31 +259,64 @@ internal sealed partial class PinWindow
 
     private async void ShowInkStyle()
     {
-        if (activeMark < 0 || SessionOwner is not { } host) return;
+        if (activeMark < 0 || bitmap == null || !Editing) return;
+        try
+        {
+            var before = marks;
+            int index = activeMark;
+            bool Current() => !exiting && Editing && marks == before && activeMark == index;
+            var model = new RegionInk(bitmap.PixelSize);
+            model.Load(before);
+            model.SelectMark(index);
+            if (!await SaveWindow.EditAnnotationStyle(this,model,Current) || !Current()) return;
+            var replacement = model.Marks[index] with { Points=before[index].Points };
+            var next = before.ToArray();
+            next[index] = replacement;
+            CommitInk(next);
+            if (marks != next) return;
+            activeMark = index;
+            ReadSelectedStyle();
+            refreshTools?.Invoke();
+            preview?.InvalidateVisual();
+            Focus();
+        }
+        catch (Exception error) { ReportInk(error.Message); }
+    }
+
+    private async void ShowInkColor()
+    {
+        if (SessionOwner is not { } host) return;
         try
         {
             var old = marks;
             int index = activeMark;
-            var color = new TextBox { Text = $"#{inkColor:X8}", MaxLength = 9 };
+            var color = new TextBox { Name="pinColor",Text = $"#{inkColor & 0xffffff:X6}", MaxLength = 7 };
             var cancel = new Button { Content = "取消",IsCancel = true };
             var ok = new Button { Content = "确定",IsDefault = true };
-            var dialog = new Window { Title = "标注样式",Width = 320,SizeToContent = SizeToContent.Height,
+            var dialog = new Window { Title = "自定义颜色",Width = 320,SizeToContent = SizeToContent.Height,
                 CanResize = false,WindowStartupLocation = WindowStartupLocation.CenterOwner,Topmost = Topmost,
                 Content = new StackPanel { Margin = new(16),Spacing = 10,Children = {
-                    new TextBlock { Text = "颜色（#RRGGBB 或 #AARRGGBB）" },color,
+                    new TextBlock { Text = "颜色（#RRGGBB）" },SaveWindow.PinColorField(color),
                     new StackPanel { Orientation = Orientation.Horizontal,HorizontalAlignment = HorizontalAlignment.Right,
                         Spacing = 6,Children = { cancel,ok } }
                 } } };
             ok.Click += (_,_) => dialog.Close(true);
             cancel.Click += (_,_) => dialog.Close(false);
-            color.TextChanged += (_,_) => ok.IsEnabled = Color.TryParse(color.Text,out _);
+            color.TextChanged += (_,_) => ok.IsEnabled = SaveWindow.ParsePinColor(color.Text,out _);
             if (await host.ShowSettingsDialog(dialog,this) && !exiting && marks == old && index == activeMark &&
-                Color.TryParse(color.Text,out var value))
+                SaveWindow.ParsePinColor(color.Text,out var value))
             {
-                inkColor = value.ToUInt32();
+                inkColor = value;
                 UpdateStyle(true);
+                refreshTools?.Invoke();
             }
         }
         catch (Exception error) { ReportInk(error.Message); }
     }
+}
+
+public partial class SaveWindow
+{
+    internal static Grid PinColorField(TextBox field) => AnnotationColor(field);
+    internal static bool ParsePinColor(string? raw,out uint value) => TryAnnotationColor(raw,out value);
 }

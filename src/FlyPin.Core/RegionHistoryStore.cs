@@ -5,7 +5,7 @@ namespace FlyPin.Core;
 public readonly record struct StoredRegion(PixelBox Rect, string Scope = "", string? Shape = null);
 
 // Version is encoded in the filename. The legacy file is always read-only.
-public sealed class RegionHistoryStore(string data)
+public sealed class RegionHistoryStore(string data, bool boundsOnly = false)
 {
     public const string FileName = "capture-regions-v2.txt";
     private const int MaxBytes = 20_000_000;
@@ -42,7 +42,10 @@ public sealed class RegionHistoryStore(string data)
             return null;
         var entry = new StoredRegion(new(x, y, w, h), fields.Length >= 5 ? fields[4] : "",
             fields.Length == 6 ? fields[5] : null);
-        return Valid(entry) ? entry : null;
+        if (!Valid(entry)) return null;
+        // Older cross-platform builds persisted a mask. Classic R navigates
+        // positions, so collapse equal boxes before enforcing the history cap.
+        return boundsOnly ? entry with { Shape = null } : entry;
     }
 
     private static FileStream? Open(string path)
@@ -101,7 +104,7 @@ public sealed class RegionHistoryStore(string data)
         if (limit <= 0) return;
         if (!Valid(latest) || Format(latest).Length > 180 + MaxShape)
             throw new InvalidDataException("选区坐标或形状无效。");
-        Replace(latest, limit);
+        Replace(boundsOnly ? latest with { Shape = null } : latest, limit);
     }
 
     // Explicit clear writes an empty v2 file to suppress later legacy imports.

@@ -38,33 +38,7 @@ public partial class SaveWindow : Window
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
 
-        var menu = new ContextMenu();
-        MenuItem Add(string label, Action execute)
-        {
-            var item = new MenuItem { Header = label };
-            item.Click += (_, _) => execute();
-            menu.Items.Add(item);
-            return item;
-        }
-        var undo = Add("撤销", field.Undo);
-        var redo = Add("重做", field.Redo);
-        menu.Items.Add(new Separator());
-        var cut = Add("剪切", field.Cut);
-        var copy = Add("复制", field.Copy);
-        var paste = Add("粘贴", field.Paste);
-        var delete = Add("删除", () => field.SelectedText = "");
-        menu.Items.Add(new Separator());
-        var select = Add("全选", field.SelectAll);
-        menu.Opening += (_, _) =>
-        {
-            undo.IsEnabled = field.CanUndo;
-            redo.IsEnabled = field.CanRedo;
-            cut.IsEnabled = delete.IsEnabled = field.CanCut;
-            copy.IsEnabled = field.CanCopy;
-            paste.IsEnabled = field.CanPaste;
-            select.IsEnabled = !string.IsNullOrEmpty(field.Text);
-        };
-        field.ContextMenu = menu;
+        ConfigureTextMenu(field);
     }
 
     public SaveWindow()
@@ -746,7 +720,7 @@ public partial class SaveWindow : Window
                     ? new RegionSpace(ReviewAnchor.ImageArea(area,size), size, displays, ReviewAnchor.CurrentBackend) : null;
                 var initial = plan?.Initial(area,size,pointer,ReviewAnchor.CurrentBackend);
                 var remembered = space != null && select == null && plan == null
-                    ? await Task.Run(() => RegionHistory.Load(Portable.Data, space, horizontal == null), picker.Token) : null;
+                    ? await Task.Run(() => RegionHistory.Load(Portable.Data, space), picker.Token) : null;
                 if (closed || picker.IsCancellationRequested) return;
                 CaptureShape? shape = review?.Fixed?.Shape is string encoded ? CaptureShape.Decode(encoded) : null;
                 using var layers = !record && horizontal == null && request?.Direct != true && review == null
@@ -938,7 +912,7 @@ public partial class SaveWindow : Window
         }
         if (!nested && historyPage == null && space != null)
         {
-            try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(r) with { Shape = shape?.Encode() })); }
+            try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(r))); }
             catch (Exception error) { warning += "选区记忆失败。" + error.Message; }
         }
         if (closed) { captured.Dispose(); return; }

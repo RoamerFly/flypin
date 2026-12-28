@@ -36,7 +36,7 @@ internal sealed partial class PinWindow
             var raw = new MenuItem { Header = "复制原图" };
             raw.Click += async (_, _) =>
             {
-                try { await PublishBitmap(this, Png(true)); report("已复制原图。"); }
+                try { await photo.Copy(this, Png(true)); report("已复制原图。"); }
                 catch (Exception error) { report(error.Message); }
             };
             effectsMenu.Items.Add(new Separator());

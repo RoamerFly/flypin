@@ -15,7 +15,27 @@ internal sealed partial class PinWindow
     internal string DisplayTitle => customTitle ?? GroupTitle;
     private readonly MenuItem topItem = new() { Header = "窗口置顶", InputGesture = new KeyGesture(Key.T),
         ToggleType = MenuItemToggleType.CheckBox, IsChecked = true };
-    private int ShadowPadding => shadowEnabled ? 8 : 0;
+    private int ShadowPadding => shadowEnabled ? 10 : 0;
+    // Avalonia rounds margin and border independently. At 125% their
+    // physical widths are 12 + 1, not round((10 + 1) * 1.25) == 14.
+    private int InsetPixels(double scale) => (int)Math.Round(ShadowPadding * scale) + (int)Math.Round(scale);
+    // Blend concentric rings back-to-front to reproduce PinGlow.Tint without
+    // an extra native window or a hit-testable control around each side.
+    private static BoxShadows PinGlow(double scale)
+    {
+        int pad = Math.Max(9,(int)Math.Round(10*scale));
+        var rings = new BoxShadow[pad];
+        int previous = 0;
+        for (int i=pad-1; i>=0; --i)
+        {
+            double d = i*10d/pad;
+            int alpha = (int)Math.Round(130*Math.Exp(-d*d/16)+90*Math.Exp(-d*d/.8));
+            var layer = (byte)Math.Round(255d*(alpha-previous)/(255-previous));
+            rings[i] = new BoxShadow { Spread=(i+1)/scale, Color=Color.FromArgb(layer,0,117,81) };
+            previous = alpha;
+        }
+        return new BoxShadows(rings[0],rings[1..]);
+    }
     private readonly MenuItem pass = new() { Header = "鼠标穿透", InputGesture = new KeyGesture(Key.P) };
     private readonly MenuItem close = new() { Header = "关闭", InputGesture = new KeyGesture(Key.Escape) };
     private readonly MenuItem lockItem = new() { Header = "锁定", InputGesture = new KeyGesture(Key.L) };
@@ -78,9 +98,7 @@ internal sealed partial class PinWindow
         if (Content is Border border)
         {
             border.Margin = new Thickness(ShadowPadding);
-            border.BoxShadow = shadowEnabled ? new BoxShadows(new BoxShadow {
-                Blur = 6, OffsetY = 2, Color = Color.FromArgb(112, 0, 0, 0)
-            }) : default;
+            border.BoxShadow = shadowEnabled ? PinGlow(RenderScaling) : default;
         }
     }
 
@@ -119,12 +137,13 @@ internal sealed partial class PinWindow
 
     private bool AppearanceKey(KeyEventArgs e)
     {
-        if (Editing || e.KeyModifiers != KeyModifiers.None) return false;
+        if (e.KeyModifiers != KeyModifiers.None) return false;
+        if (e.Key == Key.Y) { ToggleShadow(); return true; }
+        if (Editing) return false;
         switch (e.Key)
         {
             case Key.F2: RenamePin(); return true;
             case Key.L: ToggleLock(); return true;
-            case Key.Y: ToggleShadow(); return true;
             case Key.T: ToggleTop(); return true;
             case Key.Left or Key.Right or Key.Up or Key.Down when paths == null:
                 if (!locked) Position = new PixelPoint(Position.X + (e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0),
@@ -158,13 +177,13 @@ internal sealed partial class PinWindow
 
     private void ToggleShadow()
     {
-        int old = ShadowPadding;
+        int old = InsetPixels(RenderScaling);
         shadowEnabled = !shadowEnabled;
         RefreshAppearance();
         ResizeTo(zoom);
         if (!DesktopCapture.UsesPortal)
         {
-            int delta = (int)Math.Round((old - ShadowPadding) * RenderScaling);
+            int delta = old - InsetPixels(RenderScaling);
             Position = new PixelPoint(Position.X + delta, Position.Y + delta);
         }
         SaveLayout();

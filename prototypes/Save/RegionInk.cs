@@ -18,7 +18,7 @@ internal sealed class RegionInk(PixelSize size)
     private int node = -1;
     private uint color = DesktopTheme.InkColor;
     private int width = DesktopTheme.BoxWidth;
-    private int textSize = (int)Math.Round(DesktopTheme.TextPixels);
+    private float textSize = DesktopTheme.TextPixels;
     private readonly List<MarkPoint> nodes = [];
     internal bool DrawingPath => nodes.Count > 0;
     internal bool IsPathTool => tool is PinTool.Polyline or PinTool.Curve;
@@ -65,13 +65,13 @@ internal sealed class RegionInk(PixelSize size)
             tool = value;
             color = value switch {
                 PinTool.HighlightBox => 0xff55ff7f, PinTool.Cover => 0xff000000,
-                PinTool.Watermark => 0xffffffff, _ => DesktopTheme.InkColor
+                PinTool.Watermark => 0xffffffff, PinTool.Ignore => 0xff4682b4, _ => DesktopTheme.InkColor
             };
             width = value switch {
                 PinTool.Pen => DesktopTheme.PenWidth, PinTool.Arrow => DesktopTheme.ArrowWidth,
                 PinTool.Mosaic => DesktopTheme.MosaicSize, _ => DesktopTheme.BoxWidth
             };
-            textSize = (int)Math.Round(Math.Max(value == PinTool.Watermark ? 20 : 8, DesktopTheme.TextPixels));
+            textSize = value == PinTool.Number ? 14 : Math.Max(value == PinTool.Watermark ? 20 : 8, DesktopTheme.TextPixels);
         }
     }
 
@@ -95,18 +95,26 @@ internal sealed class RegionInk(PixelSize size)
         }
     }
 
-    internal int TextSize
-    {
-        get => textSize;
-        set
-        {
-            textSize = Math.Clamp(value, 8, 96);
-            if (Selected >= 0 && Marks[Selected].Label is { } label)
-                Replace(Marks[Selected] with { Label = label with { Size = textSize } });
-        }
-    }
+    internal float TextSize => textSize;
+    internal bool CanEditStyle => !Active && Selected >= 0 &&
+        Marks[Selected].Tool is not (PinTool.Spotlight or PinTool.Ignore);
 
     private MarkPoint Clamp(MarkPoint p) => new(Math.Clamp(p.X, 0, Size.Width), Math.Clamp(p.Y, 0, Size.Height));
+    // The pin editor already knows the layer index. Hit testing would select
+    // the topmost overlapping mark instead of the one the user picked.
+    internal void SelectMark(int index)
+    {
+        ResetGesture();
+        nodes.Clear();
+        tool = PinTool.Select;
+        Selected = (uint)index < (uint)Marks.Length ? index : -1;
+        if (Selected < 0) return;
+        var mark = Marks[Selected];
+        color = mark.Color;
+        width = mark.Width;
+        if (mark.Label != null) textSize = mark.Label.EffectiveSize;
+    }
+
     internal int Hit(MarkPoint point) => Array.FindLastIndex(Marks, mark => mark.Hit(point, 4));
 
     private bool Commit(PinMark[] next, int selected = -1)
@@ -145,7 +153,7 @@ internal sealed class RegionInk(PixelSize size)
         var p = Clamp(point);
         bool water = Tool == PinTool.Watermark;
         var mark = new PinMark(water ? PinTool.Watermark : PinTool.Text, color, width, [p, p])
-            { Label = new PinLabel(text, textSize, 0, 0, 0, water ? 30 : 100) };
+            { Label = new PinLabel(text, 14, 0, 0, 0, water ? 45 : 100).WithSize(textSize) };
         return FitsLabel(mark) && Commit([.. Marks, mark]);
     }
 
@@ -208,7 +216,7 @@ internal sealed class RegionInk(PixelSize size)
             width = mark.Width;
             if (mark.HasNodes && !duplicate)
                 node = Array.FindIndex(mark.Points, p => Math.Abs(p.X-start.X) <= 5 && Math.Abs(p.Y-start.Y) <= 5);
-            if (mark.Label != null) textSize = mark.Label.Size;
+            if (mark.Label != null) textSize = mark.Label.EffectiveSize;
         }
         draft = Marks;
         if (Tool == PinTool.Erase) EraseTo(start);
@@ -216,7 +224,7 @@ internal sealed class RegionInk(PixelSize size)
         else if (Tool == PinTool.Number)
         {
             var label = new PinLabel(PinLabel.Sequence(1 + Marks.Count(m => m.Tool == PinTool.Number), 0),
-                textSize, 0, 0, 0, 100);
+                14, 0, 0, 0, 100);
             draft = [.. Marks, new PinMark(Tool, color, width, [start, start]) { Label = label }];
         }
         return true;

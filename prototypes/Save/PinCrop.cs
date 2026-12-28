@@ -31,19 +31,21 @@ internal sealed partial class PinWindow
 
     private void UpdateCropMenu()
     {
-        if (cropMenu != null) cropMenu.Header = effects.Crop == null ? "缩略图模式" : "恢复完整范围";
+        if (cropMenu != null) cropMenu.IsChecked = effects.Crop != null;
     }
 
     private void ToggleCrop()
     {
+        if (IsLive || bitmap == null) return;
         if (effects.Crop != null) { ChangeCrop(null,true); return; }
         var full = CurrentArea();
         var center = new PixelPoint(full.Width/2,full.Height/2);
         var area = PictureBounds();
         if (hover is { } p && area.Contains(p))
             center = RegionPicker.ToPixels(area,SnapshotSize,p,p).Position;
-        int w = Math.Clamp((int)(160/zoom),1,full.Width);
-        int h = Math.Clamp((int)(100/zoom),1,full.Height);
+        double physicalZoom = zoom * RenderScaling;
+        int w = Math.Clamp((int)(160/physicalZoom),1,full.Width);
+        int h = Math.Clamp((int)(100/physicalZoom),1,full.Height);
         ChangeCrop(new PinCrop(Math.Clamp(center.X-w/2,0,full.Width-w),
             Math.Clamp(center.Y-h/2,0,full.Height-h),w,h),true);
     }
@@ -61,9 +63,12 @@ internal sealed partial class PinWindow
             {
                 var after = CurrentArea();
                 ResizeTo(zoom);
-                Position = new PixelPoint(origin.X+(int)Math.Round((after.X-before.X)*scale),
-                    origin.Y+(int)Math.Round((after.Y-before.Y)*scale));
-                CheckWorkArea(0);
+                if (!locked && !DesktopCapture.UsesPortal)
+                {
+                    Position = new PixelPoint(origin.X+(int)Math.Round((after.X-before.X)*scale),
+                        origin.Y+(int)Math.Round((after.Y-before.Y)*scale));
+                    CheckWorkArea(0);
+                }
             }
             ScheduleSave();
         }
@@ -94,7 +99,8 @@ internal sealed partial class PinWindow
 
     private Control WithCrop(Image image,List<MenuItem> menu)
     {
-        cropMenu = new MenuItem { InputGesture = new KeyGesture(Key.R) };
+        cropMenu = new MenuItem { Header="缩略图模式", ToggleType=MenuItemToggleType.CheckBox,
+            InputGesture = new KeyGesture(Key.R) };
         UpdateCropMenu();
         cropMenu.Click += (_,_) => ToggleCrop();
         selection = new Border { BorderThickness = new Thickness(2), BorderBrush = Brush.Parse("#58FFCE"),
@@ -104,7 +110,7 @@ internal sealed partial class PinWindow
         AddInk(host,menu);
         host.PointerExited += (_,_) => hover = null;
         host.PointerPressed += (_,e) => {
-            if (Editing || cropping != null) return;
+            if (Editing || IsLive || cropping != null) return;
             suppressContext = false;
             var point = e.GetCurrentPoint(host);
             hover = point.Position;

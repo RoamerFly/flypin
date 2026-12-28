@@ -70,6 +70,10 @@ public partial class SaveWindow
         }
     }
 
+    // A shortcut input is an editor, not a target for the shortcut being assigned.
+    private bool EditingShortcut => settingsCaptures.LastOrDefault().Dialog is ClassicPreferences settings &&
+        settings.FocusManager?.GetFocusedElement() is TextBox input && input.Classes.Contains("shortcut");
+
     // Only the primary document owns global shortcuts. A foreground secondary
     // document may own the modal, including a settings window above a save dialog.
     private bool HasActiveDialog => settingsCaptures.Any(item => item.Dialog.IsActive) ||
@@ -99,7 +103,7 @@ public partial class SaveWindow
         bool selecting = false;
         async void Snapshot()
         {
-            if (selecting || closed || cancel.IsCancellationRequested || canCapture?.Invoke() == false ||
+            if (selecting || closed || EditingShortcut || cancel.IsCancellationRequested || canCapture?.Invoke() == false ||
                 !dialog.IsVisible || !dialog.IsEnabled ||
                 HasCaptureChild(dialog)) return;
             selecting = true;
@@ -124,7 +128,7 @@ public partial class SaveWindow
 
         dialog.AddHandler(InputElement.KeyDownEvent, (_, e) => {
             if (selecting) e.Handled = true;
-            else if (e.Key == Key.F1) { e.Handled = true; Snapshot(); }
+            else if (e.Key == Key.F1) { e.Handled = true; if (!EditingShortcut) Snapshot(); }
         }, RoutingStrategies.Tunnel);
         dialog.AddHandler(InputElement.PointerPressedEvent, (_, e) => {
             if (selecting) e.Handled = true;

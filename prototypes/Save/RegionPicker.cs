@@ -83,6 +83,51 @@ internal sealed partial class RegionPicker : Decorator
         InvalidateVisual();
     }
     private int regionIndex = -1;
+
+    private async Task RecallArea(Window host, RegionHistory entries, int direction)
+    {
+        if (entries.Areas.Length == 0)
+        {
+            layerWarning = entries.Notice;
+            InvalidateVisual();
+            return;
+        }
+        if (ink is { Marks.Length: > 0 })
+        {
+            reviewingText = true;
+            try
+            {
+                var dialog = new Window { Title = "切换选区", Width = 364, CanResize = false, Topmost = host.Topmost,
+                    SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    ShowInTaskbar = false };
+                var yes = new Button { Content = "是", MinWidth = 76, IsDefault = true };
+                var no = new Button { Content = "否", MinWidth = 76, IsCancel = true };
+                yes.Classes.Add("accent");
+                yes.Click += (_, _) => dialog.Close(true);
+                no.Click += (_, _) => dialog.Close(false);
+                dialog.Content = new Avalonia.Controls.StackPanel {
+                    Margin = new Thickness(18), Spacing = 18, Children = {
+                        new TextBlock { Text = "切换历史选区会清除当前选区中的标注。继续？", TextWrapping = TextWrapping.Wrap },
+                        new Avalonia.Controls.StackPanel {
+                            Spacing = 8, Orientation = Avalonia.Layout.Orientation.Horizontal,
+                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { yes, no }
+                        }
+                    }
+                };
+                if (!await dialog.ShowDialog<bool>(host) || !host.IsVisible || selectionToken.IsCancellationRequested) return;
+            }
+            catch (Exception error) { layerWarning = error.Message; InvalidateVisual(); return; }
+            finally { reviewingText = false; if (host.IsVisible && !passive) Focus(); }
+        }
+        int n = entries.Areas.Length;
+        int next = regionIndex < 0 ? 0 : (regionIndex + direction + n) % n;
+        ResetShape(CaptureShapeMode.Rectangle);
+        layerWarning = null;
+        regionIndex = next;
+        snapHit = null;
+        recalled = entries.Areas[next];
+        InvalidateVisual();
+    }
     private PixelRect? activeRegion;
     private PixelRect? recalled
     {
@@ -262,33 +307,20 @@ internal sealed partial class RegionPicker : Decorator
         context.DrawText(label, new Point(labelBox.X + 16, labelBox.Y + 8));
     }
 
-    private bool HandleSelectedPress(PointerPressedEventArgs e)
+    private Rect SelectionBounds(PixelRect box)
     {
-        if (!CanChooseAction || recalled is not PixelRect box) return false;
         var area = ContentRect();
         double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
-        var bounds = new Rect(area.X + sx * box.X, area.Y + sy * box.Y, box.Width * sx, box.Height * sy);
-        if (!Browsing && TryGrip(e, box, bounds)) return true;
-        if (!bounds.Contains(cursor) || shape != null && !shape.Preview(bounds).FillContains(cursor)) return false;
-        var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
-        if (button is not (PointerUpdateKind.MiddleButtonPressed or PointerUpdateKind.LeftButtonPressed)) return false;
-        if (button == PointerUpdateKind.LeftButtonPressed && BeginInk(e,box)) return true;
-        if (inkMode || Browsing) return true;
-        var action = button == PointerUpdateKind.MiddleButtonPressed ? mouseSettings.MiddleClick :
-            e.ClickCount == 2 ? mouseSettings.DoubleClick : SelectionMouseAction.None;
-        e.Handled = true;
-        if (action == SelectionMouseAction.None)
-        {
-            // Keep the selected shape on the first click so a second click
-            // can act on it. A drag moves the selection without changing size.
-            if (button == PointerUpdateKind.LeftButtonPressed)
-            {
-                moving = (Pixel(cursor), box, 0, 0);
-                UpdateActionBar();
-                e.Pointer.Capture(this);
-            }
-        }
-        else if (action == SelectionMouseAction.Cancel) cancelSelection?.Invoke();
+        return new Rect(area.X + sx * box.X, area.Y + sy * box.Y, box.Width * sx, box.Height * sy);
+    }
+
+    private bool InSelection(Rect bounds) =>
+        bounds.Contains(cursor) && (shape == null || shape.Preview(bounds).FillContains(cursor));
+
+    private void SelectionClick(SelectionMouseAction action)
+    {
+        if (action == SelectionMouseAction.None || inkMode || ink?.Active == true || reviewingText || browser?.Busy == true) return;
+        if (action == SelectionMouseAction.Cancel) cancelSelection?.Invoke();
         else
         {
             ChooseAction(action switch {
@@ -299,6 +331,32 @@ internal sealed partial class RegionPicker : Decorator
                 SelectionMouseAction.Save => RegionAction.Save,
                 _ => throw new InvalidDataException("选区鼠标动作无效。")
             });
+        }
+    }
+
+    private bool HandleSelectedPress(PointerPressedEventArgs e)
+    {
+        if (!CanChooseAction || recalled is not PixelRect box) return false;
+        var bounds = SelectionBounds(box);
+        if (!Browsing && TryGrip(e, box, bounds)) return true;
+        if (!InSelection(bounds)) return false;
+        var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (button == PointerUpdateKind.MiddleButtonPressed)
+        {
+            // 1.0.1 resolves the middle-button binding on release, inside the selection.
+            e.Handled = true;
+            return true;
+        }
+        if (button != PointerUpdateKind.LeftButtonPressed) return false;
+        if (BeginInk(e,box)) return true;
+        e.Handled = true;
+        if (e.ClickCount == 2 && mouseSettings.DoubleClick != SelectionMouseAction.None)
+            SelectionClick(mouseSettings.DoubleClick);
+        else if (!inkMode && !Browsing)
+        {
+            moving = (Pixel(cursor), box, 0, 0);
+            UpdateActionBar();
+            e.Pointer.Capture(this);
         }
         return true;
     }
@@ -416,6 +474,16 @@ internal sealed partial class RegionPicker : Decorator
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         TrackPointer(e);
+        if (e.InitialPressMouseButton == MouseButton.Middle)
+        {
+            if (CanChooseAction && recalled is PixelRect area && InSelection(SelectionBounds(area)) &&
+                (Child is not { IsVisible: true } bar || !bar.Bounds.Contains(cursor)))
+            {
+                e.Handled = true;
+                SelectionClick(mouseSettings.MiddleClick);
+            }
+            return;
+        }
         if (ink is { Active: true, DrawingPath: false } && recalled is PixelRect selected &&
             e.InitialPressMouseButton == MouseButton.Left)
         {
@@ -436,7 +504,7 @@ internal sealed partial class RegionPicker : Decorator
         if (!anchor.HasValue || e.InitialPressMouseButton != MouseButton.Left) return;
         var box = ToPixels(ContentRect(), selectionSize, anchor.Value, cursor);
         snapHit = null;
-        if (CanSnap && box.Width < 4 && box.Height < 4)
+        if ((CanSnap || regionAction != null && mode == CaptureShapeMode.Rectangle) && box.Width < 4 && box.Height < 4)
         {
             box = Hit(cursor) ?? default;
             if (mode == CaptureShapeMode.Rectangle && box.Width >= 2 && box.Height >= 2)
@@ -650,7 +718,7 @@ internal sealed partial class RegionPicker : Decorator
             if (e.Key == Key.F5) refresh.Finish();
             if (e.Key is Key.LeftAlt or Key.RightAlt) picker.SetGuideModifier(false);
         };
-        host.KeyDown += (_, e) => {
+        host.KeyDown += async (_, e) => {
             if (picker.textEntry != null || picker.reviewingText) return;
             if (picker.moreMenu?.IsOpen == true)
             {
@@ -756,28 +824,11 @@ internal sealed partial class RegionPicker : Decorator
             }
             else if (picker.moving != null) return;
             else if (picker.HandleActionKey(e) || picker.ShapeKey(e)) e.Handled = true;
-            else if (e.Key == Key.R && picker.ink is not { Marks.Length: > 0 } && picker.depth == 0 && history != null && picker.anchor == null &&
+            else if (e.Key == Key.R && picker.depth == 0 && history != null && picker.anchor == null &&
                 e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
             {
                 e.Handled = true;
-                int n = history.Areas.Length;
-                int previous = picker.regionIndex;
-                picker.ResetShape(CaptureShapeMode.Rectangle);
-                picker.regionIndex = previous;
-                picker.notice = history.Notice;
-                if (n > 0)
-                {
-                    int step = e.KeyModifiers == KeyModifiers.Shift ? -1 : 1;
-                    picker.regionIndex = picker.regionIndex < 0 ? 0 : (picker.regionIndex + step + n) % n;
-                    if (history.Shapes?[picker.regionIndex] is string mask)
-                    {
-                        picker.shape = CaptureShape.Decode(mask);
-                        picker.mode = picker.shape.Mode;
-                    }
-                    picker.snapHit = null;
-                    picker.recalled = history.Areas[picker.regionIndex];
-                }
-                picker.InvalidateVisual();
+                await picker.RecallArea(host, history, e.KeyModifiers == KeyModifiers.Shift ? -1 : 1);
             }
             else if (!picker.Browsing && picker.recalled is PixelRect active && e.Key is Key.Left or Key.Right or Key.Up or Key.Down &&
                 e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift or KeyModifiers.Control)
