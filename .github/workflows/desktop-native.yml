@@ -4,6 +4,7 @@ on:
     branches: [ci/desktop-native-014]
     paths-ignore:
       - .github/workflows/desktop-acceptance.yml
+      - .github/workflows/desktop-reports.yml
       - .github/workflows/desktop-native.yml
       - scripts/ci/*acceptance*
       - scripts/ci/linux-container.sh

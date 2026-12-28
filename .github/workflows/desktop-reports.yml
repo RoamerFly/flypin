@@ -1,0 +1,40 @@
+name: FlyPin test report details
+on:
+  push:
+    branches: [ci/desktop-native-014]
+    paths: [.github/workflows/desktop-reports.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: '52251057519'
+          github-token: ${{ github.token }}
+          pattern: installed-*
+          path: reports
+      - name: Summarize failed checks from the existing synthetic fixtures
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import json
+          def annotation(case, fragment):
+              msg = fragment.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::notice title={case}::{msg[:2800]}")
+          for path in Path("reports").rglob("checks.json"):
+              root = path.parent
+              if root.name == "linux-x64":
+                  for name, entry in json.loads(path.read_bytes()).items():
+                      if entry["status"] == "passed":
+                          continue
+                      log = (root / (name.split("-")[0]+".log")).read_text(errors="replace")
+                      part = log.split("FLYPIN_START " + name + "\n")[-1].split("FLYPIN_CASE " + name + " ")[0]
+                      annotation(name, part[-2600:])
+              elif root.name in ("osx-arm64", "osx-x64"):
+                  for f in root.glob("F*.log"):
+                      annotation(root.name + " " + f.stem, f.read_text(errors="replace")[-1750:])
+          PY
