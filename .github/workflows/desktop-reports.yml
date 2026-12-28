@@ -11,62 +11,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
-      - uses: actions/download-artifact@v7
-        with:
-          run-id: '52251057519'
-          github-token: ${{ github.token }}
-          pattern: installed-osx-*-1
-          path: reports
-      - name: Summarize failed checks from the existing synthetic fixtures
-        run: |
-          python3 -B - <<'PY'
-          from pathlib import Path
-          import json
-          def annotation(case, fragment):
-              msg = fragment.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-              print(f"::notice title={case}::{msg[:2800]}")
-          for path in Path("reports").rglob("checks.json"):
-              root = path.parent
-              if root.name == "linux-x64":
-                  for name, entry in json.loads(path.read_bytes()).items():
-                      if entry["status"] == "passed":
-                          continue
-                      log = (root / (name.split("-")[0]+".log")).read_text(errors="replace")
-                      part = log.split("FLYPIN_START " + name + "\n")[-1].split("FLYPIN_CASE " + name + " ")[0]
-                      annotation(name, part[-2600:])
-              elif root.name in ("osx-arm64", "osx-x64"):
-                  checks=json.loads(path.read_bytes())["cases"]
-                  annotation(root.name, " ".join([name+"="+item["status"]+"@"+str(item.get("seconds",0)) for name,item in checks.items()]))
-                  for name,item in checks.items():
-                      if item["status"]=="FAIL":
-                          annotation(root.name+" "+name,item["message"])
-          PY
-      - name: Read test exceptions omitted from the original Python summaries
+      - name: Read the final run archive after all jobs have completed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -B - <<'PY'
-          import re,subprocess
-          for job,arch in [(161582198705, "osx-x64"),(161582199043,"osx-arm64")]:
-              proc = subprocess.run(["gh","api",f"/repos/RoamerFly/flypin/actions/jobs/{job}/logs"],capture_output=True,timeout=30)
-              if proc.returncode:
-                  annotation = f"::notice title={arch} logs::API exit {proc.returncode}"
-                  codes=re.findall(rb"HTTP [0-9]{3}",proc.stderr)
-                  print(annotation," ".join(x.decode() for x in codes))
-                  continue
-              text=proc.stdout.decode("utf-8-sig","replace")
-              active=None
-              errors={}
-              for line in text.splitlines():
-                  intro=re.search(r'\bRUN (F\d\d-[\w-]+)\b',line)
-                  if intro:
-                      active=intro[1]
-                      continue
-                  if not active: continue
-                  if re.search(r'(?:File ".*verify_\w+\.py"|[\w.]+(?:Exception|Error|TimeoutExpired):|\bassert [a-zA-Z_])',line):
-                      errors.setdefault(active,[]).append(line.split(" ",1)[-1][:310])
-              print(f"::notice title={arch} history::{len(text)} bytes {len(errors)} exception groups")
-              for case,lines in errors.items():
-                  part=" | ".join(lines[:10])[:1550].replace("%","%25").replace("\r","%0D").replace("\n","%0A")
-                  print(f"::notice title={arch} {case}::{part}")
+          from io import BytesIO
+          from zipfile import ZipFile
+          import re, subprocess
+          # Only extract errors for these three known synthetic cases. Never print the whole log.
+          proc = subprocess.run(["gh","api","/repos/RoamerFly/flypin/actions/runs/52251057519/logs"], capture_output=True, timeout=45, check=True)
+          with ZipFile(BytesIO(proc.stdout)) as logs:
+              filename, = [name for name in logs.namelist() if "osx-x64" in name and "/" not in name and name.endswith(".txt")]
+              text = logs.read(filename).decode("utf-8-sig", "replace")
+          chunks = re.split(r"\bRUN (F\d\d-[\w-]+)\s*\n", text)
+          count = 0
+          for key,body in zip(chunks[1::2],chunks[2::2]):
+              if key not in ("F02-editing","F04-layers","F10-profile"): continue
+              lines = [line.split(" ",1)[-1][:240] for line in body.splitlines()
+                       if re.search(r'(?:File ".*verify_\w+\.py"|[\w.]+(?:Exception|Error|TimeoutExpired):|\bassert [a-zA-Z_]| at FlyPin\.)',line)]
+              excerpt = " | ".join(lines[:10])[:1700].replace("%","%25").replace("\r","%0D").replace("\n","%0A")
+              print(f"::notice title={key}::{excerpt or 'no inner exception'}")
+              count+=1
+          if count!=3: raise RuntimeError(f"Found {count} of 3 cases")
           PY
