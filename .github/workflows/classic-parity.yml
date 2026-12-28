@@ -24,17 +24,8 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-15
-            package: true
-            mac: 'save-look explicit-save marked-handoff selection-exit question-capture save-path save-retry save-crop layout-long'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: true
-            mac: 'save-look'
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: true
-            x11: 'save-look'
-            wayland: 'save-look'
+            package: false
+            mac: 'format-files relink-place save-transform size-preview'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -74,7 +65,12 @@ jobs:
           echo "RUNNER_ENVIRONMENT=${{ runner.environment }}" >> "$GITHUB_ENV"
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
-        run: python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+        run: |
+          # No application packaging on this catch-up run. Verify the
+          # architecture here as well as in the full native package builder.
+          [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
       - name: Check outstanding X11 interactions
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.x11
         run: |
@@ -110,6 +106,14 @@ jobs:
             export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
             python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
           '
+      - name: Independently decode the pending Apple Silicon exports
+        if: always() && !cancelled() && matrix.rid == 'osx-arm64' && contains(matrix.mac, 'format-files')
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/classic-decoder" Pillow==11.3.0
+          PYTHONPATH="$RUNNER_TEMP/classic-decoder" python3 -Bu tests/PickerChecks/format_pixels.py "artifacts/parity/$RID/format-files"
+          echo "::notice title=$RID decoded::PASS"
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
