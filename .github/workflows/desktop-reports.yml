@@ -15,7 +15,7 @@ jobs:
         with:
           run-id: '52251057519'
           github-token: ${{ github.token }}
-          pattern: installed-*
+          pattern: installed-osx-*-1
           path: reports
       - name: Summarize failed checks from the existing synthetic fixtures
         run: |
@@ -35,6 +35,28 @@ jobs:
                       part = log.split("FLYPIN_START " + name + "\n")[-1].split("FLYPIN_CASE " + name + " ")[0]
                       annotation(name, part[-2600:])
               elif root.name in ("osx-arm64", "osx-x64"):
-                  for f in root.glob("F*.log"):
-                      annotation(root.name + " " + f.stem, f.read_text(errors="replace")[-1750:])
+                  checks=json.loads(path.read_bytes())["cases"]
+                  annotation(root.name, " ".join([name+"="+item["status"] for name,item in checks.items()]))
+                  for name,item in checks.items():
+                      if item["status"]=="FAIL":
+                          annotation(root.name+" "+name,item["message"])
+          PY
+      - name: Read test exceptions omitted from the original Python summaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import re,subprocess
+          for job,arch in [(161582198705, "osx-x64"),(161582199043,"osx-arm64")]:
+              proc = subprocess.run(["gh","api",f"/repos/RoamerFly/flypin/actions/jobs/{job}/logs"],capture_output=True,timeout=30)
+              if proc.returncode:
+                  print("No available test logs",arch)
+                  continue
+              text=proc.stdout.decode("utf-8", "replace")
+              for name,group in re.findall(r" RUN (F\d\d-[\w-]+)\s*\n(.*?)(?=\n[^\n]* RUN F\d\d-|\Z)",text,re.S):
+                  errs=[x.split(' ',1)[-1][:280] for x in group.splitlines()
+                        if re.search(r" (?:File \".*verify_\w+\.py\"|[a-zA-Z.]+(?:Exception|Error|TimeoutExpired):|assert )",x)]
+                  if errs:
+                      body=" | ".join(errs)[:1750].replace("%","%25").replace("\r","%0D").replace("\n","%0A")
+                      print(f"::notice title={arch} {name} traceback::{body}")
           PY

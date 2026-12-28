@@ -99,9 +99,12 @@ if [[ $1 = --case ]]; then
         deb-review) seat python3 -Bu "$tests/verify_reviews.py" "$exe" "$home/review" ;;
         deb-conflict) seat python3 -Bu "$tests/verify_conflict.py" "$exe" --x11 ;;
         deb-portal)
-            # This fixture uses the installed editor files in a disposable portable tree.
-            # It drives the compositor and system portal, not a stubbed D-Bus service.
-            as_user env FLYPIN_SWAY_MODE=native python3 -Bu "$tests/verify_wlr_question.py" "$root" ;;
+            # Isolate all user data, but invoke the installed launcher and its own env.
+            for tool in sway swaymsg swaybg grim slurp gdbus dbus-monitor pipewire pgrep; do
+                command -v "$tool"
+            done
+            as_user env FLYPIN_SWAY_MODE=native FLYPIN_WLR_INSTALLED="$exe" \
+                python3 -Bu "$tests/verify_wlr_question.py" "$root" ;;
         rpm-record) seat python3 -Bu /suite/prototypes/Recording/verify_linux_bundle.py "$root" ;;
         rpm-formats) seat python3 -Bu "$tests/verify_formats.py" "$exe" ;;
         deb-life|rpm-life) lifecycle ;;

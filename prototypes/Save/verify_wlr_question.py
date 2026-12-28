@@ -14,19 +14,31 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 from PIL import Image, ImageGrab
 
 recording = os.getenv("FLYPIN_SWAY_RECORD") in ("fixture", "portal", "scroll")
+installed = os.getenv("FLYPIN_WLR_INSTALLED")
 if not __debug__:
     sys.exit("Assertions must be enabled")
 if len(sys.argv) == 2:
     with tempfile.TemporaryDirectory(prefix="flypin-sway-") as tmp:
         home = Path(tmp)
         app = home / "portable"
-        shutil.copytree(sys.argv[1], app, ignore=shutil.ignore_patterns("data", "plugin") if recording else shutil.ignore_patterns("env"))
-        (app / "env/data").mkdir(parents=True)
+        if installed:
+            assert not recording and os.getenv("FLYPIN_SWAY_MODE") == "native"
+            assert Path(installed).resolve(strict=True) == Path(sys.argv[1]).resolve() / "FlyPin.Save"
+            app.mkdir()
+            # Route the private D-Bus session explicitly. Slim images can lack
+            # the desktop's system-wide preferred portal configuration.
+            config = home / "config/xdg-desktop-portal/portals.conf"
+            config.parent.mkdir(parents=True)
+            config.write_text("[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.Screenshot=wlr\n")
+        else:
+            shutil.copytree(sys.argv[1], app, ignore=shutil.ignore_patterns("data", "plugin") if recording else shutil.ignore_patterns("env"))
+            (app / "env/data").mkdir(parents=True)
         env = dict(
             os.environ,
             TMPDIR=tmp,
@@ -52,7 +64,7 @@ if len(sys.argv) == 2:
             "SWAYSOCK",
         ):
             env.pop(key, None)
-        sp.run(
+        child = sp.run(
             [
                 "xvfb-run",
                 "-a",
@@ -70,10 +82,10 @@ if len(sys.argv) == 2:
             ],
             env=env,
             cwd=app,
-            timeout=90 if recording else 55,
-            check=True,
+            timeout=110 if installed else 90 if recording else 55,
+            check=False,
         )
-    sys.exit()
+    sys.exit(child.returncode)
 home = Path(sys.argv[2])
 assert (
     sys.argv[1] == "--child"
@@ -82,6 +94,33 @@ assert (
 )
 outer = dict(os.environ, DISPLAY=os.environ["OUTER_SCREEN"])
 outer.pop("WAYLAND_DISPLAY")
+
+
+def portal_state():
+    log = home / "bus.log"
+    trace = log.read_text(errors="replace") if log.exists() else ""
+    return trace.count("member=Screenshot\n"), re.findall(r"member=Response\s+uint32 (\d+)", trace)
+
+
+def portal_failure(kind, error, tb):
+    frame = traceback.extract_tb(tb)[-1]
+    summary = f"{kind.__name__}: {error} at {frame.name}:{frame.lineno} {frame.line}"
+    print(f"FLYPIN_PORTAL_FAILURE {summary.splitlines()[0][:470]} requests/responses={portal_state()}", flush=True)
+    sys.__excepthook__(kind, error, tb)
+
+
+if installed:
+    sys.excepthook = portal_failure
+
+
+def wait_until(label, check, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.12)
+    raise TimeoutError(label)
 
 
 def event(*args):
@@ -94,6 +133,10 @@ def screen():
 
 
 def question(attached):
+    return wait_until(f"focused draft and {int(attached)} new screenshot", lambda: draft_pixels(attached), 6)
+
+
+def draft_pixels(attached):
     im = screen()
     # Weston repositions the window on Show(). Locate the focused draft border.
     for y in range(120, im.height - 96):
@@ -103,15 +146,17 @@ def question(attached):
         if len(line) != 592:
             continue
         x = line[0] - 9
-        if im.getpixel((x + 35, y - 70)) != (0, 128, 128):
-            continue
-        assert (im.getpixel((x + 135, y - 70)) == (222, 75, 37)) == attached
-        return im.crop((x + 10, y + 8, x + 75, y + 33)).tobytes()
-    raise AssertionError("Missing focused draft or original attachment")
+        # The status between the thumbnails and draft can wrap on this desktop.
+        for row in range(y - 45, max(0, y - 160), -1):
+            if im.getpixel((x + 35, row)) != (0, 128, 128):
+                continue
+            if (im.getpixel((x + 135, row)) == (222, 75, 37)) == attached:
+                return im.crop((x + 10, y + 8, x + 75, y + 33)).tobytes()
+    return None
 
 
 def focused_window():
-    tree = json.loads(sp.check_output(["swaymsg", "-t", "get_tree", "-r"]))
+    tree = json.loads(sp.check_output(["swaymsg", "-t", "get_tree", "-r"], timeout=4))
     remaining = [tree]
     while remaining:
         node = remaining.pop()
@@ -129,9 +174,24 @@ def sway_command(command):
     time.sleep(0.4)
 
 
+def wait_window(app, title, timeout=12):
+    expected = "xwayland" if mode == "legacy" else "xdg_shell"
+    end = time.monotonic() + timeout
+    while True:
+        if app.poll() is not None:
+            raise RuntimeError(f"FlyPin exited {app.returncode} waiting for {title}")
+        window = focused_window()
+        if (window.get("pid") == app.pid and window.get("shell") == expected
+                and title in (window.get("name") or "")):
+            return window
+        if time.monotonic() >= end:
+            actual = {k: window.get(k) for k in ("pid", "name", "shell", "id")}
+            raise TimeoutError(f"Expected focused {expected} {app.pid} {title}, saw {actual}")
+        time.sleep(.12)
+
+
 def round_trip(app, title):
-    before = focused_window()
-    assert before.get("pid") == app.pid and title in before["name"]
+    before = wait_window(app, title)
     for number in (2, 1):
         sway_command(f"workspace number {number}")
         spaces = json.loads(
@@ -142,50 +202,41 @@ def round_trip(app, title):
         assert [w["num"] for w in spaces if w["focused"]] == [number]
         if number == 2:
             assert not focused_window()
-    assert focused_window().get("id") == before["id"]
+    assert wait_window(app, title)["id"] == before["id"]
     print("PASS workspace 1-2-1", before["name"], before["id"])
 
 
+def wait_picker(number):
+    if not installed:
+        time.sleep(1.8)
+        return
+
+    def picking():
+        count, codes = portal_state()
+        if len(codes) >= number:
+            raise RuntimeError(f"Portal #{number} already responded {codes} before selection")
+        return count == number and sp.run(["pgrep", "-x", "slurp"], stdout=sp.DEVNULL, timeout=2).returncode == 0
+
+    wait_until(f"wlr selection #{number} with slurp", picking, 12)
+    time.sleep(.35)  # Allow the new layer surface to receive keyboard / pointer focus.
+
+
 def test(app):
-    time.sleep(2)
     if mode != "nested":
-        window = focused_window()
-        expected = "xwayland" if mode == "legacy" else "xdg_shell"
-        assert window.get("pid") == app.pid and window.get("shell") == expected, (
-            app.pid,
-            window.get("pid"),
-            window.get("shell"),
-        )
-        print("PASS FlyPin window", expected, app.pid)
-    im = screen()
-    button = next(
-        (x, y)
-        for y in range(0, 980, 5)
-        for x in range(0, 1160, 5)
-        if im.getpixel((x, y)) == (0, 117, 99)
-        and im.getpixel((x + 270, y)) == (0, 117, 99)
-    )
-    # Find the two light buttons immediately before the blue Capture button.
-    # Text metrics differ across distributions, so their x offsets can change.
-    x, y = button
-    for row in range(y - 585, y - 565):
-        toolbar = "".join(
-            "g"
-            if im.getpixel((i, row)) == (237, 243, 242)
-            else "b"
-            if im.getpixel((i, row)) == (0, 120, 215)
-            else "."
-            for i in range(x - 180, x + 330)
-        )
-        match = re.search(r"(g{32,})[.]{4,24}g{32,}[.]{4,24}b{32,}", toolbar)
-        if match:
-            center = x - 180 + (match.start(1) + match.end(1)) // 2
-            event("mousemove", center, row + 12, "sleep", 0.15, "click", 1)
-            print("Clicked question button", center, row + 12)
-            break
-    else:
-        raise AssertionError("Missing question toolbar button")
-    time.sleep(0.8)
+        window = wait_window(app, "保存图片", 25)
+        print("PASS FlyPin window", window["shell"], app.pid)
+
+    # Wait for the source to finish loading, not just a mapped, empty window.
+    def loaded():
+        image = screen()
+        return any(image.getpixel((x, y)) == (0, 128, 128)
+                   for y in range(140, image.height - 80, 10)
+                   for x in range(150, image.width - 150, 10))
+
+    wait_until("teal source in editor", loaded, 12)
+    event("key", "ctrl+shift+q")
+    if mode != "nested":
+        wait_window(app, "截图问答")
     empty = question(False)
     event("type", "FlyPin-test")
     draft = question(False)
@@ -194,13 +245,15 @@ def test(app):
         round_trip(app, "截图问答")
         assert question(False) == draft
     event("key", "F1")
-    time.sleep(1.8)
+    wait_picker(1)
     event("key", "Escape")
-    time.sleep(1)
+    wait_until("portal cancellation", lambda: len(portal_state()[1]) >= 1)
+    if mode != "nested":
+        wait_window(app, "截图问答")
     assert question(False) == draft
     print("PASS cancelled system selection, draft and single attachment retained")
     event("key", "F1")
-    time.sleep(1.8)
+    wait_picker(2)
     event(
         "mousemove",
         300,
@@ -217,16 +270,16 @@ def test(app):
         "mouseup",
         1,
     )
-    time.sleep(1)
-    trace = (home / "bus.log").read_text()
-    codes = re.findall(r"member=Response\s+uint32 (\d+)", trace)
+    wait_until("portal screenshot response", lambda: len(portal_state()[1]) >= 2)
+    count, codes = portal_state()
     print("Portal responses", codes)
-    assert len(codes) == 2 and codes[0] != "0" and codes[1] == "0"
-    assert trace.count("member=Screenshot\n") == 2
+    assert len(codes) == 2 and codes[0] != "0" and codes[1] == "0", codes
+    assert count == 2, count
     if mode != "nested":
         round_trip(app, "选择截图区域")
     event("key", "Return")
-    time.sleep(1)
+    if mode != "nested":
+        wait_window(app, "截图问答")
     assert question(True) == draft
     event("key", "Home", "X")
     assert question(True) != draft
@@ -237,7 +290,7 @@ def test(app):
         assert question(True) == draft
         chat = focused_window()
         sway_command(f"[con_id={chat['id']}] kill")
-        editor = focused_window()
+        editor = wait_window(app, "保存图片")
         assert editor.get("pid") == app.pid and editor["id"] != chat["id"], editor.get(
             "name"
         )
@@ -297,8 +350,13 @@ def check_legacy_startup():
 
 
 def run_client(env):
+    if installed:
+        sp.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                "--object-path", "/org/freedesktop/portal/desktop", "--method",
+                "org.freedesktop.DBus.Properties.Get", "org.freedesktop.portal.Screenshot",
+                "version"], timeout=18, check=True)
     with sp.Popen(
-        ["./FlyPin.Save", home / "sample.png"],
+        [installed or "./FlyPin.Save", home / "sample.png"],
         env=env,
     ) as app:
         try:
@@ -366,8 +424,8 @@ with (
     sp.Popen(["sway", "-c", home / "config.sway"], env=outer) as sway,
 ):
     try:
-        time.sleep(1)
-        assert (home / "wayland-1").is_socket()
+        wait_until("private Sway display", lambda:
+                   (home / "wayland-1").is_socket() and next(home.glob("sway-ipc*.sock"), None))
 
         event("mousemove", 720, 500)
         xid = (

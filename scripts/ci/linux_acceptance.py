@@ -23,7 +23,8 @@ RUN apt-get -o Acquire::Retries=2 update -qq && DEBIAN_FRONTEND=noninteractive \
     libsm6 libice6 libwayland-client0 libxkbcommon0 libxtst6 libx11-xcb1 \
     xvfb xauth xdotool x11-utils xclip dbus dbus-bin dbus-daemon python3-pil fonts-dejavu-core \
     sway swaybg pipewire-bin xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
-    slurp grim poppler-utils python3-gi gir1.2-gtk-3.0 util-linux passwd diffutils && \
+    slurp grim libglib2.0-bin procps libspa-0.2-modules libpipewire-0.3-modules \
+    poppler-utils python3-gi gir1.2-gtk-3.0 util-linux passwd diffutils && \
     install -d -m1777 /tmp/.X11-unix && useradd -m tester
 """,
     "rpm": """FROM registry.fedoraproject.org/fedora:44
@@ -53,7 +54,8 @@ CASES = {
 
 def error_notice(case, log):
     # Only container output from generated inputs. Escape data for Actions.
-    fragment = " / ".join(line.strip()[:200] for line in log.splitlines()[-5:])
+    detail = re.findall(r"^FLYPIN_PORTAL_FAILURE (.+)$", log, re.M)
+    fragment = detail[-1][:640] if detail else " / ".join(line.strip()[:200] for line in log.splitlines()[-5:])
     brief = fragment[-650:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::error title=FlyPin {case}::FAIL {brief}", flush=True)
 
