@@ -10,10 +10,14 @@ internal sealed partial class RegionPicker
     private CaptureShape? shape;
     private CaptureShapeMode mode;
     private readonly List<PixelPoint> vertices = [];
-    private static readonly string[] Modes = ["矩形", "椭圆", "自由选区", "多边形", "多区域"];
+    private IPointer? draftPointer;
+    private static readonly string[] Modes = ["矩形 / 窗口", "椭圆", "自由选区", "多边形", "多区域 / 多窗口"];
 
     private void ResetShape(CaptureShapeMode next)
     {
+        anchor = null;
+        if (draftPointer?.Captured == this) draftPointer.Capture(null);
+        draftPointer = null;
         mode = next;
         targets?.CancelControls();
         hover = null;
@@ -57,12 +61,13 @@ internal sealed partial class RegionPicker
 
     private bool ShapeKey(KeyEventArgs e)
     {
-        if (picked == null || anchor != null || recalled != null) return false;
+        if (picked == null || recalled != null) return false;
         if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
         {
             ResetShape((CaptureShapeMode)(((int)mode + (e.KeyModifiers == KeyModifiers.None ? 1 : Modes.Length-1)) % Modes.Length));
             return true;
         }
+        if (anchor != null) return false;
         if (e.KeyModifiers == KeyModifiers.None && e.Key is >= Key.D1 and <= Key.D5)
         {
             ResetShape((CaptureShapeMode)(e.Key - Key.D1));

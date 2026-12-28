@@ -62,9 +62,10 @@ internal sealed partial class RegionPicker
         if (!CanChooseAction) return false;
         if (e.Key == Key.Apps || (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift))
         {
-            toolbarHidden = false;
-            UpdateActionBar();
-            if (moreButton != null) moreMenu?.ShowAt(moreButton);
+            // Space hides only the toolbar. A keyboard menu should not
+            // force the strip back into a screenshot where it was hidden.
+            if (toolbarHidden) moreMenu?.ShowAt(this,true);
+            else if (moreButton != null) moreMenu?.ShowAt(moreButton);
             return true;
         }
         var mods = e.KeyModifiers;

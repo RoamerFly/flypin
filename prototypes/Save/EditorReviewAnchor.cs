@@ -27,7 +27,8 @@ public partial class SaveWindow
             return current == full ? anchor : null;
         if (anchor.Shape != null || !crop.Fits(full) || crop.Width != current.Width || crop.Height != current.Height)
             return null;
-        return anchor with { ActiveWindow = null, Selection = new PixelRect(anchor.Selection.X + crop.X,
+        return anchor with { ActiveWindow = null, NeedsWindow = anchor.NeedsWindow || anchor.ActiveWindow != null,
+            Selection = new PixelRect(anchor.Selection.X + crop.X,
             anchor.Selection.Y + crop.Y, crop.Width, crop.Height) };
     }
 }

@@ -50,6 +50,12 @@ public partial class QuestionWindow
                 PlaceholderText = "https://…/v1/chat/completions" };
             var secret = new TextBox { PasswordChar = '●', Text = connection?.Token, PlaceholderText = "仅本次窗口使用" };
             var remember = new CheckBox { Content = "记住模型名称", IsChecked = saved.Length > 0 };
+            var store = new CheckBox { Content = "保存连接到系统凭据库", IsChecked = false };
+            var load = new Button { Content = "载入已保存连接" };
+            var forget = new Button { Content = "删除本机副本" };
+            var credentials = new WrapPanel { Children = { store, load, forget } };
+            foreach (var item in credentials.Children) item.Margin = new Thickness(0, 0, 8, 0);
+            ToolTip.SetTip(store, "默认仅本次窗口使用。勾选并应用后保存地址、模型和密钥，下次可手动载入。");
             var verify = new Button { Content = "验证连接", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center };
             var hint = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
             var apply = new Button { Content = "使用此连接", Classes = { "accent" } };
@@ -85,7 +91,7 @@ public partial class QuestionWindow
             var dialog = new Window { Title = "问答模型连接", Width = 510, CanResize = false,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
                 Content = new StackPanel { Margin = new Thickness(20), Spacing = 10,
-                    Children = { serviceRow, addressRow, presetRow, customRow, secretRow, verifyRow, disclosure, footer } } };
+                    Children = { serviceRow, addressRow, presetRow, customRow, secretRow, verifyRow, credentials, disclosure, footer } } };
             DesktopTheme.StyleDialog(dialog);
             QuestionModel Service() => providers[service.SelectedIndex];
             ChatConnection Current()
@@ -126,6 +132,48 @@ public partial class QuestionWindow
             customModel.TextChanging += (_, _) => ResetProbe();
             presetModel.SelectionChanged += (_, _) => ResetProbe();
             secret.TextChanging += (_, _) => ResetProbe();
+            bool accessing = false;
+            async Task<bool> WithVault(Func<Task> action)
+            {
+                if (accessing || closed || !dialog.IsVisible) return false;
+                accessing = true;
+                ResetProbe();
+                var content = (Control)dialog.Content!;
+                content.IsEnabled = false;
+                hint.Text = "正在访问系统凭据库…";
+                try { await action(); return !closed && dialog.IsVisible; }
+                catch (Exception ex)
+                {
+                    if (!closed && dialog.IsVisible)
+                        hint.Text = ex is IOException ? ex.Message : "凭据库操作失败，可取消勾选后仅在本次窗口使用。";
+                    return false;
+                }
+                finally { accessing = false; content.IsEnabled = true; }
+            }
+            dialog.Closing += (_, args) => { if (accessing && !closed) args.Cancel = true; };
+            load.Click += async (_, _) => await WithVault(async () =>
+            {
+                var loaded = await Task.Run(() => QuestionVault.Load(Portable.Data));
+                if (closed || !dialog.IsVisible) return;
+                int index = QuestionModel.Find(loaded.Model, loaded.Address);
+                service.SelectedIndex = index;
+                SelectService(loaded.Model);
+                address.Text = providers[index].Endpoint == null ? loaded.Address.AbsoluteUri : "";
+                customModel.Text = providers[index].Endpoint == null ? loaded.Model : "";
+                secret.Text = loaded.Token;
+                store.IsChecked = false;
+                hint.Text = "已载入。核对后点击“使用此连接”才会生效。";
+            });
+            forget.Click += async (_, _) =>
+            {
+                if (accessing || !await Confirm(dialog, "删除本机副本", "从系统凭据库删除这个资料目录的问答连接？当前窗口中的连接将保留。", "删除")) return;
+                await WithVault(async () =>
+                {
+                    await Task.Run(() => QuestionVault.Forget(Portable.Data));
+                    store.IsChecked = false;
+                    hint.Text = "已删除本机凭据库中的连接。";
+                });
+            };
             dialog.Closed += (_, _) => checking?.Cancel();
             dialog.Opened += (_, _) => service.Focus();
             cancel.Click += (_, _) => dialog.Close(false);
@@ -162,6 +210,8 @@ public partial class QuestionWindow
                         if (!await Confirm(dialog, "切换模型", $"切换到 {next.Model}（{next.Address.Host}）会清空对话和未完成回答。{detail}", "切换")) return;
                         if (closed || !dialog.IsVisible) return;
                     }
+                    if (store.IsChecked == true && !await WithVault(() =>
+                            Task.Run(() => QuestionVault.Save(Portable.Data, next)))) return;
                     RememberModel(remember.IsChecked == true ? next.Model : "");
                     if (next != connection)
                     {
@@ -193,13 +243,13 @@ public partial class QuestionWindow
         }
     }
 
-    internal static async Task VerifyVision(ChatConnection target, CancellationToken cancel)
+    internal static async Task VerifyVision(ChatConnection target, CancellationToken cancel, HttpClient? transport = null)
     {
         using var sample = LanguageService.Sample();
         var image = ChatImage.Encode(sample);
         const string prompt = "Read the exact text in the supplied image. Return only the text.";
         string reply = await ChatClient.Complete(target, [ChatClient.User(prompt, [image])],
-            image.EncodedLength + prompt.Length, new StreamPreview(), cancel);
+            image.EncodedLength + prompt.Length, new StreamPreview(), cancel, transport: transport);
         cancel.ThrowIfCancellationRequested();
         if (!reply.Contains("FLYPIN 8246", StringComparison.Ordinal))
             throw new InvalidDataException("已连接，但模型未正确读出测试图中的文字。");

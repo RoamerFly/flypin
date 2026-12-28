@@ -46,11 +46,20 @@ public partial class QuestionWindow : Window
         if (selection == null) AddCurrent(null, new RoutedEventArgs());
         else AttachSelection(selection);
         Opened += (_, _) => { FocusDraft(); DrainCaptures(); };
-        Closing += (_, _) =>
+        bool leaving = false, askingToClose = false;
+        Closing += async (_, e) =>
         {
-            if (!rulesEdited) return;
-            try { ApplyInstructions(SharedRules.Text, true); }
-            catch (Exception) { Status.Text = "未能保存统一要求，请检查数据目录权限。"; }
+            if (leaving || !rulesEdited || TrySaveEditedRules()) return;
+            e.Cancel = true;
+            if (askingToClose) return;
+            askingToClose = true;
+            try
+            {
+                leaving = await Confirm(this, "统一要求保存失败", "未能保存统一要求。放弃本次修改并关闭问答？", "放弃修改");
+                if (leaving && !closed) Close();
+            }
+            catch (Exception) { Status.Text = "未能关闭，请检查统一要求的保存设置。"; }
+            finally { askingToClose = false; }
         };
         Closed += (_, _) =>
         {
@@ -59,21 +68,22 @@ public partial class QuestionWindow : Window
             running?.Cancel();
             ClearImages();
             ClearQueue();
-            Transcript.Reset();
+            Draft.Clear();
+            ResetTranscript();
             ClearInterruptedReply();
             history.Clear();
             connection = null;
         };
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (Draft.IsFocused && e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Control)
+            if (Draft.IsFocused && IsSendKey(e.Key, e.KeyModifiers))
             {
                 e.Handled = true;
-                if (running != null || queue.Count > 0) QueueDraft(null, new RoutedEventArgs());
+                if (running != null || queue.Count > 0 &&
+                    (pending.Count != 0 || !string.IsNullOrWhiteSpace(Draft.Text))) QueueDraft(null, new RoutedEventArgs());
                 else Submit(null, new RoutedEventArgs());
             }
-            else if (Draft.IsFocused && (e.Key == Key.V && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
-                     || e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift))
+            else if (Draft.IsFocused && IsPasteKey(e.Key, e.KeyModifiers))
             {
                 e.Handled = true;
                 PasteAttachment(null, new RoutedEventArgs());
@@ -81,6 +91,12 @@ public partial class QuestionWindow : Window
             else if (e.Key == Key.F1) { e.Handled = true; CaptureNext(); }
         }, RoutingStrategies.Tunnel);
     }
+
+    private static bool IsSendKey(Key key, KeyModifiers modifiers) => key == Key.Enter &&
+        (modifiers is KeyModifiers.None or KeyModifiers.Control || OperatingSystem.IsMacOS() && modifiers == KeyModifiers.Meta);
+    private static bool IsPasteKey(Key key, KeyModifiers modifiers) =>
+        key == Key.Insert && modifiers == KeyModifiers.Shift ||
+        key == Key.V && (modifiers == KeyModifiers.Control || OperatingSystem.IsMacOS() && modifiers == KeyModifiers.Meta);
 
     private void ClearImages()
     {
@@ -126,8 +142,8 @@ public partial class QuestionWindow : Window
             using var image = SKBitmap.Decode(buffer) ?? throw new IOException("无法读取图片。");
             Attach(image);
         }
-        catch (IOException error) { Status.Text = error.Message; }
-        catch (Exception) { Status.Text = "无法粘贴该图片，请重新复制。"; }
+        catch (IOException error) { if (!closed) Status.Text = error.Message; }
+        catch (Exception) { if (!closed) Status.Text = "无法粘贴该图片，请重新复制。"; }
         finally
         {
             selecting = false;
@@ -153,9 +169,9 @@ public partial class QuestionWindow : Window
         DrainCaptures();
     }
 
-    private bool Attach(SKBitmap source)
+    private bool Attach(SKBitmap source, bool capture = false)
     {
-        if (closed || !FitsDraft(0, true)) return false;
+        if (closed || !FitsDraft(0, true, capture)) return false;
         ChatImage image;
         try { image = ChatImage.Encode(source); }
         catch (OutOfMemoryException)
@@ -163,7 +179,7 @@ public partial class QuestionWindow : Window
             Status.Text = "可用内存不足，请缩小选区或减少待发图片后重试。";
             return false;
         }
-        if (!FitsDraft(image.EncodedLength, true)) return false;
+        if (!FitsDraft(image.EncodedLength, true, capture)) return false;
         double ratio = Math.Min(1, Math.Min(110d / source.Width, 44d / source.Height));
         using var thumbnail = ChatImage.EncodePng(source, Math.Max(1,(int)(source.Width * ratio)),
             Math.Max(1,(int)(source.Height * ratio)));
@@ -225,6 +241,7 @@ public partial class QuestionWindow : Window
         }
         catch (Exception)
         {
+            if (closed) return;
             // Some Wayland portals report an escaped region picker as a backend error.
             Status.Text = DesktopCapture.UsesPortal
                 ? "截图未完成，草稿已保留。按 F1 重试。"
@@ -327,19 +344,22 @@ public partial class QuestionWindow : Window
                 return;
             }
             if ((passive || await Confirm(this, "新对话", "清空对话、未完成回答、草稿、排队内容和图片？统一要求会保留。", "清空")) && !closed)
-            {
-                confirmClearUntil = 0;
-                ClearImages();
-                history.Clear();
-                ResetTranscript();
-                ClearInterruptedReply();
-                Draft.Clear();
-                ClearQueue();
-                RefreshActions();
-                Status.Text = "已开始新对话。";
-            }
+                ClearConversation();
         }
         finally { configuring = false; if (!closed) FocusDraft(); }
+    }
+
+    private void ClearConversation()
+    {
+        confirmClearUntil = 0;
+        ClearImages();
+        history.Clear();
+        ResetTranscript();
+        ClearInterruptedReply();
+        Draft.Clear();
+        ClearQueue();
+        RefreshActions();
+        Status.Text = "已开始新对话。";
     }
 
 }

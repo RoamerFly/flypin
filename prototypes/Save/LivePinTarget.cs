@@ -5,7 +5,7 @@ namespace FlyPin.Desktop;
 
 // A transient reference to the exact client hit in the picker. It cannot be
 // reconstructed from history, a saved rectangle, a title or a window index.
-internal sealed class LivePinTarget
+internal sealed partial class LivePinTarget
 {
     internal readonly record struct Identity(nint Handle,uint Process,uint Thread,int Width,int Height)
     {
@@ -18,6 +18,7 @@ internal sealed class LivePinTarget
     private LivePinTarget(Identity identity,PixelRect frame,PixelRect selected)
     {
         Window = identity;
+        proof = WindowProof.Read(identity);
         this.frame = frame;
         this.selected = selected;
     }

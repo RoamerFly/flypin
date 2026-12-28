@@ -111,10 +111,11 @@ internal sealed partial class RegionPicker : Decorator
         return monitors.MaxBy(m => (long)m.Intersect(box).Width*m.Intersect(box).Height);
     }
 
-    private Rect MonitorBounds(Rect area)
+    private Rect MonitorBounds(Rect area, bool byPointer = false)
     {
         if (monitorAreas.Length == 0) return area;
-        var box = recalled ?? new PixelRect(Pixel(cursor),new PixelSize(1,1));
+        var box = !byPointer && recalled is PixelRect selected
+            ? selected : new PixelRect(Pixel(cursor),new PixelSize(1,1));
         var monitor = BestMonitor(monitorAreas,box);
         double sx = area.Width/selectionSize.Width, sy = area.Height/selectionSize.Height;
         return new Rect(area.X+monitor.X*sx,area.Y+monitor.Y*sy,monitor.Width*sx,monitor.Height*sy);
@@ -359,8 +360,17 @@ internal sealed partial class RegionPicker : Decorator
         }
         if (mode == CaptureShapeMode.Freehand) { vertices.Clear(); Append(cursor); }
         anchor = cursor;
+        draftPointer = e.Pointer;
         e.Pointer.Capture(this);
         InvalidateVisual();
+    }
+
+    protected override void OnPointerEntered(PointerEventArgs e)
+    {
+        base.OnPointerEntered(e);
+        TrackPointer(e);
+        TrackGrip();
+        if (anchor == null && CanSnap && recalled == null) Hover(cursor);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -394,6 +404,7 @@ internal sealed partial class RegionPicker : Decorator
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         moving = null;
+        draftPointer = null;
         if (ink is { Active: true, DrawingPath: false }) ink.Cancel();
         UpdateActionBar();
         if (anchor != null && mode == CaptureShapeMode.Freehand) vertices.Clear();
@@ -581,6 +592,14 @@ internal sealed partial class RegionPicker : Decorator
                 host.Close();
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         }
+        // Tab normally moves focus before Window.KeyDown sees the event.
+        // While a shape is still being drawn it belongs to the picker.
+        host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
+            if (e.Key != Key.Tab || picker.textEntry != null || picker.reviewingText || picker.confirmPortal ||
+                picker.Browsing || pages?.Busy == true || refresh.Busy || picker.moreMenu?.IsOpen == true ||
+                picker.moving != null || picker.ink?.Active == true) return;
+            if (picker.ShapeKey(e)) e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         void CancelSelection()
         {
             if (pages?.Busy == true) { pages.CancelLoad(); return; }
@@ -622,13 +641,22 @@ internal sealed partial class RegionPicker : Decorator
             picker.targets?.CancelControls();
             done.TrySetResult(result);
         };
-        host.Deactivated += (_, _) => picker.SetGuideModifier(false);
+        host.Deactivated += (_, _) =>
+        {
+            picker.SetGuideModifier(false);
+            if (refresh.Busy) refresh.Cancel();
+        };
         host.KeyUp += (_, e) => {
             if (e.Key == Key.F5) refresh.Finish();
             if (e.Key is Key.LeftAlt or Key.RightAlt) picker.SetGuideModifier(false);
         };
         host.KeyDown += (_, e) => {
             if (picker.textEntry != null || picker.reviewingText) return;
+            if (picker.moreMenu?.IsOpen == true)
+            {
+                if (e.Key == Key.Escape) { e.Handled = true; picker.moreMenu.Hide(); }
+                return;
+            }
             if (pages?.Busy == true)
             {
                 if (e.Key == Key.Escape) pages.CancelLoad();
@@ -678,7 +706,6 @@ internal sealed partial class RegionPicker : Decorator
                 picker.CopyCursorColor(color);
                 return;
             }
-            if (picker.HandleInkKey(e)) { e.Handled = true; return; }
             if (!picker.confirmPortal && e.Key == Key.M && e.KeyModifiers == KeyModifiers.None)
             {
                 picker.magnify = !picker.magnify;
@@ -686,13 +713,11 @@ internal sealed partial class RegionPicker : Decorator
                 e.Handled = true;
                 return;
             }
+            if (picker.HandleInkKey(e)) { e.Handled = true; return; }
             if (action != null && picker.recalled == null && e.Key == Key.A && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta &&
-                picker.anchor == null && picker.moving == null)
+                picker.moving == null)
             {
-                picker.shape = null;
-                picker.mode = CaptureShapeMode.Rectangle;
-                picker.vertices.Clear();
-                picker.notice = null;
+                picker.ResetShape(CaptureShapeMode.Rectangle);
                 picker.snapHit = null;
                 picker.recalled = new PixelRect(0,0,picker.selectionSize.Width,picker.selectionSize.Height);
                 picker.InvalidateVisual();

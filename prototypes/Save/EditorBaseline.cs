@@ -132,25 +132,13 @@ public partial class SaveWindow
             if (closed || source != previous) return;
             var (seed, marks) = await BuildWorkbenchSeed(workbenchNote?.Text ?? "");
             if (source != previous || closed || capturing) return;
-            var anchor = samePlace ? ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas) : null;
+            var anchor = samePlace ? CurrentReviewAnchor() ??
+                ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas) : null;
             var shot = new ReviewCapture(seed,anchor);
             await Capture(review:shot);
             if (source != previous || closed) return;
             if (shot.Png == null) { Report("已取消复拍。"); return; }
-            if (shot.Resized) throw new IOException($"请重新框选 {seed.Size.Width} × {seed.Size.Height} px 的区域，复拍尺寸需与基准一致。");
-            editorAnchor = shot.Anchor;
-            workbenchAfter = shot.Png;
-            repeatedAt = shot.Taken;
-            seed.Info.Elements("Anchor").Remove();
-            seed.Info.AddFirst(shot.Anchor!.Xml());
-            seed.Info.SetElementValue("Repeated",shot.Taken);
-            if (baselineStored)
-            {
-                pendingArchives++;
-                try { await Task.Run(() => LegacyReview.SaveBaseline(seed,shot.Png,CancellationToken.None)); }
-                finally { FinishArchive(); }
-            }
-            if (source == previous && !closed) await ShowComparison(seed.Baseline,shot.Png,marks,CancellationToken.None);
+            await ApplyWorkbenchRetake(previous,seed,marks,shot);
         }
         catch (OperationCanceledException) { if (!closed) Report("复拍已取消或超时。"); }
         catch (Exception error) { if (!closed) Report("复拍失败。" + error.Message); }

@@ -81,6 +81,35 @@ internal static class ChatClient
     }
 
     private const string Interrupted = "回答传输中断，请重试。";
+    private const int ResponseLimit = 4 * 1024 * 1024;
+    private const string TooLarge = "服务响应超过 4 MB。";
+
+    // Count raw response bytes before decoding UTF-8. Checking decoded text or
+    // each SSE record alone would miss a large stream or an unterminated line.
+    private sealed class ResponseBody(Stream source) : Stream
+    {
+        private int remaining = ResponseLimit;
+        private int Consume(int count)
+        {
+            if ((remaining -= count) < 0) throw new InvalidDataException(TooLarge);
+            return count;
+        }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Consume(source.Read(buffer, offset, Math.Min(count, remaining + 1)));
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token) =>
+            ReadAsync(buffer.AsMemory(offset, count), token).AsTask();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
+            Consume(await source.ReadAsync(buffer[..Math.Min(buffer.Length, remaining + 1)], token).ConfigureAwait(false));
+        public override bool CanRead => true;
+        public override bool CanWrite => false;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 
     private static async ValueTask<string?> ReadStreamLine(StreamReader reader, CancellationToken cancel)
     {
@@ -140,7 +169,9 @@ internal static class ChatClient
         trace?.Invoke("headers");
         if (!response.IsSuccessStatusCode)
             throw new InvalidDataException($"模型服务返回 HTTP {(int)response.StatusCode}，请检查连接和权限。");
-        using var body = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        if (response.Content.Headers.ContentLength > ResponseLimit) throw new InvalidDataException(TooLarge);
+        using var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        using var body = new ResponseBody(source);
         var answer = new StringBuilder();
         if (string.Equals(response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
         {
@@ -186,9 +217,22 @@ internal static class ChatClient
         }
         else
         {
-            using var doc = await JsonDocument.ParseAsync(body, cancellationToken: cancel).ConfigureAwait(false);
-            answer.Append(doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString());
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(body, cancellationToken: cancel).ConfigureAwait(false);
+                answer.Append(doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString());
+            }
+            catch (Exception error) when (error is IOException or HttpRequestException)
+            {
+                cancel.ThrowIfCancellationRequested();
+                throw new InvalidDataException(Interrupted, error);
+            }
+            catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
+            {
+                throw new InvalidDataException("回答格式异常，请检查模型服务。", error);
+            }
         }
+        cancel.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(answer.ToString())) throw new InvalidDataException("模型没有返回可显示的回答。");
         trace?.Invoke("complete");
         return answer.ToString();

@@ -110,6 +110,9 @@ public partial class SaveWindow
         pinEditor = editor;
         try
         {
+            // 1.0.1 archives the visible screenshot when choosing Save, even
+            // if the user subsequently cancels the separate export dialog.
+            ticket?.Save(ArchiveTrigger.Save, image);
             editor.ConfigureImageSave();
             // Reset/crop must never reveal pixels hidden by annotations on entry.
             editor.LoadSelection(image, null, [], ticket, null);

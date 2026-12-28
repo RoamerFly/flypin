@@ -41,7 +41,9 @@ internal sealed class PinHistoryPreview : IDisposable
     internal PinHistoryPreview(ListBox list, TextBlock detail)
     {
         this.detail = detail;
-        list.ItemTemplate = new FuncDataTemplate<LegacyReview>((item,_) => Row(item));
+        // During filtering and virtualization Avalonia clears the existing
+        // container before assigning its next data item.
+        list.ItemTemplate = new FuncDataTemplate<LegacyReview>((item,_) => item == null ? null : Row(item));
     }
 
     internal Control View => view;

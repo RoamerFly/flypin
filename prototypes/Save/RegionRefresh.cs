@@ -41,7 +41,7 @@ internal sealed partial class RegionPicker
             {
                 parent.frameControls = this;
                 pointer = SampleCursor(desktop,source);
-                if (parent.toolbar.IncludeCursor) ToggleCursor(persist: false);
+                if (parent.toolbar.IncludeCursor) ToggleCursor();
             }
         }
 
@@ -51,7 +51,7 @@ internal sealed partial class RegionPicker
             try
             {
                 var target = OperatingSystem.IsMacOS() ? new PixelRect(0,0,frame.Width,frame.Height) : desktop;
-                sample.Remember(target,0,0,frame,frame.Width,desktop);
+                sample.Remember(target,0,0,frame,frame.Width,desktop,allowPartial:true);
                 return sample;
             }
             catch (Exception)
@@ -70,7 +70,7 @@ internal sealed partial class RegionPicker
                 if (includeCursor && sample != null)
                 {
                     overlay = raw.Copy(SKColorType.Bgra8888) ?? throw new IOException("无法合成鼠标指针。");
-                    sample.Draw(overlay);
+                    sample.Draw(overlay,allowPartial:true);
                 }
                 var pixels = overlay ?? raw;
                 var view = pixels == source ? null : new Bitmap(PixelFormat.Bgra8888,
@@ -92,21 +92,12 @@ internal sealed partial class RegionPicker
             finally { overlay?.Dispose(); }
         }
 
-        internal void ToggleCursor(bool persist = true)
+        // The preference is the initial state only. As in 1.0.1, the
+        // backtick key and selection menu change just this captured frame.
+        internal void ToggleCursor()
         {
             if (Busy || disposed || parent.frameControls == null) return;
-            try
-            {
-                var current = IncludesCursor;
-                var next = parent.toolbar with { IncludeCursor = !current };
-                Show(clean ?? source,pointer,!current);
-                if (persist)
-                {
-                    try { next.Store(Portable.Data); }
-                    catch { Show(clean ?? source,pointer,current); throw; }
-                    parent.toolbar = next;
-                }
-            }
+            try { Show(clean ?? source,pointer,!IncludesCursor); }
             catch (Exception ex)
             {
                 parent.layerWarning = ex.Message;

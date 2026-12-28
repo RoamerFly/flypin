@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-internal sealed class SnapTargets
+internal sealed partial class SnapTargets
 {
     private readonly List<SnapBox> boxes = [];
     private readonly Dictionary<int,SnapWindow> windows;

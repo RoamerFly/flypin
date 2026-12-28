@@ -10,8 +10,8 @@ public partial class QuestionWindow
     private sealed record Turn(string Text, (ChatImage Data, Bitmap Preview)[] Images, Control[] Buttons,
         string Instructions = "", bool Capture = false)
     {
-        internal string Prompt => string.IsNullOrWhiteSpace(Text) ? "请分析这些图片。" : Text.Trim();
-        internal int Cost { get; } = PromptCost(Text) + Instructions.Length
+        internal string Prompt => string.IsNullOrWhiteSpace(Text) ? DefaultPrompt(Capture) : Text.Trim();
+        internal int Cost { get; } = PromptCost(Text, Capture) + Instructions.Length
             + Images.Sum(i => i.Data.EncodedLength);
         internal string Heading => Images.Length == 0 ? "我" : $"我  ·  {Images.Length} 张图";
 
@@ -46,18 +46,19 @@ public partial class QuestionWindow
         return first;
     }
 
-    private static int PromptCost(string? text) => string.IsNullOrWhiteSpace(text)
-        ? Math.Max(text?.Length ?? 0, "请分析这些图片。".Length) : text.Length;
+    private static string DefaultPrompt(bool capture) => capture ? "请回答这张截图中的问题。" : "请分析这些图片。";
+    private static int PromptCost(string? text, bool capture = false) => string.IsNullOrWhiteSpace(text)
+        ? Math.Max(text?.Length ?? 0, DefaultPrompt(capture).Length) : text.Length;
 
-    private bool FitsDraft(int extra, bool adding)
+    private bool FitsDraft(int extra, bool adding, bool capture = false)
     {
-        int draftImages = pending.Sum(i => i.Data.EncodedLength) + extra;
-        long cost = draftImages + (long)PromptCost(Draft.Text) + instructions.Length;
+        long draft = pending.Sum(i => i.Data.EncodedLength) + (long)PromptCost(Draft.Text) + instructions.Length;
+        long cost = capture ? extra + (long)PromptCost("", true) + instructions.Length : draft + extra;
         if (adding && pending.Count + queue.Sum(t => t.Images.Length) >= MaxPendingImages)
             Status.Text = "待发图片已达 128 张，请移除图片或等待队列发送。";
         else if (cost > ContextCharacters)
             Status.Text = "单条问题过大，请减少文字或分次发送图片。";
-        else if (cost + queue.Sum(t => t.Cost) > MaxPendingCharacters)
+        else if (cost + (capture ? draft : 0) + queue.Sum(t => t.Cost) > MaxPendingCharacters)
             Status.Text = "待发内容过多，请等待队列发送后重试。";
         else return true;
         return false;
@@ -81,6 +82,7 @@ public partial class QuestionWindow
 
     private void ClearQueue()
     {
+        allowCaptureSend = false;
         while (queue.TryDequeue(out var turn)) turn.Release();
     }
 
@@ -110,14 +112,14 @@ public partial class QuestionWindow
             Status.Text = "已有 64 条待发问题，请等待回答后再截图。";
             return false;
         }
-        if (!Attach(image)) return false;
+        if (!Attach(image, capture: true)) return false;
         // Screenshot turns never consume a typed follow-up or pasted picture.
         // A paused queue stays paused until its owner explicitly resumes it.
         var attachment = pending[^1];
         var button = Attachments.Children[^1];
         pending.RemoveAt(pending.Count - 1);
         Attachments.Children.Remove(button);
-        allowCaptureSend = queue.Count == 0 && connection != null;
+        allowCaptureSend |= queue.Count == 0 && connection != null;
         queue.Enqueue(new Turn("", [attachment], [button], instructions, Capture: true));
         RefreshActions();
         if (connection == null)
@@ -185,7 +187,7 @@ public partial class QuestionWindow
             RefreshActions();
             return;
         }
-        if (selecting || configuring || closed) return;
+        if (selecting || configuring || closed || !TrySaveEditedRules()) return;
         if (connection == null) { Configure(null, new RoutedEventArgs()); return; }
         if (queue.Count == 0)
         {
@@ -195,6 +197,7 @@ public partial class QuestionWindow
         // Resuming skips QueueDraft. Return keyboard input to the unsent draft
         // now, before the reply arrives and the user might focus another control.
         else FocusDraft();
+        allowCaptureSend = false;
         var target = connection;
         while (!closed && queue.TryPeek(out var turn))
         {
@@ -315,10 +318,11 @@ public partial class QuestionWindow
             DisplayTurn(prefix + reply + "\n\n", commit: true);
             return true;
         }
-        catch (OperationCanceledException) { Status.Text = operation.IsCancellationRequested ? "已停止，待发内容保留。" : "请求超时，请重试。"; }
-        catch (InvalidDataException ex) { Status.Text = ex.Message; }
+        catch (OperationCanceledException) { if (!closed) Status.Text = operation.IsCancellationRequested ? "已停止，待发内容保留。" : "请求超时，请重试。"; }
+        catch (InvalidDataException ex) { if (!closed) Status.Text = ex.Message; }
         catch (Exception ex)
         {
+            if (closed) return false;
             fixtureTrace?.Invoke("error-" + ex.GetType().Name);
             Status.Text = ex is OutOfMemoryException ? "可用内存不足，请减少图片数量后重试。" :
                 "无法完成回答，请检查连接和接口格式后重试。";

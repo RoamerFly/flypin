@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-increment-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.18'
+  FLYPIN_VERSION: '0.0.19'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
@@ -24,19 +24,20 @@ jobs:
           - rid: osx-arm64
             runner: xcode-27
             package: true
-            mac: 'base workbench access save-layout pin scroll history tray cards'
-            installed: 'F07-english,F07-chinese,F07-tables,F07-codes,F05-history,F03-conflicts'
+            mac: 'archive quick'
+            installed: 'F05-history,F08-queue'
           - rid: osx-x64
             runner: macos-15-intel
             package: true
-            mac: 'history tray cards'
-            installed: 'F07-english,F07-chinese,F07-tables,F07-codes,F05-history,F03-conflicts'
+            mac: 'archive quick'
+            installed: 'F05-history,F08-queue'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'tray cards'
-            wayland: 'tray cards'
-            installed: 'deb-ocr,deb-codes,deb-paste,deb-review,deb-conflict'
+            x11: 'archive quick'
+            wayland: 'archive quick'
+            installed: 'deb-review'
+            media: 'x11 scroll revoke live liveend liveclose livehide livecancel record interrupt resize'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -111,6 +112,22 @@ jobs:
           else
             bash scripts/ci/mac-acceptance.sh "$RID"
           fi
+      - name: Supply the private X11 display and PipeWire fixtures
+        if: always() && !cancelled() && matrix.media
+        run: |
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            ffmpeg python3-gi python3-pil pipewire pipewire-bin wireplumber \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-pipewire
+          mkdir -p artifacts/media
+          tar -xzf "artifacts/ci-desktop/linux-x64/FlyPin-$FLYPIN_VERSION-linux-x64.tar.gz" --no-same-owner -C "$RUNNER_TEMP"
+      - name: Exercise only outstanding capture paths
+        if: always() && !cancelled() && matrix.media
+        env:
+          MEDIA_CASES: ${{ matrix.media }}
+          FLYPIN_CAST_RECORD: '1'
+          FLYPIN_CAST_LIVE: '1'
+        run: |
+          python3 -Bu scripts/ci/classic_media.py "$RUNNER_TEMP/flypin/FlyPin.Save"
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -118,6 +135,7 @@ jobs:
           name: classic-proof-${{ matrix.rid }}
           path: |
             artifacts/parity/
+            artifacts/media/
             artifacts/acceptance/
             artifacts/ci-macos-evidence/
             artifacts/ci-linux-evidence/
@@ -131,80 +149,3 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
-  installed:
-    name: Check original ${{ matrix.rid }} packages
-    if: contains(github.event.head_commit.message, '[check-classic]')
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            cases: 'deb-portal,deb-pins,rpm-formats'
-          - rid: osx-arm64
-            runner: xcode-27
-            cases: 'F03-formats,F03-preview,F04-pins,F04-layers,F06-scroll,F10-profile'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 23
-    env:
-      SOURCE_RUN: '52271316708'
-      SOURCE_COMMIT: 'd4c1b5907ffec5e7b80c010ab13a78802805148d'
-      FLYPIN_VERSION: '0.0.18'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Download previous Linux test diagnostics
-        if: runner.os == 'Linux'
-        uses: actions/download-artifact@v7
-        with:
-          name: classic-proof-linux-x64
-          path: artifacts/previous-proof
-          run-id: ${{ env.SOURCE_RUN }}
-          github-token: ${{ github.token }}
-      - name: Locate the failed review step without replaying it
-        if: runner.os == 'Linux'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          files=list(Path("artifacts/previous-proof").rglob("deb.log"))
-          if files:
-              lines=files[0].read_text(errors='replace').split('FLYPIN_START deb-review')[-1].split('FLYPIN_CASE deb-review')[0]
-              lines=[s.strip()[:260] for s in lines.splitlines() if re.search(r"exception|\bat FlyPin\.|[Aa]borted|[Ff]atal error|[Ss]tack overflow",s,re.I)]
-              msg=" / ".join(lines[:6])[:960] or "No managed stack trace recorded"
-              print("::notice title=Review diagnosis::"+msg.replace("%","%25"))
-          PY
-      - uses: actions/download-artifact@v7
-        with:
-          name: classic-build-${{ matrix.rid }}
-          path: artifacts/ci-desktop/${{ matrix.rid }}
-          run-id: ${{ env.SOURCE_RUN }}
-          github-token: ${{ github.token }}
-      - name: Match source revision, release-independent version, file sizes and digests
-        run: python3 -Bu scripts/ci/acceptance_input.py "${{ matrix.rid }}"
-      - name: Check pending package interactions
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          FLYPIN_CASES: ${{ matrix.cases }}
-          FLYPIN_MAC_CASES: ${{ matrix.cases }}
-        run: |
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            bash scripts/ci/mac-acceptance.sh "${{ matrix.rid }}"
-          else
-            bash scripts/ci/linux-acceptance.sh "${{ matrix.rid }}"
-          fi
-      - name: Save isolated system checks
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: classic-installed-${{ matrix.rid }}
-          path: artifacts/acceptance/
-          retention-days: 7
-          if-no-files-found: warn

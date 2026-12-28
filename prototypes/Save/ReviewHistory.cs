@@ -75,7 +75,7 @@ public partial class SaveWindow
         var field = new TextBox { Text = item.Label, MaxLength = 72, PlaceholderText = "截图名称" };
         ConfigureEditor(field);
         var status = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            Text = "保留原图、备注和复拍内容。重命名的记录不受自动保存数量限制。" };
+            Text = "保留原图、备注和复拍内容。自动截图改名后仍计入历史上限，超限后可从回收站还原。" };
         var apply = new Button { Content = "重命名", IsDefault = true, Classes = { "accent" } };
         var cancel = new Button { Content = "取消", IsCancel = true };
         var dialog = new Window { Title = "重命名截图", Width = 430, SizeToContent = SizeToContent.Height,
@@ -189,12 +189,14 @@ public partial class SaveWindow
         int failed = 0;
         void Filter()
         {
+            var previous = (list.SelectedItem as LegacyReview)?.Path;
             var terms = (search.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var results = terms.Length <= 1 ? LegacyReview.Search(entries,search.Text) :
                 entries.Where(item => terms.All(term => item.ToString().Contains(term,StringComparison.OrdinalIgnoreCase) ||
                     Path.GetFileName(item.Path).Contains(term,StringComparison.OrdinalIgnoreCase))).ToArray();
             list.ItemsSource = results;
-            list.SelectedIndex = results.Length > 0 ? 0 : -1;
+            list.SelectedIndex = results.Length == 0 ? -1 : Math.Max(0,Array.FindIndex(results,r => r.Path == previous));
+            if (list.SelectedIndex >= 0) list.ScrollIntoView(list.SelectedIndex);
             if (results.Length == 0)
             {
                 images.Select(null);
@@ -280,7 +282,7 @@ public partial class SaveWindow
                 {
                     list.SelectedItem = renamed;
                     list.ScrollIntoView(list.SelectedIndex);
-                    message.Text = "已重命名，记录不受自动保存数量限制。";
+                    message.Text = "已重命名。";
                 }
                 else message.Text = "已重命名。当前搜索条件不匹配，清空搜索即可查看。";
             }
@@ -464,20 +466,36 @@ public partial class SaveWindow
         }
         export.Click += async (_, _) => await Export(false);
         pdf.Click += async (_, _) => await Export(true);
+        async Task<string?> PickPdf()
+        {
+            const string name = "截图历史.pdf", title = "导出截图 PDF";
+            if (DesktopCapture.UsesPortal)
+            {
+                var (available, path) = await FolderPortal.Choose(window,title,null,lifetime.Token,name);
+                if (available) return path;
+            }
+            using var file = await window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
+                Title = title, SuggestedFileName = name, DefaultExtension = "pdf", ShowOverwritePrompt = true,
+                FileTypeChoices = [new FilePickerFileType("PDF 文档") { Patterns = ["*.pdf"] }]
+            });
+            return file == null ? null : file.TryGetLocalPath() ?? throw new IOException("请选择本地可写目录。");
+        }
         async Task Export(bool merge)
         {
             var items = Selected();
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             try
             {
-                if (await PickFolder(merge ? "选择 PDF 导出目录" : "选择 PNG 导出目录") is not string folder) return;
                 if (merge)
                 {
-                    await LegacyReview.ExportPdf(items, folder, lifetime.Token,
-                        i => message.Text = $"正在合并第 {i} / {items.Length} 页…");
-                    message.Text = $"已按列表顺序合并 {items.Length} 页 PDF。";
+                    if (await PickPdf() is not string path) return;
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    await LegacyReview.ExportPdf(items, Path.GetDirectoryName(path)!, lifetime.Token,
+                        i => message.Text = $"正在合并第 {i} / {items.Length} 页…",path);
+                    message.Text = $"已按列表顺序合并 {items.Length} 页至 {Path.GetFileName(path)}。";
                     return;
                 }
+                if (await PickFolder("选择 PNG 导出目录") is not string folder) return;
                 int saved = 0, attempted = 0;
                 string? error = null;
                 foreach (var item in items)

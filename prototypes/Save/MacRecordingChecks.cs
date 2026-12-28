@@ -10,11 +10,13 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
-    internal async Task VerifyMacRecording(string folder)
+    internal async Task VerifyMacRecording(string folder, bool x11 = false)
     {
-        if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+        var allowed = x11 ? RecordingHost.LocalX11 && RecordingHost.Fixture :
+            OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true";
+        if (!allowed ||
             Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop ||
-            !Record.IsVisible) throw new IOException("Expected disposable Mac desktop with complete recorder");
+            !Record.IsVisible) throw new IOException("Expected disposable macOS or Xvfb desktop with complete recorder");
         Folder.Text = folder;
         var (areas, index) = DesktopCapture.Displays(Screens);
         var area = areas[index];
@@ -27,10 +29,11 @@ public partial class SaveWindow
         };
         var target = new Window {
             Title = "FlyPin recording test", Topmost = true, WindowDecorations = WindowDecorations.None,
-            Background = Brushes.Black, Content = marker, Position = area.Position, Width = area.Width, Height = area.Height
+            Background = Brushes.Black, Content = marker, Position = area.Position, Width = area.Width, Height = area.Height,
+            WindowStartupLocation = WindowStartupLocation.Manual
         };
         target.Show();
-        MacPointer.CoverDisplay(target, area);
+        if (!x11) MacPointer.CoverDisplay(target, area);
         try
         {
             Hide();
@@ -73,8 +76,8 @@ public partial class SaveWindow
                 }
             }
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            string? mode = Environment.GetEnvironmentVariable("FLYPIN_TEST_MODE");
-            bool useCamera = int.TryParse(Environment.GetEnvironmentVariable("FLYPIN_TEST_CORNER"), out int corner);
+            string? mode = x11 ? null : Environment.GetEnvironmentVariable("FLYPIN_TEST_MODE");
+            bool useCamera = int.TryParse(x11 ? null : Environment.GetEnvironmentVariable("FLYPIN_TEST_CORNER"), out int corner);
             int sourceMode = mode switch { "--monitor" => 1, "--mic" => 2, "--mix" => 3, _ => 0 };
             var options = await ChooseRecordingFixture(desktop,recording,sourceMode,useCamera ? 2 : 0,corner,limit.Token);
             foreach (var title in new[] { "开始录制", "继续录制" })
@@ -91,14 +94,14 @@ public partial class SaveWindow
                     bar = desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin · 录屏");
                     pause = bar?.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Content as string == "暂停" && b.IsEffectivelyEnabled);
                 } while (bar == null || pause == null);
-                if (Environment.GetEnvironmentVariable("FLYPIN_TEST_EXCHANGE") == "1")
+                if (!x11 && Environment.GetEnvironmentVariable("FLYPIN_TEST_EXCHANGE") == "1")
                 {
                     await Task.Delay(2800);
                     // Simulate loss of the desktop while the second segment is open.
                     // The worker sees EOF on its control pipe and keeps the pending clip.
                     if (title == "继续录制") Environment.Exit(0);
                 }
-                string? drop = Environment.GetEnvironmentVariable("FLYPIN_TEST_DROP");
+                string? drop = x11 ? null : Environment.GetEnvironmentVariable("FLYPIN_TEST_DROP");
                 bool interruptCamera = drop != null && title == "开始录制";
                 if (interruptCamera)
                 {
@@ -134,7 +137,7 @@ public partial class SaveWindow
             await CheckRecordingEditor(desktop,recording,folder,limit.Token);
             await recording.WaitAsync(limit.Token);
             using var claim = GlobalShortcut.RegisterRecordingPause(target, () => { });
-            Console.WriteLine("PASS Mac recording controls, editor and shortcut availability");
+            Console.WriteLine($"PASS {(x11 ? "X11" : "Mac")} recording controls, editor and shortcut availability");
         }
         finally { target.Close(); }
     }

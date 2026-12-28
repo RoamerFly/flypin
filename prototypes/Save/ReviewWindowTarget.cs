@@ -1,0 +1,96 @@
+using Avalonia;
+using FlyPin.Core;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace FlyPin.Desktop;
+
+internal sealed partial class LivePinTarget
+{
+    private readonly WindowProof? proof;
+    internal PixelRect Selected => selected;
+
+    private readonly record struct WindowProof(long Started, uint Dpi, string Kind)
+    {
+        [DllImport("user32")] private static extern uint GetDpiForWindow(nint window);
+        [DllImport("user32", CharSet = CharSet.Unicode)]
+        private static extern int GetClassNameW(nint window, StringBuilder buffer, int size);
+
+        internal static WindowProof? Read(Identity identity)
+        {
+            try
+            {
+                if (!OperatingSystem.IsWindows()) return new(0,0,"");
+                using var process = Process.GetProcessById(checked((int)identity.Process));
+                uint dpi = GetDpiForWindow(identity.Handle);
+                var name = new StringBuilder(256);
+                if (dpi == 0 || GetClassNameW(identity.Handle,name,name.Capacity) == 0) return null;
+                return new(process.StartTime.ToUniversalTime().Ticks,dpi,name.ToString());
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or
+                System.ComponentModel.Win32Exception or EntryPointNotFoundException or OverflowException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+    }
+
+    internal LivePinTarget Moved(SnapWindow client, PixelTransform transform)
+    {
+        const string gone = "原窗口已关闭、隐藏或最小化，请恢复原窗口或重新定位复拍。";
+        if (client.Handle != Window.Handle || client.ProcessId != Window.Process ||
+            client.ThreadId != Window.Thread || proof == null) throw new IOException(gone);
+        var bounds = OperatingSystem.IsWindows()
+            ? DesktopCapture.LiveClient(client)?.Rect ?? throw new IOException(gone) : client.Bounds;
+        var position = new PixelPoint(checked(transform.X(bounds.X) + selected.X - frame.X),
+            checked(transform.Y(bounds.Y) + selected.Y - frame.Y));
+        var moved = FromHit(client,transform,new PixelRect(position,selected.Size));
+        if (moved == null || moved.Window != Window || moved.proof != proof || moved.frame.Size != frame.Size)
+            throw new IOException("原窗口尺寸、缩放或身份已变化，请重新定位复拍。");
+        return moved;
+    }
+}
+
+internal sealed partial class SnapTargets
+{
+    // The ordered native tree is sampled before and after reading the desktop.
+    // A matching coordinate without the same client is never sufficient.
+    internal LivePinTarget FollowWindow(LivePinTarget target)
+    {
+        foreach (var (index,window) in windows)
+        {
+            if (window.Handle != target.Window.Handle || window.ProcessId != target.Window.Process) continue;
+            var moved = target.Moved(window,map);
+            if (index >= boxes.Count || boxes[index].Rect.Intersect(moved.Selected) != moved.Selected)
+                throw new IOException("原选区已超出屏幕，请移动原窗口后再试。");
+            int outer = index;
+            while (boxes[outer].Parent >= 0) outer = boxes[outer].Parent;
+            for (int i=0; i<outer; i++)
+            {
+                if (boxes[i].Parent >= 0) continue;
+                var overlap = boxes[i].Rect.Intersect(moved.Selected);
+                if (overlap.Width > 0 && overlap.Height > 0)
+                    throw new IOException("原选区被其他窗口遮挡，请移开遮挡后复拍。");
+            }
+            return moved;
+        }
+        throw new IOException("未找到原窗口，请恢复原窗口后再试，或重新定位复拍。");
+    }
+}
+
+internal sealed partial class ReviewCapture
+{
+    internal async Task CheckWindow(PixelRect[] displays, bool after, CancellationToken token)
+    {
+        if (Fixed is not { ActiveWindow: { } target } anchor) return;
+        var desktop = anchor.Resolve(displays);
+        var scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
+        var moved = scene.FollowWindow(target);
+        if (after && moved.Selected != anchor.Selection)
+            throw new IOException("复拍时原窗口移动了，请重新复拍。");
+        var position = anchor with { ActiveWindow = moved, Selection = moved.Selected };
+        position.Resolve(displays);
+        Fixed = position;
+    }
+}

@@ -30,6 +30,9 @@ internal sealed partial record LegacyReview
         name.EndsWith(AutoSuffix, StringComparison.OrdinalIgnoreCase) && name[23] == '_' &&
         Guid.TryParseExact(name.AsSpan(24, 32), "N", out _);
 
+    private static bool AutomaticStem(string name) => name.Length > 58 && name[23] == '_' &&
+        name.AsSpan(56,2).SequenceEqual("--") && Guid.TryParseExact(name.AsSpan(24,32), "N", out _);
+
     internal string Label
     {
         get
@@ -86,10 +89,12 @@ internal sealed partial record LegacyReview
             {
                 item.VerifyLocal(from);
                 string name = System.IO.Path.GetFileName(item.Path);
-                bool protect = restore && AutomaticName(name);
+                bool protect = restore && AutomaticStem(name);
                 // Keep the archive itself byte-identical, including notes and
                 // layers. A manual restore must survive the next history trim.
-                if (protect) name = name[..^AutoSuffix.Length] + "--自动截图（已还原）.flypin";
+                // Use a manual record's short identity so subsequent renames
+                // cannot put an intentionally restored archive back on expiry.
+                if (protect) name = name[..32] + (AutomaticName(name) ? "--自动截图（已还原）.flypin" : name[56..]);
                 MoveNew(item.Path, to, name);
                 if (protect) protectedCount++;
             }
@@ -133,9 +138,13 @@ internal sealed partial record LegacyReview
     }
 
     internal static async Task ExportPdf(LegacyReview[] items, string folder, CancellationToken cancel,
-                                         Action<int> progress)
+                                         Action<int> progress, string? destination = null)
     {
         if (items.Length == 0) throw new IOException("请选择截图记录。");
+        if (destination != null && (!System.IO.Path.IsPathFullyQualified(destination) ||
+            System.IO.Path.GetDirectoryName(destination) != folder ||
+            !System.IO.Path.GetExtension(destination).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("请指定 PDF 文件。");
         cancel.ThrowIfCancellationRequested();
         var temp = System.IO.Path.Combine(folder, $".{Guid.NewGuid():N}.tmp");
         var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
@@ -162,7 +171,8 @@ internal sealed partial record LegacyReview
                 stream.Flush(true);
             }
             cancel.ThrowIfCancellationRequested();
-            MoveNew(temp, folder, "FlyPin.pdf");
+            if (destination == null) MoveNew(temp, folder, "FlyPin.pdf");
+            else File.Move(temp,destination,overwrite:true);
         }
         finally { File.Delete(temp); }
     }

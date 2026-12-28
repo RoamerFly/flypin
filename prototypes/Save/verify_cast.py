@@ -190,6 +190,12 @@ def run():
     if sway_image:
         assert not fallback and not test_format
         modes=["scroll"] if sway_scroll else ["screen"]
+    # Target individual regressions without repeating unrelated portal cases.
+    if "FLYPIN_CAST_ONLY" in os.environ:
+        requested = [name.strip() for name in os.environ["FLYPIN_CAST_ONLY"].split(",")]
+        if len(set(requested)) != len(requested) or not set(requested).issubset(modes):
+            raise ValueError(f"Expected unique enabled cast modes from {modes}, got {requested}")
+        modes = [mode for mode in modes if mode in requested]
     for mode in modes:
         calls.clear()
         target=root/mode

@@ -11,6 +11,7 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
     // Live targets are transient. The XML representation never serializes
     // a native handle or restores authorization from a previous process.
     internal LivePinTarget? ActiveWindow { get; init; }
+    internal bool NeedsWindow { get; init; }
 
     internal static string CurrentBackend => DesktopCapture.UsesPortal ? "portal" :
         OperatingSystem.IsMacOS() ? "mac" : OperatingSystem.IsWindows() ? "win" : "x11";
@@ -22,6 +23,8 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
 
     internal PixelRect Resolve(PixelRect[] displays)
     {
+        if (NeedsWindow && ActiveWindow == null)
+            throw new IOException("这条记录绑定了原窗口，重新打开后需重新定位复拍。");
         if (Backend == "window") throw new IOException("该记录来自窗口共享，请点“窗口复拍”重新选择窗口。");
         if (Backend != CurrentBackend) throw new IOException(Moved);
         if (Backend=="portal")
@@ -53,10 +56,12 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
     {
         static XElement Box(string name, PixelRect r) => new(name, new XElement("X", r.X), new XElement("Y", r.Y),
             new XElement("Width", r.Width), new XElement("Height", r.Height));
-        var anchor = new XElement("Anchor", new XElement("CaptureSource", Shape == null ? Backend : "shape-" + Backend), Box("Display", Display),
+        string source = Shape != null ? "shape-" + Backend :
+            ActiveWindow != null || NeedsWindow ? "bound-" + Backend : Backend;
+        var anchor = new XElement("Anchor", new XElement("CaptureSource", source), Box("Display", Display),
             Box("Frame", new PixelRect(Frame)), Box("Selection", Selection));
         if (Shape != null) anchor.Add(new XElement("Shape", Shape));
-        else if (Frame == Display.Size && Backend is not ("portal" or "window"))
+        else if (Frame == Display.Size && Backend is not ("portal" or "window") && ActiveWindow == null && !NeedsWindow)
             anchor.Add(Box("Area", new PixelRect(Display.X + Selection.X, Display.Y + Selection.Y,
                 Selection.Width, Selection.Height)));
         return anchor;
@@ -75,10 +80,12 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
         if ((string?)node.Element("CaptureSource") is string backend)
         {
             bool shaped = backend.StartsWith("shape-", StringComparison.Ordinal);
+            bool bound = backend.StartsWith("bound-", StringComparison.Ordinal);
             if (node.Elements("Shape").Count() != (shaped ? 1 : 0)) throw new IOException(missing);
             string? shape = node.Element("Shape")?.Value;
             if (shape != null) CaptureShape.Decode(shape);
-            return new(Box("Display"), Box("Frame").Size, Box("Selection"), shaped ? backend[6..] : backend, shape);
+            return new(Box("Display"), Box("Frame").Size, Box("Selection"), shaped || bound ? backend[6..] : backend, shape)
+                { NeedsWindow = bound };
         }
         if (node.Element("Shape") != null) throw new IOException(missing);
         // A legacy live window handle cannot be treated as a fixed desktop region.
@@ -98,19 +105,23 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
 
 internal sealed record ReviewSeed(XElement Info, byte[] Baseline, PixelSize Size);
 
-internal sealed class ReviewCapture(ReviewSeed? seed, ReviewAnchor? fixedArea)
+internal sealed partial class ReviewCapture(ReviewSeed? seed, ReviewAnchor? fixedArea)
 {
-    internal ReviewAnchor? Fixed => fixedArea;
+    internal ReviewAnchor? Fixed { get; private set; } = fixedArea;
     internal ReviewAnchor? Anchor { get; private set; }
     internal byte[]? Png { get; private set; }
     internal DateTime Taken { get; private set; }
     internal bool Resized => seed != null && seed.Size != Anchor?.Selection.Size;
 
-    internal void Capture(SKBitmap part, PixelRect display, PixelSize frame, PixelRect region, bool window = false, CaptureShape? shape = null)
+    internal void Capture(SKBitmap part, PixelRect display, PixelSize frame, PixelRect region, bool window = false,
+        CaptureShape? shape = null, LivePinTarget? liveTarget = null)
     {
+        if (!window && seed != null && region.Size != seed.Size)
+            throw new IOException($"请重新框选 {seed.Size.Width} × {seed.Size.Height} px 的区域，复拍尺寸需与基准一致。");
         Taken = DateTime.Now;
         Anchor = new(window ? display : ReviewAnchor.ImageArea(display,frame), frame, region,
-            window ? "window" : ReviewAnchor.CurrentBackend, shape?.Encode());
+            window ? "window" : ReviewAnchor.CurrentBackend, shape?.Encode())
+            { ActiveWindow = shape == null ? liveTarget ?? Fixed?.ActiveWindow : null };
         Anchor.Region(frame);
         if (region.Width != part.Width || region.Height != part.Height) throw new IOException("选区不完整。");
         DesktopCapture.CheckImageSize(part.Width, part.Height);

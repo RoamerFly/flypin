@@ -74,17 +74,11 @@ public partial class SaveWindow
         {
             var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
             int format = DesktopTheme.FeedbackFormat;
-            string caption = workbenchAfter == null ? "截图反馈" : "前后对照";
-            string details = $"{caption}  ·  {source.Width} × {source.Height} px\n基准 {baselineTime ?? DateTime.Now:g}" +
-                (repeatedAt == null ? "" : $"  /  复拍 {repeatedAt:g}") + "\n" + workbenchNote?.Text;
-            if (format == 2) await clipboard.SetTextAsync(details);
+            var (details,pixels) = await BuildFeedback(format);
+            if (pixels == null) await clipboard.SetTextAsync(details!);
             else
             {
-                using var visible = CurrentPixels() ?? throw new IOException("无法读取当前图片。");
-                byte[] pixels = EditorInkRenderer.Png(visible);
-                if (workbenchAfter is { } after)
-                    pixels = LegacyReview.Compare(pixels,PinWindow.Flatten(after, editorMarks),details);
-                if (format == 1) await PinWindow.PublishBitmap(this,pixels);
+                if (details == null) await PinWindow.PublishBitmap(this,pixels);
                 else
                 {
                     var item = new DataTransferItem();

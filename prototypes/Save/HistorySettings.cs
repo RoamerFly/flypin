@@ -60,7 +60,7 @@ internal static class HistorySettings
             new TextBlock { Text = regions ? "保留最近多少个截图选区？" : "自动保留最近多少张普通截图和长截图？", FontSize = 17 },
             field, new TextBlock { TextWrapping = TextWrapping.Wrap, Text =
                 regions ? "默认 100，最多 99999。设为 0 停止记忆和调用，不清除已有坐标。截图时按 R 查看上次选区，再按 R 回看更早的选区，Shift+R 反向切换，Enter 确认。只保留坐标，截图数量单独设置。" :
-                "填写 0 关闭自动保存，已有记录保留。默认 100，最多 99999。截图原图会保存在本机，包含编辑或遮挡前的内容。下次新增时永久清理超额自动记录，手动基准、复拍和导入记录不受影响。" },
+                "填写 0 关闭自动保存，已有记录保留。默认 100，最多 99999。历史包含编辑或遮挡前的原图。下次新增时清理超额自动记录，改名的自动截图移到回收站，其他自动截图永久删除。手动基准、复拍和导入记录不受影响。" },
             status, actions
         } };
         dialog.Content = new ScrollViewer { Content = panel };
@@ -117,20 +117,29 @@ internal sealed partial record LegacyReview
         var info = new XElement("ReviewInfo", anchor?.Xml(), new XElement("Captured", now),
             new XElement("Note", note ?? ""), new XElement("Marks",layers.Select(WriteMark)));
         var created = WriteArchive(folder, now, info, png.ToArray(), null, cancel, automatic: true);
-        // Only expire this writer's automatic records. Never count imported, legacy or manual archives.
+        // A rename changes only the suffix. Match the original automatic
+        // identity in the archive before including user-labelled files.
         int keep = limit - 1;
-        foreach (var old in Directory.EnumerateFiles(folder, "*" + AutoSuffix, ScanOptions())
+        foreach (var old in Directory.EnumerateFiles(folder, "*.flypin", ScanOptions())
                      .Where(p => p != created.Path).OrderDescending(StringComparer.Ordinal))
         {
             string name = System.IO.Path.GetFileName(old);
-            if (name.Length != 56 + AutoSuffix.Length || name[23] != '_' ||
-                !Guid.TryParseExact(name.AsSpan(24,32), "N", out _)) continue;
-            if (keep > 0) { keep--; continue; }
+            if (!AutomaticStem(name)) continue;
+            bool renamed = !AutomaticName(name);
+            if (!renamed && keep > 0) { keep--; continue; }
             try
             {
-                using var zip = Open(old);
-                if (zip.Entries.Count != 2 || (string?)Metadata(zip).Element("AutomaticFile") != name) continue;
-                File.Delete(old);
+                using (var zip = Open(old))
+                    if (zip.Entries.Count != 2 || (string?)Metadata(zip).Element("AutomaticFile") != name[..56] + AutoSuffix)
+                        continue;
+                if (keep > 0) { keep--; continue; }
+                if (!renamed) File.Delete(old);
+                else
+                {
+                    var trash = Directory.CreateDirectory(folder + "-trash");
+                    if (trash.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("回收站不能使用链接目录。");
+                    MoveNew(old,trash.FullName,name);
+                }
             }
             catch (Exception ex) when (ex is InvalidDataException or XmlException or FileNotFoundException) { }
         }

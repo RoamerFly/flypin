@@ -727,8 +727,10 @@ public partial class SaveWindow : Window
                 await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate,
                     requestWheel: !record && horizontal.HasValue && allowSharedWheel) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
+                if (review != null) await review.CheckWindow(displays, false, timeout.Token);
                 using var frame = cast == null ? await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);
+                if (review != null) await review.CheckWindow(displays, true, timeout.Token);
                 if (frame == null || closed || selection.IsCancellationRequested) return;
                 using var picker = CancellationTokenSource.CreateLinkedTokenSource(selection.Token, cast?.Revoked ?? default);
                 int? change = null;
@@ -757,14 +759,14 @@ public partial class SaveWindow : Window
                     select == null ? await RegionPicker.Select(frame, display,
                     multiple && cast == null && plan == null ? step => change = step : null, allowCombined, combined, picker.Token, remembered,
                     !record && horizontal == null && review == null ? value => shape = value : null,
-                    !record && horizontal == null && cast == null && review == null ? area : null, initial,plan?.LockRatio == true,layers,
+                    !record && horizontal == null && cast == null ? area : null, initial,plan?.LockRatio == true,layers,
                     layers != null && attachment == null ? () => quick = true : null,
                     action: ordinary ? value => selectedAction = value : null,
                     annotated: ordinary ? value => annotations = value : null,
                     primary: attachment != null ? RegionAction.Ask : RegionAction.Copy,
                     refreshed: ordinary && cast == null && !DesktopCapture.UsesPortal ?
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
-                    liveTarget: ordinary && cast == null && !DesktopCapture.UsesPortal && attachment == null
+                    liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
@@ -825,7 +827,7 @@ public partial class SaveWindow : Window
                         using var part = new SKBitmap();
                         if (r.Width < 1 || r.Height < 1 || !selectedFrame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
                             throw new IOException("选区无效。");
-                        if (review != null) await Task.Run(() => review.Capture(part, area, size, r, shape: shape), selection.Token);
+                        if (review != null) await Task.Run(() => review.Capture(part, area, size, r, shape: shape, liveTarget: snapWindow), selection.Token);
                         else
                         {
                             using var rendered = RenderSelectedPixels(part, shape, annotations);

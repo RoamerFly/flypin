@@ -223,16 +223,15 @@ internal sealed partial class RegionPicker
             }
         }
         else if (ink.DrawingPath && e.Key == Key.Enter) ink.FinishPath();
-        else if (ink.DrawingPath && e.Key == Key.Back) ink.PopNode();
+        else if (ink.DrawingPath && (e.Key == Key.Back ||
+                 e.Key == Key.Z && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)) ink.PopNode();
         else if (ink.Active) return true;
         else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key == Key.Z) ink.Undo();
         else if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 &&
                  e.Key == Key.Z && e.KeyModifiers.HasFlag(KeyModifiers.Shift)) ink.Clear();
         else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key == Key.Y) ink.Redo();
         else if (e.Key is Key.Delete or Key.Back) ink.Delete();
-        else if (ink.Selected >= 0 && e.Key is Key.Left or Key.Up or Key.Right or Key.Down)
-            ink.Nudge(e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0,
-                      e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0);
+        // Arrow keys adjust the capture bounds, even while a mark is selected.
         else return false;
         RefreshInk();
         return true;

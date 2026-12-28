@@ -12,7 +12,20 @@ public partial class QuestionWindow
     private static string InstructionsFile => Path.Combine(Portable.Data, "question-instructions.txt");
     private static readonly UTF8Encoding InstructionEncoding = new(false, true);
     private string instructions = "";
-    private bool instructionsRemembered, rulesEdited;
+    private bool instructionsRemembered, rulesEdited, rulesSessionOnly;
+
+    // An edit made directly in the upper field follows the classic behavior.
+    // Respect an explicit session-only choice made in the detailed editor.
+    private bool TrySaveEditedRules()
+    {
+        if (!rulesEdited) return true;
+        try { ApplyInstructions(SharedRules.Text, !rulesSessionOnly); return true; }
+        catch (Exception)
+        {
+            Status.Text = "未能保存统一要求。请检查目录权限，或点击统一要求并取消记住后重试。";
+            return false;
+        }
+    }
 
     private static string ValidInstructions(string? value)
     {
@@ -24,8 +37,7 @@ public partial class QuestionWindow
 
     private void LoadInstructions()
     {
-        // Only an explicit opt-in in this editor creates the file. Never send
-        // instructions from a migrated XML profile without showing them first.
+        // Never send instructions from a migrated XML profile without showing them first.
         try
         {
             var file = new FileInfo(InstructionsFile);
@@ -66,9 +78,13 @@ public partial class QuestionWindow
             }
             finally { File.Delete(temp); }
         }
-        else if (instructionsRemembered) File.Delete(InstructionsFile);
+        else if (instructionsRemembered)
+        {
+            File.Delete(InstructionsFile);
+        }
         instructions = next;
         instructionsRemembered = store;
+        rulesSessionOnly = !remember;
         SharedRules.Text = next;
         rulesEdited = false;
         RefreshInstructions();

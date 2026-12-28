@@ -160,7 +160,7 @@ internal class Program : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var args = desktop.Args ?? [];
-            var smoke = args.Length == 3 && args[0] is "--pin-session-smoke" or "--pin-exchange-smoke" or "--review-smoke" or "--code-smoke" or "--table-smoke" or "--ocr-long-smoke" or "--ocr-smoke" or "--profile-smoke" or "--memory-smoke" or "--preview-smoke" or "--conflict-smoke" or "--editing-smoke" or "--formats-smoke" or "--places-smoke" or "--win-record-smoke" or "--win-ime-smoke" or "--image-queue-smoke" or "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--mac-record-smoke" or "--cast-record-smoke" or "--cast-interrupt-smoke" or "--cast-resize-smoke" or "--win-live-smoke" or "--cast-live-smoke" or "--cast-liveend-smoke" or "--cast-liveclose-smoke" or "--cast-livehide-smoke" or "--cast-livecancel-smoke" or "--cast-follow-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
+            var smoke = args.Length == 3 && args[0] is "--pin-session-smoke" or "--pin-exchange-smoke" or "--review-smoke" or "--code-smoke" or "--table-smoke" or "--ocr-long-smoke" or "--ocr-smoke" or "--profile-smoke" or "--memory-smoke" or "--preview-smoke" or "--conflict-smoke" or "--editing-smoke" or "--formats-smoke" or "--places-smoke" or "--win-record-smoke" or "--win-ime-smoke" or "--image-queue-smoke" or "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--mac-record-smoke" or "--x11-record-smoke" or "--cast-record-smoke" or "--cast-interrupt-smoke" or "--cast-resize-smoke" or "--win-live-smoke" or "--cast-live-smoke" or "--cast-liveend-smoke" or "--cast-liveclose-smoke" or "--cast-livehide-smoke" or "--cast-livecancel-smoke" or "--cast-follow-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
             if (smoke)
             {
                 var target = Path.GetFullPath(args[2]);
@@ -386,9 +386,9 @@ internal class Program : Application
                         desktop.Shutdown(0);
                         return;
                     }
-                    if (args[0] == "--mac-record-smoke")
+                    if (args[0] is "--mac-record-smoke" or "--x11-record-smoke")
                     {
-                        await window.VerifyMacRecording(Path.GetFullPath(args[2]));
+                        await window.VerifyMacRecording(Path.GetFullPath(args[2]),args[0] == "--x11-record-smoke");
                         desktop.Shutdown(0);
                         return;
                     }

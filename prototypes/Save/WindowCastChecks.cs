@@ -231,14 +231,25 @@ public partial class SaveWindow
                 var bar = desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin 滚动截图");
                 if (bar == null || !bar.IsVisible) continue;
                 var controls = bar.GetVisualDescendants().ToArray();
-                if (offset != 0 && !controls.OfType<TextBlock>().Any(t => t.Text == $"已拼接 {200 + offset} px")) continue;
+                if (offset != 0 && !controls.OfType<TextBlock>().Any(t =>
+                    t.Text == $"320 × {200 + offset}" && Avalonia.Automation.AutomationProperties.GetHelpText(t) == $"已拼接 {200 + offset} px")) continue;
                 if (revoke || offset == 240)
                 {
-                    if (revoke) File.WriteAllText(Path.Combine(folder, "stop"), "");
-                    else controls.OfType<Button>().Single(b => b.Content is "完成")
+                    if (revoke)
+                    {
+                        File.WriteAllText(Path.Combine(folder, "stop"), "");
+                        // Revocation stops reads but retains the document. Explicitly
+                        // cancel to test that no workbench image or archive is replaced.
+                        while (bar.Title != "FlyPin · 长截图已停止" && !capture.IsCompleted)
+                            await Task.Delay(40, limit.Token);
+                        if (capture.IsCompleted || !controls.OfType<TextBlock>().Any(t => t.Text?.StartsWith("共享已结束") == true) ||
+                            !controls.OfType<Button>().Any(b => b.Name == "done" && b.IsEnabled))
+                            throw new IOException("No retained scroll result after revocation");
+                    }
+                    controls.OfType<Button>().Single(b => b.Name == (revoke ? "closeLong" : "done"))
                         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    try { await capture.WaitAsync(limit.Token); if (revoke) throw new IOException("Revocation ignored"); }
-                    catch (IOException e) when (revoke && e.Message.Contains("共享已结束") && source == original) { }
+                    await capture.WaitAsync(limit.Token);
+                    if (revoke && source != original) throw new IOException("Revoked scroll replaced editor content");
                     if (!IsVisible || desktop.Windows.Contains(bar)) throw new IOException("Editor not restored");
                     Folder.Text = folder;
                     Stem.Text = "scroll";

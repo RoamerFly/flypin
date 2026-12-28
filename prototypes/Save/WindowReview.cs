@@ -57,6 +57,8 @@ internal static class WindowReview
             var selection = await RegionPicker.Select(first, displays[index], revoked: picker.Token, picked: value => shape = value);
             if (selection is not PixelRect r) return;
             picker.Token.ThrowIfCancellationRequested();
+            if (seed != null && r.Size != seed.Size)
+                throw new IOException($"请选择与基准相同的 {seed.Size.Width} × {seed.Size.Height} px 区域。");
             region = new WindowRegion(new(first.Width, first.Height), r, shape);
             record = await Task.Run(() => region.Save(first, seed, home, picker.Token), picker.Token);
         }
@@ -77,7 +79,7 @@ internal static class WindowReview
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children = {
             new TextBlock { Text = $"正在共享所选窗口 · 基准 {seed.Size.Width} × {seed.Size.Height} px", FontSize = 17 },
-            new TextBlock { Text = "窗口移动或缩放后可直接复拍。关闭此面板将停止共享。",
+            new TextBlock { Text = "此共享模式跟随窗口，缩放时按基准尺寸还原。关闭此面板将停止共享。",
                 TextWrapping = TextWrapping.Wrap },
             status, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
                 HorizontalAlignment = HorizontalAlignment.Right, Children = { stop, take } }

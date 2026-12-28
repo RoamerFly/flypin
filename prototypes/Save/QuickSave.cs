@@ -16,6 +16,11 @@ public partial class SaveWindow
     private void LocateQuick(object? sender, Avalonia.Input.PointerPressedEventArgs e)
     {
         if (quickLocation is not string path || !e.GetCurrentPoint(Message).Properties.IsLeftButtonPressed) return;
+        RevealQuickFile(path);
+    }
+
+    private void RevealQuickFile(string path)
+    {
         try
         {
             if (!File.Exists(path)) throw new IOException("文件已移动或删除。");
@@ -41,6 +46,70 @@ public partial class SaveWindow
         }
         catch (Exception error) { Report(error.Message); }
     }
+    private Window? quickNotice;
+
+    // A hidden resident window has no visible status bar. Never activate the
+    // editor just to acknowledge a completed save, including from a pin.
+    private void QuickSaved(string path, bool notify)
+    {
+        if (closed) return;
+        quickNotice?.Close();
+        Report("已保存   " + Path.GetFileName(path) + (notify ? " · 点击定位" : ""));
+        if (!notify) return;
+        quickLocation = path;
+        ToolTip.SetTip(Message, path);
+        const string title = "截图已保存，点击定位文件";
+        var popup = new Window
+        {
+            Title = title, Width = 350, Height = 88, ShowInTaskbar = false,
+            CanResize = false, WindowDecorations = WindowDecorations.None, Topmost = true,
+            ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        var name = ClassicText(path);
+        name.FontSize = 12;
+        name.MaxLines = 2;
+        name.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
+        var heading = ClassicText(title);
+        heading.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+        var locate = ClassicButton(title, () => { popup.Close(); RevealQuickFile(path); });
+        locate.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+        locate.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
+        locate.Content = new StackPanel { Spacing = 5, Children = { heading, name } };
+        Avalonia.Automation.AutomationProperties.SetName(locate, title);
+        ToolTip.SetTip(locate, path);
+        popup.Content = locate;
+        void OnOwnerClosed(object? sender, EventArgs args) => popup.Close();
+        IDisposable? timeout = null;
+        popup.Closed += (_, _) =>
+        {
+            timeout?.Dispose();
+            Closed -= OnOwnerClosed;
+            if (quickNotice == popup) quickNotice = null;
+        };
+        Closed += OnOwnerClosed;
+        quickNotice = popup;
+        try
+        {
+            if (!DesktopCapture.UsesPortal && (Screens.Primary ?? Screens.All.FirstOrDefault()) is { } screen)
+            {
+                var area = screen.WorkingArea;
+                var scale = OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
+                popup.Position = new Avalonia.PixelPoint(
+                    Math.Max(area.X, area.Right - (int)Math.Ceiling((popup.Width + 14) * scale)),
+                    Math.Max(area.Y, area.Bottom - (int)Math.Ceiling((popup.Height + 14) * scale)));
+            }
+            popup.Show();
+            timeout = Avalonia.Threading.DispatcherTimer.RunOnce(popup.Close, TimeSpan.FromMilliseconds(2500));
+        }
+        catch
+        {
+            Closed -= OnOwnerClosed;
+            quickNotice = null;
+            if (popup.IsVisible) popup.Close();
+            throw;
+        }
+    }
+
     internal static bool IsQuickSave(KeyEventArgs e) => e.Key == Key.S &&
         (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) ||
          OperatingSystem.IsMacOS() && e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Shift));
@@ -178,15 +247,12 @@ public partial class SaveWindow
                     var options = QuickOptions.Read();
                     string path = await Task.Run(() => ExportQuick(frame,spec,options,now));
                     saved = true;
-                    if (options.Notify)
-                    {
-                        Report("已保存   "+Path.GetFileName(path)+" · 点击定位");
-                        quickLocation = path;
-                        ToolTip.SetTip(Message,path);
-                    }
+                    // A failed notification must never cause a second file write.
+                    try { QuickSaved(path, options.Notify); }
+                    catch (Exception) { if (!closed) Report("已保存   " + path); }
                     return true;
                 }
-                catch (Exception error)
+                catch (Exception error) when (!saved)
                 {
                     if (closed || !await QuickError(owner,error.Message)) return false;
                 }

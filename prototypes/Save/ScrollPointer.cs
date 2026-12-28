@@ -16,11 +16,12 @@ internal sealed class ScrollPointer : IDisposable
 
     internal void Reset(bool across) { Clear(); horizontal = across; }
 
-    internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth, PixelRect? area = null)
+    internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth, PixelRect? area = null,
+        bool allowPartial = false)
     {
         PixelPoint Shift(int n) => horizontal ? new PixelPoint(n, 0) : new PixelPoint(0, n);
         if (image != null) position += Shift(prepended);
-        var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame)
+        var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame, allowPartial)
             : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
         if (sample == null) return;
         image?.Dispose();
@@ -28,10 +29,10 @@ internal sealed class ScrollPointer : IDisposable
         position += Shift(origin);
     }
 
-    internal void Draw(SKBitmap output)
+    internal void Draw(SKBitmap output, bool allowPartial = false)
     {
-        if (image == null || position.X < 0 || position.Y < 0 ||
-            position.X + image.Width > output.Width || position.Y + image.Height > output.Height) return;
+        if (image == null || !allowPartial && (position.X < 0 || position.Y < 0 ||
+            position.X + image.Width > output.Width || position.Y + image.Height > output.Height)) return;
         using var canvas = new SKCanvas(output);
         canvas.DrawBitmap(image, position.X, position.Y);
     }
@@ -106,19 +107,28 @@ internal static partial class DesktopCapture
         out nint pixels, nint section, uint offset);
     [DllImport("gdi32")] private static extern bool GdiFlush();
 
-    internal static (PixelPoint, SKBitmap)? WindowsPointer(PixelRect target, SKBitmap frame)
+    internal static (PixelPoint, SKBitmap)? WindowsPointer(PixelRect target, SKBitmap frame, bool allowPartial = false)
     {
         var state = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
-        if (!GetCursorInfo(ref state) || (state.Flags & 1) == 0 ||
-            !target.Contains(new PixelPoint(state.X, state.Y)) || !GetIconInfo(state.Handle, out var icon)) return null;
+        if (!GetCursorInfo(ref state) || (state.Flags & 1) == 0) return null;
+        return ComposePointer(target,frame,state.Handle,new PixelPoint(state.X,state.Y),allowPartial);
+    }
+
+    internal static (PixelPoint, SKBitmap)? ComposePointer(PixelRect target,SKBitmap frame,
+        nint handle,PixelPoint location,bool allowPartial)
+    {
+        if (handle == 0 || !allowPartial && !target.Contains(location) || !GetIconInfo(handle,out var icon)) return null;
         nint dc = 0, dib = 0;
         try
         {
             if (GetBitmapInfo(icon.Color != 0 ? icon.Color : icon.Mask, Marshal.SizeOf<NativeBitmap>(), out var info) == 0)
                 return null;
-            int w = info.Width, h = icon.Color != 0 ? info.Height : info.Height / 2;
-            int x = state.X - target.X - icon.HotX, y = state.Y - target.Y - icon.HotY;
-            if (w < 1 || h < 1 || x < 0 || y < 0 || x+w > frame.Width || y+h > frame.Height) return null;
+            int width = info.Width, height = icon.Color != 0 ? info.Height : info.Height / 2;
+            if (width is < 1 or > 512 || height is < 1 or > 512) return null;
+            var stampBounds = new PixelRect(location.X-target.X-icon.HotX,location.Y-target.Y-icon.HotY,width,height);
+            var visible = stampBounds.Intersect(new PixelRect(0,0,frame.Width,frame.Height));
+            if (visible.Width < 1 || visible.Height < 1 || !allowPartial && visible != stampBounds) return null;
+            int x = visible.X, y = visible.Y, w = visible.Width, h = visible.Height;
             dc = CreateCompatibleDC(0);
             if (dc == 0) return null;
             var header = new Header { Size = 40, Width = w, Height = -h, Planes = 1, Bits = 32 };
@@ -131,7 +141,7 @@ internal static partial class DesktopCapture
             for (int row = 0; row < h; row++)
                 Marshal.Copy(frame.GetPixels() + (row+y)*frame.RowBytes + x*4, bytes, row*w*4, w*4);
             Marshal.Copy(bytes, 0, pixels, bytes.Length);
-            bool ok = DrawIconEx(dc, 0, 0, state.Handle, w, h, 0, 0, 3);
+            bool ok = DrawIconEx(dc, stampBounds.X-x, stampBounds.Y-y, handle, width, height, 0, 0, 3);
             GdiFlush();
             SelectObject(dc, old);
             if (!ok) return null;

@@ -44,6 +44,8 @@ internal sealed class ClassicDesktopCheck : Application
                 app.MainWindow = host;
                 var suite = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") switch
                 {
+                    "archive" => host.CheckArchiveAndLocations(),
+                    "quick" => host.CheckQuickNotice(),
                     "workbench" => host.CheckWorkbench(),
                     "display" => host.CheckDesktopRead(),
                     "access" => host.CheckAccessAndMedia(app),
@@ -325,6 +327,108 @@ public partial class SaveWindow
         if (suite=="cards") await CheckCardsAndJoin(ClassicDesktopCheck.Root);
         else if (suite=="pin") await CheckClassicPin(ClassicDesktopCheck.Root);
         else await CheckClassicScroll(ClassicDesktopCheck.Root);
+    }
+
+    internal async Task CheckArchiveAndLocations()
+    {
+        void Check(bool ok,string step) => ClassicDesktopCheck.Check(ok,step);
+        var root = ClassicDesktopCheck.Root;
+        var list = Enumerable.Range(0,11).Select(i =>
+            Directory.CreateDirectory(Path.Combine(Portable.Data,"目录 "+i,"同名")).FullName).ToArray();
+        history.Update(h => {
+            h.Favorites = [StoredPlace(list[0]), list[1], list[0] + Path.DirectorySeparatorChar];
+            h.Recent = [list[1], .. list.Skip(2)];
+        });
+        using var image = new SKBitmap(160,90,SKColorType.Bgra8888,SKAlphaType.Premul);
+        image.Erase(SKColors.White);
+        PinMark[] marks=[new(PinTool.Cover,0xff000000,4,[new(13,15),new(68,78)])];
+        using var visible = RenderSelectedPixels(image,null,marks);
+        async Task Drain()
+        {
+            for (int i=0; pendingArchives!=0 && i<160; i++) await Task.Delay(30);
+            Check(pendingArchives==0, "F03-21 archive writer finished");
+        }
+        var output=Path.Combine(root,"成品");
+        Check(NewArchiveTicket()==null && !CaptureArchiveOptions.Read().Enabled, "F03-21 disabled by default");
+        var prefs = new CaptureArchiveOptions(true, ArchiveTrigger.Save,output,"图片.png",false,0);
+        prefs.Store();
+        var ticket=NewArchiveTicket()!;
+        ticket.Save(ArchiveTrigger.Edit,visible);
+        Check(!Directory.Exists(output), "F03-21 save only, no file on edit");
+        var task=ShowImageSave(visible,ticket);
+        await Task.Delay(260);
+        if(task.IsCompleted) await task;
+        var dialog=pinEditor!;
+        await Drain();
+        using(var saved=SKBitmap.Decode(Path.Combine(output,"图片.png")))
+            Check(saved.GetPixel(20,20)==SKColors.Black && dialog.IsVisible && !IsVisible,
+                "F03-21 on entering save, flattened pixels from the selection");
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        var expected = (string.IsNullOrEmpty(desktop) ? list : list.Prepend(desktop)).Take(8).ToArray();
+        var controls=dialog.savePlaces!.Children.OfType<Button>().ToArray();
+        Check(controls.Length==9 && controls.Last().Content?.ToString()=="添加目录" &&
+            controls.Take(8).Select(b=>ToolTip.GetTip(b)?.ToString()).SequenceEqual(expected),
+            "F03-05 eight unique folders ordered by desktop, favorites and recent plus add");
+        controls[4].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(dialog.Folder.Text==expected[4], "F03-05 same name selects exact folder");
+        var target=dialog.Folder.Text!;
+        await dialog.ToggleFavoriteAsync();
+        Check(ResolvePlace(ImageSaveHistory.Load().Favorites.First())==target,"F03-05 persists added path");
+        var sentinel=Path.Combine(target,"保留.txt");
+        File.WriteAllText(sentinel,"ok");
+        await dialog.ToggleFavoriteAsync();
+        Check(File.ReadAllText(sentinel)=="ok" && !ImageSaveHistory.Load().Favorites.Contains(StoredPlace(target)),
+            "F03-06 removing a favorite preserves actual files");
+        dialog.Close(false);
+        await task;
+        ticket.Save(ArchiveTrigger.Save,visible);
+        ticket.Save(ArchiveTrigger.Copy,visible);
+        await Drain();
+        Check(Directory.GetFiles(output).Length==1, "F03-21 cancel, repeat save and copy do not duplicate");
+        (prefs with {Triggers=ArchiveTrigger.Edit}).Store();
+        var next=NewArchiveTicket()!;
+        next.Save(ArchiveTrigger.Save,visible);
+        Check(!next.Wants(ArchiveTrigger.Save) && next.Wants(ArchiveTrigger.Edit),"F03-21 edit only");
+        next.Save(ArchiveTrigger.Edit,visible);
+        await Drain();
+        Check(Directory.GetFiles(output).Length==2, "F03-21 first edit writes a second image");
+        var bad=Path.Combine(root,"file");
+        File.WriteAllText(bad,"retained");
+        (prefs with {Folder=Path.Combine(bad,"child")}).Store();
+        var retry=NewArchiveTicket()!;
+        retry.Save(ArchiveTrigger.Save,visible);
+        await Drain();
+        Check(retry.Wants(ArchiveTrigger.Save) && File.ReadAllText(bad)=="retained" &&
+            Directory.GetFiles(output).Length==2, "F03-21 failed save releases ticket and never cleans files");
+        prefs.Store();
+        retry.Save(ArchiveTrigger.Save,visible);
+        await Drain();
+        Check(Directory.GetFiles(output).Length==3 && !retry.Wants(ArchiveTrigger.Save), "F03-21 successful retry consumes one ticket");
+    }
+
+    internal async Task CheckQuickNotice()
+    {
+        void Check(bool ok,string step) => ClassicDesktopCheck.Check(ok,step);
+        string folder = Path.Combine(ClassicDesktopCheck.Root,"快存");
+        using var image = new SKBitmap(144,84,SKColorType.Bgra8888,SKAlphaType.Premul);
+        image.Erase(SKColors.Green);
+        var spec = new PreviewSpec(144,84,0,"",92,false,true);
+        var options = new QuickOptions(folder,"截图_%uuid%.png",false,true);
+        options.Store();
+        Check(await QuickWrite(this,image,spec),"F03-19 quick export");
+        string result=Directory.GetFiles(folder).Single();
+        Check(Guid.TryParseExact(Path.GetFileNameWithoutExtension(result).Substring(3),"N",out _) &&
+            quickLocation==result && !IsVisible && pinEditor==null &&
+            quickNotice is { IsVisible:true, ShowActivated:false, ShowInTaskbar:false },
+            "F03-20 UUID output, notification and matching path without showing main window");
+        await ClassicDesktopCheck.Snap(quickNotice!, "quick");
+        var popup = quickNotice!;
+        await Task.Delay(2600);
+        Check(!popup.IsVisible && quickNotice==null, "F03-20 automatic close");
+        (options with {Notify=false}).Store();
+        Check(await QuickWrite(this,image,spec) && quickLocation==null && quickNotice==null &&
+            !IsVisible && Message.Text!.Contains("已保存") && Directory.GetFiles(folder).Length==2,
+            "F03-20 suppressed notification retains status only");
     }
 
     internal async Task CheckSaveLayout(IClassicDesktopStyleApplicationLifetime app)

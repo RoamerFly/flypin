@@ -9,7 +9,6 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
-    private readonly Dictionary<StandardCursorType, Cursor> cursors = [];
     private static (int X, int Y) HitGrip(Point p, Rect bounds)
     {
         if (!bounds.Inflate(5).Contains(p)) return default;
@@ -33,8 +32,7 @@ internal sealed partial class RegionPicker
                     x == y ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner;
             else if (box.Contains(cursor) && !inkMode) kind = StandardCursorType.SizeAll;
         }
-        if (!cursors.TryGetValue(kind, out var value)) cursors.Add(kind, value = new Cursor(kind));
-        Cursor = value;
+        Cursor = GripCursor(kind,TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
     }
 
     private string? CursorColor(bool rgb = false)

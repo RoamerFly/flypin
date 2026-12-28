@@ -117,12 +117,17 @@ public partial class SaveWindow
         Reject(() => (anchor with { Selection = new(int.MaxValue, 0, 5, 5) }).Region(frame));
         Reject(() => (anchor with { Backend = "foreign" }).Resolve([display]));
         var repeat = new ReviewCapture(old.Seed(), null);
-        repeat.Capture(bitmap, display, frame, chosen);
+        Reject(() => repeat.Capture(bitmap, display, frame, chosen));
+        if (repeat.Png != null) throw new IOException("Wrong-sized retake produced an image");
+        var moved = new PixelRect(80, 40, 640, 280);
+        using var actual = new SKBitmap(moved.Width,moved.Height);
+        actual.Erase(bitmap.GetPixel(0,0));
+        repeat.Capture(actual, display, frame, moved);
         var copy = await repeat.Save(folder, CancellationToken.None);
         var diff = copy.Difference(CancellationToken.None);
-        if (!repeat.Resized || diff.Size != new PixelSize(640, 280) || !copy.Note.Contains("2048") ||
+        if (repeat.Resized || diff.Size != new PixelSize(640, 280) || !copy.Note.Contains("2048") ||
             diff.Marks.Length != 6 || diff.Repeated == null || !diff.Before.SequenceEqual(old.Seed().Baseline) ||
-            ReviewAnchor.Read(copy.Seed().Info, [display]) != anchor)
+            ReviewAnchor.Read(copy.Seed().Info, [display]) != (anchor with { Selection = moved }))
             throw new IOException("Lost baseline or ink on rebind");
         try
         {
@@ -328,6 +333,8 @@ public partial class SaveWindow
             throw new IOException("History control did not reach expected state");
         }
         await WaitFor(() => list.ItemCount == 2);
+        view.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "更多 ▾")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         search.Text = "2048";
         await WaitFor(() => list.ItemCount == 1 && list.SelectedItem is LegacyReview { Retake: true });
         foreach (bool retake in new[] { false, true })
@@ -429,18 +436,28 @@ public partial class SaveWindow
         list.SelectAll();
         if (Action("贴出原图").IsEnabled || !Action("导出 PNG…").IsEnabled)
             throw new IOException("Bad selection state");
-        Click("移到回收站");
-        list.UnselectAll();
-        list.SelectAll();
-        Click("移到回收站");
-        if (Directory.GetFiles(local).Length != 2) throw new IOException("Missing confirmation");
-        Click("确认移走 2 条");
+        async Task ConfirmDelete(bool confirm)
+        {
+            Click("删除…");
+            await WaitFor(() => view.OwnedWindows.Any(w => w.Title == "删除截图" && w.IsVisible));
+            var question = view.OwnedWindows.Single(w => w.Title == "删除截图");
+            var choose = question.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.Content as string == (confirm ? "删除" : "取消"));
+            if (Directory.GetFiles(local).Length != 2) throw new IOException("Deletion before confirmation");
+            choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitFor(() => list.IsEffectivelyEnabled && !question.IsVisible);
+        }
+        await ConfirmDelete(false);
+        if (Directory.GetFiles(local).Length != 2 || list.SelectedItems!.Count != 2)
+            throw new IOException("Cancel deletion lost the selection or history");
+        await ConfirmDelete(true);
         await WaitFor(() => list.IsEffectivelyEnabled && list.ItemCount == 0);
         view.Close();
         ShowReviewHistory();
         view = reviewHistory!;
         list = view.GetVisualDescendants().OfType<ListBox>().Single();
         await WaitFor(() => list.IsEffectivelyEnabled);
+        Click("更多 ▾");
         Click("回收站");
         await WaitFor(() => list.IsEffectivelyEnabled && list.ItemCount == 2);
         string occupied = Path.Combine(local, Path.GetFileName(((LegacyReview)list.SelectedItem!).Path));

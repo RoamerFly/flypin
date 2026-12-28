@@ -50,8 +50,11 @@ internal sealed partial class RegionPicker
 
         if (!hasPointer || !area.Contains(cursor) ||
             Child is { IsVisible: true } bar && bar.Bounds.Contains(cursor)) return;
+        var monitor = MonitorBounds(area,byPointer:true).Intersect(area);
+        if (!monitor.Contains(cursor)) return;
+        using var clipped = context.PushClip(monitor);
         if (active && guides.GuideCursor) DrawCross(CrosshairLine, cursor);
-        if (magnify || guides.GuideMagnifier) DrawMagnifier(context, area);
+        if (magnify || guides.GuideMagnifier) DrawMagnifier(context,area,monitor);
 
         void DrawCross(Pen pen, Point at)
         {
@@ -72,22 +75,31 @@ internal sealed partial class RegionPicker
             box.Width * sx, box.Height * sy).Intersect(area);
     }
 
-    private void DrawMagnifier(DrawingContext context, Rect area)
+    private Rect LensBounds(Rect monitor)
     {
-        double side = Math.Floor(Math.Min(113, Math.Min(area.Width, area.Height)));
-        if (side < 3) return;
+        double side = Math.Floor(Math.Min(113, Math.Min(monitor.Width, monitor.Height)));
+        if (side < 3) return default;
         double x = cursor.X + 18;
-        if (x + side > area.Right) x = cursor.X - side - 18;
+        if (x + side > monitor.Right) x = cursor.X - side - 18;
         double above = cursor.Y - side - 8, below = cursor.Y + 48;
-        bool lower = above < area.Top || (above < 100 && below + side <= area.Bottom);
-        Rect Place(double y) => new(Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - side)),
-            Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - side)), side, side);
+        bool lower = above < monitor.Top;
+        Rect Place(double y) => new(Math.Clamp(x, monitor.Left, Math.Max(monitor.Left, monitor.Right - side)),
+            Math.Clamp(y, monitor.Top, Math.Max(monitor.Top, monitor.Bottom - side)), side, side);
         var lens = Place(lower ? below : above);
         if (Child is { IsVisible: true } bar && bar.Bounds.Intersects(lens))
         {
             var alternate = Place(lower ? above : below);
             if (!bar.Bounds.Intersects(alternate)) lens = alternate;
         }
+
+        return lens;
+    }
+
+    private void DrawMagnifier(DrawingContext context,Rect area,Rect monitor)
+    {
+        var lens = LensBounds(monitor);
+        double side = lens.Width;
+        if (side < 3) return;
 
         // Sample the unshaded bitmap, not the selection grid or a render of this control.
         var size = image.PixelSize;
