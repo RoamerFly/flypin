@@ -4,6 +4,7 @@ import hashlib
 import io
 from pathlib import Path
 import subprocess as sp
+import sys
 import tempfile
 from zipfile import ZipFile, ZipInfo
 
@@ -127,8 +128,22 @@ def exercise(app, output, repeat_fixture, sample):
         assert (dest/"FlyPin.pdf").read_text() == "occupied"
         sheet = load("exports/z (1)")
         with tempfile.TemporaryDirectory() as pages:
-            sp.run(["pdftoppm", "-r", "72", "-png", dest/"FlyPin (1).pdf", Path(pages)/"test"],
-                   check=True, timeout=30)
+            if sys.platform == "darwin":
+                # The Mac runner has PDFium for verify_scroll.py, but no Poppler.
+                import pypdfium2 as pdfium
+                with pdfium.PdfDocument(dest/"FlyPin (1).pdf") as document:
+                    assert len(document) == 2
+                    for index in range(len(document)):
+                        page = document[index]
+                        raster = page.render(scale=1, no_smoothimage=True)
+                        try:
+                            raster.to_pil().save(Path(pages)/f"test-{index}.png")
+                        finally:
+                            raster.close()
+                            page.close()
+            else:
+                sp.run(["pdftoppm", "-r", "72", "-png", dest/"FlyPin (1).pdf", Path(pages)/"test"],
+                       check=True, timeout=30)
             files = sorted(Path(pages).glob("*.png"))
             assert len(files) == 2
             for path, expected in zip(files, [sheet, load("initial")]):

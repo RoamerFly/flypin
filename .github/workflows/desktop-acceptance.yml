@@ -1,0 +1,69 @@
+name: FlyPin installed desktop checks
+on:
+  push:
+    branches: [ci/desktop-native-014]
+    paths: [.github/workflows/desktop-acceptance.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: acceptance-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  SOURCE_RUN: '52246634160'
+  SOURCE_COMMIT: '8b52207559f8c3d919a59129a094be2163650321'
+  FLYPIN_VERSION: '0.0.14'
+jobs:
+  installed:
+    name: ${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15, cases: '' }
+          - { rid: osx-x64, runner: macos-15-intel, cases: '' }
+          - { rid: linux-x64, runner: ubuntu-24.04, cases: '' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v5
+        if: runner.os == 'macOS'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Retrieve the original native package set
+        uses: actions/download-artifact@v7
+        with:
+          name: FlyPin-${{ env.FLYPIN_VERSION }}-${{ matrix.rid }}
+          path: artifacts/ci-desktop/${{ matrix.rid }}
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Record original file hashes and source revision
+        run: python3 -Bu scripts/ci/acceptance_input.py "${{ matrix.rid }}"
+      - name: Exercise installed packages
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_CASES: ${{ matrix.cases }}
+          FLYPIN_MAC_CASES: ${{ matrix.cases }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            bash scripts/ci/mac-acceptance.sh "${{ matrix.rid }}"
+          else
+            bash scripts/ci/linux-acceptance.sh "${{ matrix.rid }}"
+          fi
+      - name: Preserve only test reports and synthetic output
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: installed-${{ matrix.rid }}-${{ github.run_attempt }}
+          path: artifacts/acceptance/
+          retention-days: 14
+          if-no-files-found: warn
