@@ -13,7 +13,7 @@ namespace FlyPin.Desktop;
 internal enum RegionButtonPlace { Bar, More, Hidden }
 internal sealed record RegionButton(RegionAction Action, RegionButtonPlace Place);
 
-internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] Items)
+internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] Items, bool IncludeCursor = false)
 {
     internal const string FileName = ProfilePreferences.ToolbarFile;
     // Preserve the original identifiers for settings.xml and its exact visual order.
@@ -62,7 +62,7 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             RegionAction.Annotate,RegionAction.QuickSave,RegionAction.Edit,
             RegionAction.Scroll,RegionAction.ScrollHorizontal,RegionAction.Record }) &&
             items.All(i => i.Place == (RequiresMedia(i.Action) ? RegionButtonPlace.More : RegionButtonPlace.Bar));
-        if (standard) return Defaults with { TextButtons = settings.TextButtons };
+        if (standard) return Defaults with { TextButtons = settings.TextButtons, IncludeCursor = settings.IncludeCursor };
         // In the prototype Edit opened the save dialog, not the workbench.
         var migrated = items.Select(i => i.Action == RegionAction.Edit ? i with { Action = RegionAction.Save } : i).ToList();
         migrated.AddRange(Defaults.Items.Where(i => !migrated.Any(saved => saved.Action == i.Action)).ToArray());
@@ -77,7 +77,12 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             _ => throw new InvalidDataException("旧版选区工具栏样式无法识别。")
         };
         var saved = preferences.Value("CaptureToolbarLayout");
-        var result = Defaults with { TextButtons = text };
+        bool cursor = preferences.Value("CaptureCursor")?.Trim() switch {
+            null or "false" or "0" => false,
+            "true" or "1" => true,
+            _ => throw new InvalidDataException("旧版截图鼠标设置无法识别。")
+        };
+        var result = Defaults with { TextButtons = text, IncludeCursor = cursor };
         if (string.IsNullOrEmpty(saved)) return result;
         var remaining = Layout.ToDictionary(item => item.Id,item => item.Action);
         var order = new List<RegionButton>();
@@ -121,6 +126,12 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             Directory.Exists(file.FullName)) throw new IOException("选区工具栏设置不能是链接或目录。");
         return file.FullName;
     }
+
+    internal string LegacyLayout() => string.Join(",", Items.Select(item =>
+        Layout.First(row => row.Action == item.Action).Id + (item.Place switch
+        {
+            RegionButtonPlace.More => ":menu", RegionButtonPlace.Hidden => ":hide", _ => ""
+        })));
 
     internal static RegionToolbarSettings Read(string data)
     {

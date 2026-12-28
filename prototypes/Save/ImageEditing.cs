@@ -74,9 +74,11 @@ public partial class SaveWindow
     private void Flip(bool horizontal)
     {
         if (source == null || suspended != null || loadingImage) return;
+        if (classicImageSave) CaptureSaveOriginal();
         if (horizontal) flipX = !flipX;
         else flipY = !flipY;
-        UpdatePreview();
+        if (classicImageSave) ResetSaveTransform();
+        else UpdatePreview();
     }
 
     private (int Width, int Height) OutputSize()
@@ -85,7 +87,7 @@ public partial class SaveWindow
         {
             decimal value = input ?? (percent ? 100 : original);
             decimal pixels = percent ? original * value / 100 : value;
-            return (int)Math.Clamp(Math.Round(pixels), 1m, 32769m);
+            return (int)Math.Clamp(Math.Round(pixels), 1m, classicImageSave ? SaveEdgeLimit + 1m : 32769m);
         }
         return (Convert(PixelsWide.Value, OriginalWidth), Convert(PixelsHigh.Value, OriginalHeight));
     }
@@ -93,6 +95,12 @@ public partial class SaveWindow
     private void SwitchUnits()
     {
         if (adjusting || percent == (Units.SelectedIndex == 1)) return;
+        if (classicImageSave)
+        {
+            percent = Units.SelectedIndex == 1;
+            if (source != null) SetSize(OriginalWidth,OriginalHeight);
+            return;
+        }
         if (invalidAspect)
         {
             Units.SelectedIndex = percent ? 1 : 0;
@@ -129,7 +137,12 @@ public partial class SaveWindow
             decimal w = PixelsWide.Value.Value, h = PixelsHigh.Value.Value;
             if (byWidth) h = percent ? w : Math.Max(1, Math.Round(w * OriginalHeight / OriginalWidth));
             else w = percent ? h : Math.Max(1, Math.Round(h * OriginalWidth / OriginalHeight));
-            if (!percent && Math.Max(w,h) > 32768)
+            if (classicImageSave)
+            {
+                w = Math.Min(SaveEdgeLimit,w);
+                h = Math.Min(SaveEdgeLimit,h);
+            }
+            else if (!percent && Math.Max(w,h) > 32768)
             {
                 invalidAspect = true;
                 UpdatePreview();
@@ -165,6 +178,7 @@ public partial class SaveWindow
     private void ResetSize(object? sender, RoutedEventArgs e)
     {
         if (source == null || suspended != null || loadingImage) return;
+        if (classicImageSave) { RestoreSaveImage(); return; }
         ResetEditorInk();
         RefreshViewTools();
         if (uncropped != null)
@@ -182,15 +196,18 @@ public partial class SaveWindow
     private void Rotate(object? sender, RoutedEventArgs e)
     {
         if (source == null) return;
-        if (invalidAspect) return;
+        if (invalidAspect && !classicImageSave) return;
+        if (classicImageSave) CaptureSaveOriginal();
         (flipX,flipY) = (flipY,flipX);
         rotation = (rotation + 1) % 4;
+        if (classicImageSave) { ResetSaveTransform(); return; }
         SetInputs(PixelsHigh.Value ?? (percent ? 100 : OriginalWidth),
             PixelsWide.Value ?? (percent ? 100 : OriginalHeight));
     }
 
     private void ToggleCrop(object? sender, RoutedEventArgs e)
     {
+        if (classicImageSave) { ToggleClassicCrop(); return; }
         if (CropLayer.IsVisible) { CancelCrop(); return; }
         if (loadingImage || source == null || preview == null || encoded == null)
         {
@@ -212,6 +229,8 @@ public partial class SaveWindow
         CropLayer.IsVisible = false;
         ZoomBar.IsEnabled = true;
         CropLayer.Children.Clear();
+        saveCrop = null;
+        if (classicImageSave) UpdateSaveInfo();
         Crop.Content = "裁剪";
         Save.IsEnabled = encoded != null;
     }
@@ -244,6 +263,7 @@ public partial class SaveWindow
         else source.Dispose();
         source = cropped;
         Info.Text = $"裁剪   {OriginalWidth} × {OriginalHeight} px";
-        SetSize(OriginalWidth, OriginalHeight);
+        if (classicImageSave) ResetSaveTransform();
+        else SetSize(OriginalWidth, OriginalHeight);
     }
 }

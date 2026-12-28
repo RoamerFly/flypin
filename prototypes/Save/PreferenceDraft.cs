@@ -12,10 +12,13 @@ public partial class SaveWindow
     // entire draft replaced without losing edits on another page.
     private sealed record PreferenceDraft
     {
+        public override string ToString() => "FlyPin 设置草稿";
         internal bool Tray = true, Privacy, Login, FileMenu, Documents, OpenPins, Updates = true;
         internal bool Global = true, Pause, ToolbarOnRelease = true, OcrCopy;
         internal int Theme = ThemePreference.SystemIndex, History = 100, Regions = 100;
         internal string SaveFolder = "", Model = "", Instructions = "";
+        internal LanguageService Translation = new();
+        internal string VisionAddress = "", VisionKey = "";
         internal string[] Keys = [.. ShortcutProfile.Defaults];
         internal ClassicAppearance Look = new();
         internal CaptureGuideSettings Guides = new();
@@ -34,6 +37,9 @@ public partial class SaveWindow
 
         internal void Validate()
         {
+            Translation.Validate();
+            if (VisionAddress.Length != 0 || VisionKey.Length != 0)
+                _ = ChatConnection.Create(VisionAddress, Model, VisionKey);
             Look.Validate();
             Plan.Validate();
             HistoryLimits.Validate(History);
@@ -95,9 +101,17 @@ public partial class SaveWindow
                 Theme = DesktopTheme.Index, Look = DesktopTheme.Appearance,
                 History = Read("历史截图", () => HistorySettings.Read(Data), 100),
                 Regions = Read("历史选区", () => HistorySettings.Read(Data, true), 100),
-                SaveFolder = host.history.LastFolder, Model = QuestionWindow.ReadModel(),
+                SaveFolder = host.history.LastFolder,
+                Model = LanguageService.Vision?.Model ?? QuestionWindow.ReadModel(),
+                VisionAddress = LanguageService.Vision?.Address.AbsoluteUri ?? "", VisionKey = LanguageService.Vision?.Token ?? "",
+                Translation = LanguageService.Current,
                 Instructions = Read("统一要求", Instructions, ""),
-                Keys = Read("快捷键", () => ShortcutProfile.Read(Data), ShortcutProfile.Defaults.ToArray()),
+                Keys = Read("快捷键", () =>
+                {
+                    var keys = ShortcutProfile.Read(Data);
+                    ShortcutProfile.Parse(keys);
+                    return keys;
+                }, ShortcutProfile.Defaults.ToArray()),
                 Guides = Read("辅助线", () => CaptureGuideSettings.Read(Data), CaptureGuideSettings.Defaults),
                 Scroll = Read("长截图", () => LongCaptureSettings.Read(Data), LongCaptureSettings.Defaults),
                 Toolbar = Read("选区工具栏", () => RegionToolbarSettings.Read(Data), RegionToolbarSettings.Defaults),
@@ -151,6 +165,8 @@ public partial class SaveWindow
             }
             try
             {
+                if (old.Translation.Options != next.Translation.Options)
+                    Save(LanguageService.ChoicesFile, p => Replace(p, JsonSerializer.SerializeToUtf8Bytes(next.Translation.Options)));
                 if (old.Look != next.Look) Save(ClassicAppearance.FileName, p => Replace(p, JsonSerializer.SerializeToUtf8Bytes(next.Look)));
                 if (old.Theme != next.Theme) Save("theme.txt", _ => ThemePreference.Write(Data, next.Theme));
                 if (old.Tray != next.Tray) Save(ProfilePreferences.CloseToTrayFile, _ => CloseToTrayPreference.Write(Data, next.Tray));
@@ -181,10 +197,10 @@ public partial class SaveWindow
                 }
                 if (old.SaveFolder != next.SaveFolder)
                     undo.Push(host.history.UpdateWithUndo(h => h.LastFolder = next.SaveFolder));
-                Change(old.Login, next.Login, LoginStartup.Set);
-                Change(old.FileMenu, next.FileMenu, FileManagerIntegration.Set);
-                Change(old.Documents, next.Documents, enabled => FileManagerIntegration.Documents(enabled));
-                Change(old.Privacy, next.Privacy, enabled => DesktopWindowPrivacy.Set(view, enabled));
+                if (unavailable.GetValueOrDefault("login") == null) Change(old.Login, next.Login, LoginStartup.Set);
+                if (unavailable.GetValueOrDefault("menu") == null) Change(old.FileMenu, next.FileMenu, FileManagerIntegration.Set);
+                if (unavailable.GetValueOrDefault("documents") == null) Change(old.Documents, next.Documents, enabled => FileManagerIntegration.Documents(enabled));
+                if (unavailable.GetValueOrDefault("privacy") == null) Change(old.Privacy, next.Privacy, enabled => DesktopWindowPrivacy.Set(view, enabled));
                 if (!old.Keys.SequenceEqual(next.Keys))
                     Save(ShortcutProfile.FileName, _ => host.ApplyBindings(next.Keys));
             }
@@ -196,6 +212,11 @@ public partial class SaveWindow
                 if (failures.Count > 0) throw new IOException(error.Message + " 部分更改未能还原。" + string.Join(" ", failures), error);
                 throw;
             }
+            LanguageService.Current = next.Translation;
+            if (next.VisionAddress != old.VisionAddress || next.Model != old.Model || next.VisionKey != old.VisionKey)
+                LanguageService.Vision = next.VisionAddress.Length != 0 &&
+                    (!QuestionModel.Presets.Any(p => p.Endpoint == next.VisionAddress) || next.VisionKey.Length > 0)
+                    ? ChatConnection.Create(next.VisionAddress, next.Model, next.VisionKey) : null;
             original = next.Copy();
             if (host.GlobalF1.IsVisible)
             {

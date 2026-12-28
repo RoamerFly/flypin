@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
@@ -41,7 +42,19 @@ internal sealed class ClassicDesktopCheck : Application
                 var host = new SaveWindow();
                 host.ConfigureWorkbench();
                 app.MainWindow = host;
-                await host.CheckClassic(app).WaitAsync(TimeSpan.FromSeconds(35));
+                var suite = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") switch
+                {
+                    "workbench" => host.CheckWorkbench(),
+                    "display" => host.CheckDesktopRead(),
+                    "access" => host.CheckAccessAndMedia(app),
+                    "save-layout" => host.CheckSaveLayout(app),
+                    "drag" => RegionPicker.CheckNativeDrag(app),
+                    "pin" => host.CheckMediaBranch("pin"),
+                    "scroll" => host.CheckMediaBranch("scroll"),
+                    null or "base" => host.CheckClassic(app),
+                    _ => throw new ArgumentException("Unknown interaction suite")
+                };
+                await suite.WaitAsync(TimeSpan.FromSeconds(35));
                 File.AppendAllText(Path.Combine(Root,"checks.txt"), "PASS\n");
                 app.Shutdown(0);
             }
@@ -74,6 +87,55 @@ internal sealed class ClassicDesktopCheck : Application
 
 internal sealed partial class RegionPicker
 {
+    [System.Runtime.InteropServices.DllImport("user32",EntryPoint="PostMessageW",SetLastError=true)]
+    private static extern bool PostToTestWindow(nint window, uint message, nint key, nint param);
+
+    internal static async Task CheckNativeDrag(IClassicDesktopStyleApplicationLifetime app)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        using var frame = new SKBitmap(1080,720, SKColorType.Bgra8888,SKAlphaType.Premul);
+        frame.Erase(new SKColor(169,219,206));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+        RegionAction? action = null;
+        var result = Select(frame,new PixelRect(0,0,1080,720),revoked:limit.Token,
+            action:kind=>action=kind,picked:_=>{},annotated:_=>{});
+        Window? host = null;
+        for (int i=0;i<100 && host==null && !result.IsCompleted;i++)
+        {
+            await Task.Delay(25);
+            host=app.Windows.FirstOrDefault(w=>w.Title=="选择截图区域");
+        }
+        if (result.IsFaulted) await result;
+        if (host==null || host.TryGetPlatformHandle() is not {Handle:var hwnd} || hwnd==0)
+            throw new IOException("Missing test selector");
+        await Task.Delay(180);
+        var picker=host.GetVisualDescendants().OfType<RegionPicker>().Single();
+        var rect=picker.ContentRect();
+        async Task Send(uint m, int k, double x=0, double y=0)
+        {
+            int px=(int)((rect.X+rect.Width*x)*host.RenderScaling);
+            int py=(int)((rect.Y+rect.Height*y)*host.RenderScaling);
+            if(!host.IsVisible || !PostToTestWindow(hwnd,m,k,px|(py<<16)))
+                throw new IOException("Private window message failed");
+            await Task.Delay(75);
+        }
+        await Send(0x200,0,.15,.25);
+        await Send(0x201,1,.15,.25);
+        await Send(0x200,1,.7,.56);
+        await Send(0x202,0,.7,.56);
+        await Task.Delay(180);
+        File.WriteAllText(Path.Combine(ClassicDesktopCheck.Root,"selection.txt"),
+            $"content {rect}, dpi {host.RenderScaling}, region {picker.recalled}, toolbar {picker.Child?.IsVisible}, active {picker.anchor}");
+        ClassicDesktopCheck.Check(!result.IsCompleted && host.IsVisible && picker.anchor==null &&
+            picker.recalled is {Width:>500,Height:>180} && picker.Child is { IsVisible:true } && action==null &&
+            !app.Windows.Any(w=>w.Title=="保存图片"),"F01-04 Win32 mouse-down drag release leaves selected rectangle and toolbar");
+        await ClassicDesktopCheck.Snap(host,"native-drag");
+        if (!PostToTestWindow(hwnd,0x100,0x1b,1)) throw new IOException("Escape failed");
+        var cancelled=await result;
+        ClassicDesktopCheck.Check(!limit.IsCancellationRequested && cancelled==null && !host.IsVisible && action==null,
+            "F01-25 Win32 Escape closes without export");
+    }
+
     internal static async Task<PinMark[]> CheckClassicOverlay(SKBitmap frame, PixelRect box)
     {
         using var png = ChatImage.EncodePng(frame,frame.Width,frame.Height);
@@ -111,6 +173,179 @@ internal sealed partial class RegionPicker
 
 public partial class SaveWindow
 {
+    internal async Task CheckMediaBranch(string suite)
+    {
+        Show();
+        await Task.Delay(170);
+        if (suite=="pin") await CheckClassicPin(ClassicDesktopCheck.Root);
+        else await CheckClassicScroll(ClassicDesktopCheck.Root);
+    }
+
+    internal async Task CheckSaveLayout(IClassicDesktopStyleApplicationLifetime app)
+    {
+        void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);
+        var folder = Path.Combine(ClassicDesktopCheck.Root, "测试 图片");
+        using var image = new SKBitmap(460,236, SKColorType.Bgra8888, SKAlphaType.Premul);
+        image.Erase(new SKColor(112,154,165));
+        var task=ShowImageSave(image,null);
+        await Task.Delay(250);
+        if (task.IsCompleted) await task;
+        var dialog=pinEditor ?? throw new IOException("Save not opened");
+        dialog.Folder.Text=folder;
+        dialog.Stem.Text="capture";
+        dialog.Format.SelectedIndex=1;
+        dialog.JpegQuality.Value=99;
+        await dialog.pendingPreview;
+        await Task.Delay(120);
+        var step = ((Grid)dialog.JpegQuality.Parent!).GetVisualDescendants()
+            .OfType<RepeatButton>().First(b=>
+                Avalonia.Automation.AutomationProperties.GetName(b)=="增加");
+        step.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await dialog.pendingPreview;
+        dialog.UpdateLayout();
+        var input = dialog.JpegQuality.GetVisualDescendants().OfType<TextBox>().First();
+        File.WriteAllText(Path.Combine(ClassicDesktopCheck.Root,"geometry.txt"),
+           $"quality {input.Bounds} value {input.Text} left {dialog.PreviewArea.Bounds} panel {dialog.Save.Bounds} cancel {dialog.CancelExport.Bounds}");
+        await ClassicDesktopCheck.Snap(dialog,"save-controls");
+        Check(dialog.JpegQuality.Value==100 && input.Bounds.Width>=40 && input.Text=="100",
+            "F03-15 stacked step buttons, quality 100 fits");
+        Check(dialog.PixelsWide.Bounds.Height<=26 && dialog.PixelsHigh.Bounds.Height<=26 &&
+            dialog.Save.Bounds.Bottom<dialog.CancelExport.Bounds.Top && dialog.Save.Bounds.Width>=335,
+            "F03-02 compact size fields, save and cancel alignment");
+        async Task Choose(string label)
+        {
+            var write=dialog.SaveImageAsync();
+            Window? prompt=null;
+            for(int i=0; i<80 && prompt==null && !write.IsCompleted;i++)
+            {
+                await Task.Delay(20);
+                prompt=app.Windows.FirstOrDefault(w=>w.Title=="创建保存目录");
+            }
+            if (prompt==null) throw new IOException("Directory prompt missing: "+dialog.Message.Text);
+            prompt.GetVisualDescendants().OfType<Button>().First(b=>(string?)b.Content==label)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await write;
+        }
+        await Choose("取消");
+        Check(!Directory.Exists(folder) && dialog.IsVisible && (string?)dialog.Save.Content=="保存图片",
+            "F03 directory cancel preserves form and leaves disk unchanged");
+        await Choose("创建目录");
+        await task;
+        using var saved = SKBitmap.Decode(Path.Combine(folder,"capture.jpg"));
+        Check(saved is { Width:460, Height:236 } && !IsVisible, "F03 create directory and save JPEG with non-ASCII path");
+    }
+
+    internal async Task CheckAccessAndMedia(IClassicDesktopStyleApplicationLifetime app)
+    {
+        void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);
+        var original = new PixelRect(-1536,0,1536,864);
+        var screen = new PixelRect(0,0,1920,1080);
+        var retina = new ReviewAnchor(screen, new PixelSize(3840,2160), new PixelRect(120,320,740,600),
+            ReviewAnchor.CurrentBackend);
+        if (!DesktopCapture.UsesPortal)
+        {
+            Check(ResolveRecordingAnchor(retina,[screen])==retina, "F09-04 preserve recording pixel scale");
+            bool Reject(ReviewAnchor a)
+            {
+                try { ResolveRecordingAnchor(a,[original,screen]); return false; }
+                catch (IOException) { return true; }
+            }
+            Check(Reject(retina with { Display=new PixelRect(2,2,1360,700) }) &&
+                Reject(retina with { Backend="window" }) && Reject(retina with { Shape="oval" }),
+                "F09-04 reject moved, window-grant and irregular regions");
+            if(!OperatingSystem.IsMacOS())
+            {
+                var virtualDesktop = DesktopCapture.Combined([original,screen]);
+                var combined = new ReviewAnchor(virtualDesktop,virtualDesktop.Size,new PixelRect(100,200,500,274),
+                    ReviewAnchor.CurrentBackend);
+                var resolved=ResolveRecordingAnchor(combined,[original,screen]);
+                Check(resolved.Display==original && resolved.Selection==combined.Selection &&
+                    Reject(combined with {Selection=new PixelRect(1300,60,520,406)}),
+                    "F09-04 project left monitor and reject crossed region");
+            }
+        }
+        else
+        {
+            bool rejected=false;
+            try { ResolveRecordingAnchor(retina,[screen]); } catch(IOException) { rejected=true; }
+            Check(rejected,"F09-04 Wayland requires new authorization");
+        }
+        var task=ShowDesktopNotice("FlyPin 已在运行，可单击托盘图标截图。","FlyPin");
+        await Task.Delay(200);
+        var notice=app.Windows.Single(w=>w.Title=="FlyPin");
+        Check(!IsVisible && notice.IsVisible && CaptureDialog!=null, "F10-02 duplicate notice without workbench");
+        notice.Close();
+        await task;
+        Check(CaptureDialog==null && !IsVisible,"F10-02 return to tray after notice");
+    }
+    internal async Task CheckWorkbench()
+    {
+        void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);
+        async Task Settle()
+        {
+            for (int i=0; editingInk && i<120; i++) await Task.Delay(20);
+            if (editingInk) throw new TimeoutException("Workbench stroke");
+            await pendingPreview;
+        }
+        async Task StrokeKey(Key key, KeyModifiers mods = KeyModifiers.Control)
+        {
+            var e = new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = mods };
+            BoardKey(this,e);
+            if (!e.Handled) throw new InvalidOperationException("Shortcut " + key);
+            await Settle();
+        }
+        var blank = new SKBitmap(620,264,SKColorType.Bgra8888,SKAlphaType.Premul);
+        blank.Erase(SKColors.White);
+        SetSource(blank);
+        Show();
+        await Task.Delay(160);
+        await Settle();
+        Check(boardButtons.Count==17 && boardButtons.Values.All(b=>b.Bounds.Width>0), "F02-21 all drawing tools in workbench");
+        var center = ToSource(new Point(PreviewArea.Bounds.Width/2,PreviewArea.Bounds.Height/2),false);
+        Check(center!=null && Math.Abs(center.Value.X-310)<1 && Math.Abs(center.Value.Y-132)<1, "F02-21 centered preview coordinates");
+        boardButtons[PinTool.Arrow].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var model = ActiveBoard() ?? throw new IOException("Tool did not activate");
+        Check(model.Tool==PinTool.Arrow && model.Begin(new MarkPoint(520,88)), "F02-22 draw directly on canvas");
+        CommitBoard(model.End(new MarkPoint(140,88)));
+        await Settle();
+        Check(editorMarks.Length==1 && uncropped!=null && source!.GetPixel(270,88)!=SKColors.White &&
+            uncropped.GetPixel(270,88)==SKColors.White, "F02-24 separate layer base");
+        await StrokeKey(Key.Z);
+        Check(editorMarks.Length==0 && source!.GetPixel(270,88)==SKColors.White, "F02-20 workbench undo");
+        await StrokeKey(Key.Y);
+        Check(editorMarks.Length==1 && source!.GetPixel(270,88)!=SKColors.White, "F02-20 workbench redo");
+        SelectBoardTool(PinTool.Text);
+        OpenBoardText(new MarkPoint(100,142),new Point(128,138));
+        boardText!.Text="test block";
+        CloseBoardText(true);
+        await Settle();
+        Check(editorMarks.Length==2 && editorMarks[1].Label?.Text=="test block","F02-22 inline text");
+        await ClassicDesktopCheck.Snap(this,"workbench-ink");
+        await StrokeKey(Key.Z,KeyModifiers.Control|KeyModifiers.Shift);
+        Check(editorMarks.Length==0,"F02-20 clear");
+        await StrokeKey(Key.Z);
+        Check(editorMarks.Length==2,"F02-20 undo clear");
+        var oldPixels = source!.GetPixel(270,88);
+        var task = ShowImageSave(source,null);
+        await Task.Delay(190);
+        var dialog = pinEditor ?? throw new IOException("Save missing");
+        dialog.Rotate(null,new RoutedEventArgs());
+        dialog.ResetSize(null,new RoutedEventArgs());
+        await dialog.pendingPreview;
+        Check(dialog.source!.GetPixel(270,88)==oldPixels && dialog.uncropped==null && dialog.editorMarks.Length==0,
+            "F03 reset preserves flattened annotations");
+        await ClassicDesktopCheck.Snap(dialog,"save-reset");
+        dialog.Close();
+        await task;
+        Check(editorMarks.Length==2 && source!.GetPixel(270,88)==oldPixels,"F02-22 return with editable layers");
+    }
+    internal async Task CheckDesktopRead()
+    {
+        // Diagnostic only. Never serialize or retain a screen image.
+        var (screens,index) = DesktopCapture.Displays(Screens);
+        using var image = await DesktopCapture.Grab(screens[index],false,CancellationToken.None);
+        ClassicDesktopCheck.Check(image!=null && image.Width>0,"screen read");
+    }
     internal async Task CheckClassic(IClassicDesktopStyleApplicationLifetime app)
     {
         var root = ClassicDesktopCheck.Root;

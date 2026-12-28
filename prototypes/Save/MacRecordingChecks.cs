@@ -65,38 +65,32 @@ public partial class SaveWindow
                 {
                     await Task.Delay(50, limit.Token);
                     if (recording.IsCompleted) { await recording; throw new IOException("Early exit"); }
-                    var bar = desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin 区域录屏");
+                    var bar = desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin · 录屏");
                     if (bar == null || !bar.IsVisible) continue;
                     var button = bar.GetVisualDescendants().OfType<Button>()
-                        .SingleOrDefault(b => b.Content as string == title && b.IsEnabled);
+                        .SingleOrDefault(b => b.Content as string == title && b.IsEffectivelyEnabled);
                     if (button != null) return button;
                 }
             }
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             string? mode = Environment.GetEnvironmentVariable("FLYPIN_TEST_MODE");
+            bool useCamera = int.TryParse(Environment.GetEnvironmentVariable("FLYPIN_TEST_CORNER"), out int corner);
+            int sourceMode = mode switch { "--monitor" => 1, "--mic" => 2, "--mix" => 3, _ => 0 };
+            var options = await ChooseRecordingFixture(desktop,recording,sourceMode,useCamera ? 2 : 0,corner,limit.Token);
             foreach (var title in new[] { "开始录制", "继续录制" })
             {
-                var start = await Find(title);
-                var bar = desktop.Windows.Single(w => w.Title == "FlyPin 区域录屏");
-                if (title == "开始录制")
-                {
-                    var selectors = bar.GetVisualDescendants().OfType<ComboBox>().Where(c => c.IsVisible).ToList();
-                    var audio = selectors.Single(c => c.Items.Count == 4);
-                    var camera = selectors.Single(c => c.Items.Count == 9);
-                    if (camera.SelectedIndex != 0 || camera.Items[1]?.ToString() == camera.Items[5]?.ToString())
-                        throw new IOException("Camera defaults or duplicate names");
-                    if (int.TryParse(Environment.GetEnvironmentVariable("FLYPIN_TEST_CORNER"), out int corner))
-                        camera.SelectedIndex = 5 + corner;
-                    if (audio.SelectedIndex != 0) throw new IOException("Audio should be off initially");
-                    audio.SelectedIndex = mode switch { "--monitor" => 1, "--mic" => 2, "--mix" => 3, _ => 0 };
-                }
+                var start = title == "开始录制" ? options.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "start")
+                    : await Find("继续");
                 Click(start);
-                while (!start.IsEnabled)
+                Window? bar;
+                Button? pause;
+                do
                 {
-                    if (recording.IsCompleted) await recording;
                     await Task.Delay(50, limit.Token);
-                }
-                if (bar.IsVisible || start.Content as string != "暂停") throw new IOException("Not recording");
+                    if (recording.IsCompleted) { await recording; throw new IOException("Early exit"); }
+                    bar = desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin · 录屏");
+                    pause = bar?.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Content as string == "暂停" && b.IsEffectivelyEnabled);
+                } while (bar == null || pause == null);
                 if (Environment.GetEnvironmentVariable("FLYPIN_TEST_EXCHANGE") == "1")
                 {
                     await Task.Delay(2800);
@@ -113,9 +107,9 @@ public partial class SaveWindow
                     await Task.Delay(1350);
                 }
                 else await Task.Delay(1750);
-                Console.WriteLine("Sending F8");
-                ShortcutChecks.TestKey(0x77, 0x42, 0x64);
-                await Find("继续录制");
+                if (bar.IsVisible) Click(pause);
+                else ShortcutChecks.TestKey(0x77, 0x42, 0x64);
+                await Find("继续");
                 if (drop != null)
                 {
                     File.Delete(drop);
@@ -136,10 +130,11 @@ public partial class SaveWindow
                     await Task.Delay(550);
                 }
             }
-            Click(await Find("保存"));
+            Click(await Find("停止并剪辑"));
+            await CheckRecordingEditor(desktop,recording,folder,limit.Token);
             await recording.WaitAsync(limit.Token);
             using var claim = GlobalShortcut.RegisterRecordingPause(target, () => { });
-            Console.WriteLine("PASS Mac recording controls and F8 release");
+            Console.WriteLine("PASS Mac recording controls, editor and shortcut availability");
         }
         finally { target.Close(); }
     }

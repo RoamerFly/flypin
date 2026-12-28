@@ -35,9 +35,14 @@ internal sealed partial class PinWindow
 
     internal void PrepareSelection(PixelRect bounds, PinMark[] annotations)
     {
-        if (bounds.Width <= 0 || bounds.Height <= 0 || !ValidEditorMarks(annotations))
-            throw new InvalidDataException("贴图选区或标注坐标无效。");
+        if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidDataException("贴图选区无效。");
         initialSelection = bounds;
+        PrepareLayers(annotations);
+    }
+
+    internal void PrepareLayers(PinMark[] annotations)
+    {
+        if (!ValidEditorMarks(annotations)) throw new InvalidDataException("贴图标注坐标无效。");
         if (annotations.Length == 0) return;
         CheckInkSize(annotations);
         var layers = annotations.ToArray();

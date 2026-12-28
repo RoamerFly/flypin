@@ -10,7 +10,7 @@ internal static class RecordingAudioPicker
 {
     // Query only on an explicit click. The desktop editor has no dependency
     // on NAudio, and a failed query leaves the default route available.
-    private static async Task<RecordingAudioDevice[]> Query()
+    internal static async Task<RecordingAudioDevice[]> Query()
     {
         var info = new ProcessStartInfo(RecordingToolbar.Backend)
         {

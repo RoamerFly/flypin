@@ -25,6 +25,8 @@ public partial class QuestionWindow : Window
         SaveWindow.ConfigureEditor(Draft);
         SaveWindow.ConfigureEditor(SharedRules);
         PositionChat();
+        PrepareForeground();
+        if (OperatingSystem.IsWindows()) Win32Properties.AddWndProcHookCallback(this, MouseActivate);
         Status.Text = "请先设置模型连接，连接后问答截图会自动发送。";
         LoadInstructions();
         SharedRules.Text = instructions;
@@ -35,9 +37,15 @@ public partial class QuestionWindow : Window
             rulesEdited = true;
             RefreshInstructions();
         };
+        if (LanguageService.Vision is { } configured)
+        {
+            connection = configured;
+            Destination.Text = configured.Model + " · " + configured.Address.Host;
+            Status.Text = "问答截图会发送至 " + configured.Address.Host + "。";
+        }
         if (selection == null) AddCurrent(null, new RoutedEventArgs());
         else AttachSelection(selection);
-        Opened += (_, _) => Draft.Focus();
+        Opened += (_, _) => { FocusDraft(); DrainCaptures(); };
         Closing += (_, _) =>
         {
             if (!rulesEdited) return;
@@ -47,6 +55,7 @@ public partial class QuestionWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            if (OperatingSystem.IsWindows()) Win32Properties.RemoveWndProcHookCallback(this, MouseActivate);
             captureRequest?.Cancel();
             running?.Cancel();
             ClearImages();
@@ -126,7 +135,7 @@ public partial class QuestionWindow : Window
             if (!closed)
             {
                 RefreshActions();
-                Draft.Focus();
+                FocusDraft();
             }
         }
     }
@@ -140,7 +149,8 @@ public partial class QuestionWindow : Window
             return;
         }
         if (!QueueCapture(source)) return;
-        Draft.Focus();
+        PrepareForeground();
+        FocusDraft();
         DrainCaptures();
     }
 
@@ -176,7 +186,7 @@ public partial class QuestionWindow : Window
             Attachments.Children.Remove(button);
             preview.Dispose();
             Status.Text = $"待发图片 {pending.Count} 张。";
-            Draft.Focus();
+            FocusDraft();
         };
         pending.Add(entry);
         Attachments.Children.Add(button);
@@ -227,11 +237,59 @@ public partial class QuestionWindow : Window
             if (!closed)
             {
                 RefreshActions();
-                Show(); Activate(); Draft.Focus();
+                PrepareForeground();
+                Show(); RestoreForeground(); FocusDraft();
                 if (asQuestion && added) DrainCaptures();
             }
         }
     }
+
+    private static bool FullscreenFront()
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux()) return ForegroundFullscreen.IsActive();
+            if (DesktopCapture.UsesPortal) return false;
+            using var monitor = new X11Fullscreen();
+            return monitor.IsActive();
+        }
+        catch (Exception) { return false; }
+    }
+
+    internal void PrepareForeground()
+    {
+        bool passive = FullscreenFront();
+        ShowActivated = !passive;
+        PasteDraft.IsVisible = passive;
+    }
+
+    internal void RestoreForeground()
+    {
+        PrepareForeground();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (ShowActivated) Activate();
+    }
+
+    private void FocusDraft()
+    {
+        if (ShowActivated && IsVisible) Draft.Focus();
+    }
+
+    private nint MouseActivate(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (message != 0x21) return 0; // WM_MOUSEACTIVATE
+        PrepareForeground();
+        if (ShowActivated) return 0;
+        handled = true;
+        if (Draft.IsPointerOver || SharedRules.IsPointerOver)
+        {
+            Status.Text = "全屏中可粘贴追问，退出全屏后可直接输入。";
+            return 4; // MA_NOACTIVATEANDEAT
+        }
+        return 3; // MA_NOACTIVATE
+    }
+
+    private void PasteFollowup(object? sender, RoutedEventArgs e) => PasteAttachment(null, e);
 
     private void PositionChat()
     {
@@ -266,14 +324,24 @@ public partial class QuestionWindow : Window
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    private long confirmClearUntil;
+
     private async void StartOver(object? sender, RoutedEventArgs e)
     {
         if (configuring || selecting || running != null) return;
         configuring = true;
         try
         {
-            if (await Confirm(this, "新对话", "清空对话、未完成回答、草稿、排队内容和图片？统一要求会保留。", "清空") && !closed)
+            bool passive = FullscreenFront();
+            if (passive && Environment.TickCount64 > confirmClearUntil)
             {
+                confirmClearUntil = Environment.TickCount64 + 3000;
+                Status.Text = "3 秒内再点一次新对话，确认清空。";
+                return;
+            }
+            if ((passive || await Confirm(this, "新对话", "清空对话、未完成回答、草稿、排队内容和图片？统一要求会保留。", "清空")) && !closed)
+            {
+                confirmClearUntil = 0;
                 ClearImages();
                 history.Clear();
                 ResetTranscript();
@@ -284,7 +352,7 @@ public partial class QuestionWindow : Window
                 Status.Text = "已开始新对话。";
             }
         }
-        finally { configuring = false; if (!closed) Draft.Focus(); }
+        finally { configuring = false; if (!closed) FocusDraft(); }
     }
 
 }

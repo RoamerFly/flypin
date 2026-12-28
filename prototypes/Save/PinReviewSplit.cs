@@ -113,9 +113,8 @@ public partial class SaveWindow
         {
             try
             {
-                var item = new LegacyReview("",workbenchNote?.Text ?? "",true,baselineTime ?? DateTime.Now);
                 byte[] sheet = LegacyReview.Compare(PinWindow.Flatten(before,marks),PinWindow.Flatten(tinted,marks),
-                    $"前后对照 · {count} 处变化　{item.Note}");
+                    $"前后对照 · {count} 处变化　{workbenchNote?.Text}");
                 await PinWindow.PublishBitmap(this,sheet);
                 Report("已复制对照图。");
             }

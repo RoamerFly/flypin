@@ -34,6 +34,7 @@ public partial class QuestionWindow
     private async void Configure(object? sender, RoutedEventArgs e)
     {
         if (configuring || selecting || running != null) return;
+        if (FullscreenFront()) { Status.Text = "请退出全屏后再配置模型连接。"; return; }
         configuring = true;
         bool sendCaptures = false;
         try
@@ -51,7 +52,7 @@ public partial class QuestionWindow
             var remember = new CheckBox { Content = "记住模型名称", IsChecked = saved.Length > 0 };
             var verify = new Button { Content = "验证连接", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center };
             var hint = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-            var apply = new Button { Content = "应用", Classes = { "accent" } };
+            var apply = new Button { Content = "使用此连接", Classes = { "accent" } };
             var cancel = new Button { Content = "取消", IsCancel = true };
             var disclosure = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = connection == null
                 ? "应用后，待发的问答截图及后续问答截图会自动发送至此服务。输入的文字和粘贴图片需另行发送。"
@@ -85,6 +86,7 @@ public partial class QuestionWindow
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
                 Content = new StackPanel { Margin = new Thickness(20), Spacing = 10,
                     Children = { serviceRow, addressRow, presetRow, customRow, secretRow, verifyRow, disclosure, footer } } };
+            DesktopTheme.StyleDialog(dialog);
             QuestionModel Service() => providers[service.SelectedIndex];
             ChatConnection Current()
             {
@@ -183,7 +185,7 @@ public partial class QuestionWindow
             else await dialog.ShowDialog(this);
         }
         catch (Exception) { if (!closed) Status.Text = "无法打开问答模型连接。"; }
-        finally { configuring = false; if (!closed) Draft.Focus(); }
+        finally { configuring = false; if (!closed) FocusDraft(); }
         if (sendCaptures && !closed)
         {
             allowCaptureSend = true;
@@ -191,16 +193,9 @@ public partial class QuestionWindow
         }
     }
 
-    private static async Task VerifyVision(ChatConnection target, CancellationToken cancel)
+    internal static async Task VerifyVision(ChatConnection target, CancellationToken cancel)
     {
-        using var sample = new SKBitmap(410, 100);
-        using (var canvas = new SKCanvas(sample))
-        using (var font = new SKFont(SKTypeface.Default, 34))
-        using (var paint = new SKPaint { Color = SKColors.Black, IsAntialias = true })
-        {
-            canvas.Clear(SKColors.White);
-            canvas.DrawText("FLYPIN 8246", 14, 62, SKTextAlign.Left, font, paint);
-        }
+        using var sample = LanguageService.Sample();
         var image = ChatImage.Encode(sample);
         const string prompt = "Read the exact text in the supplied image. Return only the text.";
         string reply = await ChatClient.Complete(target, [ChatClient.User(prompt, [image])],

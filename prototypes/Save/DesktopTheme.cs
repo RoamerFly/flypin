@@ -1,5 +1,6 @@
 using System.Xml;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -11,7 +12,41 @@ internal static class DesktopTheme
 {
     internal static int Index { get; private set; } = ThemePreference.SystemIndex;
 
-    internal static ClassicAppearance Appearance { get; set; } = new();
+    private static ClassicAppearance appearance = new();
+    internal static ClassicAppearance Appearance
+    {
+        get => appearance;
+        set
+        {
+            bool changed = appearance.Animations != value.Animations;
+            appearance = value;
+            if (changed && Application.Current is { } app) UpdateMotion(app);
+        }
+    }
+
+    private static readonly Style Motion = new(x => x.OfType<Button>())
+    {
+        Setters = { new Setter(Visual.TransitionsProperty, new Transitions
+            { new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(120) } }) }
+    };
+    private static readonly Style Hover = new(x => x.OfType<Button>().Class(":pointerover"))
+    {
+        Setters = { new Setter(Visual.OpacityProperty, 0.86d) }
+    };
+    private static void UpdateMotion(Application app)
+    {
+        if (appearance.Animations)
+        {
+            if (app.Styles.Contains(Motion)) return;
+            app.Styles.Add(Motion);
+            app.Styles.Add(Hover);
+        }
+        else
+        {
+            app.Styles.Remove(Hover);
+            app.Styles.Remove(Motion);
+        }
+    }
     internal static bool Animations => Appearance.Animations;
     internal static bool EditorSky => Appearance.EditorSky;
     internal static uint InkColor => unchecked((uint)Appearance.InkArgb);
@@ -57,8 +92,12 @@ internal static class DesktopTheme
         app.Resources.ThemeDictionaries[ThemeVariant.Light] = light;
         app.Resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
 
-        try { Appearance = ClassicAppearance.Read(Portable.Data); }
-        catch (Exception) { Appearance = new(); }
+        try { appearance = ClassicAppearance.Read(Portable.Data); }
+        catch (Exception) { appearance = new(); }
+        UpdateMotion(app);
+
+        try { LanguageService.Current = LanguageService.LoadChoices(Portable.Data); }
+        catch (Exception) { LanguageService.Current = new(); }
 
         int index;
         try { index = ThemePreference.Read(Portable.Data); }
@@ -86,6 +125,25 @@ internal static class DesktopTheme
             _ => ThemeVariant.Light
         };
         Index = index;
+    }
+
+    internal static void StyleDialog(Window dialog)
+    {
+        dialog.Bind(Window.BackgroundProperty, dialog.GetResourceObservable("FlyPinPanel"));
+        dialog.Bind(Window.ForegroundProperty, dialog.GetResourceObservable("FlyPinLight"));
+        dialog.FontSize = 13;
+        dialog.Styles.Add(new Style(x => x.OfType<Button>()) { Setters =
+        {
+            new Setter(Button.CornerRadiusProperty, new CornerRadius(10)),
+            new Setter(Button.MinHeightProperty, 34d),
+            new Setter(Button.HorizontalContentAlignmentProperty, Avalonia.Layout.HorizontalAlignment.Center),
+            new Setter(Button.PaddingProperty, new Thickness(10, 4))
+        } });
+        dialog.Styles.Add(new Style(x => x.OfType<Button>().Class("accent")) { Setters =
+        {
+            new Setter(Button.BackgroundProperty, new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("FlyPinMint")),
+            new Setter(Button.ForegroundProperty, new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("FlyPinAccentText"))
+        } });
     }
 
     internal static void Status(TextBlock field, bool positive) => field.Classes.Set("positive", positive);

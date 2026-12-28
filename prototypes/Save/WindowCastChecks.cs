@@ -85,16 +85,14 @@ public partial class SaveWindow
             {
                 await Task.Delay(40, limit.Token);
                 if (capture.IsCompleted) { await capture; throw new IOException("Recorder closed early"); }
-                var bar = desktop.Windows.SingleOrDefault(w => silentRetry
-                    ? w.Title == "FlyPin 区域录屏 · 仅录画面 · 音频服务不可用" : w.Title == "FlyPin 区域录屏");
+                var bar = desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin · 录屏");
                 if (bar == null || !bar.IsVisible) continue;
                 var button = bar.GetVisualDescendants().OfType<Button>()
-                    .SingleOrDefault(b => b.Content as string == title && (!enabled || b.IsEnabled));
+                    .SingleOrDefault(b => b.Content as string == title && (!enabled || b.IsEffectivelyEnabled));
                 if (button != null) return button;
             }
         }
         void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        var start = await Find("开始录制");
         int audio = 0;
         if (!silentRetry && Environment.GetEnvironmentVariable("FLYPIN_CAST_TONES") is string option)
         {
@@ -104,14 +102,11 @@ public partial class SaveWindow
                 Environment.GetEnvironmentVariable("PULSE_SERVER") != $"unix:{runtime}/pulse/native" ||
                 !int.TryParse(option, out audio) || audio is < 1 or > 3)
                 throw new IOException("Private audio fixture required");
-            var bar = desktop.Windows.Single(w => w.Title == "FlyPin 区域录屏");
-            var choices = bar.GetVisualDescendants().OfType<ComboBox>().Where(b => b.IsVisible).ToArray();
-            if (choices.Length != 2 || choices.Any(c => c.SelectedIndex != 0))
-                throw new IOException("Audio and camera must default to off");
-            choices.Single(c => c.ItemCount == 4).SelectedIndex = audio;
-            if (audio == 3) choices.Single(c => c.ItemCount == 5).SelectedIndex = 1;
         }
-        Click(start);
+        var options = await ChooseRecordingFixture(desktop,capture,audio,audio == 3 ? 1 : 0,0,limit.Token);
+        if (silentRetry && !options.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("音频服务不可用") == true))
+            throw new IOException("Missing retry notice");
+        Click(options.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "start"));
         await Find("暂停");
         if (audio == 3 && Environment.GetEnvironmentVariable("FLYPIN_CAST_ROUTE") == "1")
         {
@@ -135,7 +130,7 @@ public partial class SaveWindow
             await Task.Delay(1200);
         }
         Click(await Find("暂停"));
-        var resume = await Find("继续录制");
+        var resume = await Find("继续");
         File.WriteAllText(Path.Combine(folder, "paused"), "");
         await Task.Delay(1100);
         File.WriteAllText(Path.Combine(folder, "resume"), "");
@@ -151,11 +146,15 @@ public partial class SaveWindow
         }
         if (resize) test!.Changed = true;
         else if (interrupt) File.WriteAllText(Path.Combine(folder, "stop"), "");
-        else Click(await Find("保存"));
+        else
+        {
+            Click(await Find("停止并剪辑"));
+            await CheckRecordingEditor(desktop,capture,folder,limit.Token);
+        }
         try { await capture.WaitAsync(limit.Token); if (interrupt || resize) throw new IOException("Interruption ignored"); }
         catch (IOException e) when (interrupt && e.Message.Contains("共享已结束")) { }
         catch (IOException e) when (resize && e.Message.Contains("尺寸已改变") && e.Message.Contains("恢复")) { }
-        if (!IsVisible || desktop.Windows.Any(w => w.Title == "FlyPin 区域录屏"))
+        if (!IsVisible || desktop.Windows.Any(w => w.Title == "FlyPin · 录屏"))
             throw new IOException("Window recording did not release toolbar");
         if (interrupt || resize)
         {

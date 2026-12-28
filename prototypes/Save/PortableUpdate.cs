@@ -174,7 +174,7 @@ public partial class SaveWindow
             skip.Click+=(_,_)=>{ skipped=true; dialog.Close(false); };
             accept.Click+=(_,_)=>dialog.Close(true);
             cancel.Click+=(_,_)=>dialog.Close(false);
-            if (!await dialog.ShowDialog<bool>(this))
+            if (!await ShowSettingsDialog(dialog,this))
             {
                 if (closed) return;
                 if (skipped) SaveSkip(pending.VersionText);

@@ -1,20 +1,126 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private bool classicImageSave;
+    private SKBitmap? saveOriginal;
+    private const int SaveEdgeLimit = 100000;
+
+    // The reset target is the composited image supplied by the caller. Its
+    // unmarked layer can contain private pixels covered by an annotation.
+    private void CaptureSaveOriginal()
+    {
+        if (source != null && saveOriginal == null) saveOriginal = HoldPixels(source);
+    }
+
+    private void UpdateSaveInfo()
+    {
+        if (!classicImageSave || source == null) return;
+        CaptureSaveOriginal();
+        Info.Text = $"原始 {saveOriginal!.Width} × {saveOriginal.Height}    编辑后 {OriginalWidth} × {OriginalHeight}";
+    }
+
+    private void ResetSaveTransform()
+    {
+        CancelCrop();
+        previewZoom = null;
+        previewPan = default;
+        UpdateSaveInfo();
+        SetSize(OriginalWidth,OriginalHeight);
+    }
+
+    private void RestoreSaveImage()
+    {
+        CaptureSaveOriginal();
+        if (saveOriginal == null) return;
+        var archive = currentArchive;
+        SetSource(HoldPixels(saveOriginal),scrollAxis,editorAnchor);
+        currentArchive = archive;
+        UpdateSaveInfo();
+    }
+
+    // Use the original stacked step buttons. Avalonia's default horizontal
+    // spinner takes up more width than the entire 72px quality field.
+    private static Grid SaveStepper(NumericUpDown field)
+    {
+        var cell = new Grid { ColumnDefinitions = new("*,17"), Height=24, VerticalAlignment=VerticalAlignment.Top };
+        field.ShowButtonSpinner=false;
+        field.FontSize=12;
+        field.MinHeight=field.MinWidth=0;
+        field.Padding=new Thickness(3,0);
+        field.VerticalContentAlignment=VerticalAlignment.Center;
+        field.HorizontalAlignment=HorizontalAlignment.Stretch;
+        field.CornerRadius=new(0);
+        field.Bind(BackgroundProperty,field.GetResourceObservable("FlyPinField"));
+        field.Bind(BorderBrushProperty,field.GetResourceObservable("FlyPinEdge"));
+        Place(cell,field);
+        var arrows=Place(cell,new Grid { RowDefinitions=new("*,*") },1);
+        field.PropertyChanged+=(_,e)=> { if(e.Property==IsEnabledProperty) arrows.IsEnabled=field.IsEnabled; };
+        arrows.IsEnabled=field.IsEnabled;
+        void Step(int delta)
+        {
+            var button=Place(arrows,new RepeatButton
+            {
+                Focusable=false, MinWidth=0, MinHeight=0, CornerRadius=new(0),
+                Padding=new(0), BorderThickness=new(0,delta>0?1:0,1,1),
+                VerticalAlignment=VerticalAlignment.Stretch, HorizontalAlignment=HorizontalAlignment.Stretch,
+                Content=new Avalonia.Controls.Shapes.Path
+                {
+                    Data=StreamGeometry.Parse(delta>0 ? "M0 4 L4 0 L8 4 Z" : "M0 0 L4 4 L8 0 Z"),
+                    Fill=field.Foreground, Width=8, Height=4
+                }
+            },row:delta>0?0:1);
+            button.Bind(BorderBrushProperty,button.GetResourceObservable("FlyPinEdge"));
+            Avalonia.Automation.AutomationProperties.SetName(button,delta>0?"增加":"减少");
+            button.Click+=(_,_) =>
+            {
+                if(field.IsEnabled) field.Value=Math.Clamp((field.Value??field.Minimum)+delta*field.Increment,
+                    field.Minimum,field.Maximum);
+            };
+        }
+        Step(1); Step(-1);
+        return cell;
+    }
+
     private void ConfigureImageSave()
     {
+        classicImageSave = true;
+        CaptureSaveOriginal();
+        Closed += (_,_) => { saveOriginal?.Dispose(); saveOriginal = null; };
         Title = "保存图片";
+        CanMinimize = false;
+        Preview.ContextMenu = null;
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        var last = ResolvePlace(history.LastFolder);
+        if (Directory.Exists(last)) Folder.Text = last;
+        else if (Directory.Exists(desktop)) Folder.Text = desktop;
         MinWidth = 920; MinHeight = 650; Width = 1060; Height = 720;
+        if (Screens.Primary is { } screen && !DesktopCapture.UsesPortal)
+        {
+            double dpi = OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
+            var available = screen.WorkingArea.Intersect(screen.Bounds);
+            if (available.Width > 0 && available.Height > 0)
+            {
+                var w = Math.Max(480,available.Width/dpi-16);
+                var h = Math.Max(420,available.Height/dpi-48);
+                MinWidth = Math.Min(MinWidth,w);
+                MinHeight = Math.Min(MinHeight,h);
+                Width = Math.Min(Width,w);
+                Height = Math.Min(Height,h);
+            }
+        }
         var shell = new Grid { Margin = new Thickness(20), ColumnDefinitions = new("*,350"), ColumnSpacing = 20 };
         var left = Place(shell, new Grid { RowDefinitions = new("*,46,28") });
+        PreviewArea.Margin = new(3);
         Place(left, PreviewArea);
         PreviewArea.Bind(Panel.BackgroundProperty, PreviewArea.GetResourceObservable("FlyPinField"));
         var tools = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7,
@@ -31,64 +137,161 @@ public partial class SaveWindow
         Crop.MinWidth = 72; Crop.Margin = new Thickness(0); Crop.VerticalAlignment = VerticalAlignment.Center;
         tools.Children.Add(Crop);
         AddTool("还原", () => ResetSize(this, new RoutedEventArgs()));
-        AddTool("适应窗口", () => ZoomPreview(null));
-        var info = Place(left, new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 10 }, row: 2);
-        Place(info, Info);
-        Place(info, Estimate, 1);
-        Place(info, ClassicText("滚轮缩放预览"), 2);
-        var right = Place(shell, new Grid { Margin = new Thickness(4,0), RowSpacing = 7,
-            RowDefinitions = new("22,38,66,22,38,22,38,34,36,*,40,30") }, 1);
+        AddTool("适应窗口", FitClassicPreview);
+        var info = Place(left, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new(6,0) }, row: 2);
+        (Info.Parent as Panel)?.Children.Remove(Info);
+        info.Children.Add(Info);
+        Info.TextWrapping = TextWrapping.NoWrap;
+        Info.TextTrimming = TextTrimming.CharacterEllipsis;
+        info.Children.Add(ClassicText("滚轮缩放预览"));
+        // Match the 1.0.1 fixed rows and split the free space equally
+        // between the status area above Save and the area below it.
+        var right = Place(shell, new Grid { Margin = new Thickness(4,0),
+            RowDefinitions = new("26,44,76,26,44,26,44,38,52,36,*,48,*") }, 1);
         Place(right, ClassicText("保存路径"));
         var path = Place(right, new Grid { ColumnDefinitions = new("*,65"), ColumnSpacing = 6 }, row: 1);
         Folder.Margin = new(0);
         Place(path, Folder);
-        Place(path, ClassicButton("更改", () => ChooseFolder(this, new RoutedEventArgs())), 1);
+        Place(path, ClassicButton("更改", () => ChooseFolder(this, new RoutedEventArgs())), 1).Height=36;
+        path.Margin=new(0,3);
+        StyleSaveInput(Folder); StyleSaveInput(Stem);
+        void StyleSaveInput(TextBox field)
+        {
+            field.CornerRadius=new(10);
+            field.Padding=new(7,4);
+            field.VerticalContentAlignment=VerticalAlignment.Center;
+            field.Bind(BackgroundProperty,field.GetResourceObservable("FlyPinField"));
+            field.Bind(BorderBrushProperty,field.GetResourceObservable("FlyPinEdge"));
+        }
         savePlaces = new WrapPanel { Orientation = Orientation.Horizontal };
         Place(right, new ScrollViewer { Content = savePlaces }, row: 2);
         UpdatePlaceButtons();
         Place(right, ClassicText("文件名与格式"), row: 3);
         var file = Place(right, new Grid { ColumnDefinitions = new("*,102"), ColumnSpacing = 6 }, row: 4);
+        file.Margin=new(0,3);
         Stem.Margin = new(0);
         Place(file, Stem);
         Place(file, Format, 1);
         Place(right, ClassicText("调整大小（宽 × 高）"), row: 5);
         var dimensions = Place(right, new Grid { ColumnDefinitions = new("*,*,94"), ColumnSpacing = 6 }, row: 6);
-        Place(dimensions, PixelsWide);
-        Place(dimensions, PixelsHigh, 1);
+        foreach (var field in new[] { PixelsWide,PixelsHigh })
+        {
+            field.Minimum = 1;
+            field.Maximum = SaveEdgeLimit;
+            field.ShowButtonSpinner = false;
+            field.Padding = new Thickness(8,3);
+        }
+        Avalonia.Automation.AutomationProperties.SetName(PixelsWide,"输出宽度");
+        Avalonia.Automation.AutomationProperties.SetName(PixelsHigh,"输出高度");
+        dimensions.Margin=new(0,3);
+        Place(dimensions, SaveStepper(PixelsWide));
+        Place(dimensions, SaveStepper(PixelsHigh), 1);
+        foreach (var combo in new[] { Format,Units })
+        {
+            combo.Height=36;
+            combo.CornerRadius=new(11);
+            combo.Bind(BorderBrushProperty,combo.GetResourceObservable("FlyPinEdge"));
+            combo.Bind(BackgroundProperty,combo.GetResourceObservable("FlyPinNight"));
+        }
         Units.Margin = new(0);
         Place(dimensions, Units, 2);
         Place(right, Locked, row: 7);
-        var quality = Place(right, new Grid { ColumnDefinitions = new("78,98,*") }, row: 8);
-        Place(quality, ClassicText("JPEG 质量"));
-        Place(quality, JpegQuality, 1);
-        JpegQuality.Width = 98;
+        var quality = Place(right, new Grid { ColumnDefinitions = new("76,72,*"), Margin = new(0,6,0,0) }, row: 8);
+        var caption = Place(quality, ClassicText("JPEG 质量"));
+        caption.VerticalAlignment=VerticalAlignment.Top;
+        caption.Margin=new(4,3,0,0);
+        JpegQuality.Width=double.NaN;
+        Place(quality, SaveStepper(JpegQuality), 1);
+        Avalonia.Automation.AutomationProperties.SetName(JpegQuality,"JPEG 质量");
         JpegQuality.IsEnabled = Format.SelectedIndex == 1;
         Format.SelectionChanged += (_, _) => JpegQuality.IsEnabled = Format.SelectedIndex == 1;
-        var feedback = Place(right, new Grid { RowDefinitions = new("*,Auto,Auto") }, row: 9);
-        Place(feedback, Message);
+        var feedback = Place(right, new Grid { RowDefinitions = new("36,*,Auto,Auto") }, row: 9,rows:2);
+        Place(feedback, Estimate);
+        Place(feedback, Message, row: 1);
         Message.VerticalAlignment = VerticalAlignment.Center;
-        Place(feedback, Relink, row: 1);
-        Place(feedback, UndoRelink, row: 2);
-        Place(right, Save, row: 10);
+        Place(feedback, Relink, row: 2);
+        Place(feedback, UndoRelink, row: 3);
+        Place(right, Save, row: 11);
+        Save.VerticalAlignment=VerticalAlignment.Center;
+        Save.FontWeight=FontWeight.Normal;
         Save.Content = "保存图片"; Save.Height = 40; Save.CornerRadius = new(11);
         Save.Bind(BackgroundProperty, Save.GetResourceObservable("FlyPinMint"));
         Save.Bind(ForegroundProperty, Save.GetResourceObservable("FlyPinAccentText"));
         Save.ContextMenu = null;
-        ToolTip.SetTip(Save, "保存图片    Ctrl+S");
-        Place(right, CancelExport, row: 11);
+        ToolTip.SetTip(Save, "保存图片    Enter / Ctrl+S");
+        Save.IsDefault = true;
+        Place(right, CancelExport, row: 12);
+        CancelExport.VerticalAlignment=VerticalAlignment.Top;
+        CancelExport.Height=30;
+        CancelExport.Margin=new(0,3,0,0);
+        foreach(var button in new[]{CancelExport,Crop})
+        {
+            button.CornerRadius=new(11);
+            button.BorderThickness=new(1);
+            button.Bind(BorderBrushProperty,button.GetResourceObservable("FlyPinEdge"));
+        }
         CancelExport.IsVisible = true;
         CancelExport.HorizontalAlignment = HorizontalAlignment.Stretch;
         CancelExport.Padding = new(6,2);
         CancelExport.IsCancel = true;
         SourceActions.IsVisible = DesktopActions.IsVisible = false;
-        Content = shell;
-        Opened += (_, _) => { Stem.Focus(); Stem.SelectAll(); };
-        Stem.KeyDown += (_, e) =>
+        if (MinWidth < 920 || MinHeight < 650)
         {
-            if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None || !Save.IsEnabled) return;
+            shell.MinWidth = 870;
+            shell.MinHeight = 586;
+            Content = new ScrollViewer { Content = shell,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
+        }
+        else Content = shell;
+        PreviewArea.AddHandler(InputElement.PointerWheelChangedEvent, (_,e) =>
+        {
+            if (CropLayer.IsVisible || e.Delta.Y == 0 || preview == null) return;
+            ZoomClassicPreview(e.Delta.Y);
             e.Handled = true;
-            SaveImage(this, e);
-        };
+        },RoutingStrategies.Tunnel);
+        if (source != null) { UpdateSaveInfo(); UpdatePreview(); }
+        Opened += (_, _) => { UpdateSaveInfo(); Stem.Focus(); Stem.SelectAll(); };
+        AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Handled || CropLayer.IsVisible || savingImage || Format.IsDropDownOpen || Units.IsDropDownOpen) return;
+            bool enter = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
+            bool shortcut = e.Key == Key.S && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
+            if (!shortcut && (!enter || e.Source is Button)) return;
+            e.Handled = true;
+            SaveFromKeyboard();
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private async void SaveFromKeyboard()
+    {
+        if (savingImage || closed) return;
+        // Commit an in-progress numeric edit before deciding which bytes to write.
+        Stem.Focus();
+        var request = pendingPreview;
+        try
+        {
+            await request;
+            if (!closed && request == pendingPreview && Save.IsEnabled && !savingImage && !CropLayer.IsVisible)
+                await SaveImageAsync();
+        }
+        catch (Exception error) { if (!closed) Report(error.Message); }
+    }
+
+    private async Task<bool> EnsureRequestedSaveFolder(string folder)
+    {
+        if (!classicImageSave || closed || !Path.IsPathFullyQualified(folder)) return false;
+        if (await FolderAvailable(folder)) return !closed;
+        if (closed || FolderComparer.Equals(missingPlace,folder) || !FolderComparer.Equals(folder,CurrentFolder))
+            return false;
+        if (!await ConfirmPreference(this,"创建保存目录",$"目录不存在，是否创建后保存图片？\n{folder}","创建目录"))
+        {
+            if (!closed) Report("已取消创建目录，图片尚未保存。");
+            return false;
+        }
+        if (closed || !FolderComparer.Equals(folder,CurrentFolder)) return false;
+        await Task.Run(() => Directory.CreateDirectory(folder));
+        return !closed;
     }
 
     private void UpdatePlaceButtons()

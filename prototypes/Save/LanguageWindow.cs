@@ -46,7 +46,7 @@ public partial class SaveWindow
             // image now, including rotation and flips, even if a new capture arrives.
             using var snapshot = FreezeImage();
             var dialog = new LanguageWindow("", () => snapshot.Copy()
-                ?? throw new IOException("无法读取截图副本。"), this, currentArchive);
+                ?? throw new IOException("无法读取截图副本。"), this, currentArchive, LanguageTask.Overlay);
             await ShowSettingsDialog(dialog, this);
         }
         catch (Exception error) { if (!closed) Report("无法打开翻译与提取。" + error.Message); }
@@ -59,11 +59,7 @@ public partial class SaveWindow
         }
     }
 
-    internal void PinTranslation(byte[] png)
-    {
-        using var stream = new MemoryStream(png, writable: false);
-        AddPin(new PinWindow(new Bitmap(stream), Report));
-    }
+
 }
 
 internal sealed partial class OcrWindow
@@ -129,12 +125,18 @@ internal sealed partial class LanguageWindow : Window
     private bool closed;
 
     internal LanguageWindow(string text, Func<SKBitmap> snapshot, SaveWindow? editor,
-        SaveWindow.ArchiveTicket? archive = null)
+        SaveWindow.ArchiveTicket? archive = null, LanguageTask? initialMode = null)
     {
         this.snapshot = snapshot;
         this.editor = editor;
         this.archive = archive;
-        Title = "FlyPin · 翻译与提取";
+        DesktopTheme.StyleDialog(this);
+        if (initialMode == LanguageTask.Overlay)
+        {
+            SetupClassicTranslation();
+            return;
+        }
+        Title = initialMode == LanguageTask.Formula ? "公式 / 版面识别" : "翻译与提取";
         Width = 680; Height = 650; MinWidth = 545; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         sourceText.Text = text;
@@ -159,14 +161,20 @@ internal sealed partial class LanguageWindow : Window
         submit.Click += async (_, _) => await Submit();
         dismiss.Click += (_, _) => Close();
         mode.SelectionChanged += (_, _) => UpdateMode();
-        mode.SelectedIndex = string.IsNullOrWhiteSpace(text) ? 1 : 0;
+        mode.SelectedIndex = initialMode is { } initial ? (int)initial : string.IsNullOrWhiteSpace(text) ? 1 : 0;
         UpdateMode();
+        if (initialMode == LanguageTask.Formula && LanguageService.Vision is { } configured)
+        {
+            endpoint.Text = configured.Address.AbsoluteUri;
+            model.Text = configured.Model;
+            secret.Text = configured.Token;
+        }
         endpoint.TextChanging += (_, _) => secret.Clear();
         copy.Click += async (_, _) => await CopyResult(false);
         copyImage.Click += async (_, _) => await CopyResult(true);
         pin.Click += (_, _) =>
         {
-            try { if (overlay != null) editor?.PinTranslation(overlay.Png); }
+            try { if (overlay != null) editor?.PinTranslation(overlay.Png, result.Text); }
             catch (Exception error) { feedback.Text = error.Message; }
         };
         Opened += (_, _) => endpoint.Focus();

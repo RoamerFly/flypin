@@ -5,7 +5,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-internal enum ScrollAction { Preview, Restart, Ocr, Pin, QuickSave, Save, Copy }
+internal enum ScrollAction { Preview, Restart, Ocr, Pin, QuickSave, Save, Copy, Pdf, ChangeAxis, TogglePreview }
 
 internal static class ScrollActions
 {
@@ -54,7 +54,8 @@ internal static class ScrollActions
     internal static string Message(ScrollAction action) => action switch
     {
         ScrollAction.Copy => "已复制整图",
-        ScrollAction.Pin => "已贴出长图，请移开遮挡",
+        ScrollAction.Pin => "已贴出长图",
+        ScrollAction.Pdf => "已保存分片 PDF",
         ScrollAction.Save or ScrollAction.QuickSave => "已保存长图",
         _ => "已继续拼接"
     };
@@ -62,6 +63,35 @@ internal static class ScrollActions
 
 public partial class SaveWindow
 {
+    private async void StartLongCapture(bool horizontal)
+    {
+        if (closed || capturing || !IsEnabled || savingImage || editingInk) return;
+        if (CurrentReviewAnchor() is not { Shape:null } anchor || DesktopCapture.UsesPortal)
+        {
+            ActivateEditor(true,horizontal);
+            return;
+        }
+        try
+        {
+            var displays = DesktopCapture.Displays(Screens,false).Areas;
+            var display = anchor.Resolve(displays);
+            if (!displays.Contains(display) && display.Size == anchor.Frame)
+            {
+                var box = SelectionBounds(display,anchor.Frame,anchor.Selection);
+                var single = displays.FirstOrDefault(d => d.Intersect(box) == box);
+                if (single.Width <= 0) throw new IOException("请在单个屏幕上重新框选长截图区域。");
+                anchor = new ReviewAnchor(single,single.Size,new(box.X-single.X,box.Y-single.Y,box.Width,box.Height),
+                    ReviewAnchor.CurrentBackend);
+                display = single;
+            }
+            // Read the current desktop, not the workbench pixels. The saved
+            // frame size prevents a DPI change from silently moving the crop.
+            await Capture(fixture:display,select:size => anchor.Region(size),horizontal:horizontal);
+        }
+        catch (OperationCanceledException) { if (!closed) Report("已取消长截图。"); }
+        catch (Exception error) { if (!closed) Report("无法沿用原选区。" + error.Message); }
+    }
+
     // The caller owns the immutable stitched bitmap until this task completes.
     // A pin, OCR window or editor must retain its own pixels independently.
     internal async Task<bool> RunScrollAction(ScrollAction action, Window owner, SKBitmap pixels,
@@ -71,6 +101,19 @@ public partial class SaveWindow
         if (closed || !owner.IsVisible) return false;
         switch (action)
         {
+            case ScrollAction.Pdf:
+                string? path = await ChooseScrollFile(owner,".pdf",token);
+                if (path == null) return false;
+                if (!Path.GetExtension(path).Equals(".pdf",StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("请使用 .pdf 文件扩展名。");
+                await Task.Run(() =>
+                {
+                    var existing = InspectExisting(path);
+                    var data = ImagePages.Encode(pixels,horizontal,token);
+                    token.ThrowIfCancellationRequested();
+                    WriteFile(new ImageExport(Path.GetDirectoryName(path)!,path,".pdf",data),existing);
+                },token);
+                return true;
             case ScrollAction.Copy:
                 var bytes = await Task.Run(() => {
                     using var png = ChatImage.EncodePng(pixels, pixels.Width, pixels.Height);

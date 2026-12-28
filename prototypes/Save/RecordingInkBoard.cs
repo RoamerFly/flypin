@@ -10,7 +10,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-internal sealed class RecordingInkBoard : Window
+internal sealed partial class RecordingInkBoard : Window
 {
     private readonly PixelSize size;
     private readonly Action<byte[]> publish;
@@ -51,7 +51,7 @@ internal sealed class RecordingInkBoard : Window
         }
     }
 
-    internal RecordingInkBoard(int width, int height, Action<byte[]> publish)
+    internal RecordingInkBoard(int width, int height, Action<byte[]> publish, PixelRect? overlay = null, double scale = 1)
     {
         DesktopCapture.CheckImageSize(width, height);
         size = new PixelSize(width, height);
@@ -74,6 +74,12 @@ internal sealed class RecordingInkBoard : Window
         board.PointerMoved += Move;
         board.PointerReleased += Finish;
         board.PointerCaptureLost += (_, e) => { if (pointer == e.Pointer) CancelStroke(); };
+        if (overlay is PixelRect rect)
+        {
+            SetupOverlay(rect,scale);
+            Closed += (_, _) => { CancelStroke(); Replace(layer,null); };
+            return;
+        }
         var canvas = new Border { Background = Brush.Parse("#111720"), CornerRadius = new(6),
             Child = new Viewbox { Stretch = Stretch.Uniform, Child = board } };
         var desktop = new Button { Content = "回到桌面" };
@@ -269,6 +275,7 @@ internal sealed class RecordingInkBoard : Window
         back.IsEnabled = undo.Count > 0;
         forward.IsEnabled = redo.Count > 0;
         clear.IsEnabled = marks.Length > 0;
+        Changed?.Invoke();
         ToolTip.SetTip(status, null);
         if (nextClick is bool secondary)
         {
@@ -304,6 +311,7 @@ internal sealed class RecordingInkBoard : Window
         {
             preview?.Dispose();
             status.Text = "标注未应用。" + error.Message;
+            Error?.Invoke(status.Text);
             ToolTip.SetTip(status, status.Text);
             return false;
         }
@@ -314,6 +322,7 @@ internal sealed class RecordingInkBoard : Window
         if (!FlyPin.Core.AnnotationData.ValidLayers(next, size.Width, size.Height))
         {
             status.Text = "标注过多，请先清空画板。";
+            Error?.Invoke(status.Text);
             return;
         }
         var previous = marks;

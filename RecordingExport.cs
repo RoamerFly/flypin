@@ -35,9 +35,9 @@ internal static class RecordingExport
     }
 
     internal static string Arguments(string manifest, string temp, int first, int end, double speed,
-                                     bool hasAudio, string decorations, bool stripFps)
+                                     bool hasAudio, string decorations, bool stripFps, bool ink = false)
     {
-        return Build(manifest, temp, first, end, speed, hasAudio, decorations, stripFps, false, H264.libx264);
+        return Build(manifest, temp, first, end, speed, hasAudio, decorations, stripFps, ink, H264.libx264);
     }
 
     internal static string SessionArguments(string manifest, string temp, int frames, bool hasAudio,
@@ -53,22 +53,23 @@ internal static class RecordingExport
             throw new ArgumentException("Invalid recording range or speed.");
         string ext = Path.GetExtension(temp).ToLowerInvariant();
         string rate = Num(Fps * speed);
-        string filter = "[0:v]trim=start_frame=" + first + ":end_frame=" + end + ",settb=1/48000,setpts=N/(" + rate +
-                        "*TB)" + (stripFps ? ":strip_fps=1" : "");
+        string inputs = "-f concat -safe 1 -i " + Quote(manifest);
+        string filter = "[0:v]";
+        if (ink)
+        {
+            inputs += " -f concat -safe 1 -protocol_whitelist file -c:v png -err_detect crccheck+explode -i ink.ffconcat";
+            // Compose at the original 12 fps before trimming or retiming. Each
+            // PNG refers to an absolute recording frame, including a clear.
+            filter += "settb=1/" + Num(Fps) + ",setpts=N[raw];[1:v:0]settb=1/" + Num(Fps) +
+                      ",setpts=PTS-STARTPTS,format=rgba,pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0[layer];" +
+                      "[raw][layer]overlay=0:0:eof_action=repeat:repeatlast=1:shortest=0:format=yuv420,";
+        }
+        filter += "trim=start_frame=" + first + ":end_frame=" + end + ",settb=1/48000,setpts=N/(" + rate +
+                  "*TB)" + (stripFps ? ":strip_fps=1" : "");
         // FFmpeg 6 retains input frame durations after setpts. At 4x the CFR
         // muxer otherwise repeats three leading frames and drops the tail.
         if (!stripFps) filter += ",fps=" + rate + ":eof_action=pass";
         filter += decorations;
-        string inputs = "-f concat -safe 1 -i " + Quote(manifest);
-        if (ink)
-        {
-            inputs += " -f concat -safe 1 -protocol_whitelist file -c:v png -err_detect crccheck+explode -i ink.ffconcat";
-            // PNG inputs commonly use a 1/25 clock. Round each absolute change
-            // back to its capture frame before framesync repeats it up to the next.
-            filter += "[base];[1:v:0]settb=1/" + Num(Fps) + ",setpts=PTS-STARTPTS,format=rgba," +
-                      "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black@0[ink];" +
-                      "[base][ink]overlay=0:0:eof_action=repeat:repeatlast=1:shortest=0:format=yuv420";
-        }
         string codec;
         switch (ext)
         {

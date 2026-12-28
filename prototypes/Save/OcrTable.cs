@@ -36,7 +36,7 @@ internal sealed partial class OcrWindow
     private async Task RecognizeTable()
     {
         retryOcr.IsVisible = repairOcr.IsVisible = false;
-        table.IsEnabled = rotate.IsEnabled = false;
+        table.IsEnabled = left.IsEnabled = rotate.IsEnabled = false;
         status.Text = "正在识别表格结构和文字…";
         try
         {
@@ -44,11 +44,19 @@ internal sealed partial class OcrWindow
             var result = await OfflineOcr.ReadTable(image, rotation, lifetime.Token);
             if (closed) return;
             status.Text = $"识别到 {result.Rows.Length} 行、{result.Rows[0].Length} 列。";
-            new OcrTableWindow(result).Show(this);
+            using var frozen = Upright();
+            var snapshot = SKImage.FromBitmap(frozen);
+            try
+            {
+                var review = new OcrTableWindow(result, (turns, token) => OfflineOcr.ReadTable(snapshot, turns, token));
+                review.Closed += async (_, _) => { await review.Reading; snapshot.Dispose(); };
+                review.Show(this);
+            }
+            catch { snapshot.Dispose(); throw; }
         }
         catch (OperationCanceledException) when (closed) { }
         catch (Exception ex) { ShowReadFailure(ex.Message, asTable: true); }
-        finally { if (!closed) table.IsEnabled = rotate.IsEnabled = true; }
+        finally { if (!closed) table.IsEnabled = left.IsEnabled = rotate.IsEnabled = true; }
     }
 }
 
@@ -68,15 +76,117 @@ internal sealed partial class OcrTableWindow : Window
     private CellRange anchor;
     private CellRange selection;
 
-    internal OcrTableWindow(TableResult result)
+    private readonly Button selected = new() { Content = "复制表格", Classes = { "accent" } };
+    private bool explicitSelection;
+    internal Task Reading { get; private set; } = Task.CompletedTask;
+
+    internal OcrTableWindow(TableResult result, Func<int, CancellationToken, Task<TableResult>>? reload = null,
+        bool loadAtOpen = false)
     {
         table = result;
-        Title = "FlyPin · 校对表格";
-        Width = 850;
-        Height = 510;
+        DesktopTheme.StyleDialog(this);
+        Title = "表格识别";
+        Width = 610;
+        Height = 430;
         MinWidth = 430;
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        if (!loadAtOpen) LoadCells(result);
+        var panel = new Grid { Margin = new Thickness(16), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 14 };
+        var scroll = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+        var left = new Button { Content = "左转 90° 重识", IsVisible = reload != null };
+        var right = new Button { Content = "右转 90° 重识", IsVisible = reload != null };
+        var retry = new Button { Content = "原方向重试", IsVisible = false };
+        export.Content = "导出表格…";
+        int rotation = 0;
+        async Task Load(int turns)
+        {
+            if (reload == null || lifetime.IsCancellationRequested || !Reading.IsCompleted) return;
+            rotation = (rotation + turns + 4) % 4;
+            actions.IsEnabled = grid.IsEnabled = false;
+            retry.IsVisible = false;
+            notice.Text = "正在识别表格结构和文字…";
+            try
+            {
+                var found = await reload(rotation, lifetime.Token);
+                if (!lifetime.IsCancellationRequested) LoadCells(found);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception ex) { retry.IsVisible = true; notice.Text = ex.Message; }
+            finally
+            {
+                actions.IsEnabled = grid.IsEnabled = true;
+                selected.IsEnabled = export.IsEnabled = fields.Count > 0;
+            }
+        }
+        if (loadAtOpen) Opened += (_, _) => Reading = Load(0);
+        left.Click += (_, _) => Reading = Load(-1);
+        right.Click += (_, _) => Reading = Load(1);
+        retry.Click += (_, _) => Reading = Load(0);
+        Closed += (_, _) => lifetime.Cancel();
+        merge.Click += (_, _) => { if (merge.IsEnabled) ToggleSpan(selection); };
+        split.Click += (_, _) => { if (split.IsEnabled) ToggleSpan(selection); };
+        undoLayout.Click += (_, _) => { if (undo.TryPeek(out var area)) ToggleSpan(area, undo); };
+        redoLayout.Click += (_, _) => { if (redo.TryPeek(out var area)) ToggleSpan(area, redo); };
+        AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (!Reading.IsCompleted || fields.Count == 0) return;
+            if (e.Key == Key.F2 && fields.TryGetValue(selection, out var edit))
+            {
+                e.Handled = true;
+                await EditMultiline(edit);
+                return;
+            }
+            if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
+                fields.TryGetValue(selection, out var cell) && cell.IsKeyboardFocusWithin &&
+                cell.SelectionStart != cell.SelectionEnd) return;
+            e.Handled = true;
+            await Copy(CopyArea());
+        }, RoutingStrategies.Tunnel);
+        selected.Click += async (_, _) => await Copy(CopyArea());
+        export.Click += async (_, _) => {
+            export.IsEnabled = false;
+            try
+            {
+                var path = await PickWorkbook();
+                if (path == null || lifetime.IsCancellationRequested) return;
+                await SaveWorkbook(path);
+            }
+            catch (Exception ex) { notice.Text = ex.Message; }
+            finally { export.IsEnabled = true; }
+        };
+        actions.HorizontalAlignment = HorizontalAlignment.Left;
+        actions.Children.Add(selected);
+        actions.Children.Add(export);
+        actions.Children.Add(left);
+        actions.Children.Add(right);
+        actions.Children.Add(retry);
+        var more = new Button { Content = "更多" };
+        more.Flyout = new Flyout { Content = new StackPanel { Spacing = 6,
+            Children = { merge, split, undoLayout, redoLayout } } };
+        actions.Children.Add(more);
+        Grid.SetRow(scroll, 1);
+        Grid.SetRow(actions, 2);
+        panel.Children.Add(notice);
+        panel.Children.Add(scroll);
+        panel.Children.Add(actions);
+        Content = panel;
+    }
+
+    private CellRange CopyArea() => explicitSelection ? selection :
+        new CellRange(0, 0, table.Rows[0].Length, table.Rows.Length);
+
+    private void LoadCells(TableResult result)
+    {
+        if (result.Rows.Length == 0 || result.Rows[0].Length == 0) throw new InvalidDataException("未识别到表格。");
+        grid.Children.Clear();
+        grid.ColumnDefinitions.Clear();
+        grid.RowDefinitions.Clear();
+        fields.Clear();
+        undo.Clear();
+        redo.Clear();
+        table = result;
         for (int x = 0; x < result.Rows[0].Length; x++)
             grid.ColumnDefinitions.Add(new ColumnDefinition(158, GridUnitType.Pixel));
         for (int y = 0; y < result.Rows.Length; y++)
@@ -91,51 +201,30 @@ internal sealed partial class OcrTableWindow : Window
             }
         }
         Select(fields.Keys.First(), false);
-        var panel = new Grid { Margin = new Thickness(16), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 14 };
-        var scroll = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
-        var selected = new Button { Content = "复制选区" };
-        var all = new Button { Content = "复制全部" };
-        Closed += (_, _) => lifetime.Cancel();
-        export.Classes.Add("accent");
-        merge.Click += (_, _) => { if (merge.IsEnabled) ToggleSpan(selection); };
-        split.Click += (_, _) => { if (split.IsEnabled) ToggleSpan(selection); };
-        undoLayout.Click += (_, _) => { if (undo.TryPeek(out var area)) ToggleSpan(area, undo); };
-        redoLayout.Click += (_, _) => { if (redo.TryPeek(out var area)) ToggleSpan(area, redo); };
-        AddHandler(KeyDownEvent, async (_, e) =>
+        explicitSelection = false;
+        selected.Content = "复制表格";
+        notice.Text = "双击编辑，右键编辑多行文字。按住 Shift 点击另一格可扩展选区。";
+    }
+
+    private async Task EditMultiline(TextBox field)
+    {
+        var editor = new TextBox { Text = field.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 145 };
+        SaveWindow.ConfigureEditor(editor);
+        var cancel = new Button { Content = "取消", IsCancel = true };
+        var confirm = new Button { Content = "确定", Classes = { "accent" } };
+        var dialog = new Window
         {
-            if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
-                fields.TryGetValue(selection, out var cell) && cell.IsKeyboardFocusWithin &&
-                cell.SelectionStart != cell.SelectionEnd) return;
-            e.Handled = true;
-            await Copy(selection);
-        }, RoutingStrategies.Tunnel);
-        selected.Click += async (_, _) => await Copy(selection);
-        all.Click += async (_, _) => await Copy(new CellRange(0, 0, result.Rows[0].Length, result.Rows.Length));
-        export.Click += async (_, _) => {
-            export.IsEnabled = false;
-            try
-            {
-                var path = await PickWorkbook();
-                if (path == null || lifetime.IsCancellationRequested) return;
-                await SaveWorkbook(path);
-            }
-            catch (Exception ex) { notice.Text = ex.Message; }
-            finally { export.IsEnabled = true; }
+            Title = "编辑多行文字", Width = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.Height, Content = new StackPanel { Margin = new(14), Spacing = 10, Children = {
+                editor, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                    Spacing = 8, Children = { cancel, confirm } }
+            } }
         };
-        actions.Children.Add(merge);
-        actions.Children.Add(split);
-        actions.Children.Add(undoLayout);
-        actions.Children.Add(redoLayout);
-        actions.Children.Add(selected);
-        actions.Children.Add(all);
-        actions.Children.Add(export);
-        Grid.SetRow(scroll, 1);
-        Grid.SetRow(actions, 2);
-        panel.Children.Add(notice);
-        panel.Children.Add(scroll);
-        panel.Children.Add(actions);
-        Content = panel;
+        DesktopTheme.StyleDialog(dialog);
+        dialog.Opened += (_, _) => editor.Focus();
+        cancel.Click += (_, _) => dialog.Close(false);
+        confirm.Click += (_, _) => dialog.Close(true);
+        if (await dialog.ShowDialog<bool>(this) && !lifetime.IsCancellationRequested) field.Text = editor.Text;
     }
 
     private void AddCell(CellRange range, string text)
@@ -152,7 +241,25 @@ internal sealed partial class OcrTableWindow : Window
         Grid.SetRowSpan(field, range.Height);
         CellRange Current() => new(range.X, range.Y, Grid.GetColumnSpan(field), Grid.GetRowSpan(field));
         field.AddHandler(PointerPressedEvent, (_, e) =>
-            Select(Current(), e.KeyModifiers.HasFlag(KeyModifiers.Shift)), RoutingStrategies.Tunnel);
+        {
+            if (!e.GetCurrentPoint(field).Properties.IsRightButtonPressed || !selection.Contains(Current()))
+                Select(Current(), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        }, RoutingStrategies.Tunnel);
+        var edit = new MenuItem { Header = "编辑多行文字", InputGesture = new KeyGesture(Key.F2) };
+        var join = new MenuItem { Header = "合并单元格" };
+        var divide = new MenuItem { Header = "拆分单元格" };
+        var all = new MenuItem { Header = "复制表格" };
+        var context = new ContextMenu { ItemsSource = new[] { edit, join, divide, all } };
+        context.Opening += (_, _) =>
+        {
+            join.IsEnabled = merge.IsEnabled;
+            divide.IsEnabled = split.IsEnabled;
+        };
+        edit.Click += async (_, _) => await EditMultiline(field);
+        join.Click += (_, _) => { if (merge.IsEnabled) ToggleSpan(selection); };
+        divide.Click += (_, _) => { if (split.IsEnabled) ToggleSpan(selection); };
+        all.Click += async (_, _) => await Copy(new(0, 0, table.Rows[0].Length, table.Rows.Length));
+        field.ContextMenu = context;
         field.GotFocus += (_, _) => { if (!selection.Contains(Current())) Select(Current(), false); };
         field.TextChanging += (_, _) => { if (selection.Contains(Current())) UpdateActions(); };
         grid.Children.Add(field);
@@ -213,9 +320,9 @@ internal sealed partial class OcrTableWindow : Window
 
     private async Task SaveWorkbook(string path)
     {
-        if (!path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".xlsx" or ".csv"))
         {
-            notice.Text = "请使用 .xlsx 扩展名。";
+            notice.Text = "请使用 .xlsx 或 .csv 扩展名。";
             return;
         }
         string name = Path.GetFileName(path);
@@ -289,7 +396,8 @@ internal sealed partial class OcrTableWindow : Window
         using var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
             Title = "导出表格", SuggestedFileName = "FlyPin.xlsx", DefaultExtension = "xlsx",
             SuggestedStartLocation = start, ShowOverwritePrompt = true,
-            FileTypeChoices = [new FilePickerFileType("Excel 工作簿") { Patterns = ["*.xlsx"] }]
+            FileTypeChoices = [new FilePickerFileType("Excel 工作簿") { Patterns = ["*.xlsx"] },
+                new FilePickerFileType("CSV 表格") { Patterns = ["*.csv"] }]
         });
         if (target == null) return null;
         return target.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。");
@@ -297,6 +405,8 @@ internal sealed partial class OcrTableWindow : Window
 
     private void Select(CellRange range, bool extend)
     {
+        explicitSelection = true;
+        selected.Content = "复制选区";
         if (!extend || anchor.IsEmpty) anchor = range;
         selection = CellRange.Union(anchor, range);
         CellRange prior;
@@ -347,7 +457,18 @@ internal sealed partial class OcrTableWindow : Window
     {
         var values = Values();
         var merges = table.Merges;
-        return Task.Run(() => SaveWindow.WriteConfirmedWorkbook(path,
-            temp => TableGrid.SaveCells(temp, values, merges)));
+        return Task.Run(() => SaveWindow.WriteConfirmedWorkbook(path, temp =>
+        {
+            // The replacement helper always stages an .xlsx path. Select the
+            // encoder from the confirmed destination, not the staging suffix.
+            if (Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+            {
+                using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using var csv = new StreamWriter(stream, new System.Text.UTF8Encoding(true));
+                foreach (var row in values)
+                    csv.WriteLine(string.Join(",", row.Select(text => "\"" + text.Replace("\"", "\"\"") + "\"")));
+            }
+            else TableGrid.SaveCells(temp, values, merges);
+        }));
     }
 }

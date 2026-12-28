@@ -12,7 +12,11 @@ public partial class SaveWindow
     private Task pendingPreview = Task.CompletedTask;
     private readonly SemaphoreSlim renderSlot = new(1, 1);
     private sealed record PreviewSpec(int Width, int Height, int Rotation, string Extension,
-        int Quality, bool Across, bool Unscaled, bool FlipX = false, bool FlipY = false);
+        int Quality, bool Across, bool Unscaled, bool FlipX = false, bool FlipY = false)
+    {
+        internal bool Classic { get; init; }
+        internal bool SinglePage { get; init; }
+    }
     private PreviewSpec? comparisonSpec;
     private Bitmap? uncompressed;
     private CancellationTokenSource? comparing;
@@ -123,18 +127,20 @@ public partial class SaveWindow
         {
             if (invalidAspect) throw new ArgumentException("等比尺寸超出范围");
             var (width, height) = OutputSize();
-            CheckSize(width, height);
             if (Format.SelectedIndex < 0) return;
             string extension = Extensions[Format.SelectedIndex];
+            if (classicImageSave) CheckSaveSize(width,height,extension);
+            else CheckSize(width,height);
             if (extension == ".jpg" && JpegQuality.Value is not (>= 1 and <= 100))
                 throw new ArgumentException("请填写 1 到 100 之间的 JPEG 质量。");
             var spec = new PreviewSpec(width, height, rotation, extension,
                 extension == ".jpg" ? (int)JpegQuality.Value!.Value : 100,
                 scrollAxis.HasValue ? scrollAxis.Value ^ (rotation % 2 != 0) : width > height,
-                width == OriginalWidth && height == OriginalHeight,flipX,flipY);
+                width == OriginalWidth && height == OriginalHeight,flipX,flipY)
+                { Classic = classicImageSave, SinglePage = classicImageSave && !scrollAxis.HasValue };
             Report(missingPlace == null ? "" : MissingNotice);
             int limit = extension == ".gif" ? 128000 : 512000;
-            if (width * height > limit || source.Width * source.Height > limit)
+            if (classicImageSave || width * height > limit || source.Width * source.Height > limit)
             {
                 Estimate.Text = "正在生成预览…";
                 pendingPreview = RenderLater(spec);
@@ -151,7 +157,7 @@ public partial class SaveWindow
         var token = request.Token;
         try
         {
-            await Task.Delay(80, token);
+            await Task.Delay(spec.Classic ? 350 : 80, token);
             await renderSlot.WaitAsync(token);
             try
             {
@@ -188,7 +194,7 @@ public partial class SaveWindow
         Preview.Source = result.Preview;
         preview?.Dispose();
         preview = result.Preview;
-        if (editableBytes == null && spec.Extension is ".jpg" or ".gif")
+        if (!spec.Classic && editableBytes == null && spec.Extension is ".jpg" or ".gif")
         {
             comparisonSpec = spec;
             EncodingViews.IsVisible = true;
@@ -199,6 +205,13 @@ public partial class SaveWindow
         int pages = ((spec.Across ? spec.Width : spec.Height) + ImagePages.Span - 1) / ImagePages.Span;
         string label = spec.Extension == ".pdf" ? $"PDF · {pages} 页" : "输出";
         Estimate.Text = $"{label}   {spec.Width} × {spec.Height} px     {encoded.Length / 1024.0:F1} KB";
+        if (spec.Classic)
+        {
+            UpdateSaveInfo();
+            var bytes = encoded.Length >= 1048576 ? $"{encoded.Length/1048576d:0.00} MB" : $"{encoded.Length/1024d:0.00} KB";
+            Estimate.Text = spec.Extension == ".pdf" ? (spec.SinglePage ? $"PDF · {spec.Width} × {spec.Height}" :
+                $"PDF · {pages} 页 · {spec.Width} × {spec.Height}") : $"预计大小 {bytes}  ·  {spec.Width} × {spec.Height}";
+        }
         if (editableBytes != null) Estimate.Text = $"可编辑副本   {editableBytes.Length / 1024.0:F1} KB";
         if (Message.Text == PendingPinNotice) Report("");
         Save.IsEnabled = !loadingImage;
@@ -216,7 +229,7 @@ public partial class SaveWindow
         {
             var tiff = RasterExport.Tiff(source, token);
             token.ThrowIfCancellationRequested();
-            return (CopyPreview(source), tiff);
+            return (size.Classic ? SavePreview(source,size) : CopyPreview(source), tiff);
         }
         using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var canvas = new SKCanvas(bitmap);
@@ -224,7 +237,7 @@ public partial class SaveWindow
         DrawView(source,canvas,size);
         token.ThrowIfCancellationRequested();
         byte[] bytes;
-        if (pdf) bytes = ImagePages.Encode(bitmap, across, token);
+        if (pdf) bytes = size.SinglePage ? SingleImagePdf(bitmap) : ImagePages.Encode(bitmap, across, token);
         else if (extension == ".bmp") bytes = RasterExport.Bmp(bitmap, token);
         else if (extension == ".tif") bytes = RasterExport.Tiff(bitmap, token);
         else if (extension == ".gif") bytes = StillGif.Encode(bitmap, token);
@@ -233,9 +246,10 @@ public partial class SaveWindow
             using var image = SKImage.FromBitmap(bitmap);
             using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png,
                 size.Quality);
-            bytes = data.ToArray();
+            bytes = data?.ToArray() ?? throw new IOException("当前格式无法编码该尺寸，请缩小图片或切换格式。");
         }
         token.ThrowIfCancellationRequested();
+        if (size.Classic) return (SavePreview(source,size),bytes);
         using var stream = new MemoryStream(bytes, writable: false);
         var next = jpeg || extension == ".gif" ? new Bitmap(stream) : CopyPreview(bitmap);
         return (next, bytes);

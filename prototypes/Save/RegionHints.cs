@@ -24,7 +24,7 @@ internal sealed partial class RegionPicker
     private void TrackGrip()
     {
         StandardCursorType kind = StandardCursorType.Cross;
-        if (recalled != null && !confirmPortal && anchor == null && ink?.Active != true)
+        if (!Browsing && recalled != null && !confirmPortal && anchor == null && ink?.Active != true)
         {
             var box = GuideSelection(ContentRect());
             var (x,y) = moving is { } drag ? (drag.Horizontal, drag.Vertical) : HitGrip(cursor,box);
@@ -92,8 +92,10 @@ internal sealed partial class RegionPicker
             var rows = new List<(FormattedText Key,FormattedText Action)>();
             void Add(string key, string title) => rows.Add((Caption(key,InkAccent), Caption(title,InkForeground)));
             if (canNest) Add("F1","截取当前层");
+            if (browser != null && !inkMode) Add(", / .","翻阅历史截图");
             if (recalled == null)
             {
+                Add("WASD","微移鼠标");
                 if (picked != null) Add("Tab","切换选区形状");
                 if (targets != null) Add("F2","切换元素吸附");
                 if (history != null) Add("R / ⇧R","切换历史选区");
@@ -101,6 +103,7 @@ internal sealed partial class RegionPicker
                 Add("M","切换放大镜");
                 if (snapPixels != null) Add("C","复制 HEX 色值");
                 if (switches.Length != 0) Add("Ctrl+Tab","切换屏幕");
+                if (switches.Contains("Ctrl+Shift+A")) Add("Ctrl+Shift+A",combinedDisplay ? "返回单屏" : "全部屏幕");
             }
             else if (inkMode)
             {

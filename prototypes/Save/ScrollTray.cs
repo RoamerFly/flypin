@@ -8,10 +8,10 @@ public partial class SaveWindow
 {
     private ScrollController? scrollController;
 
-    internal IDisposable AttachScrollController(Window bar, Action finish)
+    internal IDisposable AttachScrollController(Window bar, Action finish, Action? cancel = null)
     {
         if (scrollController != null) throw new InvalidOperationException("长截图控制窗已打开。");
-        var controller = new ScrollController(this, bar, finish);
+        var controller = new ScrollController(this, bar, finish, cancel);
         scrollController = controller;
         if (tray?.Menu is { } menu) controller.AttachMenu(menu);
         return controller;
@@ -24,16 +24,24 @@ public partial class SaveWindow
         private readonly Action finish;
         private readonly NativeMenuItem recallItem = new("找回长截图控制窗");
         private readonly NativeMenuItem finishItem = new("完成长截图");
+        private readonly NativeMenuItem stopItem = new("结束长截图");
         private NativeMenu? menu;
         private bool pending, finishing;
 
-        internal ScrollController(SaveWindow owner, Window bar, Action finish)
+        internal ScrollController(SaveWindow owner, Window bar, Action finish, Action? cancel)
         {
             this.owner = owner;
             this.bar = bar;
             this.finish = finish;
             recallItem.Click += (_, _) => Dispatcher.UIThread.Post(Recall);
             finishItem.Click += (_, _) => Dispatcher.UIThread.Post(Finish);
+            stopItem.Click += (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                if (Blocked) return;
+                finishing = true;
+                pending = false;
+                if (cancel == null) bar.Close(); else cancel();
+            });
             bar.PropertyChanged += VisibilityChanged;
             bar.Closed += Closed;
             owner.Closed += Closed;
@@ -46,12 +54,14 @@ public partial class SaveWindow
             menu = target;
             menu.Items.Insert(1, recallItem);
             menu.Items.Insert(2, finishItem);
+            menu.Items.Insert(3, stopItem);
         }
 
         internal void DetachMenu()
         {
             if (menu == null) return;
             menu.Items.Remove(finishItem);
+            menu.Items.Remove(stopItem);
             menu.Items.Remove(recallItem);
             menu = null;
         }

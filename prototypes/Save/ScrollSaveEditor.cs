@@ -39,6 +39,8 @@ public partial class SaveWindow
             ToolTip.SetTip(editor.Save, "Ctrl+S 保存，Esc 取消");
             editor.SetSource(copy, horizontal);
             copy = null; // Owned by editor, including after crop or rotation.
+            editor.ConfigureImageSave();
+            editor.Title = "FlyPin · 长截图另存为";
             editor.currentArchive = archive;
 
             void CancelEditor()

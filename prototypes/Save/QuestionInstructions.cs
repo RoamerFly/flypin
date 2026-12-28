@@ -127,6 +127,6 @@ public partial class QuestionWindow
             await editor.ShowSettingsDialog(dialog, this);
         }
         catch (Exception) { if (!closed) Status.Text = "无法打开统一要求，请稍后重试。"; }
-        finally { configuring = false; if (!closed) Draft.Focus(); }
+        finally { configuring = false; if (!closed) FocusDraft(); }
     }
 }

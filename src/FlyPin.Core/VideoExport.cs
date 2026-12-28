@@ -79,17 +79,7 @@ public static class VideoExport
                 if (!variable) filters += $",fps={fps}:eof_action=pass";
                 if (width.HasValue) filters += $",scale={width.Value}:-2:flags=lanczos,setsar=1";
                 if (extension == ".mp4") filters += ",pad=ceil(iw/2)*2:ceil(ih/2)*2";
-                if (clock) filters += ClockFilters();
-                if (progress)
-                {
-                    // fps sets a one-frame time base. Evaluate the bar at each
-                    // frame's end, then restore the original zero-based PTS.
-                    filters += ",setpts=PTS-STARTPTS+1,split[base][strip];" +
-                        "[strip]crop=iw:'min(ih,clip(2*floor(ih/140),2,8))'," +
-                        "drawbox=c=0x67edb4:t=fill[mint];" +
-                        $"[base][mint]overlay=x='-w+w*min(1,t/{Number(clipSeconds)})':y=H-h:shortest=1," +
-                        "setpts=PTS-STARTPTS";
-                }
+                filters += Decorations(clock, progress, clipSeconds);
                 if (extension == ".gif")
                 {
                     Add("-filter_complex", "[0:V:0]" + filters + ",split[a][b];" +
@@ -143,6 +133,19 @@ public static class VideoExport
     }
 
     private static string Number(double n) => n.ToString("0.########", CultureInfo.InvariantCulture);
+
+    internal static string Decorations(bool clock, bool progress, double clipSeconds)
+    {
+        string filters = clock ? ClockFilters() : "";
+        if (!progress) return filters;
+        // fps sets a one-frame time base. Evaluate the bar at each
+        // frame's end, then restore the original zero-based PTS.
+        return filters + ",setpts=PTS-STARTPTS+1,split[base][strip];" +
+            "[strip]crop=iw:'min(ih,clip(2*floor(ih/140),2,8))'," +
+            "drawbox=c=0x67edb4:t=fill[mint];" +
+            $"[base][mint]overlay=x='-w+w*min(1,t/{Number(clipSeconds)})':y=H-h:shortest=1," +
+            "setpts=PTS-STARTPTS";
+    }
 
     // Portable HH:MM:SS.mmm display. Each segment has a ten-bit mask of
     // digits that use it. No font files, drawtext, or per-frame assets.
@@ -201,7 +204,7 @@ public static class VideoExport
         yield return "libx264";
     }
 
-    private static async Task<bool> Encode(ProcessStartInfo info, CancellationToken token)
+    internal static async Task<bool> Encode(ProcessStartInfo info, CancellationToken token)
     {
         using var worker = new Process { StartInfo = info };
         try

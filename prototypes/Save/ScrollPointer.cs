@@ -8,11 +8,13 @@ namespace FlyPin.Desktop;
 // toolbar. Moving onto Finish must not discard the last in-bounds pointer.
 internal sealed class ScrollPointer : IDisposable
 {
-    private readonly bool horizontal;
+    private bool horizontal;
     private PixelPoint position;
     private SKBitmap? image;
 
     internal ScrollPointer(bool horizontal) => this.horizontal = horizontal;
+
+    internal void Reset(bool across) { Clear(); horizontal = across; }
 
     internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth, PixelRect? area = null)
     {

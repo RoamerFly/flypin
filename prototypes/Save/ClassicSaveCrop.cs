@@ -1,0 +1,145 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    private SaveCropOverlay? saveCrop;
+
+    private void FitClassicPreview()
+    {
+        previewZoom = null;
+        previewPan = default;
+        LayoutPreview();
+        saveCrop?.InvalidateVisual();
+    }
+
+    private void ZoomClassicPreview(double steps)
+    {
+        var fit = FitScale();
+        if (fit <= 0) return;
+        previewZoom = Math.Clamp((previewZoom ?? fit)*Math.Pow(1.2,Math.Clamp(steps,-4,4)),fit*.25,fit*8);
+        LayoutPreview();
+        saveCrop?.InvalidateVisual();
+    }
+
+    private void ToggleClassicCrop()
+    {
+        if (saveCrop != null) { ApplyClassicCropOrCancel(); return; }
+        if (loadingImage || savingImage || source == null || preview == null || encoded == null)
+        {
+            Report("请等预览完成后再裁剪。");
+            return;
+        }
+        CaptureSaveOriginal();
+        saveCrop = new SaveCropOverlay(this);
+        CropLayer.Children.Add(saveCrop);
+        CropLayer.IsVisible = true;
+        Crop.Content = "应用裁剪";
+        Save.IsEnabled = false;
+        Info.Text = "拖动选择要保留的区域，再点击应用裁剪。";
+        saveCrop.Focus();
+    }
+
+    private void ApplyClassicCropOrCancel()
+    {
+        if (saveCrop is { Selection.Width: > 0, Selection.Height: > 0 } overlay)
+            ApplyCrop(overlay.Selection);
+        else CancelCrop();
+    }
+
+    // The crop rectangle is always expressed in oriented source pixels, never
+    // encoded dimensions. Panning and preview zoom only change the projection.
+    private sealed class SaveCropOverlay : Control
+    {
+        private readonly SaveWindow window;
+        private PixelPoint? start;
+        internal PixelRect Selection { get; private set; }
+
+        internal SaveCropOverlay(SaveWindow owner)
+        {
+            window = owner;
+            Focusable = true;
+            ClipToBounds = true;
+            Cursor = new Cursor(StandardCursorType.Cross);
+            Avalonia.Automation.AutomationProperties.SetName(this,"裁剪选区");
+        }
+
+        private PixelSize SourceSize => new(window.OriginalWidth,window.OriginalHeight);
+        private Rect Displayed()
+        {
+            if (window.preview is not { } preview) return default;
+            double scale = (window.previewZoom ?? window.FitScale())/window.RenderScaling;
+            double w = preview.PixelSize.Width*scale, h = preview.PixelSize.Height*scale;
+            return new Rect((Bounds.Width-w)/2+window.previewPan.X,(Bounds.Height-h)/2+window.previewPan.Y,w,h);
+        }
+
+        private PixelPoint Pixel(Point p)
+        {
+            var rect = Displayed();
+            if (rect.Width <= 0 || rect.Height <= 0) return default;
+            var size = SourceSize;
+            return new PixelPoint((int)Math.Clamp((p.X-rect.Left)*size.Width/rect.Width,0,size.Width),
+                (int)Math.Clamp((p.Y-rect.Top)*size.Height/rect.Height,0,size.Height));
+        }
+
+        internal void Select(PixelPoint first, PixelPoint last)
+        {
+            Selection = new PixelRect(Math.Min(first.X,last.X),Math.Min(first.Y,last.Y),
+                Math.Abs(last.X-first.X),Math.Abs(last.Y-first.Y)).Intersect(new PixelRect(SourceSize));
+            InvalidateVisual();
+        }
+
+        public override void Render(DrawingContext context)
+        {
+            var area = Displayed();
+            context.FillRectangle(Brushes.Transparent,new Rect(Bounds.Size));
+            if (Selection.Width <= 0 || Selection.Height <= 0) return;
+            var sx = area.Width/SourceSize.Width;
+            var sy = area.Height/SourceSize.Height;
+            var region = new Rect(area.X+Selection.X*sx,area.Y+Selection.Y*sy,Selection.Width*sx,Selection.Height*sy);
+            var edge = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark ? "#7CEEC0" : "#14684F";
+            context.DrawRectangle(null,new Pen(Brush.Parse(edge),2),region);
+        }
+
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            Focus();
+            start = Pixel(e.GetPosition(this));
+            Selection = default;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            InvalidateVisual();
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            if (start is PixelPoint first) Select(first,Pixel(e.GetPosition(this)));
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            if (start is not PixelPoint first || e.InitialPressMouseButton != MouseButton.Left) return;
+            Select(first,Pixel(e.GetPosition(this)));
+            start = null;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            start = null;
+            base.OnPointerCaptureLost(e);
+        }
+
+        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+        {
+            window.ZoomClassicPreview(e.Delta.Y);
+            e.Handled = true;
+        }
+    }
+}

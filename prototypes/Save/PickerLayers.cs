@@ -8,6 +8,7 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
+    internal sealed record HistoryPageInfo(PixelRect Bounds, ReviewAnchor? Anchor, bool Edited, string Note);
     private int depth;
     private string? layerWarning;
 
@@ -17,13 +18,20 @@ internal sealed partial class RegionPicker
     {
         private readonly Stack<(RegionPicker Parent, RenderTargetBitmap Snapshot)> stack = new();
         internal SKBitmap? Selected { get; private set; }
+        internal HistoryPageInfo? HistoryPage { get; private set; }
+        internal void SelectHistory(SKBitmap frame, HistoryPageInfo page)
+        {
+            Selected = frame;
+            HistoryPage = page;
+        }
         internal void Register(Action? command) => register(command);
 
         internal void Push(RegionPicker parent,Action<PixelRect> accept,Action<RegionPicker> display)
         {
             if (!parent.FinishText(true) || parent.ink?.Active == true) return;
-            var size = parent.selectionSize;
-            var area = parent.ContentRect();
+            var canvas = parent.Browsing ? parent.browser!.Root : parent;
+            var size = canvas.selectionSize;
+            var area = canvas.ContentRect();
             if (area.Width <= 0 || area.Height <= 0) return;
             if (stack.Count >= 8 || (stack.Count+1L)*size.Width*size.Height*4 > 512L*1024*1024 ||
                 parent.anchor != null || parent.moving != null)

@@ -129,7 +129,7 @@ public partial class QuestionWindow
 
     private async void DrainCaptures()
     {
-        if (!allowCaptureSend || connection == null || running != null || closed || configuring || selecting) return;
+        if (!IsVisible || !allowCaptureSend || connection == null || running != null || closed || configuring || selecting) return;
         allowCaptureSend = false;
         await SubmitAsync();
     }
@@ -157,7 +157,7 @@ public partial class QuestionWindow
         pending.Clear();
         Draft.Clear();
         RefreshActions();
-        Draft.Focus();
+        FocusDraft();
     }
 
     private async void SkipFirst(object? sender, RoutedEventArgs e)
@@ -172,7 +172,7 @@ public partial class QuestionWindow
             RefreshActions();
             Status.Text = queue.Count > 0 ? "已移除首条，点击继续发送剩余问题。" : "已移除首条，草稿保留。";
         }
-        finally { configuring = false; if (!closed) Draft.Focus(); }
+        finally { configuring = false; if (!closed) FocusDraft(); }
     }
 
     private async void Submit(object? sender, RoutedEventArgs e) => await SubmitAsync();
@@ -194,7 +194,7 @@ public partial class QuestionWindow
         }
         // Resuming skips QueueDraft. Return keyboard input to the unsent draft
         // now, before the reply arrives and the user might focus another control.
-        else Draft.Focus();
+        else FocusDraft();
         var target = connection;
         while (!closed && queue.TryPeek(out var turn))
         {
@@ -203,6 +203,7 @@ public partial class QuestionWindow
             if (!success)
             {
                 DisplayTurn("");
+                Transcript.ShowError(Status.Text ?? "未能完成回答。");
                 if (!turn.Capture && queue.Count == 1 && pending.Count == 0 && string.IsNullOrEmpty(Draft.Text) && !selecting &&
                     turn.Instructions == instructions)
                 {
@@ -218,7 +219,7 @@ public partial class QuestionWindow
                     RefreshActions();
                     Status.Text += " 队列暂停，点击继续可重试首条。";
                 }
-                if (!selecting) Draft.Focus();
+                if (!selecting) FocusDraft();
                 return;
             }
             queue.Dequeue().Release();

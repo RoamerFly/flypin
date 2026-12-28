@@ -11,7 +11,7 @@ public partial class SaveWindow
     // "送到工作台". Both the untouched layer base and the visible result live until
     // the destination has acquired its own pixel reference.
     private sealed record SelectionDelivery(RegionAction Action, SKBitmap Image, SKBitmap? Original,
-        PinMark[] Marks, PixelRect Bounds, ArchiveTicket? Ticket, ReviewAnchor? Anchor) : IDisposable
+        PinMark[] Marks, PixelRect Bounds, ArchiveTicket? Ticket, ReviewAnchor? Anchor, string? Note = null) : IDisposable
     {
         public void Dispose()
         {
@@ -59,6 +59,7 @@ public partial class SaveWindow
         {
             case RegionAction.Edit:
                 LoadSelection(item.Image, item.Original, item.Marks, item.Ticket, item.Anchor);
+                if (workbenchNote != null) workbenchNote.Text = item.Note ?? "";
                 item.Ticket?.Save(ArchiveTrigger.Edit, item.Image);
                 ActivateEditor(false);
                 break;
@@ -69,7 +70,7 @@ public partial class SaveWindow
                 if (item.Action == RegionAction.Pin) item.Ticket?.Save(ArchiveTrigger.Pin, item.Image);
                 break;
             case RegionAction.Save:
-                await ShowImageSave(item.Image, item.Original, item.Marks, item.Ticket);
+                await ShowImageSave(item.Image, item.Ticket);
                 break;
             case RegionAction.Print:
                 await PrintPreview(item.Image);
@@ -78,8 +79,7 @@ public partial class SaveWindow
                 await ReadSelectionText(item.Image, item.Ticket);
                 break;
             case RegionAction.Translate:
-                await ShowSettingsDialog(new LanguageWindow("", () => item.Image.Copy()
-                    ?? throw new IOException("无法复制截图。"), this, item.Ticket), this);
+                await TranslateSelection(item.Image, item.Ticket, item.Bounds);
                 break;
             case RegionAction.Ask:
                 if (questions == null) ShowQuestions(item.Image);
@@ -99,10 +99,11 @@ public partial class SaveWindow
         var dialog = new QuestionWindow(this, selection);
         dialog.Closed += (_, _) => { if (questions == dialog) questions = null; };
         questions = dialog;
+        dialog.PrepareForeground();
         dialog.Show();
     }
 
-    private async Task ShowImageSave(SKBitmap image, SKBitmap? original, PinMark[] marks, ArchiveTicket? ticket)
+    private async Task ShowImageSave(SKBitmap image, ArchiveTicket? ticket)
     {
         if (pinEditor != null) { pinEditor.Activate(); return; }
         var editor = new SaveWindow { pinExport = true, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -110,7 +111,8 @@ public partial class SaveWindow
         try
         {
             editor.ConfigureImageSave();
-            editor.LoadSelection(image, original, marks, ticket, null);
+            // Reset/crop must never reveal pixels hidden by annotations on entry.
+            editor.LoadSelection(image, null, [], ticket, null);
             await ShowSaveDialog(editor, this);
             if (closed) return;
             history = ImageSaveHistory.Load();

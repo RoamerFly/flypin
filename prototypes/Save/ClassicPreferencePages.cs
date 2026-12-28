@@ -1,5 +1,4 @@
 using Avalonia;
-using Avalonia.Animation;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -19,7 +18,7 @@ public partial class SaveWindow
         private bool busy;
         private string? pendingColor;
 
-        internal void Open()
+        internal void Open(string? initial = null)
         {
             original = ReadPreferences();
             draft = original.Copy();
@@ -36,10 +35,11 @@ public partial class SaveWindow
             {
                 if (!await host.ConfirmPreference(view, "恢复默认", "恢复 FlyPin 的默认偏好？点击应用设置后生效。", "恢复默认")) return;
                 draft = new PreferenceDraft();
+                loadedFromXml = false;
                 pendingColor = null;
                 Display(page);
             });
-            Display(page);
+            Display(initial ?? page);
             if (warnings.Count > 0) Feedback(string.Join("\n", warnings));
         }
 
@@ -69,6 +69,9 @@ public partial class SaveWindow
                     throw new IOException("快速保存目录指向文件，请重新选择。");
                 if (original.Pins.RestoreSession && !draft.Pins.RestoreSession &&
                     !await host.ConfirmStopPinRecovery(view)) return;
+                if (loadedFromXml && draft.Archive.Enabled && original.Archive != draft.Archive &&
+                    !await host.ConfirmPreference(view, "确认自动保存", "导入的配置会将截图自动保存到以下目录。请核对路径。\n" +
+                        draft.Archive.Output().DirectoryPath(), "继续")) return;
                 if (draft.Archive.Enabled && draft.Archive.KeepDays > 0 && original.Archive != draft.Archive &&
                     !await host.ConfirmPreference(view, "自动清理", "自动留存将清理超过 " + draft.Archive.KeepDays +
                         " 天的留存文件。请核对目录。\n" + draft.Archive.Output().DirectoryPath(), "应用")) return;
@@ -101,11 +104,12 @@ public partial class SaveWindow
                         draft.Login, b => draft.Login = b, unavailable["login"]);
                     Switch("启动时检查更新", draft.Updates, b => draft.Updates = b,
                         PortableLaunch.Managed ? null : "当前启动方式不支持自动检查更新。");
-                    Switch(OperatingSystem.IsWindows() ? "在资源管理器右键菜单中显示 FlyPin" : "图片打开方式中显示 FlyPin",
+                    Switch(OperatingSystem.IsWindows() ? "在资源管理器右键菜单中显示 FlyPin" :
+                        OperatingSystem.IsLinux() ? "图片打开方式中显示「FlyPin · 置顶图片」" : "图片打开方式中显示 FlyPin",
                         draft.FileMenu, b => draft.FileMenu = b, unavailable["menu"]);
                     if (OperatingSystem.IsWindows()) Switch("在截图记录和视频的打开方式中显示 FlyPin",
                         draft.Documents, b => draft.Documents = b, unavailable["documents"]);
-                    Switch("从文件管理器打开图片时直接贴图", draft.OpenPins, b => draft.OpenPins = b);
+                    Switch("用普通打开方式打开图片时也直接贴图", draft.OpenPins, b => draft.OpenPins = b);
                     Group("全局快捷键");
                     ShortcutSwitches();
                     Group("剪贴板");
@@ -152,10 +156,7 @@ public partial class SaveWindow
                     Switch("双击关闭贴图", draft.Pins.DoubleClickCloses, b => draft.Pins = draft.Pins with { DoubleClickCloses = b });
                     break;
                 case "视觉识别":
-                    Group("问答模型");
-                    Field("模型名称", draft.Model, s => draft.Model = s, 512);
-                    Field("统一要求", draft.Instructions, s => draft.Instructions = s, 4000, true);
-                    Info("模型和统一要求保存在本机，重新打开问答窗口后使用。统一要求会随问题发送，请勿填写密钥。服务地址和密钥请在问答窗口中设置。");
+                    Services();
                     break;
                 case "导入与导出":
                     ActionRow("保存当前草稿", "导出配置…", async () => Feedback(await ExportSettings(view, ExportDraft())));
@@ -204,12 +205,13 @@ public partial class SaveWindow
             Switch("松开鼠标后显示选区工具栏", draft.ToolbarOnRelease, b => draft.ToolbarOnRelease = b);
             Info("默认松开鼠标后保留选区与工具栏，可原位标注和编辑。选择保存时再打开保存窗口。");
             Switch("优先吸附到控件（F2 临时切换）", draft.Guides.CaptureDetectElements, b => draft.Guides = draft.Guides with { CaptureDetectElements = b });
+            Switch("在截图中显示鼠标指针", draft.Toolbar.IncludeCursor, b => draft.Toolbar = draft.Toolbar with { IncludeCursor = b });
             Switch("多层截图包含鼠标指针", draft.Guides.NestedCaptureCursor, b => draft.Guides = draft.Guides with { NestedCaptureCursor = b });
             Switch("识字后直接复制", draft.OcrCopy, b => draft.OcrCopy = b);
             Number("历史截图数量（0 关闭）", draft.History, 0, 99999, n => draft.History = n);
             Number("历史选区数量（0 关闭）", draft.Regions, 0, 99999, n => draft.Regions = n);
             Info("降低上限后，较早的记录可能在后续清理时移除。");
-            Number("默认延时（秒）", draft.Plan.Seconds, 0, 30, n => draft.Plan = draft.Plan with { Seconds = n });
+            DecimalRow("默认延时（秒）", draft.Plan.Seconds, 0, 60, n => draft.Plan = draft.Plan with { Seconds = n });
             Group("选区辅助线");
             Select("显示方式", ["按住 Alt 显示", "始终显示", "关闭"], draft.Guides.GuideMode, i => draft.Guides = draft.Guides with { GuideMode = i });
             Switch("光标十字线", draft.Guides.GuideCursor, b => draft.Guides = draft.Guides with { GuideCursor = b });
@@ -232,6 +234,7 @@ public partial class SaveWindow
             var field = new TextBox { Width = 150, MaxLength = 7,
                 Text = pendingColor ?? $"#{draft.Look.InkArgb & 0xffffff:X6}" };
             AutomationProperties.SetName(field, "标注颜色");
+            SaveWindow.ConfigureEditor(field);
             field.TextChanged += (_, _) =>
             {
                 string raw = field.Text?.Trim() ?? "";
@@ -350,13 +353,16 @@ public partial class SaveWindow
             input.ValueChanged += (_, _) => { if (input.Value is decimal n) set(n); };
             Row(title, input);
         }
-        private void Field(string title, string text, Action<string> set, int length, bool multiline = false)
+        private TextBox Field(string title, string text, Action<string> set, int length, bool multiline = false, bool secret = false)
         {
             var input = new TextBox { Width = multiline ? 320 : 260, Text = text, MaxLength = length,
                 AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap };
             if (multiline) input.Height = 140;
-            input.TextChanged += (_, _) => set(input.Text ?? "");
+            if (secret) input.PasswordChar = '●';
+            SaveWindow.ConfigureEditor(input);
+            input.TextChanging += (_, _) => set(input.Text ?? "");
             Row(title, input);
+            return input;
         }
         private void ActionRow(string title, string label, Func<Task> work)
         {

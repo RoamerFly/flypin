@@ -16,22 +16,14 @@ internal sealed partial class OcrWindow
 
     private Button TextExportButton()
     {
-        MenuItem Format(string title, string extension)
-        {
-            var item = new MenuItem { Header = $"{title}  ({extension})" };
-            item.Click += async (_, _) => await ExportText(title, extension);
-            return item;
-        }
-        exportText.Flyout = new MenuFlyout { ItemsSource = new[] {
-            Format("文本文件", ".txt"), Format("Markdown", ".md"), Format("Word 文档", ".docx")
-        } };
+        exportText.Click += async (_, _) => await ExportText("Word 文档", ".docx");
         ToolTip.SetTip(exportText, "导出校对后的全部文字    Ctrl+S");
         return exportText;
     }
 
     private async Task<string?> PickTextFile(string format, string extension, CancellationToken token)
     {
-        string title = "导出识别文字 · " + format;
+        string title = "导出识别文字";
         string name = "FlyPin_识别文字" + extension;
         string? initial = lastTextFolder != null && await SaveWindow.FolderAvailable(lastTextFolder, 500, token)
             ? lastTextFolder : null;
@@ -47,7 +39,9 @@ internal sealed partial class OcrWindow
         using var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
             Title = title, SuggestedFileName = name, DefaultExtension = extension[1..],
             SuggestedStartLocation = start, ShowOverwritePrompt = true,
-            FileTypeChoices = [new FilePickerFileType(format) { Patterns = ["*" + extension] }]
+            FileTypeChoices = [new FilePickerFileType(format) { Patterns = ["*" + extension] },
+                new FilePickerFileType("Markdown") { Patterns = ["*.md"] },
+                new FilePickerFileType("文本文件") { Patterns = ["*.txt"] }]
         });
         return file == null ? null : file.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。");
     }
@@ -64,8 +58,8 @@ internal sealed partial class OcrWindow
             string? path = await PickTextFile(format, extension, token);
             if (path == null || closed) return;
             // Never append or replace a suffix after the picker approved a destination.
-            if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
-                throw new IOException($"请使用 {extension} 扩展名。");
+            if (Path.GetExtension(path).ToLowerInvariant() is not (".docx" or ".md" or ".txt"))
+                throw new IOException("请使用 .docx、.md 或 .txt 扩展名。");
             status.Text = "正在导出校对后的文字…";
             bool replaced = await Task.Run(() => SaveWindow.ExportOcrText(path, snapshot, token), token);
             if (closed) return;

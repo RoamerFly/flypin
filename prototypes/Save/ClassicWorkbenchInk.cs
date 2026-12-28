@@ -1,0 +1,285 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    // Reuse the picker's drawing model. The workbench holds a clean image and
+    // document-coordinate marks; an unfinished stroke is only a visual overlay.
+    private RegionInk? board;
+    private PinMark[]? appliedMarks;
+    private PinTool activeTool = PinTool.Select;
+    private readonly Dictionary<PinTool,Button> boardButtons = [];
+    private Image? gesture;
+    private Bitmap? gestureBitmap;
+    private TextBox? boardText;
+    private MarkPoint textOrigin;
+    private bool editingLabel, paintQueued;
+    private IPointer? drawingPointer;
+
+    private RegionInk? ActiveBoard()
+    {
+        if (closed || !workbench || source == null || editingInk || loadingImage || savingImage ||
+            suspended != null || CropLayer.IsVisible || rawCrop != null || rotation != 0 || flipX || flipY) return null;
+        if (board == null || appliedMarks != editorMarks)
+        {
+            board = new RegionInk(new PixelSize(source.Width,source.Height));
+            board.Load(editorMarks);
+            appliedMarks = editorMarks;
+            board.Tool = activeTool;
+        }
+        return board;
+    }
+
+    private void ResetBoard()
+    {
+        if (boardText != null) { PreviewArea.Children.Remove(boardText); boardText = null; }
+        board = null; appliedMarks = null;
+        drawingPointer?.Capture(null);
+        drawingPointer = null;
+        ClearGesture();
+    }
+
+    private void ClearGesture()
+    {
+        if (gesture != null) { PreviewArea.Children.Remove(gesture); gesture = null; }
+        gestureBitmap?.Dispose(); gestureBitmap = null;
+    }
+
+    private void DrawGesture()
+    {
+        if (paintQueued) return;
+        paintQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            paintQueued = false;
+            if (closed || board == null || source == null || !board.Active) return;
+            try
+            {
+                using var pixels = RegionPicker.RenderSelection(uncropped ?? source, board.Preview);
+                if (gesture == null)
+                {
+                    gesture = new Image { Stretch = Stretch.Uniform, IsHitTestVisible = false,
+                        RenderTransformOrigin = Preview.RenderTransformOrigin, RenderTransform = previewTransform };
+                    PreviewArea.Children.Add(gesture);
+                }
+                var previous = gestureBitmap;
+                gesture.Source = gestureBitmap = CopyPreview(pixels);
+                previous?.Dispose();
+            }
+            catch (Exception error) { board.Cancel(); ClearGesture(); Report(error.Message); }
+        }, DispatcherPriority.Render);
+    }
+
+    private async void CommitBoard(bool changed)
+    {
+        ClearGesture();
+        if (!changed || board == null || editingInk || closed || source == null) return;
+        var model = board;
+        editingInk = true;
+        try
+        {
+            await ApplyEditorInk(model.Marks);
+            if (board == model) appliedMarks = editorMarks;
+        }
+        catch (Exception error)
+        {
+            if (board == model) board = null;
+            if (!closed) Report("无法修改标注。" + error.Message);
+        }
+        finally { editingInk = false; }
+    }
+
+    private MarkPoint? ToSource(Point p, bool clamp)
+    {
+        if (source == null || preview == null) return null;
+        double scale = (previewZoom ?? FitScale()) / RenderScaling;
+        if (scale <= 0 || !double.IsFinite(scale)) return null;
+        var offset = p - new Point(PreviewArea.Bounds.Width/2, PreviewArea.Bounds.Height/2) - previewPan;
+        double x = (offset.X / scale / preview.PixelSize.Width + .5) * source.Width;
+        double y = (offset.Y / scale / preview.PixelSize.Height + .5) * source.Height;
+        if (!clamp && (x<0 || y<0 || x>source.Width || y>source.Height)) return null;
+        return new MarkPoint((float)Math.Clamp(x,0,source.Width),(float)Math.Clamp(y,0,source.Height));
+    }
+
+    private void SelectBoardTool(PinTool tool)
+    {
+        if (boardText != null) CloseBoardText(true);
+        if (board?.Active == true) { board.Cancel(); ClearGesture(); }
+        activeTool = tool;
+        if (board != null) board.Tool = tool;
+        foreach (var item in boardButtons)
+        {
+            bool active = item.Key == tool;
+            item.Value.BorderThickness = new Thickness(active ? 2 : 1);
+            item.Value.FontWeight = active ? FontWeight.Bold : FontWeight.Normal;
+        }
+        if (comparisonPanel != null) CloseComparison();
+        PreviewArea.Focus();
+    }
+
+    private void OpenBoardText(MarkPoint point, Point position, string? existing = null)
+    {
+        textOrigin = point; editingLabel = existing != null;
+        var field = boardText = new TextBox { Text = existing ?? "", AcceptsReturn = true, Width = 260,
+            MaxHeight = 150, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(
+                Math.Clamp(position.X,0,Math.Max(0,PreviewArea.Bounds.Width-265)),
+                Math.Clamp(position.Y,0,Math.Max(0,PreviewArea.Bounds.Height-54)),0,0) };
+        ConfigureEditor(field);
+        field.AddHandler(KeyDownEvent, (_,e) =>
+        {
+            if (e.Key == Key.Escape || (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None))
+            {
+                e.Handled = true;
+                CloseBoardText(e.Key == Key.Enter);
+            }
+        }, RoutingStrategies.Tunnel);
+        PreviewArea.Children.Add(field);
+        field.Focus(); field.SelectAll();
+    }
+
+    private void CloseBoardText(bool accept)
+    {
+        if (boardText is not { } field) return;
+        boardText = null;
+        PreviewArea.Children.Remove(field);
+        PreviewArea.Focus();
+        if (!accept || board == null || string.IsNullOrWhiteSpace(field.Text)) return;
+        bool ok = editingLabel ? board.SetText(field.Text) : board.AddText(textOrigin,field.Text);
+        if (!ok) Report("文字过长或无法放置。");
+        CommitBoard(ok);
+    }
+
+    private void BoardDown(object? sender, PointerPressedEventArgs e)
+    {
+        if (comparisonPanel != null || drawingPointer != null) return;
+        var pos = e.GetPosition(PreviewArea);
+        if (boardText != null)
+        {
+            if (!boardText.Bounds.Contains(pos)) { CloseBoardText(true); e.Handled = true; }
+            return;
+        }
+        if (ActiveBoard() is not { } ink || ToSource(pos,false) is not { } p) return;
+        var state = e.GetCurrentPoint(PreviewArea).Properties;
+        if (state.IsRightButtonPressed && ink.DrawingPath)
+        {
+            CommitBoard(ink.FinishPath()); e.Handled = true; return;
+        }
+        if (!state.IsLeftButtonPressed) return;
+        PreviewArea.Focus();
+        if (ink.IsPathTool)
+        {
+            if (e.ClickCount >= 2) CommitBoard(ink.FinishPath());
+            else { ink.AddNode(p); DrawGesture(); }
+        }
+        else if (ink.Tool is PinTool.Text or PinTool.Watermark) OpenBoardText(p,pos);
+        else
+        {
+            if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift))) return;
+            if (e.ClickCount == 2 && ink.Selected >= 0 && ink.Marks[ink.Selected].Label is { } label &&
+                ink.Marks[ink.Selected].Tool is PinTool.Text or PinTool.Watermark)
+            {
+                ink.Cancel();
+                OpenBoardText(p,pos,label.Text);
+            }
+            else
+            {
+                drawingPointer = e.Pointer;
+                drawingPointer.Capture(PreviewArea);
+            }
+        }
+        e.Handled = true;
+    }
+
+    private void BoardMove(object? sender, PointerEventArgs e)
+    {
+        if (board == null || !board.Active || ToSource(e.GetPosition(PreviewArea),true) is not { } p) return;
+        if (board.DrawingPath) board.PreviewNode(p);
+        else if (drawingPointer != e.Pointer || !board.Move(p)) return;
+        DrawGesture();
+        e.Handled = true;
+    }
+
+    private void BoardUp(object? sender, PointerReleasedEventArgs e)
+    {
+        if (drawingPointer != e.Pointer || e.InitialPressMouseButton != MouseButton.Left) return;
+        var pos = ToSource(e.GetPosition(PreviewArea),true);
+        drawingPointer = null;
+        e.Pointer.Capture(null);
+        if (board != null && pos is MarkPoint point) CommitBoard(board.End(point));
+        else ClearGesture();
+        e.Handled = true;
+    }
+
+    private void BoardKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || boardText != null || workbenchNote?.IsKeyboardFocusWithin == true ||
+            comparisonPanel != null || ActiveBoard() is not { } ink) return;
+        var mods = e.KeyModifiers;
+        if (OperatingSystem.IsMacOS() && mods.HasFlag(KeyModifiers.Meta))
+            mods = (mods & ~KeyModifiers.Meta) | KeyModifiers.Control;
+        switch ((mods,e.Key))
+        {
+            case (KeyModifiers.Control,Key.Z): CommitBoard(ink.Undo()); break;
+            case (KeyModifiers.Control,Key.Y): CommitBoard(ink.Redo()); break;
+            case (KeyModifiers.Control | KeyModifiers.Shift,Key.Z): CommitBoard(ink.Clear()); break;
+            case (KeyModifiers.None,Key.Delete or Key.Back): CommitBoard(ink.Delete()); break;
+            case (KeyModifiers.None,Key.Enter) when ink.DrawingPath: CommitBoard(ink.FinishPath()); break;
+            case (KeyModifiers.None,Key.Escape):
+                if (!ink.Cancel()) SelectBoardTool(PinTool.Select);
+                drawingPointer?.Capture(null); drawingPointer = null;
+                ClearGesture();
+                break;
+            case (KeyModifiers.None,Key.Left) when ink.Selected>=0: CommitBoard(ink.Nudge(-1,0)); break;
+            case (KeyModifiers.None,Key.Right) when ink.Selected>=0: CommitBoard(ink.Nudge(1,0)); break;
+            case (KeyModifiers.None,Key.Up) when ink.Selected>=0: CommitBoard(ink.Nudge(0,-1)); break;
+            case (KeyModifiers.None,Key.Down) when ink.Selected>=0: CommitBoard(ink.Nudge(0,1)); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    private void BindBoard(WrapPanel tools)
+    {
+        PreviewArea.Focusable = true;
+        PreviewArea.AddHandler(PointerPressedEvent,BoardDown,RoutingStrategies.Tunnel);
+        PreviewArea.AddHandler(PointerMovedEvent,BoardMove,RoutingStrategies.Tunnel);
+        PreviewArea.AddHandler(PointerReleasedEvent,BoardUp,RoutingStrategies.Tunnel);
+        PreviewArea.PointerCaptureLost += (_,e) =>
+        {
+            if (drawingPointer != e.Pointer) return;
+            drawingPointer = null; board?.Cancel(); ClearGesture();
+        };
+        AddHandler(KeyDownEvent,BoardKey,RoutingStrategies.Tunnel);
+        Button Add(string name, Action action)
+        {
+            var b = ClassicButton(name,action);
+            b.Margin = new Thickness(2);
+            b.Padding = new Thickness(9,3);
+            b.Focusable = false;
+            tools.Children.Add(b);
+            return b;
+        }
+        foreach (var (name,tool) in new[] {
+            ("选择",PinTool.Select), ("箭头",PinTool.Arrow), ("折线",PinTool.Polyline), ("曲线",PinTool.Curve),
+            ("矩形",PinTool.Box), ("文字",PinTool.Text), ("椭圆",PinTool.Ellipse), ("画笔",PinTool.Pen),
+            ("序号",PinTool.Number), ("高亮",PinTool.HighlightBox), ("马赛克",PinTool.Mosaic), ("实色遮挡",PinTool.Cover),
+            ("忽略差异区域",PinTool.Ignore), ("橡皮擦",PinTool.Erase), ("聚光灯",PinTool.Spotlight),
+            ("水印",PinTool.Watermark), ("局部放大",PinTool.Magnify) })
+            boardButtons.Add(tool,Add(name,()=>SelectBoardTool(tool)));
+        Add("编辑样式", EditBoardStyle);
+        Add("删除选中",()=>CommitBoard(ActiveBoard()?.Delete()==true));
+        Add("撤销标注",()=>CommitBoard(ActiveBoard()?.Undo()==true));
+        Add("重做",()=>CommitBoard(ActiveBoard()?.Redo()==true));
+        Add("清空标注",()=>CommitBoard(ActiveBoard()?.Clear()==true));
+        SelectBoardTool(PinTool.Select);
+    }
+}

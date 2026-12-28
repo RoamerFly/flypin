@@ -17,13 +17,13 @@ internal sealed partial class RegionPicker
     private Action<RegionAction>? regionAction;
     private RegionAction primary;
     private FrameRefresh? frameControls;
-    private bool mediaOnToolbar;
     private readonly Dictionary<RegionAction, Button> toolButtons = [];
     private Button? moreButton;
     private MenuFlyout? moreMenu;
 
     private bool CanChooseAction => regionAction != null && !custom && !confirmPortal && notice == null &&
-        anchor == null && moving == null && recalled is { Width: >= 2, Height: >= 2, X: >= 0, Y: >= 0 } rect &&
+        anchor == null && moving == null && recalled is { Width: >= 1, Height: >= 1, X: >= 0, Y: >= 0 } rect &&
+        (Browsing || rect.Width >= 2 && rect.Height >= 2) &&
         rect.Right <= selectionSize.Width && rect.Bottom <= selectionSize.Height;
 
     private static PinTool? ActionTool(RegionAction kind) => kind switch
@@ -34,7 +34,7 @@ internal sealed partial class RegionPicker
 
     private bool ChooseAction(RegionAction kind)
     {
-        if (!CanChooseAction || recalled is not PixelRect selected || !FinishText(true) ||
+        if (browser?.Busy == true || reviewingText || !CanChooseAction || recalled is not PixelRect selected || !FinishText(true) ||
             (RegionToolbarSettings.RequiresMedia(kind) && !CanStartMedia)) return false;
         if (ActionTool(kind) is PinTool tool) { UseTool(tool); return true; }
         switch (kind)
@@ -46,6 +46,12 @@ internal sealed partial class RegionPicker
         }
         if (ink is { DrawingPath: true }) ink.FinishPath();
         if (ink?.Active == true) return false;
+        if (kind == RegionAction.Ocr && SaveWindow.ShouldPreviewSelectionText &&
+            TopLevel.GetTopLevel(this) is Window owner)
+        {
+            ReviewText(owner,selected);
+            return true;
+        }
         regionAction!(kind);
         confirm(selected);
         return true;
@@ -92,7 +98,7 @@ internal sealed partial class RegionPicker
             if (Child != null) Child.IsVisible = false;
             return;
         }
-        if (Child == null || mediaOnToolbar != CanStartMedia) Child = CreateActionBar();
+        if (Child == null) Child = CreateActionBar();
         Child.IsVisible = true;
         HighlightTools();
         InvalidateArrange();
@@ -112,6 +118,7 @@ internal sealed partial class RegionPicker
     {
         RegionAction.Undo => ink?.CanUndo == true,
         RegionAction.Refresh => frameControls != null,
+        RegionAction.Scroll or RegionAction.ScrollHorizontal or RegionAction.Record => CanStartMedia,
         _ => true
     };
 
@@ -157,7 +164,9 @@ internal sealed partial class RegionPicker
         return new Avalonia.Controls.Shapes.Path
         {
             Data = StreamGeometry.Parse(path), Width = 22, Height = 22, Stretch = Stretch.None,
-            Stroke = InkForeground, StrokeThickness = kind == null ? 2.5 : 1.4,
+            Stroke = InkForeground, StrokeThickness = kind == null ? 2 : 1.15,
+            RenderTransformOrigin = new RelativePoint(.5,.5,RelativeUnit.Relative),
+            RenderTransform = new ScaleTransform(.82,.82),
             StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round
         };
     }
@@ -168,7 +177,6 @@ internal sealed partial class RegionPicker
         var buttons = new WrapPanel();
         var more = new List<Control>();
         string mod = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
-        mediaOnToolbar = CanStartMedia;
 
         Button AddButton(RegionAction? kind, string label, string hint)
         {
@@ -196,7 +204,6 @@ internal sealed partial class RegionPicker
         {
             if (entry.Place == RegionButtonPlace.Hidden) continue;
             var kind = entry.Action;
-            if (!mediaOnToolbar && RegionToolbarSettings.RequiresMedia(kind)) continue;
             string label = RegionToolbarSettings.Label(kind);
             string keys = kind switch
             {
@@ -274,7 +281,7 @@ internal sealed partial class RegionPicker
         menu.ItemsSource = more;
         moreButton = AddButton(null, "更多", "更多操作和工具栏样式");
         moreButton.Flyout = menu;
-        return new Border { Child = buttons, Padding = new(5,4,2,3), Background = BarBackground, CornerRadius = new(6),
+        return new Border { Child = buttons, Padding = new(5,4,2,3), Background = BarBackground, CornerRadius = new(0),
             Cursor = new Cursor(StandardCursorType.Hand) };
     }
 
@@ -308,7 +315,8 @@ internal sealed partial class RegionPicker
         double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
         var box = new Rect(area.X + sx * selected.X, area.Y + sy * selected.Y,
             sx * selected.Width, sy * selected.Height);
-        var display = MonitorBounds(area);
+        var display = Browsing ? browser!.Root.MonitorBounds(browser.Root.ContentRect()) : MonitorBounds(area);
+        if (Browsing) box = pagePanel;
         double w = Math.Min(display.Width, bar.DesiredSize.Width);
         double h = Math.Min(display.Height, bar.DesiredSize.Height);
         const double gap = 10;

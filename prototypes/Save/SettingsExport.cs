@@ -55,8 +55,8 @@ internal static class SettingsExport
             var bindings = ShortcutProfile.Parse(keys);
             if (global)
                 xml.Add(new XElement("Hotkeys", ReadSwitch(data, "global-f1") ??
-                    (bindings.Count > 0 && legacy.Value("Hotkeys") != "false")));
-            // Explicit empty entries preserve the fresh F1-only profile.
+                    (bindings.Count > 0 && legacy.Value("Hotkeys")?.Trim() is not ("false" or "0"))));
+            // Preserve explicit unbindings instead of reinstalling the legacy defaults.
             xml.Add(KeyFields.Select((name, i) => new XElement(name, keys[i])));
         }
         if (Include("pause-fullscreen"))
@@ -81,7 +81,7 @@ internal static class SettingsExport
             xml.Add(new XElement("FlyPinCaptureGuides", JsonSerializer.Serialize(CaptureGuideSettings.Read(data))));
         if (Include(ProfilePreferences.MouseFile, "CaptureDoubleClick", "CaptureMiddleClick"))
             xml.Add(new XElement("FlyPinSelectionMouse", JsonSerializer.Serialize(SelectionMouseSettings.Read(data))));
-        if (Include(ProfilePreferences.ToolbarFile, "CaptureTextButtons"))
+        if (Include(ProfilePreferences.ToolbarFile, "CaptureTextButtons", "CaptureCursor", "CaptureToolbarLayout"))
             xml.Add(new XElement("FlyPinRegionToolbar", RegionToolbarSettings.Read(data).Encode()));
         if (Include(ProfilePreferences.LongCaptureFile, "LongHorizontal", "LongTrimReverse", "LongIncludeCursor", "LongShortcuts"))
             xml.Add(new XElement("FlyPinLongCapture", JsonSerializer.Serialize(LongCaptureSettings.Read(data))));

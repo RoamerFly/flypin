@@ -169,7 +169,8 @@ public partial class SaveWindow : Window
             if (CropLayer.IsVisible && e.Key is Avalonia.Input.Key.Escape or Avalonia.Input.Key.Enter)
             {
                 e.Handled = true;
-                CancelCrop();
+                if (classicImageSave && e.Key == Avalonia.Input.Key.Enter) ApplyClassicCropOrCancel();
+                else CancelCrop();
                 return;
             }
             if (e.Key!=Avalonia.Input.Key.Escape || choosingLive==null || DesktopCapture.UsesPortal) return;
@@ -291,6 +292,7 @@ public partial class SaveWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            ResetBoard();
             ResetWorkbenchReview();
             selectionOcr?.Cancel();
             opening?.Cancel();
@@ -495,6 +497,7 @@ public partial class SaveWindow : Window
         channel.Listen(action => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
             if (action == DesktopAction.UnsupportedDocument) RejectDocuments();
             else if (PauseSharedScreen is { } pause) pause();
+            else if (action == DesktopAction.Open) RepeatLaunch();
             else ActivateDesktop(action);
         }), (files, pin) => Avalonia.Threading.Dispatcher.UIThread.Post(() => OpenDocuments(files, pin)));
         canReactivate = true;
@@ -615,8 +618,7 @@ public partial class SaveWindow : Window
             return;
         }
         if (questions == null) return;
-        if (questions.WindowState == WindowState.Minimized) questions.WindowState = WindowState.Normal;
-        questions.Activate();
+        questions.RestoreForeground();
     }
 
     private void DelayScreen(object? sender, RoutedEventArgs e) => ActivateDesktop(DesktopAction.Custom);
@@ -629,7 +631,15 @@ public partial class SaveWindow : Window
         if (capturing || closed) return;
         try
         {
-            if (await PrepareRecordingFolder(default)) await Capture(record: true);
+            if (!await PrepareRecordingFolder(default) || closed || capturing) return;
+            if (!workbench || DesktopCapture.UsesPortal || CurrentReviewAnchor() is not { Shape: null } anchor)
+            {
+                await Capture(record: true);
+                return;
+            }
+            var displays = DesktopCapture.Displays(Screens,false).Areas;
+            var target = ResolveRecordingAnchor(anchor, displays);
+            await Capture(fixture:target.Display, select:size => target.Region(size), record:true);
         }
         catch (OperationCanceledException) { Report("录屏选区已取消。"); }
         catch (Exception ex) { Report(ex.Message); }
@@ -702,12 +712,12 @@ public partial class SaveWindow : Window
             var sourceArea = plan?.Source(displays,current,ReviewAnchor.CurrentBackend);
             bool multiple = displays.Length > 1 && fixture == null && select == null;
             bool allowCombined = multiple && !OperatingSystem.IsMacOS() && !record && horizontal == null;
-            bool combined = allowCombined && plan == null && !DesktopCapture.UsesPortal &&
-                review == null && attachment == null;
+            bool combined = allowCombined && !DesktopCapture.UsesPortal && review == null && attachment == null &&
+                (sourceArea == null || !displays.Contains(sourceArea.Value));
             if (IsVisible) Hide();
             while (!closed)
             {
-                await Task.Delay(400, selection.Token);
+                await Task.Delay(request != null ? 100 : 400, selection.Token);
                 if (closed) return;
                 var display = sourceArea is PixelRect screen && displays.Contains(screen) ? screen : displays[current];
                 var area = review?.Fixed?.Resolve(displays) ?? fixture ?? sourceArea ?? (combined ? DesktopCapture.Combined(displays) : display);
@@ -730,7 +740,7 @@ public partial class SaveWindow : Window
                     ? await Task.Run(() => RegionHistory.Load(Portable.Data, space, horizontal == null), picker.Token) : null;
                 if (closed || picker.IsCancellationRequested) return;
                 CaptureShape? shape = review?.Fixed?.Shape is string encoded ? CaptureShape.Decode(encoded) : null;
-                using var layers = !record && horizontal == null && plan == null && review == null
+                using var layers = !record && horizontal == null && request?.Direct != true && review == null
                     ? new RegionPicker.Layers(command => pushLayer = command) : null;
                 bool quick = false;
                 PinMark[] annotations = [];
@@ -745,8 +755,8 @@ public partial class SaveWindow : Window
                         : anchor.Region(size) :
                     select == null ? await RegionPicker.Select(frame, display,
                     multiple && cast == null && plan == null ? step => change = step : null, allowCombined, combined, picker.Token, remembered,
-                    !record && horizontal == null && plan == null ? value => shape = value : null,
-                    !record && horizontal == null && cast == null && plan == null ? area : null, initial,plan?.LockRatio == true,layers,
+                    !record && horizontal == null && review == null ? value => shape = value : null,
+                    !record && horizontal == null && cast == null && review == null ? area : null, initial,plan?.LockRatio == true,layers,
                     layers != null && attachment == null ? () => quick = true : null,
                     action: ordinary ? value => selectedAction = value : null,
                     annotated: ordinary ? value => annotations = value : null,
@@ -804,7 +814,8 @@ public partial class SaveWindow : Window
                         await UseSelection(selectedFrame, area, r, horizontal, record, cast, space: space,
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
-                            directAction: selectedAction, marks: annotations, deliver: result => delivery = result);
+                            directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
+                            historyPage: layers?.HistoryPage);
                     }
                     else
                     {
@@ -848,7 +859,8 @@ public partial class SaveWindow : Window
 
     private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record, WindowCast? cast, bool windowsPattern = false,
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
-        RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null)
+        RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
+        RegionPicker.HistoryPageInfo? historyPage = null)
     {
         if (record)
         {
@@ -876,7 +888,7 @@ public partial class SaveWindow : Window
             part.Dispose();
             frame.Dispose();
             var result = await ScrollToolbar.Run(session, area, r, size,
-                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across, cast, archive);
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across, cast, archive, value => horizontal = value);
             if (result == null) return;
             captured = result;
             archive?.Save(ArchiveTrigger.Long, captured);
@@ -889,8 +901,12 @@ public partial class SaveWindow : Window
                 ReviewAnchor.CurrentBackend,shape?.Encode());
         }
         string? warning = request?.Remembered == false ? "未能记住自定义截图设置。" : null;
-        try { await Task.Run(() => LegacyReview.Archive(Portable.Data, captured, anchor, CancellationToken.None)); }
-        catch (Exception error) { warning += "自动保存或清理历史失败。" + error.Message; }
+        if (historyPage != null) anchor = historyPage.Anchor;
+        if (historyPage?.Edited != false)
+        {
+            try { await Task.Run(() => LegacyReview.Archive(Portable.Data, captured, anchor, CancellationToken.None)); }
+            catch (Exception error) { warning += "自动保存或清理历史失败。" + error.Message; }
+        }
         if (!nested && space != null)
         {
             try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(r) with { Shape = shape?.Encode() })); }
@@ -925,9 +941,9 @@ public partial class SaveWindow : Window
             {
                 PinMark[] layers = shape == null && marks is { Length: > 0 } && marks.All(m => m.Valid(r.Size))
                     ? marks : [];
-                var position = SelectionBounds(area, new PixelSize(frame.Width, frame.Height), r);
+                var position = historyPage?.Bounds ?? SelectionBounds(area, new PixelSize(frame.Width, frame.Height), r);
                 var raw = layers.Length == 0 ? null : part.Copy() ?? throw new IOException("无法复制标注原图。");
-                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor));
+                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor, historyPage?.Note));
             }
             catch { captured.Dispose(); throw; }
             if (warning != null) Report(warning);
@@ -988,6 +1004,7 @@ public partial class SaveWindow : Window
 
     private void SetSource(SKBitmap bitmap, bool? horizontal = null, ReviewAnchor? anchor = null)
     {
+        ResetBoard();
         ResetWorkbenchReview();
         selectionOcr?.Cancel();
         currentArchive = null;
@@ -1225,9 +1242,16 @@ public partial class SaveWindow : Window
         {
             var export = PrepareImage();
             ArchiveCurrent(ArchiveTrigger.Save);
-            bool available = await FolderAvailable(export.Folder, probe: probe);
-            if (closed) return;
-            if (!available) throw MissingDestination(export.Folder);
+            if (classicImageSave && probe == null && !FolderComparer.Equals(missingPlace, export.Folder))
+            {
+                if (!await EnsureRequestedSaveFolder(export.Folder) || closed) return;
+            }
+            else
+            {
+                bool available = await FolderAvailable(export.Folder, probe: probe);
+                if (closed) return;
+                if (!available) throw MissingDestination(export.Folder);
+            }
             try
             {
                 var existing = await Task.Run(() => InspectExisting(export.Path));
@@ -1263,7 +1287,7 @@ public partial class SaveWindow : Window
             savingImage = false;
             bool exit = (closeAfterWrite || pinExport) && saved;
             closeAfterWrite = false;
-            if (!closed) Save.Content = "保存";
+            if (!closed) Save.Content = classicImageSave ? "保存图片" : "保存";
             if (exit && !closed) Close();
         }
     }

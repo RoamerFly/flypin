@@ -21,7 +21,7 @@ internal sealed partial class OcrWindow : Window
     private readonly Button repairOcr = new() { Content = "检查与修复组件", IsVisible = false };
     private readonly Button retryOcr = new() { Content = "原方向重试", IsVisible = false };
     private bool retryTable;
-    private readonly Button rotate = new() { Content = "旋转 90° 重识别" };
+    private readonly Button rotate = new() { Content = "右转 90° 重识" };
     private readonly Button copy = new() { Content = "复制文字", IsEnabled = false };
     private readonly CheckBox autoCopy = new() { Content = "识别后自动复制" };
     private readonly CancellationTokenSource lifetime = new();
@@ -38,14 +38,16 @@ internal sealed partial class OcrWindow : Window
         image = snapshot;
         selectionPreview = fromSelection;
         rotation = turns;
-        Title = "FlyPin · 识别文字";
-        Width = 700;
-        Height = 430;
+        DesktopTheme.StyleDialog(this);
+        Title = fromSelection ? "识别文字" : "图片转文字";
+        Topmost = fromSelection;
+        Width = fromSelection ? 572 : 610;
+        Height = fromSelection ? 315 : 430;
         MinWidth = 380;
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var root = new Grid { Margin = new Thickness(20), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 14 };
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var root = new Grid { Margin = new Thickness(10), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 8 };
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = fromSelection ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         var tools = new Button { Content = "翻译与提取", HotKey = new KeyGesture(Key.L, KeyModifiers.Control) };
         tools.Click += (_, _) => OpenLanguageTools();
         var speak = new Button { Content = "朗读" };
@@ -65,39 +67,54 @@ internal sealed partial class OcrWindow : Window
             if (!closed && Reading.IsCompleted && retryOcr.IsVisible)
                 Reading = retryTable ? RecognizeTable() : Recognize();
         };
-        actions.Children.Add(repairOcr);
-        actions.Children.Add(retryOcr);
-        actions.Children.Add(speak);
-        actions.Children.Add(tools);
         copy.Classes.Add("accent");
+        copy.Width = 104;
         table.Click += (_, _) => Reading = RecognizeTable();
-        actions.Children.Add(table);
-        actions.Children.Add(rotate);
-        actions.Children.Add(TextExportButton());
-        actions.Children.Add(copy);
-        foreach (var action in actions.Children) action.Margin = new Thickness(4, 3);
-        SaveWindow.ConfigureEditor(editor);
-        Grid.SetRow(editor, 1);
-        Grid.SetRow(actions, 2);
+        var extra = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        extra.Children.Add(repairOcr);
+        extra.Children.Add(retryOcr);
         if (fromSelection)
         {
-            autoCopy.Content = "下次选区直接复制";
+            copy.Content = "复制";
+            autoCopy.Content = "下次直接复制文本";
             autoCopy.IsChecked = direct;
-            ToolTip.SetTip(autoCopy, "点击复制文字成功后，记住这里的选择。仅影响从选区启动的识字。");
+            ToolTip.SetTip(autoCopy, "复制成功后记住选择，仅影响从选区启动的识字。");
+            format.SelectionChanged += (_, _) => editor.Text = LayoutText(scanned, format.SelectedIndex == 1);
+            actions.Children.Add(autoCopy);
+            actions.Children.Add(format);
+            actions.Children.Add(copy);
         }
-        else ToolTip.SetTip(autoCopy, "仅本窗口生效。识别或旋转重识完成后复制全文，仍可继续校对。");
-        var header = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 10, Children = { status, autoCopy } };
-        Grid.SetColumn(autoCopy, 1);
+        else
+        {
+            ToolTip.SetTip(autoCopy, "本窗口识别完成后自动复制全文。");
+            var advanced = new Button { Content = "更多" };
+            var flyout = new Flyout { Content = new StackPanel { Spacing = 5, Children = { autoCopy, speak, tools, table } } };
+            advanced.Flyout = flyout;
+            extra.Children.Add(advanced);
+            actions.Children.Add(copy);
+            actions.Children.Add(TextExportButton());
+            actions.Children.Add(left);
+            actions.Children.Add(rotate);
+            left.Click += (_, _) => { rotation = (rotation + 3) % 4; Reading = Recognize(); };
+        }
+        foreach (var action in actions.Children) { action.Margin = new Thickness(4, 3); action.Height = 37; }
+        SaveWindow.ConfigureEditor(editor);
+        var body = new Grid { Children = { editor } };
+        Grid.SetRow(body, 1);
+        Grid.SetRow(actions, 2);
+        var header = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { status, extra } };
+        Grid.SetColumn(extra, 1);
         status.VerticalAlignment = VerticalAlignment.Center;
         root.Children.Add(header);
-        root.Children.Add(editor);
+        root.Children.Add(body);
         root.Children.Add(actions);
         Content = root;
+        Opened += (_, _) => CompareSource(body);
         if (recovered == null) Opened += (_, _) => Reading = Recognize();
         else
         {
             // Never run recognition twice after a failed clipboard write.
-            editor.Text = recovered;
+            SetScanned(recovered);
             status.Text = problem;
             if (readFailed) ShowReadFailure(problem ?? "识别未完成。");
             RefreshTextActions();
@@ -105,6 +122,7 @@ internal sealed partial class OcrWindow : Window
         Closed += async (_, _) => {
             closed = true;
             lifetime.Cancel();
+            comparison?.Dispose();
             await Reading;
             lifetime.Dispose();
             image.Dispose();
@@ -145,6 +163,7 @@ internal sealed partial class OcrWindow : Window
         if (retryOcr.IsVisible)
             retryOcr.Content = retryTable ? "重试表格识别" : Result.Length == 0 ? "原方向重试" : "重新识别并替换文字";
         copy.IsEnabled = !editor.IsReadOnly && !string.IsNullOrWhiteSpace(Result);
+        format.IsEnabled = copy.IsEnabled;
         exportText.IsEnabled = copy.IsEnabled && !exportingText;
     }
 
@@ -180,7 +199,7 @@ internal sealed partial class OcrWindow : Window
     {
         retryOcr.IsVisible = repairOcr.IsVisible = false;
         status.Text = "正在本机识别中英文…";
-        table.IsEnabled = rotate.IsEnabled = copy.IsEnabled = exportText.IsEnabled = false;
+        table.IsEnabled = left.IsEnabled = rotate.IsEnabled = copy.IsEnabled = exportText.IsEnabled = format.IsEnabled = false;
         editor.IsReadOnly = true;
         try
         {
@@ -189,9 +208,10 @@ internal sealed partial class OcrWindow : Window
                 if (!closed) status.Text = $"正在本机识别长图，第 {part} / {count} 段…";
             });
             if (closed) return;
-            editor.Text = text;
+            SetScanned(text);
             status.Text = text.Length == 0 ? "未识别到文字，可旋转图片后重试。" : $"已离线识别 {text.Length} 个字符，可直接修改。";
-            if (!selectionPreview && autoCopy.IsChecked == true && !string.IsNullOrWhiteSpace(text)) await CopyText(text);
+            if (!selectionPreview && (copyLong || autoCopy.IsChecked == true) && !string.IsNullOrWhiteSpace(text) &&
+                await CopyText(text) && copyLong && !closed) Close();
         }
         catch (OperationCanceledException) when (closed) { }
         catch (Exception ex) { ShowReadFailure(ex.Message); }
@@ -200,7 +220,7 @@ internal sealed partial class OcrWindow : Window
             if (!closed)
             {
                 editor.IsReadOnly = false;
-                table.IsEnabled = rotate.IsEnabled = true;
+                table.IsEnabled = left.IsEnabled = rotate.IsEnabled = true;
                 RefreshTextActions();
             }
         }

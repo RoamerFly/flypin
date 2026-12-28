@@ -11,11 +11,12 @@ public partial class SaveWindow
 {
     private sealed partial class PreferenceEditor
     {
+        private bool loadedFromXml;
         private static readonly string[] PreferenceKeys =
             ["CaptureKey", "PinKey", "DelayKey", "RestoreKey", "ClosePinsKey", "CopyKey"];
 
         // Standalone XML is deliberately an allowlist. Do not serialize the
-        // view model, login registrations, cleanup policies, or AI instructions.
+        // view model, login registrations, service credentials, or AI instructions.
         private byte[] ExportDraft()
         {
             if (pendingColor != null) throw new InvalidDataException("请检查标注颜色。");
@@ -24,6 +25,26 @@ public partial class SaveWindow
             var plan = draft.Plan;
             var root = new XElement("Preferences",
                 new XElement("Theme", draft.Theme switch { 1 => "Light", 2 => "Dark", _ => "System" }),
+                new XElement("SaveFolder", draft.SaveFolder),
+                new XElement("RestoreSession", draft.Pins.RestoreSession), new XElement("ConfirmPinClose", draft.Pins.ConfirmPinClose),
+                new XElement("CheckUpdatesOnStartup", draft.Updates),
+                new XElement("AutoSave", draft.Archive.Enabled), new XElement("AutoOverwrite", draft.Archive.Overwrite),
+                new XElement("AutoName", draft.Archive.Template), new XElement("AutoFolder", draft.Archive.Folder),
+                new XElement("AutoEvents", draft.Archive.Triggers.ToString().Replace(", ", " ")),
+                new XElement("AutoClean", draft.Archive.KeepDays > 0),
+                new XElement("AutoCleanDays", draft.Archive.KeepDays == 0 ? 7 : draft.Archive.KeepDays),
+                new XElement("YoudaoLanguage", draft.Translation.LanguageCode),
+                new XElement("CustomTranslation", draft.Translation.Custom),
+                new XElement("CaptureCursor", draft.Toolbar.IncludeCursor), new XElement("CaptureTextButtons", draft.Toolbar.TextButtons),
+                new XElement("CaptureToolbarLayout", draft.Toolbar.LegacyLayout()),
+                new XElement("CaptureDoubleClick", draft.Mouse.DoubleClick), new XElement("CaptureMiddleClick", draft.Mouse.MiddleClick),
+                new XElement("LongHorizontal", draft.Scroll.LongHorizontal), new XElement("LongTrimReverse", draft.Scroll.LongTrimReverse),
+                new XElement("LongIncludeCursor", draft.Scroll.LongIncludeCursor), new XElement("LongShortcuts", draft.Scroll.LongShortcuts),
+                new XElement("GuideMode", draft.Guides.GuideMode), new XElement("GuideCursor", draft.Guides.GuideCursor),
+                new XElement("GuideCenter", draft.Guides.GuideCenter), new XElement("GuideEdges", draft.Guides.GuideEdges),
+                new XElement("GuideThirds", draft.Guides.GuideThirds), new XElement("GuideMagnifier", draft.Guides.GuideMagnifier),
+                new XElement("MagnifierZoom", draft.Guides.MagnifierZoom), new XElement("CaptureDetectElements", draft.Guides.CaptureDetectElements),
+                new XElement("NestedCaptureCursor", draft.Guides.NestedCaptureCursor),
                 new XElement("CloseToTray", draft.Tray), new XElement("Hotkeys", draft.Global),
                 new XElement("PauseFullscreen", draft.Pause), new XElement("OcrDirectCopy", draft.OcrCopy),
                 new XElement(ProfilePreferences.DisplayPrivacyField, draft.Privacy),
@@ -65,6 +86,7 @@ public partial class SaveWindow
             var next = draft.Copy();
             await Task.Run(() => LoadDraft(input, next));
             draft = next;
+            loadedFromXml = true;
             pendingColor = null;
             Display("系统");
             Feedback("已载入草稿，请核对快捷键、截图与保存选项，点击应用设置后生效。");
@@ -97,14 +119,67 @@ public partial class SaveWindow
                 if (value is < 20 or > 100) throw new InvalidDataException("贴图不透明度应为 20–100%。");
                 next.Pins = next.Pins with { PinOpacity = value };
             }
-            if (files.Count == 0 && before == next.Look && Field("DoubleClickPin") == null && Field("PinOpacity") == null)
+            bool FlagOr(string name, bool fallback) => Field(name) is string s ? XmlConvert.ToBoolean(s.Trim()) : fallback;
+            string FolderOr(string name, string fallback)
+            {
+                if (Field(name) is not string text) return fallback;
+                if (text.Length > 4096 || text.Any(char.IsControl) || text.Contains("://", StringComparison.Ordinal))
+                    throw new InvalidDataException("导入目录无效。");
+                return text;
+            }
+            var guideNames = new[] { "GuideMode", "GuideCursor", "GuideCenter", "GuideEdges", "GuideThirds",
+                "GuideMagnifier", "MagnifierZoom", "CaptureDetectElements", "NestedCaptureCursor" };
+            var mouseNames = new[] { "CaptureDoubleClick", "CaptureMiddleClick" };
+            var toolbarNames = new[] { "CaptureTextButtons", "CaptureToolbarLayout", "CaptureCursor" };
+            var longNames = new[] { "LongHorizontal", "LongTrimReverse", "LongIncludeCursor", "LongShortcuts" };
+            var legacy = new XElement("Preferences");
+            bool Include(string[] names)
+            {
+                bool included = false;
+                foreach (string name in names)
+                    if (Field(name) is string value) { legacy.Add(new XElement(name, value)); included = true; }
+                return included;
+            }
+            bool guide = Include(guideNames), mouse = Include(mouseNames), toolbar = Include(toolbarNames), scroll = Include(longNames);
+            string[] supplemental = ["DoubleClickPin", "PinOpacity", "RestoreSession", "ConfirmPinClose", "SaveFolder",
+                "CheckUpdatesOnStartup", "AutoSave", "AutoName", "AutoFolder", "AutoEvents", "AutoOverwrite",
+                "AutoClean", "AutoCleanDays", "YoudaoLanguage", "CustomTranslation", "Animations", "EditorSky", "InkArgb", "ArrowWidth",
+                "BoxWidth", "PenWidth", "MosaicSize", "TextPixels", "FeedbackFormat"];
+            if (files.Count == 0 && !legacy.HasElements && !supplemental.Any(k => Field(k) != null))
                 throw new InvalidDataException("文件中没有可导入的常用设置。");
+            next.Pins = next.Pins with
+            {
+                RestoreSession = FlagOr("RestoreSession", next.Pins.RestoreSession),
+                ConfirmPinClose = FlagOr("ConfirmPinClose", next.Pins.ConfirmPinClose)
+            };
+            next.Updates = FlagOr("CheckUpdatesOnStartup", next.Updates);
+            next.SaveFolder = FolderOr("SaveFolder", next.SaveFolder);
+            if (Field("YoudaoLanguage") is string code) next.Translation = next.Translation.WithLanguage(code);
+            next.Translation = next.Translation with { Custom = FlagOr("CustomTranslation", next.Translation.Custom) };
+            var archive = next.Archive;
+            var flags = archive.Triggers;
+            if (Field("AutoEvents") is string list)
+            {
+                string names = string.Join(',', list.Replace(',', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                if (!Enum.TryParse(names, out flags) || (flags & ~ArchiveTrigger.All) != 0)
+                    throw new InvalidDataException("自动保存操作无效。");
+            }
+            int days = Field("AutoCleanDays") is string count ? XmlConvert.ToInt32(count) : Math.Max(1, archive.KeepDays);
+            bool cleanup = FlagOr("AutoClean", archive.KeepDays > 0);
+            if (cleanup && days is < 1 or > 365) throw new InvalidDataException("自动清理天数应为 1 到 365。");
+            next.Archive = archive with
+            {
+                Enabled = FlagOr("AutoSave", archive.Enabled), Overwrite = FlagOr("AutoOverwrite", archive.Overwrite),
+                Folder = FolderOr("AutoFolder", archive.Folder), Template = Field("AutoName") ?? archive.Template,
+                Triggers = flags, KeepDays = cleanup ? days : 0
+            };
 
             // Readers only see fixed filenames from the checked projection.
             var temp = Directory.CreateTempSubdirectory("FlyPin-settings-");
             string path = temp.FullName;
             try
             {
+                if (legacy.HasElements) legacy.Save(Path.Combine(path, "settings.xml"));
                 foreach (var (name, bytes) in files) File.WriteAllBytes(Path.Combine(path, name), bytes);
                 bool Flag(string key, bool previous) => files.TryGetValue(key, out var bytes) ? bytes[0] == '1' : previous;
                 next.Global = Flag("global-f1", next.Global);
@@ -118,10 +193,10 @@ public partial class SaveWindow
                 if (files.ContainsKey(HistoryLimits.LimitFile(false))) next.History = HistoryLimits.Read(path);
                 if (files.ContainsKey(HistoryLimits.LimitFile(true))) next.Regions = HistoryLimits.Read(path, true);
                 if (files.ContainsKey("capture-setup.json")) next.Plan = CapturePlan.Read(path);
-                if (files.ContainsKey(ProfilePreferences.GuideFile)) next.Guides = CaptureGuideSettings.Read(path);
-                if (files.ContainsKey(ProfilePreferences.MouseFile)) next.Mouse = SelectionMouseSettings.Read(path);
-                if (files.ContainsKey(ProfilePreferences.ToolbarFile)) next.Toolbar = RegionToolbarSettings.Read(path);
-                if (files.ContainsKey(ProfilePreferences.LongCaptureFile)) next.Scroll = LongCaptureSettings.Read(path);
+                if (guide || files.ContainsKey(ProfilePreferences.GuideFile)) next.Guides = CaptureGuideSettings.Read(path);
+                if (mouse || files.ContainsKey(ProfilePreferences.MouseFile)) next.Mouse = SelectionMouseSettings.Read(path);
+                if (toolbar || files.ContainsKey(ProfilePreferences.ToolbarFile)) next.Toolbar = RegionToolbarSettings.Read(path);
+                if (scroll || files.ContainsKey(ProfilePreferences.LongCaptureFile)) next.Scroll = LongCaptureSettings.Read(path);
                 if (files.TryGetValue("quick-save.json", out var quick))
                     next.Quick = JsonSerializer.Deserialize<QuickOptions>(quick) ?? throw new InvalidDataException("快速保存配置为空。");
                 if (files.ContainsKey(ShortcutProfile.FileName))
@@ -134,6 +209,7 @@ public partial class SaveWindow
             }
             finally
             {
+                File.Delete(Path.Combine(path, "settings.xml"));
                 foreach (string file in files.Keys) File.Delete(Path.Combine(path, file));
                 temp.Delete();
             }

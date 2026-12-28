@@ -34,7 +34,8 @@
     </Style>
   </Window.Styles>
   <Grid Margin="12" RowDefinitions="46,28,58,*,28,47,54,42">
-    <Border Background="{DynamicResource FlyPinChatQuestion}" CornerRadius="10" Padding="12,4,8,4">
+    <local:AuroraSky/>
+    <Border Padding="12,4,8,4">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
         <TextBlock Text="截图问答" VerticalAlignment="Center" FontWeight="SemiBold"/>
         <TextBlock x:Name="Destination" Grid.Column="1" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}"
@@ -77,6 +78,7 @@
              PlaceholderText="补充问题，Enter 发送，Shift + Enter 换行" AutomationProperties.Name="补充问题"/>
     <Grid Grid.Row="7" Classes="footer" ColumnDefinitions="80,*,108,92">
       <Button x:Name="Reset" Click="StartOver">新对话</Button>
+      <Button Grid.Column="1" x:Name="PasteDraft" Click="PasteFollowup" IsVisible="False">粘贴</Button>
       <Button Grid.Column="2" x:Name="Again" Click="ContinueCapture" ToolTip.Tip="继续截图  F1">继续截图</Button>
       <Button Grid.Column="3" x:Name="Send" Click="Submit" Background="{DynamicResource FlyPinMint}"
               Foreground="{DynamicResource FlyPinAccentText}" FontWeight="SemiBold">发送</Button>

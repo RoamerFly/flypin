@@ -20,16 +20,9 @@ internal static class FileManagerIntegration
         {
             if (OperatingSystem.IsMacOS())
                 return MacDeclaresImages() ? (true, MacNotice) : (false, "请使用支持图片打开方式的 FlyPin.app。");
+            // This is an optional image-only pin command. A distribution's
+            // general handler also opens videos and documents; leave it intact.
             bool registered = Registration(null);
-            if (!registered && OperatingSystem.IsLinux() &&
-                Environment.ProcessPath is "/opt/flypin/FlyPin.Save" or "/usr/bin/flypin")
-            {
-                // The distribution owns this entry. Never shadow it with a
-                // second .desktop file or remove it from a user preference.
-                const string desktop = "/usr/share/applications/flypin.desktop";
-                if (File.Exists(desktop) && File.ReadLines(desktop).Contains("Exec=/usr/bin/flypin %F"))
-                    return (true, "此入口由系统安装包提供。默认应用可在文件管理器中选择。");
-            }
             return (registered, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
@@ -73,7 +66,7 @@ internal static class FileManagerIntegration
     [SupportedOSPlatform("windows")]
     private static bool Windows(string exe, bool? enabled)
     {
-        string expected = FileAction.Windows(exe);
+        string expected = FileAction.Windows(exe, pin: true);
         string icon = $"\"{exe}\",0";
         const string key = FileAction.WindowsKey;
         using var existing = Registry.CurrentUser.OpenSubKey(key, writable: enabled == false);
@@ -85,10 +78,12 @@ internal static class FileManagerIntegration
             using (var command = existing.OpenSubKey("command"))
             {
                 if (existing.ValueCount != 4 || existing.SubKeyCount != 1 ||
-                    !Match(existing, "Owner", exe) || !Match(existing, "", FileAction.WindowsLabel) ||
+                    !Match(existing, "Owner", exe) ||
                     !Match(existing, "Icon", icon) || !Match(existing, "MultiSelectModel", "Single") ||
                     command == null || command.ValueCount != 1 || command.SubKeyCount != 0 ||
-                    !Match(command, "", expected)) throw new IOException(Conflict);
+                    !(Match(existing, "", FileAction.WindowsLabel) && Match(command, "", expected) ||
+                      Match(existing, "", FileAction.PreviousWindowsLabel) && Match(command, "", FileAction.Windows(exe))))
+                    throw new IOException(Conflict);
             }
             if (enabled != false) return true;
             existing.DeleteSubKey("command");
@@ -148,16 +143,19 @@ internal static class FileManagerIntegration
         }
         string folder = Path.Combine(data, "applications");
         var entry = new FileInfo(Path.Combine(folder, FileAction.DesktopName));
-        byte[] contents = Encoding.UTF8.GetBytes(FileAction.Linux(exe));
+        byte[] contents = Encoding.UTF8.GetBytes(FileAction.Linux(exe, pin: true));
         if (entry.LinkTarget != null || Directory.Exists(entry.FullName)) throw new IOException(Conflict);
         if (entry.Exists)
         {
             // Recognize the old single-file command for this binary only.
             // An edited entry or a different installation still owns its file.
             var legacy = Encoding.UTF8.GetBytes(FileAction.Linux(exe, legacy: true));
-            if (entry.Length != contents.Length && entry.Length != legacy.Length) throw new IOException(Conflict);
+            var previous = Encoding.UTF8.GetBytes(FileAction.Linux(exe));
+            if (entry.Length != contents.Length && entry.Length != legacy.Length && entry.Length != previous.Length)
+                throw new IOException(Conflict);
             var current = File.ReadAllBytes(entry.FullName).AsSpan();
-            if (!current.SequenceEqual(contents) && !current.SequenceEqual(legacy)) throw new IOException(Conflict);
+            if (!current.SequenceEqual(contents) && !current.SequenceEqual(legacy) && !current.SequenceEqual(previous))
+                throw new IOException(Conflict);
             if (enabled != false) return true;
             entry.Delete();
         }

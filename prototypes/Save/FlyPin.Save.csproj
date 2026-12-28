@@ -15,6 +15,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
     <EmbeddedResource Include="../../assets/recorder.html" LogicalName="FlyPin.Recorder.html" />
+    <EmbeddedResource Include="../../assets/aurora-night.jpg" LogicalName="FlyPin.Night.jpg" />
     <EmbeddedResource Include="../../assets/flypin.png" LogicalName="FlyPin.Tray.png" />
     <Compile Include="../../TableGrid.cs" />
     <Compile Include="../../CapturePrivacy.cs" />
@@ -28,6 +29,7 @@
     <Compile Include="../../ImageSaveHistory.cs" />
     <ProjectReference Include="../../src/FlyPin.Core/FlyPin.Core.csproj" />
     <Compile Include="../Recording/CameraDevices.cs" />
+    <Compile Include="../Recording/RecordingInkTrack.cs" />
   </ItemGroup>
   <Target Name="IncludeLinuxWindowRules" AfterTargets="Publish"
           Condition="$(RuntimeIdentifier.StartsWith('linux-'))">

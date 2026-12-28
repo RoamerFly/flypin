@@ -29,7 +29,13 @@ public partial class SaveWindow
         Hide();
         var recording = UseSelection(frame, new PixelRect(0, 0, 1280, 720),
             new PixelRect(40, 40, 320, 160), null, true, null, windowsPattern: true);
-        Window? Toolbar() => desktop.Windows.SingleOrDefault(w => w.Title == "FlyPin 区域录屏");
+        bool classic = Environment.GetEnvironmentVariable("FLYPIN_CHECK_CLASSIC_RECORD") == "1";
+        bool quick = Environment.GetEnvironmentVariable("FLYPIN_CHECK_QUICK_RECORD") == "1";
+        void Passed(string check)
+        {
+            if (classic || quick) File.AppendAllText(Path.Combine(folder,quick ? "classic-quick.txt" : "classic-record.txt"),"PASS " + check + "\n");
+        }
+        Window? Toolbar() => desktop.Windows.SingleOrDefault(w => w.Title is "FlyPin · 录屏" or "FlyPin · 快速 MP4");
         async Task<Button> Find(string text)
         {
             while (true)
@@ -38,13 +44,48 @@ public partial class SaveWindow
                 if (recording.IsCompleted) { await recording; throw new IOException("Early toolbar exit"); }
                 if (Toolbar() is not { IsVisible: true } bar) continue;
                 var button = bar.GetVisualDescendants().OfType<Button>()
-                    .SingleOrDefault(b => b.IsEnabled && b.Content as string == text);
+                    .SingleOrDefault(b => b.IsEffectivelyEnabled && b.Content as string == text);
                 if (button != null) return button;
             }
         }
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        var start = await Find("开始录制");
-        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_CUES") == "1")
+        var options = await ChooseRecordingFixture(desktop,recording,3,0,0,limit.Token);
+        var start = options.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "start");
+        if (quick)
+        {
+            options.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "quick").IsChecked = true;
+            options.ChooseQuickPath = () => Task.FromResult<string?>(Path.Combine(folder,"FlyPin_quick.mp4"));
+        }
+        Passed("455x365 options, devices off initially, independent monitor and mic");
+        bool cues = Environment.GetEnvironmentVariable("FLYPIN_TEST_CUES") == "1";
+        bool strokes = Environment.GetEnvironmentVariable("FLYPIN_TEST_INK") == "1";
+        if (cues) options.PreparePattern = PrepareCues;
+        else if (strokes) options.PreparePattern = PrepareInk;
+        Click(start);
+        if (quick)
+        {
+            var stop = await Find("停止并保存");
+            if (options.FastPath == null || Path.Exists(options.FastPath)) throw new IOException("Quick destination not chosen before recording");
+            Passed("quick path selected before recording");
+            await Task.Delay(1150,limit.Token);
+            Click(stop);
+            await recording.WaitAsync(limit.Token);
+            if (!File.Exists(options.FastPath) || Directory.EnumerateDirectories(folder,".FlyPin-*").Any() ||
+                desktop.Windows.OfType<VideoExportDialog>().Any() || Message.Text?.Contains(" · ") != true)
+                throw new IOException("Quick output or codec report missing");
+            Passed("direct MP4, no editor, cleanup. "+Message.Text);
+            return;
+        }
+        await Find("暂停");
+        if (Toolbar() is not { } bar || Math.Abs(bar.Width-446)>1 || Math.Abs(bar.Height-192)>1) throw new IOException("Wrong toolbar dimensions");
+        Passed("446x192 controls");
+        async Task Finish()
+        {
+            Click(await Find("停止并剪辑"));
+            await CheckRecordingEditor(desktop,recording,folder,limit.Token,classic);
+            await recording.WaitAsync(limit.Token);
+        }
+        async Task PrepareCues()
         {
             // Desktop coordinates on a second, 2x monitor. No real input is sampled.
             PixelPoint? Relative(int x) => DesktopCapture.RecordingClicks.Map(new(-800, 0, 800, 500),
@@ -59,14 +100,8 @@ public partial class SaveWindow
             Click(board.GetVisualDescendants().OfType<Button>()
                 .Single(b => b.Content as string == "插入按键提示"));
             board.Close();
-            Click(start);
-            await Find("暂停");
-            await Task.Delay(1780, limit.Token);
-            Click(await Find("保存"));
-            await recording.WaitAsync(limit.Token);
-            return;
         }
-        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_INK") == "1")
+        async Task PrepareInk()
         {
             // Test the toolbar and actual Skia layer. No OS pointer injection,
             // live audio routing or capture of the interactive desktop.
@@ -74,39 +109,64 @@ public partial class SaveWindow
             await Task.Delay(120, limit.Token);
             var board = desktop.Windows.OfType<RecordingInkBoard>().Single(w => w.IsVisible);
             void Press(string label) => Click(board.GetVisualDescendants().OfType<Button>()
-                .Single(b => b.IsEnabled && b.Content as string == label));
+                .Single(b => b.IsEffectivelyEnabled && b.Content as string == label));
             Press("矩形");
             board.AddStroke([new MarkPoint(40, 30), new MarkPoint(240, 125)]);
             Press("撤销");
             Press("重做");
             board.Close();
-            Toolbar()!.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsVisible).SelectedIndex = 3;
-            Click(start);
-            await Find("暂停");
-            await Task.Delay(820, limit.Token);
-            Click(await Find("保存"));
-            await recording.WaitAsync(limit.Token);
+        }
+        if (cues || strokes)
+        {
+            await Task.Delay(cues ? 1780 : 820, limit.Token);
+            await Finish();
             if (!EditLastRecording.IsVisible || Directory.EnumerateDirectories(folder, ".FlyPin-*").Any())
                 throw new IOException("Recording not offered to editor or unfinished overlay files");
             return;
         }
-        var audio = Toolbar()!.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsVisible);
-        if (audio.SelectedIndex != 0 || audio.Items[3]?.ToString() != "系统和麦克风")
-            throw new IOException("Unexpected default audio mode");
-        audio.SelectedIndex = 3;
-        Click(start);
-        await Find("暂停");
+        if (classic)
+        {
+            await Task.Delay(820,limit.Token);
+            async Task Restart(bool accept)
+            {
+                Click(await Find("重录"));
+                Window? question;
+                while ((question = desktop.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "重新录制")) == null)
+                    await Task.Delay(50,limit.Token);
+                Click(question.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == (accept ? "重录" : "取消")));
+                await Find("暂停");
+            }
+            var first = Directory.GetDirectories(folder,".FlyPin-*").Single();
+            await Restart(false);
+            if (!Directory.Exists(first)) throw new IOException("Cancelled restart removed the old recording");
+            Passed("cancel restart returns to recording and keeps previous clips");
+            await Task.Delay(770,limit.Token);
+            await Restart(true);
+            if (Directory.Exists(first) || Directory.GetDirectories(folder,".FlyPin-*").Length != 1)
+                throw new IOException("Confirmed restart did not replace the previous recording");
+            Passed("confirmed restart discards old fragments and resumes");
+            Click(await Find("矩形"));
+            var layer = desktop.Windows.OfType<RecordingInkBoard>().SingleOrDefault(w => w.IsVisible);
+            if (layer == null || layer.Position != new PixelPoint(40,40)) throw new IOException("Missing in-place annotation layer");
+            layer.AddStroke([new MarkPoint(40,30),new MarkPoint(240,125)]);
+            Click(await Find("撤销")); Click(await Find("重做"));
+            Click(await Find("操作桌面"));
+            if (layer.IsHitTestVisible || !layer.HasMarks) throw new IOException("Could not return to desktop");
+            Passed("in-place rectangle, undo, redo, desktop passthrough");
+        }
         await Task.Delay(1600);
         Click(await Find("暂停"));
-        Click(await Find("继续录制"));
+        Click(await Find("继续"));
         await Find("暂停");
         await Task.Delay(1600);
-        Click(await Find("保存"));
-        await recording.WaitAsync(limit.Token);
+        Passed("pause/resume");
+        await Finish();
+        Passed("stop directly to 680x500 editor, preview, six speeds, discard cancel, PgDn/PgUp, trim/speed, time and progress export");
         Show();
         string file = Directory.GetFiles(folder, "FlyPin_*.mp4").Single();
         if (Toolbar() != null || Directory.EnumerateDirectories(folder, ".FlyPin-*").Any() ||
             Message.Text != "已保存   " + Path.GetFileName(file))
             throw new IOException("Recording output or toolbar cleanup failed");
+        Passed("recording session cleaned, output reported");
     }
 }

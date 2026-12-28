@@ -437,6 +437,7 @@ internal sealed partial class PinWindow
             Add("曲线",()=>ChooseTool(PinTool.Curve))];
         ToolTip.SetTip(tools[(int)PinTool.Polyline],"L · 单击加点，双击、右键或 Enter 完成，退格撤点");
         ToolTip.SetTip(tools[(int)PinTool.Curve],"B · 单击加点，双击、右键或 Enter 完成，退格撤点");
+        if (editingForSave) Add("忽略差异",()=>ChooseTool(PinTool.Ignore));
         var arrow=Add("",NextArrowStyle);
         ToolTip.SetTip(arrow,"切换实心、线形或双向箭头");
         var sequence=Add("",()=>{ numberStyle=(numberStyle+1)%3; UpdateStyle(false); });

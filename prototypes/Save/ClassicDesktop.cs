@@ -51,13 +51,29 @@ public partial class SaveWindow
     {
         if (workbench) return;
         workbench = true;
+        // The editing surface never inherits a lossy format from the most recent export.
+        Format.SelectedIndex = 0;
         Title = "FlyPin · 截图与复拍";
         MinWidth = 730; MinHeight = 525;
         Width = 1030; Height = 700;
         var root = new Grid { RowDefinitions = new("62,*,36"), ColumnDefinitions = new("182,*") };
+        var sky = Place(root, new AuroraSky { IsVisible = DesktopTheme.EditorSky }, span: 2);
+        Activated += (_, _) => sky.IsVisible = DesktopTheme.EditorSky;
         var header = Place(root, new Grid { ColumnDefinitions = new("Auto,*,156,76"), Margin = new(16,0,12,0),
             ColumnSpacing = 6 }, span: 2);
-        var brand = Place(header, ClassicText("FlyPin"));
+        var logo = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        using (var stream = typeof(SaveWindow).Assembly.GetManifestResourceStream("FlyPin.Tray.png"))
+        {
+            if (stream != null)
+            {
+                var icon = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 40);
+                logo.Children.Add(new Image { Source = icon, Width = 28, Height = 28 });
+                Closed += (_, _) => icon.Dispose();
+            }
+        }
+        var brand = ClassicText("FlyPin");
+        logo.Children.Add(brand);
+        Place(header,logo);
         brand.FontSize = 25; brand.FontWeight = FontWeight.Bold;
         Place(header, Info, 1);
         Info.HorizontalAlignment = HorizontalAlignment.Right;
@@ -88,14 +104,17 @@ public partial class SaveWindow
         Add("打印…", () => PrintImage(this, new RoutedEventArgs()));
         Add("识别图片文字", () => RecognizeText(this, new RoutedEventArgs()));
         Add("翻译图片", () => TranslateImage(this, new RoutedEventArgs()));
-        Add("公式 / 版面", () => TranslateImage(this, new RoutedEventArgs()));
+        Add("公式 / 版面", OpenClassicFormula);
+        Add("表格转 Excel", OpenClassicTable);
         Add("识别二维码 / 条码", () => ReadCode(this, new RoutedEventArgs()));
-        Add("长截图 / 录屏…", () => ShowMediaMenu(actions), false);
+        var media = actions.Children.Count;
+        Add("长截图 / 录屏…", () => ShowMediaMenu(actions.Children[media]));
         Add("多图拼接…", () => JoinImages(this, new RoutedEventArgs()), false);
         Add("保存为基准", () => SaveEditorBaseline(this, new RoutedEventArgs()));
         Add("打开上次基准", OpenLastBaseline, false);
         Add("复拍原位置", RetakeOriginal);
         Add("重新定位复拍", RelocateRetake);
+        Add("复制图文反馈", CopyWorkbenchFeedback);
         Add("对照复拍", ReopenComparison);
         Add("截图历史…", ShowReviewHistory, false);
         Add("打开图片…", () => ChooseImage(this, new RoutedEventArgs()), false);
@@ -105,16 +124,7 @@ public partial class SaveWindow
         Hint.Text = "按 F1 截图，或打开图片";
         Hint.DoubleTapped += (_, _) => ChooseImage(this, new RoutedEventArgs());
         var tools = Place(body, new WrapPanel { Margin = new(5,3) }, row: 1);
-        void Tool(string label, Action action)
-        {
-            var b = ClassicButton(label, action);
-            b.Margin = new Thickness(2);
-            tools.Children.Add(b);
-        }
-        Tool("编辑标注", () => EditImageInk(this, new RoutedEventArgs()));
-        Tool("保存可编辑副本", () => ExportImageInk(this, new RoutedEventArgs()));
-        Tool("适应窗口", () => ZoomPreview(null));
-        Tool("原始大小", () => ZoomPreview(1));
+        BindBoard(tools);
         var noteRow = Place(body, new Grid { ColumnDefinitions = new("45,*"), Margin = new(6,4) }, row: 2);
         Place(noteRow, ClassicText("备注"));
         workbenchNote = Place(noteRow, new TextBox { AcceptsReturn = true, MaxLength = 800 }, 1);
@@ -135,10 +145,12 @@ public partial class SaveWindow
             item.Click += (_, _) => action();
             menu.Items.Add(item);
         }
-        Add("长截图", () => ActivateEditor(true,false));
-        Add("横向长截图", () => ActivateEditor(true,true));
-        Add("录屏", () => RecordRegion(this,new RoutedEventArgs()));
-        Add("剪辑录屏…", () => OpenVideoEditor(null));
+        Add("向下滚动长截图", () => StartLongCapture(false));
+        Add("向右滚动长截图", () => StartLongCapture(true));
+        Add("网页录课…", () => OpenLessonRecorder(this,new RoutedEventArgs()));
+        Add("录制 MP4 / GIF / WebP", () => RecordRegion(this,new RoutedEventArgs()));
+        Add("实时窗口贴图", StartLive);
+        if (menu.Items[4] is MenuItem live) live.IsEnabled = LocalWindowCast.Supported;
         menu.Open(target);
     }
 
@@ -148,21 +160,56 @@ public partial class SaveWindow
         try
         {
             using var pixels = CurrentPixels() ?? throw new IOException("无法读取当前视图。");
-            await ShowImageSave(pixels, null, [], currentArchive);
+            await ShowImageSave(pixels, currentArchive);
         }
         catch (Exception error) { ShowDesktopError(error.Message); }
     }
 
-    internal void CheckDesktopAccess()
+    private static ReviewAnchor ResolveRecordingAnchor(ReviewAnchor anchor, PixelRect[] displays)
     {
-        if (tray == null) ActivateEditor(false);
+        // Wayland must obtain a new authorization. Never treat a previous
+        // window grant or unconfirmed screen position as a new recording.
+        if (anchor.Shape != null || anchor.Backend is "portal" or "window")
+            throw new IOException("请重新框选矩形录屏区域。");
+        var screen = anchor.Resolve(displays);
+        anchor.Region(anchor.Frame);
+        if (displays.Contains(screen)) return anchor;
+        var box = SelectionBounds(screen,anchor.Frame,anchor.Selection);
+        var monitor = displays.FirstOrDefault(d => d.Contains(box));
+        if (monitor.Width <= 0) throw new IOException("请在单个屏幕上重新框选录屏区域。");
+        return new ReviewAnchor(monitor, monitor.Size,
+            new PixelRect(box.X-monitor.X,box.Y-monitor.Y,box.Width,box.Height),anchor.Backend);
     }
 
-    internal async void ShowDesktopError(string message)
+    private bool launchNotice;
+    private async void RepeatLaunch()
+    {
+        if (closed || capturing || launchNotice) return;
+        if (CaptureDialog != null) { settingsCaptures.LastOrDefault().Dialog?.Activate(); return; }
+        if (tray == null || (OperatingSystem.IsLinux() && !await HasLinuxTrayHost()))
+        {
+            if (!closed && !capturing) ActivateEditor(false);
+            return;
+        }
+        if (closed || capturing || launchNotice) return;
+        launchNotice = true;
+        try { await ShowDesktopNotice("FlyPin 已在运行，可单击托盘图标截图。","FlyPin"); }
+        finally { launchNotice = false; }
+    }
+
+    internal async void CheckDesktopAccess()
+    {
+        if ((tray == null || (OperatingSystem.IsLinux() && !await HasLinuxTrayHost())) &&
+            !closed && !capturing && !IsVisible && CaptureDialog == null) ActivateEditor(false);
+    }
+
+    internal async void ShowDesktopError(string message) => await ShowDesktopNotice(message,"截图");
+
+    private async Task ShowDesktopNotice(string message, string title)
     {
         if (closed) return;
         Report(message);
-        var dialog = new Window { Title = "截图", Width = 410, SizeToContent = SizeToContent.Height,
+        var dialog = new Window { Title = title, Width = 410, SizeToContent = SizeToContent.Height,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var ok = ClassicButton("确定", () => dialog.Close(), true);
         ok.Width = 90; ok.HorizontalAlignment = HorizontalAlignment.Right;

@@ -40,13 +40,14 @@ internal sealed partial class BarcodeWindow : Window
     internal BarcodeWindow(SKImage image)
     {
         snapshot = image;
-        Title = "FlyPin · 二维码和条码";
-        Width = 480;
-        Height = 320;
+        DesktopTheme.StyleDialog(this);
+        Title = "条码内容";
+        Width = 460;
+        Height = 250;
         MinWidth = 340;
         MinHeight = 250;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var root = new Grid { Margin = new Thickness(18), RowSpacing = 12, RowDefinitions = new("Auto,Auto,*,Auto") };
+        var root = new Grid { Margin = new Thickness(10), RowSpacing = 8, RowDefinitions = new("Auto,Auto,*,Auto") };
         Grid.SetRow(status, 1);
         Grid.SetRow(text, 2);
         Grid.SetRow(copy, 3);

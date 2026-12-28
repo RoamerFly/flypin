@@ -290,6 +290,7 @@ internal sealed partial class RegionPicker
                         dc.DrawEllipse(Brushes.White,new Pen(InkAccent,1), Map(node.X,node.Y),3,3);
             }
         }
+        if (Browsing) return;
         dc.DrawGeometry(null, new Pen(InkAccent, 2), outline);
         foreach (var x in new[] { bounds.Left, bounds.Center.X, bounds.Right })
             foreach (var y in new[] { bounds.Top, bounds.Center.Y, bounds.Bottom })

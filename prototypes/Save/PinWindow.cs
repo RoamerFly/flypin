@@ -74,31 +74,41 @@ internal sealed partial class PinWindow : Window
                 catch (Exception ex) { report(ex.Message); }
             };
             read.Items.Add(recognize);
-            translate.Click += async (_, _) =>
+            async Task TranslateFrame(int? language = null)
             {
                 if (exiting || !IsVisible || !IsEnabled || !translate.IsEnabled) return;
                 translate.IsEnabled = false;
                 try
                 {
                     if (pen != null || cropping != null) throw new IOException("请先结束绘制或裁剪。");
-                    // Capture a fixed frame, even for a live or animated pin.
                     var png = Png();
-                    var host = SessionOwner;
-                    var dialog = new LanguageWindow("", () => SkiaSharp.SKBitmap.Decode(png)
-                        ?? throw new IOException("无法读取贴图快照。"), host, Archive);
-                    if (host != null) await host.ShowSettingsDialog(dialog, this);
-                    else await dialog.ShowDialog(this);
+                    if (SessionOwner is { } host) await host.TranslatePin(this, png, Archive, language);
+                    else
+                    {
+                        var dialog = new LanguageWindow("", () => SkiaSharp.SKBitmap.Decode(png)
+                            ?? throw new IOException("无法读取贴图快照。"), null, Archive);
+                        await dialog.ShowDialog(this);
+                    }
                 }
                 catch (Exception error) { if (!exiting) report("无法打开翻译与提取。" + error.Message); }
                 finally { if (!exiting) translate.IsEnabled = true; }
-            };
+            }
+            translate.Click += async (_, _) => await TranslateFrame();
+            var translationTarget = new MenuItem { Header = "翻译为" };
+            for (int i = 0; i < LanguageService.Names.Length; i++)
+            {
+                int index = i;
+                var item = new MenuItem { Header = LanguageService.Names[i] };
+                item.Click += async (_, _) => await TranslateFrame(index);
+                translationTarget.Items.Add(item);
+            }
             var barcode = new MenuItem { Header = "二维码 / 条码" };
             barcode.Click += (_, _) => {
                 try { new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(Png())).Show(this); }
                 catch (Exception ex) { report(ex.Message); }
             };
             read.Items.Add(barcode);
-            menu.AddRange([read,translate]);
+            menu.AddRange([read,translate,translationTarget]);
             stopLive.Click+=(_,_)=>StopLive();
             focusSource.Click+=(_,_)=>FocusSource();
             menu.Add(focusSource);
@@ -198,7 +208,11 @@ internal sealed partial class PinWindow : Window
             else if (EffectKey(e) || FileKey(e)) e.Handled = true;
             else if (e.Key == Key.Escape) { if (!locked) Close(); e.Handled = true; }
             else if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; PassThrough(); }
-            else if (e.Key == Key.C && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) { e.Handled = true; Copy(); }
+            else if (e.Key == Key.C && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+            {
+                e.Handled = true;
+                if (Translation is { Length: > 0 } text) CopyText(text); else Copy();
+            }
         };
         PositionChanged += (_, _) => ScheduleSave();
         debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
@@ -732,6 +746,28 @@ public partial class SaveWindow
 
     private void PinCurrent(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        if (workbench && source != null && suspended == null && rawCrop == null && rotation == 0 && !flipX && !flipY)
+        {
+            try
+            {
+                var image = CopyInkBase(uncropped ?? source);
+                PinWindow current;
+                try { current = new PinWindow(image,Report) { Archive = currentArchive }; }
+                catch { image.Dispose(); throw; }
+                try
+                {
+                    if (CurrentReviewAnchor() is { Backend: not ("portal" or "window") } anchor)
+                        current.PrepareSelection(SelectionBounds(anchor.Display,anchor.Frame,anchor.Selection),editorMarks);
+                    else current.PrepareLayers(editorMarks);
+                }
+                catch { current.ExitSession(false); throw; }
+                AddPin(current);
+                currentArchive?.Save(ArchiveTrigger.Pin,source);
+                Report("已贴出图片。空格继续标注，H 显隐标注。");
+            }
+            catch (Exception error) { Report(error.Message); }
+            return;
+        }
         if (preview == null || !Save.IsEnabled)
         {
             Report(loadingImage || rendering != null ? PendingPinNotice : "请先打开图片或截图。");

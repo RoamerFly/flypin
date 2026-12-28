@@ -141,6 +141,20 @@ public partial class SaveWindow
             pendingArchives++;
             try
             {
+                if (!workbench)
+                {
+                    // The standalone export editor still creates a history copy.
+                    // Its crop or redaction must not expose hidden source pixels.
+                    using var view = CurrentPixels() ?? throw new IOException("无法读取当前视图。");
+                    var taken = DateTime.Now;
+                    var info = new XElement("ReviewInfo",new XElement("Captured",taken),
+                        new XElement("Note",note),new XElement("Marks"));
+                    if (anchor != null) info.AddFirst(anchor.Xml());
+                    var entry = await Task.Run(() => LegacyReview.Store(Path.Combine(Portable.Data,"history"),
+                        taken,info,EditorInkRenderer.Png(view),null,CancellationToken.None));
+                    if (!closed) { Report("基准已保存到本机历史。"); baselineAdded?.Invoke(entry); }
+                    return;
+                }
                 var (seed,marks) = await BuildWorkbenchSeed(note);
                 if (closed || source != previous) return;
                 byte[]? repeat = rawCrop == null && rotation == 0 && !flipX && !flipY ? workbenchAfter : null;

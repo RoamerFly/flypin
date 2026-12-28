@@ -132,14 +132,15 @@ internal sealed record VideoPreview(double DurationSeconds, Bitmap Bitmap, doubl
     }
 
     internal static async Task<VideoPreview> ReadAsync(string path, double seconds, CancellationToken token,
-        double? knownDurationSeconds = null)
+        double? knownDurationSeconds = null, bool sessionClip = false, string? layer = null)
     {
         token.ThrowIfCancellationRequested();
         if (!double.IsFinite(seconds) || seconds < 0)
             throw new IOException("请选择有效的预览时间。");
         path = Path.GetFullPath(path);
         bool webm = Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase);
-        if ((!webm && !Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)) ||
+        if ((sessionClip ? !Path.GetExtension(path).Equals(".mkv", StringComparison.OrdinalIgnoreCase)
+                : !webm && !Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)) ||
             (OperatingSystem.IsWindows() && path.StartsWith(@"\\")) || !File.Exists(path))
             throw new IOException("请选择可读取的本地 MP4 或 WebM 文件。");
         string tool = Path.Combine(AppContext.BaseDirectory, "env", "bin",
@@ -155,7 +156,7 @@ internal sealed record VideoPreview(double DurationSeconds, Bitmap Bitmap, doubl
             ArgumentList = {
                 "-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
                 "-max_alloc", "268435456", "-filter_threads", "1",
-                "-protocol_whitelist", "file", "-f", webm ? "matroska" : "mov",
+                "-protocol_whitelist", "file", "-f", webm || sessionClip ? "matroska" : "mov",
                 "-threads", "1", "-max_pixels", "33554432"
             }
         };
@@ -164,11 +165,19 @@ internal sealed record VideoPreview(double DurationSeconds, Bitmap Bitmap, doubl
             start.ArgumentList.Add("-ss");
             start.ArgumentList.Add(position);
         }
+        start.ArgumentList.Add("-i");
+        start.ArgumentList.Add(path);
+        string filter = trim + $"scale={Width}:{Height}:force_original_aspect_ratio=decrease:force_divisible_by=2," +
+            $"pad={Width}:{Height}:(ow-iw)/2:(oh-ih)/2,setsar=1";
+        if (sessionClip && layer != null)
+        {
+            foreach (var arg in new[] { "-protocol_whitelist", "file", "-f", "png_pipe", "-max_pixels", "33554432",
+                "-i", layer, "-filter_complex", "[0:v]setpts=PTS-STARTPTS[base];[base][1:v]overlay," + filter + "[v]",
+                "-map", "[v]" }) start.ArgumentList.Add(arg);
+        }
+        else foreach (var arg in new[] { "-map", "0:V:0", "-vf", filter }) start.ArgumentList.Add(arg);
         foreach (var arg in new[] {
-                "-i", path,
-                "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1",
-                "-vf", trim + $"scale={Width}:{Height}:force_original_aspect_ratio=decrease:force_divisible_by=2," +
-                    $"pad={Width}:{Height}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                "-an", "-sn", "-dn", "-frames:v", "1",
                 "-threads", "1", "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"
             }) start.ArgumentList.Add(arg);
         start.Environment.Remove("FFREPORT");
@@ -203,7 +212,7 @@ internal sealed record VideoPreview(double DurationSeconds, Bitmap Bitmap, doubl
             {
                 var bitmap = new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Opaque, pin.AddrOfPinnedObject(),
                     new PixelSize(Width, Height), new Vector(96, 96), Stride);
-                return new VideoPreview(total, bitmap, duration.Result.Fps, frames);
+                return new VideoPreview(total, bitmap, sessionClip ? RecordingExport.Fps : duration.Result.Fps, frames);
             }
             finally { pin.Free(); }
         }

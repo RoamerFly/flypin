@@ -14,6 +14,10 @@ internal sealed class ScrollSession
 
     internal int Length => rows.Count;
     internal int Position => origin;
+    internal bool HasScrolled { get; private set; }
+    internal int Span => height;
+    internal int Cross => width;
+    internal bool Horizontal => horizontal;
 
     internal ScrollSession(SKBitmap first, bool horizontal)
     {
@@ -93,8 +97,36 @@ internal sealed class ScrollSession
         else if (beyond > 0)
             Replace(image, false, footer, footer + beyond);
         origin = Math.Max(0, start);
+        HasScrolled = true;
         signature = next;
         return delta;
+    }
+
+    // Live preview samples the stitch directly. Never allocate a full-size
+    // 32-megapixel export for each movement of the document.
+    internal SKBitmap Thumbnail(int maxWidth,int maxHeight)
+    {
+        int w = horizontal ? Length : width, h = horizontal ? width : Length;
+        double scale = Math.Min(1,Math.Min(maxWidth/(double)w, maxHeight/(double)h));
+        int xCount = Math.Max(1,(int)Math.Round(w*scale));
+        int yCount = Math.Max(1,(int)Math.Round(h*scale));
+        var result = new SKBitmap(xCount,yCount,SKColorType.Bgra8888,SKAlphaType.Premul);
+        var output = System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(result.GetPixelSpan());
+        var row = rows.First!;
+        int current = 0, along = horizontal ? xCount : yCount, across = horizontal ? yCount : xCount;
+        for (int i = 0; i < along; i++)
+        {
+            int sample = (int)((i+.5)*Length/along);
+            while (current < sample) { row = row.Next!; current++; }
+            var pixels = System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(row.Value.AsSpan());
+            for (int j = 0; j < across; j++)
+            {
+                int p = (int)((j+.5)*width/across);
+                output[horizontal ? j*xCount+i : i*xCount+j] = pixels[horizontal ? width-1-p : p];
+            }
+        }
+        result.NotifyPixelsChanged();
+        return result;
     }
 
     internal SKBitmap Finish()

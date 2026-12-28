@@ -41,6 +41,7 @@ internal sealed partial class RegionPicker
             {
                 parent.frameControls = this;
                 pointer = SampleCursor(desktop,source);
+                if (parent.toolbar.IncludeCursor) ToggleCursor(persist: false);
             }
         }
 
@@ -91,10 +92,21 @@ internal sealed partial class RegionPicker
             finally { overlay?.Dispose(); }
         }
 
-        internal void ToggleCursor()
+        internal void ToggleCursor(bool persist = true)
         {
             if (Busy || disposed || parent.frameControls == null) return;
-            try { Show(clean ?? source,pointer,!IncludesCursor); }
+            try
+            {
+                var current = IncludesCursor;
+                var next = parent.toolbar with { IncludeCursor = !current };
+                Show(clean ?? source,pointer,!current);
+                if (persist)
+                {
+                    try { next.Store(Portable.Data); }
+                    catch { Show(clean ?? source,pointer,current); throw; }
+                    parent.toolbar = next;
+                }
+            }
             catch (Exception ex)
             {
                 parent.layerWarning = ex.Message;

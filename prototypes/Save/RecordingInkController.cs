@@ -91,8 +91,8 @@ internal sealed class RecordingInkController : IDisposable
         return null;
     }
 
-    // The previous worker has sealed its recording. Keep that directory intact
-    // for Recovery, but don't carry its queued prompts, drawings or undo stack.
+    // Called only after discarding the previous take. Reset the ink timeline,
+    // queued prompts and undo stack before opening the next worker.
     internal void Retake(string next)
     {
         Hide();

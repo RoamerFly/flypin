@@ -6,6 +6,11 @@ public partial class SaveWindow
 {
     internal async Task VerifyScroll(string input, string output)
     {
+        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_CLASSIC_SCROLL") == "1")
+        {
+            await CheckClassicScroll(output);
+            return;
+        }
         Folder.Text = output;
         foreach (string axis in new[] { "vertical", "horizontal" })
         {

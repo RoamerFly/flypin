@@ -98,6 +98,18 @@ public sealed class ChatTranscript : ScrollViewer
         }, DispatcherPriority.Loaded);
     }
 
+    internal void ShowError(string text)
+    {
+        var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        body.Bind(TextBlock.ForegroundProperty, body.GetResourceObservable("FlyPinErrorInk"));
+        var bubble = new Border { Padding = new(12, 8), CornerRadius = new(12), Child = body, Margin = new(0,0,26,0),
+            HorizontalAlignment = HorizontalAlignment.Left };
+        bubble.Bind(Border.BackgroundProperty, bubble.GetResourceObservable("FlyPinErrorSurface"));
+        rows.Children.Add(bubble);
+        visibleStart = -1;
+        Dispatcher.UIThread.Post(ScrollToEnd, DispatcherPriority.Loaded);
+    }
+
     private void RenderPart(Part part, long start)
     {
         if (part.Start + part.Length <= start || part.Start >= start + Text.Length) return;

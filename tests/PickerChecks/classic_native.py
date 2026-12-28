@@ -1,0 +1,37 @@
+"""Run just the outstanding desktop probes, each in its own process/profile."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+display, *suites = sys.argv[1:]
+if display not in ("x11", "wayland", "osx-arm64", "osx-x64") or not suites:
+    raise SystemExit("Choose platform and explicit cases")
+if not set(suites) <= {"base", "access", "workbench", "save-layout", "pin", "scroll"}:
+    raise SystemExit("Unknown interaction case")
+
+root = Path("artifacts/parity").resolve() / display
+root.mkdir(parents=True, exist_ok=True)
+target = Path("artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll").resolve()
+if not target.is_file():
+    raise SystemExit("Interaction target missing")
+failed = []
+for case in suites:
+    directory = root / case
+    env = dict(os.environ, FLYPIN_CHECK_INCREMENT=case)
+    try:
+        probe = subprocess.run(["dotnet", str(target), str(directory)], timeout=51, env=env)
+        report = (directory / "checks.txt").read_text(encoding="utf-8").splitlines()
+        if probe.returncode != 0 or report[-1:] != ["PASS"]:
+            raise RuntimeError("probe returned " + str(probe.returncode))
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        failed.append(case)
+        detail = directory / "error.txt"
+        reason = str(error)
+        if detail.is_file():
+            reason = " / ".join(detail.read_text(encoding="utf-8").splitlines()[:3])
+        print(f"::error title={display} {case}::{reason[:690].replace('%','%25')}")
+        continue
+    print(f"::notice title={display} {case}::PASS")
+if failed:
+    raise SystemExit(", ".join(failed))

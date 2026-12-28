@@ -1,5 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="FlyPin.Desktop.ClassicPreferences" Title="FlyPin 设置"
+        xmlns:local="using:FlyPin.Desktop" x:Class="FlyPin.Desktop.ClassicPreferences" Title="FlyPin 设置"
         Width="860" Height="590" MinWidth="740" MinHeight="540"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource FlyPinPanel}"
         Foreground="{DynamicResource FlyPinLight}" FontSize="13">
@@ -94,7 +94,8 @@
       </ScrollViewer>
     </Border>
     <Grid Grid.Column="1" Background="{DynamicResource FlyPinNight}">
-      <Border Background="{DynamicResource FlyPinChatQuestion}" Opacity=".52" IsVisible="{Binding #Heading.IsVisible}"/>
+      <local:AuroraSky/>
+      <Border Background="{DynamicResource FlyPinNight}" Opacity=".29"/>
       <TextBlock x:Name="Heading" FontSize="28" FontWeight="Bold" Margin="23,0" VerticalAlignment="Center"/>
     </Grid>
     <ScrollViewer x:Name="Body" Grid.Column="1" Grid.Row="1" Background="{DynamicResource FlyPinNight}">

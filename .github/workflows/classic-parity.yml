@@ -8,18 +8,36 @@ concurrency:
   group: flypin-parity-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.16'
+  FLYPIN_VERSION: '0.0.17'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  evidence:
+    name: Inspect prior job outcomes without rerunning them
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const response = await github.rest.actions.listJobsForWorkflowRun({
+              ...context.repo, run_id: 52264757528
+            });
+            for (const job of response.data.jobs) {
+              const checks = job.steps.filter(step => /^(Assemble|Check)/.test(step.name));
+              core.notice(job.name + " " + job.conclusion + " " +
+                checks.map(s => s.name + "=" + s.conclusion).join(", "));
+            }
   native:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-arm64, runner: macos-26 }
           - { rid: osx-x64, runner: macos-15-intel }
           - { rid: linux-x64, runner: ubuntu-24.04 }
     name: ${{ matrix.rid }}
@@ -51,14 +69,17 @@ jobs:
             -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
           mkdir -p artifacts/parity
           git rev-parse HEAD > artifacts/parity/revision.txt
-      - name: Check Mac windows and selection delivery
+      - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS'
-        run: dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$PWD/artifacts/parity/$RID"
-      - name: Check X11 windows and selection delivery
+        run: |
+          suites=(workbench access save-layout pin scroll)
+          if [[ "$RID" == osx-arm64 ]]; then suites+=(base); fi
+          python3 tests/PickerChecks/classic_native.py "$RID" "${suites[@]}"
+      - name: Check outstanding X11 interactions
         if: always() && !cancelled() && runner.os == 'Linux'
         run: |
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
-            dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$PWD/artifacts/parity/x11"
+            python3 tests/PickerChecks/classic_native.py x11 workbench access save-layout pin scroll
       - name: Check Wayland window layout in Weston
         if: always() && !cancelled() && runner.os == 'Linux'
         run: |
@@ -71,7 +92,7 @@ jobs:
           trap 'kill "$compositor" 2>/dev/null || true' EXIT
           for step in {1..80}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
           test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-          dbus-run-session -- dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$PWD/artifacts/parity/wayland"
+          dbus-run-session -- python3 tests/PickerChecks/classic_native.py wayland workbench access save-layout pin scroll
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6

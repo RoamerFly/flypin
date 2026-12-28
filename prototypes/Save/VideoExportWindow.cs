@@ -92,10 +92,11 @@ public partial class SaveWindow
         private double duration;
         internal string? LastExport { get; private set; }
 
-        internal VideoExportDialog(string ffmpeg, string input)
+        internal VideoExportDialog(string ffmpeg, string input, RecordingDraft? recording = null)
         {
             this.ffmpeg = ffmpeg;
             path = input;
+            draft = recording;
             cursor = new TrimTimeline(this);
             Title = "录屏剪辑与导出";
             Width = 940;
@@ -105,6 +106,10 @@ public partial class SaveWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             var replace = new Button { Content = "更换视频…" };
             var retry = new Button { Content = "刷新预览" };
+            if (draft != null)
+                workspace = RecordingLayout();
+            else
+            {
             var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10,
                 Children = { name, retry, replace } };
             Grid.SetColumn(retry, 1);
@@ -150,6 +155,7 @@ public partial class SaveWindow
             Content = new Grid { Margin = new(18), RowDefinitions = new("*,Auto"), RowSpacing = 14,
                 Children = { workspace, footer } };
             Grid.SetRow(footer, 1);
+            }
 
             Opened += (_, _) => LoadVideo(path);
             replace.Click += async (_, _) =>
@@ -179,7 +185,15 @@ public partial class SaveWindow
             };
             export.Click += async (_, _) => await Export();
             dismiss.Click += (_, _) => { if (exporting != null) CancelExport(); else Close(false); };
-            Closing += (_, e) => { if (exporting != null) { e.Cancel = true; CancelExport(); } };
+            Closing += (_, e) =>
+            {
+                if (exporting != null) { e.Cancel = true; CancelExport(); }
+                else if (draft != null && LastExport == null && !Discarded)
+                {
+                    e.Cancel = true;
+                    if (!confirming) ConfirmDiscard();
+                }
+            };
             Closed += (_, _) => seek?.Cancel();
         }
 
@@ -198,7 +212,13 @@ public partial class SaveWindow
             preview.Source = null;
             shown?.Dispose();
             shown = null;
-            feedback.Text = "拖动下方两端调整浅绿色保留区间，也可输入秒数。原视频会保留。";
+            if (draft != null)
+            {
+                feedback.Text = "";
+                SetTiming(draft.Duration, RecordingExport.Fps, null);
+                cursor.SelectPlayhead();
+            }
+            else feedback.Text = "拖动下方两端调整浅绿色保留区间，也可输入秒数。原视频会保留。";
             RequestFrame(false);
         }
 
@@ -213,7 +233,7 @@ public partial class SaveWindow
                 from < duration && to > from && to <= duration + .0005;
             cursor.SetRange(valid ? from : 0, valid ? Math.Min(to, duration) : duration, valid);
             selection.Text = valid
-                ? $"保留 {Seconds(from)} 至 {Seconds(to)} 秒    ·    导出约 {Seconds((to - from) / Speeds[Math.Max(0, speed.SelectedIndex)])} 秒"
+                ? $"保留 {Seconds(from)} 至 {Seconds(to)} 秒    ·    导出约 {Seconds((to - from) / SelectedSpeed)} 秒"
                 : "请调整起止时间，或点“完整片段”重新选择。";
         }
 
@@ -413,6 +433,12 @@ public partial class SaveWindow
                     Seek(Value, move: e.Key == Key.Left ? -1 : 1);
                     e.Handled = true;
                 }
+                else if (e.Key is Key.PageUp or Key.PageDown)
+                {
+                    active = Part.Playhead;
+                    Seek(Value + (e.Key == Key.PageUp ? -1 : 1));
+                    e.Handled = true;
+                }
                 else if (e.Key is Key.Home or Key.End)
                 {
                     active = Part.Playhead;
@@ -455,7 +481,8 @@ public partial class SaveWindow
                 {
                     // Avoid skipping the chosen frame after rounding to microseconds.
                     double position = Math.Max(0, at - .000001);
-                    var frame = await VideoPreview.ReadAsync(file, position, request.Token, duration > 0 ? duration : null);
+                    var frame = draft != null ? await draft.Preview(at, request.Token)
+                        : await VideoPreview.ReadAsync(file, position, request.Token, duration > 0 ? duration : null);
                     if (request.IsCancellationRequested) { frame.Bitmap.Dispose(); return; }
                     preview.Source = frame.Bitmap;
                     shown?.Dispose();
@@ -464,7 +491,8 @@ public partial class SaveWindow
                     time.Text = $"{Seconds(cursor.Value)} / {Seconds(duration)} 秒";
                     string rate = frameTimes != null ? $"第 {frameTimes.Nearest(cursor.Value) + 1} / {frameTimes.Count} 帧" :
                         frameRate is double fps ? $"约 {Seconds(fps)} fps" : "按 12 fps 估算";
-                    frameStatus.Text = $"{rate} · ← → 微调 · 设为终点会保留当前帧 · F1 截图并复制";
+                    frameStatus.Text = draft != null ? $"第 {(int)Math.Round(at * RecordingExport.Fps) + 1} / {draft.Frames} 帧"
+                        : $"{rate} · ← → 微调 · 设为终点会保留当前帧 · F1 截图并复制";
                 }
                 finally { previewSlot.Release(); }
             }
@@ -505,6 +533,7 @@ public partial class SaveWindow
 
         private async Task<string?> ChooseOutput(string extension, CancellationToken token)
         {
+            if (draft != null) return await RecordingDestination.Choose(this, draft.Folder, false, token);
             string suggested = Path.GetFileNameWithoutExtension(path) + "_剪辑." + extension;
             string? initial = Path.GetDirectoryName(path);
             if (DesktopCapture.UsesPortal)
@@ -531,7 +560,7 @@ public partial class SaveWindow
             exporting.Cancel();
         }
 
-        private async Task Export()
+        internal async Task Export(string? output = null)
         {
             if (exporting != null) return;
             using var request = exporting = new CancellationTokenSource();
@@ -554,19 +583,23 @@ public partial class SaveWindow
                     pixels = w;
                 }
                 string extension = Extensions[format.SelectedIndex];
-                bool mp4 = extension == "mp4";
                 feedback.Text = "请选择新文件的保存位置。";
-                string? file = await ChooseOutput(extension, request.Token);
+                string? file = output ?? await ChooseOutput(extension, request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 if (file == null) { feedback.Text = "已取消选择，可继续调整片段。"; return; }
                 if (!Path.HasExtension(file)) file += "." + extension;
+                if (draft != null) extension = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+                bool mp4 = extension == "mp4";
                 if (!Path.GetExtension(file).Equals("." + extension, StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException($"请使用 .{extension} 扩展名。");
                 if (File.Exists(file)) throw new IOException("同名文件已存在，请更换文件名。");
                 feedback.Text = "正在导出片段，完成前可随时取消。";
                 resumeSeek = seek != null;
                 seek?.Cancel();
-                await VideoExport.ExportAsync(ffmpeg, path, file, from, to, Speeds[speed.SelectedIndex],
+                if (draft != null)
+                    await draft.Export(ffmpeg, file, from, to, SelectedSpeed, clock.IsChecked == true,
+                        progress.IsChecked == true, request.Token);
+                else await VideoExport.ExportAsync(ffmpeg, path, file, from, to, SelectedSpeed,
                     !mp4 || audio.IsChecked != true, pixels, mp4 && hardware.IsChecked == true, request.Token,
                     clock: clock.IsChecked == true, progress: progress.IsChecked == true,
                     durationSeconds: duration > 0 ? duration : null, preserveFrameTimes: frameTimes?.Variable == true);
@@ -582,8 +615,9 @@ public partial class SaveWindow
             {
                 exporting = null;
                 workspace.IsEnabled = export.IsEnabled = dismiss.IsEnabled = true;
-                dismiss.Content = "关闭";
-                if (resumeSeek && IsVisible) RequestFrame(false);
+                dismiss.Content = draft == null ? "关闭" : "放弃录制";
+                if (draft != null && LastExport != null) Close(true);
+                else if (resumeSeek && IsVisible) RequestFrame(false);
             }
         }
     }
