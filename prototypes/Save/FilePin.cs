@@ -16,7 +16,7 @@ internal sealed partial class PinWindow
     private int selected;
     private Action? refreshCard;
     private bool busy;
-    private const int PageSize = 5;
+    private const int PageSize = 6;
     private const int MaxCardBytes = 4 * 1024 * 1024;
     internal IReadOnlyList<string>? FilePaths => paths;
 
@@ -25,8 +25,11 @@ internal sealed partial class PinWindow
 
     private void SelectFile(int index)
     {
+        int old = selected;
         selected = Math.Clamp(index, 0, paths!.Length - 1);
+        if (old == selected) return;
         refreshCard!();
+        if (old/PageSize != selected/PageSize) ResizeTo(zoom);
         ScheduleSave();
     }
 
@@ -38,8 +41,8 @@ internal sealed partial class PinWindow
         {
             case Key.Up: SelectFile(selected-1); break;
             case Key.Down: SelectFile(selected+1); break;
-            case Key.PageUp: SelectFile(selected-PageSize); break;
-            case Key.PageDown: SelectFile(selected+PageSize); break;
+            case Key.PageUp: TurnPage(-1); break;
+            case Key.PageDown: TurnPage(1); break;
             case Key.Home: SelectFile(0); break;
             case Key.End: SelectFile(paths.Length-1); break;
             case Key.C when command: RunFileAction(() => CopyFiles(e.KeyModifiers.HasFlag(KeyModifiers.Shift))); break;
@@ -49,82 +52,114 @@ internal sealed partial class PinWindow
         return true;
     }
 
+    private PixelSize FileCardSize => new(420,64 + 48 * Math.Min(PageSize,paths!.Length - selected/PageSize*PageSize));
+
+    private void TurnPage(int direction)
+    {
+        int first = (selected / PageSize + direction) * PageSize;
+        if (first >= 0 && first < paths!.Length) SelectFile(first);
+    }
+
     private Control BuildCard(List<MenuItem> menu)
     {
         var files = paths!;
-        var panel = new StackPanel { Width = SnapshotSize.Width, Height = SnapshotSize.Height, Background = Brushes.White };
-        var heading = new TextBlock { Foreground = Brushes.White, FontWeight = FontWeight.SemiBold, FontSize = 15 };
-        var header = new Border { Background = Brush.Parse("#126450"), Padding = new Thickness(14,10), Child = heading, Height = 42 };
-        header.PointerPressed += (_,e) => {
-            if (e.GetCurrentPoint(header).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
-        };
+        var panel = new StackPanel { Width = FileCardSize.Width };
+        var counter = CardLabel("",13,"FlyPinMint");
+        var header = CardHeader("文件贴图",counter);
+        header.Margin = new(0,0,0,4);
         panel.Children.Add(header);
-        var rows = new Button[Math.Min(files.Length,PageSize)];
-        for (int i=0;i<rows.Length;i++)
+        var rows = new Border[Math.Min(files.Length,PageSize)];
+        for (int i = 0; i < rows.Length; i++)
         {
-            int row = i;
-            var button = rows[i] = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, Height = 36,
-                Padding = new Thickness(12,4), BorderThickness = new Thickness(0), Focusable = false };
-            button.Click += (_,_) => SelectFile(selected/PageSize*PageSize+row);
-            button.PointerPressed += (_,e) => {
-                if (e.GetCurrentPoint(button).Properties.IsRightButtonPressed) SelectFile(selected/PageSize*PageSize+row);
+            int index = i;
+            var row = rows[i] = new Border { Height = 44, CornerRadius = new(8), Margin = new(6,2) };
+            row.PointerPressed += (_,e) =>
+            {
+                var state = e.GetCurrentPoint(row).Properties;
+                if (state.IsLeftButtonPressed || state.IsRightButtonPressed) SelectFile(selected/PageSize*PageSize + index);
             };
-            panel.Children.Add(button);
+            panel.Children.Add(row);
         }
-        var details = new TextBlock { Margin = new Thickness(12,6), Height = 20, FontSize = 12,
-            Foreground = Brush.Parse("#485956"), TextTrimming = TextTrimming.CharacterEllipsis };
-        panel.Children.Add(details);
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Margin = new Thickness(10,3) };
-        Button Add(string label, Action action)
+        var operations = new MenuItem { Header = "文件操作" };
+        menu.Add(operations);
+        MenuItem Item(string label, Func<Task> action, KeyGesture? shortcut = null)
         {
-            var b = new Button { Content = label, FontSize = 13, Padding = new Thickness(9,5), Focusable = false };
-            b.Click += (_,_) => action();
-            bar.Children.Add(b);
-            return b;
+            var item = new MenuItem { Header = label, InputGesture = shortcut };
+            item.Click += (_,_) => RunFileAction(action);
+            operations.Items.Add(item);
+            return item;
         }
-        var previous = Add("上一页", () => SelectFile((selected/PageSize-1)*PageSize));
-        var next = Add("下一页", () => SelectFile((selected/PageSize+1)*PageSize));
-        Add("复制选中", () => RunFileAction(() => CopyFiles(false)));
-        Add("分别贴出图片", () => RunFileAction(ExpandImages));
-        panel.Children.Add(bar);
-        refreshCard = () => {
+        var open = Item("打开选中项",() => OpenItem(false));
+        var reveal = Item(OperatingSystem.IsWindows() ? "在资源管理器中查看" :
+            OperatingSystem.IsMacOS() ? "在访达中查看" : "打开所在目录",() => OpenItem(true));
+        var copy = Item("复制选中文件",() => CopyFiles(false),new(Key.C,KeyModifiers.Control));
+        Item("复制选中路径",() => CopyPaths(false));
+        if (files.Length > 1)
+        {
+            Item("复制全部文件",() => CopyFiles(true),new(Key.C,KeyModifiers.Control|KeyModifiers.Shift));
+            Item("复制全部路径",() => CopyPaths(true));
+        }
+        var previous = Item("上一页",() => { TurnPage(-1); return Task.CompletedTask; },new(Key.PageUp));
+        var next = Item("下一页",() => { TurnPage(1); return Task.CompletedTask; },new(Key.PageDown));
+        previous.IsVisible = next.IsVisible = files.Length > PageSize;
+        operations.SubmenuOpened += (_,_) =>
+        {
+            bool exists = File.Exists(files[selected]) || Directory.Exists(files[selected]);
+            open.IsEnabled = reveal.IsEnabled = copy.IsEnabled = exists;
+        };
+        Item("分别贴出图片",ExpandImages,new(Key.I,KeyModifiers.Control));
+        refreshCard = () =>
+        {
             int first = selected/PageSize*PageSize;
-            heading.Text = $"文件贴图    {selected+1} / {files.Length}";
-            details.Text = files[selected];
-            ToolTip.SetTip(details, details.Text);
-            previous.IsEnabled = first > 0;
-            next.IsEnabled = first+PageSize < files.Length;
-            for (int i=0;i<rows.Length;i++)
+            panel.Height = FileCardSize.Height;
+            counter.Text = files.Length > PageSize ? $"{1+first/PageSize}/{1+(files.Length-1)/PageSize} 页" : $"{files.Length} 项";
+            previous.IsEnabled = first>0;
+            next.IsEnabled = first+PageSize<files.Length;
+            for (int i = 0; i < rows.Length; i++)
             {
                 int n = first+i;
-                var button = rows[i];
-                button.IsVisible = n < files.Length;
-                if (!button.IsVisible) continue;
-                string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(files[n]));
-                button.Content = new TextBlock { Text = $"{n+1}    {(name.Length==0 ? files[n] : name)}",
-                    TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 382, Foreground = Brush.Parse("#113B32") };
-                button.Background = n==selected ? Brush.Parse("#D8F3E8") : Brushes.White;
-                ToolTip.SetTip(button,files[n]);
+                var row = rows[i];
+                row.IsVisible = n < files.Length;
+                if (!row.IsVisible) continue;
+                var path = files[n];
+                string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+                var title = CardLabel(name.Length == 0 ? path : name,13);
+                bool folder = Directory.Exists(path);
+                var info = CardLabel(FileDetails(path,folder),13,"FlyPinMuted");
+                info.HorizontalAlignment = HorizontalAlignment.Right;
+                var icon = new Avalonia.Controls.Shapes.Path { Width = 26, Height = 26, Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                    Fill = Brush.Parse(folder ? "#ECB547" : "#549AC4"),
+                    Data = StreamGeometry.Parse(folder
+                        ? "M1,5 L9,5 L12,8 L25,8 L25,22 L1,22 Z"
+                        : "M4,1 L15,1 L22,8 L22,25 L4,25 Z M14,2 L14,9 L21,9 Z M7,13 H19 V15 H7 Z M7,18 H17 V20 H7 Z") };
+                var line = new Grid { Margin = new(10,0), ColumnDefinitions = new("36,*,98"), Children = { icon,title,info } };
+                Grid.SetColumn(title,1);
+                Grid.SetColumn(info,2);
+                row.Child = line;
+                row.Background = n == selected ? Brush.Parse("#48269D7D") : Brushes.Transparent;
+                ToolTip.SetTip(row,path);
             }
         };
         refreshCard();
-        void Item(string label, Func<Task> action)
+        return CardSurface(panel);
+    }
+
+    private static string FileDetails(string path, bool folder)
+    {
+        if (folder) return "文件夹";
+        try
         {
-            var item = new MenuItem { Header = label };
-            item.Click += (_,_) => RunFileAction(action);
-            menu.Add(item);
+            var file = new FileInfo(path);
+            if (!file.Exists) return "找不到文件";
+            double length = file.Length;
+            string[] units = ["B","KB","MB","GB","TB"];
+            int index = 0;
+            while (length >= 1024 && index < units.Length-1) { length /= 1024; index++; }
+            return $"{length:0.##} {units[index]}";
         }
-        Item("打开选中项", () => OpenItem(false));
-        Item("打开所在目录", () => OpenItem(true));
-        Item("复制选中文件", () => CopyFiles(false));
-        Item("复制选中路径", () => CopyPaths(false));
-        if (files.Length>1)
-        {
-            Item("复制全部文件", () => CopyFiles(true));
-            Item("复制全部路径", () => CopyPaths(true));
-        }
-        Item("分别贴出图片", ExpandImages);
-        return new Viewbox { Child = panel };
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        { return "无法读取"; }
     }
 
     private async void RunFileAction(Func<Task> action)
@@ -152,6 +187,17 @@ internal sealed partial class PinWindow
     private async Task OpenItem(bool parent)
     {
         string path = paths![selected];
+        if (parent && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) throw new IOException("找不到原文件或目录。");
+            var info = new System.Diagnostics.ProcessStartInfo(
+                OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe") :
+                "/usr/bin/open") { UseShellExecute = false };
+            info.ArgumentList.Add(OperatingSystem.IsWindows() ? "/select," : "-R");
+            info.ArgumentList.Add(path);
+            using var process = System.Diagnostics.Process.Start(info) ?? throw new IOException("无法打开所在目录。");
+            return;
+        }
         using var item = await ResolveItem(parent ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) ?? path : path);
         if (!await Launcher.LaunchFileAsync(item)) throw new IOException("系统无法打开所选项目。");
     }

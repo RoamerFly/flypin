@@ -37,7 +37,7 @@ public partial class SaveWindow
         catch { result.Dispose(); throw; }
     }
 
-    private async void JoinImages(object? sender, RoutedEventArgs e)
+    private async void AdvancedJoinImages(object? sender, RoutedEventArgs e)
     {
         if (closed || pinExport || loadingImage || savingImage || capturing || editingInk || pastingImage ||
             CropLayer.IsVisible || preparingPin || pinEditor != null || CaptureDialog != null || !IsEnabled) return;
@@ -169,8 +169,12 @@ public partial class SaveWindow
                     Title = "选择拼接图片", AllowMultiple = true, FileTypeFilter = [
                         new FilePickerFileType("图片") { Patterns = ["*.png","*.jpg","*.jpeg","*.webp","*.bmp","*.gif","*.tif","*.tiff"] }
                     ] });
-                foreach (var file in chosen)
-                    paths.Add(file.TryGetLocalPath() ?? throw new IOException("请先将图片保存到本地目录。"));
+                try
+                {
+                    foreach (var file in chosen)
+                        paths.Add(file.TryGetLocalPath() ?? throw new IOException("请先将图片保存到本地目录。"));
+                }
+                finally { foreach (var file in chosen) file.Dispose(); }
             }
             if (paths.Count == 0) return;
             if (parts.Count + paths.Count > ImageJoin.MaxImages)

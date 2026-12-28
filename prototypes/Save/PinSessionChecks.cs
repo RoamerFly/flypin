@@ -18,6 +18,11 @@ public partial class SaveWindow
         if (Portable.Data != data || pins.Count != 0 || Directory.Exists(automatic) ||
             Directory.Exists(kept) || Directory.Exists(Path.GetDirectoryName(queue)))
             throw new IOException("Pin session check requires a fresh isolated profile.");
+        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_CLASSIC_CARDS") == "1")
+        {
+            await CheckCardsAndJoin(output);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_CLASSIC_PIN") == "1")
         {
             await CheckClassicPin(output);

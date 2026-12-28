@@ -51,8 +51,7 @@ public partial class SaveWindow
                 for (int i = 0; i < 100 && !Save.IsEnabled; i++) await Task.Delay(50);
                 PinCurrent(null, new RoutedEventArgs());
                 var pin = pins.Single();
-                var menu = ((Control)pin.Content!).ContextMenu!;
-                var item = menu.Items.OfType<MenuItem>().Single(m => m.Header?.ToString()?.Contains("条码") == true);
+                var item = PinRecognition(pin, "二维码 / 条码");
                 item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 var pinned = pin.OwnedWindows.OfType<BarcodeWindow>().Single();
                 await Task.Delay(100);

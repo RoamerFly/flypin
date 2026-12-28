@@ -15,12 +15,14 @@ internal sealed partial class RegionPicker
     private void ResetShape(CaptureShapeMode next)
     {
         mode = next;
-        hover = hasPointer ? Hit(cursor) : null;
+        targets?.CancelControls();
+        hover = null;
         vertices.Clear();
         recalled = null;
         shape = null;
         regionIndex = -1;
         notice = null;
+        if (hasPointer && CanSnap) Hover(cursor);
         InvalidateVisual();
     }
 

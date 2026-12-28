@@ -93,7 +93,7 @@ internal static partial class DesktopCapture
         finally { XCloseDisplay(d); }
     }
 
-    internal static async Task<List<SnapBox>> X11Boxes(Dictionary<int,SnapWindow> windows,CancellationToken token)
+    internal static async Task<List<SnapBox>> X11Boxes(Dictionary<int,SnapWindow> windows,CancellationToken token,nint exclude = 0)
     {
         var exe = Environment.ProcessPath ?? throw new IOException();
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
@@ -117,7 +117,7 @@ internal static partial class DesktopCapture
                 var rect = new PixelRect(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32());
                 var handle = (nint)reader.ReadInt64();
                 var pid = reader.ReadUInt32();
-                if (pid != 0) windows[result.Count] = new(handle,pid,rect);
+                if (pid != 0 || exclude != 0 && handle == exclude) windows[result.Count] = new(handle,pid,rect);
                 result.Add(new(parent,rect));
             }
             return result;
@@ -128,6 +128,9 @@ internal static partial class DesktopCapture
 
 internal static partial class MacPointer
 {
+    internal static nint SnapWindowNumber(nint window) =>
+        window == 0 ? 0 : Send(window,sel_registerName("windowNumber"));
+
     internal static List<SnapBox> WindowBoxes(Dictionary<int,SnapWindow> windows)
     {
         var result = new List<SnapBox>();

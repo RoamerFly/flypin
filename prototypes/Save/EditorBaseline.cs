@@ -15,11 +15,45 @@ public partial class SaveWindow
     private DateTime? repeatedAt;
     private DateTime? baselineTime;
     private long reviewGeneration;
+    private Task baselineWrites = Task.CompletedTask;
+    private string storedNote = "";
+
+    // Persist edits only when the active document is the user's saved slot.
+    // Capture pixel references and metadata before yielding. A later capture
+    // cannot substitute its pixels while a previous note update is queued.
+    private Task SaveStoredEdits()
+    {
+        if (!baselineStored || !workbench || closed || savingBaseline || source == null ||
+            loadingImage || suspended != null || CropLayer.IsVisible) return Task.CompletedTask;
+        string note = workbenchNote?.Text ?? "";
+        var current = BuildWorkbenchSeed(note);
+        var previous = baselineWrites;
+        var repeat = workbenchAfter;
+        long generation = reviewGeneration;
+        pendingArchives++;
+        return baselineWrites = Commit();
+        async Task Commit()
+        {
+            try
+            {
+                await previous;
+                var (seed,_) = await current;
+                await Task.Run(() => LegacyReview.SaveBaseline(seed,repeat,CancellationToken.None));
+                if (generation == reviewGeneration) storedNote = note;
+            }
+            catch (Exception error)
+            {
+                if (!closed) Report("基准更改尚未保存。" + error.Message);
+            }
+            finally { FinishArchive(); }
+        }
+    }
 
     private void ResetWorkbenchReview()
     {
         reviewGeneration++;
         baselineStored = false;
+        storedNote = "";
         workbenchAfter = null;
         baselineTime = repeatedAt = null;
         CloseComparison();
@@ -44,6 +78,7 @@ public partial class SaveWindow
         LoadSelection(display ?? image, display == null ? null : image, marks, null, anchor);
         if (workbenchNote != null) workbenchNote.Text = item.Note;
         baselineStored = item.Path == LegacyReview.BaselinePath;
+        if (baselineStored) storedNote = item.Note;
         workbenchAfter = after;
         repeatedAt = (DateTime?)seed.Info.Element("Repeated");
         baselineTime = (DateTime?)seed.Info.Element("Captured");
@@ -56,6 +91,8 @@ public partial class SaveWindow
     {
         try
         {
+            await baselineWrites;
+            if (closed) return;
             if (!File.Exists(LegacyReview.BaselinePath)) { Report("还没有保存的基准。"); return; }
             await LoadReviewInWorkbench(LegacyReview.Inspect(LegacyReview.BaselinePath),CancellationToken.None);
         }
@@ -91,6 +128,8 @@ public partial class SaveWindow
         var previous = source;
         try
         {
+            await baselineWrites;
+            if (closed || source != previous) return;
             var (seed, marks) = await BuildWorkbenchSeed(workbenchNote?.Text ?? "");
             if (source != previous || closed || capturing) return;
             var anchor = samePlace ? ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas) : null;
@@ -128,6 +167,8 @@ public partial class SaveWindow
         try
         {
             var previous = source;
+            await baselineWrites;
+            if (closed || source != previous) return;
             var anchor = CurrentReviewAnchor();
             var note = workbenchNote != null ? workbenchNote.Text ?? string.Empty : await AskBaselineNote(anchor != null, suspended == null && editorMarks.Length > 0);
             if (closed || note == null) return;
@@ -162,6 +203,7 @@ public partial class SaveWindow
                 await Task.Run(() => LegacyReview.SaveBaseline(seed,repeat,CancellationToken.None));
                 if (closed || source != previous) return;
                 baselineStored = true;
+                storedNote = note;
                 baselineTime = (DateTime?)seed.Info.Element("Captured");
                 Report("基准已保存在本机。下次启动可点击“打开上次基准”。" +
                     (marks.Length == 0 ? "" : " 已保留可编辑标注及下方原图。"));

@@ -30,7 +30,14 @@ internal sealed class GifFrames : IDisposable
     internal static GifFrames? Open(string path)
     {
         using var input = File.OpenRead(path);
-        if (input.Length is <= 0 or > 32*1024*1024) return null;
+        if (input.Length <= 0) return null;
+        if (input.Length > 32*1024*1024)
+        {
+            using var codec = SKCodec.Create(input);
+            if (codec is { EncodedFormat: SKEncodedImageFormat.Gif, FrameCount: > 1 })
+                throw new IOException("GIF 动图文件最多 32 MiB。");
+            return null;
+        }
         byte[] bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
         return Open(bytes);
@@ -43,9 +50,10 @@ internal sealed class GifFrames : IDisposable
         if (codec == null) return null;
         try
         {
-            if (codec.EncodedFormat != SKEncodedImageFormat.Gif ||
-                (long)codec.Info.Width*codec.Info.Height > 16000000 || codec.FrameCount < 2)
+            if (codec.EncodedFormat != SKEncodedImageFormat.Gif || codec.FrameCount < 2)
                 return null;
+            if (bytes.Length > 32*1024*1024 || (long)codec.Info.Width*codec.Info.Height > 16000000)
+                throw new IOException("GIF 动图文件最多 32 MiB，画布最多 1600 万像素。");
             DesktopCapture.CheckImageSize(codec.Info.Width,codec.Info.Height);
             var result = new GifFrames(bytes,codec);
             codec = null;
@@ -87,8 +95,8 @@ internal sealed partial class PinWindow
     {
         playback = new DispatcherTimer();
         playback.Tick += Advance;
-        toggle = new MenuItem { Header = "暂停动图" };
-        freeze = new MenuItem { Header = "转为图片贴图" };
+        toggle = new MenuItem { Header = "暂停动图", InputGesture = new Avalonia.Input.KeyGesture(Avalonia.Input.Key.Space) };
+        freeze = new MenuItem { Header = "转为图片贴图", InputGesture = new Avalonia.Input.KeyGesture(Avalonia.Input.Key.F) };
         toggle.Click += (_,_) => PauseAnimation(!paused);
         freeze.Click += (_,_) => FreezeFrame();
         menu.Add(toggle);

@@ -127,6 +127,7 @@ internal sealed partial class RegionPicker
         {
             if (disposed || Busy || parent.frameControls == null) return;
             live = true;
+            parent.targets?.CancelControls();
             host.Opacity = 0;
         }
 
@@ -155,7 +156,14 @@ internal sealed partial class RegionPicker
                     throw new IOException("画面尺寸发生变化，请重新截图。");
                 pixels = next.Copy(SKColorType.Bgra8888) ?? throw new IOException("无法转换新画面。");
                 sample = SampleCursor(desktop,pixels);
+                var handle = host.TryGetPlatformHandle()?.Handle ?? 0;
+                if (OperatingSystem.IsMacOS()) handle = MacPointer.SnapWindowNumber(handle);
+                var controls = parent.targets?.Elements ?? parent.guides.CaptureDetectElements;
+                var targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,revoked,controls,handle),revoked);
+                if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
                 Show(pixels,sample,IncludesCursor);
+                parent.targets?.CancelControls();
+                parent.targets = targets;
                 clean?.Dispose();
                 pointer?.Dispose();
                 clean = pixels;
@@ -173,6 +181,7 @@ internal sealed partial class RegionPicker
                 if (!disposed && host.IsVisible)
                 {
                     host.Opacity = 1;
+                    if (parent.CanSnap && parent.hasPointer && parent.recalled == null) parent.Hover(parent.cursor);
                     parent.InvalidateVisual();
                 }
             }

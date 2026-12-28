@@ -142,31 +142,16 @@ public partial class SaveWindow
                     Spacing = 10, Children = { cancel, replace, copy } }
             } }
         };
-        bool selecting = false;
-        async void Snapshot()
-        {
-            if (selecting || !dialog.IsVisible) return;
-            selecting = true;
-            try
-            {
-                if (await CopyDialogRegion(dialog)) dialog.Title = "保存图片 · 同名文件 · 已复制截图";
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { dialog.Title = "保存图片 · 同名文件 · " + ex.Message; }
-            finally { selecting = false; if (dialog.IsVisible) dialog.Activate(); }
-        }
         cancel.Click += (_, _) => dialog.Close(SaveChoice.Cancel);
         copy.Click += (_, _) => dialog.Close(SaveChoice.Copy);
         replace.Click += (_, _) => dialog.Close(SaveChoice.Replace);
-        dialog.Closing += (_, e) => e.Cancel = selecting;
         dialog.Opened += (_, _) => cancel.Focus();
         dialog.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.F1) { e.Handled = true; Snapshot(); }
             if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(SaveChoice.Cancel); }
         };
-        CaptureDialog = Snapshot;
-        try { return await dialog.ShowDialog<SaveChoice>(this); }
-        finally { CaptureDialog = null; }
+        // Route both the local F1 tunnel and global F1 to the deepest modal.
+        // A conflict may open from a screenshot save dialog over the hidden tray owner.
+        return await ShowCapturableDialog<SaveChoice>(dialog, this);
     }
 }

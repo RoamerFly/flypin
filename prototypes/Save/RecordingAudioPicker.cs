@@ -8,7 +8,7 @@ namespace FlyPin.Desktop;
 
 internal static class RecordingAudioPicker
 {
-    // Query only on an explicit click. The desktop editor has no dependency
+    // Query only when opening recording options. The desktop editor has no dependency
     // on NAudio, and a failed query leaves the default route available.
     internal static async Task<RecordingAudioDevice[]> Query()
     {

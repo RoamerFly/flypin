@@ -7,7 +7,7 @@ import sys
 display, *suites = sys.argv[1:]
 if display not in ("x11", "wayland", "osx-arm64", "osx-x64") or not suites:
     raise SystemExit("Choose platform and explicit cases")
-if not set(suites) <= {"base", "access", "workbench", "save-layout", "pin", "scroll"}:
+if not set(suites) <= {"base", "access", "workbench", "save-layout", "pin", "scroll", "history"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display

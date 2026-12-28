@@ -13,7 +13,11 @@ internal sealed class SnapTargets
     private int pendingRoot = -1;
     private CancellationTokenSource? pending;
     internal bool Elements { get; set; }
-    internal bool VisualOnly => boxes.Count == 0;
+    internal bool VisualOnly { get; }
+    private string? controlNotice;
+    internal string Mode => VisualOnly
+        ? Elements ? "图像识别：内框" : "图像识别：外框"
+        : Elements ? controlNotice ?? "元素吸附" : "整窗";
 
     internal SnapTargets(IEnumerable<SnapBox> native, PixelRect area, PixelSize frame, bool elements,
         Dictionary<int,SnapWindow>? windows = null)
@@ -27,13 +31,16 @@ internal sealed class SnapTargets
             var parent = item.Parent < 0 ? new PixelRect(frame) : boxes[item.Parent].Rect;
             boxes.Add(new(item.Parent,Map(item.Rect,parent)));
         }
+        VisualOnly = !boxes.Any(box => box.Rect.Width > 0);
     }
 
     private PixelRect Map(PixelRect r, PixelRect parent) => map.Snap(r.Box(), parent.Box()).Rect();
 
-    internal static async Task<SnapTargets> Read(PixelRect area, PixelSize frame, CancellationToken token, bool elements)
+    internal static async Task<SnapTargets> Read(PixelRect area, PixelSize frame, CancellationToken token, bool elements,
+        nint exclude = 0)
     {
         List<SnapBox> targets = [];
+        string? notice = null;
         var windows = new Dictionary<int,SnapWindow>();
         try
         {
@@ -41,14 +48,27 @@ internal sealed class SnapTargets
             else if (OperatingSystem.IsMacOS())
             {
                 targets = MacPointer.WindowBoxes(windows);
-                if (!MacPointer.CanReadControls()) windows.Clear();
+                if (!MacPointer.CanReadControls()) notice = "辅助功能未授权，使用窗口和图像边缘";
             }
             else if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
-                targets = await DesktopCapture.X11Boxes(windows,token);
+                targets = await DesktopCapture.X11Boxes(windows,token,exclude);
         }
         catch (Exception) when (!token.IsCancellationRequested) { }
         token.ThrowIfCancellationRequested();
-        return new(targets,area,frame,elements,windows);
+        // During F5 refresh the transparent picker is still mapped. Ignore it
+        // and any surrounding X11 decoration without shifting child indices.
+        if (exclude != 0)
+        {
+            foreach (var (index,window) in windows)
+            {
+                if (window.Handle != exclude || index >= targets.Count) continue;
+                int root = index;
+                while (targets[root].Parent >= 0 && targets[root].Parent < root) root = targets[root].Parent;
+                targets[root] = new(-1,default);
+            }
+        }
+        if (notice != null || targets.Count == 0) windows.Clear();
+        return new(targets,area,frame,elements,windows) { controlNotice = notice };
     }
 
     internal void CancelControls()

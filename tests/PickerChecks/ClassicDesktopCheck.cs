@@ -49,6 +49,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "access" => host.CheckAccessAndMedia(app),
                     "save-layout" => host.CheckSaveLayout(app),
                     "drag" => RegionPicker.CheckNativeDrag(app),
+                    "history" => host.CheckHistoryLayers(),
                     "pin" => host.CheckMediaBranch("pin"),
                     "scroll" => host.CheckMediaBranch("scroll"),
                     null or "base" => host.CheckClassic(app),
@@ -173,6 +174,73 @@ internal sealed partial class RegionPicker
 
 public partial class SaveWindow
 {
+    internal async Task CheckHistoryLayers()
+    {
+        void Check(bool ok, string step) => ClassicDesktopCheck.Check(ok,step);
+        var folder=Path.Combine(Portable.Data,"history");
+        await LegacyReview.SaveLimit(Portable.Data,8);
+        var display=new PixelRect(0,0,304,242);
+        var r=new PixelRect(20,50,140,104);
+        using var frame=new SKBitmap(display.Width,display.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+        frame.Erase(SKColors.White);
+        frame.SetPixel(0,0,SKColors.Blue);
+        PinMark[] marks=[new(PinTool.Cover,0xff000000,4,[new(13,15),new(68,78)])];
+        async Task<SelectionDelivery> Select(CaptureShape? shape=null, RegionPicker.HistoryPageInfo? page=null)
+        {
+            SelectionDelivery? result=null;
+            await UseSelection(frame,display,r,null,false,null,shape:shape,marks:marks,
+                directAction:RegionAction.Edit,deliver:x=>result=x,historyPage:page);
+            return result??throw new IOException("No history delivery");
+        }
+        LegacyReview[] Entries() => LegacyReview.Scan(folder,CancellationToken.None).Item1.ToArray();
+        using var rectangle=await Select();
+        var first=Entries().Single();
+        var data=first.WorkbenchData();
+        using var raw=SKBitmap.Decode(data.Seed.Baseline);
+        Check(raw.Width==140 && raw.Height==104 && raw.GetPixel(0,0)==SKColors.White && data.Marks.Length==1 &&
+            data.Marks[0].Tool==PinTool.Cover && raw.GetPixel(22,22)==SKColors.White &&
+            rectangle.Image.GetPixel(22,22)==SKColors.Black, "F02-24 rectangular history retains only crop and editable cover");
+        var original=File.ReadAllBytes(first.Path);
+        var page=new RegionPicker.HistoryPageInfo(r,rectangle.Anchor,false,"原始备注");
+        using var clean=await Select(page:page);
+        Check(Entries().Length==1,"F05-02 no entry for unedited page");
+        using var edited=await Select(page:page with {Edited=true});
+        var second=Entries().Single(e=>e.Path!=first.Path);
+        Check(Entries().Length==2 && second.Note=="原始备注" && second.WorkbenchData().Marks.Length==1 &&
+            File.ReadAllBytes(first.Path).SequenceEqual(original),"F05-02 one new edited page preserves note and original bytes");
+        var oval=new CaptureShape(CaptureShapeMode.Ellipse,r.Size,[]);
+        using var masked=await Select(oval);
+        var clipped=Entries().Single(e=>e.Path!=first.Path && e.Path!=second.Path).WorkbenchData();
+        using var flat=SKBitmap.Decode(clipped.Seed.Baseline);
+        Check(masked.Original==null && masked.Marks.Length==0 && clipped.Marks.Length==0 &&
+            flat.GetPixel(0,0).Alpha==0 && flat.GetPixel(42,50)==SKColors.Black,
+            "F02-24 ellipse stores visible pixels without hidden corners or raw layer");
+        await LoadReviewInWorkbench(second,CancellationToken.None);
+        Check(editorMarks.Length==1 && source!.GetPixel(22,22)==SKColors.Black && uncropped!.GetPixel(22,22)==SKColors.White,
+            "F05-09 opening history restores editable image");
+        SaveEditorBaseline(this,new RoutedEventArgs());
+        for (int i=0;i<100 && savingBaseline;i++) await Task.Delay(25);
+        if(!baselineStored) throw new IOException("No baseline "+Message.Text);
+        workbenchNote!.Focus();
+        await Task.Delay(90);
+        workbenchNote.Text="修改后的备注";
+        PreviewArea.Focus();
+        await Task.Delay(60);
+        await baselineWrites;
+        Check(LegacyReview.Inspect(LegacyReview.BaselinePath).Note=="修改后的备注","F05-17 update saved note on blur");
+        var current=ActiveBoard() ?? throw new IOException("No ink");
+        CommitBoard(current.Clear());
+        for (int i=0;i<100 && editingInk;i++) await Task.Delay(25);
+        var reopened=LegacyReview.Inspect(LegacyReview.BaselinePath);
+        Check(reopened.WorkbenchData().Marks.Length==0 && reopened.Note=="修改后的备注" && Entries().Length==3 &&
+            second.WorkbenchData().Marks.Length==1 && source!.GetPixel(22,22)==SKColors.White,
+            "F05-17 edits update only stored baseline, history untouched");
+        CommitBoard(current.Undo());
+        for (int i=0;i<100 && editingInk;i++) await Task.Delay(25);
+        Check(LegacyReview.Inspect(LegacyReview.BaselinePath).WorkbenchData().Marks.Length==1,
+            "F02-24 undo persists on original baseline");
+    }
+
     internal async Task CheckMediaBranch(string suite)
     {
         Show();

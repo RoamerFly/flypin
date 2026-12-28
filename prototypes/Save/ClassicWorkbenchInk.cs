@@ -26,7 +26,7 @@ public partial class SaveWindow
 
     private RegionInk? ActiveBoard()
     {
-        if (closed || !workbench || source == null || editingInk || loadingImage || savingImage ||
+        if (closed || !workbench || source == null || editingInk || loadingImage || savingImage || savingBaseline ||
             suspended != null || CropLayer.IsVisible || rawCrop != null || rotation != 0 || flipX || flipY) return null;
         if (board == null || appliedMarks != editorMarks)
         {
@@ -87,7 +87,9 @@ public partial class SaveWindow
         try
         {
             await ApplyEditorInk(model.Marks);
-            if (board == model) appliedMarks = editorMarks;
+            if (board != model) return;
+            appliedMarks = editorMarks;
+            if (baselineStored) await SaveStoredEdits();
         }
         catch (Exception error)
         {

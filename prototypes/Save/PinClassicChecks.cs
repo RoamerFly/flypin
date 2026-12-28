@@ -51,7 +51,9 @@ public partial class SaveWindow
         original.Erase(SKColors.White);
         PinMark[] annotations = [new(PinTool.Arrow,0xffcd392d,5,[new(10.5f,15),new(180,90)]),
             new(PinTool.Ignore,0xff4682b4,3,[new(15,40),new(50,60)])];
-        var screen = Screens.Primary!.WorkingArea;
+        var monitor = Screens.Primary ?? Screens.All.FirstOrDefault()
+            ?? throw new IOException("No connected output for pin position check.");
+        var screen = monitor.WorkingArea.Width > 0 ? monitor.WorkingArea : monitor.Bounds;
         var area = new PixelRect(screen.X+110,screen.Y+90,original.Width,original.Height);
         PinSelection(original,area,annotations,null);
         var pin = pins.Single();

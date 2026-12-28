@@ -110,51 +110,51 @@ public partial class SaveWindow
                 workspace = RecordingLayout();
             else
             {
-            var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10,
-                Children = { name, retry, replace } };
-            Grid.SetColumn(retry, 1);
-            Grid.SetColumn(replace, 2);
-            var monitor = new Border { Child = preview, Background = Brush.Parse("#15201F"),
-                CornerRadius = new(8), Padding = new(6) };
-            var markers = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto"), ColumnSpacing = 6,
-                Children = { time, startHere, endHere, reset } };
-            Grid.SetColumn(startHere, 1);
-            Grid.SetColumn(endHere, 2);
-            Grid.SetColumn(reset, 3);
-            time.TextWrapping = TextWrapping.Wrap;
-            var player = new Grid { RowDefinitions = new("*,Auto,Auto,Auto,Auto"), RowSpacing = 6,
-                Children = { monitor, cursor, markers, selection, frameStatus } };
-            Grid.SetRow(cursor, 1);
-            Grid.SetRow(markers, 2);
-            Grid.SetRow(selection, 3);
-            Grid.SetRow(frameStatus, 4);
-            static StackPanel Field(string caption, Control control) => new() {
-                Spacing = 5, Children = { new TextBlock { Text = caption }, control }
-            };
-            var last = Field("终点（秒）", end);
-            ToolTip.SetTip(end, "手填终点为停止时间，不包含该时刻。点“设为终点”可以保留预览中的这一帧。");
-            ToolTip.SetTip(endHere, "保留当前预览帧，在该帧结束后停止。");
-            var times = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 8,
-                Children = { Field("起点（秒）", start), last } };
-            Grid.SetColumn(last, 1);
-            var extras = new WrapPanel { Children = { clock, progress } };
-            clock.Margin = new Thickness(0, 0, 12, 0);
-            var options = new ScrollViewer { Content = new StackPanel { Spacing = 10, Children = {
-                times, Field("播放速度", speed), Field("输出宽度（像素）", width),
-                Field("文件格式", format), extras, audio, hardware, silent
-            } } };
-            var body = new Grid { ColumnDefinitions = new("*,244"), ColumnSpacing = 18, Children = { player, options } };
-            Grid.SetColumn(options, 1);
-            workspace = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 12, Children = { header, body } };
-            Grid.SetRow(body, 1);
-            export.Classes.Add("accent");
-            var footer = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10,
-                Children = { feedback, dismiss, export } };
-            Grid.SetColumn(dismiss, 1);
-            Grid.SetColumn(export, 2);
-            Content = new Grid { Margin = new(18), RowDefinitions = new("*,Auto"), RowSpacing = 14,
-                Children = { workspace, footer } };
-            Grid.SetRow(footer, 1);
+                var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10,
+                    Children = { name, retry, replace } };
+                Grid.SetColumn(retry, 1);
+                Grid.SetColumn(replace, 2);
+                var monitor = new Border { Child = preview, Background = Brush.Parse("#15201F"),
+                    CornerRadius = new(8), Padding = new(6) };
+                var markers = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto"), ColumnSpacing = 6,
+                    Children = { time, startHere, endHere, reset } };
+                Grid.SetColumn(startHere, 1);
+                Grid.SetColumn(endHere, 2);
+                Grid.SetColumn(reset, 3);
+                time.TextWrapping = TextWrapping.Wrap;
+                var player = new Grid { RowDefinitions = new("*,Auto,Auto,Auto,Auto"), RowSpacing = 6,
+                    Children = { monitor, cursor, markers, selection, frameStatus } };
+                Grid.SetRow(cursor, 1);
+                Grid.SetRow(markers, 2);
+                Grid.SetRow(selection, 3);
+                Grid.SetRow(frameStatus, 4);
+                static StackPanel Field(string caption, Control control) => new() {
+                    Spacing = 5, Children = { new TextBlock { Text = caption }, control }
+                };
+                var last = Field("终点（秒）", end);
+                ToolTip.SetTip(end, "手填终点为停止时间，不包含该时刻。点“设为终点”可以保留预览中的这一帧。");
+                ToolTip.SetTip(endHere, "保留当前预览帧，在该帧结束后停止。");
+                var times = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 8,
+                    Children = { Field("起点（秒）", start), last } };
+                Grid.SetColumn(last, 1);
+                var extras = new WrapPanel { Children = { clock, progress } };
+                clock.Margin = new Thickness(0, 0, 12, 0);
+                var options = new ScrollViewer { Content = new StackPanel { Spacing = 10, Children = {
+                    times, Field("播放速度", speed), Field("输出宽度（像素）", width),
+                    Field("文件格式", format), extras, audio, hardware, silent
+                } } };
+                var body = new Grid { ColumnDefinitions = new("*,244"), ColumnSpacing = 18, Children = { player, options } };
+                Grid.SetColumn(options, 1);
+                workspace = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 12, Children = { header, body } };
+                Grid.SetRow(body, 1);
+                export.Classes.Add("accent");
+                var footer = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10,
+                    Children = { feedback, dismiss, export } };
+                Grid.SetColumn(dismiss, 1);
+                Grid.SetColumn(export, 2);
+                Content = new Grid { Margin = new(18), RowDefinitions = new("*,Auto"), RowSpacing = 14,
+                    Children = { workspace, footer } };
+                Grid.SetRow(footer, 1);
             }
 
             Opened += (_, _) => LoadVideo(path);
@@ -430,6 +430,7 @@ public partial class SaveWindow
             {
                 if (e.Key is Key.Left or Key.Right)
                 {
+                    if (owner.draft != null) active = Part.Playhead;
                     Seek(Value, move: e.Key == Key.Left ? -1 : 1);
                     e.Handled = true;
                 }

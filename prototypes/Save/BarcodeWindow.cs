@@ -29,12 +29,14 @@ internal sealed partial class BarcodeWindow : Window
     private readonly TextBox text = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button copy = new() { Content = "复制内容", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly Button dismiss = new() { Content = "取消", IsVisible = false, IsCancel = true };
+    private readonly TextBlock prompt = new() { Text = "复制识别结果？", IsVisible = false };
     private readonly ComboBox mode = new() {
         ItemsSource = new[] { "自动检测常见码制", "MSI（保留校验位）", "MSI（验证 Mod 10）" },
         SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
     };
     private Task reading = Task.CompletedTask;
-    private bool closed;
+    private bool closed, fromPin;
     private Result? result;
 
     internal BarcodeWindow(SKImage image)
@@ -47,32 +49,63 @@ internal sealed partial class BarcodeWindow : Window
         MinWidth = 340;
         MinHeight = 250;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var root = new Grid { Margin = new Thickness(10), RowSpacing = 8, RowDefinitions = new("Auto,Auto,*,Auto") };
+        var root = new Grid { Margin = new Thickness(10), RowSpacing = 8, RowDefinitions = new("Auto,Auto,*,Auto,Auto") };
         Grid.SetRow(status, 1);
         Grid.SetRow(text, 2);
-        Grid.SetRow(copy, 3);
+        Grid.SetRow(prompt, 3);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8, Children = { copy, dismiss } };
+        Grid.SetRow(buttons, 4);
         copy.Classes.Add("accent");
         root.Children.Add(mode);
         root.Children.Add(status);
         root.Children.Add(text);
-        root.Children.Add(copy);
+        root.Children.Add(prompt);
+        root.Children.Add(buttons);
         Content = root;
         Opened += (_, _) => {
+            if (Owner is PinWindow) ConfigurePinPrompt();
             mode.SelectionChanged += (_, _) => reading = Read();
             reading = Read();
         };
         Closed += async (_, _) => { closed = true; await reading; snapshot.Dispose(); };
+        dismiss.Click += (_, _) => Close();
         copy.Click += async (_, _) => {
             try
             {
                 var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
                 string value = text.Text ?? "";
                 await clipboard.SetTextAsync(value);
-                status.Text = (await clipboard.TryGetTextAsync())?.ReplaceLineEndings() == value.ReplaceLineEndings()
-                    ? "已复制 " + result?.BarcodeFormat + " 内容。" : "未能确认复制，请选中文字后手动复制。";
+                bool copied = (await clipboard.TryGetTextAsync())?.ReplaceLineEndings() == value.ReplaceLineEndings();
+                if (closed) return;
+                if (copied && fromPin) { Close(); return; }
+                status.IsVisible = true;
+                status.Text = copied ? "已复制 " + result?.BarcodeFormat + " 内容。" : "未能确认复制，请选中文字后手动复制。";
             }
-            catch (Exception ex) { status.Text = ex.Message; }
+            catch (Exception ex) { status.IsVisible = true; status.Text = ex.Message; }
         };
+    }
+
+    private void ConfigurePinPrompt()
+    {
+        fromPin = true;
+        Title = "识别";
+        Topmost = true;
+        mode.IsVisible = text.IsVisible = copy.IsVisible = false;
+        dismiss.IsVisible = true;
+        copy.Content = "是";
+    }
+
+    private void PresentResult(Result? decoded)
+    {
+        result = decoded;
+        text.Text = decoded?.Text ?? "";
+        copy.IsEnabled = !string.IsNullOrEmpty(text.Text);
+        status.Text = decoded?.BarcodeFormat.ToString() ?? "未识别到二维码或条码。";
+        if (!fromPin) return;
+        status.IsVisible = !copy.IsEnabled;
+        text.IsVisible = prompt.IsVisible = copy.IsVisible = copy.IsEnabled;
+        dismiss.Content = copy.IsEnabled ? "否" : "确定";
     }
 
     private async Task Read()
@@ -86,10 +119,7 @@ internal sealed partial class BarcodeWindow : Window
         {
             var decoded = await Task.Run(() => Decode(snapshot, selected));
             if (closed) return;
-            result = decoded;
-            text.Text = decoded?.Text ?? "";
-            status.Text = decoded?.BarcodeFormat.ToString() ?? "未识别到匹配的二维码或条码。";
-            copy.IsEnabled = !string.IsNullOrEmpty(text.Text);
+            PresentResult(decoded);
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
         finally { if (!closed) mode.IsEnabled = true; }

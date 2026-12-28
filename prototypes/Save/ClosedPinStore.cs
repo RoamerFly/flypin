@@ -10,6 +10,10 @@ internal static class ClosedPinStore
 {
     internal const int MaxRecords = 20;
     internal const long MaxBytes = 64L << 20;
+    // 1.0.1 always retained the newest image. A single PNG can exceed the
+    // shared 64 MiB quota. Bound that exception like the legacy importer.
+    private const long SingleImageBytes = 144L << 20;
+    private static long Capacity(int count) => count == 1 ? SingleImageBytes : MaxBytes;
     private const int MaxPlacement = 4096, MaxInk = 8 << 20, MaxGif = 32 << 20;
     private const int MaxText = 12000, MaxFiles = 4096, MaxPaths = 4 << 20;
     private const int Header = 8 + sizeof(int), BodyHeader = 1 + 3 * sizeof(int);
@@ -38,7 +42,7 @@ internal static class ClosedPinStore
                 paths.Any(s => s is not { Length: > 0 and <= 32767 }) ||
                 paths.Sum(s => 2L * s.Length + 4) > MaxPaths)) return false;
             total += Overhead + BodyHeader + item.Bytes + 4L * (item.Files?.Length ?? 0);
-            if (total > MaxBytes) return false;
+            if (total > Capacity(records.Count)) return false;
         }
         return true;
     }
@@ -72,13 +76,13 @@ internal static class ClosedPinStore
             string path = QueuePath(data);
             var info = new FileInfo(path);
             if (!info.Exists) return [];
-            if (info.Length is <= Header or > MaxBytes) throw Invalid();
+            if (info.Length is <= Header or > SingleImageBytes) throw Invalid();
             using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (file.Length != info.Length) throw Invalid();
             using var input = new BinaryReader(file);
             if (!input.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic)) throw Invalid();
             int count = input.ReadInt32();
-            if (count is < 1 or > MaxRecords) throw Invalid();
+            if (count is < 1 or > MaxRecords || info.Length > Capacity(count)) throw Invalid();
             var result = new List<Item>(count);
             for (int i = 0; i < count; i++)
             {
@@ -130,7 +134,7 @@ internal static class ClosedPinStore
                         output.Write(body);
                         output.Write(hash);
                     }
-                    if (file.Position > MaxBytes) throw Invalid();
+                    if (file.Position > Capacity(records.Count)) throw Invalid();
                     file.Flush(true);
                 }
                 QueuePath(data);
@@ -194,7 +198,7 @@ internal static class ClosedPinStore
         string[]? files = null;
         switch (kind)
         {
-            case Kind.Png: pixels = Block(size, MaxBytes); break;
+            case Kind.Png: pixels = Block(size, SingleImageBytes); break;
             case Kind.Gif: pixels = Block(size, MaxGif); break;
             case Kind.Text: text = Text.GetString(Block(size, MaxText * 2)); break;
             case Kind.Files:

@@ -49,6 +49,8 @@ public partial class SaveWindow
             if (fields[1].IsChecked == true) await RegionHistory.Remember(Portable.Data, null);
             if (fields[2].IsChecked == true)
             {
+                await baselineWrites;
+                if (closed || savingBaseline) return;
                 var baseline = Path.Combine(Portable.Data, "baseline.flypin");
                 if (File.Exists(baseline))
                 {

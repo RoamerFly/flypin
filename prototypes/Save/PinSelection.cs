@@ -65,7 +65,7 @@ internal sealed partial class PinWindow
 
     private void ToggleOriginalView()
     {
-        if (locked || paths != null || Editing || cropping != null) return;
+        if (locked || Editing || cropping != null) return;
         var previous = originalView;
         originalView = previous == null ? (zoom, normalOpacity) : null;
         ResizeTo(previous?.Zoom ?? 1 / RenderScaling);
@@ -104,7 +104,7 @@ internal sealed partial class PinWindow
 
     private (int X, int Y) Edge(Point at, KeyModifiers keys)
     {
-        if (locked || Editing || cropping != null || bitmap == null || keys.HasFlag(KeyModifiers.Shift))
+        if (locked || Editing || cropping != null || keys.HasFlag(KeyModifiers.Shift))
             return default;
         int Direction(double p, double length)
         {
@@ -120,7 +120,7 @@ internal sealed partial class PinWindow
         view.PointerWheelChanged += (_, e) => Wheel(e);
         view.PointerPressed += (_, e) =>
         {
-            if (locked || Editing || e.Handled || bitmap == null || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
+            if (locked || Editing || e.Handled || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
             var at = e.GetPosition(this);
             var edge = Edge(at, e.KeyModifiers);
             if (e.ClickCount == 2 || edge == default) { BeginMoveDrag(e); return; }

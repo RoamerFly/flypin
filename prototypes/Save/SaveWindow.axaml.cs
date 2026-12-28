@@ -807,7 +807,7 @@ public partial class SaveWindow : Window
                     var selectedFrame = layers?.Selected ?? refreshedFrame ?? frame;
                     if (ordinary && selectedAction == null && !quick)
                         selectedAction = attachment == null ? RegionAction.Copy : RegionAction.Ask;
-                    if (review == null && (attachment == null || selectedAction != RegionAction.Ask))
+                    if (review == null && (attachment == null || ordinary))
                     {
                         if (plan != null && space != null && space.Local(space.Entry(r)) == null)
                             throw new IOException("选区包含屏幕之间的空隙，请重新定位。");
@@ -851,7 +851,10 @@ public partial class SaveWindow : Window
                         previousFocus?.Focus();
                     }
                     if (!selection.IsCancellationRequested && delivery != null)
-                        await DeliverSelection(delivery);
+                    {
+                        if (attachment != null && delivery.Action == RegionAction.Ask) attachment(delivery.Image);
+                        else await DeliverSelection(delivery);
+                    }
                 }
             }
         }
@@ -902,12 +905,17 @@ public partial class SaveWindow : Window
         }
         string? warning = request?.Remembered == false ? "未能记住自定义截图设置。" : null;
         if (historyPage != null) anchor = historyPage.Anchor;
+        PinMark[] layers = horizontal == null && shape == null && anchor?.Shape == null &&
+            marks is { Length: > 0 } && marks.All(m => m.Valid(r.Size)) ? marks : [];
         if (historyPage?.Edited != false)
         {
-            try { await Task.Run(() => LegacyReview.Archive(Portable.Data, captured, anchor, CancellationToken.None)); }
+            // Never retain outside-of-mask pixels or the entire desktop. Selecting
+            // an unchanged history page does not create a second archive.
+            try { await Task.Run(() => LegacyReview.Archive(Portable.Data, layers.Length == 0 ? captured : part,
+                anchor, CancellationToken.None, layers, historyPage?.Note)); }
             catch (Exception error) { warning += "自动保存或清理历史失败。" + error.Message; }
         }
-        if (!nested && space != null)
+        if (!nested && historyPage == null && space != null)
         {
             try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(r) with { Shape = shape?.Encode() })); }
             catch (Exception error) { warning += "选区记忆失败。" + error.Message; }
@@ -939,8 +947,6 @@ public partial class SaveWindow : Window
             // Copy, print and export must never replace a workbench draft.
             try
             {
-                PinMark[] layers = shape == null && marks is { Length: > 0 } && marks.All(m => m.Valid(r.Size))
-                    ? marks : [];
                 var position = historyPage?.Bounds ?? SelectionBounds(area, new PixelSize(frame.Width, frame.Height), r);
                 var raw = layers.Length == 0 ? null : part.Copy() ?? throw new IOException("无法复制标注原图。");
                 deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor, historyPage?.Note));

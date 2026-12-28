@@ -120,6 +120,16 @@ internal sealed partial class PinWindow : Window
             body = WithCrop(picture,menu);
         }
         else body = BuildCard(menu);
+        if (bitmap == null)
+        {
+            var cardCopy = new MenuItem { Header = "复制当前图像" };
+            cardCopy.Click += async (_,_) =>
+            {
+                try { await CopyBitmap(); report("已复制贴图。"); }
+                catch (Exception error) { report(error.Message); }
+            };
+            menu.Add(cardCopy);
+        }
         AddExports(menu, more);
         more.Items.Add(pass);
         more.Items.Add(keep);
@@ -133,7 +143,8 @@ internal sealed partial class PinWindow : Window
         menu.AddRange([close,discard]);
         var view = new Border {
             Background = Brushes.Transparent, BorderThickness = new Thickness(1),
-            BorderBrush = Brush.Parse("#71007563"),
+            BorderBrush = bitmap == null ? Brushes.Transparent : Brush.Parse("#71007563"),
+            CornerRadius = new CornerRadius(bitmap == null ? 10 : 0),
             Child = body,
             ContextMenu = new ContextMenu { ItemsSource = menu }
         };
@@ -412,7 +423,7 @@ internal sealed partial class PinWindow : Window
 
     internal async Task CopyBitmap()
     {
-        var png = Png();
+        var png = bitmap == null ? ExportSnapshot(PinOutput.View).Png : Png();
         await PublishBitmap(this, png);
         Archive?.SavePng(ArchiveTrigger.Copy, png);
     }
@@ -558,7 +569,7 @@ internal sealed partial class PinWindow : Window
         return new Bitmap(stream);
     }
 
-    internal PixelSize SnapshotSize => original != null ? textSize : adjusted?.PixelSize ?? bitmap?.PixelSize ?? new PixelSize(420, 118 + 36*Math.Min(paths!.Length,PageSize));
+    internal PixelSize SnapshotSize => original != null ? textSize : adjusted?.PixelSize ?? bitmap?.PixelSize ?? FileCardSize;
 
     internal static void Restore(Action<PinWindow> add, Action<string> report, Func<string[],Task> expand, bool auto = false)
     {
@@ -704,7 +715,7 @@ public partial class SaveWindow
             if (closed) return;
             if (string.IsNullOrEmpty(text)) { Report("请先复制图片、文字或文件。"); return; }
             AddPin(new PinWindow(text, Report));
-            Report("已贴出剪贴板内容。点击标题栏的复制按钮可取回原文。");
+            Report("已贴出剪贴板内容。按 Ctrl+C 可复制原文，右键可复制图像。");
             return;
         }
         try
@@ -719,14 +730,19 @@ public partial class SaveWindow
         Report("已贴出剪贴板图片。");
     }
 
-    private async Task<bool> TryPinImage(string path)
+    private async Task<bool> TryPinImage(string path, Action<PinWindow>? opened = null, Action<string>? failed = null)
     {
         if (!DesktopActivation.IsImage(path)) return false;
         PinWindow? pin;
         try { pin = await PinWindow.LoadPicture(path, Report, () => closed); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            failed?.Invoke(error.Message);
+            return false;
+        }
         if (pin == null) return false;
         AddPin(pin);
+        opened?.Invoke(pin);
         Report("已贴出图片。");
         return true;
     }
@@ -734,12 +750,29 @@ public partial class SaveWindow
     private async Task ExpandImages(string[] paths)
     {
         int added = 0;
+        string? firstFailure = null;
+        PixelPoint? anchor = null;
+        void Place(PinWindow pin)
+        {
+            if (DesktopCapture.UsesPortal) return;
+            if (anchor == null) { anchor = pin.Position; return; }
+            var screen = Screens.ScreenFromPoint(anchor.Value) ?? Screens.Primary;
+            if (screen == null) return;
+            var area = screen.WorkingArea;
+            int dx = (added % 8) * 28;
+            int maxX = Math.Max(area.X,area.Right-(int)Math.Ceiling(pin.Width*screen.Scaling));
+            int maxY = Math.Max(area.Y,area.Bottom-(int)Math.Ceiling(pin.Height*screen.Scaling));
+            pin.Position = new PixelPoint(Math.Clamp(anchor.Value.X+dx,area.X,maxX),Math.Clamp(anchor.Value.Y+dx,area.Y,maxY));
+        }
         foreach (var path in paths)
         {
             if (closed) return;
-            if (await TryPinImage(path)) added++;
+            string? reason = null;
+            if (await TryPinImage(path,Place,text => reason = text)) added++;
+            else firstFailure ??= Path.GetFileName(path) + (reason == null ? "" : " " + reason);
         }
-        if (!closed) Report(added == 0 ? "没有可读取的图片文件。" : $"已贴出 {added} 张图片，跳过 {paths.Length-added} 项。");
+        if (!closed) Report($"已置顶 {added} 张图片。" +
+            (firstFailure == null ? "" : $"有 {paths.Length-added} 个文件无法读取。{firstFailure}"));
     }
 
     private const string PendingPinNotice = "预览正在生成，请稍后贴图。";

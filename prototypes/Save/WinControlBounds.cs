@@ -54,6 +54,31 @@ internal static partial class DesktopCapture
         bool Valid() => GetWindowThreadProcessId(handle,out var owner) != 0 && owner == pid &&
             IsWindowVisible(handle) && !IsIconic(handle);
         if (!Valid()) return 3;
+        // A slow MSAA bridge must not hold up an otherwise useful UIA result.
+        var legacy = Task.Run(() => LegacyControlBoxes(handle));
+        var result = new HashSet<PixelRect>();
+        try { CollectAutomation(handle,result); }
+        catch (Exception error) when (error is COMException or InvalidCastException or ArgumentException) { }
+        try
+        {
+            if (legacy.Wait(160)) result.UnionWith(legacy.Result);
+        }
+        catch (AggregateException) { }
+        if (!Valid()) return 3;
+        using var output = new BinaryWriter(Console.OpenStandardOutput());
+        foreach (var box in result.Take(SnapBox.Limit))
+        {
+            output.Write(box.X);
+            output.Write(box.Y);
+            output.Write(box.Width);
+            output.Write(box.Height);
+        }
+        return 0;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void CollectAutomation(nint handle,HashSet<PixelRect> result)
+    {
         var type = Type.GetTypeFromCLSID(new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E"),true)!;
         var api = (IAutomation)Activator.CreateInstance(type)!;
         var cache = api.CreateCacheRequest();
@@ -63,7 +88,6 @@ internal static partial class DesktopCapture
         var root = api.ElementFromHandle(handle);
         var nodes = root.FindAllBuildCache(4,api.CreateTrueCondition(),cache);
         int count = Math.Min(nodes.Length(),SnapBox.Limit);
-        using var output = new BinaryWriter(Console.OpenStandardOutput());
         for (int i=0;i<count;i++)
         {
             try
@@ -75,14 +99,11 @@ internal static partial class DesktopCapture
                     or 50031 or 50035) || element.CachedIsOffscreen()!=0) continue;
                 var r = element.CachedBoundingRectangle();
                 if ((long)r.Right-r.Left is < 4 or > 65536 || (long)r.Bottom-r.Top is < 4 or > 65536) continue;
-                output.Write(r.Left);
-                output.Write(r.Top);
-                output.Write(r.Right-r.Left);
-                output.Write(r.Bottom-r.Top);
+                result.Add(new PixelRect(r.Left,r.Top,r.Right-r.Left,r.Bottom-r.Top));
             }
             catch (COMException) { } // A single invalidated element should not discard siblings.
         }
-        return Valid() ? 0 : 3;
+
     }
 
     private static bool SameSnapWindow(SnapWindow window)

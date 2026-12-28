@@ -95,7 +95,8 @@ internal sealed partial record LegacyReview
         HistoryLimits.Write(data, value, regions);
     }
 
-    internal static async Task Archive(string data, SKBitmap pixels, ReviewAnchor? anchor, CancellationToken cancel)
+    internal static async Task Archive(string data, SKBitmap pixels, ReviewAnchor? anchor, CancellationToken cancel,
+        PinMark[]? marks = null, string? note = null)
     {
         cancel.ThrowIfCancellationRequested();
         if (HistorySettings.Read(data) == 0) return;
@@ -109,8 +110,12 @@ internal sealed partial record LegacyReview
         if (limit == 0) return;
         if (Directory.CreateDirectory(folder).Attributes.HasFlag(FileAttributes.ReparsePoint))
             throw new IOException("无法自动管理链接目录。");
+        // As in 1.0.1, only the local editable history holds the cropped
+        // rectangle under its marks. Picture exports always use visible pixels.
+        var layers = marks ?? [];
+        PinWindow.CheckInkSize(layers);
         var info = new XElement("ReviewInfo", anchor?.Xml(), new XElement("Captured", now),
-            new XElement("Note", ""), new XElement("Marks"));
+            new XElement("Note", note ?? ""), new XElement("Marks",layers.Select(WriteMark)));
         var created = WriteArchive(folder, now, info, png.ToArray(), null, cancel, automatic: true);
         // Only expire this writer's automatic records. Never count imported, legacy or manual archives.
         int keep = limit - 1;

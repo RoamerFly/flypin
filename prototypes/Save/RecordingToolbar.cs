@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -175,7 +174,7 @@ internal static class RecordingToolbar
             tools.Child = null;
             bool available = cast == null && actual != null && !compact && !DesktopCapture.UsesPortal;
             tools.IsVisible = available;
-            draw.IsVisible = !available || windowsPattern;
+            draw.Content = available && !windowsPattern ? "提示…" : "标注";
             if (!available) return;
             // The real desktop capture sees the transparent strokes, including
             // the in-progress stroke. A synthetic source has only the PNG track.
@@ -185,7 +184,7 @@ internal static class RecordingToolbar
                     if (windowsPattern || RecordingHost.Fixture || DesktopWindowPrivacy.State().Enabled)
                         ink.Timeline.Publish(clock.Frame,pixels);
                 },
-                message => { Hint(message); draw.IsVisible = true; });
+                message => { Hint(message); draw.Content = "标注"; });
             tools.Child = inline.Panel;
         }
         AttachInline();
@@ -276,7 +275,12 @@ internal static class RecordingToolbar
                     owner.PauseSharedScreen = null;
                     pauseKey?.Dispose();
                     pauseKey = null;
-                    if (child == null) status.Text = monitor ? $"{region.Width} × {region.Height}" : "F8 暂停";
+                    if (child == null)
+                    {
+                        status.Text = monitor ? $"{region.Width} × {region.Height}" : "F8 暂停";
+                        toggle.Content = "开始录制";
+                        retake.IsVisible = false;
+                    }
                     else Display();
                     bar.Show();
                     bar.Activate();
@@ -410,6 +414,7 @@ internal static class RecordingToolbar
             await Expect("RECORDING", "start");
             clock.Start();
             recording = true;
+            retake.IsVisible = fastPath == null;
             toggle.Content = "暂停";
             Display();
             timer.Start();
@@ -449,7 +454,12 @@ internal static class RecordingToolbar
 
         async Task ConfirmChange(bool discard)
         {
-            if (child == null || resized) return;
+            if (child == null)
+            {
+                if (discard) completed.TrySetResult(null);
+                return;
+            }
+            if (resized) return;
             bool resume = recording;
             if (recording) await Pause();
             string question = discard

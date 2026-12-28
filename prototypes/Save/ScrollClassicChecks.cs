@@ -41,14 +41,16 @@ public partial class SaveWindow
         var across = new ScrollSession(first,true);
         using (var mini = across.Thumbnail(192,180))
             Check(mini.GetPixelSpan().SequenceEqual(first.GetPixelSpan()),"horizontal live preview orientation");
-        var area = Screens.Primary!.WorkingArea;
+        var monitor = Screens.Primary ?? Screens.All.FirstOrDefault()
+            ?? throw new IOException("No connected output for long capture check.");
+        var area = monitor.WorkingArea.Width > 0 ? monitor.WorkingArea : monitor.Bounds;
         new LongCaptureSettings(LongIncludeCursor:false).Store(Portable.Data);
         var region = new PixelRect(70,68,192,180);
         bool horizontal = false, advance = false;
         var longSession = new ScrollSession(first,false);
         Task<SKBitmap?> Read(CancellationToken token) =>
             Task.FromResult<SKBitmap?>((advance ? second : first).Copy());
-        var operation = ScrollToolbar.RunSession(longSession,area,region,area.Size,Screens.Primary.Scaling,false,
+        var operation = ScrollToolbar.RunSession(longSession,area,region,area.Size,monitor.Scaling,false,
             null,null,stop.Token,Read,changed => horizontal = changed);
         var toolbar = desktop.Windows.Single(w=>w.Title == "FlyPin 滚动截图");
         T Find<T>(string name) where T : Control => toolbar.GetVisualDescendants().OfType<T>().Single(b=>b.Name == name);

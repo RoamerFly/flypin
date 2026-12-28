@@ -67,7 +67,7 @@ internal sealed partial class RegionPicker
     {
         if (!hasPointer || recalled != null || !ContentRect().Contains(cursor)) return;
         var color = CursorColor();
-        string label = Modes[(int)mode] + (targets?.Elements == true ? " · 元素吸附" : "") +
+        string label = Modes[(int)mode] + (CanSnap ? " · "+targets!.Mode : "") +
             (mode is CaptureShapeMode.Polygon or CaptureShapeMode.Blocks ? "  · Enter 完成" : "") +
             (color == null ? "" : "  ·  " + color);
         var text = Caption(label, InkForeground);

@@ -58,11 +58,12 @@ internal sealed partial class RegionPicker : Decorator
     {
         cursor = point;
         hasPointer = true;
-        if (targets != null && ContentRect().Contains(point))
-            _ = targets.LoadControls(Pixel(point),() => {
-                if (CanSnap && hasPointer && anchor == null && recalled == null && IsVisible)
+        if (CanSnap && targets is { } scene && ContentRect().Contains(point))
+            _ = scene.LoadControls(Pixel(point),() => {
+                if (scene == targets && CanSnap && hasPointer && anchor == null && recalled == null && IsVisible)
                     Hover(cursor);
             });
+        else targets?.CancelControls();
         var next = Hit(point);
         if (hover == next) return;
         hover = next;
@@ -179,9 +180,7 @@ internal sealed partial class RegionPicker : Decorator
         }
         if (CanSnap && recalled == null && anchor == null)
         {
-            hint += "\n单击吸附 · F2 切换 · " + (targets!.VisualOnly
-                ? targets.Elements ? "图像识别：内框" : "图像识别：外框"
-                : targets.Elements ? "优先控件" : "整窗");
+            hint += "\n单击吸附 · F2 切换 · " + targets!.Mode;
             if (hover is PixelRect target)
             {
                 double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
@@ -569,6 +568,7 @@ internal sealed partial class RegionPicker : Decorator
         picker.cancelSelection = CancelSelection;
         void Display(RegionPicker value)
         {
+            picker.targets?.CancelControls();
             value.cancelSelection = CancelSelection;
             value.mouseSettings = mouse;
             value.toolbarOnRelease = showToolbar;
@@ -595,7 +595,7 @@ internal sealed partial class RegionPicker : Decorator
             if (host.IsVisible && !refresh.Busy && !picker.reviewingText && pages?.Busy != true && !revoked.IsCancellationRequested) layers.Push(picker,Accept,Display);
         });
         host.Closed += (_, _) => {
-            targets?.CancelControls();
+            picker.targets?.CancelControls();
             done.TrySetResult(result);
         };
         host.Deactivated += (_, _) => picker.SetGuideModifier(false);
@@ -696,11 +696,11 @@ internal sealed partial class RegionPicker : Decorator
                 e.Handled = true;
                 layers.Push(picker,Accept,Display);
             }
-            else if (e.Key == Key.F2 && picker.depth == 0 && targets != null && picker.anchor == null)
+            else if (e.Key == Key.F2 && picker.depth == 0 && picker.targets is { } scene && picker.anchor == null)
             {
-                targets.Elements = !targets.Elements;
-                if (!targets.Elements) targets.CancelControls();
-                if (picker.hasPointer) picker.Hover(picker.cursor);
+                scene.Elements = !scene.Elements;
+                if (!scene.Elements) scene.CancelControls();
+                if (picker.CanSnap && picker.hasPointer && picker.recalled == null) picker.Hover(picker.cursor);
                 picker.InvalidateVisual();
                 e.Handled = true;
             }

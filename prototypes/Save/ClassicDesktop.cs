@@ -110,6 +110,9 @@ public partial class SaveWindow
         var media = actions.Children.Count;
         Add("长截图 / 录屏…", () => ShowMediaMenu(actions.Children[media]));
         Add("多图拼接…", () => JoinImages(this, new RoutedEventArgs()), false);
+        var advanced = new MenuItem { Header = "高级拼接 / 分页 PDF…" };
+        advanced.Click += AdvancedJoinImages;
+        actions.Children[^1].ContextMenu = new ContextMenu { Items = { advanced } };
         Add("保存为基准", () => SaveEditorBaseline(this, new RoutedEventArgs()));
         Add("打开上次基准", OpenLastBaseline, false);
         Add("复拍原位置", RetakeOriginal);
@@ -129,6 +132,10 @@ public partial class SaveWindow
         Place(noteRow, ClassicText("备注"));
         workbenchNote = Place(noteRow, new TextBox { AcceptsReturn = true, MaxLength = 800 }, 1);
         ConfigureEditor(workbenchNote);
+        workbenchNote.LostFocus += async (_,_) =>
+        {
+            if (baselineStored && (workbenchNote.Text ?? "") != storedNote) await SaveStoredEdits();
+        };
         Place(body, ClassicText("   F1 截图    Ctrl+C 复制    Ctrl+T 贴图    Ctrl+S 导出图片"), row: 3);
         Place(root, Message, row: 2, span: 2);
         Message.Margin = new(12,0);

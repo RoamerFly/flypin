@@ -25,7 +25,7 @@ public partial class SaveWindow
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "打开图片为贴图",
+                Title = "选择要置顶的图片",
                 AllowMultiple = true,
                 FileTypeFilter = [new FilePickerFileType("图片") { Patterns = PinImagePatterns }]
             });
@@ -56,10 +56,12 @@ public partial class SaveWindow
         var images = await Task.Run(() => CheckPinBatch(paths));
         if (closed) return;
         if (PinInputBusy) throw new IOException("当前正在处理其他操作，请稍后再贴图。");
-        if (images.Length == 0) throw new IOException("没有可读取的本地图片，请重新选择。");
+        var unreadable = paths.Except(images,FolderComparer).FirstOrDefault();
+        if (images.Length == 0) throw new IOException("没有可读取的本地图片，请重新选择。" + Path.GetFileName(unreadable));
         await ExpandImages(images);
         if (!closed && requested > images.Length)
-            Report($"{Message.Text} 另跳过 {requested - images.Length} 个重复或不可用的文件。");
+            Report($"{Message.Text} 另跳过 {requested - images.Length} 个重复或不可用的文件。" +
+                (unreadable == null ? "" : "首个不可读文件为 " + Path.GetFileName(unreadable)));
     }
 
     private static string[] CheckPinBatch(string[] paths)

@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using System.IO.Compression;
+using System.Xml.Linq;
 
 namespace FlyPin.Desktop;
 
@@ -31,10 +33,36 @@ internal sealed partial class OcrWindow
     }
 
     internal void RotateAgain() => rotate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    internal void CheckWord(string folder)
+    {
+        if (!exportText.IsEnabled) throw new IOException("Word export unavailable");
+        // Preserve the editor value for the external clipboard consumer.
+        string text = Result + "\n已校对\tA & B\n  保留空格  ";
+        string path = Path.GetFullPath(Path.Combine(folder, "ocr.docx"));
+        if (SaveWindow.ExportOcrText(path, text))
+            throw new IOException("Unexpected character substitution during Word export");
+        using var doc = ZipFile.OpenRead(path);
+        using var input = doc.GetEntry("word/document.xml")?.Open()
+            ?? throw new IOException("Word document body missing");
+        XNamespace word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        var paragraphs = XDocument.Load(input).Descendants(word + "p").Select(p =>
+            string.Concat(p.Descendants().Where(e => e.Name == word + "t" || e.Name == word + "tab")
+                .Select(e => e.Name == word + "tab" ? "\t" : e.Value)));
+        if (string.Join("\n", paragraphs) != text.ReplaceLineEndings("\n"))
+            throw new IOException("Word text, tab, spacing or paragraph mismatch");
+    }
 }
 
 public partial class SaveWindow
 {
+    private static MenuItem PinRecognition(PinWindow pin, string command)
+    {
+        var menu = ((Control)pin.Content!).ContextMenu!;
+        var group = menu.Items.OfType<MenuItem>().Single(i => i.Header?.ToString() == "识别");
+        return group.Items.OfType<MenuItem>().Single(i => i.Header?.ToString() == command);
+    }
+
     internal async Task CheckOcr(string input, string folder)
     {
         string expected = Path.GetFileName(input) == "baseline.png" ? "FLYPIN 6789" : "截图验证";
@@ -57,6 +85,7 @@ public partial class SaveWindow
             return;
         }
         await dialog.CheckText(expected, Environment.GetEnvironmentVariable("FLYPIN_TEST_OCR_CLIPBOARD") == "1");
+        dialog.CheckWord(folder);
         if (Environment.GetEnvironmentVariable("FLYPIN_TEST_OCR_RECEIVER") == "1")
         {
             File.WriteAllText(Path.Combine(folder, "ready"), "copy");
@@ -67,8 +96,7 @@ public partial class SaveWindow
         dialog.Close();
         PinCurrent(null, new RoutedEventArgs());
         var pin = pins.Single();
-        var menu = ((Control)pin.Content!).ContextMenu!;
-        var item = menu.Items.OfType<MenuItem>().Single(i => i.Header?.ToString() == "识别文字");
+        var item = PinRecognition(pin, "文字");
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var pinned = pin.OwnedWindows.OfType<OcrWindow>().Single();
         await Task.Delay(100);
@@ -90,6 +118,6 @@ public partial class SaveWindow
             throw new IOException("Temporary images remained after close");
         string copy = Environment.GetEnvironmentVariable("FLYPIN_TEST_OCR_CLIPBOARD") != "1" ? "clipboard skipped"
             : Environment.GetEnvironmentVariable("FLYPIN_TEST_OCR_NO_SEAT") == "1" ? "unconfirmed clipboard warning" : "clipboard readback";
-        File.WriteAllText(Path.Combine(folder, "ocr.txt"), $"PASS editor, pin, rotation, cancellation and {copy}");
+        File.WriteAllText(Path.Combine(folder, "ocr.txt"), $"PASS editor, Word export, pin, rotation, cancellation and {copy}");
     }
 }

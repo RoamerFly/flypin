@@ -9,7 +9,7 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class PinWindow
 {
-    private readonly MenuItem stopLive=new() { Header="定格并停止共享",IsVisible=false,InputGesture=new KeyGesture(Key.F) };
+    private readonly MenuItem stopLive=new() { Header="转为图片贴图",IsVisible=false,InputGesture=new KeyGesture(Key.F) };
     private readonly MenuItem focusSource=new() { Header="切回源窗口",IsVisible=false };
     private DesktopCapture.WinSource? sourceWindow;
     private CancellationTokenSource? live;
