@@ -1,0 +1,251 @@
+// One ScreenCaptureKit segment. BGRA goes only to the parent recorder.
+// Closing the control pipe (including parent death) releases screen capture.
+#import <Cocoa/Cocoa.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
+#include <unistd.h>
+#import <AudioToolbox/AudioToolbox.h>
+
+static void fail(NSString *message) {
+    fprintf(stderr, "FlyPin capture: %s\n", message.UTF8String);
+    exit(1);
+}
+
+static void sendBytes(const uint8_t *bytes, size_t remaining) {
+    while (remaining) {
+        ssize_t n = write(STDOUT_FILENO, bytes, remaining);
+        if (n<=0) _exit(4);
+        remaining-=n;
+        bytes+=n;
+    }
+}
+
+// Both callback types and the frame clock use the same serial queue.
+// Bound the backlog to avoid replaying old audio after an encoder stall.
+enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
+@interface FrameSource : NSObject <SCStreamDelegate, SCStreamOutput>
+@property(nonatomic, strong) NSData *latest;
+@property(nonatomic, strong) NSMutableData *pcm;
+@property(nonatomic) BOOL receivedAudio;
+@property(nonatomic) NSUInteger silentSamples;
+@property(nonatomic) BOOL probe;
+@property(nonatomic, strong) NSMutableArray<NSData *> *pending;
+@property(nonatomic) BOOL armed;
+@property(nonatomic) BOOL stopping;
+- (void)drain:(BOOL)finishing;
+@property(nonatomic) size_t width;
+@property(nonatomic) size_t height;
+@end
+
+@implementation FrameSource
+- (void)receiveAudio:(CMSampleBufferRef)sample {
+    CMAudioFormatDescriptionRef desc = CMSampleBufferGetFormatDescription(sample);
+    const AudioStreamBasicDescription *format = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : NULL;
+    if (!format || format->mFormatID != kAudioFormatLinearPCM ||
+        !(format->mFormatFlags & kAudioFormatFlagIsFloat) || format->mBitsPerChannel != 32 ||
+        format->mSampleRate != 48000 || format->mChannelsPerFrame != 1)
+        fail(@"unexpected system audio format");
+    CMItemCount count = CMSampleBufferGetNumSamples(sample);
+    if (count <= 0) return;
+    if (count > MaxSamples) fail(@"oversized system audio block");
+    AudioBufferList list = {0};
+    CMBlockBufferRef backing = NULL;
+    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, NULL, &list,
+        sizeof(list), NULL, NULL, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+        &backing) != noErr || list.mNumberBuffers != 1 || !list.mBuffers[0].mData ||
+        list.mBuffers[0].mDataByteSize < count * sizeof(float))
+        fail(@"invalid system audio block");
+    const float *input = list.mBuffers[0].mData;
+    size_t pos = self.pcm.length;
+    [self.pcm increaseLengthBy:count * sizeof(int16_t)];
+    int16_t *dest = (int16_t *)((uint8_t *)self.pcm.mutableBytes + pos);
+    for (CMItemCount i = 0; i < count; i++)
+        dest[i] = (int16_t)lrintf(fminf(1, fmaxf(-1, input[i])) * 32767);
+    if (self.probe) {
+        for (CMItemCount i = 0; i < count; i++) {
+            self.silentSamples = abs(dest[i]) < 100 ? self.silentSamples + 1 : 0;
+            if (self.silentSamples == 960)
+                fprintf(stderr, "ScreenCaptureKit input quiet for 20ms at %.3f\n",
+                        CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)));
+        }
+    }
+    if (backing) CFRelease(backing);
+    if (self.pcm.length > MaxSamples * 2)
+        [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
+    if (!self.receivedAudio) {
+        self.receivedAudio = YES;
+        fprintf(stderr, "ScreenCaptureKit system audio 48000 Hz mono\n");
+    }
+    if (self.armed) [self drain:NO];
+}
+
+- (void)sendAudio {
+    int16_t block[SamplesPerFrame] = {0};
+    NSUInteger bytes = MIN(sizeof(block), self.pcm.length);
+    if (bytes) {
+        memcpy(block, self.pcm.bytes, bytes);
+        [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
+    }
+    if (bytes != sizeof(block))
+        fprintf(stderr, "ScreenCaptureKit %s block %lu of %lu bytes\n",
+                self.stopping ? "tail" : "underrun", (unsigned long)bytes, (unsigned long)sizeof(block));
+    sendBytes((const uint8_t *)block, sizeof(block));
+}
+
+// Hold the corresponding picture, not just the sound. Callbacks can arrive
+// in bursts on a loaded Mac. Deliver immediately on either input, retaining
+// up to four pictures under jitter. A stalled device cannot block the desktop.
+- (void)drain:(BOOL)finishing {
+    while (self.pending.count) {
+        if (self.pcm.length < SamplesPerFrame * 2) {
+            if (!finishing && self.pending.count <= 4) break;
+            if (finishing && !self.pcm.length) break;
+        }
+        NSData *image = self.pending.firstObject;
+        sendBytes(image.bytes, image.length);
+        [self sendAudio];
+        [self.pending removeObjectAtIndex:0];
+    }
+}
+
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    fail(error.localizedDescription);
+}
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample
+        ofType:(SCStreamOutputType)type {
+    if (!CMSampleBufferIsValid(sample)) return;
+    if (type == SCStreamOutputTypeAudio && self.pcm) { [self receiveAudio:sample]; return; }
+    if (type != SCStreamOutputTypeScreen) return;
+    NSArray *metadata = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    NSNumber *status = [metadata.firstObject objectForKey:SCStreamFrameInfoStatus];
+    if (!status || status.integerValue == SCFrameStatusIdle) return;
+    if (status.integerValue != SCFrameStatusComplete) {
+        if (status.integerValue == SCFrameStatusStopped || status.integerValue == SCFrameStatusSuspended)
+            fail(@"screen stream interrupted");
+        return;
+    }
+    CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+    if (!buffer || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_32BGRA ||
+        CVPixelBufferGetWidth(buffer) != self.width || CVPixelBufferGetHeight(buffer) != self.height)
+        fail(@"display geometry changed");
+    if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
+        fail(@"unable to read display");
+    size_t row = self.width * 4;
+    NSMutableData *frame = [NSMutableData dataWithLength:row * self.height];
+    const uint8_t *src = CVPixelBufferGetBaseAddress(buffer);
+    size_t stride = CVPixelBufferGetBytesPerRow(buffer);
+    for (size_t y = 0; y < self.height; y++)
+        memcpy((uint8_t *)frame.mutableBytes + y * row, src + y * stride, row);
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    self.latest = frame;
+}
+@end
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        BOOL audio = argc == 13 && strcmp(argv[12],"--monitor") == 0;
+        if (argc != 12 && !audio) return 2;
+        // Display bounds in global screen points, preview dimensions and crop in pixels.
+        int x=atoi(argv[1]), y=atoi(argv[2]), w=atoi(argv[3]), h=atoi(argv[4]);
+        int pw=atoi(argv[5]), ph=atoi(argv[6]), l=atoi(argv[7]), t=atoi(argv[8]);
+        int width=atoi(argv[9]), height=atoi(argv[10]), fps=atoi(argv[11]);
+        if (w<=0 || h<=0 || pw<=0 || ph<=0 || l<0 || t<0 || width<2 || height<2 ||
+            width>pw-l || height>ph-t || (int64_t)width*height>32000000 || fps!=12) return 2;
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        [NSApp finishLaunching];
+        if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess())
+            fail(@"screen capture permission required");
+        __block SCShareableContent *content = nil;
+        [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+            completionHandler:^(SCShareableContent *list, NSError *error) {
+                if (!list) fail(error.localizedDescription);
+                dispatch_async(dispatch_get_main_queue(), ^{ content = list; });
+            }];
+        while (!content) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+        SCDisplay *target = nil;
+        CGRect bounds = CGRectMake(x,y,w,h);
+        for (SCDisplay *display in content.displays)
+            if (CGRectEqualToRect(CGDisplayBounds(display.displayID), bounds)) {
+                if (target) fail(@"ambiguous display");
+                target = display;
+            }
+        if (!target) fail(@"display layout changed");
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
+        SCStreamConfiguration *config = [SCStreamConfiguration new];
+        config.width=width;
+        config.height=height;
+        config.sourceRect=CGRectMake((double)l*w/pw,(double)t*h/ph,(double)width*w/pw,(double)height*h/ph);
+        config.minimumFrameInterval=CMTimeMake(1, fps);
+        config.pixelFormat=kCVPixelFormatType_32BGRA;
+        config.showsCursor=NO;
+        config.queueDepth=4;
+        FrameSource *frames = [FrameSource new];
+        if (audio) {
+            config.capturesAudio = YES;
+            config.sampleRate = 48000;
+            config.channelCount = 1;
+            frames.probe = [NSProcessInfo.processInfo.environment[@"GITHUB_ACTIONS"] isEqualToString:@"true"];
+            frames.pcm = [NSMutableData data];
+            frames.pending = [NSMutableArray array];
+        }
+        frames.width=width;
+        frames.height=height;
+        SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:frames];
+        dispatch_queue_t queue = dispatch_queue_create("flypin.capture", DISPATCH_QUEUE_SERIAL);
+        NSError *error = nil;
+        if (![stream addStreamOutput:frames type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:&error])
+            fail(error.localizedDescription);
+        if (audio && ![stream addStreamOutput:frames type:SCStreamOutputTypeAudio sampleHandlerQueue:queue error:&error])
+            fail(error.localizedDescription);
+        [stream startCaptureWithCompletionHandler:^(NSError *failure) {
+            if (failure) fail(failure.localizedDescription);
+        }];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            char byte;
+            if (read(STDIN_FILENO, &byte, 1) != 1 || byte != 'q') _exit(3);
+            dispatch_async(queue, ^{
+                frames.stopping = YES;
+                [stream stopCaptureWithCompletionHandler:^(NSError *failure) {
+                    if (failure) fail(failure.localizedDescription);
+                    dispatch_async(queue, ^{ [frames drain:YES]; exit(0); });
+                }];
+            });
+        });
+        dispatch_source_t clock = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,queue);
+        dispatch_source_set_timer(clock,DISPATCH_TIME_NOW,NSEC_PER_SEC/fps,NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(clock, ^{
+            @autoreleasepool {
+                if (!CGRectEqualToRect(CGDisplayBounds(target.displayID), bounds)) fail(@"display moved");
+                NSData *image = frames.latest;
+                if (!image || frames.stopping) return;
+                if (!audio) {
+                    sendBytes(image.bytes, image.length);
+                    return;
+                }
+                if (!frames.armed) {
+                    // Wait for actual audio callbacks before acknowledging start.
+                    // Centre the first audio period on the first video sample.
+                    // The first half is already available; wait for the rest.
+                    if (frames.pcm.length < SamplesPerFrame * 4) return;
+                    [frames.pcm replaceBytesInRange:NSMakeRange(0, frames.pcm.length - SamplesPerFrame)
+                                         withBytes:NULL length:0];
+                    frames.armed = YES;
+                }
+                [frames.pending addObject:image];
+                [frames drain:NO];
+            }
+        });
+        if (audio) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC), queue, ^{
+            if (!frames.armed && !frames.stopping) {
+                fprintf(stderr, "ScreenCaptureKit audio or display unavailable\n");
+                exit(6);
+            }
+        });
+        dispatch_resume(clock);
+        [NSRunLoop.currentRunLoop run];
+        dispatch_source_cancel(clock);
+    }
+    return 1;
+}

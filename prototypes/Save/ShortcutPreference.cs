@@ -1,0 +1,246 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    private const string RetryShortcutLabel = "重新注册快捷键";
+    private Dictionary<ShortcutBinding,int> bindings = new();
+    private readonly Dictionary<ShortcutBinding,GlobalShortcut> registered = new();
+    private GlobalShortcut? shortcut => registered.GetValueOrDefault(new("F1",0));
+    private readonly DispatcherTimer fullscreenTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private X11Fullscreen? x11Fullscreen;
+    private string? shortcutError;
+    private long retryAt;
+
+    private bool ReadSwitch(string name, string label)
+    {
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(Portable.Data, name));
+            int value = stream.ReadByte();
+            if (value is not ('0' or '1') || stream.ReadByte() != -1)
+                throw new InvalidDataException("设置已损坏，本次未启用。");
+            return value == '1';
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception error) { Report("未能读取" + label + "。" + error.Message); }
+        return false;
+    }
+
+    private void WriteSwitch(string name, bool enabled, string label)
+    {
+        try
+        {
+            Directory.CreateDirectory(Portable.Data);
+            var path = Path.Combine(Portable.Data, name);
+            string temp = path + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, enabled ? "1" : "0");
+                File.Move(temp, path, true);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (Exception error) { Report(label + "已在本次生效，无法保存到下次启动。" + error.Message); }
+    }
+
+    // Only the primary editor owns the desktop shortcut. The saved choice
+    // stays enabled while an external fullscreen application owns the key.
+    internal void SetupShortcut(bool owner)
+    {
+        GlobalF1.IsVisible = owner && !DesktopCapture.UsesPortal;
+        if (owner && canReactivate && DesktopCapture.UsesPortal) SetupWaylandShortcuts();
+        if (!GlobalF1.IsVisible) return;
+        if (GlobalF1.ContextMenu is { } menu)
+        {
+            var retry = new MenuItem { Header = RetryShortcutLabel };
+            retry.Click += (_, _) => Report(RetryShortcuts());
+            menu.Items.Add(retry);
+        }
+        try { bindings = ShortcutProfile.Parse(ShortcutProfile.Read(Portable.Data)); }
+        catch (Exception error) { Report("快捷键读取失败，请重新设置。" + error.Message); }
+        PauseFullscreen.IsVisible = true;
+        PauseFullscreen.IsChecked = PauseFullscreen.IsVisible && ReadSwitch("pause-fullscreen", "全屏暂停");
+        GlobalF1.IsChecked = ReadSwitch("global-f1", "全局 F1");
+        try
+        {
+            if (!File.Exists(Path.Combine(Portable.Data,"pause-fullscreen")))
+                PauseFullscreen.IsChecked = HistorySettings.LegacyValue(Portable.Data,"PauseFullscreen") == "true";
+            if (!File.Exists(Path.Combine(Portable.Data,"global-f1")) && bindings.Count > 0)
+                GlobalF1.IsChecked = HistorySettings.LegacyValue(Portable.Data,"Hotkeys") == "true";
+        }
+        catch (Exception error) { Report(error.Message); }
+        fullscreenTimer.Tick += (_, _) => RefreshShortcut();
+        Closed += (_, _) => { fullscreenTimer.Stop(); x11Fullscreen?.Dispose(); };
+        RefreshShortcut();
+        GlobalF1.IsCheckedChanged += ChangeShortcut;
+        PauseFullscreen.IsCheckedChanged += (_, _) =>
+        {
+            retryAt = 0;
+            RefreshShortcut();
+            WriteSwitch("pause-fullscreen", PauseFullscreen.IsChecked == true, "全屏暂停");
+        };
+    }
+
+    private bool ShouldPause => PauseFullscreen.IsChecked == true && (OperatingSystem.IsLinux()
+        ? (x11Fullscreen ??= new X11Fullscreen()).IsActive()
+        : ForegroundFullscreen.IsActive());
+
+    private void ReleaseBindings()
+    {
+        foreach (var item in registered.Values) item.Dispose();
+        registered.Clear();
+    }
+
+    private void InvokeShortcut(int index)
+    {
+        if (index is 0 or 2 or 5)
+        {
+            ActivateDesktop(index == 0 ? DesktopAction.Capture : index == 2 ? DesktopAction.Custom : DesktopAction.Copy);
+            return;
+        }
+        if (capturing || CaptureDialog != null || !IsEnabled || OwnedWindows.Any(w => w.IsVisible) ||
+            questions?.OwnedWindows.Any(w => w.IsVisible) == true) return;
+        if (index == 1 && HasWaylandWindow) RestoreWaylandWindow(this,paste:true);
+        else if (index == 1) PastePins(this,new RoutedEventArgs());
+        else if (index == 3) RestoreLastPin();
+        else if (index == 4) CloseAllPins();
+    }
+
+    private GlobalShortcut RegisterBinding(ShortcutBinding key)
+    {
+        GlobalShortcut? registration = null;
+        registration = GlobalShortcut.Bind(this,key,() => {
+            if (closed || registration == null || registered.GetValueOrDefault(key) != registration ||
+                !bindings.TryGetValue(key,out int action)) return;
+            if (ShouldPause) { RefreshShortcut(); return; }
+            InvokeShortcut(action);
+        });
+        return registration;
+    }
+
+    // Reserve only new chords before committing. Old bindings remain live on
+    // failed grabs and write errors. Chords swapped between actions are reused.
+    private void ApplyBindings(string[] values)
+    {
+        var next = ShortcutProfile.Parse(values);
+        // Editing preferences while shortcuts are off must not grab other apps' keys.
+        if (GlobalF1.IsChecked != true || ShouldPause)
+        {
+            ShortcutProfile.Write(Portable.Data,values);
+            bindings = next;
+            retryAt = 0;
+            RefreshShortcut();
+            return;
+        }
+        var staged = new Dictionary<ShortcutBinding,GlobalShortcut>();
+        try
+        {
+            foreach (var key in next.Keys)
+            {
+                if (registered.ContainsKey(key)) continue;
+                try { staged.Add(key,RegisterBinding(key)); }
+                catch (Exception error) { throw new IOException($"{key} 已被占用或当前桌面不支持，请更换快捷键。",error); }
+            }
+            ShortcutProfile.Write(Portable.Data,values);
+            foreach (var key in registered.Keys.Except(next.Keys).ToArray())
+            {
+                registered[key].Dispose();
+                registered.Remove(key);
+            }
+            bindings = next;
+            foreach (var item in staged) registered.Add(item.Key,item.Value);
+            staged.Clear();
+            retryAt = 0;
+            RefreshShortcut();
+        }
+        finally { foreach (var item in staged.Values) item.Dispose(); }
+    }
+
+    private string RetryShortcuts()
+    {
+        if (closed || !GlobalF1.IsVisible || DesktopCapture.UsesPortal)
+            return "请使用系统快捷键命令。";
+        if (GlobalF1.IsChecked != true) return "全局快捷键已关闭。请先在主窗口勾选启用。";
+        if (bindings.Count == 0) return "尚未设置快捷键。请先设置并保存。";
+        int previous = registered.Count;
+        try
+        {
+            RefreshShortcut(true, out var paused);
+            if (paused) return "全屏暂停中，退出全屏后自动恢复快捷键。";
+            if (shortcutError != null) return shortcutError;
+            return registered.Count == previous
+                ? $"全部 {registered.Count} 个快捷键已注册。"
+                : $"已恢复 {registered.Count - previous} 个快捷键，全部 {registered.Count} 个可用。";
+        }
+        catch (Exception error) { return "无法重新注册快捷键。" + error.Message; }
+    }
+
+    private bool RefreshShortcut() => RefreshShortcut(false, out _);
+
+    private bool RefreshShortcut(bool retryNow, out bool shortcutsPaused)
+    {
+        shortcutsPaused = false;
+        if (closed) return false;
+        bool enabled = GlobalF1.IsChecked == true;
+        bool watch = enabled && PauseFullscreen.IsChecked == true;
+        shortcutsPaused = watch && ShouldPause;
+        if (!watch)
+        {
+            x11Fullscreen?.Dispose();
+            x11Fullscreen = null;
+        }
+        if (!enabled || shortcutsPaused)
+        {
+            ReleaseBindings();
+            retryAt = 0;
+        }
+        else if (registered.Count != bindings.Count && (retryNow || Environment.TickCount64 >= retryAt))
+        {
+            foreach (var key in bindings.Keys)
+            {
+                if (registered.ContainsKey(key)) continue;
+                try { registered.Add(key,RegisterBinding(key)); }
+                catch (Exception) { /* Keep unrelated shortcuts active and retry only missing keys. */ }
+            }
+            retryAt = Environment.TickCount64 + 2000;
+        }
+        bool conflict = enabled && !shortcutsPaused && registered.Count != bindings.Count;
+        if (watch || conflict)
+        {
+            if (!fullscreenTimer.IsEnabled) fullscreenTimer.Start();
+        }
+        else fullscreenTimer.Stop();
+        string label = bindings.Count == 1 && bindings.GetValueOrDefault(new("F1",0),-1) == 0 ? "全局 F1" : "全局快捷键";
+        GlobalF1.Content = label + (shortcutsPaused ? " · 暂停" : conflict ? " · 冲突" : "");
+        string? error = conflict ? string.Join("、",bindings.Keys.Except(registered.Keys)) + " 已被占用，将自动重试。" : null;
+        if (shortcutError != error)
+        {
+            if (error != null || Message.Text == shortcutError) Report(error ?? "");
+            shortcutError = error;
+        }
+        ToolTip.SetTip(GlobalF1,(error ?? (shortcutsPaused ? "退出全屏后自动恢复。" : "")) + "右键可设置或重新注册快捷键。Ctrl+, 打开设置。");
+        return !conflict || registered.Count > 0;
+    }
+
+    private void ChangeShortcut(object? sender, RoutedEventArgs e)
+    {
+        retryAt = 0;
+        if (!RefreshShortcut())
+        {
+            GlobalF1.IsCheckedChanged -= ChangeShortcut;
+            try { GlobalF1.IsChecked = false; }
+            finally { GlobalF1.IsCheckedChanged += ChangeShortcut; }
+            string? message = shortcutError;
+            RefreshShortcut();
+            Report(message ?? "无法注册快捷键。");
+            return;
+        }
+        if (shortcutError == null) Report("");
+        WriteSwitch("global-f1", GlobalF1.IsChecked == true, "全局 F1");
+    }
+}

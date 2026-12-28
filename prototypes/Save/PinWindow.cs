@@ -1,0 +1,750 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.Platform.Storage;
+
+namespace FlyPin.Desktop;
+
+internal sealed partial class PinWindow : Window
+{
+    private sealed record Layout(int X, int Y, double Scale, int Selected = 0, int? PausedFrame = null,
+        PinTransform Effects = default, string[]? Groups = null, bool GroupHidden = false,
+        string? Title = null, double Opacity = 1, bool Locked = false, bool Shadow = false, bool Through = false);
+    private static string Store => Path.Combine(Portable.Data, "pin-prototype");
+    private readonly Guid id;
+    internal Action<PinWindow>? QuickPin;
+    private Bitmap? bitmap;
+    private readonly Action<string> report;
+    private readonly MenuItem keep = new() { Header = "重启后保留" };
+    private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private double zoom;
+    private bool persisted;
+    private bool exiting;
+    private string FileName(string extension) => Path.Combine(CurrentStore, id.ToString("N") + extension);
+
+    internal PinWindow(Bitmap snapshot, Action<string> report, Guid? restoredId = null, GifFrames? frames = null)
+        : this(snapshot, report, restoredId, null, null, frames:frames) { }
+
+    private PinWindow(Bitmap? snapshot, Action<string> report, Guid? restoredId, string[]? files, Func<string[],Task>? expand, string? text = null, GifFrames? frames = null)
+    {
+        this.report = report;
+        bitmap = snapshot;
+        animation = frames;
+        paths = files;
+        original = text;
+        this.expand = expand;
+        id = restoredId ?? Guid.NewGuid();
+        persisted = restoredId.HasValue;
+        // A remapped GNOME surface gets a new compositor identity. Give its
+        // replacement an opaque label which never contains the image path.
+        Title = DesktopCapture.UsesPortal ? $"FlyPin 贴图 · {id.ToString("N")[..12]}" : "FlyPin 贴图";
+        WindowDecorations = WindowDecorations.None;
+        if (OperatingSystem.IsLinux()) WaylandProperties.SetAppId(this, "org.flypin.pin");
+        Topmost = true;
+        Focusable = true;
+        Activated += (_, _) => Focus();
+        ShowInTaskbar = false;
+        CanResize = false;
+        Background = Brushes.Transparent;
+        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        var copy = new MenuItem { Header = "复制图片" };
+        copy.Click += (_, _) => Copy();
+        pass.Click += (_, _) => PassThrough();
+        close.Click += (_, _) => Close();
+        keep.Click += (_, _) => TogglePersistence();
+        UpdateMenu();
+        var menu = new List<MenuItem>();
+        Control body;
+        if (text != null) body = BuildTextPin(menu,text);
+        else if (files == null)
+        {
+            menu.Add(copy);
+            var recognize = new MenuItem { Header = "识别文字" };
+            recognize.Click += (_, _) => {
+                try { new OcrWindow(SkiaSharp.SKImage.FromEncodedData(Png()), 0) { Archive = this.Archive }.Show(this); }
+                catch (Exception ex) { report(ex.Message); }
+            };
+            menu.Add(recognize);
+            var translate = new MenuItem { Header = "翻译与提取…" };
+            translate.Click += async (_, _) =>
+            {
+                if (exiting || !IsVisible || !IsEnabled || !translate.IsEnabled) return;
+                translate.IsEnabled = false;
+                try
+                {
+                    if (pen != null || cropping != null) throw new IOException("请先结束绘制或裁剪。");
+                    // Capture a fixed frame, even for a live or animated pin.
+                    var png = Png();
+                    var host = SessionOwner;
+                    var dialog = new LanguageWindow("", () => SkiaSharp.SKBitmap.Decode(png)
+                        ?? throw new IOException("无法读取贴图快照。"), host, Archive);
+                    if (host != null) await host.ShowSettingsDialog(dialog, this);
+                    else await dialog.ShowDialog(this);
+                }
+                catch (Exception error) { if (!exiting) report("无法打开翻译与提取。" + error.Message); }
+                finally { if (!exiting) translate.IsEnabled = true; }
+            };
+            menu.Add(translate);
+            var barcode = new MenuItem { Header = "识别二维码和条码" };
+            barcode.Click += (_, _) => {
+                try { new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(Png())).Show(this); }
+                catch (Exception ex) { report(ex.Message); }
+            };
+            menu.Add(barcode);
+            stopLive.Click+=(_,_)=>StopLive();
+            focusSource.Click+=(_,_)=>FocusSource();
+            menu.Add(focusSource);
+            menu.Add(stopLive);
+            AddEffects(menu);
+            if (animation != null) SetUpPlayback(menu);
+            picture = new Image { Source = snapshot, Stretch = Stretch.Uniform };
+            body = WithCrop(picture,menu);
+            AddExports(menu);
+        }
+        else body = BuildCard(menu);
+        var groups=new MenuItem { Header="贴图组",InputGesture=new KeyGesture(Key.G,KeyModifiers.Control) };
+        groups.Click+=(_,_)=>ManageGroups?.Invoke();
+        solo.Click += (_, _) => SessionOwner?.TogglePinSolo(this);
+        AddAppearance(menu);
+        temporary.Click += (_, _) => MakeTemporary();
+        var discard = new MenuItem { Header = "销毁贴图…", InputGesture = new KeyGesture(Key.Escape, KeyModifiers.Shift) };
+        discard.Click += (_,_) => RequestDiscard();
+        menu.AddRange([pass,keep,temporary,solo,groups,close,discard]);
+        var view = new Border {
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1),
+            BorderBrush = Brush.Parse("#71007563"),
+            Child = body,
+            ContextMenu = new ContextMenu { ItemsSource = menu }
+        };
+        Content = view;
+        view.PointerPressed += (_, e) => {
+            if (locked || Editing || e.Handled || snapshot == null || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
+            if (e.ClickCount == 2) ResizeTo(1);
+            else BeginMoveDrag(e);
+        };
+        view.PointerWheelChanged += (_, e) => {
+            if (pen != null || cropping != null) { e.Handled = true; return; }
+            if (editingForSave) return; // Scroll the editor viewport, not the window.
+            if (!Editing && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+                ChangeOpacity(normalOpacity + .05 * e.Delta.Y);
+            else if (!locked) ResizeTo(zoom * Math.Pow(1.12, e.Delta.Y));
+            e.Handled = true;
+        };
+        KeyDown += (_, e) => {
+            if (editingForSave)
+            {
+                HandleSaveEditorKey(e);
+                return;
+            }
+            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.Shift)
+            {
+                e.Handled = true;
+                RequestDiscard();
+            }
+            else if (cropping != null)
+            {
+                if (e.Key == Key.Escape) CancelCrop();
+                e.Handled = true;
+            }
+            else if (e.Key==Key.G && (e.KeyModifiers & (KeyModifiers.Control|KeyModifiers.Meta))!=0)
+            {
+                e.Handled=true;
+                ManageGroups?.Invoke();
+            }
+            else if (IsLive && e.Key==Key.F) { StopLive(); e.Handled=true; }
+            else if (bitmap != null && e.Key is Key.S or Key.O or Key.E &&
+                e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
+            {
+                e.Handled = true;
+                ExportPin?.Invoke(this,e.Key switch {
+                    Key.O => PinOutput.Original, Key.E => PinOutput.Layers, _ => PinOutput.View
+                });
+            }
+            else if (bitmap != null && SaveWindow.IsQuickSave(e))
+            {
+                e.Handled = true;
+                QuickPin?.Invoke(this);
+            }
+            else if (InkKey(e)) e.Handled = true;
+            else if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.None && SessionOwner != null)
+            {
+                e.Handled = true;
+                SessionOwner.TogglePinSolo(this);
+            }
+            else if (AppearanceKey(e)) e.Handled = true;
+            else if (bitmap != null && e.Key == Key.R && e.KeyModifiers == KeyModifiers.None)
+            {
+                ToggleCrop();
+                e.Handled = true;
+            }
+            else if (animation != null && e.Key == Key.Space) { PauseAnimation(!paused); e.Handled = true; }
+            else if (animation != null && e.Key == Key.F) { FreezeFrame(); e.Handled = true; }
+            else if (EffectKey(e) || FileKey(e)) e.Handled = true;
+            else if (e.Key == Key.Escape) { if (!locked) Close(); e.Handled = true; }
+            else if (e.Key == Key.P) PassThrough();
+            else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) TogglePersistence();
+            else if (e.Key == Key.C && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) Copy();
+        };
+        PositionChanged += (_, _) => ScheduleSave();
+        debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
+        Closing += ConfirmClosing;
+        Closing += (_, args) =>
+        {
+            if (args.Cancel || exiting || RememberClosed == null) return;
+            try { RememberClosed(); }
+            catch (Exception error)
+            {
+                args.Cancel = true;
+                closingApproved = false;
+                report("关闭未完成，贴图已保留。请检查最近关闭记录和目录写入权限后重试。" + error.Message);
+            }
+        };
+        Closed += (_, _) => {
+            debounce.Stop();
+            if (editingForSave)
+            {
+                CancelStroke();
+                picture!.Source = null;
+                refreshTools = null;
+                undo.Clear();
+                redo.Clear();
+            }
+            RememberClosed = null;
+            SessionOwner = null;
+            if (!exiting && persisted) Forget();
+            exiting = true;
+            if (palette!=null) palette.IsOpen=false;
+            StopLive();
+            StopPlayback();
+            adjusted?.Dispose();
+            bitmap?.Dispose();
+        };
+    }
+
+    private void ResizeTo(double scale)
+    {
+        var size = SnapshotSize;
+        int longest = Math.Max(size.Width, size.Height);
+        zoom = Math.Clamp(scale, Math.Min(1, 40.0/longest), Math.Min(8, 12000.0/longest));
+        Width = Math.Max(4, Math.Round(size.Width * zoom) + 2) + 2 * ShadowPadding;
+        Height = Math.Max(4, Math.Round(size.Height * zoom) + 2) + 2 * ShadowPadding;
+        ScheduleSave();
+    }
+
+    private void Center(int index, PixelRect? fallback = null)
+    {
+        var screen = (fallback is PixelRect r ? Screens.ScreenFromPoint(r.Position) : null)
+            ?? Screens.Primary ?? Screens.All.First();
+        var bounds = fallback ?? screen.Bounds;
+        var area = screen.WorkingArea.Intersect(bounds);
+        if (area.Width <= 0 || area.Height <= 0) area = bounds;
+        double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
+        ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .72 / screen.Scaling));
+        documentZoom = null;
+        int dx = Math.Max(0, (int)(area.Width - Width * screen.Scaling));
+        int dy = Math.Max(0, (int)(area.Height - Height * screen.Scaling));
+        Position = new PixelPoint(area.X + Math.Min(dx, dx/2 + 24*(index % 6)),
+                                  area.Y + Math.Min(dy, dy/2 + 24*(index % 6)));
+    }
+
+    private static bool Reachable(PixelRect area, PixelPoint point) =>
+        area.Contains(point) && area.Right - point.X >= 24 && area.Bottom - point.Y >= 24;
+
+    private bool Reachable(PixelPoint position) =>
+        Screens.All.Any(s => Reachable(s.WorkingArea.Intersect(s.Bounds), position));
+
+    internal void CheckMonitors(PixelRect[] monitors, int index)
+    {
+        if (exiting || !IsVisible || monitors.Length == 0 || monitors.Any(a => Reachable(a, Position))) return;
+        var primary = Screens.Primary?.Bounds;
+        Center(index, primary is PixelRect area && monitors.Contains(area) ? area : monitors[0]);
+        ScheduleSave();
+    }
+
+    internal void CheckWorkArea(int index)
+    {
+        if (!exiting && IsVisible && Screens.All.Count > 0 && !Reachable(Position))
+            Center(index);
+    }
+
+    internal void Display(int index)
+    {
+        Center(index);
+        if (persisted) LoadInk();
+        if (persisted || reopenLayout != null)
+        {
+            try
+            {
+                var layout = reopenLayout;
+                reopenLayout = null;
+                if (layout == null)
+                {
+                    var path = FileName(".json");
+                    if (new FileInfo(path).Length > 4096) throw new JsonException();
+                    layout = JsonSerializer.Deserialize<Layout>(File.ReadAllText(path)) ?? throw new JsonException();
+                }
+                if (layout.Groups is { Length: <=12 } names && names.All(GroupName))
+                    Groups=names.Distinct().ToArray();
+                GroupHidden=layout.GroupHidden;
+                RestoreAppearance(layout);
+                if (paths != null) SelectFile(layout.Selected);
+                RestorePlayback(layout.PausedFrame);
+                if (layout.Effects is { Rotation: >= 0 and <= 3, Brightness: >= -10 and <= 10 })
+                {
+                    var saved = layout.Effects;
+                    if (bitmap != null && saved.Crop is { } crop && !crop.Fits(saved.Oriented(bitmap.PixelSize)))
+                        saved = saved with { Crop = null };
+                    SetEffects(saved);
+                    if (adjusted != null) Center(index);
+                }
+                var point = new PixelPoint(layout.X, layout.Y);
+                if (Reachable(point) && double.IsFinite(layout.Scale) && layout.Scale > 0)
+                {
+                    ResizeTo(layout.Scale);
+                    Position = point;
+                }
+            }
+            catch (JsonException)
+            {
+                report("贴图位置记录损坏，已在主屏恢复图片。");
+            }
+        }
+        if (!GroupHidden) Show();
+    }
+
+    internal void Recover(int index)
+    {
+        bool wasPassing = !IsHitTestVisible;
+        bool wayland = PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland";
+        // KWin recalculates focus in place with the pin-above rule. A new
+        // mapping instead asks the compositor to pick a new position.
+        bool kde = (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "")
+            .Split(':').Contains("KDE", StringComparer.OrdinalIgnoreCase);
+        bool remap = wasPassing && wayland && !kde;
+        if (!IsHitTestVisible) PinInput.SetPassThrough(this, false);
+        if (remap) Hide();
+        IsHitTestVisible = true;
+        throughPreference = false;
+        RefreshAppearance();
+        WindowState = WindowState.Normal;
+        if (!wayland || !wasPassing) Center(index);
+        Show();
+        GroupHidden=false;
+        SaveLayout();
+        Activate();
+        Focus();
+    }
+
+    internal void PassThrough()
+    {
+        if (Editing) EditInk(false);
+        try { PinInput.SetPassThrough(this, true); }
+        catch (Exception ex) { report(ex.Message); return; }
+        IsHitTestVisible = false;
+        Opacity = Math.Min(.8, normalOpacity);
+        // Mutter can retain pointer focus on the old mapped surface even
+        // after the empty input region has been committed. Remapping forces
+        // it to pick the window underneath on the next click.
+        if (PinInput.IsGnomeWayland(this))
+        {
+            Hide();
+            Show();
+            try { PinInput.SetPassThrough(this, true); }
+            catch (Exception error)
+            {
+                IsHitTestVisible = true;
+                Opacity = normalOpacity;
+                report(error.Message);
+                return;
+            }
+        }
+        throughPreference = true;
+        SaveLayout();
+        report("已开启鼠标穿透，点击主窗口的“找回贴图”恢复。");
+    }
+
+    internal SaveWindow.ArchiveTicket? Archive { get; set; }
+
+    internal async Task CopyBitmap()
+    {
+        var png = Png();
+        await PublishBitmap(this, png);
+        Archive?.SavePng(ArchiveTrigger.Copy, png);
+    }
+
+    internal static async Task PublishBitmap(Window sender, byte[] bytes)
+    {
+        var clipboard = sender.Clipboard ?? throw new IOException("无法连接剪贴板。");
+        if (PinInput.IsGnomeWayland(sender))
+        {
+            await GnomeClipboard.Publish("image/png", bytes);
+            return;
+        }
+        if (sender.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
+        {
+            // A clipboard manager may read the image before the paste target
+            // connects. Serve immutable encoded bytes for every request.
+            var item = new DataTransferItem();
+            item.Set(DataFormat.Bitmap, () =>
+            {
+                using var input = new MemoryStream(bytes, writable: false);
+                return new Bitmap(input);
+            });
+            var transfer = new DataTransfer();
+            transfer.Add(item);
+            await clipboard.SetDataAsync(transfer);
+            return;
+        }
+        using var stream = new MemoryStream(bytes);
+        await clipboard.SetBitmapAsync(new Bitmap(stream));
+    }
+
+    private async void Copy()
+    {
+        if (original != null) { CopyText(original); return; }
+        try { await CopyBitmap(); report("已复制贴图。"); }
+        catch (Exception error) { report(error.Message); }
+    }
+
+    internal byte[] Png(bool source = false)
+    {
+        using var stream = new MemoryStream();
+        (source ? bitmap! : adjusted ?? bitmap!).Save(stream, new PngBitmapEncoderOptions());
+        return stream.ToArray();
+    }
+
+    private void ScheduleSave()
+    {
+        if (!persisted || !IsVisible || exiting) return;
+        debounce.Stop();
+        debounce.Start();
+    }
+
+    private void Write(string extension, byte[] data)
+    {
+        CheckPinFolder(CurrentStore);
+        Directory.CreateDirectory(CurrentStore);
+        var temp = FileName("." + Guid.NewGuid().ToString("N") + ".tmp");
+        try { File.WriteAllBytes(temp, data); File.Move(temp, FileName(extension), true); }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private void SaveLayout()
+    {
+        if (!persisted) return;
+        try { Write(".json", JsonSerializer.SerializeToUtf8Bytes(CurrentLayout(Position))); }
+        catch (Exception ex) { report("保存贴图位置失败。" + ex.Message); }
+    }
+
+    internal void TogglePersistence()
+    {
+        if (editingForSave) return;
+        if (persisted && !automatic) { MakeTemporary(); return; }
+        waitingForLive = false;
+        StopLive(false);
+        Persist(false);
+    }
+
+    private void Persist(bool asAutomatic)
+    {
+        if (editingForSave) return;
+        var previous = (automatic, persisted);
+        automatic = asAutomatic;
+        try
+        {
+            if (animation != null) Write(".gif", animation.Bytes);
+            else if (original != null) Write(".text", StrictUtf8.GetBytes(original));
+            else if (paths == null) Write(".png", Png(source:true));
+            else
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(paths);
+                if (bytes.Length > MaxCardBytes) throw new IOException("文件列表太大。");
+                Write(".files", bytes);
+            }
+            if (marks.Length>0) Write(".ink",JsonSerializer.SerializeToUtf8Bytes(new InkData(marks,inkHidden)));
+            // Publish the layout last. Incomplete records are ignored at startup.
+            Write(".json", JsonSerializer.SerializeToUtf8Bytes(CurrentLayout(Position)));
+        }
+        catch (Exception ex)
+        {
+            Forget();
+            (automatic, persisted) = previous;
+            UpdateMenu();
+            report("保存贴图失败。" + ex.Message);
+            return;
+        }
+        persisted = true;
+        ephemeral = false;
+        UpdateMenu();
+        if (!automatic)
+        {
+            report("已单独保留这张贴图，关闭时移入最近关闭记录。");
+            if (previous.automatic)
+                try { RemoveRecord(AutoStore, id); }
+                catch (Exception error) { report("已保留贴图，旧的自动副本未能移除。" + error.Message); }
+        }
+    }
+
+    private bool Forget()
+    {
+        debounce.Stop();
+        try
+        {
+            RemoveRecord(CurrentStore, id);
+            persisted = automatic = false;
+            UpdateMenu();
+            return true;
+        }
+        catch (Exception ex) { report("清除贴图记录失败。" + ex.Message); return false; }
+    }
+
+    internal void ExitSession(bool save = true)
+    {
+        exiting = true;
+        if (save) SaveLayout();
+        Close();
+    }
+
+    internal static Bitmap ReadSnapshot(string path)
+    {
+        using var source = DesktopCapture.ReadImage(path);
+        using var png = source.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        using var stream = png.AsStream();
+        return new Bitmap(stream);
+    }
+
+    internal PixelSize SnapshotSize => original != null ? textSize : adjusted?.PixelSize ?? bitmap?.PixelSize ?? new PixelSize(420, 118 + 36*Math.Min(paths!.Length,PageSize));
+
+    internal static void Restore(Action<PinWindow> add, Action<string> report, Func<string[],Task> expand, bool auto = false)
+    {
+        string folder = auto ? AutoStore : Store;
+        if (!Directory.Exists(folder)) return;
+        CheckPinFolder(folder);
+        foreach (var path in Directory.GetFiles(folder, "*.json"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var key)) continue;
+            if (auto && File.Exists(Path.Combine(Store, key.ToString("N") + ".json"))) continue;
+            try
+            {
+                foreach (var suffix in Parts)
+                {
+                    var part = new FileInfo(Path.ChangeExtension(path, suffix));
+                    if (part.LinkTarget != null || (part.Exists && part.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+                        throw new IOException("贴图记录不能是链接。");
+                }
+                var png = Path.ChangeExtension(path, ".png");
+                var card = Path.ChangeExtension(path, ".files");
+                var text = Path.ChangeExtension(path, ".text");
+                if (File.Exists(text)) add(new PinWindow(ReadTextPin(text), report, key) { automatic = auto });
+                else if (File.Exists(card)) add(new PinWindow(LoadPaths(card), report, expand, key) { automatic = auto });
+                else
+                {
+                    var (pixels,frames) = OpenPicture(File.Exists(png) ? png : Path.ChangeExtension(path, ".gif"));
+                    add(new PinWindow(pixels,report,key,frames) { automatic = auto });
+                }
+            }
+            catch (Exception ex) { report("跳过无法恢复的贴图。" + ex.Message); }
+        }
+    }
+}
+
+public partial class SaveWindow
+{
+    private readonly List<PinWindow> pins = new();
+    private DispatcherTimer? pinMonitorCheck;
+    private PixelRect[] lastMonitors = [];
+
+    private void PinScreensChanged(object? sender, EventArgs args)
+    {
+        lastMonitors = [];
+        for (int i = 0; i < pins.Count; i++) pins[i].CheckWorkArea(i);
+    }
+
+    private void CheckPinMonitors(object? sender, EventArgs args)
+    {
+        // RandR logical monitor removal can leave the framebuffer unchanged
+        // without a screen event. One timer serves all pins on X11 only.
+        if (closed || pins.Count == 0 || Screens.All.Count == 0) return;
+        PixelRect[] monitors;
+        try { monitors = DesktopCapture.Displays(Screens, queryPointer: false).Areas; }
+        catch (IOException) { return; }
+        if (monitors.SequenceEqual(lastMonitors)) return;
+        lastMonitors = monitors;
+        for (int i = 0; i < pins.Count; i++) pins[i].CheckMonitors(monitors,i);
+    }
+
+    private void AddPin(PinWindow pin)
+    {
+        try { pin.Display(pins.Count); }
+        catch { pin.ExitSession(false); throw; }
+        EndPinSolo();
+        pins.Add(pin);
+        pin.QuickPin = QuickPinImage;
+        pin.ExportPin = ExportFromPin;
+        pin.SessionOwner = this;
+        pin.RememberClosed = () => RememberClosedPins([pin]);
+        pin.ConfigureSession(pinSession.RestoreSession);
+        pin.ManageGroups=ShowGroups;
+        refreshGroups?.Invoke();
+        if (pins.Count == 1) Screens.Changed += PinScreensChanged;
+        RecoverPins.IsVisible = true;
+        if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+        {
+            lastMonitors = [];
+            if (pinMonitorCheck == null)
+            {
+                pinMonitorCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                pinMonitorCheck.Tick += CheckPinMonitors;
+            }
+            pinMonitorCheck.Start();
+        }
+        pin.Closed += (_, _) => {
+            pins.Remove(pin);
+            soloHidden.Remove(pin);
+            if (soloPin == pin) EndPinSolo(!closed && !batchingCloses);
+            pin.ManageGroups=null;
+            pin.ExportPin = null;
+            pin.QuickPin = null;
+            if (!closed) refreshGroups?.Invoke();
+            RecoverPins.IsVisible = pins.Count != 0;
+            if (pins.Count == 0)
+            {
+                Screens.Changed -= PinScreensChanged;
+                pinMonitorCheck?.Stop();
+            }
+        };
+    }
+
+    private bool pastingPins;
+
+    private async void PastePins(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (pastingPins || closed) return;
+        pastingPins = true;
+        try { await PasteFromClipboard(); }
+        catch (IOException error) { if (!closed) Report(error.Message); }
+        catch (Exception) { if (!closed) Report("无法读取剪贴板，请稍后重试。"); }
+        finally { pastingPins = false; }
+    }
+
+    private async Task PasteFromClipboard(string? testDirectory = null)
+    {
+        var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+        var items = (await clipboard.TryGetFilesAsync())?.ToArray();
+        if (items is { Length: > 0 })
+        {
+            string[] paths;
+            try
+            {
+                paths = items.Select(i => i.TryGetLocalPath()).OfType<string>()
+                    .Where(Path.IsPathFullyQualified).ToArray();
+            }
+            finally { foreach (var item in items) item.Dispose(); }
+            if (closed) return;
+            if (testDirectory != null && paths.Any(p => Path.GetDirectoryName(p) != testDirectory))
+                throw new IOException("Unexpected clipboard file location");
+            if (paths.Length == 0) { Report("没有可用的本地文件路径。"); return; }
+            if (paths.Length == 1 && await TryPinImage(paths[0])) return;
+            if (closed) return;
+            AddPin(new PinWindow(paths, Report, ExpandImages));
+            Report($"文件贴图共 {paths.Length} 项。右键可复制、打开或分别贴出图片。");
+            return;
+        }
+        if (testDirectory != null) throw new IOException("Clipboard did not contain files");
+        var image = await clipboard.TryGetBitmapAsync();
+        if (image == null)
+        {
+            if (closed) return;
+            var text = await clipboard.TryGetTextAsync();
+            if (closed) return;
+            if (string.IsNullOrEmpty(text)) { Report("请先复制图片、文字或文件。"); return; }
+            AddPin(new PinWindow(text, Report));
+            Report("已贴出剪贴板内容。点击标题栏的复制按钮可取回原文。");
+            return;
+        }
+        try
+        {
+            if (closed) return;
+            DesktopCapture.CheckImageSize(image.PixelSize.Width, image.PixelSize.Height);
+            var pin = new PinWindow(image, Report);
+            image = null; // The pin now owns the bitmap.
+            AddPin(pin);
+        }
+        finally { image?.Dispose(); }
+        Report("已贴出剪贴板图片。");
+    }
+
+    private async Task<bool> TryPinImage(string path)
+    {
+        if (!DesktopActivation.IsImage(path)) return false;
+        PinWindow? pin;
+        try { pin = await PinWindow.LoadPicture(path, Report, () => closed); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        if (pin == null) return false;
+        AddPin(pin);
+        Report("已贴出图片。");
+        return true;
+    }
+
+    private async Task ExpandImages(string[] paths)
+    {
+        int added = 0;
+        foreach (var path in paths)
+        {
+            if (closed) return;
+            if (await TryPinImage(path)) added++;
+        }
+        if (!closed) Report(added == 0 ? "没有可读取的图片文件。" : $"已贴出 {added} 张图片，跳过 {paths.Length-added} 项。");
+    }
+
+    private const string PendingPinNotice = "预览正在生成，请稍后贴图。";
+
+    private void PinCurrent(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (preview == null || !Save.IsEnabled)
+        {
+            Report(loadingImage || rendering != null ? PendingPinNotice : "请先打开图片或截图。");
+            return;
+        }
+        try
+        {
+            var copy = new WriteableBitmap(preview.PixelSize, preview.Dpi,
+                Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul);
+            try
+            {
+                using var buffer = copy.Lock();
+                preview.CopyPixels(buffer);
+            }
+            catch { copy.Dispose(); throw; }
+            var pin = new PinWindow(copy, Report) { Archive = currentArchive };
+            AddPin(pin);
+            if (currentArchive?.Wants(ArchiveTrigger.Pin) == true)
+                currentArchive.SavePng(ArchiveTrigger.Pin, pin.Png());
+            Report("拖动移动 · 滚轮缩放 · 右键查看贴图操作");
+        }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private void RestoreInteraction(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        EndPinSolo(false);
+        try { for (int i = 0; i < pins.Count; i++) pins[i].Recover(i); }
+        catch (Exception ex) { Report(ex.Message); return; }
+        Report("已找回贴图并恢复鼠标操作。");
+    }
+
+    internal void RestorePins()
+    {
+        foreach (bool auto in pinSession.RestoreSession ? new[] { false, true } : new[] { false })
+        {
+            try { PinWindow.Restore(AddPin, Report, ExpandImages, auto); }
+            catch (Exception error) { Report("无法读取贴图会话。" + error.Message); }
+        }
+    }
+}

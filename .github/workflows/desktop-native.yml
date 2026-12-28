@@ -1,0 +1,60 @@
+name: FlyPin native desktop builds
+on:
+  push:
+    branches: [ci/desktop-native-014]
+permissions:
+  contents: read
+concurrency:
+  group: native-desktop-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  FLYPIN_VERSION: '0.0.14'
+  PYTHONDONTWRITEBYTECODE: '1'
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  native:
+    name: ${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15, evidence: ci-macos-evidence }
+          - { rid: osx-x64, runner: macos-15-intel, evidence: ci-macos-evidence }
+          - { rid: linux-x64, runner: ubuntu-24.04, evidence: ci-linux-evidence }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble the application and exercise the Mac archives
+        if: runner.os == 'macOS'
+        run: bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "${{ matrix.rid }}"
+      - name: Build Linux packages and exercise X11 and Wayland
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: evidence-${{ matrix.rid }}
+          path: artifacts/${{ matrix.evidence }}/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save unsigned desktop packages
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: FlyPin-${{ env.FLYPIN_VERSION }}-${{ matrix.rid }}
+          path: artifacts/ci-desktop/${{ matrix.rid }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3

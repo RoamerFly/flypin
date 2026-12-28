@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon Condition="'$(RuntimeIdentifier)' == 'win-x64'">../../assets/flypin.ico</ApplicationIcon>
+    <Product>FlyPin</Product>
+    <Company>RoamerFly</Company>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
+    <EmbeddedResource Include="../../assets/recorder.html" LogicalName="FlyPin.Recorder.html" />
+    <EmbeddedResource Include="../../assets/flypin.png" LogicalName="FlyPin.Tray.png" />
+    <Compile Include="../../TableGrid.cs" />
+    <Compile Include="../../CapturePrivacy.cs" />
+    <Compile Include="../../PortableLaunch.cs" />
+    <Compile Include="../Updates/BundleProfile.cs" Link="BundleProfile.cs" />
+    <Compile Include="../Updates/PackageCatalog.cs" Link="PackageCatalog.cs" />
+    <Compile Include="../Updates/PackageTransfer.cs" Link="PackageTransfer.cs" />
+    <EmbeddedResource Include="../../assets/update-public-key.xml" LogicalName="FlyPin.UpdateKey.xml" />
+    <Compile Include="../../PinColor.cs" />
+    <Compile Include="../../RecordingExport.cs" />
+    <Compile Include="../../ImageSaveHistory.cs" />
+    <ProjectReference Include="../../src/FlyPin.Core/FlyPin.Core.csproj" />
+    <Compile Include="../Recording/CameraDevices.cs" />
+  </ItemGroup>
+  <Target Name="IncludeLinuxWindowRules" AfterTargets="Publish"
+          Condition="$(RuntimeIdentifier.StartsWith('linux-'))">
+    <PropertyGroup>
+      <RuleDir>$(PublishDir)env/desktop</RuleDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(RuleDir)" />
+    <ZipDirectory SourceDirectory="$(MSBuildProjectDirectory)/wayland/pin-above@flypin"
+                  DestinationFile="$(RuleDir)/pin-above@flypin.zip" Overwrite="true" />
+    <Copy SourceFiles="wayland/flypin.kwinrule;wayland/README.md" DestinationFolder="$(RuleDir)" />
+  </Target>
+</Project>

@@ -1,0 +1,203 @@
+// Linux portal video reader. Only connect to the descriptor returned by ScreenCast.
+#define _GNU_SOURCE
+#include <pipewire/pipewire.h>
+#include <spa/param/video/format-utils.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <inttypes.h>
+#include <unistd.h>
+
+struct capture {
+    struct pw_thread_loop *loop;
+    struct pw_context *context;
+    struct pw_core *core;
+    struct pw_stream *stream;
+    struct spa_hook listener;
+    struct spa_video_info_raw format;
+    uint8_t *latest;
+    int width, height;
+    bool started, failed, rgb;
+    uint32_t pixel_bytes;
+};
+
+static pthread_once_t init = PTHREAD_ONCE_INIT;
+static void initialize(void) { pw_init(NULL, NULL); }
+
+static void fail(struct capture *c) {
+    c->failed = true;
+    pw_thread_loop_signal(c->loop, false);
+}
+
+static void state(void *data, enum pw_stream_state old,
+                  enum pw_stream_state current, const char *error) {
+    (void)error;
+    if (current == PW_STREAM_STATE_ERROR ||
+        (current == PW_STREAM_STATE_UNCONNECTED && old != PW_STREAM_STATE_UNCONNECTED))
+        fail(data);
+}
+
+static void format(void *data, uint32_t id, const struct spa_pod *param) {
+    struct capture *c = data;
+    if (id != SPA_PARAM_Format) return;
+    free(c->latest);
+    c->latest = NULL;
+    c->format = (struct spa_video_info_raw){0};
+    if (!param) return;
+    if (spa_format_video_raw_parse(param, &c->format) < 0 ||
+        !c->format.size.width || !c->format.size.height ||
+        (uint64_t)c->format.size.width * c->format.size.height > 32000000) {
+        fail(c);
+        return;
+    }
+    switch (c->format.format) {
+    case SPA_VIDEO_FORMAT_RGBx:
+    case SPA_VIDEO_FORMAT_RGBA:
+    case SPA_VIDEO_FORMAT_RGB:
+        c->rgb = true;
+        break;
+    case SPA_VIDEO_FORMAT_BGRx:
+    case SPA_VIDEO_FORMAT_BGRA:
+    case SPA_VIDEO_FORMAT_BGR:
+        c->rgb = false;
+        break;
+    default:
+        fail(c);
+        return;
+    }
+    c->pixel_bytes = (c->format.format == SPA_VIDEO_FORMAT_RGB ||
+                      c->format.format == SPA_VIDEO_FORMAT_BGR) ? 3 : 4;
+    uint8_t buf[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
+    const struct spa_pod *params[] = {
+        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+            SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(1 << SPA_DATA_MemFd))
+    };
+    if (pw_stream_update_params(c->stream, params, 1) < 0) fail(c);
+}
+
+// Non-realtime callbacks run under the thread-loop lock. Return each shared
+// buffer immediately, including while the editor is selecting or paused.
+static void process(void *data) {
+    struct capture *c = data;
+    struct pw_buffer *pw = pw_stream_dequeue_buffer(c->stream);
+    if (!pw) return;
+    struct spa_buffer *buf = pw->buffer;
+    uint32_t w = c->format.size.width, h = c->format.size.height;
+    if (c->failed || !w || !h) goto done;
+    struct spa_meta_header *header = spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof *header);
+    if (header && (header->flags & SPA_META_HEADER_FLAG_CORRUPTED)) goto done;
+    if (buf->n_datas != 1) goto invalid;
+    struct spa_data *plane = buf->datas;
+    struct spa_chunk *chunk = plane->chunk;
+    if (!chunk || !chunk->size || (chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)) goto done;
+    uint32_t pitch = w*c->pixel_bytes;
+    // MAP_BUFFERS can expose a mapped MemFd as MemPtr on older PipeWire.
+    if (!plane->data || (plane->type != SPA_DATA_MemFd && plane->type != SPA_DATA_MemPtr)
+        || chunk->stride < (int32_t)pitch
+        || chunk->offset > plane->maxsize || chunk->size > plane->maxsize - chunk->offset
+        || (uint64_t)(h-1)*chunk->stride + pitch > chunk->size) goto invalid;
+    if (!c->latest) c->latest = malloc((size_t)w*h*4);
+    if (!c->latest) goto invalid;
+    const uint8_t *src = (const uint8_t *)plane->data + chunk->offset;
+    for (uint32_t y=0; y<h; y++) {
+        const uint8_t *in = src + (size_t)y*chunk->stride;
+        uint8_t *out = c->latest + (size_t)y*w*4;
+        if (!c->rgb && c->pixel_bytes == 4) {
+            memcpy(out, in, w*4);
+            continue;
+        }
+        for (uint32_t x=0; x<w; x++, in+=c->pixel_bytes, out+=4) {
+            out[0] = in[c->rgb ? 2 : 0];
+            out[1] = in[1];
+            out[2] = in[c->rgb ? 0 : 2];
+            out[3] = 255;
+        }
+    }
+    c->width = w;
+    c->height = h;
+    pw_thread_loop_signal(c->loop, false);
+    goto done;
+invalid:
+    fail(c);
+done:
+    pw_stream_queue_buffer(c->stream, pw);
+}
+
+static const struct pw_stream_events events = {
+    .version = PW_VERSION_STREAM_EVENTS, .state_changed = state,
+    .param_changed = format, .process = process
+};
+
+void flypin_pw_close(struct capture *c) {
+    if (!c) return;
+    if (c->started) pw_thread_loop_stop(c->loop);
+    if (c->stream) {
+        spa_hook_remove(&c->listener);
+        pw_stream_destroy(c->stream);
+    }
+    if (c->core) pw_core_disconnect(c->core);
+    if (c->context) pw_context_destroy(c->context);
+    if (c->loop) pw_thread_loop_destroy(c->loop);
+    free(c->latest);
+    free(c);
+}
+
+struct capture *flypin_pw_open(int fd, uint32_t node, uint64_t serial) {
+    if (fd < 0 || node == PW_ID_ANY) return NULL;
+    pthread_once(&init, initialize);
+    struct capture *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    if (!(c->loop = pw_thread_loop_new("flypin-portal", NULL))) goto error;
+    if (!(c->context = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0))) goto error;
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (copy < 0) goto error;
+    if (!(c->core = pw_context_connect_fd(c->context, copy, NULL, 0))) goto error;
+    struct pw_properties *props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Video",
+        PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL);
+    if (!props) goto error;
+    if (serial && pw_properties_setf(props, PW_KEY_TARGET_OBJECT, "%" PRIu64, serial) < 0) {
+        pw_properties_free(props);
+        goto error;
+    }
+    if (!(c->stream = pw_stream_new(c->core, "FlyPin", props))) goto error;
+    pw_stream_add_listener(c->stream, &c->listener, &events, c);
+    uint8_t buf[512];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
+    const struct spa_pod *params[] = {
+        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+            SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+            SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(7,
+                SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
+                SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_RGB, SPA_VIDEO_FORMAT_BGR))
+    };
+    if (pw_stream_connect(c->stream, PW_DIRECTION_INPUT, serial ? PW_ID_ANY : node,
+            PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS,
+            params, 1) < 0 || pw_thread_loop_start(c->loop) < 0) goto error;
+    c->started = true;
+    return c;
+error:
+    flypin_pw_close(c);
+    return NULL;
+}
+
+// Transfer a private copy to the caller. No PipeWire memory escapes the callback.
+int flypin_pw_take(struct capture *c, void **pixels, int *width, int *height) {
+    pw_thread_loop_lock(c->loop);
+    if (!c->latest && !c->failed) {
+        struct timespec deadline;
+        pw_thread_loop_get_time(c->loop, &deadline, 100000000);
+        pw_thread_loop_timed_wait_full(c->loop, &deadline);
+    }
+    int result = c->failed ? -1 : c->latest ? 1 : 0;
+    if (result == 1) {
+        *width = c->width;
+        *height = c->height;
+        *pixels = c->latest;
+        c->latest = NULL;
+    }
+    pw_thread_loop_unlock(c->loop);
+    return result;
+}
+
+void flypin_pw_free(void *pixels) { free(pixels); }

@@ -1,6 +1,7 @@
 name: Windows OCR clipboard
 on:
   push:
+    branches-ignore: [ci/desktop-native-014]
     paths:
       - OcrClipboard.cs
       - CaptureTools.cs

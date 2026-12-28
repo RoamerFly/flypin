@@ -1,0 +1,204 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using SkiaSharp;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    private bool quickBusy;
+    private string? quickLocation;
+
+    private void LocateQuick(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    {
+        if (quickLocation is not string path || !e.GetCurrentPoint(Message).Properties.IsLeftButtonPressed) return;
+        try
+        {
+            if (!File.Exists(path)) throw new IOException("文件已移动或删除。");
+            var info = new System.Diagnostics.ProcessStartInfo { UseShellExecute = false };
+            if (OperatingSystem.IsWindows())
+            {
+                info.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+                info.ArgumentList.Add("/select,");
+                info.ArgumentList.Add(path);
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                info.FileName = "/usr/bin/open";
+                info.ArgumentList.Add("-R");
+                info.ArgumentList.Add(path);
+            }
+            else
+            {
+                info.FileName = "xdg-open";
+                info.ArgumentList.Add(Path.GetDirectoryName(path)!);
+            }
+            using var process = System.Diagnostics.Process.Start(info);
+        }
+        catch (Exception error) { Report(error.Message); }
+    }
+    internal static bool IsQuickSave(KeyEventArgs e) => e.Key == Key.S &&
+        (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) ||
+         OperatingSystem.IsMacOS() && e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Shift));
+
+    private sealed record QuickOptions(string Folder, string Template, bool Overwrite, bool Notify)
+    {
+        internal static QuickOptions Defaults => new("", "FlyPin_$yyyy-MM-dd_HH-mm-ss$.png", false, true);
+        private static string FilePath => Path.Combine(Portable.Data,"quick-save.json");
+
+        internal static QuickOptions Read()
+        {
+            try
+            {
+                using var input = File.OpenRead(FilePath);
+                if (input.Length > 65536) throw new InvalidDataException("快速保存配置过大。");
+                return JsonSerializer.Deserialize<QuickOptions>(input) is { Folder: not null, Template: not null } options
+                    ? options : throw new InvalidDataException("请重新设置快速保存。");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            string? Legacy(string key) => HistorySettings.LegacyValue(Portable.Data,key);
+            return new(Legacy("QuickFolder") ?? "", Legacy("QuickName") ?? Defaults.Template,
+                Legacy("QuickOverwrite") == "true", Legacy("QuickNotify") != "false");
+        }
+
+        internal void Store()
+        {
+            Directory.CreateDirectory(Portable.Data);
+            string temp = FilePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                File.WriteAllBytes(temp,JsonSerializer.SerializeToUtf8Bytes(this));
+                File.Move(temp,FilePath,true);
+            }
+            finally { File.Delete(temp); }
+        }
+
+        internal string DirectoryPath()
+        {
+            if (string.IsNullOrWhiteSpace(Folder))
+            {
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (desktop.Length == 0) throw new IOException("没有可用的桌面目录，请设置快速保存路径。");
+                return desktop;
+            }
+            if (!OperatingSystem.IsWindows() && (Regex.IsMatch(Folder,@"^[a-zA-Z]:") || Folder.StartsWith('\\')))
+                throw new IOException("请将 Windows 保存路径更改为本机目录。");
+            return Path.GetFullPath(OperatingSystem.IsWindows() ? Folder : Folder.Replace('\\','/'),AppContext.BaseDirectory);
+        }
+
+        internal string Name(int width,int height,DateTime now)
+        {
+            if (Template.Length > 512) throw new IOException("文件名模板过长。");
+            var culture = CultureInfo.InvariantCulture;
+            string name = Regex.Replace(Template,@"\$([^$]*)\$|%([^%]*)%|[$%]", m => m.Value switch {
+                "$$" => "$", "%%" => "%", "%width%" => width.ToString(culture),
+                "%height%" => height.ToString(culture), "%uuid%" => Guid.NewGuid().ToString("N"),
+                _ when m.Groups[1].Success => now.ToString(m.Groups[1].Value,culture),
+                _ => throw new IOException("无法识别文件名变量 "+m.Value)
+            });
+            if (name != Path.GetFileName(name) || name.Contains('\\')) throw new IOException("请将路径填入目录栏。");
+            ValidateStem(Path.GetFileNameWithoutExtension(name));
+            if (NormalizeExtension(Path.GetExtension(name)) is not (".png" or ".jpg" or ".bmp" or ".gif" or ".tif"))
+                throw new IOException("请使用 PNG、JPEG、BMP、TIFF 或 GIF 扩展名。");
+            return name;
+        }
+    }
+
+    private string ExportQuick(SKBitmap frame, PreviewSpec spec, QuickOptions options,DateTime now)
+    {
+        string folder = options.DirectoryPath();
+        string name = options.Name(spec.Width,spec.Height,now);
+        if (File.Exists(folder)) throw new IOException("保存路径指向已有文件，请改用文件夹。\n"+folder);
+        Directory.CreateDirectory(folder);
+        string ext = Path.GetExtension(name);
+        var rendered = RenderImage(frame,spec with { Extension = NormalizeExtension(ext) },CancellationToken.None);
+        rendered.Preview.Dispose();
+        string stem = Path.GetFileNameWithoutExtension(name);
+        for (int i=0; i<=10000; i++)
+        {
+            string path = Path.Combine(folder,i == 0 ? name : $"{stem}_{i}{ext}");
+            if (!options.Overwrite && Path.Exists(path)) continue;
+            var existing = options.Overwrite ? InspectExisting(path) : null;
+            try
+            {
+                WriteFile(new ImageExport(folder,path,ext,rendered.Bytes),existing);
+                return path;
+            }
+            catch (IOException) when (!options.Overwrite && File.Exists(path)) { }
+        }
+        throw new IOException("同名文件过多，请修改快速保存模板。");
+    }
+
+    private async void QuickEditor(object? sender,RoutedEventArgs e)
+    {
+        if (source == null || !Save.IsEnabled || capturing || savingImage || !IsEnabled ||
+            OwnedWindows.Any(w => w.IsVisible)) return;
+        try
+        {
+            var (w,h) = OutputSize();
+            using var copy = source.Copy() ?? throw new IOException("无法复制当前图片。");
+            ArchiveCurrent(ArchiveTrigger.Save);
+            await QuickWrite(this,copy,new(w,h,rotation,"", (int)(JpegQuality.Value ?? 92),false,
+                w == OriginalWidth && h == OriginalHeight,flipX,flipY));
+        }
+        catch (Exception error) { Report(error.Message); }
+    }
+
+    private async void QuickPinImage(PinWindow pin)
+    {
+        if (capturing || savingImage || !IsEnabled) return;
+        try
+        {
+            var (png,_,size) = pin.ExportSnapshot(PinOutput.View);
+            using var frame = SKBitmap.Decode(png) ?? throw new IOException("无法读取贴图。");
+            pin.Archive?.Save(ArchiveTrigger.Save, frame);
+            await QuickWrite(pin,frame,new(size.Width,size.Height,0,"",92,false,
+                size.Width == frame.Width && size.Height == frame.Height));
+        }
+        catch (Exception error) { Report(error.Message); }
+    }
+
+    private async Task<bool> QuickWrite(Window owner,SKBitmap frame,PreviewSpec spec)
+    {
+        if (savingImage || closed || CaptureDialog != null) return false;
+        savingImage = quickBusy = true;
+        var now = DateTime.Now;
+        bool saved = false;
+        try
+        {
+            while (!closed)
+            {
+                try
+                {
+                    var options = QuickOptions.Read();
+                    string path = await Task.Run(() => ExportQuick(frame,spec,options,now));
+                    saved = true;
+                    if (options.Notify)
+                    {
+                        Report("已保存   "+Path.GetFileName(path)+" · 点击定位");
+                        quickLocation = path;
+                        ToolTip.SetTip(Message,path);
+                    }
+                    return true;
+                }
+                catch (Exception error)
+                {
+                    if (!owner.IsVisible || !await QuickError(owner,error.Message)) return false;
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            savingImage = quickBusy = false;
+            bool exit = closeAfterWrite && saved;
+            closeAfterWrite = false;
+            if (exit && !closed) Close();
+        }
+    }
+}

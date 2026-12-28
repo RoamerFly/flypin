@@ -1,0 +1,137 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    // Settings may open over a failed save. Keep the parent's callback intact
+    // so closing the nested window restores the pending save operation.
+    private readonly List<(Window Dialog, Action Snapshot)> settingsCaptures = [];
+    private Func<Window, CancellationToken, Task<bool>> copyDialog = CopyDialogRegion;
+
+    private Task<bool> ShowSaveDialog(SaveWindow dialog, Window owner, CancellationToken cancel = default) =>
+        ShowCapturableDialog<bool>(dialog, owner, () => !dialog.savingImage, cancel);
+
+    // The main editor reports failed saves inline. Do not hide or replace the
+    // draft when the user wants a copy of the still-visible error.
+    private sealed record SaveFailure(string Detail, string? Title, bool Copied = false);
+    private SaveFailure? failedSave;
+
+    // A visible modeless OCR window may be behind the editor. A modal still
+    // owns its parent even when neither has focus, including deeper dialogs.
+    private static bool HasCaptureChild(Window owner, bool includeModal = true) =>
+        owner.OwnedWindows.Any(child => child.IsVisible && (child.IsActive ||
+            (includeModal && child.IsDialog) || HasCaptureChild(child, includeModal)));
+
+    private void ReportSaveFailure(string detail)
+    {
+        Report(detail);
+        if (pinExport) return; // Its modal owner already handles F1.
+        failedSave = new(detail, Title);
+        Title += " · 按 F1 框选并复制错误信息";
+    }
+
+    private bool TryCopySaveFailure()
+    {
+        if (failedSave is not { Copied: false } error || Message.Text != error.Detail ||
+            closed || !IsVisible || !IsEnabled || capturing || savingImage || quickBusy ||
+            CaptureDialog != null || HasCaptureChild(this)) return false;
+        CopyError();
+        return true;
+
+        async void CopyError()
+        {
+            var focus = FocusManager?.GetFocusedElement();
+            using var selection = new CancellationTokenSource();
+            pendingSelection = selection;
+            capturing = true;
+            try
+            {
+                if (await copyDialog(this, selection.Token) && !closed && failedSave == error)
+                {
+                    failedSave = error with { Copied = true };
+                    Title = error.Title + " · 已复制错误截图";
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception)
+            {
+                if (!closed && failedSave == error) Title = error.Title + " · 截图失败，按 F1 重试";
+            }
+            finally
+            {
+                pendingSelection = null;
+                capturing = false;
+                if (exitAfterSelection && !closed) Close();
+                else if (!closed && IsVisible && IsEnabled && !HasCaptureChild(this)) { Activate(); focus?.Focus(); }
+            }
+        }
+    }
+
+    // Only the primary document owns global shortcuts. A foreground secondary
+    // document may own the modal, including a settings window above a save dialog.
+    private bool HasActiveDialog => settingsCaptures.Any(item => item.Dialog.IsActive) ||
+        HasCaptureChild(this, includeModal: false) || pinEditor?.HasActiveDialog == true;
+
+    private bool TryForegroundSnapshot()
+    {
+        foreach (var editor in documentWindows)
+        {
+            if (editor.CaptureDialog is { } snapshot && editor.HasActiveDialog)
+            {
+                snapshot();
+                return true;
+            }
+            if (editor.IsActive && editor.TryCopySaveFailure()) return true;
+        }
+        return IsActive && TryCopySaveFailure();
+    }
+
+    internal Task<bool> ShowSettingsDialog(Window dialog, Window owner) =>
+        ShowCapturableDialog<bool>(dialog, owner);
+
+    internal async Task<T> ShowCapturableDialog<T>(Window dialog, Window owner,
+        Func<bool>? canCapture = null, CancellationToken cancel = default)
+    {
+        string title = dialog.Title ?? "FlyPin";
+        bool selecting = false;
+        async void Snapshot()
+        {
+            if (selecting || closed || cancel.IsCancellationRequested || canCapture?.Invoke() == false ||
+                !dialog.IsVisible || !dialog.IsEnabled ||
+                HasCaptureChild(dialog)) return;
+            selecting = true;
+            var focus = dialog.FocusManager?.GetFocusedElement();
+            try
+            {
+                if (await copyDialog(dialog, cancel)) dialog.Title = title + " · 已复制截图";
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception) { dialog.Title = title + " · 截图失败，按 F1 重试"; }
+            finally
+            {
+                selecting = false;
+                if (dialog.IsVisible && cancel.IsCancellationRequested) dialog.Close();
+                else if (dialog.IsVisible && !closed && dialog.IsEnabled && !HasCaptureChild(dialog))
+                {
+                    dialog.Activate();
+                    focus?.Focus();
+                }
+            }
+        }
+
+        dialog.AddHandler(InputElement.KeyDownEvent, (_, e) => {
+            if (selecting) e.Handled = true;
+            else if (e.Key == Key.F1) { e.Handled = true; Snapshot(); }
+        }, RoutingStrategies.Tunnel);
+        dialog.AddHandler(InputElement.PointerPressedEvent, (_, e) => {
+            if (selecting) e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        dialog.Closing += (_, e) => { if (selecting) e.Cancel = true; };
+        settingsCaptures.Add((dialog, Snapshot));
+        try { return await dialog.ShowDialog<T>(owner); }
+        finally { settingsCaptures.RemoveAll(item => item.Dialog == dialog); }
+    }
+}

@@ -4,9 +4,11 @@ using System.ComponentModel;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if !NET10_0_OR_GREATER
 using System.Windows.Forms;
+#endif
 
-// Apply before showing a window, and again whenever WinForms recreates its HWND.
+// Apply to our own top-level windows, including native dialogs created on a FlyPin UI thread.
 internal static class CapturePrivacy
 {
     internal const uint ExcludeFromCapture = 0x11;
@@ -30,17 +32,23 @@ internal static class CapturePrivacy
     static readonly Dictionary<uint,IntPtr> hooks = new Dictionary<uint,IntPtr>();
     [ThreadStatic] static IntPtr threadHook;
     [ThreadStatic] static bool applying;
-    static bool enabled = true;
+    static bool enabled;
+#if NET10_0_OR_GREATER
+    internal static string? LastHookError;
+#else
     internal static string LastHookError;
+#endif
 
     static CapturePrivacy()
     {
+#if !NET10_0_OR_GREATER
         Application.ThreadExit += (s,e) => {
             lock(hooks) {
                 if(threadHook!=IntPtr.Zero)UnhookWindowsHookEx(threadHook);
                 hooks.Remove(GetCurrentThreadId());threadHook=IntPtr.Zero;
             }
         };
+#endif
         // Standalone tools can pump DoEvents without Application.Run. Release
         // their hooks before CLR teardown can invalidate a managed callback.
         AppDomain.CurrentDomain.ProcessExit += (s,e) => {
@@ -80,7 +88,7 @@ internal static class CapturePrivacy
         {
             // A managed exception must never cross an unmanaged hook boundary.
             try {
-                var message = (CallMessage)Marshal.PtrToStructure(lParam, typeof(CallMessage));
+                var message = Marshal.PtrToStructure<CallMessage>(lParam);
                 if (message.message == 1 || message.message == 0x18 || message.message == 0x46)
                     Apply(message.window);
             }
@@ -107,6 +115,7 @@ internal static class CapturePrivacy
         finally { applying = false; }
     }
 
+#if !NET10_0_OR_GREATER
     static readonly ConditionalWeakTable<ToolStripDropDown, object> menus =
         new ConditionalWeakTable<ToolStripDropDown, object>();
 
@@ -131,8 +140,10 @@ internal static class CapturePrivacy
         // Track empty dropdowns too: menu Opening handlers can populate them later.
         if (parent != null) ProtectMenu(parent.DropDown);
     }
+#endif
 }
 
+#if !NET10_0_OR_GREATER
 internal class CapturePrivateForm : Form
 {
     internal CapturePrivateForm() { CapturePrivacy.InstallForCurrentThread(); }
@@ -147,3 +158,4 @@ internal sealed class CapturePrivateMenu : ContextMenuStrip
 {
     internal CapturePrivateMenu() { CapturePrivacy.ProtectMenu(this); }
 }
+#endif

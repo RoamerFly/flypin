@@ -1,0 +1,245 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+
+// Shared with the editor. Only the recorder needs platform-specific audio libraries.
+internal sealed record RecordingAudioDevice(string Id, string Name, bool System)
+{
+    internal bool Valid => !string.IsNullOrWhiteSpace(Id) && Id.Length <= 2048 && !Id.Any(char.IsControl) &&
+        !string.IsNullOrWhiteSpace(Name) && Name.Length <= 1024 && !Name.Any(char.IsControl);
+}
+
+internal sealed record RecordingAudioSelection(string? Output = null, string? Mic = null)
+{
+    internal const string OutputKey = "FLYPIN_RECORD_OUTPUT_ID";
+    internal const string MicKey = "FLYPIN_RECORD_MIC_ID";
+    internal const string Flag = "--selected-audio";
+
+    internal RecordingAudioSelection ForMode(bool monitor, bool microphone) =>
+        new(monitor ? Output : null, microphone ? Mic : null);
+
+    internal bool Matches(IEnumerable<RecordingAudioDevice> devices) =>
+        (Output != null || Mic != null) &&
+        (Output == null || devices.Any(d => d.Valid && d.System && d.Id == Output)) &&
+        (Mic == null || devices.Any(d => d.Valid && !d.System && d.Id == Mic));
+
+    internal void Configure(ProcessStartInfo info)
+    {
+        // Never let a value inherited from an unrelated launcher select a device.
+        info.Environment.Remove(OutputKey);
+        info.Environment.Remove(MicKey);
+        if (Output == null && Mic == null) return;
+        info.ArgumentList.Insert(2, Flag);
+        if (Output != null) info.Environment[OutputKey] = Output;
+        if (Mic != null) info.Environment[MicKey] = Mic;
+    }
+}
+
+internal static class RecordingHost
+{
+    internal static bool Fixture => Environment.GetEnvironmentVariable("FLYPIN_XVFB_TEST") == "1";
+    internal static bool LocalX11 => OperatingSystem.IsLinux() &&
+        string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) &&
+        Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") != "wayland" &&
+        Regex.IsMatch(Environment.GetEnvironmentVariable("DISPLAY") ?? "", @"^:[0-9]+(?:\.0)?\z");
+    internal static bool LocalAudio => LocalX11 && PulseAvailable;
+    internal static bool PortalAudio => OperatingSystem.IsLinux() &&
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) && PulseAvailable;
+
+    // Match process launch semantics for tools installed on the desktop.
+    // Probe at each selection, since the user may install them while FlyPin runs.
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "access")]
+    private static extern int Access(string path, int mode);
+
+    internal static string? AudioToolPath(string tool)
+    {
+        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            if (!Path.IsPathFullyQualified(directory)) continue;
+            var candidate = Path.Combine(directory, tool);
+            if (File.Exists(candidate) && Access(candidate, 1) == 0) return candidate;
+        }
+        return null;
+    }
+
+    internal sealed record AudioIssue(string? Tool, bool Missing)
+    {
+        internal string Notice => Tool == null ? "音频服务不可用" : Missing ? "缺少 " + Tool : Tool + " 不可用";
+    }
+
+    internal static AudioIssue? CheckAudioTools(bool microphone)
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        return Probe("pactl") ?? Probe("pactl", service: true) ??
+            (microphone ? Probe("pacat") : null);
+    }
+
+    // Query server metadata only. Never open an input before the user starts recording.
+    private static AudioIssue? Probe(string tool, bool service = false)
+    {
+        var path = AudioToolPath(tool);
+        if (path == null) return new(tool, true);
+        var failure = new AudioIssue(service ? null : tool, false);
+        var info = new ProcessStartInfo(path)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { service ? "info" : "--version" }
+        };
+        info.Environment["LC_ALL"] = "C";
+        try
+        {
+            using var process = Process.Start(info);
+            if (process == null) return failure;
+            // Discard server details and diagnostics, including local account and device names.
+            var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            var output = service ? process.StandardOutput.BaseStream.CopyToAsync(Stream.Null) : Task.CompletedTask;
+            if (!process.WaitForExit(1500))
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                process.WaitForExit(500);
+                return failure;
+            }
+            if (process.ExitCode != 0) return failure;
+            Task.WhenAll(errors, output).WaitAsync(TimeSpan.FromMilliseconds(300)).GetAwaiter().GetResult();
+            if (service) return null;
+            var first = process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromMilliseconds(300))
+                .GetAwaiter().GetResult();
+            return first?.StartsWith(tool + " ", StringComparison.Ordinal) == true ? null : failure;
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception
+            or InvalidOperationException or TimeoutException)
+        {
+            return failure;
+        }
+    }
+
+    private static bool PulseAvailable
+    {
+        get
+        {
+            var server = Environment.GetEnvironmentVariable("PULSE_SERVER");
+            if (!string.IsNullOrEmpty(server))
+            {
+                // Accept a single explicit local socket, never a list or a remote server.
+                return server.StartsWith("unix:/", StringComparison.Ordinal) &&
+                    !server.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) &&
+                    File.Exists(server[5..]);
+            }
+            return Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
+                Path.IsPathFullyQualified(runtime) && File.Exists(Path.Combine(runtime, "pulse", "native"));
+        }
+    }
+
+}
+
+internal static class CameraDevices
+{
+    private static bool Enabled => OperatingSystem.IsLinux() &&
+        (!RecordingHost.Fixture || Environment.GetEnvironmentVariable("FLYPIN_V4L2") == "1");
+
+    internal static bool IsSelection(string path) =>
+        OperatingSystem.IsWindows() ? Regex.IsMatch(path, @"^@device_[^:""\r\n]+\z") :
+        OperatingSystem.IsMacOS() ? Regex.IsMatch(path, @"^av:[A-Za-z0-9+/]{2,2048}={0,2}\z") :
+        Enabled &&
+        Regex.IsMatch(path, @"^/dev/v4l/by-id/[^/\r\n]+-video-index0\z");
+
+    internal static Dictionary<string, string> ParseDevices(string report)
+    {
+        var devices = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? label = null;
+        bool unknown = false;
+        foreach (var line in report.Split('\n'))
+        {
+            var name = Regex.Match(line, @"""([^""]+)"" \((video|audio|none)\)");
+            if (name.Success)
+            {
+                unknown = name.Groups[2].Value == "none";
+                label = name.Groups[2].Value == "audio" ? null : name.Groups[1].Value;
+                continue;
+            }
+            if (label == null) continue;
+            var alt = Regex.Match(line, @"Alternative name ""([^""]+)""");
+            if (!alt.Success) continue;
+            string id = alt.Groups[1].Value;
+            if (IsSelection(id) && (!unknown || id.Contains("860BB310", StringComparison.OrdinalIgnoreCase)))
+                devices.TryAdd(id, label);
+            label = null;
+        }
+        return devices;
+    }
+
+    internal static async Task<Dictionary<string, string>> WindowsList(string encoder, CancellationToken token = default)
+    {
+        var info = new ProcessStartInfo(encoder)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+            ArgumentList = { "-nostdin", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy" }
+        };
+        try
+        {
+            using var process = Process.Start(info);
+            if (process == null) return [];
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(5000);
+            try
+            {
+                var read = process.StandardError.ReadToEndAsync(deadline.Token);
+                await process.WaitForExitAsync(deadline.Token);
+                return ParseDevices(await read);
+            }
+            finally { if (!process.HasExited) process.Kill(); }
+        }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        { return []; }
+    }
+
+    internal static async Task<Dictionary<string, string>> MacList(string helper)
+    {
+        if (!File.Exists(helper)) return [];
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(helper) {
+                RedirectStandardOutput = true, UseShellExecute = false,
+                StandardOutputEncoding = System.Text.Encoding.UTF8, ArgumentList = { "--list" }
+            });
+            if (process == null) return [];
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                var read = process.StandardOutput.ReadToEndAsync(deadline.Token);
+                await process.WaitForExitAsync(deadline.Token);
+                if (process.ExitCode != 0) return [];
+                var names = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(await read);
+                return names?.Where(pair => IsSelection(pair.Key) && !string.IsNullOrWhiteSpace(pair.Value))
+                    .OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary() ?? [];
+            }
+            finally { if (!process.HasExited) process.Kill(); }
+        }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or
+            OperationCanceledException or System.Text.Json.JsonException) { return []; }
+    }
+
+    private static bool Present(string path)
+    {
+        try
+        {
+            return IsSelection(path) && File.ResolveLinkTarget(path, true) is { Exists: true } target &&
+                Regex.IsMatch(target.FullName, @"^/dev/video[0-9]+\z");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal static string[] List()
+    {
+        if (!Enabled)
+            return [];
+        try
+        {
+            // Never choose /dev/video0 or another default on behalf of the user.
+            return Directory.GetFiles("/dev/v4l/by-id", "*-video-index0")
+                .Where(Present)
+                .Order(StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+}

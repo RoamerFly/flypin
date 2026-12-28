@@ -1,0 +1,3 @@
+*.txt -text
+# Preserve the pinned upstream license verbatim, including the final CRLF line.
+NAudio.txt whitespace=cr-at-eol,-blank-at-eof

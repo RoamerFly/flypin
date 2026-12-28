@@ -1,0 +1,7 @@
+[FlyPin]
+Description=FlyPin 贴图置顶
+wmclass=org.flypin.pin
+wmclassmatch=1
+wmclasscomplete=false
+above=true
+aboverule=2

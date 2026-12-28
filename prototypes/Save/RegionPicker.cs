@@ -1,0 +1,595 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using SkiaSharp;
+
+namespace FlyPin.Desktop;
+
+// Keep the source fixed while the user selects. Account for letterboxing on a
+// monitor whose aspect ratio differs from the desktop image supplied by a portal.
+internal sealed partial class RegionPicker : Decorator
+{
+    private readonly Bitmap image;
+    private string switches = "";
+    private RegionHistory? history;
+    private SnapTargets? targets;
+    private SKBitmap? snapPixels;
+    private PixelRect? hover;
+    private bool hasPointer;
+    private CaptureGuideSettings guides = new();
+    private bool showAltGuides;
+    private bool guideWarning;
+    private SelectionMouseSettings mouseSettings = new();
+    private RegionToolbarSettings toolbar = RegionToolbarSettings.Defaults;
+    private bool toolbarOnRelease;
+    private Action? cancelSelection;
+
+    private bool KeepSelection(KeyModifiers modifiers) => toolbarOnRelease != modifiers.HasFlag(KeyModifiers.Shift);
+
+    private void SetGuideModifier(bool pressed)
+    {
+        if (showAltGuides == pressed) return;
+        showAltGuides = pressed;
+        if (guides.GuideMode == 0) InvalidateVisual();
+    }
+
+    private void TrackPointer(PointerEventArgs e)
+    {
+        hasPointer = true;
+        cursor = e.GetPosition(this);
+        SetGuideModifier((e.KeyModifiers & KeyModifiers.Alt) != 0);
+        if (Focusable && (guides.GuideMode == 1 || guides.GuideMode == 0 && showAltGuides))
+            InvalidateVisual();
+    }
+    private bool CanSnap => targets != null && mode is CaptureShapeMode.Rectangle or CaptureShapeMode.Ellipse or CaptureShapeMode.Blocks;
+
+    private PixelRect? Hit(Point point) => CanSnap && ContentRect().Contains(point)
+        ? targets!.Hit(snapPixels!,Pixel(point)) : null;
+
+    private void Hover(Point point)
+    {
+        cursor = point;
+        hasPointer = true;
+        if (targets != null && ContentRect().Contains(point))
+            _ = targets.LoadControls(Pixel(point),() => {
+                if (CanSnap && hasPointer && anchor == null && recalled == null && IsVisible)
+                    Hover(cursor);
+            });
+        var next = Hit(point);
+        if (hover == next) return;
+        hover = next;
+        InvalidateVisual();
+    }
+    private int regionIndex = -1;
+    private PixelRect? activeRegion;
+    private PixelRect? recalled
+    {
+        get => activeRegion;
+        set
+        {
+            activeRegion = value;
+            UpdateActionBar();
+        }
+    }
+    private PixelSize? lockedRatio;
+    private bool custom;
+    private bool confirmPortal;
+    private bool combinedDisplay;
+    private string? mediaPrompt;
+    private bool CanStartMedia => !combinedDisplay && depth == 0 && !custom && !confirmPortal &&
+        mode == CaptureShapeMode.Rectangle && shape == null;
+    private (PixelPoint Origin, PixelRect Box, int Horizontal, int Vertical)? moving;
+
+    private void MoveCustom(Point point)
+    {
+        if (moving is not { } drag) return;
+        var p = Pixel(point);
+        var box = drag.Box;
+        recalled = CapturePlan.Drag(box,selectionSize,p.X-drag.Origin.X,p.Y-drag.Origin.Y,
+            drag.Horizontal,drag.Vertical,lockedRatio);
+        InvalidateVisual();
+    }
+    private string? notice;
+    private Point? anchor;
+    private Point cursor;
+    private readonly Action<PixelRect> confirm;
+    private readonly IBrush shade = new SolidColorBrush(Color.FromArgb(110, 0, 12, 22));
+    private readonly Pen border = new(new SolidColorBrush(Color.Parse("#50F5CD")), 2);
+
+    private readonly PixelSize selectionSize;
+
+    internal RegionPicker(Bitmap image, Action<PixelRect> confirm, PixelSize? selectionSize = null)
+    {
+        this.image = image;
+        this.selectionSize = selectionSize ?? image.PixelSize;
+        this.confirm = confirm;
+        Cursor = new Cursor(StandardCursorType.Cross);
+        ClipToBounds = true;
+    }
+
+    private Rect ContentRect() => ContentRect(Bounds.Size);
+
+    private Rect ContentRect(Size bounds)
+    {
+        double scale = Math.Min(bounds.Width / image.PixelSize.Width, bounds.Height / image.PixelSize.Height);
+        var size = new Size(image.PixelSize.Width * scale, image.PixelSize.Height * scale);
+        return new Rect((bounds.Width - size.Width) / 2, (bounds.Height - size.Height) / 2, size.Width, size.Height);
+    }
+
+    internal static PixelRect ToPixels(Rect content, PixelSize size, Point first, Point last)
+    {
+        if (content.Width <= 0 || content.Height <= 0) return default;
+        var map = new FlyPin.Core.PixelTransform(content.X, content.Y, content.Width, content.Height, size.Width, size.Height);
+        return map.Drag(first.X, first.Y, last.X, last.Y).Rect();
+    }
+
+    public override void Render(DrawingContext context) => DrawPicker(context, false);
+
+    private void DrawPicker(DrawingContext context, bool snapshot)
+    {
+        var area = ContentRect();
+        context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
+        context.DrawImage(image, area);
+        context.FillRectangle(shade, area);
+        string hint = (toolbarOnRelease ? "松开显示操作栏，按住 Shift 松开直接确认" : "拖动框选，按住 Shift 松开可微调") +
+            "   ·   Enter 使用整张   ·   Esc 取消" + switches;
+        if (history != null) hint += "   ·   R 历史选区";
+        if (picked != null)
+        {
+            string finish = mode is CaptureShapeMode.Polygon or CaptureShapeMode.Blocks
+                ? (toolbarOnRelease ? "退格撤销 · Enter 显示操作栏 · Shift+Enter 直接确认" : "退格撤销 · Enter 完成 · Shift+Enter 微调")
+                : (toolbarOnRelease ? "松开显示操作栏 · Shift 松开直接确认" : "拖动框选 · Shift 松开微调");
+            hint = Modes[(int)mode] + " · 1 矩形  2 椭圆  3 自由  4 多边形  5 多区域\n" +
+                finish + " · Esc 取消" + switches +
+                (history == null ? "" : " · R 历史");
+            if (regionAction != null && !toolbarOnRelease) hint += " · 微调时显示操作栏";
+            DrawDraft(context, area);
+        }
+        if (CanSnap && recalled == null && anchor == null)
+        {
+            hint += "\n单击吸附 · F2 切换 · " + (targets!.VisualOnly
+                ? targets.Elements ? "图像识别：内框" : "图像识别：外框"
+                : targets.Elements ? "优先控件" : "整窗");
+            if (hover is PixelRect target)
+            {
+                double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
+                var box = new Rect(area.X + sx * target.X, area.Y + sy * target.Y,
+                    target.Width * sx, target.Height * sy);
+                Reveal(context, area, mode == CaptureShapeMode.Ellipse ? new EllipseGeometry(box) : new RectangleGeometry(box));
+                hint += $" · {target.Width} × {target.Height} px";
+            }
+        }
+        if (notice != null) hint = notice;
+        if (recalled is PixelRect selected)
+        {
+            double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
+            var box = new Rect(area.X + sx * selected.X, area.Y + sy * selected.Y,
+                selected.Width * sx, selected.Height * sy);
+            Reveal(context, area, shape?.Preview(box) ?? new RectangleGeometry(box));
+            if (custom)
+                foreach (var corner in new[] { box.TopLeft,box.TopRight,box.BottomLeft,box.BottomRight })
+                    context.DrawEllipse(border.Brush,null,corner,4,4);
+            hint = (custom ? $"帧内位置 {selected.X}, {selected.Y} · 拖动定位或拉伸边角" + (lockedRatio != null ? " · 比例已锁定" : "") + "\n" : "") +
+                (regionIndex >= 0 ? $"R {regionIndex+1}/{history!.Areas.Length}   ·   " : "") +
+                $"{selected.Width} × {selected.Height} px   ·   方向键移动   ·   Ctrl 扩展   ·   Shift 收缩   ·   Enter 确认   ·   Esc 取消";
+        }
+        if (anchor.HasValue && mode != CaptureShapeMode.Freehand)
+        {
+            var box = new Rect(anchor.Value, cursor).Normalize().Intersect(area);
+            var pixels = ToPixels(area, selectionSize, anchor.Value, cursor);
+            if (box.Width > 0 && box.Height > 0)
+            {
+                Reveal(context, area, mode == CaptureShapeMode.Ellipse ? new EllipseGeometry(box) : new RectangleGeometry(box));
+                hint = $"{pixels.Width} × {pixels.Height} px";
+            }
+        }
+        if (!snapshot && Focusable && !confirmPortal)
+        {
+            DrawGuides(context, area);
+            if (guideWarning) hint += "\n部分截图设置读取失败。请在设置中重新保存。";
+            else if (guides.GuideMode == 0 && anchor == null && recalled == null && notice == null)
+                hint += " · Alt 辅助线";
+        }
+        if (confirmPortal && recalled is PixelRect prior)
+            hint = $"请核对本次授权的画面和复拍选区   ·   {prior.Width} × {prior.Height} px\nEnter 确认复拍   ·   Esc 取消";
+        if (mediaPrompt != null) hint = mediaPrompt + "\n" + hint;
+        else if (CanChooseAction && CanStartMedia) hint += "\nL 长截图   ·   Shift+L 横向长截图   ·   G 录屏";
+        if (layerWarning != null) hint = layerWarning;
+        if (depth > 0) hint = $"第 {depth} 层 · Esc 返回上一层\n" + hint;
+        var label = new FormattedText(hint, System.Globalization.CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight, Typeface.Default, 15, Brushes.White);
+        var labelBox = new Rect((Bounds.Width - label.Width) / 2 - 16, 22, label.Width + 32, label.Height + 16);
+        context.DrawRectangle(new SolidColorBrush(Color.Parse("#E419302E")), null, labelBox, 8, 8);
+        context.DrawText(label, new Point(labelBox.X + 16, labelBox.Y + 8));
+    }
+
+    private bool HandleSelectedPress(PointerPressedEventArgs e)
+    {
+        if (!CanChooseAction || recalled is not PixelRect box) return false;
+        var area = ContentRect();
+        double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
+        var bounds = new Rect(area.X + sx * box.X, area.Y + sy * box.Y, box.Width * sx, box.Height * sy);
+        if (!bounds.Contains(cursor) || shape != null && !shape.Preview(bounds).FillContains(cursor)) return false;
+        var button = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (button is not (PointerUpdateKind.MiddleButtonPressed or PointerUpdateKind.LeftButtonPressed)) return false;
+        var action = button == PointerUpdateKind.MiddleButtonPressed ? mouseSettings.MiddleClick :
+            e.ClickCount == 2 ? mouseSettings.DoubleClick : SelectionMouseAction.None;
+        e.Handled = true;
+        if (action == SelectionMouseAction.None)
+        {
+            // Keep the selected shape on the first click so a second click
+            // can act on it. A drag moves the selection without changing size.
+            if (button == PointerUpdateKind.LeftButtonPressed)
+            {
+                moving = (Pixel(cursor), box, 0, 0);
+                e.Pointer.Capture(this);
+            }
+        }
+        else if (action == SelectionMouseAction.Cancel) cancelSelection?.Invoke();
+        else
+        {
+            regionAction!(action switch {
+                SelectionMouseAction.Copy => RegionAction.Copy,
+                SelectionMouseAction.Pin => RegionAction.Pin,
+                SelectionMouseAction.Recognize => RegionAction.Ocr,
+                SelectionMouseAction.QuickSave => RegionAction.QuickSave,
+                SelectionMouseAction.Save => RegionAction.Edit,
+                _ => throw new InvalidDataException("选区鼠标动作无效。")
+            });
+            confirm(box);
+        }
+        return true;
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        TrackPointer(e);
+        if (confirmPortal) return;
+        if (Child is { IsVisible: true } bar && bar.Bounds.Contains(e.GetPosition(this)))
+        {
+            // Ignore the gaps between buttons as well as the buttons themselves.
+            e.Handled = true;
+            return;
+        }
+        if (HandleSelectedPress(e) || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        targets?.CancelControls();
+        layerWarning = null;
+        if (!ContentRect().Contains(cursor)) return;
+        if (custom && recalled is PixelRect current)
+        {
+            var at = Pixel(cursor);
+            int tolerance = Math.Max(1,(int)Math.Round(5*selectionSize.Width/ContentRect().Width));
+            int Edge(int n,int low,int high)
+            {
+                int grip = Math.Min(tolerance,(high-low)/3);
+                return Math.Abs(n-low) <= grip ? -1 : Math.Abs(n-high) <= grip ? 1 : 0;
+            }
+            int h = Edge(at.X,current.X,current.Right), v = Edge(at.Y,current.Y,current.Bottom);
+            if ((h == 0 && (at.X < current.X || at.X >= current.Right)) ||
+                (v == 0 && (at.Y < current.Y || at.Y >= current.Bottom)))
+            {
+                h = v = 0;
+                current = new PixelRect(at.X-current.Width/2,at.Y-current.Height/2,current.Width,current.Height);
+            }
+            moving = (at,current,h,v);
+            MoveCustom(cursor);
+            e.Pointer.Capture(this);
+            return;
+        }
+        recalled = null;
+        shape = null;
+        regionIndex = -1;
+        notice = null;
+        if (mode == CaptureShapeMode.Polygon)
+        {
+            Append(cursor);
+            InvalidateVisual();
+            return;
+        }
+        if (mode == CaptureShapeMode.Freehand) { vertices.Clear(); Append(cursor); }
+        anchor = cursor;
+        e.Pointer.Capture(this);
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        TrackPointer(e);
+        if (moving != null) { MoveCustom(cursor); return; }
+        if (anchor == null && CanSnap && recalled == null) { Hover(cursor); return; }
+        if (anchor == null && (mode != CaptureShapeMode.Polygon || vertices.Count == 0)) return;
+        if (mode == CaptureShapeMode.Freehand) Append(cursor);
+        InvalidateVisual();
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        targets?.CancelControls();
+        hasPointer = false;
+        hover = null;
+        InvalidateVisual();
+        base.OnPointerExited(e);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        moving = null;
+        UpdateActionBar();
+        if (anchor != null && mode == CaptureShapeMode.Freehand) vertices.Clear();
+        anchor = null;
+        InvalidateVisual();
+        base.OnPointerCaptureLost(e);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        TrackPointer(e);
+        if (moving != null && e.InitialPressMouseButton == MouseButton.Left)
+        {
+            MoveCustom(cursor);
+            moving = null;
+            UpdateActionBar();
+            e.Pointer.Capture(null);
+            return;
+        }
+        if (!anchor.HasValue || e.InitialPressMouseButton != MouseButton.Left) return;
+        var box = ToPixels(ContentRect(), selectionSize, anchor.Value, e.GetPosition(this));
+        if (CanSnap && box.Width < 4 && box.Height < 4) box = Hit(e.GetPosition(this)) ?? default;
+        hover = null;
+        anchor = null;
+        e.Pointer.Capture(null);
+        InvalidateVisual();
+        bool adjust = KeepSelection(e.KeyModifiers);
+        if (mode == CaptureShapeMode.Freehand)
+        {
+            Append(e.GetPosition(this));
+            if (notice == null) FinishPath(adjust);
+            else vertices.Clear();
+            return;
+        }
+        if (box.Width < 2 || box.Height < 2) return;
+        if (mode == CaptureShapeMode.Blocks)
+        {
+            if (vertices.Count >= CaptureShape.MaxPoints) notice = "区域过多，请先完成或撤销";
+            else { vertices.Add(box.Position); vertices.Add(new(box.Right, box.Bottom)); }
+            return;
+        }
+        if (mode == CaptureShapeMode.Ellipse) shape = new(mode, box.Size, []);
+        if (adjust && Focusable) recalled = box;
+        else confirm(box);
+    }
+
+    internal static PixelRect Adjust(PixelRect r, PixelSize size, Key key, KeyModifiers modifiers)
+    {
+        int dx = key == Key.Left ? -1 : key == Key.Right ? 1 : 0;
+        int dy = key == Key.Up ? -1 : key == Key.Down ? 1 : 0;
+        if (modifiers == KeyModifiers.None)
+            return CapturePlan.Drag(r, size, dx, dy, 0, 0, null);
+        int sign = modifiers == KeyModifiers.Shift ? -1 : 1;
+        return CapturePlan.Drag(r, size, sign * dx, sign * dy, dx, dy, null);
+    }
+
+    internal static Task<PixelRect?> ConfirmPortal(SKBitmap frame,PixelRect display,ReviewAnchor prior,
+        CancellationToken token) => Select(frame,display,revoked:token,
+            initial:prior.Region(new(frame.Width,frame.Height)),confirmation:prior);
+
+    internal static async Task<PixelRect?> Select(SKBitmap frame, PixelRect display,
+        Action<int>? switchScreen = null, bool allowCombined = false, bool combined = false, CancellationToken revoked = default,
+        RegionHistory? history = null, Action<CaptureShape?>? picked = null, PixelRect? desktop = null,
+        PixelRect? initial = null, bool lockRatio = false, Layers? layers = null, Action? quickSave = null,
+        ReviewAnchor? confirmation = null, Action<RegionAction>? action = null, string? mediaPrompt = null)
+    {
+        if (mediaPrompt != null && initial == null)
+            throw new IOException("缺少待核对的共享选区。");
+        bool unavailable = false;
+        T Read<T>(Func<string, T> load, T fallback)
+        {
+            try { return load(Portable.Data); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                unavailable = true;
+                return fallback;
+            }
+        }
+        var (settings, mouse, buttons, showToolbar) = await Task.Run(() => (
+            Read(CaptureGuideSettings.Read, new CaptureGuideSettings(GuideMode: 2,
+                CaptureDetectElements: false, NestedCaptureCursor: false)),
+            action == null ? new SelectionMouseSettings() : Read(SelectionMouseSettings.Read,
+                new SelectionMouseSettings(SelectionMouseAction.None, SelectionMouseAction.None)),
+            action == null ? RegionToolbarSettings.Defaults : Read(RegionToolbarSettings.Read,
+                RegionToolbarSettings.Defaults),
+            action != null && initial == null && confirmation == null && mediaPrompt == null &&
+                Read(_ => RegionReleasePreference.ShowToolbar(), false)), revoked);
+        var targets = desktop is PixelRect source
+            ? await Task.Run(() => SnapTargets.Read(source,new(frame.Width,frame.Height),revoked,
+                settings.CaptureDetectElements), revoked) : null;
+        revoked.ThrowIfCancellationRequested();
+        var origin = display.Position;
+        bool manual = OperatingSystem.IsMacOS() || switchScreen != null;
+        using var pixels = frame.Copy(SKColorType.Bgra8888);
+        using var image = new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,
+            pixels.AlphaType == SKAlphaType.Opaque ? Avalonia.Platform.AlphaFormat.Opaque :
+            Avalonia.Platform.AlphaFormat.Premul, pixels.GetPixels(), new PixelSize(frame.Width, frame.Height),
+            new Vector(96,96), pixels.RowBytes);
+        var host = new Window {
+            Title = "选择截图区域", ShowInTaskbar = false, Topmost = true,
+            WindowDecorations = WindowDecorations.None, Position = origin,
+            // A native macOS fullscreen Space consumes Escape while entering or
+            // leaving fullscreen, keeping the capture task alive behind it.
+            WindowState = manual ? WindowState.Normal : WindowState.FullScreen
+        };
+        // Some X11 sessions have no window manager to honor the fullscreen hint.
+        if (manual || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+        {
+            host.WindowStartupLocation = WindowStartupLocation.Manual;
+            var scale = host.Screens.ScreenFromPoint(origin)?.Scaling ?? 1;
+            host.Width = display.Width / scale;
+            host.Height = display.Height / scale;
+        }
+        var done = new TaskCompletionSource<PixelRect?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PixelRect? result = null;
+        void Accept(PixelRect rect) { result = rect; host.Close(); }
+        var picker = new RegionPicker(image, Accept) { Focusable = true, history = history, picked = picked,
+            targets = targets, snapPixels = pixels, regionAction = action, guides = settings,
+            guideWarning = unavailable, mouseSettings = mouse, toolbar = buttons, toolbarOnRelease = showToolbar,
+            combinedDisplay = combined, mediaPrompt = mediaPrompt };
+        if (initial is PixelRect seed)
+        {
+            picker.confirmPortal = confirmation != null;
+            picker.custom = !picker.confirmPortal;
+            if (confirmation?.Shape is string mask) picker.shape = CaptureShape.Decode(mask);
+            picker.recalled = seed;
+            if (lockRatio) picker.lockedRatio = seed.Size;
+        }
+        if (switchScreen != null)
+        {
+            picker.switches = "   ·   Tab 切屏";
+            if (allowCombined) picker.switches += combined ? "   ·   A 返回单屏" : "   ·   A 全部屏幕";
+            host.AddHandler(InputElement.KeyDownEvent, (_, e) => {
+                if (picker.depth > 0 || picker.anchor != null || (e.Key != Key.Tab && !(allowCombined && e.Key == Key.A))) return;
+                e.Handled = true;
+                switchScreen(e.Key == Key.A ? 0 : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
+                host.Close();
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        }
+        void CancelSelection()
+        {
+            if (picker.depth == 0) host.Close();
+            else layers!.Pop(Display);
+        }
+        picker.cancelSelection = CancelSelection;
+        void Display(RegionPicker value)
+        {
+            value.cancelSelection = CancelSelection;
+            value.mouseSettings = mouse;
+            value.toolbarOnRelease = showToolbar;
+            value.SyncToolbar(picker.toolbar);
+            value.cursor = picker.cursor;
+            value.hasPointer = picker.hasPointer;
+            value.showAltGuides = picker.showAltGuides;
+            value.guides = settings;
+            value.guideWarning = unavailable;
+            picker = value;
+            value.regionAction = action;
+            host.Content = value;
+            host.Title = "选择截图区域" + (value.depth > 0 ? $" · 第 {value.depth} 层" : "");
+            value.Focus();
+        }
+        host.Content = picker;
+        if (layers != null) layers.Register(() => {
+            if (host.IsVisible && !revoked.IsCancellationRequested) layers.Push(picker,Accept,Display);
+        });
+        host.Closed += (_, _) => {
+            targets?.CancelControls();
+            done.TrySetResult(result);
+        };
+        host.Deactivated += (_, _) => picker.SetGuideModifier(false);
+        host.KeyUp += (_, e) => {
+            if (e.Key is Key.LeftAlt or Key.RightAlt) picker.SetGuideModifier(false);
+        };
+        host.KeyDown += (_, e) => {
+            if (e.Key is Key.LeftAlt or Key.RightAlt)
+            {
+                picker.SetGuideModifier(true);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CancelSelection();
+            }
+            else if (picker.confirmPortal)
+            {
+                e.Handled = true;
+                if (e.Key==Key.Enter && e.KeyModifiers==KeyModifiers.None && picker.recalled is PixelRect region)
+                    Accept(region);
+            }
+            else if (e.Key == Key.F1 && e.KeyModifiers == KeyModifiers.None && layers != null)
+            {
+                e.Handled = true;
+                layers.Push(picker,Accept,Display);
+            }
+            else if (e.Key == Key.F2 && picker.depth == 0 && targets != null && picker.anchor == null)
+            {
+                targets.Elements = !targets.Elements;
+                if (!targets.Elements) targets.CancelControls();
+                if (picker.hasPointer) picker.Hover(picker.cursor);
+                picker.InvalidateVisual();
+                e.Handled = true;
+            }
+            else if (picker.moving != null) return;
+            else if (picker.HandleActionKey(e) || picker.ShapeKey(e)) e.Handled = true;
+            else if (e.Key == Key.R && picker.depth == 0 && history != null && picker.anchor == null &&
+                e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+            {
+                e.Handled = true;
+                int n = history.Areas.Length;
+                int previous = picker.regionIndex;
+                picker.ResetShape(CaptureShapeMode.Rectangle);
+                picker.regionIndex = previous;
+                picker.notice = history.Notice;
+                if (n > 0)
+                {
+                    int step = e.KeyModifiers == KeyModifiers.Shift ? -1 : 1;
+                    picker.regionIndex = picker.regionIndex < 0 ? 0 : (picker.regionIndex + step + n) % n;
+                    if (history.Shapes?[picker.regionIndex] is string mask)
+                    {
+                        picker.shape = CaptureShape.Decode(mask);
+                        picker.mode = picker.shape.Mode;
+                    }
+                    picker.recalled = history.Areas[picker.regionIndex];
+                }
+                picker.InvalidateVisual();
+            }
+            else if (picker.recalled is PixelRect active && e.Key is Key.Left or Key.Right or Key.Up or Key.Down &&
+                e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift or KeyModifiers.Control)
+            {
+                e.Handled = true;
+                var next = Adjust(active, picker.selectionSize, e.Key, e.KeyModifiers);
+                picker.recalled = picker.lockedRatio is PixelSize ratio && e.KeyModifiers != KeyModifiers.None
+                    ? CapturePlan.Resize(active,next,picker.selectionSize,e.Key,ratio) : next;
+                picker.InvalidateVisual();
+            }
+            else if (quickSave != null && SaveWindow.IsQuickSave(e) && picker.anchor == null && picker.notice == null)
+            {
+                e.Handled = true;
+                quickSave();
+                Accept(picker.recalled ?? new PixelRect(0, 0, frame.Width, frame.Height));
+            }
+            else if (e.Key == Key.Enter && picker.anchor == null && picker.notice == null)
+            {
+                if (mediaPrompt == null)
+                    Accept(picker.recalled ?? new PixelRect(0, 0, frame.Width, frame.Height));
+                else if (e.KeyModifiers == KeyModifiers.None && picker.recalled is PixelRect checkedRegion)
+                    Accept(checkedRegion);
+            }
+        };
+        void Fit()
+        {
+            if (!host.IsVisible || OperatingSystem.IsMacOS() || !manual) return;
+            host.Position = origin;
+            host.Width = display.Width / host.RenderScaling;
+            host.Height = display.Height / host.RenderScaling;
+        }
+        host.ScalingChanged += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
+        host.Show();
+        if (OperatingSystem.IsMacOS()) MacPointer.CoverDisplay(host, display);
+        else if (manual) Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
+        host.Activate();
+        picker.Focus();
+        using var registration = revoked.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (host.IsVisible) host.Close();
+        }));
+        var choice = await done.Task;
+        layers?.Register(null);
+        if (choice != null)
+        {
+            if (picker.depth > 0) layers!.AcceptLayer();
+            picked?.Invoke(picker.shape);
+        }
+        return choice;
+    }
+}

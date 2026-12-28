@@ -1,0 +1,1426 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Input.Platform;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using SkiaSharp;
+using System.Diagnostics;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow : Window
+{
+    private static readonly string[] Extensions = [".png", ".jpg", ".bmp", ".tif", ".gif", ".pdf"];
+    private ImageSaveHistory history = ImageSaveHistory.Load();
+    private SKBitmap? source;
+    private Bitmap? preview;
+    private int rotation;
+    private bool? scrollAxis;
+    private bool adjusting;
+
+    internal static void ConfigureEditor(TextBox field)
+    {
+        // Some Wayland keyboards also deliver Escape as an ASCII text event.
+        // Leave KeyDown and IME composition cancellation to the focused control.
+        field.AddHandler(Avalonia.Input.InputElement.TextInputEvent, (_, e) =>
+        {
+            if (e.Text == "\u001b") e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+
+        // With a selection, End can collapse to its start before an IME commit.
+        field.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (field.AcceptsReturn || e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
+                field.SelectionStart == field.SelectionEnd) return;
+            int end = field.Text?.Length ?? 0;
+            field.SelectionStart = field.SelectionEnd = field.CaretIndex = end;
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+
+        var menu = new ContextMenu();
+        MenuItem Add(string label, Action execute)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) => execute();
+            menu.Items.Add(item);
+            return item;
+        }
+        var undo = Add("撤销", field.Undo);
+        var redo = Add("重做", field.Redo);
+        menu.Items.Add(new Separator());
+        var cut = Add("剪切", field.Cut);
+        var copy = Add("复制", field.Copy);
+        var paste = Add("粘贴", field.Paste);
+        var delete = Add("删除", () => field.SelectedText = "");
+        menu.Items.Add(new Separator());
+        var select = Add("全选", field.SelectAll);
+        menu.Opening += (_, _) =>
+        {
+            undo.IsEnabled = field.CanUndo;
+            redo.IsEnabled = field.CanRedo;
+            cut.IsEnabled = delete.IsEnabled = field.CanCut;
+            copy.IsEnabled = field.CanCopy;
+            paste.IsEnabled = field.CanPaste;
+            select.IsEnabled = !string.IsNullOrEmpty(field.Text);
+        };
+        field.ContextMenu = menu;
+    }
+
+    public SaveWindow()
+    {
+        InitializeComponent();
+        ConfigurePreviewZoom();
+        BeforeEncoding.Click += async (_, _) => await ShowBeforeEncoding();
+        AfterEncoding.Click += (_, _) => ShowAfterEncoding();
+        if (Portable.Notice is { } notice)
+        {
+            ProfileNotice.Text = notice + "  ·  " + Portable.Data;
+            ToolTip.SetTip(ProfileNotice, ProfileNotice.Text);
+            ProfileNotice.IsVisible = true;
+        }
+        ConfigureEditor(Folder);
+        ConfigureEditor(Stem);
+        RefreshRecordingAvailability();
+        if (DesktopCapture.UsesPortal)
+        {
+            Record.Content = "窗口录屏";
+            ToolTip.SetTip(Record, "选择共享窗口后框选录制区域，默认不录声音和摄像头  Ctrl+Shift+R");
+        }
+        if (!DesktopCapture.UsesPortal && (Screens.Primary ?? Screens.All.FirstOrDefault()) is { } primary)
+        {
+            var available = primary.WorkingArea.Intersect(primary.Bounds);
+            double factor = OperatingSystem.IsMacOS() ? 1 : primary.Scaling;
+            if (available.Width > 0 && available.Height > 0)
+            {
+                Width = Math.Clamp(available.Width / factor - 16, MinWidth, Width);
+                Height = Math.Clamp(available.Height / factor - 48, MinHeight, Height);
+            }
+        }
+        SizeChanged += (_, e) => ArrangeRecordingActions(e.NewSize.Width);
+        var lastFolder = ResolvePlace(history.LastFolder);
+        Folder.Text = Path.IsPathFullyQualified(lastFolder) ? lastFolder :
+            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        Format.ItemsSource = new[] { "PNG", "JPEG", "BMP", "TIFF", "GIF", "PDF" };
+        Format.SelectedIndex = Math.Max(0, Array.IndexOf(Extensions, NormalizeExtension(history.LastFormat)));
+        RefreshPlaces();
+        Folder.TextChanged += (_, _) =>
+        {
+            ToolTip.SetTip(Folder, Folder.Text);
+            if (!FolderComparer.Equals(missingPlace, CurrentFolder)) ClearMissingPlace();
+            UpdateFavorite();
+        };
+        if (Path.IsPathFullyQualified(lastFolder))
+            Opened += CheckInitialFolder;
+        void CheckInitialFolder(object? sender, EventArgs e)
+        {
+            Opened -= CheckInitialFolder;
+            CheckSavedFolder(CurrentFolder);
+        }
+        JpegOptions.IsVisible = Format.SelectedIndex == 1;
+        Format.SelectionChanged += (_, _) => {
+            JpegOptions.IsVisible = Format.SelectedIndex == 1;
+            UpdatePreview();
+        };
+        JpegQuality.ValueChanged += (_, _) => { if (Format.SelectedIndex == 1) UpdatePreview(); };
+        Units.SelectionChanged += (_, _) => SwitchUnits();
+        Locked.IsCheckedChanged += (_, _) => SizeChangedByUser(true);
+        PixelsWide.ValueChanged += (_, _) => SizeChangedByUser(true);
+        PixelsHigh.ValueChanged += (_, _) => SizeChangedByUser(false);
+        CopyCommand.IsVisible = WindowSharing.IsVisible = DesktopCapture.UsesPortal;
+        Closing += (_, e) => {
+            if (pinEditor != null) { e.Cancel = true; pinEditor.Activate(); return; }
+            if (savingImage)
+            {
+                e.Cancel = true;
+                closeAfterWrite = true;
+                Report("正在写入图片，保存成功后关闭。");
+                return;
+            }
+            if (pendingArchives > 0)
+            {
+                e.Cancel = true;
+                closeAfterArchives = true;
+                Report("正在留存截图，处理完成后关闭。");
+                return;
+            }
+            if (pendingSelection is { } selection)
+            {
+                // Give the portal a chance to process Request.Close before the
+                // last window exits. Only the selection phase is interruptible.
+                e.Cancel = true;
+                exitAfterSelection = true;
+                selection.Cancel();
+                return;
+            }
+            if (TryCloseToTray(e) || KeepDocumentHost(e)) return;
+            choosingLive?.Cancel();
+            questions?.Close();
+            ReleaseBindings();
+            foreach (var pin in pins.ToArray()) pin.ExitSession();
+        };
+        AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) => {
+            if (e.Key == Avalonia.Input.Key.F1 && TryCopySaveFailure())
+            {
+                e.Handled = true;
+                return;
+            }
+            if (CropLayer.IsVisible && e.Key is Avalonia.Input.Key.Escape or Avalonia.Input.Key.Enter)
+            {
+                e.Handled = true;
+                CancelCrop();
+                return;
+            }
+            if (e.Key!=Avalonia.Input.Key.Escape || choosingLive==null || DesktopCapture.UsesPortal) return;
+            e.Handled=true;
+            choosingLive.Cancel();
+        }, RoutingStrategies.Tunnel);
+        KeyDown += (_, e) => {
+            if (selectionOcr != null && e.Key == Avalonia.Input.Key.Escape && !CropLayer.IsVisible)
+            {
+                selectionOcr.Cancel();
+                Report("已取消识字，截图已保留。");
+                e.Handled = true;
+                return;
+            }
+            if (HandleInkShortcut(e) || HandleOutputShortcut(e)) return;
+            if (pinExport)
+            {
+                if (e.Key == Avalonia.Input.Key.Escape) { Close(); e.Handled = true; }
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.O &&
+                (e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift) ||
+                 e.KeyModifiers == (Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Shift)))
+            {
+                e.Handled = true;
+                OpenImagePins(this, e);
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.J &&
+                (e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift) ||
+                 e.KeyModifiers == (Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Shift)))
+            {
+                e.Handled = true;
+                ChooseRecording(this, e);
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.I &&
+                e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Alt))
+            {
+                e.Handled = true;
+                OpenProfileImport();
+                return;
+            }
+            if (e.KeyModifiers is Avalonia.Input.KeyModifiers.Control or Avalonia.Input.KeyModifiers.Meta &&
+                e.Key is Avalonia.Input.Key.J or Avalonia.Input.Key.P)
+            {
+                e.Handled = true;
+                if (e.Key == Avalonia.Input.Key.J) JoinImages(this, e);
+                else PrintImage(this, e);
+                return;
+            }
+            if (PortableLaunch.Managed && e.Key == Avalonia.Input.Key.U &&
+                e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Alt))
+            {
+                e.Handled = true;
+                ShowUpdateSettings();
+                return;
+            }
+            if (PortableLaunch.Managed && (e.Key == Avalonia.Input.Key.U || e.Key == Avalonia.Input.Key.B) &&
+                e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Shift))
+            {
+                e.Handled = true;
+                CheckPortableUpdate(e.Key == Avalonia.Input.Key.B);
+                return;
+            }
+            if (IsQuickSave(e))
+            {
+                e.Handled = true;
+                QuickEditor(this,e);
+                return;
+            }
+            if (LocalWindowCast.Supported && e.Key==Avalonia.Input.Key.L &&
+                e.KeyModifiers==(Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Shift))
+            {
+                e.Handled=true;
+                StartLive();
+                return;
+            }
+            if (e.Key==Avalonia.Input.Key.H && e.KeyModifiers is Avalonia.Input.KeyModifiers.Control or Avalonia.Input.KeyModifiers.Meta)
+            {
+                e.Handled = true;
+                ShowReviewHistory();
+                return;
+            }
+            if (e.Key==Avalonia.Input.Key.G && (e.KeyModifiers & (Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Meta))!=0)
+            {
+                e.Handled=true;
+                ShowGroups();
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.D2 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control)
+            {
+                e.Handled = true;
+                PinCurrent(this, e);
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.D3 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control)
+            {
+                e.Handled = true;
+                InvokeShortcut(3);
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.OemComma && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control && GlobalF1.IsVisible)
+            {
+                e.Handled = true;
+                EditBindings(this,e);
+                return;
+            }
+            if (e.Key == Avalonia.Input.Key.D1 && e.KeyModifiers == Avalonia.Input.KeyModifiers.Alt)
+            {
+                e.Handled = true;
+                DelayScreen(this, e);
+                return;
+            }
+            if (e.Key != Avalonia.Input.Key.F1) return;
+            e.Handled = true;
+            CaptureScreen(this, e);
+        };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            selectionOcr?.Cancel();
+            opening?.Cancel();
+            rendering?.Cancel();
+            folderPicker?.Cancel();
+            ClearEncodingViews();
+            encoded = null;
+            Preview.Source = null;
+            preview?.Dispose();
+            source?.Dispose();
+            uncropped?.Dispose();
+            suspended?.Crop?.Dispose();
+            suspended = null;
+            preview = null;
+            source = uncropped = null;
+        };
+    }
+
+    private string? lastRecording;
+
+    private void RecordingSaved(string path, string? encoder = null)
+    {
+        Report("已保存   " + Path.GetFileName(path) + (encoder == null ? "" : "   ·   " + encoder));
+        lastRecording = path;
+        EditLastRecording.IsVisible = true;
+    }
+
+    private void ChooseRecording(object? sender, RoutedEventArgs e) => OpenVideoEditor(null);
+    private void EditSavedRecording(object? sender, RoutedEventArgs e) => OpenVideoEditor(lastRecording);
+
+    private async void OpenVideoEditor(string? path)
+    {
+        if (closed || pinExport || loadingImage || savingImage || capturing || CaptureDialog != null || !IsEnabled) return;
+        RefreshRecordingAvailability();
+        try { await EditVideoAsync(path); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { Report(error.Message); }
+    }
+
+    internal void Report(string message)
+    {
+        if (failedSave is { } error)
+        {
+            Title = error.Title;
+            failedSave = null;
+        }
+        if (lastRecording != null)
+        {
+            EditLastRecording.IsVisible = false;
+            lastRecording = null;
+        }
+        if (quickLocation != null) { quickLocation = null; ToolTip.SetTip(Message,null); }
+        DesktopTheme.Status(Message, message.StartsWith("已保存"));
+        Message.Text = message;
+    }
+
+    private async void ChooseImage(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
+                Title = "打开图片或截图记录", FileTypeFilter = [new FilePickerFileType("图片") { Patterns = ["*.png","*.jpg","*.jpeg","*.webp","*.bmp","*.gif","*.tif","*.tiff","*.flypin"] }]
+            });
+            string? path;
+            try { path = files.FirstOrDefault()?.TryGetLocalPath(); }
+            finally { foreach (var file in files) file.Dispose(); }
+            if (!closed && path != null) await OpenImageAsync(path);
+        }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private async void ChooseFolder(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var previous = CurrentFolder;
+            var path = await PickFolder("选择保存目录");
+            if (!closed && path != null && FolderComparer.Equals(CurrentFolder, previous)) Folder.Text = path;
+        }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private static readonly StringComparer FolderComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private string CurrentFolder => Path.TrimEndingDirectorySeparator((Folder.Text ?? "").Trim());
+
+    // Older portable profiles store paths relative to the executable, sometimes
+    // using Windows separators. Resolve env/data against the active profile only.
+    internal static string ResolvePlace(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        if (Path.IsPathFullyQualified(value)) return Path.TrimEndingDirectorySeparator(value);
+        var parts = value.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || parts[0] != "env" || parts[1] != "data" ||
+            value.StartsWith('/') || value.StartsWith('\\') ||
+            parts.Any(part => part is "." or ".." || part.Contains(':'))) return value;
+        return parts.Skip(2).Aggregate(Portable.Data, (folder, segment) => Path.Combine(folder, segment));
+    }
+
+    internal static string StoredPlace(string folder)
+    {
+        var path = Path.TrimEndingDirectorySeparator(folder);
+        var root = Path.TrimEndingDirectorySeparator(Portable.Data);
+        if (FolderComparer.Equals(path, root)) return "env/data";
+        if (path.Length <= root.Length || !FolderComparer.Equals(path[..root.Length], root) ||
+            !Path.EndsInDirectorySeparator(path[..(root.Length + 1)])) return folder;
+        string relative = "env/data/" + path[(root.Length + 1)..].Replace(Path.DirectorySeparatorChar, '/');
+        // Keep native paths with literal backslashes, colons or ambiguous components intact.
+        return FolderComparer.Equals(ResolvePlace(relative), path) ? relative : folder;
+    }
+
+    private static bool SameFolder(string? path, string current) =>
+        !string.IsNullOrWhiteSpace(path) && FolderComparer.Equals(ResolvePlace(path), current);
+
+    private void UpdateFavorite() =>
+        Favorite.Content = history.Favorites.Any(path => SameFolder(path, CurrentFolder)) ? "取消收藏" : "收藏";
+
+    private void RefreshPlaces()
+    {
+        var places = new List<(string Path, string Label, string Category)>();
+        var seen = new HashSet<string>(FolderComparer);
+        var favorites = history.Favorites.ToHashSet(FolderComparer);
+        foreach (var stored in history.Favorites.Concat(history.Recent).Append(history.LastFolder))
+        {
+            var path = ResolvePlace(stored);
+            if (path.Length == 0 || !seen.Add(path)) continue;
+            var label = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            places.Add((path, label.Length == 0 ? path : label, favorites.Contains(stored) ? "收藏" : "最近"));
+        }
+        var duplicates = places.GroupBy(p => p.Label, FolderComparer)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(FolderComparer);
+        var entries = new List<ComboBoxItem>();
+        foreach (var (path, label, category) in places)
+        {
+            var item = new ComboBoxItem { Content = $"{category} · {(duplicates.Contains(label) ? path : label)}", Tag = path };
+            ToolTip.SetTip(item, path);
+            entries.Add(item);
+        }
+        Recent.ItemsSource = entries;
+        UpdateFavorite();
+    }
+
+    private async void ToggleFavorite(object? sender, RoutedEventArgs e) => await ToggleFavoriteAsync();
+
+    private async Task ToggleFavoriteAsync()
+    {
+        var path = CurrentFolder;
+        bool removed = history.Favorites.Any(p => SameFolder(p, path));
+        bool usable = removed || await FolderAvailable(path);
+        if (closed || !FolderComparer.Equals(path, CurrentFolder) ||
+            removed != history.Favorites.Any(p => SameFolder(p, path))) return;
+        if (!usable)
+        {
+            Report("请先选择可用的完整目录。");
+            return;
+        }
+        try
+        {
+            history.Update(next => {
+                next.Favorites.RemoveAll(p => SameFolder(p, path));
+                if (!removed) next.Favorites.Insert(0, StoredPlace(path));
+            });
+        }
+        catch (Exception ex)
+        {
+            Report("收藏更新失败。" + ex.Message);
+            return;
+        }
+        ForgetRelink();
+        RefreshPlaces();
+        if (!HasPlace(path)) ClearMissingPlace();
+        Report(removed ? "已取消收藏" : "已收藏当前目录");
+    }
+
+    private async void UseDesktop(object? sender, RoutedEventArgs e)
+    {
+        var previous = CurrentFolder;
+        var path = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolderOption.DoNotVerify);
+        bool available = await FolderAvailable(path);
+        if (closed || !FolderComparer.Equals(previous, CurrentFolder)) return;
+        if (available) Folder.Text = path;
+        else Report("未找到桌面目录，请点击更改选择保存路径。");
+    }
+
+    private void SelectRecent(object? sender, SelectionChangedEventArgs e)
+    {
+        if (Recent.SelectedItem is not ComboBoxItem { Tag: string path }) return;
+        Folder.Text = path;
+        Recent.SelectedIndex = -1;
+        ClearMissingPlace();
+        CheckSavedFolder(CurrentFolder);
+    }
+
+    private bool canReactivate;
+    internal Action? PauseSharedScreen { get; set; }
+
+    internal void ListenForActivation(DesktopActivation channel)
+    {
+        channel.Listen(action => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (action == DesktopAction.UnsupportedDocument) RejectDocuments();
+            else if (PauseSharedScreen is { } pause) pause();
+            else ActivateDesktop(action);
+        }), (files, pin) => Avalonia.Threading.Dispatcher.UIThread.Post(() => OpenDocuments(files, pin)));
+        canReactivate = true;
+        if (DesktopCapture.UsesPortal)
+        {
+            Record.Content = "屏幕录制";
+            ToolTip.SetTip(Record, "选择窗口或显示器。拖选区域或按 Enter 录制全部，默认不录声音和摄像头。");
+        }
+    }
+
+    internal void ActivateDesktop(DesktopAction action)
+    {
+        if (closed) return;
+        if ((action is DesktopAction.Capture or DesktopAction.Copy) && TryForegroundSnapshot()) return;
+        if (action is DesktopAction.Pin or DesktopAction.Restore or DesktopAction.ClosePins)
+        {
+            InvokeShortcut(action == DesktopAction.Pin ? 1 : action == DesktopAction.Restore ? 3 : 4);
+            return;
+        }
+        if (action is DesktopAction.Custom or DesktopAction.Copy && CaptureDialog == null &&
+            (!IsEnabled || OwnedWindows.Any(w => w.IsVisible) || questions?.OwnedWindows.Any(w => w.IsVisible) == true))
+            return;
+        ActivateEditor(action != DesktopAction.Open, delayed: action == DesktopAction.Custom, copyOnly: action == DesktopAction.Copy);
+    }
+
+    private Action? pushLayer;
+    private Action? captureDialog;
+    internal Action? CaptureDialog
+    {
+        get => pinEditor?.CaptureDialog ?? settingsCaptures.LastOrDefault().Snapshot ?? captureDialog;
+        set => captureDialog = value;
+    }
+    private bool capturing, closed, exitAfterSelection;
+    private CancellationTokenSource? pendingSelection;
+
+    private static string CaptureCommand(DesktopAction action = DesktopAction.Capture)
+    {
+        var command = Environment.ProcessPath ?? throw new IOException("无法读取程序路径。");
+        var mount = Environment.GetEnvironmentVariable("APPDIR");
+        if (OperatingSystem.IsLinux() && !string.IsNullOrEmpty(mount) &&
+            Path.IsPathFullyQualified(mount) && Path.GetFullPath(mount) != "/" &&
+            command.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(mount)) + "/", StringComparison.Ordinal))
+        {
+            // The mounted executable disappears on exit. Only use APPIMAGE
+            // when this process actually belongs to the indicated AppDir.
+            var file = Environment.GetEnvironmentVariable("APPIMAGE");
+            if (string.IsNullOrEmpty(file) || !Path.IsPathFullyQualified(file) || !File.Exists(file))
+                throw new IOException("找不到 AppImage 文件，请重新启动后复制截图命令。");
+            command = file;
+        }
+        static string Quote(string path)
+        {
+            if (path.Any(char.IsControl)) throw new IOException("程序路径包含控制字符，无法复制快捷键命令。");
+            if (OperatingSystem.IsWindows()) return "\"" + path + "\"";
+            return "\"" + path.Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("$", "\\$").Replace("`", "\\`") + "\"";
+        }
+        string launch = Quote(command);
+        if (Path.GetFileNameWithoutExtension(command) == "dotnet")
+            launch += " " + Quote(typeof(Program).Assembly.Location);
+        return launch + (action switch {
+            DesktopAction.Custom => " --capture-custom",
+            DesktopAction.Copy => " --capture-copy",
+            DesktopAction.Pin => " --pin-clipboard",
+            DesktopAction.Restore => " --restore-pin",
+            DesktopAction.ClosePins => " --close-pins",
+            _ => " --capture"
+        });
+    }
+
+    private async Task CopyCommandAsync(DesktopAction action = DesktopAction.Capture)
+    {
+        var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
+        await clipboard.SetTextAsync(CaptureCommand(action));
+        Report("已复制命令，请粘贴到系统自定义快捷键设置。");
+    }
+
+    private async void CopyCaptureCommand(object? sender, RoutedEventArgs e)
+    {
+        var action = (sender as MenuItem)?.Tag switch {
+            "Custom" => DesktopAction.Custom,
+            "Copy" => DesktopAction.Copy,
+            "Pin" => DesktopAction.Pin,
+            "Restore" => DesktopAction.Restore,
+            "ClosePins" => DesktopAction.ClosePins,
+            _ => DesktopAction.Capture
+        };
+        try { await CopyCommandAsync(action); }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private QuestionWindow? questions;
+
+    private void RecognizeText(object? sender, RoutedEventArgs e)
+    {
+        if (source == null) { Report("请先截图或打开一张图片。"); return; }
+        try
+        {
+            if (!flipX && !flipY) new OcrWindow(SKImage.FromBitmap(source),rotation) { Archive = currentArchive }.Show(this);
+            else
+            {
+                using var image = CurrentPixels();
+                new OcrWindow(SKImage.FromBitmap(image!),0) { Archive = currentArchive }.Show(this);
+            }
+        }
+        catch (Exception error) { Report(error.Message); }
+    }
+
+    private void AskImage(object? sender, RoutedEventArgs e)
+    {
+        if (questions == null)
+        {
+            questions = new QuestionWindow(this);
+            questions.Closed += (_, _) => questions = null;
+            questions.Show();
+        }
+        else if (HasWaylandWindow)
+        {
+            RestoreWaylandWindow(questions);
+            return;
+        }
+        if (questions.WindowState == WindowState.Minimized) questions.WindowState = WindowState.Normal;
+        questions.Activate();
+    }
+
+    private void DelayScreen(object? sender, RoutedEventArgs e) => ActivateDesktop(DesktopAction.Custom);
+    private void CopyScreen(object? sender, RoutedEventArgs e) => ActivateDesktop(DesktopAction.Copy);
+
+    private void CaptureScreen(object? sender, RoutedEventArgs e) => ActivateEditor(true);
+
+    private async void RecordRegion(object? sender, RoutedEventArgs e)
+    {
+        if (capturing || closed) return;
+        try
+        {
+            if (await PrepareRecordingFolder(default)) await Capture(record: true);
+        }
+        catch (OperationCanceledException) { Report("录屏选区已取消。"); }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    private void ScrollVertical(object? sender, RoutedEventArgs e) => ActivateEditor(true, false);
+    private void ScrollHorizontal(object? sender, RoutedEventArgs e) => ActivateEditor(true, true);
+
+    internal async void ActivateEditor(bool capture, bool? horizontal = null, bool delayed = false, bool copyOnly = false)
+    {
+        if (closed) return;
+        if (capture && horizontal == null && CaptureDialog is { } snapshot)
+        {
+            snapshot();
+            return;
+        }
+        if (capture && horizontal == null && !delayed && !copyOnly && scrollController is { } controller)
+        {
+            controller.Recall();
+            return;
+        }
+        if (pinEditor != null || quickBusy || pinExport) return;
+        if (capturing)
+        {
+            if (capture && !delayed && !copyOnly && horizontal == null) pushLayer?.Invoke();
+            return;
+        }
+        if (capture && !delayed && !copyOnly && horizontal == null && questions is { IsActive: true })
+        {
+            questions.CaptureNext();
+            return;
+        }
+        if (!capture && HasWaylandWindow && IsVisible)
+        {
+            RestoreWaylandWindow(this);
+            return;
+        }
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (!capture) { Show(); Activate(); return; }
+        if (delayed && !IsVisible) Show();
+        try { await Capture(horizontal: horizontal, delayed: delayed, copyOnly: copyOnly); }
+        catch (OperationCanceledException) { Report("截图已超时，请重试。"); }
+        catch (Exception ex) { Report(ex.Message); }
+    }
+
+    internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
+        TimeSpan? limit = null, bool? horizontal = null, bool record = false, Action<SKBitmap>? attachment = null,
+        CancellationToken cancel = default, ReviewCapture? review = null, bool delayed = false, bool copyOnly = false)
+    {
+        if (capturing || closed) return;
+        selectionOcr?.Cancel();
+        using var selection = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        pendingSelection = selection;
+        RegionAction? followUp = null;
+        capturing = true;
+        try
+        {
+            DelayedCapture.Request? request = null;
+            if (delayed)
+            {
+                request = await DelayedCapture.Choose(this, selection.Token);
+                if (request == null || closed) return;
+                Hide();
+                if (!await DelayedCapture.Wait(request.Plan.Seconds, selection.Token) || closed) return;
+            }
+            var (displays, current) = DesktopCapture.Displays(Screens,out var pointer);
+            var plan = request?.Plan is { Placement: > 0 } custom ? custom : null;
+            var sourceArea = plan?.Source(displays,current,ReviewAnchor.CurrentBackend);
+            bool multiple = displays.Length > 1 && fixture == null && select == null;
+            bool allowCombined = multiple && !OperatingSystem.IsMacOS() && !record && horizontal == null;
+            bool combined = false;
+            if (IsVisible) Hide();
+            while (!closed)
+            {
+                await Task.Delay(400, selection.Token);
+                if (closed) return;
+                var display = sourceArea is PixelRect screen && displays.Contains(screen) ? screen : displays[current];
+                var area = review?.Fixed?.Resolve(displays) ?? fixture ?? sourceArea ?? (combined ? DesktopCapture.Combined(displays) : display);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(selection.Token);
+                timeout.CancelAfter(limit ?? TimeSpan.FromSeconds(90));
+                bool automatic = DesktopCapture.UsesPortal && (record || (horizontal.HasValue && WindowSharing.IsChecked == true));
+                await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate,
+                    requestWheel: !record && horizontal.HasValue && allowSharedWheel) : null;
+                if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
+                using var frame = cast == null ? await DesktopCapture.Grab(area, fixture.HasValue, timeout.Token)
+                    : await cast.Read(true, timeout.Token);
+                if (frame == null || closed || selection.IsCancellationRequested) return;
+                using var picker = CancellationTokenSource.CreateLinkedTokenSource(selection.Token, cast?.Revoked ?? default);
+                int? change = null;
+                var size = new PixelSize(frame.Width, frame.Height);
+                var space = !record && attachment == null && review == null && cast == null && fixture == null
+                    ? new RegionSpace(ReviewAnchor.ImageArea(area,size), size, displays, ReviewAnchor.CurrentBackend) : null;
+                var initial = plan?.Initial(area,size,pointer,ReviewAnchor.CurrentBackend);
+                var remembered = space != null && select == null && plan == null
+                    ? await Task.Run(() => RegionHistory.Load(Portable.Data, space, horizontal == null), picker.Token) : null;
+                if (closed || picker.IsCancellationRequested) return;
+                CaptureShape? shape = review?.Fixed?.Shape is string encoded ? CaptureShape.Decode(encoded) : null;
+                using var layers = !record && horizontal == null && plan == null && review == null
+                    ? new RegionPicker.Layers(command => pushLayer = command) : null;
+                bool quick = false;
+                RegionAction? selectedAction = null;
+                var region = request?.Direct == true ? initial :
+                    review?.Fixed is { } anchor ? DesktopCapture.UsesPortal
+                        ? await RegionPicker.ConfirmPortal(frame,display,anchor,picker.Token)
+                        : anchor.Region(size) :
+                    select == null ? await RegionPicker.Select(frame, display,
+                    multiple && cast == null && plan == null ? step => change = step : null, allowCombined, combined, picker.Token, remembered,
+                    !record && horizontal == null && plan == null ? value => shape = value : null,
+                    !record && horizontal == null && cast == null && plan == null ? area : null, initial,plan?.LockRatio == true,layers,
+                    layers != null && attachment == null ? () => quick = true : null,
+                    action: layers != null && attachment == null && !copyOnly && request == null
+                        ? value => selectedAction = value : null)
+                    : select(new PixelSize(frame.Width, frame.Height));
+                if (closed || selection.IsCancellationRequested) return;
+                if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
+                if ((change != null || region != null) && !DesktopCapture.UsesPortal &&
+                    !DesktopCapture.Displays(Screens).Areas.SequenceEqual(displays))
+                    throw new IOException("显示器布局已变化，请重新截图。");
+                if (change is int step)
+                {
+                    if (step == 0) combined = !combined;
+                    else
+                    {
+                        current = (current + step + displays.Length) % displays.Length;
+                        combined = false;
+                    }
+                    continue;
+                }
+                if (region is PixelRect mediaBox && selectedAction is RegionAction media &&
+                    RegionToolbarSettings.RequiresMedia(media))
+                {
+                    if (combined || shape != null || layers?.Selected != null || cast != null ||
+                        attachment != null || review != null || record || horizontal != null)
+                        throw new IOException("请在单个屏幕的首层截图中选择矩形选区。");
+                    await CaptureMediaSelection(media, frame, area, mediaBox, display, displays, space, selection.Token);
+                    return;
+                }
+                pendingSelection = null;
+                if (region is PixelRect r && !closed)
+                {
+                    var selectedFrame = layers?.Selected ?? frame;
+                    if (attachment == null && review == null)
+                    {
+                        if (plan != null && space != null && space.Local(space.Entry(r)) == null)
+                            throw new IOException("选区包含屏幕之间的空隙，请重新定位。");
+                        await UseSelection(selectedFrame, area, r, horizontal, record, cast, space: space,
+                            shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
+                            nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
+                            directAction: selectedAction);
+                        followUp = selectedAction;
+                    }
+                    else
+                    {
+                        using var part = new SKBitmap();
+                        if (r.Width < 1 || r.Height < 1 || !selectedFrame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
+                            throw new IOException("选区无效。");
+                        if (review != null) await Task.Run(() => review.Capture(part, area, size, r, shape: shape), selection.Token);
+                        else
+                        {
+                            using var masked = shape?.Apply(part);
+                            attachment!(masked ?? part);
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (selection.IsCancellationRequested) { }
+        finally
+        {
+            pendingSelection = null;
+            capturing = false;
+            if (exitAfterSelection && !closed) Close();
+            else if (!closed)
+            {
+                Show();
+                Activate();
+                if (!selection.IsCancellationRequested && followUp is RegionAction action)
+                    OpenSelectionAction(action);
+            }
+        }
+    }
+
+    // Follow-ups need a visible owner and a released selection. Use the new
+    // pixels directly: the scaled export preview may still be rendering.
+    private void OpenSelectionAction(RegionAction action)
+    {
+        if (source == null) return;
+        try
+        {
+            if (action == RegionAction.Ocr) ReadSelectionText();
+            else if (action == RegionAction.Translate) TranslateImage(null, new RoutedEventArgs());
+            else if (action == RegionAction.Ask)
+            {
+                // A new question window adds CurrentPixels in its constructor.
+                // An existing window must keep the current draft and its attachments.
+                questions?.AttachSelection(source);
+                AskImage(null, new RoutedEventArgs());
+            }
+            else if (action is RegionAction.Pin or RegionAction.Annotate)
+            {
+                using var pixels = source.Copy(SKColorType.Bgra8888)
+                    ?? throw new IOException("无法生成贴图。");
+                var image = CopyPreview(pixels);
+                PinWindow pin;
+                try { pin = new PinWindow(image, Report); }
+                catch { image.Dispose(); throw; }
+                pin.Archive = currentArchive;
+                AddPin(pin);
+                if (action == RegionAction.Pin) ArchiveCurrent(ArchiveTrigger.Pin);
+                if (action == RegionAction.Annotate) pin.BeginAnnotation();
+            }
+        }
+        catch (Exception error) { Report("已保留截图。" + error.Message); }
+    }
+
+    private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record, WindowCast? cast, bool windowsPattern = false,
+        RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
+        RegionAction? directAction = null)
+    {
+        if (record)
+        {
+            string folder = (Folder.Text ?? "").Trim();
+            if (!Directory.Exists(folder)) throw new IOException("请先选择可用的保存目录。");
+            string? encoder = null;
+            var path = await RecordingToolbar.Run(this, area, r,
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder, cast, frame, windowsPattern,
+                label => encoder = label);
+            if (path == null) Report("已取消录屏。");
+            else RecordingSaved(path, encoder);
+            return;
+        }
+        using var part = new SKBitmap();
+        if (r.Width < 1 || r.Height < 1 || !frame.ExtractSubset(part, new SKRectI(r.X, r.Y, r.Right, r.Bottom)))
+            throw new IOException("选区无效。");
+        var archive = NewArchiveTicket();
+        SKBitmap captured;
+        ReviewAnchor? anchor = null;
+        if (horizontal is bool across)
+        {
+            var size = new PixelSize(frame.Width, frame.Height);
+            var session = new ScrollSession(part, across);
+            // ExtractSubset shares storage with the original desktop buffer.
+            part.Dispose();
+            frame.Dispose();
+            var result = await ScrollToolbar.Run(session, area, r, size,
+                Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, across, cast, archive);
+            if (result == null) return;
+            captured = result;
+            archive?.Save(ArchiveTrigger.Long, captured);
+        }
+        else
+        {
+            captured = shape?.Apply(part) ?? part.Copy() ?? throw new IOException("无法复制截图。");
+            var frameSize = new PixelSize(frame.Width, frame.Height);
+            if (!nested) anchor = new ReviewAnchor(ReviewAnchor.ImageArea(area,frameSize),frameSize,r,
+                ReviewAnchor.CurrentBackend,shape?.Encode());
+        }
+        string? warning = request?.Remembered == false ? "未能记住自定义截图设置。" : null;
+        try { await Task.Run(() => LegacyReview.Archive(Portable.Data, captured, anchor, CancellationToken.None)); }
+        catch (Exception error) { warning += "自动保存或清理历史失败。" + error.Message; }
+        if (!nested && space != null)
+        {
+            try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(r) with { Shape = shape?.Encode() })); }
+            catch (Exception error) { warning += "选区记忆失败。" + error.Message; }
+        }
+        if (closed) { captured.Dispose(); return; }
+        if (quick)
+        {
+            Show();
+            using (captured)
+            {
+                archive?.Save(ArchiveTrigger.Save, captured);
+                if (!await QuickWrite(this,captured,new(captured.Width,captured.Height,0,"",92,false,true)) && !closed)
+                {
+                    SetSource(captured.Copy(), anchor: anchor);
+                    currentArchive = archive;
+                }
+            }
+            return;
+        }
+        if (copyOnly || request?.Direct == true)
+        {
+            using (captured)
+            using (var png = ChatImage.EncodePng(captured,captured.Width,captured.Height))
+            {
+                await PinWindow.PublishBitmap(this,png.ToArray());
+                archive?.Save(ArchiveTrigger.Copy, captured);
+            }
+            Report("已复制截图。" + warning);
+            return;
+        }
+        SetSource(captured, horizontal, anchor);
+        currentArchive = archive;
+        if (directAction is null or RegionAction.Edit) archive?.Save(ArchiveTrigger.Edit, captured);
+        Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        if (warning != null) Report(warning);
+    }
+
+    // Small synchronous fixtures only. Interactive loads decode off the UI thread.
+    internal void LoadImage(string path) => SetSource(DesktopCapture.ReadImage(path));
+    // A slow file can occupy one slot while the latest selection uses the other.
+    // Native decode cannot be interrupted, so never start an unbounded backlog.
+    private readonly SemaphoreSlim decodeSlots = new(2, 2);
+    private CancellationTokenSource? opening;
+    private bool loadingImage => opening != null;
+
+    internal Task OpenImageAsync(string path) =>
+        string.Equals(Path.GetExtension(path), ".flypin", StringComparison.OrdinalIgnoreCase)
+            ? OpenReview(path, false) : DecodeImageAsync(path, DesktopCapture.ReadImage);
+
+    private async Task DecodeImageAsync(string path, Func<string, SKBitmap> decode)
+    {
+        if (closed) return;
+        opening?.Cancel();
+        using var request = new CancellationTokenSource();
+        opening = request;
+        var token = request.Token;
+        CancelCrop();
+        Save.IsEnabled = false;
+        Report("正在打开图片…");
+        try
+        {
+            await decodeSlots.WaitAsync(token);
+            try
+            {
+                var loaded = await Task.Run(() => decode(path), token);
+                if (closed || token.IsCancellationRequested) { loaded.Dispose(); return; }
+                opening = null;
+                SetSource(loaded);
+            }
+            finally { decodeSlots.Release(); }
+        }
+        catch when (token.IsCancellationRequested) { }
+        finally
+        {
+            if (opening == request)
+            {
+                opening = null;
+                if (!closed) Save.IsEnabled = encoded != null;
+            }
+        }
+    }
+
+    private void SetSource(SKBitmap bitmap, bool? horizontal = null, ReviewAnchor? anchor = null)
+    {
+        selectionOcr?.Cancel();
+        currentArchive = null;
+        opening?.Cancel();
+        opening = null;
+        CancelCrop();
+        ResetEditorInk();
+        uncropped?.Dispose();
+        uncropped = null;
+        suspended?.Crop?.Dispose();
+        suspended = null;
+        source?.Dispose();
+        Preview.Source = null;
+        preview?.Dispose();
+        preview = null;
+        previewZoom = null;
+        previewPan = default;
+        // Edits replace the source. Let Skia share its pixels with read-only images.
+        bitmap.SetImmutable();
+        source = bitmap;
+        editorAnchor = anchor;
+        scrollAxis = horizontal;
+        Info.Text = $"原图   {source.Width} × {source.Height} px";
+        Hint.IsVisible = false;
+        rotation = 0;
+        flipX = flipY = false;
+        RefreshViewTools();
+        SetSize(source.Width, source.Height);
+    }
+
+    private int OriginalWidth => rotation % 2 == 0 ? source!.Width : source!.Height;
+    private int OriginalHeight => rotation % 2 == 0 ? source!.Height : source!.Width;
+
+    private static void CheckSize(int width, int height)
+    {
+        if (width < 1 || height < 1 || Math.Max(width, height) > 32768 || (long)width * height > 32000000)
+            throw new ArgumentException("请将尺寸控制在 3200 万像素以内，单边不超过 32768 像素。");
+    }
+
+    private sealed record ImageExport(string Folder, string Path, string Extension, byte[] Bytes);
+    private bool savingImage, closeAfterWrite;
+
+    private static string NormalizeExtension(string? extension) => extension?.ToLowerInvariant() switch
+    {
+        ".jpeg" => ".jpg",
+        ".tiff" => ".tif",
+        var value => value ?? ""
+    };
+
+    private ImageExport PrepareImage()
+    {
+        if (!Save.IsEnabled || encoded == null) throw new InvalidOperationException("请先检查图片尺寸。");
+        var folder = CurrentFolder;
+        if (!Path.IsPathFullyQualified(folder)) throw new IOException("请选择可用的完整目录。");
+        string name = (Stem.Text ?? "").Trim();
+        if (editableBytes != null)
+        {
+            if (name.EndsWith(".flypin",StringComparison.OrdinalIgnoreCase)) name = name[..^7];
+            ValidateStem(name);
+            return new ImageExport(folder,Path.Combine(folder,name+".flypin"),".flypin",editableBytes);
+        }
+        var extension = Extensions[Format.SelectedIndex];
+        // Strip only a known suffix. Path helpers can discard a directory before validation.
+        var suffix = Extensions.Append(".jpeg").Append(".tiff").FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        if (suffix != null) name = name[..^suffix.Length];
+        ValidateStem(name);
+        return new ImageExport(folder, Path.Combine(folder, name + extension), extension, encoded);
+    }
+
+    private static void ValidateStem(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new IOException("请填写文件名。");
+        // Keep exported files usable when the folder is copied to a Windows machine.
+        if (name.EndsWith('.') || name.EndsWith(' ') ||
+            name.Any(c => c < ' ' || "<>:\"/\\|?*".Contains(c)) ||
+            System.Text.RegularExpressions.Regex.IsMatch(name,
+                @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(\.|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            throw new IOException("文件名无效，请避开系统保留名称、路径和特殊字符。");
+    }
+
+    private sealed record PartialExport(string Path, string? Identity);
+    private readonly Queue<PartialExport> interruptedWrites = new();
+
+    // Resolve the open file rather than guessing a mount from a path prefix.
+    // Mount IDs change on reconnect. Compare the source, type and root instead.
+    private static string? PartialIdentity(FileStream file)
+    {
+        if (OperatingSystem.IsWindows()) return WindowsPartial.Identity(file);
+        if (!OperatingSystem.IsLinux()) return "";
+        try
+        {
+            var fd = file.SafeFileHandle.DangerousGetHandle();
+            var entry = File.ReadLines($"/proc/self/fdinfo/{fd}")
+                .FirstOrDefault(line => line.StartsWith("mnt_id:", StringComparison.Ordinal));
+            if (entry == null) return null;
+            var prefix = entry[7..].Trim() + " ";
+            foreach (var line in File.ReadLines("/proc/self/mountinfo"))
+            {
+                if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                var fields = line.Split(' ');
+                int divider = Array.IndexOf(fields, "-", 6);
+                if (divider < 6 || divider + 2 >= fields.Length) return null;
+                return $"{fields[3]} {fields[4]} {fields[divider + 1]} {fields[divider + 2]}";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    private static bool RemovePartial(PartialExport partial, byte[] bytes)
+    {
+        if (partial.Identity == null) return true; // Unknown source, leave untouched.
+        try
+        {
+            if (File.GetAttributes(partial.Path).HasFlag(FileAttributes.ReparsePoint)) return true;
+            using var file = OperatingSystem.IsWindows() ? WindowsPartial.Open(partial.Path)
+                : new FileStream(partial.Path, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            if (PartialIdentity(file) != partial.Identity) return false;
+            long length = file.Length;
+            if (length > bytes.Length) return true;
+            var buffer = new byte[65536];
+            int offset = 0;
+            while (offset < length)
+            {
+                int read = file.Read(buffer);
+                if (read == 0 || read > length - offset ||
+                    !buffer.AsSpan(0, read).SequenceEqual(bytes.AsSpan(offset, read))) return true;
+                offset += read;
+            }
+            if (file.Length != length) return true;
+            if (OperatingSystem.IsWindows()) return WindowsPartial.DeleteOnClose(file);
+            File.Delete(partial.Path);
+            return true;
+        }
+        catch (FileNotFoundException) { return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private void CleanInterruptedWrites(ImageExport export)
+    {
+        lock (interruptedWrites)
+        for (int i = interruptedWrites.Count; i > 0; i--)
+        {
+            var partial = interruptedWrites.Dequeue();
+            if (!FolderComparer.Equals(Path.GetDirectoryName(partial.Path), export.Folder) ||
+                !RemovePartial(partial, export.Bytes)) interruptedWrites.Enqueue(partial);
+        }
+    }
+
+    private void WriteFile(ImageExport export, ExistingImage? replace = null)
+    {
+        var (folder, path, _, bytes) = export;
+        if (replace == null && File.Exists(path)) throw new IOException("同名文件已存在，请修改文件名。");
+        string temp = Path.Combine(folder, $".flypin-{Guid.NewGuid():N}.tmp");
+        PartialExport? partial = null;
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                partial = new PartialExport(temp, PartialIdentity(file));
+                file.Write(bytes);
+                file.Flush(flushToDisk: true);
+            }
+            if (replace == null) File.Move(temp, path);
+            else ReplaceConfirmed(temp, path, replace);
+        }
+        catch
+        {
+            if (partial != null && !RemovePartial(partial, bytes))
+            {
+                lock (interruptedWrites)
+                {
+                    if (interruptedWrites.Count == 8) interruptedWrites.Dequeue();
+                    interruptedWrites.Enqueue(partial);
+                }
+            }
+            throw;
+        }
+        CleanInterruptedWrites(export);
+    }
+
+    private void RememberExport(ImageExport export)
+    {
+        if (FolderComparer.Equals(CurrentFolder, export.Folder))
+        {
+            placeVersion++;
+            ClearMissingPlace();
+        }
+        try
+        {
+            history.Remember(StoredPlace(export.Folder), editableBytes == null ? export.Extension : history.LastFormat, p => SameFolder(p, export.Folder));
+            ForgetRelink();
+            RefreshPlaces();
+            Report("已保存   " + Path.GetFileName(export.Path));
+        }
+        catch (Exception) { Report("图片已保存，目录记录写入失败。"); }
+    }
+
+    private IOException MissingDestination(string folder)
+    {
+        if (FolderComparer.Equals(CurrentFolder, folder) && HasPlace(folder))
+        {
+            ShowMissingPlace();
+            return new IOException(MissingNotice);
+        }
+        return new IOException("请选择可用的完整目录。");
+    }
+
+    // Synchronous fixture entry point. Interactive exports use SaveImageAsync.
+    private string WriteImage()
+    {
+        var export = PrepareImage();
+        if (!Directory.Exists(export.Folder)) throw MissingDestination(export.Folder);
+        WriteFile(export);
+        RememberExport(export);
+        return export.Path;
+    }
+
+    private async void SaveImage(object? sender, RoutedEventArgs e) => await SaveImageAsync();
+
+    private async Task SaveImageAsync(Func<string,bool>? probe = null)
+    {
+        if (savingImage || closed) return;
+        savingImage = true;
+        Save.Content = "保存中…";
+        bool saved = false;
+        try
+        {
+            var export = PrepareImage();
+            ArchiveCurrent(ArchiveTrigger.Save);
+            bool available = await FolderAvailable(export.Folder, probe: probe);
+            if (closed) return;
+            if (!available) throw MissingDestination(export.Folder);
+            try
+            {
+                var existing = await Task.Run(() => InspectExisting(export.Path));
+                if (closed) return;
+                if (existing != null)
+                {
+                    var choice = await ConfirmSave(export.Path, existing);
+                    if (closed || choice == SaveChoice.Cancel)
+                    {
+                        if (!closed) Report("已取消保存，原文件未更改。");
+                        return;
+                    }
+                    if (choice == SaveChoice.Copy)
+                    {
+                        export = await Task.Run(() => CopyDestination(export));
+                        existing = null;
+                    }
+                }
+                await Task.Run(() => WriteFile(export, existing));
+            }
+            catch (IOException)
+            {
+                if (!await FolderAvailable(export.Folder, 500)) throw MissingDestination(export.Folder);
+                throw;
+            }
+            RememberExport(export);
+            if (pinExport) exportedPath = export.Path;
+            saved = true;
+        }
+        catch (Exception ex) { if (!closed) ReportSaveFailure(ex.Message); }
+        finally
+        {
+            savingImage = false;
+            bool exit = (closeAfterWrite || pinExport) && saved;
+            closeAfterWrite = false;
+            if (!closed) Save.Content = "保存";
+            if (exit && !closed) Close();
+        }
+    }
+
+    internal async Task VerifyPortalRecovery(bool realPortal)
+    {
+        if (!DesktopCapture.UsesPortal || !CopyCommand.IsVisible || GlobalF1.IsVisible)
+            throw new IOException("Expected portal shortcut UI");
+        Rotate(null, new RoutedEventArgs());
+        await pendingPreview;
+        var previous = encoded;
+        var name = Stem.Text;
+        void AssertRestored()
+        {
+            if (closed || capturing || !IsVisible || previous == null || encoded != previous ||
+                rotation != 1 || Stem.Text != name || !Save.IsEnabled)
+                throw new IOException("Portal request lost editor state");
+        }
+        if (realPortal)
+        {
+            try
+            {
+                await Capture(select: _ => null, limit: TimeSpan.FromSeconds(3));
+                Console.WriteLine("Portal returned before client timeout");
+            }
+            catch (OperationCanceledException) { Console.WriteLine("Portal timed out in editor"); }
+            AssertRestored();
+            Console.WriteLine("PASS native portal editor recovery");
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_RETAKE_PORTAL") == "1")
+        {
+            await CheckPortalRetake();
+            AssertRestored();
+        }
+        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTION_PORTAL") == "1")
+        {
+            await VerifyQuestionPortal();
+            AssertRestored();
+        }
+        await Capture(select: _ => throw new IOException("Declined request returned pixels"));
+        AssertRestored();
+        try
+        {
+            await Capture(select: _ => null);
+            throw new InvalidOperationException("Invalid URI was accepted");
+        }
+        catch (IOException ex) when (ex.Message.Contains("授权")) { }
+        AssertRestored();
+        await Capture(select: _ => null);
+        AssertRestored();
+        await Capture(select: size => new PixelRect(0, 0, size.Width, size.Height));
+        if (source?.Width != 48 || source.Height != 24 || rotation != 0 || !IsVisible || !Save.IsEnabled)
+            throw new IOException("Retry did not replace source");
+        Console.WriteLine("PASS simulated portal decline, invalid URI, cancel and retry in editor");
+    }
+
+    internal async Task VerifyCapture()
+    {
+        if (DesktopCapture.UsesPortal) throw new InvalidOperationException("Use a dedicated portal test session");
+        var union = DesktopCapture.Combined([new PixelRect(-1920,-180,1920,1080),new PixelRect(0,0,2560,1440)]);
+        if (union != new PixelRect(-1920,-180,4480,1620)) throw new IOException("Incorrect virtual desktop");
+        foreach (var scale in new[]{1.25,1.5,2})
+        {
+            var rect = new Rect(12,20,1920/scale,1080/scale);
+            var crop = RegionPicker.ToPixels(rect,new PixelSize(1920,1080),
+                new Point(rect.X+1500/scale,rect.Y+840/scale),new Point(rect.X+120/scale,rect.Y+96/scale));
+            if (crop != new PixelRect(120,96,1380,744)) throw new IOException("Scaled crop changed");
+        }
+        var grid = new Grid { ColumnDefinitions = new("*,*"), RowDefinitions = new("*,*") };
+        var colors = new[] { Avalonia.Media.Brushes.Red, Avalonia.Media.Brushes.Lime,
+                             Avalonia.Media.Brushes.Blue, Avalonia.Media.Brushes.Yellow };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            var tile = new Border { Background = colors[i] };
+            Grid.SetColumn(tile, i % 2);
+            Grid.SetRow(tile, i / 2);
+            grid.Children.Add(tile);
+        }
+        var fixture = new Window { Width = 320, Height = 160, Content = grid, Topmost = true,
+            WindowDecorations = WindowDecorations.None, Position = new PixelPoint(120,120) };
+        fixture.Show();
+        try
+        {
+            await Task.Delay(650);
+            var a = grid.PointToScreen(new Point(0,0));
+            var b = grid.PointToScreen(new Point(320,160));
+            var rect = new PixelRect(a, new PixelSize(b.X-a.X, b.Y-a.Y));
+            if (Environment.GetEnvironmentVariable("FLYPIN_TEST_NATIVE_F1") == "1" &&
+                (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+                await ShortcutChecks.VerifyPointer(rect);
+            var before = encoded;
+            await Capture(rect, _ => null);
+            if (!IsVisible || before == null || before != encoded) throw new Exception("Cancel changed image");
+            await Capture(rect, size => {
+                var content = new Rect(10, 20, 400, 200);
+                if (RegionPicker.ToPixels(content, size, new Point(-5,-5), new Point(500,500)).Size != size)
+                    throw new Exception("Clamping failed");
+                return RegionPicker.ToPixels(content, size, new Point(310,170), new Point(110,70));
+            });
+            if (!IsVisible || before == encoded) throw new Exception("Image missing");
+            var img = source!;
+            Format.SelectedIndex = 0;
+            using var unscaled = SKBitmap.Decode(encoded!) ?? throw new IOException("Missing original PNG");
+            var samples = new[] { SKColors.Red, SKColors.Lime, SKColors.Blue, SKColors.Yellow };
+            for (int i = 0; i < 4; i++)
+            {
+                var c = unscaled.GetPixel(img.Width * (1 + 2*(i%2))/4, img.Height * (1 + 2*(i/2))/4);
+                var v = samples[i];
+                if (c.Alpha != 255 || Math.Abs(c.Red-v.Red)+Math.Abs(c.Green-v.Green)+Math.Abs(c.Blue-v.Blue) > 110)
+                    throw new IOException($"Unexpected captured color {i} {c} at {rect}");
+            }
+        }
+        finally { fixture.Close(); }
+    }
+
+    internal async Task Verify(string output, long opened)
+    {
+        if (OperatingSystem.IsWindows()) VerifyPartialIdentity(output);
+        var folder = Directory.CreateDirectory(Path.Combine(output, "导出 目录")).FullName;
+        Folder.Text = folder;
+        Stem.Text = "测试图片";
+        Format.SelectedIndex = 0;
+        int expectedWidth = OriginalHeight / 2, expectedHeight = OriginalWidth / 2;
+        HalfSize(null, new RoutedEventArgs());
+        Rotate(null, new RoutedEventArgs());
+        await pendingPreview;
+        foreach (var invalid in new[] { "Nul.png", "CON .文档", "LPT1", "COM²", "a:b", "a?b",
+                                         "a/b.jpg", @"a\b.png", "x..png", "x .pdf", ".PNG", "a\u0001b" })
+        {
+            Stem.Text = invalid;
+            try { WriteImage(); throw new Exception($"Accepted invalid name {invalid}"); }
+            catch (IOException e) when (e.Message.StartsWith("文件名无效") || e.Message == "请填写文件名。") { }
+        }
+        if (Directory.EnumerateFileSystemEntries(folder).Any()) throw new Exception("Invalid name wrote a file");
+        Stem.Text = "测试图片.PNG";
+        var path = WriteImage();
+        if (Path.GetFileName(path) != "测试图片.png") throw new Exception("Incorrect suffix");
+        using var png = SKBitmap.Decode(path);
+        if (png.Width != expectedWidth || png.Height != expectedHeight)
+            throw new IOException("Incorrect transformed dimensions");
+        try { WriteImage(); throw new Exception("Collision not rejected"); }
+        catch (IOException e) when (e.Message.Contains("同名")) { }
+        if (!File.ReadAllBytes(path).SequenceEqual(encoded!)) throw new Exception("Existing file changed");
+        Format.SelectedIndex = 1;
+        await pendingPreview;
+        using var jpeg = SKBitmap.Decode(WriteImage());
+        if (jpeg.Width != png.Width || jpeg.Height != png.Height) throw new IOException("JPEG size");
+        var restored = ImageSaveHistory.Load();
+        if (restored.LastFolder != folder || restored.LastFormat != ".jpg" || restored.Recent.Count != 1)
+            throw new Exception("Save history did not persist");
+        var bookmark = Directory.CreateDirectory(Path.Combine(output, "临时收藏")).FullName;
+        Folder.Text = bookmark + Path.DirectorySeparatorChar;
+        await ToggleFavoriteAsync();
+        var added = ImageSaveHistory.Load();
+        if (!added.Favorites.SequenceEqual([bookmark]) || added.LastFolder != folder ||
+            added.LastFormat != ".jpg" || !added.Recent.SequenceEqual([folder]))
+            throw new Exception("Favorite changed export history");
+        Folder.Text = folder;
+        Recent.SelectedIndex = 0;
+        if (Folder.Text != bookmark) throw new Exception("Cannot recall favorite");
+        Directory.Delete(bookmark);
+        await ToggleFavoriteAsync();
+        await ToggleFavoriteAsync();
+        if (ImageSaveHistory.Load().Favorites.Count != 0) throw new Exception("Missing favorite was retained");
+        Recent.SelectedIndex = 0;
+        if (Folder.Text != folder) throw new Exception("Cannot recall last folder");
+        Console.WriteLine("PASS favorite, history and offline path removal");
+        UpdateLayout();
+        if (!JpegQuality.IsEffectivelyVisible || JpegQuality.Bounds.Width < 100 || JpegQuality.Bounds.Height <= 0)
+            throw new IOException("JPEG quality control was not laid out");
+        using var shot = new RenderTargetBitmap(new PixelSize((int)Bounds.Width, (int)Bounds.Height));
+        shot.Render(this);
+        shot.Save(Path.Combine(output, "window.png"), new PngBitmapEncoderOptions());
+        using var process = Process.GetCurrentProcess();
+        File.WriteAllText(Path.Combine(output, "result.txt"),
+            $"PASS {png.Width}x{png.Height} PNG JPEG history collision opened_ms={opened} peak_bytes={process.PeakWorkingSet64}");
+    }
+}

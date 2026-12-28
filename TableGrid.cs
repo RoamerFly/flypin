@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -37,7 +36,7 @@ internal sealed class TableLayout
     }
 }
 
-internal static class TableGrid
+internal static partial class TableGrid
 {
     struct Band
     {
@@ -45,30 +44,24 @@ internal static class TableGrid
         internal int Center { get { return (Start + End - 1) / 2; } }
     }
 
-    internal static TableLayout Locate(Bitmap bitmap)
+    internal static TableLayout Locate(int width, int height, IntPtr pixels, int stride)
     {
-        int width = bitmap.Width, height = bitmap.Height;
         var columnsInk = new int[width];
         var rowsInk = new int[height];
         var ink = new bool[height, width];
-        var bits = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
+        var row = new byte[width * 4];
+        for (int y = 0; y < height; y++)
         {
-            var row = new byte[width * 4];
-            for (int y = 0; y < height; y++)
+            Marshal.Copy(IntPtr.Add(pixels, y * stride), row, 0, row.Length);
+            for (int x = 0; x < width; x++)
             {
-                Marshal.Copy(IntPtr.Add(bits.Scan0, y * bits.Stride), row, 0, row.Length);
-                for (int x = 0; x < width; x++)
-                {
-                    int i = 4 * x;
-                    if (row[i] + row[i + 1] + row[i + 2] >= 480) continue;
-                    ink[y, x] = true;
-                    columnsInk[x]++;
-                    rowsInk[y]++;
-                }
+                int i = 4 * x;
+                if (row[i] + row[i + 1] + row[i + 2] >= 480) continue;
+                ink[y, x] = true;
+                columnsInk[x]++;
+                rowsInk[y]++;
             }
         }
-        finally { bitmap.UnlockBits(bits); }
 
         var rows = Rules(ink, true);
         var columns = Rules(ink, false);

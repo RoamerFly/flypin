@@ -1,0 +1,448 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using SkiaSharp;
+
+namespace FlyPin.Desktop;
+
+internal sealed class RecordingInkBoard : Window
+{
+    private readonly PixelSize size;
+    private readonly Action<byte[]> publish;
+    private readonly Image backdrop = new() { Stretch = Stretch.Fill };
+    private readonly Image layer = new() { Stretch = Stretch.Fill };
+    private readonly Grid board;
+    private readonly Draft draft;
+    private readonly List<Point> points = [];
+    private readonly List<PinMark[]> undo = [], redo = [];
+    private PinMark[] marks = [];
+    private IPointer? pointer;
+    private PinTool tool = PinTool.Pen;
+    private uint color = 0xffeb394c;
+    private int thickness = 4;
+    private readonly Button back = new() { Content = "撤销" };
+    private readonly Button forward = new() { Content = "重做" };
+    private readonly Button clear = new() { Content = "清空" };
+    private readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center,
+        TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly StackPanel cues = new() { Orientation = Orientation.Horizontal, Spacing = 6,
+        Margin = new(0, 2), IsVisible = false };
+    private readonly Button leftCue = new() { Content = "左键提示", Padding = new(8, 5) };
+    private readonly Button rightCue = new() { Content = "右键提示", Padding = new(8, 5) };
+    private readonly DispatcherTimer ringTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private (PixelPoint Point, bool Secondary)? ring;
+    private Button? activeTool;
+    private bool? nextClick;
+    private Action<PixelPoint?, bool, string?>? insertCue;
+
+    internal Action<PixelPoint?, bool, string?>? InsertCue
+    {
+        get => insertCue;
+        set
+        {
+            insertCue = value;
+            cues.IsVisible = value != null;
+            if (value == null && nextClick.HasValue) SelectClick(null);
+        }
+    }
+
+    internal RecordingInkBoard(int width, int height, Action<byte[]> publish)
+    {
+        DesktopCapture.CheckImageSize(width, height);
+        size = new PixelSize(width, height);
+        this.publish = publish;
+        Title = "FlyPin · 录屏标注（暂停期间的标注将在继续录制时生效）";
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Width = 900;
+        Height = Math.Clamp(860d * height / width + 150, 410, 710);
+        MinWidth = 510;
+        MinHeight = 340;
+        CanResize = true;
+
+        // The Viewbox scales all three planes together. Pointer coordinates inside
+        // the board always refer to the original recording, even after resizing.
+        draft = new Draft(this) { IsHitTestVisible = false };
+        board = new Grid { Width = width, Height = height, ClipToBounds = true,
+            Background = Brush.Parse("#293342"), Cursor = new Cursor(StandardCursorType.Cross),
+            Children = { backdrop, layer, draft } };
+        board.PointerPressed += Start;
+        board.PointerMoved += Move;
+        board.PointerReleased += Finish;
+        board.PointerCaptureLost += (_, e) => { if (pointer == e.Pointer) CancelStroke(); };
+        var canvas = new Border { Background = Brush.Parse("#111720"), CornerRadius = new(6),
+            Child = new Viewbox { Stretch = Stretch.Uniform, Child = board } };
+        var desktop = new Button { Content = "回到桌面" };
+        desktop.Classes.Add("accent");
+        desktop.Click += (_, _) => Close();
+        back.Click += (_, _) => History(false);
+        forward.Click += (_, _) => History(true);
+        clear.Click += (_, _) => { CancelStroke(); if (marks.Length > 0) Commit([]); };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
+            Children = { back, forward, clear, desktop } };
+        var footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8,
+            Children = { status, actions } };
+        Grid.SetColumn(actions, 1);
+        Content = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new(12), RowSpacing = 10,
+            Children = { Toolbar(), canvas, footer } };
+        Grid.SetRow(canvas, 1);
+        Grid.SetRow(footer, 2);
+        ringTimer.Tick += (_, _) => ClearRing();
+        Refresh();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (pointer != null) CancelStroke();
+                else if (nextClick.HasValue) SelectClick(null);
+                else Close();
+            }
+            else if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && e.Key is Key.Z or Key.Y)
+                History(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            else return;
+            e.Handled = true;
+        };
+        Closing += (_, _) => { SelectClick(null); ClearRing(); };
+        Closed += (_, _) => { Replace(backdrop, null); Replace(layer, null); };
+    }
+
+    private WrapPanel Toolbar()
+    {
+        var bar = new WrapPanel();
+        (string Name, PinTool Tool)[] tools = [("画笔", PinTool.Pen), ("箭头", PinTool.Arrow),
+            ("矩形", PinTool.Box), ("椭圆", PinTool.Ellipse), ("序号", PinTool.Number)];
+        foreach (var (name, kind) in tools)
+        {
+            var button = new Button { Content = name, Margin = new(0, 2, 4, 2) };
+            if (kind == tool) { activeTool = button; button.Classes.Add("accent"); }
+            button.Click += (_, _) =>
+            {
+                activeTool?.Classes.Remove("accent");
+                activeTool = button;
+                tool = kind;
+                SelectClick(null);
+            };
+            bar.Children.Add(button);
+        }
+        var colors = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(8, 2) };
+        (string Name, uint Argb)[] swatches = [("红", 0xffeb394c), ("黄", 0xffffca20),
+            ("绿", 0xff0ba577), ("蓝", 0xff1378df), ("黑", 0xff121820), ("白", 0xffffffff)];
+        foreach (var (name, argb) in swatches)
+        {
+            var chip = new Button { Width = 30, Height = 32, Padding = new(3), Margin = new(1, 0),
+                Content = new Border { Width = 18, Height = 18, CornerRadius = new(9),
+                    Background = new SolidColorBrush(Color.FromUInt32(argb)), BorderBrush = Brushes.Gray,
+                    BorderThickness = new(1) } };
+            if (color == argb) chip.Classes.Add("accent");
+            ToolTip.SetTip(chip, name + "色");
+            chip.Click += (_, _) =>
+            {
+                CancelStroke();
+                color = argb;
+                foreach (var item in colors.Children) item.Classes.Remove("accent");
+                chip.Classes.Add("accent");
+            };
+            colors.Children.Add(chip);
+        }
+        bar.Children.Add(colors);
+        int[] widths = [2, 4, 6, 8, 12, 16];
+        var line = new ComboBox { ItemsSource = widths.Select(v => $"{v} px").ToArray(),
+            SelectedIndex = Array.IndexOf(widths, thickness), MinWidth = 92, Margin = new(0, 2) };
+        ToolTip.SetTip(line, "线宽和序号大小");
+        line.SelectionChanged += (_, _) =>
+        {
+            if (line.SelectedIndex >= 0) thickness = widths[line.SelectedIndex];
+        };
+        bar.Children.Add(line);
+        AddCues();
+        bar.Children.Add(cues);
+        return bar;
+    }
+
+    private void AddCues()
+    {
+        string prefix = OperatingSystem.IsMacOS() ? "Cmd+" : "Ctrl+";
+        string[] shortcuts = [
+            .. new[] { "C", "V", "X", "Z", "A", "S", "F", "P", "T", "W", "Shift+Z" }.Select(key => prefix + key),
+            "Tab", "Enter", "Esc", "Space", "Backspace", "Delete", "Home", "End", "Page Up", "Page Down",
+            "Left", "Right", "Up", "Down", .. Enumerable.Range(1, 12).Select(n => "F" + n)
+        ];
+        var keys = new ComboBox { ItemsSource = shortcuts, SelectedIndex = 0, Width = 146, MaxDropDownHeight = 230 };
+        var insert = new Button { Content = "插入按键提示", Padding = new(8, 5) };
+        leftCue.Click += (_, _) => SelectClick(nextClick == false ? null : false);
+        rightCue.Click += (_, _) => SelectClick(nextClick == true ? null : true);
+        insert.Click += (_, _) =>
+        {
+            // Only send a fixed list entry, never typed text or keyboard events.
+            int index = keys.SelectedIndex;
+            if (index >= 0 && index < shortcuts.Length)
+                SendCue(null, false, shortcuts[index]);
+        };
+        ToolTip.SetTip(leftCue, "在画面单击一次插入左键圆环，按 Esc 取消");
+        ToolTip.SetTip(rightCue, "在画面单击一次插入右键圆环，按 Esc 取消");
+        ToolTip.SetTip(insert, "仅显示所选按键。暂停时插入的提示将在下一段开头显示。");
+        cues.Children.Add(leftCue);
+        cues.Children.Add(rightCue);
+        cues.Children.Add(keys);
+        cues.Children.Add(insert);
+    }
+
+    private void SelectClick(bool? secondary)
+    {
+        CancelStroke();
+        nextClick = secondary;
+        leftCue.Classes.Remove("accent");
+        rightCue.Classes.Remove("accent");
+        activeTool?.Classes.Remove("accent");
+        if (secondary.HasValue) (secondary.Value ? rightCue : leftCue).Classes.Add("accent");
+        else activeTool?.Classes.Add("accent");
+        Refresh();
+    }
+
+    private void ClearRing()
+    {
+        ringTimer.Stop();
+        ring = null;
+        draft.InvalidateVisual();
+    }
+
+    private void SendCue(PixelPoint? point, bool secondary, string? shortcut)
+    {
+        if (insertCue == null) return;
+        try { insertCue(point, secondary, shortcut); }
+        catch (Exception error)
+        {
+            status.Text = "未插入提示。" + error.Message;
+            ToolTip.SetTip(status, status.Text);
+            return;
+        }
+        SelectClick(null);
+        if (point is PixelPoint at)
+        {
+            // Acknowledgement on the board only. The recorder times the actual
+            // cue separately, so it cannot leak into PNG layers or undo history.
+            ringTimer.Stop();
+            ring = (at, secondary);
+            ringTimer.Start();
+            draft.InvalidateVisual();
+        }
+        string label = shortcut ?? (secondary ? "右键" : "左键");
+        status.Text = $"已插入 {label} 提示。暂停时将在下一段开头显示。";
+    }
+
+    private static void Replace(Image plane, Bitmap? next)
+    {
+        var previous = plane.Source as Bitmap;
+        plane.Source = next;
+        previous?.Dispose();
+    }
+
+    private static Bitmap Copy(SKBitmap image) => new(
+        image.ColorType == SKColorType.Rgba8888 ? PixelFormat.Rgba8888 : PixelFormat.Bgra8888,
+        image.AlphaType == SKAlphaType.Opaque ? AlphaFormat.Opaque : AlphaFormat.Premul, image.GetPixels(),
+        new PixelSize(image.Width, image.Height), new Vector(96, 96), image.RowBytes);
+
+    internal void SetBackdrop(SKBitmap frame)
+    {
+        DesktopCapture.CheckImageSize(frame.Width, frame.Height);
+        if (frame.ColorType is SKColorType.Bgra8888 or SKColorType.Rgba8888 &&
+            frame.AlphaType is SKAlphaType.Premul or SKAlphaType.Opaque)
+            Replace(backdrop, Copy(frame));
+        else
+        {
+            using var converted = new SKBitmap(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using (var canvas = new SKCanvas(converted))
+            {
+                canvas.Clear(SKColors.Transparent);
+                canvas.DrawBitmap(frame, 0, 0);
+            }
+            Replace(backdrop, Copy(converted));
+        }
+    }
+
+    private void Refresh()
+    {
+        back.IsEnabled = undo.Count > 0;
+        forward.IsEnabled = redo.Count > 0;
+        clear.IsEnabled = marks.Length > 0;
+        ToolTip.SetTip(status, null);
+        if (nextClick is bool secondary)
+        {
+            status.Text = $"单击画面插入{(secondary ? "右键" : "左键")}圆环。暂停时将在下一段开头显示。";
+            return;
+        }
+        status.Text = $"{size.Width} × {size.Height}  ·  " +
+            (tool == PinTool.Number ? "单击添加序号" : "拖动画线，松开后写入录屏");
+    }
+
+    // History only retains immutable vectors. The reference frame never enters
+    // the exported PNG or undo records, including after a clear or redo.
+    private bool Apply(PinMark[] next)
+    {
+        Bitmap? preview = null;
+        try
+        {
+            using var surface = new SKBitmap(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using (var canvas = new SKCanvas(surface))
+            {
+                canvas.Clear(SKColors.Transparent);
+                foreach (var mark in next) mark.Draw(canvas);
+            }
+            using var data = surface.Encode(SKEncodedImageFormat.Png, 100)
+                ?? throw new IOException("无法生成标注图层。");
+            if (next.Length > 0) preview = Copy(surface);
+            publish(data.ToArray());
+            Replace(layer, preview);
+            marks = next;
+            return true;
+        }
+        catch (Exception error)
+        {
+            preview?.Dispose();
+            status.Text = "标注未应用。" + error.Message;
+            ToolTip.SetTip(status, status.Text);
+            return false;
+        }
+    }
+
+    private void Commit(PinMark[] next)
+    {
+        if (!FlyPin.Core.AnnotationData.ValidLayers(next, size.Width, size.Height))
+        {
+            status.Text = "标注过多，请先清空画板。";
+            return;
+        }
+        var previous = marks;
+        if (!Apply(next)) return;
+        if (undo.Count >= 48) undo.RemoveAt(0);
+        undo.Add(previous);
+        redo.Clear();
+        Refresh();
+    }
+
+    private void History(bool isRedo)
+    {
+        CancelStroke();
+        var from = isRedo ? redo : undo;
+        var to = isRedo ? undo : redo;
+        var previous = marks;
+        if (from.Count == 0 || !Apply(from[^1])) return;
+        from.RemoveAt(from.Count - 1);
+        to.Add(previous);
+        Refresh();
+    }
+
+    private Point PositionOf(PointerEventArgs e)
+    {
+        var p = e.GetPosition(board);
+        return new Point(Math.Clamp(p.X, 0, size.Width), Math.Clamp(p.Y, 0, size.Height));
+    }
+
+    private void Start(object? sender, PointerPressedEventArgs e)
+    {
+        if (pointer != null || !e.GetCurrentPoint(board).Properties.IsLeftButtonPressed) return;
+        if (nextClick is bool secondary)
+        {
+            e.Handled = true;
+            var p = PositionOf(e);
+            SendCue(new PixelPoint(Math.Min((int)p.X, size.Width - 1), Math.Min((int)p.Y, size.Height - 1)),
+                secondary, null);
+            return;
+        }
+        pointer = e.Pointer;
+        points.Add(PositionOf(e));
+        pointer.Capture(board);
+        e.Handled = true;
+    }
+
+    private void Move(object? sender, PointerEventArgs e)
+    {
+        if (pointer != e.Pointer || tool == PinTool.Number) return;
+        var point = PositionOf(e);
+        if (point == points[^1]) return;
+        if (points.Count > 1 && (tool != PinTool.Pen || points.Count == 65536)) points[^1] = point;
+        else points.Add(point);
+        draft.InvalidateVisual();
+    }
+
+    private void Finish(object? sender, PointerReleasedEventArgs e)
+    {
+        if (pointer != e.Pointer) return;
+        e.Handled = true;
+        Move(sender, e);
+        if (points.Count == 1) points.Add(points[0]);
+        var path = points.Select(p => new MarkPoint((float)p.X, (float)p.Y)).ToArray();
+        CancelStroke();
+        AddStroke(path);
+    }
+
+    internal void AddStroke(MarkPoint[] path)
+    {
+        if (path.Length < 2) return;
+        if (tool == PinTool.Arrow && path[0] == path[^1]) return;
+        if (tool is PinTool.Box or PinTool.Ellipse && (path[0].X == path[^1].X || path[0].Y == path[^1].Y)) return;
+        var mark = new PinMark(tool, color, thickness, path);
+        if (tool == PinTool.Number)
+        {
+            int sequence = marks.Count(m => m.Tool == PinTool.Number) + 1;
+            mark = mark with { Label = new PinLabel(PinLabel.Sequence(sequence, 0), 12 + thickness * 2, 0, 0, 0, 100) };
+        }
+        Commit([.. marks, mark]);
+    }
+
+    private void CancelStroke()
+    {
+        var active = pointer;
+        pointer = null;
+        points.Clear();
+        draft.InvalidateVisual();
+        if (active?.Captured == board) active.Capture(null);
+    }
+
+    private sealed class Draft(RecordingInkBoard owner) : Control
+    {
+        public override void Render(DrawingContext context)
+        {
+            if (owner.ring is { } ring)
+            {
+                var at = new Point(ring.Point.X + .5, ring.Point.Y + .5);
+                double radius = Math.Max(6, Math.Min(owner.size.Width, owner.size.Height) / 45d);
+                context.DrawEllipse(null, new Pen(Brushes.White, radius / 3), at, radius, radius);
+                context.DrawEllipse(null, new Pen(ring.Secondary ? Brushes.OrangeRed : Brushes.DodgerBlue,
+                    radius / 5), at, radius, radius);
+            }
+            var path = owner.points;
+            if (path.Count < 2) return;
+            var brush = new SolidColorBrush(Color.FromUInt32(owner.color));
+            var pen = new Pen(brush, owner.thickness) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            var box = new Rect(path[0], path[^1]).Normalize();
+            if (owner.tool == PinTool.Box) context.DrawRectangle(null, pen, box);
+            else if (owner.tool == PinTool.Ellipse) context.DrawEllipse(null, pen, box.Center, box.Width / 2, box.Height / 2);
+            else
+            {
+                var shape = new StreamGeometry();
+                using (var line = shape.Open())
+                {
+                    line.BeginFigure(path[0], false);
+                    for (int i = 1; i < path.Count; i++) line.LineTo(path[i]);
+                    line.EndFigure(false);
+                    if (owner.tool == PinTool.Arrow)
+                    {
+                        var delta = new Vector(path[^1].X - path[0].X, path[^1].Y - path[0].Y);
+                        var head = delta * Math.Min(.55, 4 * owner.thickness / Math.Max(1, delta.Length));
+                        var side = new Vector(-head.Y, head.X) * .45;
+                        line.BeginFigure(path[^1] - head + side, false);
+                        line.LineTo(path[^1]);
+                        line.LineTo(path[^1] - head - side);
+                        line.EndFigure(false);
+                    }
+                }
+                context.DrawGeometry(null, pen, shape);
+            }
+        }
+    }
+}

@@ -1,0 +1,116 @@
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+
+namespace FlyPin.Desktop;
+
+internal sealed partial class RegionPicker
+{
+    private static readonly Pen GuideLine = new(0xD550F5CDu, 1, DashStyle.Dash);
+    private static readonly Pen ThirdLine = new(0xDEFFFFFFu, 1, DashStyle.Dash);
+    private static readonly Pen CrosshairLine = new(0xEBFFFFFFu, 1, DashStyle.Dot);
+    private static readonly Pen LensBorder = new(0xFF50F5CDu, 1);
+
+    private void DrawGuides(DrawingContext context, Rect area)
+    {
+        if (guides.GuideMode != 1 && !(guides.GuideMode == 0 && showAltGuides)) return;
+        if (area.Width <= 0 || area.Height <= 0) return;
+        using var clip = context.PushClip(area);
+        if (guides.GuideEdges || guides.GuideCenter || guides.GuideThirds)
+        {
+            var box = GuideSelection(area);
+            if (box.Width > 0 && box.Height > 0)
+            {
+                if (guides.GuideEdges)
+                {
+                    for (int i = 0; i < 2; i++)
+                    {
+                        double x = i == 0 ? box.Left : box.Right;
+                        double y = i == 0 ? box.Top : box.Bottom;
+                        context.DrawLine(GuideLine, new(x, area.Top), new(x, box.Top));
+                        context.DrawLine(GuideLine, new(x, box.Bottom), new(x, area.Bottom));
+                        context.DrawLine(GuideLine, new(area.Left, y), new(box.Left, y));
+                        context.DrawLine(GuideLine, new(box.Right, y), new(area.Right, y));
+                    }
+                }
+                if (guides.GuideCenter) DrawCross(GuideLine, box.Center);
+                if (guides.GuideThirds && box.Width >= 3 && box.Height >= 3)
+                {
+                    for (int i = 1; i <= 2; i++)
+                    {
+                        double x = box.Left + box.Width * i / 3;
+                        double y = box.Top + box.Height * i / 3;
+                        context.DrawLine(ThirdLine, new(x, box.Top), new(x, box.Bottom));
+                        context.DrawLine(ThirdLine, new(box.Left, y), new(box.Right, y));
+                    }
+                }
+            }
+        }
+
+        if (!hasPointer || !area.Contains(cursor) ||
+            Child is { IsVisible: true } bar && bar.Bounds.Contains(cursor)) return;
+        if (guides.GuideCursor) DrawCross(CrosshairLine, cursor);
+        if (guides.GuideMagnifier) DrawMagnifier(context, area);
+
+        void DrawCross(Pen pen, Point at)
+        {
+            context.DrawLine(pen, new(area.Left, at.Y), new(area.Right, at.Y));
+            context.DrawLine(pen, new(at.X, area.Top), new(at.X, area.Bottom));
+        }
+    }
+
+    private Rect GuideSelection(Rect area)
+    {
+        if (anchor is Point start && mode != CaptureShapeMode.Freehand)
+            return new Rect(start, cursor).Normalize().Intersect(area);
+        PixelRect? selection = recalled ?? (CanSnap ? hover : null);
+        if (selection == null && vertices.Count >= 2) selection = BoundsOfPath();
+        if (selection is not PixelRect box) return default;
+        double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
+        return new Rect(area.X + box.X * sx, area.Y + box.Y * sy,
+            box.Width * sx, box.Height * sy).Intersect(area);
+    }
+
+    private void DrawMagnifier(DrawingContext context, Rect area)
+    {
+        double side = Math.Floor(Math.Min(113, Math.Min(area.Width, area.Height)));
+        if (side < 3) return;
+        double x = cursor.X + 18;
+        if (x + side > area.Right) x = cursor.X - side - 18;
+        double above = cursor.Y - side - 8, below = cursor.Y + 48;
+        bool lower = above < area.Top || (above < 100 && below + side <= area.Bottom);
+        Rect Place(double y) => new(Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - side)),
+            Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - side)), side, side);
+        var lens = Place(lower ? below : above);
+        if (Child is { IsVisible: true } bar && bar.Bounds.Intersects(lens))
+        {
+            var alternate = Place(lower ? above : below);
+            if (!bar.Bounds.Intersects(alternate)) lens = alternate;
+        }
+
+        // Sample the unshaded bitmap, not the selection grid or a render of this control.
+        var size = image.PixelSize;
+        int px = Math.Clamp((int)((cursor.X - area.X) * size.Width / area.Width), 0, size.Width - 1);
+        int py = Math.Clamp((int)((cursor.Y - area.Y) * size.Height / area.Height), 0, size.Height - 1);
+        double cell = Math.Clamp((double)guides.MagnifierZoom, 1, Math.Min(100, side));
+        int radius = (int)Math.Ceiling(side / (2 * cell));
+        int left = Math.Max(0, px - radius), top = Math.Max(0, py - radius);
+        int width = Math.Min(size.Width, px + radius + 1) - left;
+        int height = Math.Min(size.Height, py + radius + 1) - top;
+        // DrawImage takes logical source units even when the source has a non-96 DPI.
+        double dx = image.Size.Width / size.Width, dy = image.Size.Height / size.Height;
+        var source = new Rect(left * dx, top * dy, width * dx, height * dy);
+        double cx = lens.X + Math.Floor((side - cell) / 2);
+        double cy = lens.Y + Math.Floor((side - cell) / 2);
+        var destination = new Rect(cx + (left - px) * cell, cy + (top - py) * cell,
+            width * cell, height * cell);
+
+        using var clip = context.PushClip(lens);
+        context.FillRectangle(Brushes.Black, lens);
+        using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None }))
+            context.DrawImage(image, source, destination);
+        double edge = Math.Max(1, cell - 1);
+        context.DrawRectangle(null, LensBorder, new Rect(cx + .5, cy + .5, edge, edge));
+        context.DrawRectangle(null, LensBorder, new Rect(lens.X + .5, lens.Y + .5, side - 1, side - 1));
+    }
+}

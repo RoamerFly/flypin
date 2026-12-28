@@ -4,3 +4,9 @@ env/
 *.flypin
 *.cany/
 /artifacts/
+/src/**/bin/
+/src/**/obj/
+/tests/CoreChecks/bin/
+/tests/CoreChecks/obj/
+/tests/CatalogChecks/bin/
+/tests/CatalogChecks/obj/

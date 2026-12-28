@@ -1,0 +1,258 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FlyPin.Desktop.SaveWindow" Title="FlyPin  ·  保存图片" Width="1030" Height="660"
+        MinWidth="830" MinHeight="600" WindowStartupLocation="CenterScreen" Background="{DynamicResource FlyPinSurface}">
+  <Window.Styles>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="14,9"/>
+      <Setter Property="Background" Value="{DynamicResource FlyPinButton}"/>
+      <Setter Property="Foreground" Value="{DynamicResource FlyPinButtonText}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource FlyPinInputEdge}"/>
+      <Setter Property="Padding" Value="10,8"/>
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="{DynamicResource FlyPinLabel}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.status">
+      <Setter Property="Foreground" Value="{DynamicResource FlyPinWarning}"/>
+    </Style>
+    <Style Selector="TextBlock.status.positive">
+      <Setter Property="Foreground" Value="{DynamicResource FlyPinBrand}"/>
+    </Style>
+  </Window.Styles>
+  <Grid Margin="24,16,24,20" RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,330">
+    <Grid Grid.ColumnSpan="2" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock Text="FlyPin" FontSize="21" FontWeight="Bold" Foreground="{DynamicResource FlyPinBrand}"/>
+        <TextBlock x:Name="EditorHeading" Text="保存图片" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <Button Click="OpenPreferences" HotKey="Alt+S" Padding="9,5" IsVisible="{Binding #SourceActions.IsVisible}"
+                ToolTip.Tip="设置与关于    Alt+S">设置</Button>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,18,0" Spacing="12">
+        <CheckBox x:Name="PauseFullscreen" IsVisible="False" Content="全屏暂停"
+                  ToolTip.Tip="其他应用全屏时释放全局快捷键，退出全屏后自动恢复。托盘截图仍可用。"/>
+        <CheckBox x:Name="GlobalF1" VerticalAlignment="Center" Content="全局 F1">
+          <CheckBox.ContextMenu>
+            <ContextMenu><MenuItem Header="设置全局快捷键    Ctrl+," Click="EditBindings"/></ContextMenu>
+          </CheckBox.ContextMenu>
+        </CheckBox>
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,12,0" Spacing="10">
+        <CheckBox x:Name="WindowSharing" IsVisible="False" Content="自动长截图"
+                  ToolTip.Tip="由系统选择共享窗口，取消勾选可逐帧截图。若需要主动滚动，请在设置 → 截图 → 长截图中允许本次指针授权。"/>
+        <Button x:Name="CopyCommand" Click="CopyCaptureCommand" IsVisible="False" Content="复制截图命令"
+                ToolTip.Tip="右键复制其他截图与贴图操作的系统快捷键命令">
+          <Button.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="自定义 / 延时截图" Tag="Custom" Click="CopyCaptureCommand"/>
+              <MenuItem Header="截图并复制" Tag="Copy" Click="CopyCaptureCommand"/>
+              <MenuItem Header="贴出剪贴板内容" Tag="Pin" Click="CopyCaptureCommand"/>
+              <MenuItem Header="恢复上次关闭的贴图" Tag="Restore" Click="CopyCaptureCommand"/>
+              <MenuItem Header="关闭全部贴图" Tag="ClosePins" Click="CopyCaptureCommand"/>
+            </ContextMenu>
+          </Button.ContextMenu>
+        </Button>
+      </StackPanel>
+      <Button x:Name="CancelExport" Grid.Column="2" IsVisible="False" Click="CancelPinExport">取消</Button>
+      <StackPanel x:Name="SourceActions" Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <Button x:Name="RecoverPins" Click="RestoreInteraction" IsVisible="False" Width="100">找回贴图</Button>
+        <Button Click="AskImage" HotKey="Ctrl+Shift+Q" ToolTip.Tip="截图问答  Ctrl+Shift+Q">问答</Button>
+        <Button Click="ChooseImage" ToolTip.Tip="打开图片或 .flypin 记录 · 右键批量贴图、拼接、打印或剪辑录屏">
+          <Button.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="打开图片…    Ctrl+O" Click="ChooseImage"/>
+              <MenuItem Header="粘贴图片到编辑器    Ctrl+V" Click="PasteIntoEditor"/>
+              <MenuItem Header="打开图片为贴图…    Ctrl+Shift+O" Click="OpenImagePins"/>
+              <MenuItem Header="多图拼接…    Ctrl+J" Click="JoinImages"/>
+              <MenuItem Header="网页录课…" Click="OpenLessonRecorder"/>
+              <MenuItem Header="剪辑录屏…    Ctrl+Shift+J" Click="ChooseRecording"/>
+              <MenuItem Header="打印图片…    Ctrl+P" Click="PrintImage"/>
+            </ContextMenu>
+          </Button.ContextMenu>
+          打开图片
+        </Button>
+        <Button Click="CaptureScreen" Classes="accent" Content="截图  F1" ToolTip.Tip="立即截图 · 右键或 Alt+1 延时截图">
+          <Button.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="自定义 / 延时截图    Alt+1" Click="DelayScreen"/>
+              <MenuItem Header="截图并复制" Click="CopyScreen"/>
+              <MenuItem Header="设置全局快捷键    Ctrl+," Click="EditBindings" IsVisible="{Binding #GlobalF1.IsVisible}"/>
+            </ContextMenu>
+          </Button.ContextMenu>
+        </Button>
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="1" Background="{DynamicResource FlyPinCanvas}" CornerRadius="12" ClipToBounds="True">
+      <Grid Margin="18" RowDefinitions="Auto,*,Auto">
+        <Grid x:Name="ViewTools" IsVisible="False" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+          <StackPanel Orientation="Horizontal" Spacing="4" Background="{DynamicResource FlyPinSurface}">
+            <Button x:Name="ViewCurrent" Click="ShowCurrent" Padding="12,6"
+                    ToolTip.Tip="预览并保存编辑结果">当前视图</Button>
+            <Button x:Name="ViewOriginal" Click="ShowOriginal" Padding="12,6"
+                    ToolTip.Tip="按原图保存。切回当前视图可继续之前的编辑">原图</Button>
+            <Button x:Name="AnnotateImage" Click="EditImageInk" Padding="10,6"
+                    ToolTip.Tip="绘制或修改标注    Ctrl+E">标注</Button>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" x:Name="FlipTools">
+            <Button x:Name="FlipX" Click="FlipHorizontal" Background="{DynamicResource FlyPinSurface}" Padding="10,6">水平翻转</Button>
+            <Button x:Name="FlipY" Click="FlipVertical" Background="{DynamicResource FlyPinSurface}" Padding="10,6">垂直翻转</Button>
+          </StackPanel>
+        </Grid>
+        <Grid Grid.Row="1" x:Name="PreviewArea" ClipToBounds="True" Background="Transparent">
+        <TextBlock x:Name="Hint" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}" Text="按 F1 截图，或打开图片开始编辑"/>
+        <Image x:Name="Preview" Stretch="Uniform">
+          <Image.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="复制当前图片    Ctrl+C" Click="CopyImageOutput"/>
+              <MenuItem Header="编辑标注…    Ctrl+E" Click="EditImageInk"/>
+              <MenuItem Header="保存为对照基准…    Ctrl+B" Click="SaveEditorBaseline" IsVisible="{Binding #SourceActions.IsVisible}"/>
+              <MenuItem Header="保存可编辑副本…    Ctrl+Alt+E" Click="ExportImageInk"/>
+              <MenuItem Header="识别文字" Click="RecognizeText"/>
+              <MenuItem Header="翻译图片与提取…" Click="TranslateImage"/>
+              <MenuItem Header="识别二维码和条码" Click="ReadCode"/>
+            </ContextMenu>
+          </Image.ContextMenu>
+        </Image>
+        <Grid x:Name="CropLayer" IsVisible="False"/>
+        </Grid>
+        <StackPanel x:Name="ZoomBar" Grid.Row="2" Orientation="Horizontal" Spacing="6"
+                    HorizontalAlignment="Center" Margin="0,10,0,0" IsVisible="False">
+          <Button x:Name="ReduceZoom" Padding="10,4" ToolTip.Tip="缩小预览" AutomationProperties.Name="缩小预览">−</Button>
+          <TextBlock x:Name="PreviewPercent" MinWidth="65" TextAlignment="Center" VerticalAlignment="Center"
+                     Text="100%" ToolTip.Tip="滚轮缩放，拖动查看细节。缩放预览不会改变保存尺寸。"/>
+          <Button x:Name="IncreaseZoom" Padding="10,4" ToolTip.Tip="放大预览" AutomationProperties.Name="放大预览">＋</Button>
+          <Button x:Name="ActualPixels" Padding="10,4" ToolTip.Tip="按输出像素查看">1:1</Button>
+          <Button x:Name="FitPreview" Padding="10,4">适应窗口</Button>
+          <StackPanel x:Name="EncodingViews" Orientation="Horizontal" Spacing="3" Margin="4,0,0,0" IsVisible="False">
+            <ToggleButton x:Name="BeforeEncoding" Padding="7,4" Content="编码前"
+                          ToolTip.Tip="查看当前尺寸下的未压缩图像。仅切换预览，保存时仍按所选格式编码。"/>
+            <ToggleButton x:Name="AfterEncoding" Padding="7,4" Content="编码后" IsChecked="True"
+                          ToolTip.Tip="查看实际保存文件的压缩效果"/>
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" Grid.Column="1" Grid.RowSpan="2" RowDefinitions="Auto,*,Auto" Margin="22,0,0,0">
+      <StackPanel Spacing="9">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+          <TextBlock Classes="label" Text="保存路径" VerticalAlignment="Center"/>
+          <Button Grid.Column="1" Click="OpenSaveFolder" FontSize="13" MinHeight="24" Padding="8,2"
+                  ToolTip.Tip="在文件管理器中打开当前保存目录">打开目录</Button>
+          <Button Grid.Column="2" Click="ManageFavorites" FontSize="13" MinHeight="24" Padding="8,2"
+                  ToolTip.Tip="查找、排序和移除收藏的保存目录">整理收藏…</Button>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBox x:Name="Folder" PlaceholderText="选择保存目录" Margin="0,0,8,0"/>
+          <Button Grid.Column="1" Click="ChooseFolder">更改</Button>
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Height="34">
+          <ComboBox x:Name="Recent" HorizontalAlignment="Stretch" PlaceholderText="收藏和最近目录" SelectionChanged="SelectRecent"/>
+          <Button Grid.Column="1" Padding="10,4" Click="UseDesktop">桌面</Button>
+          <Button Grid.Column="2" Padding="10,4" Width="76" x:Name="Favorite" Click="ToggleFavorite">收藏</Button>
+        </Grid>
+        <TextBlock Classes="label" Margin="0,10,0,0" Text="文件名"/>
+        <Grid ColumnDefinitions="*,94">
+          <TextBox x:Name="Stem" Margin="0,0,8,0"/>
+          <ComboBox x:Name="Format" Grid.Column="1" HorizontalAlignment="Stretch"/>
+          <TextBlock Grid.Column="1" x:Name="PinExtension" IsVisible="False" Text=".flypin" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        </Grid>
+        <TextBlock x:Name="LayerNotice" IsVisible="False" Foreground="{DynamicResource FlyPinWarning}" TextWrapping="Wrap"
+                   Text="可编辑副本包含完整原图，裁剪和遮挡均可撤销。分享前请改用当前视图另存为。"/>
+        <Grid x:Name="SizeOptions" ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
+          <TextBlock Classes="label" Text="输出尺寸" VerticalAlignment="Center"/>
+          <ComboBox x:Name="Units" Grid.Column="1" Margin="10,0" HorizontalAlignment="Stretch" SelectedIndex="0">
+            <ComboBoxItem Content="像素"/>
+            <ComboBoxItem Content="百分比"/>
+          </ComboBox>
+          <CheckBox Grid.Column="2" x:Name="Locked" IsChecked="True" Content="锁定比例"/>
+        </Grid>
+        <Grid x:Name="SizeFields" ColumnDefinitions="*,Auto,*">
+          <NumericUpDown x:Name="PixelsWide" Minimum="1" Maximum="32768" FormatString="0"/>
+          <TextBlock Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Text="×"/>
+          <NumericUpDown Grid.Column="2" x:Name="PixelsHigh" Minimum="1" Maximum="32768" FormatString="0"/>
+        </Grid>
+        <UniformGrid x:Name="EditTools" Columns="4">
+          <Button HorizontalAlignment="Stretch" Margin="0,0,4,0" Click="HalfSize">50%</Button>
+          <Button HorizontalAlignment="Stretch" Padding="6,6" Margin="4,0" Click="Rotate">旋转 90°</Button>
+          <Button x:Name="Crop" HorizontalAlignment="Stretch" Padding="6,6" Margin="4,0" Click="ToggleCrop"
+                  ToolTip.Tip="在预览上拖动裁剪，按 Esc 取消，点还原恢复整张图片">裁剪</Button>
+          <Button HorizontalAlignment="Stretch" Margin="4,0,0,0" Click="ResetSize"
+                  ToolTip.Tip="清除标注、裁剪、旋转、翻转和尺寸修改">还原</Button>
+        </UniformGrid>
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="Estimate" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}" TextWrapping="Wrap"/>
+          <StackPanel Grid.Column="1" x:Name="JpegOptions" IsVisible="False" Orientation="Horizontal" Spacing="5">
+            <TextBlock Text="质量" VerticalAlignment="Center" Classes="label"/>
+            <NumericUpDown x:Name="JpegQuality" Minimum="1" Maximum="100" Value="90" Width="120"
+                           FormatString="0" ToolTip.Tip="JPEG 质量（1–100），数值越大，保留的细节越多"/>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+      <StackPanel Grid.Row="1" VerticalAlignment="Bottom" Margin="0,8,0,12" Spacing="6">
+        <TextBlock x:Name="Message" Classes="status" PointerPressed="LocateQuick" TextWrapping="Wrap"/>
+        <Button x:Name="InkCopyButton" IsVisible="False" Click="ExportImageInk" HorizontalAlignment="Stretch"
+                ToolTip.Tip="包含完整的未遮挡原图，重新打开可修改标注    Ctrl+Alt+E">保存可编辑副本…</Button>
+        <Button x:Name="EditLastRecording" IsVisible="False" Click="EditSavedRecording" HorizontalAlignment="Stretch"
+                ToolTip.Tip="裁剪时长、变速或另存为 MP4、GIF、动态 WebP">剪辑刚保存的录屏…</Button>
+        <Button x:Name="UndoRelink" IsVisible="False" Click="UndoRelinkFolder"
+                ToolTip.Tip="恢复上一次重新定位前的收藏和最近目录，不移动图片">撤销重新定位</Button>
+        <Button x:Name="Relink" IsVisible="False" Click="RelinkFolder"
+                ToolTip.Tip="更新这个位置的收藏和保存记录，原文件不移动">重新定位目录…</Button>
+      </StackPanel>
+      <Button x:Name="Save" IsEnabled="False" Grid.Row="2" HorizontalAlignment="Stretch" Height="44" FontWeight="SemiBold"
+              Foreground="White" Background="#007563" Click="SaveImage" ToolTip.Tip="保存 Ctrl+S · 快速保存 Ctrl+Shift+S · 右键更多选项">
+        <Button.ContextMenu>
+          <ContextMenu>
+            <MenuItem Header="快速保存    Ctrl+Shift+S" Click="QuickEditor"/>
+            <MenuItem Header="快速保存设置…" Click="QuickSettings"/>
+            <MenuItem Header="保存可编辑副本…    Ctrl+Alt+E" Click="ExportImageInk"/>
+            <MenuItem Header="保存为对照基准…    Ctrl+B" Click="SaveEditorBaseline"/>
+            <MenuItem Header="打印图片…    Ctrl+P" Click="PrintImage"/>
+          </ContextMenu>
+        </Button.ContextMenu>
+        保存
+      </Button>
+    </Grid>
+    <Grid x:Name="DesktopActions" Grid.Row="2" RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="*,Auto,Auto" Margin="0,10,0,0">
+      <Border x:Name="UpdateNotice" Grid.Row="3" Grid.ColumnSpan="3" IsVisible="False" Background="{DynamicResource FlyPinNotice}"
+              CornerRadius="8" Padding="12,5" Margin="0,6,0,0">
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock x:Name="UpdateLabel" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinButtonText}"
+                     TextTrimming="CharacterEllipsis"/>
+          <Button Grid.Column="1" Click="SkipOffer" Padding="10,5" Background="Transparent">跳过此版本</Button>
+          <Button Grid.Column="2" Click="ReviewOffer" Padding="12,5" Classes="accent">查看更新</Button>
+        </Grid>
+      </Border>
+      <TextBlock x:Name="ProfileNotice" IsVisible="False" Grid.Row="2" Grid.ColumnSpan="3"
+                 Margin="0,6,0,0" FontSize="12" Foreground="{DynamicResource FlyPinMuted}" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="Info" Grid.Row="1" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}" TextTrimming="CharacterEllipsis"/>
+      <StackPanel x:Name="RecordActions" Grid.Row="1" Grid.Column="1" Orientation="Horizontal"
+                  HorizontalAlignment="Right" Spacing="8" Margin="0,0,8,0">
+        <Button x:Name="ReadText" Click="RecognizeText" Width="98" HotKey="Ctrl+Shift+T" ToolTip.Tip="离线识别当前图片中的文字  Ctrl+Shift+T">识别文字</Button>
+        <Button x:Name="Recover" Click="RecoverRecording" Width="98" HotKey="Ctrl+Shift+E" ToolTip.Tip="查找当前保存目录中的未完成录屏  Ctrl+Shift+E">恢复录屏</Button>
+        <Button x:Name="Record" Click="RecordRegion" Width="98" HotKey="Ctrl+Shift+R" ToolTip.Tip="框选录屏区域  Ctrl+Shift+R · 右键网页录课或剪辑">
+          <Button.ContextMenu>
+            <ContextMenu>
+              <MenuItem Header="网页录课…" Click="OpenLessonRecorder"/>
+              <MenuItem Header="剪辑录屏…    Ctrl+Shift+J" Click="ChooseRecording"/>
+              <MenuItem Header="恢复录屏…    Ctrl+Shift+E" Click="RecoverRecording"/>
+            </ContextMenu>
+          </Button.ContextMenu>
+          区域录屏
+        </Button>
+      </StackPanel>
+      <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <Button Click="PastePins" Width="102" HotKey="Ctrl+Shift+V" ToolTip.Tip="贴出剪贴板中的图片或图片文件  Ctrl+Shift+V">粘贴置顶</Button>
+        <Button Click="PinCurrent" Width="74" ToolTip.Tip="置顶当前图片  Ctrl+T 或 Ctrl+2">贴图</Button>
+        <Button Click="ScrollVertical" Width="106">纵向长截图</Button>
+        <Button Click="ScrollHorizontal" Width="106">横向长截图</Button>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

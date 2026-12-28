@@ -1,0 +1,187 @@
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Net.Sockets;
+
+// Keep microphone identity across reconnects. Only the monitor follows the
+// default output. Supply silence on the same PCM timeline during an outage.
+internal sealed class PulseInput : IAsyncDisposable
+{
+    private readonly MonitorRoute? route;
+    private readonly MonitorRoute? pinnedMic;
+    private readonly string? filter;
+    private string Channel => route == null ? "MIC" : "MONITOR";
+    private const int Bytes = 48000 * 2 / 50;
+    private readonly Socket listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+    private readonly string path = Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR")!,
+        Guid.NewGuid().ToString("N") + ".pcm");
+    private readonly CancellationTokenSource stop = new();
+    private readonly Task pump;
+    private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task Ready => ready.Task;
+    // The capture and mixer clocks are independent. Keep two spare 20 ms
+    // blocks for delivery jitter, including after a device reconnect.
+    private const int StartBlocks = 3;
+    private readonly PcmClock samples = new(7 * Bytes / 2);
+    private bool muted, playing;
+    private int underruns;
+
+    internal string Input => "unix:" + path;
+    internal void SetMuted(bool value)
+    {
+        lock (samples)
+        {
+            muted = value;
+            samples.Reset();
+            playing = false;
+        }
+    }
+
+    private void Enqueue(byte[] block)
+    {
+        lock (samples)
+        {
+            if (muted) return;
+            samples.Push(MemoryMarshal.Cast<byte, short>(block));
+        }
+    }
+
+    private void Next(byte[] output)
+    {
+        lock (samples)
+        {
+            if (!muted && samples.Count >= (playing ? 1 : StartBlocks) * Bytes / 2)
+            {
+                playing = true;
+                samples.Read(MemoryMarshal.Cast<byte, short>(output.AsSpan()), false);
+                return;
+            }
+            if (playing) underruns++;
+            playing = false;
+            Array.Clear(output);
+        }
+    }
+
+    internal PulseInput(string name, MonitorRoute? route = null, string? filter = null, bool fixedMic = false)
+    {
+        this.route = route;
+        if (fixedMic) pinnedMic = new MonitorRoute(true, selectedMic: name);
+        this.filter = filter;
+        listener.Bind(new UnixDomainSocketEndPoint(path));
+        listener.Listen(1);
+        pump = Task.WhenAll(Read(name, stop.Token), Feed(stop.Token));
+    }
+
+    private async Task Read(string name, CancellationToken token)
+    {
+        bool connected = false, initial = true;
+        while (!token.IsCancellationRequested)
+        {
+            if (!initial && route != null)
+            {
+                try { name = await route.DefaultOutput(); }
+                catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                {
+                    await Task.Delay(400, token);
+                    continue;
+                }
+            }
+            var info = route != null ? new ProcessStartInfo(RecorderProcess.Encoder)
+            {
+                UseShellExecute = false, RedirectStandardOutput = true,
+                ArgumentList = { "-nostdin", "-v", "error", "-probesize", "32", "-f", "pulse",
+                    "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840",
+                    "-i", name + ".monitor", "-af", filter!, "-ar", "48000", "-ac", "1",
+                    "-f", "s16le", "pipe:1" }
+            } : new ProcessStartInfo(RecordingHost.AudioToolPath("pacat") ?? throw new IOException("找不到 pacat。"))
+            {
+                UseShellExecute = false, RedirectStandardOutput = true,
+                ArgumentList = { "--record", "--raw", "--device=" + name,
+                    "--property=node.dont-reconnect=true", "--channels=1", "--format=s16le",
+                    "--rate=48000", "--latency-msec=20" }
+            };
+            if (pinnedMic != null) info.ArgumentList.Add("--stream-name=" + pinnedMic.Stream);
+            using var source = RecorderProcess.Start(info);
+            using var watch = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var watcher = (route ?? pinnedMic)?.Watch(source, name, watch.Token);
+            try
+            {
+                while (true)
+                {
+                    var block = new byte[Bytes];
+                    await source.StandardOutput.BaseStream.ReadExactlyAsync(block, token)
+                        .AsTask().WaitAsync(TimeSpan.FromMilliseconds(!connected ? 3000 : 600), token);
+                    if (!connected)
+                    {
+                        initial = false;
+                        connected = true;
+                        ready.TrySetResult();
+                        Console.Error.WriteLine(Channel + "_CONNECTED");
+                    }
+                    Enqueue(block);
+                }
+            }
+            catch (Exception e) when (e is EndOfStreamException or TimeoutException)
+            {
+                if (initial && (route != null || pinnedMic != null))
+                {
+                    ready.TrySetException(new IOException(route != null ? "无法打开系统声音。" : "无法打开所选麦克风。"));
+                    return;
+                }
+                watch.Cancel();
+                if (watcher != null) await watcher;
+                if (initial || connected) Console.Error.WriteLine(Channel + "_DISCONNECTED");
+                initial = false;
+                connected = false;
+                lock (samples) { samples.Reset(); playing = false; }
+            }
+            finally
+            {
+                watch.Cancel();
+                if (!source.HasExited) source.Kill();
+                await source.WaitForExitAsync();
+                if (watcher != null) await watcher;
+            }
+            await Task.Delay(200, token);
+        }
+    }
+
+    private async Task Feed(CancellationToken token)
+    {
+        // Start the PCM timeline when the mixer actually opens its input.
+        // X11/Pulse initialization time must not become a microphone delay.
+        using var client = await listener.AcceptAsync(token);
+        using var pipe = new NetworkStream(client);
+        lock (samples) samples.Reset();
+        var data = new byte[Bytes];
+        var clock = Stopwatch.StartNew();
+        long sent = 0;
+        using var tick = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
+        while (await tick.WaitForNextTickAsync(token))
+        {
+            // PeriodicTimer coalesces missed ticks. Account for every elapsed
+            // block so scheduling delays cannot shorten the audio track.
+            long due = clock.ElapsedMilliseconds / 20;
+            while (sent < due)
+            {
+                Next(data);
+                await pipe.WriteAsync(data, token);
+                sent++;
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        stop.Cancel();
+        try { await pump; }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (IOException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            Console.Error.WriteLine($"{Channel}_UNDERRUNS {underruns}");
+            listener.Dispose();
+            File.Delete(path);
+            stop.Dispose();
+        }
+    }
+}

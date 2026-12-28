@@ -1,0 +1,457 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using Avalonia.Platform.Storage;
+using FlyPin.Desktop;
+using System.Diagnostics;
+
+internal class Program : Application
+{
+    internal static readonly Stopwatch Startup = new Stopwatch();
+
+    private static DesktopActivation? activation;
+    private static bool initialized;
+
+    private static DesktopAction Command(string[] args) => args switch
+    {
+        ["--capture"] => DesktopAction.Capture,
+        ["--capture-custom"] => DesktopAction.Custom,
+        ["--capture-copy"] => DesktopAction.Copy,
+        ["--pin-clipboard"] => DesktopAction.Pin,
+        ["--restore-pin"] => DesktopAction.Restore,
+        ["--close-pins"] => DesktopAction.ClosePins,
+        _ => DesktopAction.Open
+    };
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args is ["--recovery-smoke", var directory] &&
+            Environment.GetEnvironmentVariable("FLYPIN_RESTORE_TEST") == "1")
+        {
+            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+            if (!RecordingRecovery.Available) return 2;
+            var session = RecordingRecovery.Find(directory).Single();
+            try
+            {
+                if (Environment.GetEnvironmentVariable("FLYPIN_TEST_CANCEL_EXPORT") == "1")
+                    return RecordingRecovery.CheckCancel(session).GetAwaiter().GetResult();
+                RecordingRecovery.Export(session, false).GetAwaiter().GetResult();
+            }
+            catch (IOException error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 5;
+            }
+            return 0;
+        }
+        if (args is ["--snap-controls"]) return DesktopCapture.RunControlWorker();
+        if (args is ["--snap-boxes"]) return DesktopCapture.RunSnapWorker();
+        if (args is ["--live-window-worker"])
+        {
+            if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
+            if (OperatingSystem.IsMacOS()) return MacPointer.RunMacWindowWorker();
+            if (OperatingSystem.IsWindows()) return DesktopCapture.RunWinWindowWorker();
+            return OperatingSystem.IsLinux() ? DesktopCapture.RunWindowWorker() : 2;
+        }
+        if (OperatingSystem.IsLinux() && args is ["--probe-window-cast"])
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            try { return ProbeCast(timeout.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { Console.WriteLine("cancelled"); return 0; }
+            catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+        }
+        if (OperatingSystem.IsLinux() && args is ["--probe-portal"])
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try
+            {
+                using var bitmap = ScreenshotPortal.Capture(timeout.Token).GetAwaiter().GetResult();
+                Console.WriteLine(bitmap == null ? "declined" : $"image {bitmap.Width}x{bitmap.Height}");
+                return 0;
+            }
+            catch (OperationCanceledException) { Console.WriteLine("cancelled"); return 0; }
+            catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        }
+        if (args is ["--test-signal", var scope] && scope.StartsWith("test-"))
+        {
+            using var check = new DesktopActivation(scope);
+            return check.IsOwner ? 3 : check.Forward(DesktopAction.Capture).GetAwaiter().GetResult();
+        }
+        Startup.Start();
+        var action = Command(args);
+        var documents = DesktopActivation.DocumentArguments(args, out bool pin);
+        using var channel = pin || args.Length <= 1 || !args[0].StartsWith("--", StringComparison.Ordinal)
+            ? new DesktopActivation(Portable.ActivationScope) : null;
+        if (channel is { IsOwner: false })
+        {
+            if (documents != null) return channel.ForwardDocuments(documents, pin).GetAwaiter().GetResult();
+            if (action == DesktopAction.Open && args.Length > 0)
+            {
+                channel.Forward(DesktopAction.UnsupportedDocument).GetAwaiter().GetResult();
+                return 2;
+            }
+            return channel.Forward(action).GetAwaiter().GetResult();
+        }
+        if (action == DesktopAction.ClosePins) return 0;
+        if (channel is { IsOwner: true }) activation = channel;
+        var bundle=FlyPin.Updates.BundleProfile.Root;
+        FileStream? profileLease=null;
+        if (bundle!=null)
+        {
+            try
+            {
+                profileLease=FlyPin.Updates.BundleProfile.Enter(bundle,
+                    Environment.GetEnvironmentVariable("FLYPIN_PORTABLE_READY"));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 1;
+            }
+        }
+        using var activeProfile=profileLease;
+        if (activation != null && !PortableLaunch.Enter(bundle!=null)) return 1;
+        var builder = AppBuilder.Configure<Program>().UsePlatformDetect();
+        if (OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            // Leave room for decoded images and native surfaces under tight memory limits.
+            // The runtime's high-memory threshold accounts for Linux container limits
+            // independently of any explicit managed heap cap.
+            long threshold = GC.GetGCMemoryInfo().HighMemoryLoadThresholdBytes;
+            bool software = threshold is > 0 and <= 384L * 1024 * 1024;
+            if (software)
+                builder.With(new WaylandPlatformOptions { GlProfiles = [] });
+            if (args is ["--image-queue-smoke", _, _])
+                Console.WriteLine($"WAYLAND high_bytes={threshold} rendering={(software ? "software" : "default")}");
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
+                builder.UseWayland();
+            else
+                builder.UseWaylandWithFallback();
+        }
+        try { return builder.StartWithClassicDesktopLifetime(args); }
+        catch (Avalonia.Wayland.AvaloniaWaylandException ex) when (
+            OperatingSystem.IsLinux() && !initialized &&
+            ex.Message.StartsWith("Required wayland global ", StringComparison.Ordinal))
+        {
+            return WaylandStartupError.Show(ex.Message);
+        }
+    }
+
+    private static async Task<int> ProbeCast(CancellationToken cancel)
+    {
+        await using var session = await WindowCast.Open(cancel, () => Console.Error.WriteLine("ScreenCast Start"));
+        if (session == null) { Console.WriteLine("declined"); return 0; }
+        using var frame = await session.Read(true,cancel) ?? throw new IOException("No window frame");
+        Console.WriteLine($"window {frame.Width}x{frame.Height}");
+        return 0;
+    }
+
+    public override void Initialize()
+    {
+        initialized = true;
+        Styles.Add(new FluentTheme());
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var args = desktop.Args ?? [];
+            var smoke = args.Length == 3 && args[0] is "--pin-session-smoke" or "--pin-exchange-smoke" or "--review-smoke" or "--code-smoke" or "--table-smoke" or "--ocr-long-smoke" or "--ocr-smoke" or "--profile-smoke" or "--memory-smoke" or "--preview-smoke" or "--conflict-smoke" or "--editing-smoke" or "--formats-smoke" or "--places-smoke" or "--win-record-smoke" or "--win-ime-smoke" or "--image-queue-smoke" or "--external-smoke" or "--clipboard-smoke" or "--scroll-smoke" or "--smoke" or "--capture-smoke" or "--portal-window-smoke" or "--portal-timeout-smoke" or "--mac-record-smoke" or "--cast-record-smoke" or "--cast-interrupt-smoke" or "--cast-resize-smoke" or "--win-live-smoke" or "--cast-live-smoke" or "--cast-liveend-smoke" or "--cast-liveclose-smoke" or "--cast-livehide-smoke" or "--cast-livecancel-smoke" or "--cast-follow-smoke" or "--cast-scroll-smoke" or "--cast-revoke-smoke" or "--recovery-window-smoke";
+            if (smoke)
+            {
+                var target = Path.GetFullPath(args[2]);
+                if (Directory.Exists(target)) throw new IOException("Test output must be a new folder");
+                Directory.CreateDirectory(target);
+                if (args[0] == "--external-smoke" && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+                    target = Path.GetDirectoryName(target)!; // Three fresh processes share one private portable store.
+                if (args[0] != "--profile-smoke")
+                    Portable.Data = Path.Combine(target, "env", "data");
+            }
+            string? importNotice = null;
+            if (!smoke && activation != null)
+            {
+                var transfer = new FlyPin.Core.ProfileTransfer(Portable.Data);
+                try { importNotice = transfer.Activate(); }
+                catch (Exception error)
+                {
+                    importNotice = "迁移未完成。" + error.Message;
+                    if (transfer.RecoveryRequired)
+                    {
+                        DesktopWindowPrivacy.Initialize(Portable.Data);
+                        var recovery = new ProfileRecoveryWindow(importNotice, transfer.BackupDirectory);
+                        desktop.MainWindow = recovery;
+                        activation.Listen(recovery.Receive);
+                        base.OnFrameworkInitializationCompleted();
+                        return;
+                    }
+                }
+            }
+            var privacyNotice = DesktopWindowPrivacy.Initialize(Portable.Data);
+            DesktopTheme.Initialize(this);
+            var window = new SaveWindow();
+            var action = Command(args);
+            bool shortcut = action is DesktopAction.Capture or DesktopAction.Copy;
+            if (shortcut)
+            {
+                // Start with no editor on screen. Closing the picker should not
+                // shut down the application before the editor receives its image.
+                desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                window.Closed += (_, _) => desktop.Shutdown();
+                Dispatcher.UIThread.Post(() => {
+                    desktop.MainWindow = window;
+                    window.ActivateDesktop(action);
+                });
+            }
+            else desktop.MainWindow = window;
+            if (activation != null) window.ListenForActivation(activation);
+            if (OperatingSystem.IsMacOS() && !smoke &&
+                TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime files)
+            {
+                files.Activated += (_, evt) =>
+                {
+                    if (evt is not FileActivatedEventArgs opened) return;
+                    var paths = opened.Files.OfType<IStorageFile>().Select(f => f.TryGetLocalPath())
+                        .OfType<string>().ToArray();
+                    if (paths.Length == 0) return;
+                    Dispatcher.UIThread.Post(() => window.OpenDocuments(paths));
+                };
+            }
+            bool started = false;
+            window.Opened += async (_, _) => {
+                if (started) return;
+                started = true;
+                try
+                {
+                    window.SetupShortcut(activation != null || smoke);
+                    if (!smoke && activation != null)
+                    {
+                        window.InstallTray();
+                        window.EnablePinSession();
+                        if (importNotice != null) window.Report(importNotice);
+                        if (privacyNotice != null) window.Report(privacyNotice);
+                        if (PortableLaunch.FailureNotice() is { Length: > 0 } notice) window.Report(notice);
+                        if (!PortableLaunch.Confirm()) { desktop.Shutdown(1); return; }
+                        window.CheckLocalOffer();
+                    }
+                    if (shortcut) return;
+                    if (action is DesktopAction.Custom or DesktopAction.Pin or DesktopAction.Restore)
+                    {
+                        Dispatcher.UIThread.Post(() => window.ActivateDesktop(action));
+                        return;
+                    }
+                    if (smoke && args[0] == "--review-smoke")
+                    {
+                        await window.CheckReviews(args[1], args[2]);
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--code-smoke")
+                    {
+                        await window.CheckCodes(args[1], args[2]);
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--table-smoke")
+                    {
+                        await window.CheckTables(args[1], args[2]);
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--ocr-long-smoke")
+                    {
+                        await OcrLongChecks.Run(args[1], args[2]);
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--ocr-smoke")
+                    {
+                        await window.CheckOcr(args[1], args[2]);
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--clipboard-smoke")
+                    {
+                        await WaylandClicks.FocusReader(window);
+                        if (args[1] == "files") await window.CheckFiles(Path.GetFullPath(args[2]));
+                        else await window.CheckClipboard();
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--pin-session-smoke")
+                    {
+                        await window.CheckPinSession(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--scroll-smoke")
+                    {
+                        await window.VerifyScroll(args[1], Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (!smoke && DesktopActivation.DocumentArguments(args, out bool pinFile) is { } paths)
+                    {
+                        window.OpenDocuments(paths, pinFile);
+                        return;
+                    }
+                    if (!smoke)
+                    {
+                        if (args.Length > 0) window.RejectDocuments();
+                        return;
+                    }
+                    await window.OpenImageAsync(args[1]);
+                    long opened = Startup.ElapsedMilliseconds;
+                    await Task.Delay(500);
+                    if (args[0] == "--profile-smoke")
+                    {
+                        await window.VerifyProfile(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--memory-smoke")
+                    {
+                        await SaveWindow.VerifyMemory(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--preview-smoke")
+                    {
+                        await window.VerifyPreview(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--conflict-smoke")
+                    {
+                        await window.VerifyConflicts(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--pin-exchange-smoke")
+                    {
+                        await window.VerifyExchange(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--editing-smoke")
+                    {
+                        await window.VerifyEditing(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--formats-smoke")
+                    {
+                        window.VerifyFormats(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--places-smoke")
+                    {
+                        await SaveWindow.VerifyMovedPlaces(args[1], Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--win-record-smoke")
+                    {
+                        await window.VerifyWindowsRecording(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--win-ime-smoke")
+                    {
+                        await window.CheckWindowsIme(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--image-queue-smoke")
+                    {
+                        await window.VerifyImageQueue(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--recovery-window-smoke")
+                    {
+                        await window.VerifyRecoveryWindow(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--mac-record-smoke")
+                    {
+                        await window.VerifyMacRecording(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] is "--cast-record-smoke" or "--cast-interrupt-smoke" or "--cast-resize-smoke")
+                    {
+                        await window.VerifyWindowRecording(Path.GetFullPath(args[2]), args[0] == "--cast-interrupt-smoke", args[0] == "--cast-resize-smoke");
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] is "--win-live-smoke" or "--cast-live-smoke" or "--cast-liveend-smoke" or "--cast-liveclose-smoke" or "--cast-livehide-smoke" or "--cast-livecancel-smoke")
+                    {
+                        await window.VerifyLivePin(Path.GetFullPath(args[2]),args[0]);
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (smoke && args[0] == "--cast-follow-smoke")
+                    {
+                        await window.VerifyWindowReview(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] is "--cast-scroll-smoke" or "--cast-revoke-smoke")
+                    {
+                        await window.VerifyWindowScroll(Path.GetFullPath(args[2]), args[0] == "--cast-revoke-smoke");
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] == "--external-smoke")
+                    {
+                        await window.VerifyExternalDesktop(Path.GetFullPath(args[2]));
+                        desktop.Shutdown(0);
+                        return;
+                    }
+                    if (args[0] is "--portal-window-smoke" or "--portal-timeout-smoke")
+                        await window.VerifyPortalRecovery(args[0] == "--portal-timeout-smoke");
+                    else if (args[0] == "--capture-smoke") await window.VerifyCapture();
+                    else
+                    {
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_PIN") == "1")
+                            await window.VerifyPins(Path.GetFullPath(args[2]));
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_CONTEXT_MENU") == "1")
+                            await window.VerifyEditorMenu(Path.GetFullPath(args[2]));
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTIONS") == "1")
+                            await window.VerifyQuestions(Path.GetFullPath(args[2]));
+                        await ShortcutChecks.VerifyChannel();
+                        Console.WriteLine("PASS activation child process to UI");
+                        if (Environment.GetEnvironmentVariable("FLYPIN_TEST_NATIVE_F1") == "1" &&
+                            (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+                        {
+                            await ShortcutChecks.VerifyNative(window);
+                            Console.WriteLine("PASS native F1 delivery, release and reacquire");
+                        }
+                    }
+                    await window.Verify(Path.GetFullPath(args[2]), opened);
+                    if (args[0] == "--portal-window-smoke" && Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTION_PORTAL") == "1")
+                    {
+                        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                        await window.VerifyPortalClose(Path.GetFullPath(args[2]));
+                    }
+                    if (args[0] == "--smoke" && Environment.GetEnvironmentVariable("FLYPIN_TEST_QUESTIONS") == "1")
+                        await SaveWindow.VerifyMovedPlaces(args[1], Path.GetFullPath(args[2]));
+                    desktop.Shutdown(0);
+                }
+                catch (Exception ex)
+                {
+                    if (!smoke) { window.Report(ex.Message); return; }
+                    File.WriteAllText(Path.Combine(args[2], "failure.txt"), ex.ToString());
+                    desktop.Shutdown(1);
+                }
+            };
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}
