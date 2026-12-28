@@ -55,13 +55,18 @@ internal sealed partial class RegionPicker
 
     private bool ShapeKey(KeyEventArgs e)
     {
-        if (picked == null || anchor != null) return false;
+        if (picked == null || anchor != null || recalled != null) return false;
+        if (e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+        {
+            ResetShape((CaptureShapeMode)(((int)mode + (e.KeyModifiers == KeyModifiers.None ? 1 : Modes.Length-1)) % Modes.Length));
+            return true;
+        }
         if (e.KeyModifiers == KeyModifiers.None && e.Key is >= Key.D1 and <= Key.D5)
         {
             ResetShape((CaptureShapeMode)(e.Key - Key.D1));
             return true;
         }
-        if (mode == CaptureShapeMode.Rectangle || recalled != null) return false;
+        if (mode == CaptureShapeMode.Rectangle) return false;
         if (e.Key == Key.Back && vertices.Count > 0)
         {
             int count = mode == CaptureShapeMode.Blocks ? 2 : 1;

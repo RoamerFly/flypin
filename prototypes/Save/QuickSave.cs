@@ -188,7 +188,7 @@ public partial class SaveWindow
                 }
                 catch (Exception error)
                 {
-                    if (!owner.IsVisible || !await QuickError(owner,error.Message)) return false;
+                    if (closed || !await QuickError(owner,error.Message)) return false;
                 }
             }
             return false;

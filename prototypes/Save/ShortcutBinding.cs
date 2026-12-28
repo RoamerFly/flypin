@@ -96,7 +96,7 @@ internal static class ShortcutProfile
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
-        if (!File.Exists(Path.Combine(data,"settings.xml"))) return ["F1","","","","",""];
+        if (!File.Exists(Path.Combine(data,"settings.xml"))) return [.. Defaults];
         return Fields.Select((key,i) => HistorySettings.LegacyValue(data,key) ?? Defaults[i]).ToArray();
     }
 

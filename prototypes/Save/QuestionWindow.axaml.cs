@@ -19,15 +19,31 @@ public partial class QuestionWindow : Window
 
     public QuestionWindow() => InitializeComponent();
 
-    internal QuestionWindow(SaveWindow owner) : this()
+    internal QuestionWindow(SaveWindow owner, SKBitmap? selection = null) : this()
     {
         editor = owner;
         SaveWindow.ConfigureEditor(Draft);
-        SaveWindow.ConfigureEditor(Transcript);
-        Status.Text = "请先设置模型连接。图片仅在点击发送后提交给所选服务。";
-        AddCurrent(null, new RoutedEventArgs());
+        SaveWindow.ConfigureEditor(SharedRules);
+        PositionChat();
+        Status.Text = "请先设置模型连接，连接后问答截图会自动发送。";
         LoadInstructions();
+        SharedRules.Text = instructions;
+        SharedRules.TextChanging += (_, _) =>
+        {
+            if (SharedRules.Text?.Trim() == instructions) return;
+            instructions = SharedRules.Text?.Trim() ?? "";
+            rulesEdited = true;
+            RefreshInstructions();
+        };
+        if (selection == null) AddCurrent(null, new RoutedEventArgs());
+        else AttachSelection(selection);
         Opened += (_, _) => Draft.Focus();
+        Closing += (_, _) =>
+        {
+            if (!rulesEdited) return;
+            try { ApplyInstructions(SharedRules.Text, true); }
+            catch (Exception) { Status.Text = "未能保存统一要求，请检查数据目录权限。"; }
+        };
         Closed += (_, _) =>
         {
             closed = true;
@@ -35,17 +51,24 @@ public partial class QuestionWindow : Window
             running?.Cancel();
             ClearImages();
             ClearQueue();
+            Transcript.Reset();
             ClearInterruptedReply();
             history.Clear();
             connection = null;
         };
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (Draft.IsFocused && e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control)
+            if (Draft.IsFocused && e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Control)
             {
                 e.Handled = true;
                 if (running != null || queue.Count > 0) QueueDraft(null, new RoutedEventArgs());
                 else Submit(null, new RoutedEventArgs());
+            }
+            else if (Draft.IsFocused && (e.Key == Key.V && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+                     || e.Key == Key.Insert && e.KeyModifiers == KeyModifiers.Shift))
+            {
+                e.Handled = true;
+                PasteAttachment(null, new RoutedEventArgs());
             }
             else if (e.Key == Key.F1) { e.Handled = true; CaptureNext(); }
         }, RoutingStrategies.Tunnel);
@@ -79,7 +102,15 @@ public partial class QuestionWindow : Window
             var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
             using var bitmap = await clipboard.TryGetBitmapAsync();
             if (closed) return;
-            if (bitmap == null) { Status.Text = "剪贴板中没有可用图片。"; return; }
+            if (bitmap == null)
+            {
+                if (sender == null && await clipboard.TryGetTextAsync() is { Length: > 0 } text)
+                {
+                    if (!closed) Draft.SelectedText = text;
+                }
+                else Status.Text = "剪贴板中没有可用图片。";
+                return;
+            }
             DesktopCapture.CheckImageSize(bitmap.PixelSize.Width, bitmap.PixelSize.Height);
             using var buffer = new MemoryStream();
             bitmap.Save(buffer, new PngBitmapEncoderOptions());
@@ -108,7 +139,9 @@ public partial class QuestionWindow : Window
             Status.Text = "请先完成当前操作，再从编辑器添加这张截图。";
             return;
         }
-        if (Attach(source)) Draft.Focus();
+        if (!QueueCapture(source)) return;
+        Draft.Focus();
+        DrainCaptures();
     }
 
     private bool Attach(SKBitmap source)
@@ -122,20 +155,20 @@ public partial class QuestionWindow : Window
             return false;
         }
         if (!FitsDraft(image.EncodedLength, true)) return false;
-        double ratio = Math.Min(1, Math.Min(115d / source.Width, 58d / source.Height));
+        double ratio = Math.Min(1, Math.Min(110d / source.Width, 44d / source.Height));
         using var thumbnail = ChatImage.EncodePng(source, Math.Max(1,(int)(source.Width * ratio)),
             Math.Max(1,(int)(source.Height * ratio)));
         using var stream = thumbnail.AsStream();
         var preview = new Bitmap(stream);
         var entry = (image, preview);
         var panel = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 6 };
-        panel.Children.Add(new Image { Source = preview, Width = Math.Clamp(preview.PixelSize.Width, 22, 96),
-            Height = 50, Stretch = Avalonia.Media.Stretch.Uniform });
+        panel.Children.Add(new Image { Source = preview, Width = Math.Clamp(preview.PixelSize.Width, 22, 64),
+            Height = 34, Stretch = Avalonia.Media.Stretch.Uniform });
         if (image.Tiles.Count > 1)
             panel.Children.Add(new TextBlock { Text = (image.Vertical ? "竖长图" : "横长图") + $" · {image.Tiles.Count} 段",
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
         panel.Children.Add(new TextBlock { Text = "×", VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
-        var button = new Button { Content = panel, Height = 62, Padding = new Thickness(6,4) };
+        var button = new Button { Content = panel, Height = 40, Padding = new Thickness(4,2) };
         ToolTip.SetTip(button, $"原图 {source.Width} × {source.Height}，点击移除");
         button.Click += (_, _) =>
         {
@@ -153,9 +186,9 @@ public partial class QuestionWindow : Window
 
     private void ContinueCapture(object? sender, RoutedEventArgs e) => CaptureNext();
 
-    internal async void CaptureNext() => await CollectScreenshot();
+    internal async void CaptureNext() => await CollectScreenshot(asQuestion: true);
 
-    private async Task CollectScreenshot(Func<PixelSize, PixelRect?>? select = null)
+    private async Task CollectScreenshot(Func<PixelSize, PixelRect?>? select = null, bool asQuestion = false)
     {
         if (editor == null || closed || selecting || configuring) return;
         using var request = new CancellationTokenSource();
@@ -163,18 +196,22 @@ public partial class QuestionWindow : Window
         selecting = true;
         RefreshActions();
         Hide();
+        bool added = false;
         try
         {
-            int count = pending.Count;
             bool rejected = false;
-            await editor.Capture(select: select, attachment: image => rejected = !Attach(image), cancel: request.Token);
+            await editor.Capture(select: select, attachment: image =>
+            {
+                added = asQuestion ? QueueCapture(image) : Attach(image);
+                rejected = !added;
+            }, cancel: request.Token);
             if (closed || rejected) return;
             // A portal can report cancellation when its screenshot backend failed.
-            if (pending.Count == count)
+            if (!added)
                 Status.Text = DesktopCapture.UsesPortal
                     ? "未添加截图，草稿已保留。按 F1 重试。"
                     : "已取消截图，草稿保留。";
-            else Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
+            else if (!asQuestion) Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
         }
         catch (Exception)
         {
@@ -187,8 +224,28 @@ public partial class QuestionWindow : Window
         {
             captureRequest = null;
             selecting = false;
-            if (!closed) { RefreshActions(); Show(); Activate(); Draft.Focus(); }
+            if (!closed)
+            {
+                RefreshActions();
+                Show(); Activate(); Draft.Focus();
+                if (asQuestion && added) DrainCaptures();
+            }
         }
+    }
+
+    private void PositionChat()
+    {
+        try
+        {
+            DesktopCapture.Displays(Screens, out var pointer);
+            var screen = (pointer is { } p ? Screens.ScreenFromPoint(p) : null) ?? Screens.Primary;
+            if (screen == null) { WindowStartupLocation = WindowStartupLocation.CenterScreen; return; }
+            var area = screen.WorkingArea;
+            Width = Math.Min(Width, area.Width / screen.Scaling);
+            Height = Math.Min(Height, area.Height / screen.Scaling);
+            Position = new PixelPoint(area.Right - (int)Math.Round(Width * screen.Scaling), area.Y);
+        }
+        catch (Exception) { WindowStartupLocation = WindowStartupLocation.CenterScreen; }
     }
 
     private static string ModelFile => Path.Combine(Portable.Data, "question-model.txt");
@@ -207,70 +264,6 @@ public partial class QuestionWindow : Window
         var temp = ModelFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try { File.WriteAllText(temp, model); File.Move(temp, ModelFile, true); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
-    }
-
-    private async void Configure(object? sender, RoutedEventArgs e)
-    {
-        if (configuring || selecting || running != null) return;
-        configuring = true;
-        try
-        {
-            var address = new TextBox { Text = connection?.Address.AbsoluteUri, PlaceholderText = "https://…/v1/chat/completions" };
-            var saved = ReadModel();
-            var remember = new CheckBox { Content = "记住模型名称，接口和密钥仅本次使用", IsChecked = saved.Length > 0 };
-            var model = new TextBox { Text = connection?.Model ?? saved, PlaceholderText = "模型名称" };
-            var secret = new TextBox { PasswordChar = '●', PlaceholderText = "密钥，仅用于本次窗口" };
-            var note = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                Text = "使用兼容 Chat Completions 的完整接口地址。切换连接将清空已完成的对话，保留待发内容。" };
-            var apply = new Button { Content = "应用", IsDefault = true };
-            var cancel = new Button { Content = "取消", IsCancel = true };
-            var dialog = new Window { Title = "问答模型连接", Width = 500, CanResize = false,
-                SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Content = new StackPanel { Margin = new Thickness(20), Spacing = 10,
-                    Children = { new TextBlock { Text = "接口地址" }, address, model, secret, remember, note,
-                        new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
-                            Children = { apply, cancel } } } } };
-            dialog.Opened += (_, _) => address.Focus();
-            address.TextChanging += (_, _) =>
-            {
-                if (address.Text != connection?.Address.AbsoluteUri) secret.Clear();
-            };
-            secret.Text = connection?.Token;
-            cancel.Click += (_, _) => dialog.Close();
-            apply.Click += async (_, _) =>
-            {
-                try
-                {
-                    var next = ChatConnection.Create(address.Text ?? "", model.Text ?? "", secret.Text ?? "");
-                    if (connection != null && next != connection && (pages[0].Length > 0 || queue.Count > 0 || interruptedReply != null))
-                    {
-                        var detail = queue.Count > 0
-                            ? $"保留 {queue.Count} 条排队内容及各自的统一要求。点击继续后将按顺序发往新连接。"
-                            : "保留当前草稿和待发图片。";
-                        if (!await Confirm(dialog, "切换模型", $"切换到 {next.Model}（{next.Address.Host}）会清空对话和未完成回答。{detail}", "切换")) return;
-                        if (closed || !dialog.IsVisible) return;
-                    }
-                    try { RememberModel(remember.IsChecked == true ? next.Model : ""); }
-                    catch (Exception) { note.Text = "无法更新模型名称，请检查数据目录写入权限。"; return; }
-                    if (next != connection)
-                    {
-                        history.Clear();
-                        ResetTranscript();
-                        ClearInterruptedReply();
-                    }
-                    connection = next;
-                    Destination.Text = next.Model + " · " + next.Address.Host;
-                    ToolTip.SetTip(Destination, next.Address.GetLeftPart(UriPartial.Authority));
-                    Status.Text = queue.Count > 0 ? "队列已暂停。请核对模型和排队内容，再点击继续。" : "发送将提交问题、待发图片和当前对话上下文。";
-                    RefreshActions();
-                    dialog.Close();
-                }
-                catch (ArgumentException ex) { note.Text = ex.Message; }
-            };
-            if (editor != null) await editor.ShowSettingsDialog(dialog, this);
-            else await dialog.ShowDialog(this);
-        }
-        finally { configuring = false; if (!closed) Draft.Focus(); }
     }
 
     private async void StartOver(object? sender, RoutedEventArgs e)

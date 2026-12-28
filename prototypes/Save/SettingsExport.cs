@@ -55,7 +55,7 @@ internal static class SettingsExport
             var bindings = ShortcutProfile.Parse(keys);
             if (global)
                 xml.Add(new XElement("Hotkeys", ReadSwitch(data, "global-f1") ??
-                    (bindings.Count > 0 && legacy.Value("Hotkeys") == "true")));
+                    (bindings.Count > 0 && legacy.Value("Hotkeys") != "false")));
             // Explicit empty entries preserve the fresh F1-only profile.
             xml.Add(KeyFields.Select((name, i) => new XElement(name, keys[i])));
         }

@@ -28,12 +28,12 @@ public partial class SaveWindow
             Topmost = Topmost, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(22), Spacing = 14, Children = {
                 new TextBlock { TextWrapping = TextWrapping.Wrap,
-                    Text = "当前视图将按原始分辨率保存到本机截图历史，新增一条基准记录，不会覆盖旧记录。" },
+                    Text = "基准保存在本机，保存时会替换上次的基准。可通过“打开上次基准”继续复拍。" },
                 new TextBlock { TextWrapping = TextWrapping.Wrap, Text = canRepeat
                     ? "复拍时可以沿用这次的选区。"
                     : "这张图片没有可用的选区坐标，复拍时需要重新框选。" },
                 new TextBlock { IsVisible = containsMarks, TextWrapping = TextWrapping.Wrap,
-                    Text = "当前标注会合入基准图并参与比较。下次还想修改标注，请另外保存可编辑副本。" },
+                    Text = "未裁剪、未旋转翻转的图片会保留可编辑标注及其下方的原图。分享前请另行导出图片。" },
                 new StackPanel { Spacing = 6, Children = { caption, note } },
                 new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                     Spacing = 10, Children = { cancel, save } }

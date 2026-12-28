@@ -12,7 +12,7 @@ public partial class QuestionWindow
     private static string InstructionsFile => Path.Combine(Portable.Data, "question-instructions.txt");
     private static readonly UTF8Encoding InstructionEncoding = new(false, true);
     private string instructions = "";
-    private bool instructionsRemembered;
+    private bool instructionsRemembered, rulesEdited;
 
     private static string ValidInstructions(string? value)
     {
@@ -69,6 +69,8 @@ public partial class QuestionWindow
         else if (instructionsRemembered) File.Delete(InstructionsFile);
         instructions = next;
         instructionsRemembered = store;
+        SharedRules.Text = next;
+        rulesEdited = false;
         RefreshInstructions();
     }
 

@@ -97,7 +97,6 @@ internal sealed partial class PinWindow
         cropMenu = new MenuItem { InputGesture = new KeyGesture(Key.R) };
         UpdateCropMenu();
         cropMenu.Click += (_,_) => ToggleCrop();
-        menu.Add(cropMenu);
         selection = new Border { BorderThickness = new Thickness(2), BorderBrush = Brush.Parse("#58FFCE"),
             Background = Brush.Parse("#44258F81"), IsVisible = false, IsHitTestVisible = false };
         var layer = new Canvas { IsHitTestVisible = false, Children = { selection } };
@@ -111,7 +110,7 @@ internal sealed partial class PinWindow
             hover = point.Position;
             bool shift = point.Properties.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Shift);
             if (shift && e.ClickCount==2) { ToggleCrop(); e.Handled = true; return; }
-            bool pan = shift && effects.Crop != null;
+            bool pan = shift && effects.Crop != null && !locked;
             if (!pan && !point.Properties.IsRightButtonPressed) return;
             cropping = new Drag(e.Pointer,point.Position,CurrentArea(),pan);
             e.Pointer.Capture(host);

@@ -63,6 +63,7 @@ internal sealed partial class PinWindow
         {
             var size = SnapshotSize;
             SetEffects(effects.Apply(index,bitmap!.PixelSize));
+            if (index == 0) { originalView = null; ChangeOpacity(defaultOpacity); }
             if (size != SnapshotSize) ResizeTo(zoom);
             SaveLayout();
         }

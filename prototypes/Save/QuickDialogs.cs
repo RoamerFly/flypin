@@ -134,7 +134,7 @@ public partial class SaveWindow
             if (args.Key == Key.E && args.KeyModifiers == KeyModifiers.Control) { args.Handled = true; Edit(); }
         };
         CaptureDialog = Snapshot;
-        try { return await dialog.ShowDialog<bool>(owner); }
+        try { return await ShowResultDialog<bool>(dialog, owner); }
         finally { CaptureDialog = null; }
     }
 }

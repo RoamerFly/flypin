@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 
@@ -101,10 +104,11 @@ public partial class SaveWindow
     private void ShowReviewHistory()
     {
         if (reviewHistory != null) { reviewHistory.Activate(); return; }
-        var window = new Window { Title = "FlyPin · 截图历史", Width = 710, Height = 542,
-            MinWidth = 480, MinHeight = 400, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        var window = new Window { Title = "截图历史", Width = 822, Height = 456,
+            MinWidth = 640, MinHeight = 390, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         reviewHistory = window;
-        var search = new TextBox { PlaceholderText = "搜索文件名、日期或备注", MaxLength = 128 };
+        var search = new TextBox { Name = "search", PlaceholderText = "日期、时间、名称或备注", MaxLength = 128 };
+        ConfigureEditor(search);
         string home = Path.Combine(Portable.Data, "history");
         var browse = new Button { Content = "选择历史目录" };
         var local = new Button { Content = "本机历史" };
@@ -113,7 +117,7 @@ public partial class SaveWindow
         ToolTip.SetTip(legacy, "只读查看旧版单独保存的基准。点“导入本机”可保留历史副本。");
         var import = new Button { Content = "导入本机", IsEnabled = false };
         var original = new Button { Content = "贴出原图", IsEnabled = false };
-        original.Classes.Add("accent");
+        var open = new Button { Name = "open", Content = "打开截图", IsEnabled = false, Classes = { "accent" } };
         var follow = new Button { Content = "窗口基准" };
         var reconnect = new Button { Content = "窗口复拍", IsEnabled = false };
         ToolTip.SetTip(follow, "选择一个窗口并框选基准。跟随期间可多次复拍。");
@@ -125,54 +129,79 @@ public partial class SaveWindow
         var rebind = new Button { Content = "重新框选", IsEnabled = false };
         ToolTip.SetTip(baseline, "框选屏幕区域并保存到本机历史");
         ToolTip.SetTip(again, "重新截取上次的屏幕位置，保存为新的本机记录");
-        ToolTip.SetTip(rebind, "重新选择区域，按基准尺寸缩放后保存副本并对照");
+        ToolTip.SetTip(rebind, "重新选择与基准同尺寸的区域，保存副本并对照");
         var compare = new Button { Content = "对照复拍", IsEnabled = false };
         var repeat = new Button { Content = "贴出复拍图", IsEnabled = false };
         string trash = home + "-trash";
         var bin = new Button { Content = "回收站" };
-        var move = new Button { Content = "移到回收站", IsEnabled = false };
+        var move = new Button { Name = "delete", Content = "删除…", IsEnabled = false };
         var rename = new Button { Content = "重命名", IsEnabled = false };
         ToolTip.SetTip(rename, "F2 重命名选中的本机记录，保留原图和复拍内容。");
-        var pdf = new Button { Content = "合并 PDF…", IsEnabled = false };
+        var pdf = new Button { Content = "导出 PDF…", IsEnabled = false };
         var export = new Button { Content = "导出 PNG…", IsEnabled = false };
-        var list = new ListBox { SelectionMode = SelectionMode.Multiple };
-        bool confirming = false;
+        var list = new ListBox { Name = "records", SelectionMode = SelectionMode.Multiple,
+            BorderThickness = new Thickness(0) };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         LegacyReview[] Selected() => list.Selection.SelectedIndexes.Order().Select(i => (LegacyReview)list.Items[i]!).ToArray();
-        var message = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var message = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        message.PropertyChanged += (_,e) => { if (e.Property == TextBlock.TextProperty) ToolTip.SetTip(message,message.Text); };
         var location = new TextBlock { TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
-        var panel = new Grid { Margin = new Thickness(18), RowDefinitions = new("Auto,Auto,*,Auto,Auto,Auto"), RowSpacing = 10 };
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal,
-            Children = { local, legacy, browse, bin, import, compare, repeat, original, export, pdf, move, rename } };
-        foreach (var action in actions.Children) action.Margin = new Thickness(0, 4, 8, 0);
-        var capture = new WrapPanel { Orientation = Orientation.Horizontal,
-            Children = { baseline, again, rebind, follow, reconnect, policy, ranges } };
-        foreach (var button in capture.Children) button.Margin = new Thickness(0, 0, 8, 0);
-        capture.Bind(IsEnabledProperty, actions.GetObservable(IsEnabledProperty));
-        foreach (var control in new Control[] { search, location, list, message, actions, capture })
+        var more = new Button { Content = "更多 ▾", Padding = new Thickness(12,5) };
+        var find = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center,
+            Children = { new TextBlock { Text = "搜索日期或名称", VerticalAlignment = VerticalAlignment.Center }, search, more } };
+        Grid.SetColumn(search,1);
+        Grid.SetColumn(more,2);
+        var panel = new Grid { Margin = new Thickness(14,8), RowDefinitions = new("45,*,31,43,Auto"),
+            ColumnDefinitions = new("35*,65*"), ColumnSpacing = 8 };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Children = { move,rename,pdf,export,open } };
+        foreach (var action in actions.Children) { action.Width = 104; action.Height = 34; }
+        var capture = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 5, LineSpacing = 5,
+            Children = { local,legacy,browse,bin,import,compare,repeat,original,baseline,again,rebind,follow,reconnect,policy,ranges } };
+        var extras = new StackPanel { Spacing = 5, IsVisible = false, Children = { location, capture } };
+        more.Click += (_,_) =>
         {
-            Grid.SetRow(control, panel.Children.Count);
-            panel.Children.Add(control);
+            extras.IsVisible = !extras.IsVisible;
+            more.Content = extras.IsVisible ? "收起 ▴" : "更多 ▾";
+        };
+        var summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var images = new PinHistoryPreview(list,message);
+        capture.Bind(IsEnabledProperty, actions.GetObservable(IsEnabledProperty));
+        void Cell(Control child, int row, int column = 0, int span = 1)
+        {
+            Grid.SetRow(child,row);
+            Grid.SetColumn(child,column);
+            Grid.SetColumnSpan(child,span);
+            panel.Children.Add(child);
         }
+        Cell(find,0,0,2);
+        Cell(list,1);
+        Cell(images.View,1,1);
+        Cell(summary,2);
+        Cell(message,2,1);
+        Cell(actions,3,0,2);
+        Cell(extras,4,0,2);
         window.Content = panel;
         var lifetime = new CancellationTokenSource();
-        window.KeyDown += (_, e) => {
-            if (e.Key == Avalonia.Input.Key.Escape)
-            {
-                e.Handled = true;
-                window.Close();
-            }
-        };
-        window.Closed += (_, _) => { lifetime.Cancel(); reviewHistory = null; baselineAdded = null; };
+        window.Closed += (_, _) => { lifetime.Cancel(); images.Dispose(); reviewHistory = null; baselineAdded = null; };
         List<LegacyReview> entries = [];
         int failed = 0;
         void Filter()
         {
-            var results = LegacyReview.Search(entries, search.Text);
+            var terms = (search.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var results = terms.Length <= 1 ? LegacyReview.Search(entries,search.Text) :
+                entries.Where(item => terms.All(term => item.ToString().Contains(term,StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileName(item.Path).Contains(term,StringComparison.OrdinalIgnoreCase))).ToArray();
             list.ItemsSource = results;
             list.SelectedIndex = results.Length > 0 ? 0 : -1;
-            message.Text = $"匹配 {results.Length} / {entries.Count} 条记录" +
-                (failed > 0 ? $"，另有 {failed} 个文件无法读取" : "") +
-                (entries.Count == 0 ? "。可选择旧版 env/data/history 目录。" : "。按住 Ctrl / ⌘ 或 Shift 多选，双击贴出原图。");
+            if (results.Length == 0)
+            {
+                images.Select(null);
+                summary.Text = $"0 / {entries.Count} 张　已选 0 张";
+                message.Text = entries.Count == 0 ? "截图完成后会出现在这里" : "没有符合条件的截图";
+            }
+            if (failed > 0) summary.Text += $"　{failed} 个文件无法读取";
         }
         async Task Reload(string folder, bool legacySlot = false)
         {
@@ -205,29 +234,39 @@ public partial class SaveWindow
         }
         async Task Open(bool retake)
         {
-            confirming = false;
-            if (location.Text == home) move.Content = "移到回收站";
             if (original.IsEnabled && list.SelectedItem is LegacyReview item && (!retake || item.Retake))
                 await OpenReview(item.Path, retake, text => message.Text = text, lifetime.Token);
         }
+        async Task OpenSelected()
+        {
+            if (!open.IsEffectivelyEnabled || list.SelectedItem is not LegacyReview item) return;
+            actions.IsEnabled = search.IsEnabled = list.IsEnabled = false;
+            try
+            {
+                await LoadReviewInWorkbench(item,lifetime.Token);
+                if (!lifetime.IsCancellationRequested) window.Close();
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception error) { message.Text = "无法打开截图。" + error.Message; }
+            finally { actions.IsEnabled = search.IsEnabled = list.IsEnabled = true; }
+        }
         list.SelectionChanged += (_, _) => {
-            confirming = false;
             int count = list.SelectedItems!.Count;
-            original.IsEnabled = count == 1;
+            open.IsEnabled = original.IsEnabled = count == 1;
             again.IsEnabled = rebind.IsEnabled = reconnect.IsEnabled = count == 1 && location.Text != trash;
             import.IsEnabled = count == 1 && location.Text != home && location.Text != trash;
             rename.IsEnabled = count == 1 && location.Text == home;
             compare.IsEnabled = repeat.IsEnabled = count == 1 && list.SelectedItem is LegacyReview { Retake: true };
             export.IsEnabled = pdf.IsEnabled = count > 0;
             move.IsEnabled = count > 0 && (location.Text == home || location.Text == trash);
-            move.Content = location.Text == trash ? "还原" : "移到回收站";
-            if (count > 0) message.Text = $"已选 {count} 条记录。";
+            move.Content = location.Text == trash ? "还原" : "删除…";
+            summary.Text = $"{list.Items.Count} / {entries.Count} 张　已选 {count} 张";
+            images.Select(list.SelectedItem as LegacyReview);
+            if (count == 0) message.Text = "请选择截图";
         };
         async Task RenameSelected()
         {
             if (!rename.IsEffectivelyEnabled || list.SelectedItem is not LegacyReview item) return;
-            confirming = false;
-            move.Content = "移到回收站";
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             try
             {
@@ -249,19 +288,31 @@ public partial class SaveWindow
             finally { actions.IsEnabled = list.IsEnabled = search.IsEnabled = true; list.Focus(); }
         }
         rename.Click += async (_, _) => await RenameSelected();
-        list.KeyDown += async (_, e) =>
+        window.AddHandler(InputElement.KeyDownEvent, async (_, e) =>
         {
-            if (e.Key != Avalonia.Input.Key.F2 || e.KeyModifiers != Avalonia.Input.KeyModifiers.None) return;
-            e.Handled = true;
-            await RenameSelected();
-        };
+            if (e.Key == Key.Escape) { e.Handled = true; window.Close(); return; }
+            if (!actions.IsEnabled) return;
+            if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+            {
+                if (e.Key == Key.F) { e.Handled = true; search.Focus(); search.SelectAll(); }
+                else if (e.Key == Key.A && list.IsKeyboardFocusWithin) { e.Handled = true; list.SelectAll(); }
+                return;
+            }
+            if (e.KeyModifiers != KeyModifiers.None) return;
+            if (e.Key == Key.Enter && open.IsEnabled) { e.Handled = true; await OpenSelected(); }
+            else if (e.Key == Key.F2 && list.IsKeyboardFocusWithin) { e.Handled = true; await RenameSelected(); }
+            else if (e.Key == Key.Delete && list.IsKeyboardFocusWithin && move.IsEnabled)
+            {
+                e.Handled = true;
+                move.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+        }, RoutingStrategies.Tunnel);
         search.TextChanged += (_, _) => Filter();
+        open.Click += async (_,_) => await OpenSelected();
         original.Click += async (_, _) => await Open(false);
         repeat.Click += async (_, _) => await Open(true);
         compare.Click += async (_, _) => {
             if (list.SelectedItem is not LegacyReview item) return;
-            confirming = false;
-            if (location.Text == home) move.Content = "移到回收站";
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             message.Text = "正在比较两次截图…";
             try
@@ -279,8 +330,6 @@ public partial class SaveWindow
         {
             var item = list.SelectedItem as LegacyReview;
             if (capturing || (!create && item == null)) return;
-            confirming = false;
-            if (location.Text == home) move.Content = "移到回收站";
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             var cancel = lifetime.Token;
             try
@@ -292,9 +341,10 @@ public partial class SaveWindow
                 var shot = new ReviewCapture(seed, anchor);
                 window.Hide();
                 try { await Capture(cancel: cancel, review: shot); }
-                finally { if (!closed && !cancel.IsCancellationRequested) { window.Show(this); window.Activate(); } }
+                finally { if (!closed && !cancel.IsCancellationRequested) { ShowWindow(); window.Activate(); } }
                 if (cancel.IsCancellationRequested || closed) return;
                 if (shot.Png == null) { message.Text = "已取消，未保存截图。"; return; }
+                if (shot.Resized) throw new IOException($"请重新框选 {seed!.Size.Width} × {seed.Size.Height} px 的区域，复拍尺寸需与基准一致。");
                 message.Text = "正在保存到本机历史…";
                 var saved = await Task.Run(() => shot.Save(home, cancel), cancel);
                 if (cancel.IsCancellationRequested) return;
@@ -309,7 +359,7 @@ public partial class SaveWindow
                 var diff = await Task.Run(() => saved.Difference(cancel), cancel);
                 cancel.ThrowIfCancellationRequested();
                 await new ReviewViewer(saved, diff).ShowDialog(window);
-                message.Text = shot.Resized ? "已按基准尺寸缩放复拍图，原记录保持不变。" : "复拍已保存为新记录。";
+                message.Text = "复拍已保存为新记录。";
             }
             catch (OperationCanceledException) { message.Text = "已取消或超时。"; }
             catch (Exception ex) { message.Text = ex.Message; }
@@ -318,7 +368,6 @@ public partial class SaveWindow
         async Task FollowWindow(LegacyReview? seed)
         {
             if (capturing || choosingLive != null || closed) return;
-            confirming = false;
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             message.Text = "请选择需要跟随的窗口。";
             string result = "窗口跟随已结束。";
@@ -353,7 +402,7 @@ public partial class SaveWindow
         baseline.Click += async (_, _) => await Take(true, false);
         again.Click += async (_, _) => await Take(false, true);
         rebind.Click += async (_, _) => await Take(false, false);
-        list.DoubleTapped += async (_, _) => await Open(false);
+        list.DoubleTapped += async (_, _) => await OpenSelected();
         local.Click += async (_, _) => await Reload(home);
         legacy.Click += async (_, _) => await Reload(Portable.Data, legacySlot: true);
         import.Click += async (_, _) => {
@@ -374,21 +423,30 @@ public partial class SaveWindow
             var items = Selected();
             if (items.Length == 0 || !move.IsEffectivelyEnabled) return;
             bool restore = location.Text == trash;
-            if (!restore && !confirming)
-            {
-                confirming = true;
-                move.Content = $"确认移走 {items.Length} 条";
-                message.Text = "再次点击确认，改变选择可取消。回收站保留原文件，可随时还原。";
-                return;
-            }
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             string result = restore ? $"已还原 {items.Length} 条。" : $"已移到回收站 {items.Length} 条。";
             try
             {
+                if (!restore)
+                {
+                    var cancel = new Button { Content = "取消", IsCancel = true, IsDefault = true };
+                    var confirm = new Button { Content = "删除" };
+                    var dialog = new Window { Title = "删除截图", Width = 390, SizeToContent = SizeToContent.Height,
+                        CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                        Content = new StackPanel { Margin = new(20), Spacing = 14, Children = {
+                            new TextBlock { Text = $"将选中的 {items.Length} 张截图移到回收站？\n可从“更多”中的回收站还原。" },
+                            new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                                Spacing = 8, Children = { cancel,confirm } }
+                        } } };
+                    cancel.Click += (_,_) => dialog.Close(false);
+                    confirm.Click += (_,_) => dialog.Close(true);
+                    if (!await ShowSettingsDialog(dialog,window) || lifetime.IsCancellationRequested) return;
+                }
                 int kept = await Task.Run(() => LegacyReview.MoveLocal(items, restore, lifetime.Token));
                 if (kept > 0) result += $"其中 {kept} 条自动截图将保留，不再自动清理。";
             }
             catch (Exception ex) { result = ex.Message; }
+            finally { actions.IsEnabled = list.IsEnabled = search.IsEnabled = true; }
             if (lifetime.IsCancellationRequested) return;
             await Reload(restore ? trash : home);
             message.Text = result;
@@ -409,8 +467,6 @@ public partial class SaveWindow
         async Task Export(bool merge)
         {
             var items = Selected();
-            confirming = false;
-            if (location.Text == home) move.Content = "移到回收站";
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             try
             {
@@ -454,7 +510,14 @@ public partial class SaveWindow
             if (list.SelectedIndex >= 0 && string.IsNullOrWhiteSpace(search.Text))
                 list.ScrollIntoView(list.SelectedIndex);
         };
-        window.Opened += async (_, _) => await Reload(home);
-        window.Show(this);
+        async void FirstOpen(object? sender, EventArgs args)
+        {
+            window.Opened -= FirstOpen;
+            await Reload(home);
+            if (!lifetime.IsCancellationRequested) search.Focus();
+        }
+        void ShowWindow() { if (IsVisible) window.Show(this); else window.Show(); }
+        window.Opened += FirstOpen;
+        ShowWindow();
     }
 }

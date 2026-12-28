@@ -1,0 +1,155 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Media;
+using System.Globalization;
+
+namespace FlyPin.Desktop;
+
+internal sealed partial class RegionPicker
+{
+    private readonly Dictionary<StandardCursorType, Cursor> cursors = [];
+    private static (int X, int Y) HitGrip(Point p, Rect bounds)
+    {
+        if (!bounds.Inflate(5).Contains(p)) return default;
+        static int Side(double n, double low, double high)
+        {
+            double margin = Math.Min(5, (high - low) / 3);
+            return Math.Abs(n - low) <= margin ? -1 : Math.Abs(n - high) <= margin ? 1 : 0;
+        }
+        return (Side(p.X,bounds.Left,bounds.Right), Side(p.Y,bounds.Top,bounds.Bottom));
+    }
+
+    private void TrackGrip()
+    {
+        StandardCursorType kind = StandardCursorType.Cross;
+        if (recalled != null && !confirmPortal && anchor == null && ink?.Active != true)
+        {
+            var box = GuideSelection(ContentRect());
+            var (x,y) = moving is { } drag ? (drag.Horizontal, drag.Vertical) : HitGrip(cursor,box);
+            if (x != 0 || y != 0)
+                kind = x == 0 ? StandardCursorType.SizeNorthSouth : y == 0 ? StandardCursorType.SizeWestEast :
+                    x == y ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner;
+            else if (box.Contains(cursor) && !inkMode) kind = StandardCursorType.SizeAll;
+        }
+        if (!cursors.TryGetValue(kind, out var value)) cursors.Add(kind, value = new Cursor(kind));
+        Cursor = value;
+    }
+
+    private string? CursorColor(bool rgb = false)
+    {
+        if (snapPixels == null || !hasPointer || !ContentRect().Contains(cursor)) return null;
+        var p = Pixel(cursor);
+        var color = snapPixels.GetPixel(Math.Clamp(p.X,0,snapPixels.Width-1),Math.Clamp(p.Y,0,snapPixels.Height-1));
+        return rgb ? $"rgb({color.Red}, {color.Green}, {color.Blue})" : $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
+    }
+
+    private async void CopyCursorColor(string color)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window host) return;
+        try
+        {
+            await (host.Clipboard ?? throw new IOException("剪贴板不可用。")).SetTextAsync(color);
+            if (host.IsVisible && host.Content == surface) cancelSelection?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            layerWarning = "无法复制色值。" + ex.Message;
+            InvalidateVisual();
+        }
+    }
+
+    private static FormattedText Caption(string value, IBrush color) =>
+        new(value,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,Typeface.Default,14,color);
+
+    private void DrawPointerHint(DrawingContext dc)
+    {
+        if (!hasPointer || recalled != null || !ContentRect().Contains(cursor)) return;
+        var color = CursorColor();
+        string label = Modes[(int)mode] + (targets?.Elements == true ? " · 元素吸附" : "") +
+            (mode is CaptureShapeMode.Polygon or CaptureShapeMode.Blocks ? "  · Enter 完成" : "") +
+            (color == null ? "" : "  ·  " + color);
+        var text = Caption(label, InkForeground);
+        var tip = new Rect(Math.Clamp(cursor.X+14,0,Math.Max(0,Bounds.Width-text.Width-16)),
+            Math.Clamp(cursor.Y+22,0,Math.Max(0,Bounds.Height-34)),text.Width+16,28);
+        dc.DrawRectangle(BarBackground,new Pen(Brush.Parse("#669AB9AE"),1),tip,5,5);
+        dc.DrawText(text,new Point(tip.X+7,tip.Y+4));
+    }
+
+    // The old hint panel changes with the stage and moves out of the way.
+    // Cache text shaping because pointer movement also updates the color tip.
+    private (FormattedText Key, FormattedText Action)[]? keyRows;
+    private int hintState = -1;
+
+    private void DrawKeyGuide(DrawingContext dc, Rect area)
+    {
+        if (anchor != null || moving != null || regionAction == null || ink?.Active == true) return;
+        var monitor = MonitorBounds(area);
+        int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0);
+        if (keyRows == null || state != hintState)
+        {
+            var rows = new List<(FormattedText Key,FormattedText Action)>();
+            void Add(string key, string title) => rows.Add((Caption(key,InkAccent), Caption(title,InkForeground)));
+            if (canNest) Add("F1","截取当前层");
+            if (recalled == null)
+            {
+                if (picked != null) Add("Tab","切换选区形状");
+                if (targets != null) Add("F2","切换元素吸附");
+                if (history != null) Add("R / ⇧R","切换历史选区");
+                if (guides.GuideMode == 0) Add("Alt","显示辅助线");
+                Add("M","切换放大镜");
+                if (snapPixels != null) Add("C","复制 HEX 色值");
+                if (switches.Length != 0) Add("Ctrl+Tab","切换屏幕");
+            }
+            else if (inkMode)
+            {
+                Add("Ctrl+Z","撤销标注");
+                Add("Ctrl+Y","重做标注");
+                Add("Ctrl+Shift+Z","清除所有标注");
+                Add("Ctrl+C","复制标注图");
+                Add("Ctrl+S","导出标注图");
+            }
+            else
+            {
+                Add("方向键","微移选区");
+                if (shape != null) { Add("Ctrl+C","复制截图"); Add("Ctrl+S","导出截图"); }
+                else
+                {
+                    Add("Shift+C","识字");
+                    if (guides.GuideMode == 0) Add("Alt","显示辅助线");
+                    if (CanStartMedia) Add("L / G","长截图 / 录屏");
+                }
+                Add("Ctrl+T","置顶贴图");
+            }
+            if (frameControls != null && !inkMode) Add("F5","刷新画面");
+            if (recalled != null && !inkMode) Add("空格","显隐工具栏");
+            Add("Esc", inkMode ? "结束当前操作" : depth == 0 ? "取消截图" : "返回上一层");
+            keyRows = rows.ToArray();
+            hintState = state;
+        }
+        double cap = Math.Max(62,keyRows.Max(i => i.Key.Width)+8);
+        double w = cap+keyRows.Max(i => i.Action.Width)+24, h = 26*keyRows.Length+12;
+        if (monitor.Width < w+24 || monitor.Height < h+24) return;
+        var selected = GuideSelection(area);
+        foreach (double y in new[] { monitor.Bottom-h-12, monitor.Top+12 })
+            foreach (double x in new[] { monitor.Left+12, monitor.Right-w-12 })
+            {
+                var panel = new Rect(x,y,w,h);
+                if (recalled != null && (panel.Intersects(selected) ||
+                    Child is { IsVisible: true } bar && panel.Intersects(bar.Bounds))) continue;
+                if (recalled == null && panel.Contains(cursor)) continue;
+                dc.DrawRectangle(Brush.Parse(Dark ? "#E1071D20" : "#E1F3F8F6"),null,panel,6,6);
+                var field = Brush.Parse(Dark ? "#102E30" : "#EAF4EF");
+                double top = y + 6;
+                foreach (var (key,title) in keyRows)
+                {
+                    dc.DrawRectangle(field,null,new Rect(x+8,top+2,cap,22),3,3);
+                    dc.DrawText(key,new Point(x+8+(cap-key.Width)/2,top+(26-key.Height)/2));
+                    dc.DrawText(title,new Point(x+13+cap,top+(26-title.Height)/2));
+                    top += 26;
+                }
+                return;
+            }
+    }
+}

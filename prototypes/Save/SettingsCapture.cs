@@ -131,7 +131,27 @@ public partial class SaveWindow
         }, RoutingStrategies.Tunnel);
         dialog.Closing += (_, e) => { if (selecting) e.Cancel = true; };
         settingsCaptures.Add((dialog, Snapshot));
-        try { return await dialog.ShowDialog<T>(owner); }
+        try { return await ShowResultDialog<T>(dialog, owner); }
         finally { settingsCaptures.RemoveAll(item => item.Dialog == dialog); }
+    }
+
+    private static async Task<T> ShowResultDialog<T>(Window dialog, Window owner)
+    {
+        if (owner.IsVisible) return await dialog.ShowDialog<T>(owner);
+        // Avalonia requires a mapped owner for a result-bearing modal. Never expose
+        // a document or its draft solely to supply that handle.
+        var anchor = new Window
+        {
+            ShowInTaskbar = false, ShowActivated = false, Opacity = 0,
+            Width = 1, Height = 1, CanResize = false, WindowDecorations = WindowDecorations.None,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        try
+        {
+            anchor.Show();
+            return await dialog.ShowDialog<T>(anchor);
+        }
+        finally { anchor.Close(); }
     }
 }

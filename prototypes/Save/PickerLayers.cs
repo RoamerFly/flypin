@@ -21,6 +21,7 @@ internal sealed partial class RegionPicker
 
         internal void Push(RegionPicker parent,Action<PixelRect> accept,Action<RegionPicker> display)
         {
+            if (!parent.FinishText(true) || parent.ink?.Active == true) return;
             var size = parent.selectionSize;
             var area = parent.ContentRect();
             if (area.Width <= 0 || area.Height <= 0) return;
@@ -42,10 +43,21 @@ internal sealed partial class RegionPicker
                     Matrix.CreateScale(size.Width/area.Width,size.Height/area.Height)))
                 {
                     parent.DrawPicker(dc, true);
+                    // F1 should be able to document the visible controls, too.
+                    if (parent.Child is { IsVisible: true } bar && bar.Bounds.Width > 0 && bar.Bounds.Height > 0)
+                    {
+                        var scale = new Vector(size.Width/area.Width,size.Height/area.Height);
+                        var pixels = new PixelSize((int)Math.Ceiling(bar.Bounds.Width*scale.X),
+                            (int)Math.Ceiling(bar.Bounds.Height*scale.Y));
+                        using var controls = new RenderTargetBitmap(pixels,scale*96);
+                        controls.Render(bar);
+                        dc.DrawImage(controls,bar.Bounds);
+                    }
                     if (parent.guides.NestedCaptureCursor && parent.hasPointer && area.Contains(parent.cursor))
                         DrawCrosshair(dc, parent.cursor);
                 }
                 var child = new RegionPicker(surface,accept) { Focusable = true, depth = stack.Count+1 };
+                parent.ReleasePreview();
                 stack.Push((parent,surface));
                 surface = null;
                 display(child);

@@ -71,7 +71,12 @@ public partial class SaveWindow
             if (!File.Exists(Path.Combine(Portable.Data,"pause-fullscreen")))
                 PauseFullscreen.IsChecked = HistorySettings.LegacyValue(Portable.Data,"PauseFullscreen") == "true";
             if (!File.Exists(Path.Combine(Portable.Data,"global-f1")) && bindings.Count > 0)
-                GlobalF1.IsChecked = HistorySettings.LegacyValue(Portable.Data,"Hotkeys") == "true";
+                GlobalF1.IsChecked = HistorySettings.LegacyValue(Portable.Data,"Hotkeys") switch
+                {
+                    null => canReactivate, // A fresh desktop profile. Detached checks must not grab shortcuts.
+                    "true" or "1" => true,
+                    _ => false
+                };
         }
         catch (Exception error) { Report(error.Message); }
         fullscreenTimer.Tick += (_, _) => RefreshShortcut();
@@ -105,7 +110,11 @@ public partial class SaveWindow
         }
         if (capturing || CaptureDialog != null || !IsEnabled || OwnedWindows.Any(w => w.IsVisible) ||
             questions?.OwnedWindows.Any(w => w.IsVisible) == true) return;
-        if (index == 1 && HasWaylandWindow) RestoreWaylandWindow(this,paste:true);
+        if (index == 1 && HasWaylandWindow)
+        {
+            if (!IsVisible) Show();
+            RestoreWaylandWindow(this,paste:true);
+        }
         else if (index == 1) PastePins(this,new RoutedEventArgs());
         else if (index == 3) RestoreLastPin();
         else if (index == 4) CloseAllPins();

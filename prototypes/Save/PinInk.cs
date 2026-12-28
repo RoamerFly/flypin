@@ -24,10 +24,10 @@ internal sealed partial class PinWindow
     private bool altCopy;
     private const KeyModifiers CopyModifiers = KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt;
     private PinTool tool;
-    private int thickness = 4;
-    private int blockSize = 12, factor = 2;
+    private int thickness = DesktopTheme.BoxWidth;
+    private int blockSize = DesktopTheme.MosaicSize, factor = 2;
     private PinTool StyleTarget => activeMark>=0 ? marks[activeMark].Tool : tool;
-    private uint inkColor = 0xFFEB394C;
+    private uint inkColor = DesktopTheme.InkColor;
     private Action? refreshTools;
     private bool Editing => editingForSave || palette?.IsOpen == true;
     private const int MaxInkBytes = 8*1024*1024;
@@ -132,11 +132,12 @@ internal sealed partial class PinWindow
         if (open && inkHidden) { PaintInk(marks,false); SaveInk(); }
         activeMark=-1;
         preview?.InvalidateVisual();
-        if (open) palette.Child ??= InkBar();
+        if (open) palette.Child ??= ClassicInkBar();
+        else { palette.HorizontalOffset = 0; palette.VerticalOffset = 9; }
         refreshTools?.Invoke();
         palette.IsOpen = open;
         editInk!.Header = open ? "完成标注" : "标注";
-        Cursor = open ? new Cursor(StandardCursorType.Cross) : null;
+        if (Content is Border host) host.Cursor = open ? new Cursor(StandardCursorType.Cross) : null;
         Focus();
     }
 
@@ -200,6 +201,13 @@ internal sealed partial class PinWindow
     {
         CancelStroke();
         activeMark=-1;
+        if (tool != next)
+            thickness = next switch
+            {
+                PinTool.Arrow => DesktopTheme.ArrowWidth,
+                PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve => DesktopTheme.PenWidth,
+                _ => DesktopTheme.BoxWidth
+            };
         tool=next;
         if (editorNotice != null)
             editorNotice.Text = next switch
@@ -285,11 +293,9 @@ internal sealed partial class PinWindow
         hideInk = new MenuItem { Header="隐藏标注", InputGesture=new KeyGesture(Key.H), IsEnabled=false, IsVisible=animation==null };
         editInk.Click += (_,_) => EditInk(!Editing);
         hideInk.Click += (_,_) => HideInk();
-        menu.Add(editInk);
-        menu.Add(hideInk);
         preview = new DraftView(this) { IsHitTestVisible=false };
         host.Children.Add(preview);
-        palette = new Popup { PlacementTarget=host, Placement=PlacementMode.Bottom, VerticalOffset=6,
+        palette = new Popup { PlacementTarget=host, Placement=PlacementMode.BottomEdgeAlignedRight, VerticalOffset=9,
             IsLightDismissEnabled=false };
         host.Children.Add(palette);
         host.PointerPressed += (_,e) => {
@@ -318,6 +324,11 @@ internal sealed partial class PinWindow
                 else thickness=marks[activeMark].Width;
                 if (StyleTarget==PinTool.Magnify) factor=marks[activeMark].Factor;
                 refreshTools?.Invoke();
+                if (e.ClickCount == 2 && StyleTarget is PinTool.Text or PinTool.Watermark)
+                {
+                    EditLabel(marks[activeMark],activeMark);
+                    return;
+                }
             }
             pen=e.Pointer;
             draft.Clear();
@@ -508,7 +519,8 @@ internal sealed partial class PinWindow
             var bounds=new Rect(points[0],points[^1]).Normalize();
             using var clip=context.PushClip(owner.PictureBounds());
             if (tool==PinTool.Ellipse) context.DrawEllipse(null,line,bounds.Center,bounds.Width/2,bounds.Height/2);
-            else if (tool is PinTool.Box or PinTool.Magnify or PinTool.Spotlight or PinTool.Mosaic) context.DrawRectangle(null,line,bounds);
+            else if (tool is PinTool.Box or PinTool.Magnify or PinTool.Spotlight or PinTool.Mosaic or PinTool.Ignore) context.DrawRectangle(null,line,bounds);
+            else if (tool == PinTool.HighlightBox) { brush.Opacity = .37; context.FillRectangle(brush,bounds); }
             else if (tool==PinTool.Cover) context.FillRectangle(brush,bounds);
             else if (tool==PinTool.Arrow)
             {

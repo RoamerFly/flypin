@@ -18,6 +18,11 @@ public partial class SaveWindow
         if (Portable.Data != data || pins.Count != 0 || Directory.Exists(automatic) ||
             Directory.Exists(kept) || Directory.Exists(Path.GetDirectoryName(queue)))
             throw new IOException("Pin session check requires a fresh isolated profile.");
+        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_CLASSIC_PIN") == "1")
+        {
+            await CheckClassicPin(output);
+            return;
+        }
         using var report = new StreamWriter(new FileStream(Path.Combine(output, "session-report.txt"),
             FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = true };
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));

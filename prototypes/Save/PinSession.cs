@@ -151,6 +151,7 @@ public partial class SaveWindow
     {
         bool changed = pinSession.RestoreSession != value.RestoreSession;
         pinSession = value;
+        foreach (var pin in pins) pin.ApplyPreferences(value);
         if (!changed) return;
         foreach (var pin in pins.ToArray()) pin.ConfigureSession(value.RestoreSession);
         if (!value.RestoreSession)

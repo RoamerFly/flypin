@@ -16,38 +16,83 @@ internal sealed record RegionButton(RegionAction Action, RegionButtonPlace Place
 internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] Items)
 {
     internal const string FileName = ProfilePreferences.ToolbarFile;
-    private static readonly RegionAction[] Order =
+    // Preserve the original identifiers for settings.xml and its exact visual order.
+    private static readonly (string Id, RegionAction Action, string Label)[] Layout =
     [
-        RegionAction.Copy, RegionAction.Pin, RegionAction.Ocr, RegionAction.Translate, RegionAction.Ask,
-        RegionAction.Annotate, RegionAction.QuickSave, RegionAction.Edit,
-        RegionAction.Scroll, RegionAction.ScrollHorizontal, RegionAction.Record
+        ("ink-box",RegionAction.Box,"矩形"), ("ink-arrow",RegionAction.Arrow,"箭头"),
+        ("ink-pen",RegionAction.Pen,"画笔"), ("ink-eraser",RegionAction.Erase,"橡皮擦"),
+        ("inkOptions",RegionAction.Annotate,"标注工具"), ("undoInk",RegionAction.Undo,"撤销"),
+        ("actionEdit",RegionAction.Edit,"送到工作台"), ("actionLong",RegionAction.Scroll,"长截图"),
+        ("actionRecord",RegionAction.Record,"录屏"), ("actionPin",RegionAction.Pin,"贴图"),
+        ("actionSave",RegionAction.Save,"保存"), ("actionTranslate",RegionAction.Translate,"翻译"),
+        ("actionCopyText",RegionAction.Ocr,"识字"), ("actionAsk",RegionAction.Ask,"问答"),
+        ("refreshFrame",RegionAction.Refresh,"刷新"), ("actionCopy",RegionAction.Copy,"复制"),
+        ("cancel",RegionAction.Cancel,"取消"), ("actionQuickSave",RegionAction.QuickSave,"快速保存"),
+        ("actionPrint",RegionAction.Print,"打印"), ("scrollAcross",RegionAction.ScrollHorizontal,"横向长截图")
     ];
+    private static readonly RegionAction[] Order = Layout.Select(item => item.Action).ToArray();
     internal static bool RequiresMedia(RegionAction action) =>
         action is RegionAction.Scroll or RegionAction.ScrollHorizontal or RegionAction.Record;
 
-    internal static RegionToolbarSettings Defaults =>
-        new(false, Order.Select(action => new RegionButton(action,
-            RequiresMedia(action) ? RegionButtonPlace.More : RegionButtonPlace.Bar)).ToArray());
+    internal static RegionToolbarSettings Defaults => new(false, Order.Select(action =>
+        new RegionButton(action, action switch {
+            RegionAction.QuickSave => RegionButtonPlace.More,
+            RegionAction.Print or RegionAction.ScrollHorizontal => RegionButtonPlace.Hidden,
+            _ => RegionButtonPlace.Bar
+        })).ToArray());
 
     internal const string VisibilityHint = "请至少保留一个长截图和录屏以外的操作，放在工具栏或更多菜单中。";
     internal bool HasGeneralAction() => Items.Any(item =>
         item.Place != RegionButtonPlace.Hidden && !RequiresMedia(item.Action));
 
-    internal static string Label(RegionAction action) => action switch
+    internal static string Label(RegionAction action) => Layout.First(item => item.Action == action).Label;
+
+    private static RegionToolbarSettings Upgrade(RegionToolbarSettings settings)
     {
-        RegionAction.Copy => "复制",
-        RegionAction.Pin => "贴图",
-        RegionAction.Ocr => "识字",
-        RegionAction.Translate => "翻译",
-        RegionAction.Ask => "问答",
-        RegionAction.Annotate => "标注",
-        RegionAction.QuickSave => "快速保存",
-        RegionAction.Edit => "编辑",
-        RegionAction.Scroll => "长截图",
-        RegionAction.ScrollHorizontal => "横向长截图",
-        RegionAction.Record => "录屏",
-        _ => throw new ArgumentOutOfRangeException(nameof(action))
-    };
+        if (settings.Items is not { Length: 7 or 8 or 11 } items) return settings;
+        // Only migrate exact historical action sets. Never silently repair damaged layouts.
+        RegionAction[] previous = [RegionAction.Copy,RegionAction.Pin,RegionAction.Ocr,
+            RegionAction.Ask,RegionAction.Annotate,RegionAction.QuickSave,RegionAction.Edit,
+            RegionAction.Translate,RegionAction.Scroll,RegionAction.ScrollHorizontal,RegionAction.Record];
+        if (items.Any(item => item == null) ||
+            !previous.Take(items.Length).ToHashSet().SetEquals(items.Select(i => i.Action)) ||
+            !settings.HasGeneralAction()) return settings;
+        var standard = items.Length == 11 && items.Select(i => i.Action).SequenceEqual(new[] {
+            RegionAction.Copy,RegionAction.Pin,RegionAction.Ocr,RegionAction.Translate,RegionAction.Ask,
+            RegionAction.Annotate,RegionAction.QuickSave,RegionAction.Edit,
+            RegionAction.Scroll,RegionAction.ScrollHorizontal,RegionAction.Record }) &&
+            items.All(i => i.Place == (RequiresMedia(i.Action) ? RegionButtonPlace.More : RegionButtonPlace.Bar));
+        if (standard) return Defaults with { TextButtons = settings.TextButtons };
+        // In the prototype Edit opened the save dialog, not the workbench.
+        var migrated = items.Select(i => i.Action == RegionAction.Edit ? i with { Action = RegionAction.Save } : i).ToList();
+        migrated.AddRange(Defaults.Items.Where(i => !migrated.Any(saved => saved.Action == i.Action)).ToArray());
+        return settings with { Items = migrated.ToArray() };
+    }
+
+    private static RegionToolbarSettings FromLegacy(LegacyPreferences preferences)
+    {
+        bool text = preferences.Value("CaptureTextButtons")?.Trim() switch {
+            null or "false" or "0" => false,
+            "true" or "1" => true,
+            _ => throw new InvalidDataException("旧版选区工具栏样式无法识别。")
+        };
+        var saved = preferences.Value("CaptureToolbarLayout");
+        var result = Defaults with { TextButtons = text };
+        if (string.IsNullOrEmpty(saved)) return result;
+        var remaining = Layout.ToDictionary(item => item.Id,item => item.Action);
+        var order = new List<RegionButton>();
+        foreach (var token in saved.Split(','))
+        {
+            var pair = token.Split(':');
+            if (!remaining.Remove(pair[0],out var action)) continue;
+            var place = pair.Length == 2 ? pair[1] switch {
+                "menu" => RegionButtonPlace.More, "hide" => RegionButtonPlace.Hidden, _ => RegionButtonPlace.Bar
+            } : RegionButtonPlace.Bar;
+            order.Add(new(action,place));
+        }
+        order.AddRange(result.Items.Where(i => remaining.ContainsValue(i.Action)));
+        return (result with { Items = order.ToArray() }).Checked();
+    }
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -85,29 +130,13 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
             if (stream.Length is <= 0 or > 4096) throw new InvalidDataException("选区工具栏设置大小异常。");
             var settings = JsonSerializer.Deserialize<RegionToolbarSettings>(stream, Json)
                 ?? throw new InvalidDataException("选区工具栏设置为空。");
-            // Only append actions missing from that exact layout version. The
-            // complete set check below still rejects duplicates or substitutions.
-            if (settings.Items is { Length: 7 or 8 } items &&
-                items.Any(item => item is { Place: RegionButtonPlace.Bar or RegionButtonPlace.More }))
-            {
-                var upgraded = items.ToList();
-                if (items.Length == 7) upgraded.Add(new(RegionAction.Translate, RegionButtonPlace.More));
-                foreach (var action in Order.Where(RequiresMedia))
-                    upgraded.Add(new(action, RegionButtonPlace.More));
-                settings = settings with { Items = upgraded.ToArray() };
-            }
-            return settings.Checked();
+            return Upgrade(settings).Checked();
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
         catch (JsonException error) { throw new InvalidDataException("选区工具栏设置无法识别。", error); }
 
-        return LegacyPreferences.Load(data).Value("CaptureTextButtons")?.Trim() switch
-        {
-            null or "false" or "0" => Defaults,
-            "true" or "1" => Defaults with { TextButtons = true },
-            _ => throw new InvalidDataException("旧版选区工具栏样式无法识别。")
-        };
+        return FromLegacy(LegacyPreferences.Load(data));
     }
 
     internal void Store(string data)
@@ -132,7 +161,12 @@ internal sealed record RegionToolbarSettings(bool TextButtons, RegionButton[] It
 
 public partial class SaveWindow
 {
-    private async Task ConfigureRegionToolbar(Window owner)
+    private Task ConfigureRegionToolbar(Window owner, RegionToolbarSettings? initial = null,
+        Action<RegionToolbarSettings>? accept = null) =>
+        ShowToolbarSettings(owner, dialog => ShowSettingsDialog(dialog,owner), initial, accept);
+
+    internal static async Task ShowToolbarSettings(Window owner, Func<Window,Task>? show = null,
+        RegionToolbarSettings? initial = null, Action<RegionToolbarSettings>? accept = null)
     {
         var dialog = new Window { Title = "选区工具栏", Width = 480, Height = 555,
             MinWidth = 410, MinHeight = 330, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -140,7 +174,8 @@ public partial class SaveWindow
             VerticalAlignment = VerticalAlignment.Center };
         var feedback = Note("");
         RegionToolbarSettings draft;
-        try { draft = RegionToolbarSettings.Read(Portable.Data); }
+        try { draft = initial == null ? RegionToolbarSettings.Read(Portable.Data) :
+            initial with { Items = initial.Items.ToArray() }; }
         catch (Exception error)
         {
             draft = RegionToolbarSettings.Defaults;
@@ -259,7 +294,9 @@ public partial class SaveWindow
         {
             try
             {
-                (draft with { TextButtons = style.SelectedIndex == 1 }).Store(Portable.Data);
+                var result = draft with { TextButtons = style.SelectedIndex == 1 };
+                if (accept == null) result.Store(Portable.Data);
+                else accept(result);
                 dialog.Close(true);
             }
             catch (Exception error) { feedback.Text = error.Message; }
@@ -275,6 +312,7 @@ public partial class SaveWindow
         Grid.SetRow(feedback, 1);
         Grid.SetRow(footer, 2);
         dialog.Opened += (_, _) => style.Focus();
-        await ShowSettingsDialog(dialog, owner);
+        if (show != null) await show(dialog);
+        else await dialog.ShowDialog<bool>(owner);
     }
 }

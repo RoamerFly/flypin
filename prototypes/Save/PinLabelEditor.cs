@@ -8,7 +8,7 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class PinWindow
 {
-    private int fontSize=20, badgeSize=16, numberStyle, numberShape, watermarkOpacity=45;
+    private int fontSize=Math.Clamp((int)Math.Round(DesktopTheme.TextPixels),8,128), badgeSize=14, numberStyle, numberShape, watermarkOpacity=45;
 
     private PinLabel NewLabel(string text,int orientation) =>
         new(text,StyleTarget==PinTool.Number ? badgeSize : fontSize,orientation,numberStyle,numberShape,watermarkOpacity);
@@ -68,8 +68,8 @@ internal sealed partial class PinWindow
             dialog.Content=layout;
             dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
             if (!editingForSave) palette!.IsOpen=false;
-            string? text = editingForSave && Owner is SaveWindow editor
-                ? await editor.ShowCapturableDialog<string?>(dialog, this) : await dialog.ShowDialog<string?>(this);
+            var host = editingForSave ? Owner as SaveWindow : SessionOwner;
+            string? text = host != null ? await host.ShowCapturableDialog<string?>(dialog, this) : await dialog.ShowDialog<string?>(this);
             if (!IsVisible || marks!=before) return;
             if (!editingForSave) palette!.IsOpen=true;
             Activate();

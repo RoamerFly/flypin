@@ -228,7 +228,10 @@ internal sealed partial record LegacyReview(string Path, string Note, bool Retak
         {
             if (p == null || p.Elements("X").Count() != 1 || p.Elements("Y").Count() != 1)
                 throw new InvalidDataException("标注缺少坐标。");
-            return new((int)p.Element("X")!, (int)p.Element("Y")!);
+            // Old readers use the rounded integer pair. Preserve sub-pixel
+            // coordinates for new edits without changing that representation.
+            return new((float?)p.Attribute("fx") ?? (int)p.Element("X")!,
+                (float?)p.Attribute("fy") ?? (int)p.Element("Y")!);
         }
         var kind = (string?)mark.Element("Kind");
         var tool = kind switch {
@@ -240,7 +243,9 @@ internal sealed partial record LegacyReview(string Path, string Note, bool Retak
             _ => throw new InvalidDataException($"暂不支持此标注（{kind}），已保留原记录。")
         };
         MarkPoint[] points;
-        if (tool is PinTool.Pen or PinTool.Polyline or PinTool.Curve)
+        if (tool == PinTool.Pen && (bool?)mark.Attribute("highlighter") == true)
+            tool = PinTool.Highlight;
+        if (tool is PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve)
         {
             points = mark.Element("Stroke")?.Elements("Point").Take(65537).Select(Point).ToArray() ?? [];
             if (tool == PinTool.Pen && points.Length == 1) points = [points[0], points[0]];

@@ -14,7 +14,8 @@ internal sealed partial class PinWindow : Window
 {
     private sealed record Layout(int X, int Y, double Scale, int Selected = 0, int? PausedFrame = null,
         PinTransform Effects = default, string[]? Groups = null, bool GroupHidden = false,
-        string? Title = null, double Opacity = 1, bool Locked = false, bool Shadow = false, bool Through = false);
+        string? Title = null, double Opacity = 1, bool Locked = false, bool Shadow = false, bool Through = false,
+        bool TopMost = true);
     private static string Store => Path.Combine(Portable.Data, "pin-prototype");
     private readonly Guid id;
     internal Action<PinWindow>? QuickPin;
@@ -53,25 +54,26 @@ internal sealed partial class PinWindow : Window
         Background = Brushes.Transparent;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         WindowStartupLocation = WindowStartupLocation.Manual;
-        var copy = new MenuItem { Header = "复制图片" };
+        var copy = new MenuItem { Header = "复制当前图像", InputGesture = new KeyGesture(Key.C, KeyModifiers.Control) };
         copy.Click += (_, _) => Copy();
         pass.Click += (_, _) => PassThrough();
         close.Click += (_, _) => Close();
         keep.Click += (_, _) => TogglePersistence();
         UpdateMenu();
         var menu = new List<MenuItem>();
+        var more = new MenuItem { Header = "更多操作" };
+        var recognize = new MenuItem { Header = "文字", InputGesture = new KeyGesture(Key.C, KeyModifiers.Shift) };
+        var translate = new MenuItem { Header = "翻译", InputGesture = new KeyGesture(Key.Q, KeyModifiers.Control) };
         Control body;
         if (text != null) body = BuildTextPin(menu,text);
         else if (files == null)
         {
-            menu.Add(copy);
-            var recognize = new MenuItem { Header = "识别文字" };
+            var read = new MenuItem { Header = "识别" };
             recognize.Click += (_, _) => {
                 try { new OcrWindow(SkiaSharp.SKImage.FromEncodedData(Png()), 0) { Archive = this.Archive }.Show(this); }
                 catch (Exception ex) { report(ex.Message); }
             };
-            menu.Add(recognize);
-            var translate = new MenuItem { Header = "翻译与提取…" };
+            read.Items.Add(recognize);
             translate.Click += async (_, _) =>
             {
                 if (exiting || !IsVisible || !IsEnabled || !translate.IsEnabled) return;
@@ -90,32 +92,35 @@ internal sealed partial class PinWindow : Window
                 catch (Exception error) { if (!exiting) report("无法打开翻译与提取。" + error.Message); }
                 finally { if (!exiting) translate.IsEnabled = true; }
             };
-            menu.Add(translate);
-            var barcode = new MenuItem { Header = "识别二维码和条码" };
+            var barcode = new MenuItem { Header = "二维码 / 条码" };
             barcode.Click += (_, _) => {
                 try { new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(Png())).Show(this); }
                 catch (Exception ex) { report(ex.Message); }
             };
-            menu.Add(barcode);
+            read.Items.Add(barcode);
+            menu.AddRange([read,translate]);
             stopLive.Click+=(_,_)=>StopLive();
             focusSource.Click+=(_,_)=>FocusSource();
             menu.Add(focusSource);
             menu.Add(stopLive);
-            AddEffects(menu);
             if (animation != null) SetUpPlayback(menu);
+            AddEffects(menu);
+            menu.Add(copy);
             picture = new Image { Source = snapshot, Stretch = Stretch.Uniform };
             body = WithCrop(picture,menu);
-            AddExports(menu);
         }
         else body = BuildCard(menu);
-        var groups=new MenuItem { Header="贴图组",InputGesture=new KeyGesture(Key.G,KeyModifiers.Control) };
-        groups.Click+=(_,_)=>ManageGroups?.Invoke();
+        AddExports(menu, more);
+        more.Items.Add(pass);
+        more.Items.Add(keep);
+        more.Items.Add(temporary);
         solo.Click += (_, _) => SessionOwner?.TogglePinSolo(this);
-        AddAppearance(menu);
+        if (editInk != null) menu.AddRange([editInk,hideInk!]);
+        AddAppearance(menu,more);
         temporary.Click += (_, _) => MakeTemporary();
-        var discard = new MenuItem { Header = "销毁贴图…", InputGesture = new KeyGesture(Key.Escape, KeyModifiers.Shift) };
+        var discard = new MenuItem { Header = "销毁", InputGesture = new KeyGesture(Key.Escape, KeyModifiers.Shift) };
         discard.Click += (_,_) => RequestDiscard();
-        menu.AddRange([pass,keep,temporary,solo,groups,close,discard]);
+        menu.AddRange([close,discard]);
         var view = new Border {
             Background = Brushes.Transparent, BorderThickness = new Thickness(1),
             BorderBrush = Brush.Parse("#71007563"),
@@ -123,19 +128,8 @@ internal sealed partial class PinWindow : Window
             ContextMenu = new ContextMenu { ItemsSource = menu }
         };
         Content = view;
-        view.PointerPressed += (_, e) => {
-            if (locked || Editing || e.Handled || snapshot == null || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
-            if (e.ClickCount == 2) ResizeTo(1);
-            else BeginMoveDrag(e);
-        };
-        view.PointerWheelChanged += (_, e) => {
-            if (pen != null || cropping != null) { e.Handled = true; return; }
-            if (editingForSave) return; // Scroll the editor viewport, not the window.
-            if (!Editing && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
-                ChangeOpacity(normalOpacity + .05 * e.Delta.Y);
-            else if (!locked) ResizeTo(zoom * Math.Pow(1.12, e.Delta.Y));
-            e.Handled = true;
-        };
+        view.ContextMenu.Opening += (_, _) => PopulateGroups();
+        WireView(view);
         KeyDown += (_, e) => {
             if (editingForSave)
             {
@@ -166,10 +160,26 @@ internal sealed partial class PinWindow : Window
                     Key.O => PinOutput.Original, Key.E => PinOutput.Layers, _ => PinOutput.View
                 });
             }
-            else if (bitmap != null && SaveWindow.IsQuickSave(e))
+            else if (SaveWindow.IsQuickSave(e))
             {
                 e.Handled = true;
                 QuickPin?.Invoke(this);
+            }
+            else if (e.Key == Key.S && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+            {
+                e.Handled = true;
+                ExportPin?.Invoke(this, PinOutput.View);
+            }
+            else if (e.Key == Key.P && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
+            {
+                e.Handled = true;
+                SessionOwner?.PrintPin(this);
+            }
+            else if (bitmap != null && (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Shift ||
+                e.Key == Key.Q && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta))
+            {
+                e.Handled = true;
+                (e.Key == Key.C ? recognize : translate).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
             }
             else if (InkKey(e)) e.Handled = true;
             else if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.None && SessionOwner != null)
@@ -187,9 +197,8 @@ internal sealed partial class PinWindow : Window
             else if (animation != null && e.Key == Key.F) { FreezeFrame(); e.Handled = true; }
             else if (EffectKey(e) || FileKey(e)) e.Handled = true;
             else if (e.Key == Key.Escape) { if (!locked) Close(); e.Handled = true; }
-            else if (e.Key == Key.P) PassThrough();
-            else if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control)) TogglePersistence();
-            else if (e.Key == Key.C && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) Copy();
+            else if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; PassThrough(); }
+            else if (e.Key == Key.C && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) { e.Handled = true; Copy(); }
         };
         PositionChanged += (_, _) => ScheduleSave();
         debounce.Tick += (_, _) => { debounce.Stop(); SaveLayout(); };
@@ -207,6 +216,7 @@ internal sealed partial class PinWindow : Window
         };
         Closed += (_, _) => {
             debounce.Stop();
+            StopExitBar();
             if (editingForSave)
             {
                 CancelStroke();
@@ -231,9 +241,10 @@ internal sealed partial class PinWindow : Window
     {
         var size = SnapshotSize;
         int longest = Math.Max(size.Width, size.Height);
-        zoom = Math.Clamp(scale, Math.Min(1, 40.0/longest), Math.Min(8, 12000.0/longest));
-        Width = Math.Max(4, Math.Round(size.Width * zoom) + 2) + 2 * ShadowPadding;
-        Height = Math.Max(4, Math.Round(size.Height * zoom) + 2) + 2 * ShadowPadding;
+        zoom = Math.Clamp(scale, 1.0 / longest, Math.Min(8, 32768.0/longest));
+        double dpi = RenderScaling;
+        Width = Math.Max(1, Math.Round(size.Width * zoom * dpi)) / dpi + 2 * (1 + ShadowPadding);
+        Height = Math.Max(1, Math.Round(size.Height * zoom * dpi)) / dpi + 2 * (1 + ShadowPadding);
         ScheduleSave();
     }
 
@@ -245,7 +256,7 @@ internal sealed partial class PinWindow : Window
         var area = screen.WorkingArea.Intersect(bounds);
         if (area.Width <= 0 || area.Height <= 0) area = bounds;
         double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
-        ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .72 / screen.Scaling));
+        ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .85) / screen.Scaling);
         documentZoom = null;
         int dx = Math.Max(0, (int)(area.Width - Width * screen.Scaling));
         int dy = Math.Max(0, (int)(area.Height - Height * screen.Scaling));
@@ -253,8 +264,12 @@ internal sealed partial class PinWindow : Window
                                   area.Y + Math.Min(dy, dy/2 + 24*(index % 6)));
     }
 
-    private static bool Reachable(PixelRect area, PixelPoint point) =>
-        area.Contains(point) && area.Right - point.X >= 24 && area.Bottom - point.Y >= 24;
+    private bool Reachable(PixelRect area, PixelPoint point)
+    {
+        var size = PixelSize.FromSize(new Size(Width, Height), RenderScaling);
+        var visible = area.Intersect(new PixelRect(point, size));
+        return visible.Width >= Math.Min(16, size.Width) && visible.Height >= Math.Min(16, size.Height);
+    }
 
     private bool Reachable(PixelPoint position) =>
         Screens.All.Any(s => Reachable(s.WorkingArea.Intersect(s.Bounds), position));
@@ -275,7 +290,10 @@ internal sealed partial class PinWindow : Window
 
     internal void Display(int index)
     {
-        Center(index);
+        RefreshAppearance();
+        if (initialSelection is { } bounds)
+            PositionSelection(bounds, Screens.ScreenFromPoint(bounds.Position)?.Scaling ?? RenderScaling);
+        else Center(index);
         if (persisted) LoadInk();
         if (persisted || reopenLayout != null)
         {
@@ -316,6 +334,11 @@ internal sealed partial class PinWindow : Window
             }
         }
         if (!GroupHidden) Show();
+        if (initialSelection is { } selectedBounds)
+        {
+            PositionSelection(selectedBounds, RenderScaling);
+            initialSelection = null;
+        }
     }
 
     internal void Recover(int index)
@@ -328,6 +351,7 @@ internal sealed partial class PinWindow : Window
             .Split(':').Contains("KDE", StringComparer.OrdinalIgnoreCase);
         bool remap = wasPassing && wayland && !kde;
         if (!IsHitTestVisible) PinInput.SetPassThrough(this, false);
+        StopExitBar();
         if (remap) Hide();
         IsHitTestVisible = true;
         throughPreference = false;
@@ -347,7 +371,7 @@ internal sealed partial class PinWindow : Window
         try { PinInput.SetPassThrough(this, true); }
         catch (Exception ex) { report(ex.Message); return; }
         IsHitTestVisible = false;
-        Opacity = Math.Min(.8, normalOpacity);
+        Opacity = Math.Min(.5, normalOpacity);
         // Mutter can retain pointer focus on the old mapped surface even
         // after the empty input region has been committed. Remapping forces
         // it to pick the window underneath on the next click.
@@ -366,7 +390,8 @@ internal sealed partial class PinWindow : Window
         }
         throughPreference = true;
         SaveLayout();
-        report("已开启鼠标穿透，点击主窗口的“找回贴图”恢复。");
+        StartExitBar();
+        report("已开启鼠标穿透。使用贴图边缘按钮或托盘菜单退出。");
     }
 
     internal SaveWindow.ArchiveTicket? Archive { get; set; }
@@ -581,7 +606,7 @@ public partial class SaveWindow
 
     private void AddPin(PinWindow pin)
     {
-        try { pin.Display(pins.Count); }
+        try { pin.ApplyPreferences(pinSession); pin.Display(pins.Count); }
         catch { pin.ExitSession(false); throw; }
         EndPinSolo();
         pins.Add(pin);

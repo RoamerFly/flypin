@@ -29,6 +29,7 @@ public partial class SaveWindow
     private SaveWindow NewDocumentWindow()
     {
         var editor = new SaveWindow { documentHost = this };
+        if (workbench) editor.ConfigureWorkbench();
         documentWindows.Add(editor);
         editor.Closed += (_, _) =>
         {

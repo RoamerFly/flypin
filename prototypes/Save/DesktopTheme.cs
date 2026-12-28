@@ -9,7 +9,18 @@ namespace FlyPin.Desktop;
 
 internal static class DesktopTheme
 {
-    internal static int Index { get; private set; } = ThemePreference.LightIndex;
+    internal static int Index { get; private set; } = ThemePreference.SystemIndex;
+
+    internal static ClassicAppearance Appearance { get; set; } = new();
+    internal static bool Animations => Appearance.Animations;
+    internal static bool EditorSky => Appearance.EditorSky;
+    internal static uint InkColor => unchecked((uint)Appearance.InkArgb);
+    internal static int ArrowWidth => Appearance.ArrowWidth;
+    internal static int BoxWidth => Appearance.BoxWidth;
+    internal static int PenWidth => Appearance.PenWidth;
+    internal static int MosaicSize => Appearance.MosaicSize;
+    internal static float TextPixels => Appearance.TextPixels;
+    internal static int FeedbackFormat => Appearance.FeedbackFormat;
 
     internal static void Initialize(Application app)
     {
@@ -20,26 +31,41 @@ internal static class DesktopTheme
             light[key] = Brush.Parse(day);
             dark[key] = Brush.Parse(night);
         }
-        Pair("FlyPinSurface",    "#FFFFFF", "#17211F");
-        Pair("FlyPinCanvas",     "#F0F4F3", "#0F1716");
-        Pair("FlyPinTranscript", "#F3F7F6", "#202F2C");
-        Pair("FlyPinButton",     "#EDF3F2", "#29403B");
-        Pair("FlyPinButtonText", "#15483F", "#D5F8EF");
-        Pair("FlyPinInputEdge",  "#D8DEDE", "#647D75");
-        Pair("FlyPinLabel",      "#40534F", "#DAE9E5");
-        Pair("FlyPinMuted",      "#51655F", "#B2C9C3");
-        Pair("FlyPinBrand",      "#007563", "#74DEBE");
-        Pair("FlyPinNotice",     "#E5F5F0", "#193E36");
-        Pair("FlyPinWarning",    "#8E3927", "#FFAF9C");
+        // Match AuroraTheme.cs in 1.0.1, including the dark palette's
+        // separate accent text colour. Keep aliases for existing controls.
+        Pair("FlyPinNight",        "#F3F8F6", "#071D20");
+        Pair("FlyPinPanel",        "#EAF4EF", "#102E30");
+        Pair("FlyPinLight",        "#152F2A", "#EFFAF2");
+        Pair("FlyPinMint",         "#14684F", "#7CEEC0");
+        Pair("FlyPinField",        "#FFFFFF", "#123436");
+        Pair("FlyPinEdge",         "#9AB9AE", "#39635F");
+        Pair("FlyPinMuted",        "#506B62", "#9DB9B2");
+        Pair("FlyPinAccentText",   "#FFFFFF", "#082920");
+        Pair("FlyPinErrorSurface", "#F9E5DF", "#482C2B");
+        Pair("FlyPinChatQuestion", "#D6EDE3", "#135044");
+        Pair("FlyPinErrorInk",     "#8C3127", "#FFD6C9");
+        Pair("FlyPinSurface",      "#F3F8F6", "#071D20");
+        Pair("FlyPinCanvas",       "#EAF4EF", "#102E30");
+        Pair("FlyPinTranscript",   "#FFFFFF", "#123436");
+        Pair("FlyPinButton",       "#EAF4EF", "#102E30");
+        Pair("FlyPinButtonText",   "#152F2A", "#EFFAF2");
+        Pair("FlyPinInputEdge",    "#9AB9AE", "#39635F");
+        Pair("FlyPinLabel",        "#152F2A", "#EFFAF2");
+        Pair("FlyPinBrand",        "#14684F", "#7CEEC0");
+        Pair("FlyPinNotice",       "#D6EDE3", "#135044");
+        Pair("FlyPinWarning",      "#8C3127", "#FFD6C9");
         app.Resources.ThemeDictionaries[ThemeVariant.Light] = light;
         app.Resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
+
+        try { Appearance = ClassicAppearance.Read(Portable.Data); }
+        catch (Exception) { Appearance = new(); }
 
         int index;
         try { index = ThemePreference.Read(Portable.Data); }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or XmlException)
         {
             // An unreadable preference must not block launch or overwrite its source.
-            index = ThemePreference.LightIndex;
+            index = ThemePreference.SystemIndex;
         }
         Apply(app, index);
     }
@@ -51,7 +77,7 @@ internal static class DesktopTheme
         Apply(app, index);
     }
 
-    private static void Apply(Application app, int index)
+    internal static void Apply(Application app, int index)
     {
         app.RequestedThemeVariant = index switch
         {

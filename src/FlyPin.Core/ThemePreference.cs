@@ -26,8 +26,8 @@ public static class ThemePreference
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
 
-        // Profiles without an explicit Windows preference previously used Light.
-        return LegacyPreferences.Load(data).Value("Theme") is string old ? Parse(old) : LightIndex;
+        // 1.0.1 follows the OS until a user explicitly chooses a theme.
+        return LegacyPreferences.Load(data).Value("Theme") is string old ? Parse(old) : SystemIndex;
     }
 
     public static void Write(string data, int index)

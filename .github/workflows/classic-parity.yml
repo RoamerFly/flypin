@@ -1,0 +1,93 @@
+name: FlyPin 1.0.1 interaction parity
+on:
+  push:
+    branches: [ci/classic-101]
+permissions:
+  contents: read
+concurrency:
+  group: flypin-parity-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  FLYPIN_VERSION: '0.0.16'
+  FLYPIN_BUILD_ONLY: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+    name: ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble native unsigned packages
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
+      - name: Build isolated interaction target
+        if: always() && !cancelled()
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
+            -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          mkdir -p artifacts/parity
+          git rev-parse HEAD > artifacts/parity/revision.txt
+      - name: Check Mac windows and selection delivery
+        if: always() && !cancelled() && runner.os == 'macOS'
+        run: dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$PWD/artifacts/parity/$RID"
+      - name: Check X11 windows and selection delivery
+        if: always() && !cancelled() && runner.os == 'Linux'
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
+            dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$PWD/artifacts/parity/x11"
+      - name: Check Wayland window layout in Weston
+        if: always() && !cancelled() && runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          unset DISPLAY
+          export WAYLAND_DISPLAY=flypin-check
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston.log" &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true' EXIT
+          for step in {1..80}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          dbus-run-session -- dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$PWD/artifacts/parity/wayland"
+      - name: Keep native evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: classic-proof-${{ matrix.rid }}
+          path: |
+            artifacts/parity/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
+          retention-days: 7
+      - name: Keep unsigned packages for testing
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: classic-build-${{ matrix.rid }}
+          path: artifacts/ci-desktop/${{ matrix.rid }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3

@@ -12,9 +12,8 @@ public partial class SaveWindow
 {
     private static FilePickerFileType SettingsFileType => new("FlyPin 设置") { Patterns = ["*.xml"] };
 
-    private static async Task<string> ExportSettings(Window owner)
+    private static async Task<string> ExportSettings(Window owner, byte[] xml)
     {
-        byte[] xml = await Task.Run(() => SettingsExport.Create(Portable.Data));
         using var selected = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "导出常用设置", DefaultExtension = "xml", SuggestedFileName = "FlyPin-settings.xml",
@@ -134,46 +133,4 @@ public partial class SaveWindow
         return string.Join("\n", lines);
     }
 
-    private async Task<string> ImportSettings(Window owner, bool defaults)
-    {
-        var transfer = new ProfileTransfer(Portable.Data);
-        if (transfer.Pending) return "已有待办，请先在“管理导入”中取消，或重启应用待办。";
-        string title = defaults ? "恢复常用设置默认值" : "导入常用设置";
-        using var selected = defaults ? null : (await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = title, FileTypeFilter = [SettingsFileType], AllowMultiple = false
-        })).FirstOrDefault();
-        if (!defaults && selected == null) return "";
-        using var draft = transfer.Begin();
-        // Every new draft starts empty. Read first-run defaults through exactly the
-        // same projection as export, before any files are written to the draft.
-        using Stream input = defaults ? new MemoryStream(SettingsExport.Create(draft.Staging)) :
-            await selected!.OpenReadAsync();
-        string details = await Task.Run(() => PrepareSettingsPreview(draft, input));
-        if (draft.Count == 0) return "常用设置相同，无需修改。";
-        if (!owner.IsVisible || closed) return "";
-        var cancel = new Button { Content = "取消", IsDefault = true, IsCancel = true };
-        var apply = new Button { Content = "下次启动时应用" };
-        apply.Classes.Add("accent");
-        var changes = new ScrollViewer { Content = new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap } };
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 10, Children = { cancel, apply } };
-        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Text = $"将更改 {draft.Count} 项配置。请核对快捷键和目录。原设置会先备份，可在“管理导入”中撤销最近一次导入。" };
-        Grid.SetRow(changes, 1);
-        Grid.SetRow(footer, 2);
-        var dialog = new Window
-        {
-            Title = title, Width = 540, Height = 480, MinWidth = 380, MinHeight = 315,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 16,
-                Margin = new(22), Children = { hint, changes, footer } }
-        };
-        cancel.Click += (_, _) => dialog.Close(false);
-        apply.Click += (_, _) => dialog.Close(true);
-        dialog.Opened += (_, _) => cancel.Focus();
-        if (!await ShowSettingsDialog(dialog, owner) || closed || !owner.IsVisible) return "";
-        draft.Queue();
-        return "已保存待办。退出并重新打开 FlyPin 生效。";
-    }
 }

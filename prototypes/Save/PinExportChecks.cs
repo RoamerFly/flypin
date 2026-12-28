@@ -29,9 +29,8 @@ internal sealed partial class PinWindow
 
     internal void ClickOutput(string title)
     {
-        var menu = ((Border)Content!).ContextMenu!.ItemsSource!.Cast<MenuItem>()
-            .Single(item => item.Header as string == "保存图片");
-        menu.Items.Cast<MenuItem>().Single(item => item.Header as string == title)
+        var menu = ((Border)Content!).ContextMenu!.ItemsSource!.OfType<MenuItem>().ToArray();
+        menu.Concat(menu.SelectMany(m => m.Items.OfType<MenuItem>())).Single(item => item.Header as string == title)
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
 }
@@ -75,10 +74,10 @@ public partial class SaveWindow
         byte[] initial = pin.Png();
         Task Export(string title,string name,bool cancel = false) =>
             CheckExport(pin,output,title,name,timeout.Token,cancel);
-        await Export("当前视图另存为…","cancel",true);
+        await Export("当前图像另存为…","cancel",true);
         pin.VerifyOutputFixture();
         await Export("原图另存为…","pin-original");
-        await Export("当前视图另存为…","pin-view");
+        await Export("当前图像另存为…","pin-view");
         await Export("保存可编辑副本…","pin-layers.flypin");
         pin.Close();
         string path = Path.Combine(output,"pin-layers.flypin");

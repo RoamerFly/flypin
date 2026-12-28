@@ -11,10 +11,59 @@ internal sealed partial class PinWindow
     internal string[] Groups { get; private set; }=[];
     internal bool GroupHidden { get; private set; }
     internal Action? ManageGroups;
-    private readonly MenuItem solo = new() { Header = "单独显示这张贴图", InputGesture = new KeyGesture(Key.V) };
+    private readonly MenuItem solo = new() { Header = "隐藏其他贴图", InputGesture = new KeyGesture(Key.V),
+        ToggleType = MenuItemToggleType.CheckBox };
+    private readonly MenuItem groupsItem = new() { Header = "移动到贴图组" };
     internal bool CanHideForSolo => !IsLive && !waitingForLive && !Editing && cropping == null &&
         IsEnabled && !OwnedWindows.Any(w => w.IsVisible);
-    internal void SetSoloAction(bool active) => solo.Header = active ? "恢复此前可见的贴图" : "单独显示这张贴图";
+    internal void SetSoloAction(bool active) => solo.IsChecked = active;
+
+    private void PopulateGroups()
+    {
+        if (SessionOwner is not { } owner) return;
+        solo.IsChecked = owner.IsSoloPin(this);
+        groupsItem.Items.Clear();
+        var create = new MenuItem { Header = "新建贴图组…" };
+        create.Click += async (_,_) =>
+        {
+            try
+            {
+                var name = new TextBox { MaxLength = 40, PlaceholderText = "组名" };
+                var cancel = new Button { Content = "取消", IsCancel = true };
+                var ok = new Button { Content = "确定", IsDefault = true, Classes = { "accent" } };
+                var dialog = new Window { Title = "新建贴图组", Width = 340, SizeToContent = SizeToContent.Height,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner, Topmost = Topmost, CanResize = false,
+                    Content = new StackPanel { Margin = new(16), Spacing = 10, Children = {
+                        name, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                            Spacing = 8, Children = { cancel, ok } }
+                    } } };
+                dialog.Opened += (_,_) => name.Focus();
+                cancel.Click += (_,_) => dialog.Close(false);
+                ok.Click += (_,_) => dialog.Close(true);
+                if (!await owner.ShowSettingsDialog(dialog,this) || exiting) return;
+                string value = name.Text?.Trim() ?? "";
+                if (!GroupName(value)) { report("请输入 1–40 个字符的组名。"); return; }
+                if (owner.PinGroupNames().Contains(value)) { report("这个组名已经存在。"); return; }
+                owner.MoveToGroup(this,value);
+            }
+            catch (Exception error) { report(error.Message); }
+        };
+        var clear = new MenuItem { Header = "移出所有组", IsEnabled = Groups.Length > 0 };
+        clear.Click += (_,_) => owner.MoveToGroup(this,null);
+        groupsItem.Items.Add(create);
+        groupsItem.Items.Add(clear);
+        foreach (var name in owner.PinGroupNames())
+        {
+            var target = new MenuItem { Header = name, ToggleType = MenuItemToggleType.CheckBox,
+                IsChecked = Groups.Contains(name) };
+            target.Click += (_,_) => owner.MoveToGroup(this,name);
+            groupsItem.Items.Add(target);
+        }
+        groupsItem.Items.Add(new Separator());
+        var manage = new MenuItem { Header = "管理贴图组…", InputGesture = new KeyGesture(Key.G,KeyModifiers.Control) };
+        manage.Click += (_,_) => ManageGroups?.Invoke();
+        groupsItem.Items.Add(manage);
+    }
 
     internal void ShowAtSavedPosition(int index)
     {
@@ -64,6 +113,15 @@ public partial class SaveWindow
     private Action? refreshGroups;
     private PinWindow? soloPin;
     private readonly HashSet<PinWindow> soloHidden = [];
+
+    internal bool IsSoloPin(PinWindow pin) => soloPin == pin;
+    internal IEnumerable<string> PinGroupNames() => pins.SelectMany(p => p.Groups).Distinct().Order();
+    internal void MoveToGroup(PinWindow pin, string? name)
+    {
+        if (!pins.Contains(pin)) return;
+        pin.ChangeGroups(name == null ? [] : [name]);
+        refreshGroups?.Invoke();
+    }
 
     // Temporary isolation must not become the saved group visibility. Restore
     // only windows actually hidden by V, never ones already hidden by a group.
@@ -193,7 +251,7 @@ public partial class SaveWindow
             foreach (var pin in pins)
             {
                 var row=Bar();
-                var visible=new CheckBox { Content=$"{pins.IndexOf(pin)+1} · {pin.GroupTitle}",IsChecked=pin.IsVisible,Width=238 };
+                var visible=new CheckBox { Content=$"{pins.IndexOf(pin)+1} · {pin.DisplayTitle}",IsChecked=pin.IsVisible,Width=238 };
                 visible.IsCheckedChanged+=(_,_)=>{
                     try
                     {
@@ -260,7 +318,7 @@ public partial class SaveWindow
         };
         dialog.Closed+=(_,_)=>{ groupWindow=null; refreshGroups=null; };
         Refresh();
-        dialog.Show(this);
+        if (IsVisible) dialog.Show(this); else dialog.Show();
         groupWindow=dialog;
         refreshGroups=Refresh;
         name.Focus();

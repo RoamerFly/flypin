@@ -10,13 +10,15 @@ internal sealed partial class PinWindow
 {
     private const int MaxTitle = 96;
     private string? customTitle;
-    private double normalOpacity = 1;
-    private bool locked, shadowEnabled, throughPreference;
+    private double normalOpacity = 1, defaultOpacity = 1;
+    private bool locked, shadowEnabled = true, throughPreference, doubleClickCloses = true;
+    internal string DisplayTitle => customTitle ?? GroupTitle;
+    private readonly MenuItem topItem = new() { Header = "窗口置顶", InputGesture = new KeyGesture(Key.T),
+        ToggleType = MenuItemToggleType.CheckBox, IsChecked = true };
     private int ShadowPadding => shadowEnabled ? 8 : 0;
     private readonly MenuItem pass = new() { Header = "鼠标穿透", InputGesture = new KeyGesture(Key.P) };
-    private readonly MenuItem close = new() { Header = "关闭贴图" };
+    private readonly MenuItem close = new() { Header = "关闭", InputGesture = new KeyGesture(Key.Escape) };
     private readonly MenuItem lockItem = new() { Header = "锁定", InputGesture = new KeyGesture(Key.L) };
-    private readonly MenuItem appearance = new() { Header = "贴图外观" };
     private readonly MenuItem opacityItem = new() { Header = "不透明度 100%" };
     private readonly MenuItem shadowItem = new() { Header = "开启阴影", InputGesture = new KeyGesture(Key.Y) };
 
@@ -32,7 +34,18 @@ internal sealed partial class PinWindow
 
     private Layout CurrentLayout(PixelPoint point) => new(point.X, point.Y, zoom, selected,
         animation != null && paused ? frame : null, effects, Groups, GroupHidden, customTitle,
-        normalOpacity, locked, shadowEnabled, throughPreference);
+        normalOpacity, locked, shadowEnabled, throughPreference, Topmost);
+
+    internal void ApplyPreferences(PinSessionSettings settings)
+    {
+        doubleClickCloses = settings.DoubleClickCloses;
+        if (defaultOpacity != settings.PinOpacity / 100d)
+        {
+            defaultOpacity = settings.PinOpacity / 100d;
+            originalView = null;
+            ChangeOpacity(defaultOpacity);
+        }
+    }
 
     private void RestoreAppearance(Layout layout)
     {
@@ -40,6 +53,7 @@ internal sealed partial class PinWindow
         normalOpacity = NormalOpacity(layout.Opacity);
         locked = layout.Locked;
         shadowEnabled = layout.Shadow;
+        Topmost = layout.TopMost;
         // Never silently make a restored pin unclickable. Keep a one-click
         // resume entry until the user enables pass-through or chooses Recover.
         throughPreference = layout.Through;
@@ -52,13 +66,14 @@ internal sealed partial class PinWindow
         // GNOME/KWin identify an individual pin using its original opaque title.
         if (!DesktopCapture.UsesPortal)
             Title = customTitle == null ? "FlyPin 贴图" : "FlyPin 贴图 · " + customTitle;
-        appearance.Header = customTitle == null ? "贴图外观" : "贴图外观 · " + customTitle;
-        lockItem.Header = locked ? "解除锁定" : "锁定";
+        lockItem.IsChecked = locked;
+        topItem.IsChecked = Topmost;
         close.IsEnabled = !locked;
         pass.Header = throughPreference && IsHitTestVisible ? "恢复上次鼠标穿透" : "鼠标穿透";
-        shadowItem.Header = shadowEnabled ? "关闭阴影" : "开启阴影";
+        shadowItem.Header = "窗口阴影";
+        shadowItem.IsChecked = shadowEnabled;
         opacityItem.Header = $"不透明度 {normalOpacity:P0}";
-        Opacity = IsHitTestVisible ? normalOpacity : Math.Min(.8, normalOpacity);
+        Opacity = IsHitTestVisible ? normalOpacity : Math.Min(.5, normalOpacity);
         if (Content is Border border)
         {
             border.Margin = new Thickness(ShadowPadding);
@@ -68,10 +83,12 @@ internal sealed partial class PinWindow
         }
     }
 
-    private void AddAppearance(List<MenuItem> menu)
+    private void AddAppearance(List<MenuItem> menu, MenuItem more)
     {
         var rename = new MenuItem { Header = "设置标题…", InputGesture = new KeyGesture(Key.F2) };
         rename.Click += (_, _) => RenamePin();
+        lockItem.ToggleType = shadowItem.ToggleType = MenuItemToggleType.CheckBox;
+        topItem.Click += (_, _) => ToggleTop();
         lockItem.Click += (_, _) => ToggleLock();
         shadowItem.Click += (_, _) => ToggleShadow();
         foreach (int n in new[] { 100, 90, 80, 70, 60, 50, 40, 30, 20, 10 })
@@ -80,17 +97,23 @@ internal sealed partial class PinWindow
             choice.Click += (_, _) => ChangeOpacity(n / 100d);
             opacityItem.Items.Add(choice);
         }
-        appearance.Items.Add(rename);
-        appearance.Items.Add(opacityItem);
-        appearance.Items.Add(shadowItem);
-        menu.Add(appearance);
-        menu.Add(lockItem);
+        more.Items.Add(opacityItem);
+        menu.AddRange([shadowItem, topItem, solo, groupsItem]);
+        if (cropMenu != null) menu.Add(cropMenu);
+        menu.AddRange([rename,lockItem]);
     }
 
     // The image view, file card and text card all start moves from their own headers.
     private new void BeginMoveDrag(PointerPressedEventArgs e)
     {
-        if (!locked) base.BeginMoveDrag(e);
+        if (locked || e.Handled) return;
+        if (e.ClickCount == 2)
+        {
+            e.Handled = true;
+            if (doubleClickCloses) Close();
+            return;
+        }
+        base.BeginMoveDrag(e);
     }
 
     private bool AppearanceKey(KeyEventArgs e)
@@ -101,8 +124,20 @@ internal sealed partial class PinWindow
             case Key.F2: RenamePin(); return true;
             case Key.L: ToggleLock(); return true;
             case Key.Y: ToggleShadow(); return true;
+            case Key.T: ToggleTop(); return true;
+            case Key.Left or Key.Right or Key.Up or Key.Down when paths == null:
+                if (!locked) Position = new PixelPoint(Position.X + (e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0),
+                    Position.Y + (e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0));
+                return true;
             default: return false;
         }
+    }
+
+    private void ToggleTop()
+    {
+        Topmost = !Topmost;
+        topItem.IsChecked = Topmost;
+        SaveLayout();
     }
 
     private void ToggleLock()
@@ -153,7 +188,8 @@ internal sealed partial class PinWindow
             dialog.Opened += (_, _) => { field.Focus(); field.SelectAll(); };
             save.Click += (_, _) => dialog.Close(true);
             cancel.Click += (_, _) => dialog.Close(false);
-            if (!await dialog.ShowDialog<bool>(this) || exiting) return;
+            bool accepted = SessionOwner is { } editor ? await editor.ShowSettingsDialog(dialog,this) : await dialog.ShowDialog<bool>(this);
+            if (!accepted || exiting) return;
             customTitle = CleanTitle(field.Text);
             RefreshAppearance();
             SaveLayout();

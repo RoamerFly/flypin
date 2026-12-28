@@ -291,6 +291,7 @@ public partial class SaveWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            ResetWorkbenchReview();
             selectionOcr?.Cancel();
             opening?.Cancel();
             rendering?.Cancel();
@@ -430,6 +431,7 @@ public partial class SaveWindow : Window
             entries.Add(item);
         }
         Recent.ItemsSource = entries;
+        UpdatePlaceButtons();
         UpdateFavorite();
     }
 
@@ -605,15 +607,14 @@ public partial class SaveWindow : Window
     {
         if (questions == null)
         {
-            questions = new QuestionWindow(this);
-            questions.Closed += (_, _) => questions = null;
-            questions.Show();
+            ShowQuestions();
         }
         else if (HasWaylandWindow)
         {
             RestoreWaylandWindow(questions);
             return;
         }
+        if (questions == null) return;
         if (questions.WindowState == WindowState.Minimized) questions.WindowState = WindowState.Normal;
         questions.Activate();
     }
@@ -656,7 +657,7 @@ public partial class SaveWindow : Window
             if (capture && !delayed && !copyOnly && horizontal == null) pushLayer?.Invoke();
             return;
         }
-        if (capture && !delayed && !copyOnly && horizontal == null && questions is { IsActive: true })
+        if (capture && !delayed && !copyOnly && horizontal == null && questions is { IsVisible: true })
         {
             questions.CaptureNext();
             return;
@@ -668,10 +669,9 @@ public partial class SaveWindow : Window
         }
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         if (!capture) { Show(); Activate(); return; }
-        if (delayed && !IsVisible) Show();
         try { await Capture(horizontal: horizontal, delayed: delayed, copyOnly: copyOnly); }
         catch (OperationCanceledException) { Report("截图已超时，请重试。"); }
-        catch (Exception ex) { Report(ex.Message); }
+        catch (Exception ex) { ShowDesktopError(ex.Message); }
     }
 
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
@@ -682,7 +682,10 @@ public partial class SaveWindow : Window
         selectionOcr?.Cancel();
         using var selection = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         pendingSelection = selection;
-        RegionAction? followUp = null;
+        bool restore = IsVisible;
+        var previousFocus = restore ? FocusManager?.GetFocusedElement() : null;
+        SKBitmap? refreshedFrame = null;
+        SelectionDelivery? delivery = null;
         capturing = true;
         try
         {
@@ -699,7 +702,8 @@ public partial class SaveWindow : Window
             var sourceArea = plan?.Source(displays,current,ReviewAnchor.CurrentBackend);
             bool multiple = displays.Length > 1 && fixture == null && select == null;
             bool allowCombined = multiple && !OperatingSystem.IsMacOS() && !record && horizontal == null;
-            bool combined = false;
+            bool combined = allowCombined && plan == null && !DesktopCapture.UsesPortal &&
+                review == null && attachment == null;
             if (IsVisible) Hide();
             while (!closed)
             {
@@ -729,7 +733,12 @@ public partial class SaveWindow : Window
                 using var layers = !record && horizontal == null && plan == null && review == null
                     ? new RegionPicker.Layers(command => pushLayer = command) : null;
                 bool quick = false;
+                PinMark[] annotations = [];
                 RegionAction? selectedAction = null;
+                bool ordinary = !record && horizontal == null && !copyOnly && review == null
+                    && request?.Direct != true && select == null && fixture == null;
+                refreshedFrame?.Dispose();
+                refreshedFrame = null;
                 var region = request?.Direct == true ? initial :
                     review?.Fixed is { } anchor ? DesktopCapture.UsesPortal
                         ? await RegionPicker.ConfirmPortal(frame,display,anchor,picker.Token)
@@ -739,8 +748,11 @@ public partial class SaveWindow : Window
                     !record && horizontal == null && plan == null ? value => shape = value : null,
                     !record && horizontal == null && cast == null && plan == null ? area : null, initial,plan?.LockRatio == true,layers,
                     layers != null && attachment == null ? () => quick = true : null,
-                    action: layers != null && attachment == null && !copyOnly && request == null
-                        ? value => selectedAction = value : null)
+                    action: ordinary ? value => selectedAction = value : null,
+                    annotated: ordinary ? value => annotations = value : null,
+                    primary: attachment != null ? RegionAction.Ask : RegionAction.Copy,
+                    refreshed: ordinary && cast == null && !DesktopCapture.UsesPortal ?
+                        value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
@@ -760,25 +772,39 @@ public partial class SaveWindow : Window
                 if (region is PixelRect mediaBox && selectedAction is RegionAction media &&
                     RegionToolbarSettings.RequiresMedia(media))
                 {
-                    if (combined || shape != null || layers?.Selected != null || cast != null ||
+                    if (shape != null || layers?.Selected != null || cast != null ||
                         attachment != null || review != null || record || horizontal != null)
                         throw new IOException("请在单个屏幕的首层截图中选择矩形选区。");
-                    await CaptureMediaSelection(media, frame, area, mediaBox, display, displays, space, selection.Token);
+                    var firstFrame = refreshedFrame ?? frame;
+                    if (combined)
+                    {
+                        var actual = new PixelRect(area.X + mediaBox.X, area.Y + mediaBox.Y, mediaBox.Width, mediaBox.Height);
+                        var monitor = displays.FirstOrDefault(m => m.Intersect(actual) == actual);
+                        if (monitor.Width == 0) throw new IOException("长截图和录屏的选区需要位于同一屏幕。");
+                        var local = new PixelRect(actual.X - monitor.X, actual.Y - monitor.Y, actual.Width, actual.Height);
+                        using var screenFrame = new SKBitmap();
+                        if (!firstFrame.ExtractSubset(screenFrame, SKRectI.Create(monitor.X-area.X,monitor.Y-area.Y,
+                            monitor.Width,monitor.Height))) throw new IOException("无法读取选区所在屏幕。");
+                        await CaptureMediaSelection(media, screenFrame, monitor, local, monitor, displays,
+                            new RegionSpace(monitor,monitor.Size,displays,ReviewAnchor.CurrentBackend), selection.Token);
+                    }
+                    else await CaptureMediaSelection(media, firstFrame, area, mediaBox, display, displays, space, selection.Token);
                     return;
                 }
                 pendingSelection = null;
                 if (region is PixelRect r && !closed)
                 {
-                    var selectedFrame = layers?.Selected ?? frame;
-                    if (attachment == null && review == null)
+                    var selectedFrame = layers?.Selected ?? refreshedFrame ?? frame;
+                    if (ordinary && selectedAction == null && !quick)
+                        selectedAction = attachment == null ? RegionAction.Copy : RegionAction.Ask;
+                    if (review == null && (attachment == null || selectedAction != RegionAction.Ask))
                     {
                         if (plan != null && space != null && space.Local(space.Entry(r)) == null)
                             throw new IOException("选区包含屏幕之间的空隙，请重新定位。");
                         await UseSelection(selectedFrame, area, r, horizontal, record, cast, space: space,
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
-                            directAction: selectedAction);
-                        followUp = selectedAction;
+                            directAction: selectedAction, marks: annotations, deliver: result => delivery = result);
                     }
                     else
                     {
@@ -788,8 +814,8 @@ public partial class SaveWindow : Window
                         if (review != null) await Task.Run(() => review.Capture(part, area, size, r, shape: shape), selection.Token);
                         else
                         {
-                            using var masked = shape?.Apply(part);
-                            attachment!(masked ?? part);
+                            using var rendered = RenderSelectedPixels(part, shape, annotations);
+                            attachment!(rendered);
                         }
                     }
                 }
@@ -799,53 +825,30 @@ public partial class SaveWindow : Window
         catch (OperationCanceledException) when (selection.IsCancellationRequested) { }
         finally
         {
+            refreshedFrame?.Dispose();
             pendingSelection = null;
             capturing = false;
-            if (exitAfterSelection && !closed) Close();
-            else if (!closed)
+            using (delivery)
             {
-                Show();
-                Activate();
-                if (!selection.IsCancellationRequested && followUp is RegionAction action)
-                    OpenSelectionAction(action);
+                if (exitAfterSelection && !closed) Close();
+                else if (!closed)
+                {
+                    if (restore && !IsVisible)
+                    {
+                        Show();
+                        Activate();
+                        previousFocus?.Focus();
+                    }
+                    if (!selection.IsCancellationRequested && delivery != null)
+                        await DeliverSelection(delivery);
+                }
             }
         }
-    }
-
-    // Follow-ups need a visible owner and a released selection. Use the new
-    // pixels directly: the scaled export preview may still be rendering.
-    private void OpenSelectionAction(RegionAction action)
-    {
-        if (source == null) return;
-        try
-        {
-            if (action == RegionAction.Ocr) ReadSelectionText();
-            else if (action == RegionAction.Translate) TranslateImage(null, new RoutedEventArgs());
-            else if (action == RegionAction.Ask)
-            {
-                // A new question window adds CurrentPixels in its constructor.
-                // An existing window must keep the current draft and its attachments.
-                questions?.AttachSelection(source);
-                AskImage(null, new RoutedEventArgs());
-            }
-            else if (action is RegionAction.Pin or RegionAction.Annotate)
-            {
-                var image = CopyPreview(source);
-                PinWindow pin;
-                try { pin = new PinWindow(image, Report); }
-                catch { image.Dispose(); throw; }
-                pin.Archive = currentArchive;
-                AddPin(pin);
-                if (action == RegionAction.Pin) ArchiveCurrent(ArchiveTrigger.Pin);
-                if (action == RegionAction.Annotate) pin.BeginAnnotation();
-            }
-        }
-        catch (Exception error) { Report("已保留截图。" + error.Message); }
     }
 
     private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record, WindowCast? cast, bool windowsPattern = false,
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
-        RegionAction? directAction = null)
+        RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null)
     {
         if (record)
         {
@@ -880,7 +883,7 @@ public partial class SaveWindow : Window
         }
         else
         {
-            captured = shape?.Apply(part) ?? part.Copy() ?? throw new IOException("无法复制截图。");
+            captured = RenderSelectedPixels(part, shape, marks ?? []);
             var frameSize = new PixelSize(frame.Width, frame.Height);
             if (!nested) anchor = new ReviewAnchor(ReviewAnchor.ImageArea(area,frameSize),frameSize,r,
                 ReviewAnchor.CurrentBackend,shape?.Encode());
@@ -896,15 +899,10 @@ public partial class SaveWindow : Window
         if (closed) { captured.Dispose(); return; }
         if (quick)
         {
-            Show();
             using (captured)
             {
                 archive?.Save(ArchiveTrigger.Save, captured);
-                if (!await QuickWrite(this,captured,new(captured.Width,captured.Height,0,"",92,false,true)) && !closed)
-                {
-                    SetSource(captured.Copy(), anchor: anchor);
-                    currentArchive = archive;
-                }
+                await QuickWrite(this,captured,new(captured.Width,captured.Height,0,"",92,false,true));
             }
             return;
         }
@@ -919,7 +917,24 @@ public partial class SaveWindow : Window
             Report("已复制截图。" + warning);
             return;
         }
+        if (directAction is RegionAction action && deliver != null)
+        {
+            // Keep a separate document until the caller has released the selection.
+            // Copy, print and export must never replace a workbench draft.
+            try
+            {
+                PinMark[] layers = shape == null && marks is { Length: > 0 } && marks.All(m => m.Valid(r.Size))
+                    ? marks : [];
+                var position = SelectionBounds(area, new PixelSize(frame.Width, frame.Height), r);
+                var raw = layers.Length == 0 ? null : part.Copy() ?? throw new IOException("无法复制标注原图。");
+                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor));
+            }
+            catch { captured.Dispose(); throw; }
+            if (warning != null) Report(warning);
+            return;
+        }
         SetSource(captured, horizontal, anchor);
+        if (horizontal.HasValue && !IsVisible && !closed) Show();
         currentArchive = archive;
         if (directAction is null or RegionAction.Edit) archive?.Save(ArchiveTrigger.Edit, captured);
         Stem.Text = "FlyPin_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
@@ -973,6 +988,7 @@ public partial class SaveWindow : Window
 
     private void SetSource(SKBitmap bitmap, bool? horizontal = null, ReviewAnchor? anchor = null)
     {
+        ResetWorkbenchReview();
         selectionOcr?.Cancel();
         currentArchive = null;
         opening?.Cancel();
@@ -992,6 +1008,7 @@ public partial class SaveWindow : Window
         // Edits replace the source. Let Skia share its pixels with read-only images.
         bitmap.SetImmutable();
         source = bitmap;
+        if (workbenchNote != null) workbenchNote.Text = "";
         editorAnchor = anchor;
         scrollAxis = horizontal;
         Info.Text = $"原图   {source.Width} × {source.Height} px";
@@ -1192,7 +1209,11 @@ public partial class SaveWindow : Window
         return export.Path;
     }
 
-    private async void SaveImage(object? sender, RoutedEventArgs e) => await SaveImageAsync();
+    private async void SaveImage(object? sender, RoutedEventArgs e)
+    {
+        if (workbench) ExportWorkbench();
+        else await SaveImageAsync();
+    }
 
     private async Task SaveImageAsync(Func<string,bool>? probe = null)
     {

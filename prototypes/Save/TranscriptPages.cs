@@ -32,6 +32,7 @@ public partial class QuestionWindow
 
     private void ResetTranscript()
     {
+        Transcript.Reset();
         pages.Clear();
         pages.Add(committedTail = "");
         committedPages = 1;
@@ -40,6 +41,7 @@ public partial class QuestionWindow
 
     private void DisplayTurn(string turn, bool commit = false)
     {
+        Transcript.Update(turn, commit);
         bool follow = page == pages.Count - 1;
         pages.RemoveRange(committedPages - 1, pages.Count - committedPages + 1);
         string text = committedTail + turn;
@@ -63,14 +65,13 @@ public partial class QuestionWindow
     {
         page = index;
         string text = pages[page];
-        if (Transcript.Text != text || bottom && Transcript.CaretIndex != text.Length)
-        {
-            Transcript.Text = text;
-            Transcript.CaretIndex = bottom ? text.Length : 0;
-        }
+        long start = 0;
+        for (int i = 0; i < page; i++) start += pages[i].Length;
+        Transcript.ShowText(text, start, bottom);
+        Latest.IsVisible = text.Length > 0;
         PageBar.IsVisible = pages.Count > 1;
         Earlier.IsEnabled = page > 0;
-        Latest.IsEnabled = Later.IsEnabled = page + 1 < pages.Count;
+        Later.IsEnabled = page + 1 < pages.Count;
         PageNumber.Text = $"{page + 1} / {pages.Count}";
     }
 

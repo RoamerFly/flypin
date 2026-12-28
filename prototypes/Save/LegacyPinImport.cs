@@ -149,7 +149,7 @@ internal sealed partial class PinWindow
             var layout = new Layout((int?)bounds?.Element("X") ?? 0, (int?)bounds?.Element("Y") ?? 0,
                 scale, selectedFile, pausedFrame, transform, groups, !Flag("Visible", true),
                 CleanTitle((string?)record.Element("Title")), NormalOpacity((double?)record.Element("Opacity") ?? 1),
-                Flag("Locked"), Flag("Shadow", true), Flag("Through"));
+                Flag("Locked"), Flag("Shadow", true), Flag("Through"), Flag("TopMost", true));
             if (closed) layout = layout with { GroupHidden = false, Scale = Math.Min(8, scale),
                 Effects = extension is ".text" or ".files" ? default : transform };
             var metadata = JsonSerializer.SerializeToUtf8Bytes(layout);

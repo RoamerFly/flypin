@@ -16,6 +16,7 @@ public partial class SaveWindow
     private bool HandleOutputShortcut(KeyEventArgs e)
     {
         if (e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta)) return false;
+        if (workbenchNote?.IsKeyboardFocusWithin == true && e.Key is Key.C or Key.V) return false;
         if (e.Key is Key.C or Key.V && (e.Source is TextBox || Folder.IsKeyboardFocusWithin ||
             Stem.IsKeyboardFocusWithin || PixelsWide.IsKeyboardFocusWithin ||
             PixelsHigh.IsKeyboardFocusWithin || JpegQuality.IsKeyboardFocusWithin)) return false;

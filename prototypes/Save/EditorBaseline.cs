@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Interactivity;
+using SkiaSharp;
 using System.Xml.Linq;
 
 namespace FlyPin.Desktop;
@@ -8,6 +10,113 @@ public partial class SaveWindow
     private ReviewAnchor? editorAnchor;
     private bool savingBaseline;
     private Action<LegacyReview>? baselineAdded;
+    private bool baselineStored;
+    private byte[]? workbenchAfter;
+    private DateTime? repeatedAt;
+    private DateTime? baselineTime;
+    private long reviewGeneration;
+
+    private void ResetWorkbenchReview()
+    {
+        reviewGeneration++;
+        baselineStored = false;
+        workbenchAfter = null;
+        baselineTime = repeatedAt = null;
+        CloseComparison();
+    }
+
+    private async Task LoadReviewInWorkbench(LegacyReview item, CancellationToken stop)
+    {
+        if (savingBaseline || capturing || editingInk || pastingImage || loadingImage || savingImage || closed)
+            throw new IOException("请先完成当前编辑。");
+        long generation = reviewGeneration;
+        var (seed,marks,after) = await Task.Run(item.WorkbenchData, stop);
+        stop.ThrowIfCancellationRequested();
+        using var image = await Task.Run(() => SKBitmap.Decode(seed.Baseline) ??
+            throw new IOException("无法读取基准图片。"),stop);
+        using var display = marks.Length == 0 ? null : await Task.Run(() => EditorInkRenderer.Render(image,marks),stop);
+        stop.ThrowIfCancellationRequested();
+        if (closed || generation != reviewGeneration || capturing || savingImage || editingInk)
+            throw new IOException("工作台内容已变化，请重新选择截图。");
+        ReviewAnchor? anchor = null;
+        try { anchor = ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas); }
+        catch (IOException) { } // A foreign monitor layout must not prevent opening the pixels.
+        LoadSelection(display ?? image, display == null ? null : image, marks, null, anchor);
+        if (workbenchNote != null) workbenchNote.Text = item.Note;
+        baselineStored = item.Path == LegacyReview.BaselinePath;
+        workbenchAfter = after;
+        repeatedAt = (DateTime?)seed.Info.Element("Repeated");
+        baselineTime = (DateTime?)seed.Info.Element("Captured");
+        ActivateEditor(false);
+        Report(baselineStored ? "已打开本机保存的基准。" : "已打开截图。");
+        if (after != null) await ShowComparison(seed.Baseline,after,marks,stop);
+    }
+
+    private async void OpenLastBaseline()
+    {
+        try
+        {
+            if (!File.Exists(LegacyReview.BaselinePath)) { Report("还没有保存的基准。"); return; }
+            await LoadReviewInWorkbench(LegacyReview.Inspect(LegacyReview.BaselinePath),CancellationToken.None);
+        }
+        catch (Exception error) { if (!closed) Report("无法打开本机基准。" + error.Message); }
+    }
+
+    private async Task<(ReviewSeed Seed,PinMark[] Marks)> BuildWorkbenchSeed(string note)
+    {
+        if (source == null || suspended != null || CropLayer.IsVisible)
+            throw new IOException("请先返回当前视图并完成裁剪。");
+        // A crop must not silently store pixels outside its bounds. Preserve
+        // layers only in the original coordinate system.
+        bool editable = rawCrop == null && rotation == 0 && !flipX && !flipY;
+        var marks = editable ? editorMarks.ToArray() : [];
+        using var pixels = editable ? HoldPixels(uncropped ?? source) :
+            CurrentPixels() ?? throw new IOException("无法读取当前视图。");
+        PinWindow.CheckInkSize(marks);
+        var info = new XElement("ReviewInfo", new XElement("Captured", baselineTime ?? DateTime.Now),
+            new XElement("Note",note),new XElement("Marks",marks.Select(LegacyReview.WriteMark)));
+        if (CurrentReviewAnchor() is { } anchor) info.AddFirst(anchor.Xml());
+        if (repeatedAt != null) info.Add(new XElement("Repeated",repeatedAt));
+        var bytes = await Task.Run(() => EditorInkRenderer.Png(pixels));
+        return (new(info,bytes,new PixelSize(pixels.Width,pixels.Height)),marks);
+    }
+
+    private void RetakeOriginal() => RetakeWorkbench(true);
+    private void RelocateRetake() => RetakeWorkbench(false);
+
+    private async void RetakeWorkbench(bool samePlace)
+    {
+        if (closed || savingBaseline || capturing || editingInk || loadingImage || savingImage || source == null) return;
+        savingBaseline = true;
+        var previous = source;
+        try
+        {
+            var (seed, marks) = await BuildWorkbenchSeed(workbenchNote?.Text ?? "");
+            if (source != previous || closed || capturing) return;
+            var anchor = samePlace ? ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas) : null;
+            var shot = new ReviewCapture(seed,anchor);
+            await Capture(review:shot);
+            if (source != previous || closed) return;
+            if (shot.Png == null) { Report("已取消复拍。"); return; }
+            if (shot.Resized) throw new IOException($"请重新框选 {seed.Size.Width} × {seed.Size.Height} px 的区域，复拍尺寸需与基准一致。");
+            editorAnchor = shot.Anchor;
+            workbenchAfter = shot.Png;
+            repeatedAt = shot.Taken;
+            seed.Info.Elements("Anchor").Remove();
+            seed.Info.AddFirst(shot.Anchor!.Xml());
+            seed.Info.SetElementValue("Repeated",shot.Taken);
+            if (baselineStored)
+            {
+                pendingArchives++;
+                try { await Task.Run(() => LegacyReview.SaveBaseline(seed,shot.Png,CancellationToken.None)); }
+                finally { FinishArchive(); }
+            }
+            if (source == previous && !closed) await ShowComparison(seed.Baseline,shot.Png,marks,CancellationToken.None);
+        }
+        catch (OperationCanceledException) { if (!closed) Report("复拍已取消或超时。"); }
+        catch (Exception error) { if (!closed) Report("复拍失败。" + error.Message); }
+        finally { savingBaseline = false; }
+    }
 
     private async void SaveEditorBaseline(object? sender, RoutedEventArgs args)
     {
@@ -20,7 +129,7 @@ public partial class SaveWindow
         {
             var previous = source;
             var anchor = CurrentReviewAnchor();
-            var note = await AskBaselineNote(anchor != null, suspended == null && editorMarks.Length > 0);
+            var note = workbenchNote != null ? workbenchNote.Text ?? string.Empty : await AskBaselineNote(anchor != null, suspended == null && editorMarks.Length > 0);
             if (closed || note == null) return;
             if (source != previous || loadingImage || capturing)
             {
@@ -28,24 +137,20 @@ public partial class SaveWindow
                 return;
             }
 
-            // A comparison baseline contains only the visible pixels, never
-            // the original hidden by a crop, mosaic or cover annotation.
-            using var pixels = CurrentPixels() ?? throw new IOException("无法读取当前视图。");
-            var taken = DateTime.Now;
-            var home = Path.Combine(Portable.Data, "history");
-            var info = new XElement("ReviewInfo", new XElement("Captured", taken),
-                new XElement("Note", note), new XElement("Marks"));
-            if (anchor != null) info.AddFirst(anchor.Xml());
             Report("正在保存对照基准…");
             pendingArchives++;
             try
             {
-                var entry = await Task.Run(() => LegacyReview.Store(home, taken, info,
-                    EditorInkRenderer.Png(pixels), null, CancellationToken.None));
-                if (closed) return;
-                Report(anchor == null ? "基准已保存。按 Ctrl+H 打开截图历史，选择“重新框选”复拍。"
-                    : "基准已保存。按 Ctrl+H 打开截图历史，选择“原位复拍”进行对照。");
-                baselineAdded?.Invoke(entry);
+                var (seed,marks) = await BuildWorkbenchSeed(note);
+                if (closed || source != previous) return;
+                byte[]? repeat = rawCrop == null && rotation == 0 && !flipX && !flipY ? workbenchAfter : null;
+                if (repeat == null) seed.Info.Elements("Repeated").Remove();
+                await Task.Run(() => LegacyReview.SaveBaseline(seed,repeat,CancellationToken.None));
+                if (closed || source != previous) return;
+                baselineStored = true;
+                baselineTime = (DateTime?)seed.Info.Element("Captured");
+                Report("基准已保存在本机。下次启动可点击“打开上次基准”。" +
+                    (marks.Length == 0 ? "" : " 已保留可编辑标注及下方原图。"));
             }
             finally { FinishArchive(); }
         }

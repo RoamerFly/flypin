@@ -8,7 +8,7 @@ namespace FlyPin.Desktop;
 public partial class QuestionWindow
 {
     private sealed record Turn(string Text, (ChatImage Data, Bitmap Preview)[] Images, Control[] Buttons,
-        string Instructions = "")
+        string Instructions = "", bool Capture = false)
     {
         internal string Prompt => string.IsNullOrWhiteSpace(Text) ? "请分析这些图片。" : Text.Trim();
         internal int Cost { get; } = PromptCost(Text) + Instructions.Length
@@ -102,6 +102,38 @@ public partial class QuestionWindow
             $"{index+1}. {item.Images.Length} 张图 · {(item.Instructions.Length > 0 ? "含统一要求 · " : "")}{item.Summary}")));
     }
 
+    private bool allowCaptureSend;
+    private bool QueueCapture(SkiaSharp.SKBitmap image)
+    {
+        if (queue.Count >= MaxPendingTurns)
+        {
+            Status.Text = "已有 64 条待发问题，请等待回答后再截图。";
+            return false;
+        }
+        if (!Attach(image)) return false;
+        // Screenshot turns never consume a typed follow-up or pasted picture.
+        // A paused queue stays paused until its owner explicitly resumes it.
+        var attachment = pending[^1];
+        var button = Attachments.Children[^1];
+        pending.RemoveAt(pending.Count - 1);
+        Attachments.Children.Remove(button);
+        allowCaptureSend = queue.Count == 0 && connection != null;
+        queue.Enqueue(new Turn("", [attachment], [button], instructions, Capture: true));
+        RefreshActions();
+        if (connection == null)
+            Status.Text = $"待发送 {queue.Count} 条 · 请设置模型连接，连接后自动发送";
+        else if (running == null && !allowCaptureSend)
+            Status.Text = "队列暂停中。点击继续发送待发截图。";
+        return true;
+    }
+
+    private async void DrainCaptures()
+    {
+        if (!allowCaptureSend || connection == null || running != null || closed || configuring || selecting) return;
+        allowCaptureSend = false;
+        await SubmitAsync();
+    }
+
     private void QueueDraft(object? sender, RoutedEventArgs e)
     {
         if (configuring || selecting || closed) return;
@@ -171,7 +203,7 @@ public partial class QuestionWindow
             if (!success)
             {
                 DisplayTurn("");
-                if (queue.Count == 1 && pending.Count == 0 && string.IsNullOrEmpty(Draft.Text) && !selecting &&
+                if (!turn.Capture && queue.Count == 1 && pending.Count == 0 && string.IsNullOrEmpty(Draft.Text) && !selecting &&
                     turn.Instructions == instructions)
                 {
                     queue.Dequeue();
@@ -248,6 +280,7 @@ public partial class QuestionWindow
         fixtureTrace?.Invoke("begin");
         var user = ChatClient.User(turn.Prompt, turn.Images.Select(p => p.Data).ToArray());
         string prefix = $"{turn.Heading}\n{turn.Prompt}\n\n回答\n";
+        Transcript.Begin(turn.Heading, turn.Prompt, turn.Images.FirstOrDefault().Preview);
         DisplayTurn(prefix);
         using var operation = new CancellationTokenSource();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);

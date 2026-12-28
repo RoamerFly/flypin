@@ -194,17 +194,14 @@ internal class Program : Application
             DesktopTheme.Initialize(this);
             var window = new SaveWindow();
             var action = Command(args);
-            bool shortcut = action is DesktopAction.Capture or DesktopAction.Copy;
-            if (shortcut)
+            // The desktop session owns the application even when there are no visible windows.
+            // Assign MainWindow after the lifetime's automatic Show() on normal startup.
+            bool resident = !smoke && activation != null;
+            if (resident)
             {
-                // Start with no editor on screen. Closing the picker should not
-                // shut down the application before the editor receives its image.
+                window.ConfigureWorkbench();
                 desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 window.Closed += (_, _) => desktop.Shutdown();
-                Dispatcher.UIThread.Post(() => {
-                    desktop.MainWindow = window;
-                    window.ActivateDesktop(action);
-                });
             }
             else desktop.MainWindow = window;
             if (activation != null) window.ListenForActivation(activation);
@@ -220,10 +217,20 @@ internal class Program : Application
                     Dispatcher.UIThread.Post(() => window.OpenDocuments(paths));
                 };
             }
-            bool started = false;
-            window.Opened += async (_, _) => {
-                if (started) return;
-                started = true;
+            if (resident)
+                Dispatcher.UIThread.Post(() =>
+                {
+                    desktop.MainWindow = window;
+                    StartSession();
+                });
+            else window.Opened += StartOnce;
+            void StartOnce(object? sender, EventArgs e)
+            {
+                window.Opened -= StartOnce;
+                StartSession();
+            }
+            async void StartSession()
+            {
                 try
                 {
                     window.SetupShortcut(activation != null || smoke);
@@ -237,8 +244,8 @@ internal class Program : Application
                         if (!PortableLaunch.Confirm()) { desktop.Shutdown(1); return; }
                         window.CheckLocalOffer();
                     }
-                    if (shortcut) return;
-                    if (action is DesktopAction.Custom or DesktopAction.Pin or DesktopAction.Restore)
+                    if (action is DesktopAction.Capture or DesktopAction.Copy or DesktopAction.Custom
+                        or DesktopAction.Pin or DesktopAction.Restore)
                     {
                         Dispatcher.UIThread.Post(() => window.ActivateDesktop(action));
                         return;
@@ -301,6 +308,7 @@ internal class Program : Application
                     if (!smoke)
                     {
                         if (args.Length > 0) window.RejectDocuments();
+                        else window.CheckDesktopAccess();
                         return;
                     }
                     await window.OpenImageAsync(args[1]);
@@ -446,11 +454,11 @@ internal class Program : Application
                 }
                 catch (Exception ex)
                 {
-                    if (!smoke) { window.Report(ex.Message); return; }
+                    if (!smoke) { window.ShowDesktopError(ex.Message); return; }
                     File.WriteAllText(Path.Combine(args[2], "failure.txt"), ex.ToString());
                     desktop.Shutdown(1);
                 }
-            };
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }

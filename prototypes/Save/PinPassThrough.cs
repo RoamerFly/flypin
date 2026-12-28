@@ -1,0 +1,119 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+
+namespace FlyPin.Desktop;
+
+internal sealed partial class PinWindow
+{
+    private Window? exitBar;
+    private DispatcherTimer? exitHover;
+    private PixelPoint? dragOffset;
+
+    internal void ExitPassThrough()
+    {
+        if (exiting) return;
+        try
+        {
+            if (!IsHitTestVisible)
+            {
+                PinInput.SetPassThrough(this, false);
+                if (IsVisible && PinInput.IsGnomeWayland(this)) { Hide(); Show(); }
+            }
+            IsHitTestVisible = true;
+            throughPreference = false;
+            StopExitBar();
+            RefreshAppearance();
+            SaveLayout();
+        }
+        catch (Exception error) { report("未能退出鼠标穿透。" + error.Message); }
+    }
+
+    private void StopExitBar()
+    {
+        exitHover?.Stop();
+        exitHover = null;
+        dragOffset = null;
+        var previous = exitBar;
+        exitBar = null;
+        previous?.Close();
+    }
+
+    private void StartExitBar()
+    {
+        StopExitBar();
+        // Wayland does not expose the global pointer, nor can a client reliably
+        // position a second surface above this one. The tray remains available.
+        if (DesktopCapture.UsesPortal) return;
+        exitHover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(130) };
+        exitHover.Tick += (_,_) =>
+        {
+            try
+            {
+                if (!IsVisible || WindowState == WindowState.Minimized)
+                {
+                    exitBar?.Hide();
+                    return;
+                }
+                DesktopCapture.Displays(Screens, out var cursor);
+                var hit = cursor is { } p && new PixelRect(Position, PixelSize.FromSize(ClientSize,RenderScaling)).Contains(p);
+                if (!hit && dragOffset == null && exitBar?.IsPointerOver != true) { exitBar?.Hide(); return; }
+                if (exitBar == null) CreateExitBar();
+                PlaceExitBar();
+                if (!exitBar!.IsVisible) exitBar.Show(this);
+            }
+            catch (Exception error)
+            {
+                StopExitBar();
+                report("无法显示穿透工具条，请从托盘退出鼠标穿透。" + error.Message);
+            }
+        };
+        exitHover.Start();
+    }
+
+    private void PlaceExitBar()
+    {
+        if (exitBar == null || (Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen) return;
+        var area = screen.WorkingArea;
+        int width = (int)Math.Round(exitBar.Width * screen.Scaling);
+        int height = (int)Math.Round(exitBar.Height * screen.Scaling);
+        int y = Position.Y - height;
+        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * RenderScaling);
+        exitBar.Position = new PixelPoint(Math.Clamp(Position.X, area.X, Math.Max(area.X,area.Right-width)),
+            Math.Clamp(y, area.Y, Math.Max(area.Y,area.Bottom-height)));
+    }
+
+    private void CreateExitBar()
+    {
+        var grip = new TextBlock { Text = "⠿", Width = 27, VerticalAlignment = VerticalAlignment.Stretch,
+            TextAlignment = TextAlignment.Center, Padding = new Thickness(0,6), Cursor = new Cursor(StandardCursorType.SizeAll),
+            IsEnabled = !locked && !DesktopCapture.UsesPortal };
+        var done = new Button { Content = "退出鼠标穿透", Padding = new Thickness(8,4),
+            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+        var panel = new DockPanel { Children = { grip, done } };
+        DockPanel.SetDock(grip,Dock.Left);
+        exitBar = new Window { Title = "退出鼠标穿透", WindowDecorations = WindowDecorations.None,
+            Width = 156, Height = 34, ShowInTaskbar = false, ShowActivated = false, CanResize = false,
+            Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Content = panel };
+        done.Click += (_,_) => ExitPassThrough();
+        grip.PointerPressed += (_,e) =>
+        {
+            if (locked || !e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
+            var at = grip.PointToScreen(e.GetPosition(grip));
+            dragOffset = new PixelPoint(at.X-Position.X,at.Y-Position.Y);
+            e.Pointer.Capture(grip);
+        };
+        grip.PointerMoved += (_,e) =>
+        {
+            if (dragOffset is not { } offset || e.Pointer.Captured != grip) return;
+            var at = grip.PointToScreen(e.GetPosition(grip));
+            Position = new PixelPoint(at.X-offset.X,at.Y-offset.Y);
+            PlaceExitBar();
+        };
+        grip.PointerReleased += (_,e) => { dragOffset = null; e.Pointer.Capture(null); };
+        grip.PointerCaptureLost += (_,_) => dragOffset = null;
+    }
+}

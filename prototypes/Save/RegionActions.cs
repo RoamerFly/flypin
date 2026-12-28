@@ -6,21 +6,46 @@ using Avalonia.Media;
 
 namespace FlyPin.Desktop;
 
-internal enum RegionAction { Edit, Copy, Pin, Ocr, Ask, QuickSave, Annotate, Translate, Scroll, ScrollHorizontal, Record }
+internal enum RegionAction
+{
+    Edit, Copy, Pin, Ocr, Ask, QuickSave, Annotate, Translate, Scroll, ScrollHorizontal, Record,
+    Box, Arrow, Pen, Erase, Undo, Save, Print, Refresh, Cancel
+}
 
 internal sealed partial class RegionPicker
 {
     private Action<RegionAction>? regionAction;
+    private RegionAction primary;
+    private FrameRefresh? frameControls;
     private bool mediaOnToolbar;
+    private readonly Dictionary<RegionAction, Button> toolButtons = [];
+    private Button? moreButton;
+    private MenuFlyout? moreMenu;
 
     private bool CanChooseAction => regionAction != null && !custom && !confirmPortal && notice == null &&
         anchor == null && moving == null && recalled is { Width: >= 2, Height: >= 2, X: >= 0, Y: >= 0 } rect &&
         rect.Right <= selectionSize.Width && rect.Bottom <= selectionSize.Height;
 
+    private static PinTool? ActionTool(RegionAction kind) => kind switch
+    {
+        RegionAction.Box => PinTool.Box, RegionAction.Arrow => PinTool.Arrow,
+        RegionAction.Pen => PinTool.Pen, RegionAction.Erase => PinTool.Erase, _ => null
+    };
+
     private bool ChooseAction(RegionAction kind)
     {
-        if (!CanChooseAction || recalled is not PixelRect selected ||
+        if (!CanChooseAction || recalled is not PixelRect selected || !FinishText(true) ||
             (RegionToolbarSettings.RequiresMedia(kind) && !CanStartMedia)) return false;
+        if (ActionTool(kind) is PinTool tool) { UseTool(tool); return true; }
+        switch (kind)
+        {
+            case RegionAction.Undo: ink?.Undo(); RefreshInk(); return true;
+            case RegionAction.Annotate: ShowInkMenu(); return true;
+            case RegionAction.Refresh: frameControls?.Begin(); frameControls?.Finish(); return true;
+            case RegionAction.Cancel: cancelSelection?.Invoke(); return true;
+        }
+        if (ink is { DrawingPath: true }) ink.FinishPath();
+        if (ink?.Active == true) return false;
         regionAction!(kind);
         confirm(selected);
         return true;
@@ -29,18 +54,29 @@ internal sealed partial class RegionPicker
     private bool HandleActionKey(KeyEventArgs e)
     {
         if (!CanChooseAction) return false;
-        var mod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        RegionAction? choice = (e.KeyModifiers, e.Key) switch
+        if (e.Key == Key.Apps || (e.Key == Key.F10 && e.KeyModifiers == KeyModifiers.Shift))
         {
-            (var m, Key.C) when m == mod => RegionAction.Copy,
-            (var m, Key.S) when m == mod || m == KeyModifiers.Control => RegionAction.Edit,
-            (var m, Key.T) when m == mod || m == KeyModifiers.Control => RegionAction.Pin,
+            toolbarHidden = false;
+            UpdateActionBar();
+            if (moreButton != null) moreMenu?.ShowAt(moreButton);
+            return true;
+        }
+        var mods = e.KeyModifiers;
+        if (OperatingSystem.IsMacOS() && mods.HasFlag(KeyModifiers.Meta))
+            mods = (mods & ~KeyModifiers.Meta) | KeyModifiers.Control;
+        RegionAction? choice = (mods, e.Key) switch
+        {
+            (KeyModifiers.None, Key.Enter) => primary,
+            (KeyModifiers.Control, Key.C) => RegionAction.Copy,
+            (KeyModifiers.Control, Key.S) => RegionAction.Save,
+            (KeyModifiers.Control | KeyModifiers.Shift, Key.S) => RegionAction.QuickSave,
+            (KeyModifiers.Control, Key.P) => RegionAction.Print,
+            (KeyModifiers.Control, Key.T) => RegionAction.Pin,
             (KeyModifiers.Shift, Key.C) => RegionAction.Ocr,
             (KeyModifiers.None, Key.P) => RegionAction.Pin,
             (KeyModifiers.None, Key.O) => RegionAction.Ocr,
             (KeyModifiers.None, Key.T) => RegionAction.Translate,
             (KeyModifiers.None, Key.Q) => RegionAction.Ask,
-            (KeyModifiers.None, Key.M) => RegionAction.Annotate,
             (KeyModifiers.None, Key.L) => RegionAction.Scroll,
             (KeyModifiers.Shift, Key.L) => RegionAction.ScrollHorizontal,
             (KeyModifiers.None, Key.G) => RegionAction.Record,
@@ -51,13 +87,14 @@ internal sealed partial class RegionPicker
 
     private void UpdateActionBar()
     {
-        if (!CanChooseAction)
+        if (!CanChooseAction || toolbarHidden)
         {
             if (Child != null) Child.IsVisible = false;
             return;
         }
         if (Child == null || mediaOnToolbar != CanStartMedia) Child = CreateActionBar();
         Child.IsVisible = true;
+        HighlightTools();
         InvalidateArrange();
     }
 
@@ -65,134 +102,202 @@ internal sealed partial class RegionPicker
     {
         if (toolbar == value) return;
         toolbar = value;
-        if (Child == null) return;
-        Child = CanChooseAction ? CreateActionBar() : null;
+        Child = null;
+        UpdateActionBar();
         InvalidateMeasure();
-        InvalidateArrange();
         InvalidateVisual();
     }
 
-    private static Control ActionIcon(RegionAction? kind)
+    private bool Enabled(RegionAction action) => action switch
+    {
+        RegionAction.Undo => ink?.CanUndo == true,
+        RegionAction.Refresh => frameControls != null,
+        _ => true
+    };
+
+    private void HighlightTools()
+    {
+        bool direct = inkMode && ink != null && toolButtons.Keys.Any(k => ActionTool(k) == ink.Tool);
+        foreach (var (kind,button) in toolButtons)
+        {
+            bool selected = kind == RegionAction.Ask || kind == RegionAction.Annotate && inkMode && !direct || (inkMode && ink != null && ActionTool(kind) == ink.Tool);
+            button.IsEnabled = Enabled(kind);
+            button.Background = selected ? Brush.Parse(Dark ? "#135044" : "#CEDFD9") : Brushes.Transparent;
+            button.Foreground = selected ? InkAccent : InkForeground;
+            if (button.Content is Avalonia.Controls.Shapes.Path path) path.Stroke = button.Foreground;
+        }
+    }
+
+    private Control ActionIcon(RegionAction? kind)
     {
         string path = kind switch
         {
-            RegionAction.Copy => "M7 7 H19 V19 H7 Z M3 15 V3 H15",
-            RegionAction.Pin => "M10 3 L19 12 M11 4 L6 9 H3 L13 19 V16 L18 11 M8 14 L3 19",
-            RegionAction.Ocr => "M3 7 V3 H7 M15 3 H19 V7 M19 15 V19 H15 M7 19 H3 V15 M7 7 H15 M11 7 V15 M9 15 H13",
+            RegionAction.Box => "M1 1 H21 V21 H1 Z",
+            RegionAction.Arrow => "M2 11 H20 M12 3 L20 11 L12 19",
+            RegionAction.Pen => "M1 21 L3 14 L15 2 Q17 0 20 3 Q22 5 20 7 L8 19 Z M3 14 L8 19 M13 4 L18 9",
+            RegionAction.Erase => "M1 13 L13 1 L21 9 L10 20 H8 Z M6 8 L14 16 M10 20 H21",
+            RegionAction.Annotate => "M11 1 C-2 1 -2 20 9 21 Q13 21 11 17 C9 12 21 18 21 11 Q21 1 11 1 Z M6 9 h1 M10 5 h1 M15 6 h1 M17 10 h1 M5 14 h1",
+            RegionAction.Undo => "M3 1 V7 H9 M3 7 C13 -4 26 6 15 16 L9 21",
+            RegionAction.Copy => "M2 16 V1 H11 L16 6 M7 6 H15 L20 11 V21 H7 Z M15 6 V11 H20",
+            RegionAction.Pin => "M2 10 H8 L10 7 H16 L20 5 V17 L16 15 H10 L8 12 H2 M8 6 V16",
+            RegionAction.Ocr => "M3 7 V3 H7 M15 3 H19 V7 M19 15 V19 H15 M7 19 H3 V15 M7 16 L11 6 L15 16 M8 13 H14",
             RegionAction.Translate => "M2 5 H14 M8 2 V5 M12 5 Q10 13 3 16 M5 8 Q7 12 10 14 M11 19 L15.5 9 L20 19 M12.5 16 H18.5",
-            RegionAction.Ask => "M3 4 H19 V16 H10 L5 19 V16 H3 Z M7 8 H15 M7 12 H12",
-            RegionAction.Annotate => "M3 19 L4 14 L15 3 L19 7 L8 18 Z M12 6 L16 10 M13 19 H19",
+            RegionAction.Ask => "M1 2 H21 V16 H8 L3 21 V16 H1 Z",
             RegionAction.QuickSave => "M3 3 H16 L19 6 V19 H3 Z M7 3 V9 H14 V3 M7 19 V13 H15 V19",
-            RegionAction.Edit => "M6 3 V16 H19 M3 6 H16 V19 M6 16 L16 6",
-            RegionAction.Scroll => "M4 8 V3 H18 V8 M4 14 V19 H18 V14 M11 6 V16 M8 13 L11 16 L14 13",
-            RegionAction.ScrollHorizontal => "M8 4 H3 V18 H8 M14 4 H19 V18 H14 M6 11 H16 M13 8 L16 11 L13 14",
-            RegionAction.Record => "M2 5 H14 V17 H2 Z M14 9 L20 6 V16 L14 13",
-            _ => "M4 11 H5 M10.5 11 H11.5 M17 11 H18"
+            RegionAction.Save => "M11 1 V18 M5 12 L11 18 L17 12",
+            RegionAction.Edit => "M11 6 H2 V18 H18 V11 M13 10 L21 2 M15 2 H21 V8",
+            RegionAction.Scroll => "M5 8 L11 2 L17 8 M5 14 L11 20 L17 14",
+            RegionAction.ScrollHorizontal => "M8 5 L2 11 L8 17 M14 5 L20 11 L14 17",
+            RegionAction.Record => "M1 6 H14 V16 H1 Z M14 9 L21 6 V16 L14 13",
+            RegionAction.Refresh => "M7 2 A10 10 0 1 0 15 2 M2 2 H7 V7",
+            RegionAction.Cancel => "M3 3 L19 19 M3 19 L19 3",
+            RegionAction.Print => "M5 7 V2 H17 V7 M5 16 H2 V7 H20 V16 H17 M5 13 H17 V20 H5 Z",
+            _ => "M3 11 h0.5 M11 11 h0.5 M19 11 h0.5"
         };
         return new Avalonia.Controls.Shapes.Path
         {
             Data = StreamGeometry.Parse(path), Width = 22, Height = 22, Stretch = Stretch.None,
-            Stroke = Brushes.White, StrokeThickness = kind == null ? 3 : 1.7,
+            Stroke = InkForeground, StrokeThickness = kind == null ? 2.5 : 1.4,
             StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round
         };
     }
 
     private Border CreateActionBar()
     {
+        toolButtons.Clear();
         var buttons = new WrapPanel();
-        var normal = Brush.Parse("#31534F");
-        var primary = Brush.Parse("#007563");
         var more = new List<Control>();
         string mod = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
-
         mediaOnToolbar = CanStartMedia;
 
         Button AddButton(RegionAction? kind, string label, string hint)
         {
+            if (!toolbar.TextButtons && kind is RegionAction.Edit or null)
+                buttons.Children.Add(new Border { Width = 1, Height = 23, Background = Brush.Parse("#709AB9AE"), Margin = new(3,0) });
             var button = new Button
             {
                 Content = toolbar.TextButtons ? label : ActionIcon(kind),
-                Focusable = false, Padding = new(toolbar.TextButtons ? 10 : 7, 5), Margin = new(2),
-                BorderThickness = new(0), CornerRadius = new(5), Foreground = Brushes.White,
-                Background = kind == RegionAction.Copy ? primary : normal
+                Focusable = false, Padding = new(toolbar.TextButtons ? 8 : 0, 0), Margin = new(0,0,2,0),
+                Height = 34, Width = toolbar.TextButtons ? double.NaN : 34, MinWidth = 0, MinHeight = 0,
+                HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                BorderThickness = new(0), CornerRadius = new(6), Foreground = InkForeground,
+                Background = Brushes.Transparent
             };
             AutomationProperties.SetName(button, label);
             ToolTip.SetTip(button, hint);
             buttons.Children.Add(button);
+            if (kind.HasValue) toolButtons.Add(kind.Value,button);
             return button;
         }
 
+        var menu = moreMenu = new MenuFlyout();
         foreach (var entry in toolbar.Items)
         {
             if (entry.Place == RegionButtonPlace.Hidden) continue;
             var kind = entry.Action;
             if (!mediaOnToolbar && RegionToolbarSettings.RequiresMedia(kind)) continue;
             string label = RegionToolbarSettings.Label(kind);
-            var (description, keys) = kind switch
+            string keys = kind switch
             {
-                RegionAction.Copy => ("复制选区", mod + "+C"),
-                RegionAction.Pin => ("置顶贴图", mod + "+T 或 P"),
-                RegionAction.Ocr => ("识别选区文字", "Shift+C 或 O"),
-                RegionAction.Translate => ("打开图片翻译，确认发送后才会联网", "T"),
-                RegionAction.Ask => ("将图片加入待发送的问答草稿", "Q"),
-                RegionAction.Annotate => ("在贴图上开始标注", "M"),
-                RegionAction.Edit => ("打开保存编辑器", mod + "+S 或 Enter"),
-                RegionAction.Scroll => ("在当前选区开始纵向滚动长截图", "L"),
-                RegionAction.ScrollHorizontal => ("在当前选区开始横向滚动长截图", "Shift+L"),
-                RegionAction.Record => ("以当前选区作为录屏范围，打开录屏设置", "G"),
-                _ => ("按快速保存设置写入图片", mod + "+Shift+S")
+                RegionAction.Copy => mod + "+C", RegionAction.Pin => mod + "+T",
+                RegionAction.Ocr => "Shift+C", RegionAction.Translate => "T", RegionAction.Ask => "Q",
+                RegionAction.Undo => mod + "+Z", RegionAction.Save => mod + "+S",
+                RegionAction.Scroll => "L", RegionAction.ScrollHorizontal => "Shift+L", RegionAction.Record => "G",
+                RegionAction.Print => mod + "+P", RegionAction.QuickSave => mod + "+Shift+S",
+                RegionAction.Refresh => "F5", RegionAction.Cancel => "Esc", _ => ""
             };
-            string hint = description + "  " + keys;
+            string hint = keys.Length == 0 ? label : $"{label}（{keys}）";
             if (entry.Place == RegionButtonPlace.More)
             {
                 var item = new MenuItem { Header = label + "    " + keys };
                 AutomationProperties.SetName(item, label);
-                ToolTip.SetTip(item, hint);
-                item.Click += (_, _) => ChooseAction(kind);
+                menu.Opening += (_, _) => item.IsEnabled = Enabled(kind);
+                item.Click += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => ChooseAction(kind));
                 more.Add(item);
             }
             else
             {
                 var button = AddButton(kind, label, hint);
-                button.Click += (_, e) =>
+                if (kind == RegionAction.Refresh && frameControls != null)
                 {
-                    e.Handled = true;
-                    ChooseAction(kind);
-                };
+                    bool holding = false;
+                    button.AddHandler(PointerPressedEvent, (_, e) =>
+                    {
+                        if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
+                        holding = true;
+                        frameControls.Begin();
+                    }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+                    button.AddHandler(PointerReleasedEvent, (_, _) =>
+                    {
+                        if (!holding) return;
+                        holding = false;
+                        frameControls.Finish();
+                    }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+                    button.PointerCaptureLost += (_, _) =>
+                    {
+                        if (!holding) return;
+                        holding = false;
+                        frameControls.Cancel();
+                    };
+                }
+                else button.Click += (_, e) => { e.Handled = true; ChooseAction(kind); };
             }
         }
-
-        var menu = new MenuFlyout();
-        var toggle = new MenuItem { Header = toolbar.TextButtons ? "切换为图标按钮" : "切换为文字按钮" };
-        toggle.Click += (_, _) =>
-        {
-            if (!CanChooseAction) return;
-            var next = toolbar with { TextButtons = !toolbar.TextButtons };
-            try { next.Store(Portable.Data); }
-            catch (Exception)
-            {
-                layerWarning = "无法保存工具栏设置，已保留原样。请检查数据目录写入权限。";
-                InvalidateVisual();
-                return;
-            }
-            layerWarning = null;
-            menu.Hide();
-            SyncToolbar(next);
-        };
         if (more.Count > 0) more.Add(new Separator());
-        more.Add(toggle);
-        more.Add(new MenuItem { Header = "调整顺序和可见性请前往 设置 → 截图", IsEnabled = false });
+        foreach (var text in new[] { false, true })
+        {
+            var toggle = new MenuItem { Header = text ? "文本按钮模式" : "图标模式",
+                ToggleType = MenuItemToggleType.Radio, IsChecked = text == toolbar.TextButtons };
+            toggle.Click += (_, _) => ApplyToolbar(toolbar with { TextButtons = text });
+            more.Add(toggle);
+        }
+        more.Add(new Separator());
+        if (frameControls != null)
+        {
+            var cursorOption = new MenuItem { Header = "在截图中显示鼠标指针", ToggleType = MenuItemToggleType.CheckBox };
+            menu.Opening += (_,_) => cursorOption.IsChecked = frameControls.IncludesCursor;
+            cursorOption.Click += (_,_) => frameControls.ToggleCursor();
+            more.Add(cursorOption);
+        }
+        var customize = new MenuItem { Header = "自定义工具栏…" };
+        customize.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is Window owner)
+                await SaveWindow.ShowToolbarSettings(owner, initial: toolbar, accept: next =>
+                {
+                    next.Store(Portable.Data);
+                    SyncToolbar(next);
+                });
+        };
+        more.Add(customize);
         menu.ItemsSource = more;
-        AddButton(null, "更多", "更多操作和工具栏样式").Flyout = menu;
-        return new Border { Child = buttons, Padding = new(4), CornerRadius = new(8),
-            Background = Brush.Parse("#F519302E"), Cursor = new Cursor(StandardCursorType.Hand) };
+        moreButton = AddButton(null, "更多", "更多操作和工具栏样式");
+        moreButton.Flyout = menu;
+        return new Border { Child = buttons, Padding = new(5,4,2,3), Background = BarBackground, CornerRadius = new(6),
+            Cursor = new Cursor(StandardCursorType.Hand) };
     }
 
-    // This is an overlay child, not part of Render(). Nested F1 snapshots
-    // therefore retain the original selection pixels without the action bar.
+    private void ApplyToolbar(RegionToolbarSettings next)
+    {
+        if (!CanChooseAction || toolbar == next) return;
+        try { next.Store(Portable.Data); }
+        catch (Exception)
+        {
+            layerWarning = "无法保存工具栏设置，已保留原样。请检查数据目录写入权限。";
+            InvalidateVisual();
+            return;
+        }
+        layerWarning = null;
+        SyncToolbar(next);
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
-        Child?.Measure(new Size(Math.Max(0, availableSize.Width - 16), double.PositiveInfinity));
+        double width = availableSize.Width;
+        if (monitorAreas.Length > 0 && recalled != null && double.IsFinite(width) && double.IsFinite(availableSize.Height))
+            width = MonitorBounds(ContentRect(availableSize)).Width;
+        Child?.Measure(new Size(Math.Max(0, width - 4), double.PositiveInfinity));
         return default;
     }
 
@@ -203,29 +308,14 @@ internal sealed partial class RegionPicker
         double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
         var box = new Rect(area.X + sx * selected.X, area.Y + sy * selected.Y,
             sx * selected.Width, sy * selected.Height);
-        double w = Math.Min(finalSize.Width, bar.DesiredSize.Width);
-        double h = Math.Min(finalSize.Height, bar.DesiredSize.Height);
-        const double gap = 9;
-        double maxX = Math.Max(0, finalSize.Width - w - 8);
-        double maxY = Math.Max(0, finalSize.Height - h - 8);
-        double top = Math.Min(depth == 0 ? 68 : 90, maxY);
-        double x = Math.Clamp(box.Right - w, Math.Min(8, maxX), maxX);
-        double y = Math.Max(top, box.Bottom + gap);
-        if (y > maxY)
-        {
-            if (box.Top - gap - h >= top) y = box.Top - gap - h;
-            else if (box.Right + gap <= maxX || box.Left - gap - w >= 8)
-            {
-                x = box.Right + gap <= maxX ? box.Right + gap : box.Left - gap - w;
-                y = Math.Clamp(box.Bottom - h, top, maxY);
-            }
-            else
-            {
-                // A nearly full-screen region can leave no outside strip.
-                // Prefer the edge with the least overlap and keep the hint free.
-                y = box.Top - top > finalSize.Height - box.Bottom ? top : maxY;
-            }
-        }
+        var display = MonitorBounds(area);
+        double w = Math.Min(display.Width, bar.DesiredSize.Width);
+        double h = Math.Min(display.Height, bar.DesiredSize.Height);
+        const double gap = 10;
+        double x = Math.Clamp(box.Right - w, display.Left, Math.Max(display.Left, display.Right - w));
+        double y = box.Bottom + gap;
+        if (y + h > display.Bottom)
+            y = box.Top - gap - h >= display.Top ? box.Top - gap - h : Math.Max(display.Top,display.Bottom - h - 3);
         bar.Arrange(new Rect(x, y, w, h));
         return finalSize;
     }

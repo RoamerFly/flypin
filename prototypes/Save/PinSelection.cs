@@ -1,0 +1,169 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using SkiaSharp;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    // The selection owns its SKBitmap only until the picker returns. Copy the
+    // unmarked pixels and keep all marks in source coordinates, independently
+    // of the previous workbench document and its archive ticket.
+    private void PinSelection(SKBitmap original, PixelRect screenBounds, PinMark[] marks,
+        ArchiveTicket? archive, bool edit = false)
+    {
+        var image = CopyInkBase(original);
+        PinWindow pin;
+        try { pin = new PinWindow(image, Report) { Archive = archive }; }
+        catch { image.Dispose(); throw; }
+        try { pin.PrepareSelection(screenBounds, marks); }
+        catch { pin.ExitSession(false); throw; }
+        AddPin(pin);
+        if (edit) pin.BeginAnnotation();
+    }
+}
+
+internal sealed partial class PinWindow
+{
+    private PixelRect? initialSelection;
+    private (double Zoom, double Opacity)? originalView;
+    private sealed record ResizeGrip(IPointer Pointer, PixelPoint Down, PixelPoint Origin,
+        double Width, double Height, int X, int Y, double Zoom);
+    private ResizeGrip? resizing;
+    private StandardCursorType? lastGrip;
+
+    internal void PrepareSelection(PixelRect bounds, PinMark[] annotations)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0 || !ValidEditorMarks(annotations))
+            throw new InvalidDataException("贴图选区或标注坐标无效。");
+        initialSelection = bounds;
+        if (annotations.Length == 0) return;
+        CheckInkSize(annotations);
+        var layers = annotations.ToArray();
+        PinMark.Renumber(layers);
+        PaintInk(layers, false);
+        tool = PinTool.Select;
+    }
+
+    private void PositionSelection(PixelRect bounds, double scale)
+    {
+        // Width/Height are DIPs, Position is a desktop coordinate. The border
+        // and glow must sit outside the selection, even on a second monitor.
+        int inset = (int)Math.Round((1 + ShadowPadding) * scale);
+        zoom = bounds.Width / (SnapshotSize.Width * scale);
+        Width = bounds.Width / scale + (1 + ShadowPadding) * 2;
+        Height = bounds.Height / scale + (1 + ShadowPadding) * 2;
+        if (!DesktopCapture.UsesPortal)
+            Position = new PixelPoint(bounds.X - inset, bounds.Y - inset);
+    }
+
+    private void ToggleOriginalView()
+    {
+        if (locked || paths != null || Editing || cropping != null) return;
+        var previous = originalView;
+        originalView = previous == null ? (zoom, normalOpacity) : null;
+        ResizeTo(previous?.Zoom ?? 1 / RenderScaling);
+        ChangeOpacity(previous?.Opacity ?? 1);
+    }
+
+    private void Wheel(PointerWheelEventArgs e)
+    {
+        if (editingForSave) return;
+        e.Handled = true;
+        if (pen != null || cropping != null || resizing != null || e.Delta.Y == 0) return;
+        if (effects.Crop is { } crop && e.KeyModifiers == KeyModifiers.Shift)
+        {
+            int step = (int)Math.Round(e.Delta.Y * Math.Max(8, crop.Height / 5));
+            ChangeCrop(crop with { Y = Math.Clamp(crop.Y - step, 0,
+                effects.Oriented(bitmap!.PixelSize).Height - crop.Height) }, false);
+            return;
+        }
+        originalView = null;
+        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+        {
+            ChangeOpacity(normalOpacity + .05 * e.Delta.Y);
+            return;
+        }
+        var point = e.GetPosition(this);
+        double inset = 1 + ShadowPadding;
+        double w = Width, h = Height;
+        var start = Position;
+        double stepSize = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .01 : .1;
+        ResizeTo(Math.Clamp(zoom * RenderScaling + stepSize * e.Delta.Y, .1, 8) / RenderScaling);
+        if (locked || DesktopCapture.UsesPortal) return;
+        int Shift(double at, double before, double after) => (int)Math.Round(
+            (after - before) * RenderScaling * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
+        Position = new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y, h, Height));
+    }
+
+    private (int X, int Y) Edge(Point at, KeyModifiers keys)
+    {
+        if (locked || Editing || cropping != null || bitmap == null || keys.HasFlag(KeyModifiers.Shift))
+            return default;
+        int Direction(double p, double length)
+        {
+            var border = 1 + ShadowPadding;
+            var edge = Math.Min(6 / RenderScaling, (length - 2 * border) / 4);
+            return p < border + edge ? -1 : p >= length - border - edge ? 1 : 0;
+        }
+        return (Direction(at.X, Width), Direction(at.Y, Height));
+    }
+
+    private void WireView(Border view)
+    {
+        view.PointerWheelChanged += (_, e) => Wheel(e);
+        view.PointerPressed += (_, e) =>
+        {
+            if (locked || Editing || e.Handled || bitmap == null || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
+            var at = e.GetPosition(this);
+            var edge = Edge(at, e.KeyModifiers);
+            if (e.ClickCount == 2 || edge == default) { BeginMoveDrag(e); return; }
+            resizing = new(e.Pointer, this.PointToScreen(at), Position, Width, Height, edge.X, edge.Y, zoom);
+            e.Pointer.Capture(view);
+            e.Handled = true;
+        };
+        view.PointerMoved += (_, e) =>
+        {
+            if (Editing) return;
+            var at = e.GetPosition(this);
+            if (resizing is not { } grip)
+            {
+                var (x, y) = Edge(at, e.KeyModifiers);
+                var kind = x == 0 ? (y == 0 ? StandardCursorType.Arrow : StandardCursorType.SizeNorthSouth) :
+                    y == 0 ? StandardCursorType.SizeWestEast : x == y ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner;
+                if (lastGrip != kind || view.Cursor == null)
+                {
+                    lastGrip = kind;
+                    view.Cursor = kind == StandardCursorType.Arrow ? Cursor.Default : new Cursor(kind);
+                }
+                return;
+            }
+            if (grip.Pointer != e.Pointer || locked) return;
+            var p = this.PointToScreen(at);
+            double w = grip.X == 0 ? 0 : SnapshotSize.Width, h = grip.Y == 0 ? 0 : SnapshotSize.Height;
+            double delta = ((p.X-grip.Down.X)*grip.X*w + (p.Y-grip.Down.Y)*grip.Y*h) / (w*w+h*h);
+            ResizeTo(Math.Clamp(grip.Zoom * RenderScaling + delta, .1, 8) / RenderScaling);
+            int Offset(double diff, int sign) => (int)Math.Round(diff * RenderScaling * (1 - sign) / 2);
+            if (!DesktopCapture.UsesPortal)
+                Position = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
+                    grip.Origin.Y + Offset(grip.Height - Height, grip.Y));
+            e.Handled = true;
+        };
+        view.PointerReleased += (_, e) =>
+        {
+            if (resizing?.Pointer == e.Pointer)
+            {
+                resizing = null;
+                e.Pointer.Capture(null);
+                e.Handled = true;
+            }
+            else if (e.InitialPressMouseButton == MouseButton.Middle && !Editing)
+            {
+                ToggleOriginalView();
+                e.Handled = true;
+            }
+        };
+        view.PointerCaptureLost += (_, e) => { if (resizing?.Pointer == e.Pointer) resizing = null; };
+    }
+}

@@ -13,10 +13,11 @@ internal sealed partial class RegionPicker
 
     private void DrawGuides(DrawingContext context, Rect area)
     {
-        if (guides.GuideMode != 1 && !(guides.GuideMode == 0 && showAltGuides)) return;
+        bool active = guides.GuideMode == 1 || guides.GuideMode == 0 && showAltGuides;
+        if (!active && !magnify) return;
         if (area.Width <= 0 || area.Height <= 0) return;
         using var clip = context.PushClip(area);
-        if (guides.GuideEdges || guides.GuideCenter || guides.GuideThirds)
+        if (active && (guides.GuideEdges || guides.GuideCenter || guides.GuideThirds))
         {
             var box = GuideSelection(area);
             if (box.Width > 0 && box.Height > 0)
@@ -49,8 +50,8 @@ internal sealed partial class RegionPicker
 
         if (!hasPointer || !area.Contains(cursor) ||
             Child is { IsVisible: true } bar && bar.Bounds.Contains(cursor)) return;
-        if (guides.GuideCursor) DrawCross(CrosshairLine, cursor);
-        if (guides.GuideMagnifier) DrawMagnifier(context, area);
+        if (active && guides.GuideCursor) DrawCross(CrosshairLine, cursor);
+        if (magnify || guides.GuideMagnifier) DrawMagnifier(context, area);
 
         void DrawCross(Pen pen, Point at)
         {
