@@ -101,7 +101,8 @@ internal sealed partial class LanguageWindow
                     layer.IsEnabled = true;
                     layer.SelectedIndex = 1;
                 }
-                feedback.Text = overlay == null ? "已翻译，未返回可用的文字位置。" : "翻译完成。";
+                feedback.Text = overlay != null ? "翻译完成。" :
+                    target.Custom ? "译文已就绪。" : "已翻译，未返回可用的文字位置。";
             }
             catch (OperationCanceledException)
             {

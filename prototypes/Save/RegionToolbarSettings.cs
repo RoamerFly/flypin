@@ -297,39 +297,38 @@ public partial class SaveWindow
         };
         // Keep the list under the pointer while moving an item, including
         // off the visible rows. The scrollbar retains native pointer handling.
-        double? start = null;
-        int Hit(double y)
-        {
-            var first = rows[0].Row.TranslatePoint(default,list);
-            if (first == null) return -1;
-            return (int)Math.Floor((y-first.Value.Y)/rows[0].Row.Bounds.Height);
-        }
+        IPointer? drag = null;
+        double start = 0;
         list.AddHandler(InputElement.PointerPressedEvent, (_,e) => {
-            if (!e.GetCurrentPoint(list).Properties.IsLeftButtonPressed ||
-                e.Source is not Control source || !rows.Any(x=>x.Row==source || x.Row.IsVisualAncestorOf(source))) return;
-            double y = e.GetPosition(list).Y;
-            int index = Hit(y);
-            if (index<0 || index>=rows.Count) return;
+            if (!e.GetCurrentPoint(list).Properties.IsLeftButtonPressed || e.Source is not Control source) return;
+            int index = rows.FindIndex(x=>x.Row==source || x.Row.IsVisualAncestorOf(source));
+            if (index<0) return;
             list.SelectedIndex=index;
             list.Focus();
-            start=y;
+            start=e.GetPosition(list).Y;
             e.Pointer.Capture(list);
+            drag=e.Pointer;
             e.Handled=true;
         },Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        list.PointerMoved += (_,e) => {
-            if (e.Pointer.Captured!=list || start is not double press) return;
+        list.AddHandler(InputElement.PointerMovedEvent, (_,e) => {
+            if (drag!=e.Pointer || list.SelectedIndex<0) return;
             double y=e.GetPosition(list).Y;
-            if (Math.Abs(y-press)<2 && y>=0 && y<list.Bounds.Height) return;
-            int index=Math.Clamp(Hit(Math.Clamp(y,-1,list.Bounds.Height+1)),0,rows.Count-1);
-            if (index!=list.SelectedIndex) { Move(index); start=y; }
+            int current=list.SelectedIndex;
+            if (Math.Abs(y-start)<2 && y>=0 && y<list.Bounds.Height) return;
+            var row=rows[current].Row;
+            var relative=e.GetPosition(row).Y;
+            int delta=(int)Math.Floor(relative/Math.Max(1,row.Bounds.Height));
+            int index=Math.Clamp(current+delta,0,rows.Count-1);
+            if (index!=current) { Move(index); start=y; }
             e.Handled=true;
-        };
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
         list.PointerReleased += (_,e) => {
-            if (e.Pointer.Captured!=list || e.InitialPressMouseButton!=MouseButton.Left) return;
+            if (drag!=e.Pointer || e.InitialPressMouseButton!=MouseButton.Left) return;
+            drag=null;
             e.Pointer.Capture(null);
             e.Handled=true;
         };
-        list.PointerCaptureLost += (_,_)=>start=null;
+        list.PointerCaptureLost += (_,e)=>{ if (drag==e.Pointer) drag=null; };
         At(ClassicButton("恢复默认",()=> {
             draft = draft with { Items=RegionToolbarSettings.Defaults.Items };
             LoadRows();

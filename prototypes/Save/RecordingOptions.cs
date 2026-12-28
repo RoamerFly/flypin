@@ -1,5 +1,10 @@
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -7,21 +12,35 @@ namespace FlyPin.Desktop;
 
 internal sealed class RecordingOptions : Window
 {
-    private readonly CheckBox system = new() { Name = "systemAudio", Content = "系统声音" };
-    private readonly CheckBox mic = new() { Name = "microphone", Content = "麦克风" };
+    private readonly CheckBox system = new() { Name = "systemAudio" };
+    private readonly CheckBox mic = new() { Name = "microphone" };
     private readonly CheckBox cues = new() { Name = "inputCues", Content = "显示点击提示" };
     private readonly CheckBox quick = new() { Name = "quick", Content = "快速 MP4 · 优先硬件编码，停止后直接保存" };
     private readonly Button load = new() { Name = "loadCameras", Content = "选择摄像头…", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox camera = new() { Name = "cameraDevice", IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox corner = new() { Name = "cameraCorner", IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch,
         ItemsSource = new[] { "画中画 · 右下角", "画中画 · 左下角", "画中画 · 右上角", "画中画 · 左上角" }, SelectedIndex = 0 };
-    private readonly TextBlock hint = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly bool fixture;
+    private readonly TextBlock hint = new() { Name="deviceNotice",TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button start = new() { Name = "start", Content = "开始录制", IsDefault = true, Width = 144, Height = 36 };
+    private readonly Button refresh = new() { Name = "refreshDevices", Content = "刷新设备" };
     private readonly RecordingAvailability availability;
-    private string[] cameras = [];
-    internal int Source => (system.IsChecked == true ? 1 : 0) + (mic.IsChecked == true ? 2 : 0);
+    private readonly Func<Task<RecordingAudioDevice[]>> audioDevices;
+    private readonly Func<Task<Dictionary<string,string>>> cameraDevices;
+    private readonly ComboBox output = new() { Name="systemAudioDevice" };
+    private readonly ComboBox input = new() { Name="microphoneDevice" };
+    private readonly string normalHint;
+    private readonly bool cameraAllowed;
+    private bool reading, cameraRequested;
+
+    private sealed record Device(string Label,string? Id = null,bool Missing = false)
+    {
+        public override string ToString() => Label;
+    }
+
+    internal int Source => (system.IsChecked == true && system.IsEnabled ? 1 : 0) +
+        (mic.IsChecked == true && mic.IsEnabled ? 2 : 0);
     internal RecordingAudioSelection Audio { get; private set; } = new();
-    internal string? Camera => camera.SelectedIndex > 0 ? cameras[camera.SelectedIndex-1] : null;
+    internal string? Camera => (camera.SelectedItem as Device) is { Missing:false } active ? active.Id : null;
     internal int Corner => corner.SelectedIndex;
     internal bool Clicks => cues.IsChecked == true;
     internal bool SupportsCommands { get; }
@@ -30,13 +49,16 @@ internal sealed class RecordingOptions : Window
     internal Func<Task>? PreparePattern { get; set; }
 
     internal RecordingOptions(RecordingAvailability availability, PixelRect region, string folder,
-        bool pattern, bool fixture, bool canSample, bool canSystem, bool canMic, string? notice, RecordingAudioDevice[] devices)
+        bool pattern, bool fixture, bool canSample, bool canSystem, bool canMic, string? notice, RecordingAudioDevice[] devices,
+        Func<Task<RecordingAudioDevice[]>>? audioQuery = null, Func<Task<Dictionary<string,string>>>? cameraQuery = null)
     {
         this.availability = availability;
-        this.fixture = fixture;
-        Width = 455; Height = 365; CanResize = false;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        audioDevices = audioQuery ?? (pattern || fixture || RecordingHost.Fixture ? () => Task.FromResult(devices) : RecordingAudioPicker.Query);
+        cameraDevices = cameraQuery ?? (fixture ? () => Task.FromResult(new Dictionary<string,string> { ["fixture"]="测试视频" }) : ListCameras);
+        Width = 455; Height = 365; CanResize = CanMaximize = CanMinimize = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Title = "录制选项";
+        ClassicCaptureFields.Apply(this);
         system.IsEnabled = canSystem;
         mic.IsEnabled = canMic;
         cues.IsEnabled = canSample;
@@ -46,97 +68,317 @@ internal sealed class RecordingOptions : Window
             ? "仅显示选区内点击，以及与选区相交的前台窗口中的常用快捷键和导航键。普通输入不显示，暂停时停用。"
             : canSample ? "仅显示选区内的点击。按键提示可在标注面板手动插入。"
             : "此录制源请在标注面板手动插入点击和按键提示。");
-        var output = new RecordingAudioPicker.Choices(devices,true,null);
-        var input = new RecordingAudioPicker.Choices(devices,false,null);
-        output.Box.Name = "systemAudioDevice";
-        input.Box.Name = "microphoneDevice";
-        output.Box.IsEnabled = input.Box.IsEnabled = false;
-        system.IsCheckedChanged += (_,_) => output.Box.IsEnabled = system.IsChecked == true && !OperatingSystem.IsMacOS();
-        mic.IsCheckedChanged += (_,_) => input.Box.IsEnabled = mic.IsChecked == true;
-        if (OperatingSystem.IsMacOS())
-        {
-            output.Box.ItemsSource = new[] { "由屏幕共享提供" };
-            output.Box.SelectedIndex = 0;
-        }
-        load.IsEnabled = !pattern && region.Width >= 64 && region.Height >= 48;
-        if (!load.IsEnabled) load.Content = "此选区或录制源不支持画中画";
+
+        normalHint = notice ?? "同时勾选可混录两路声音，MP4 保留音轨。";
+        PopulateAudio(devices);
+        system.IsCheckedChanged += (_,_) => UpdateDevices();
+        mic.IsCheckedChanged += (_,_) => UpdateDevices();
+        foreach (var choices in new[] { output,input,camera })
+            choices.SelectionChanged += (_,_) => { if (!reading) UpdateDevices(); };
+        load.IsEnabled = cameraAllowed = !pattern && region.Width >= 64 && region.Height >= 48;
+        if (!load.IsEnabled) load.Content = pattern ? "此录制源不支持画中画" : "画中画需要至少 64 × 48 像素的录制区域";
         load.Click += async (_,_) => await LoadCameras();
-        camera.SelectionChanged += (_,_) => corner.IsEnabled = camera.SelectedIndex > 0;
-        Notice(notice ?? "同时勾选可混录两路声音，MP4 保留音轨。");
-        var start = new Button { Name = "start", Content = "开始录制", IsDefault = true, Width = 144, Height = 36 };
-        start.Classes.Add("accent");
-        var cancel = new Button { Content = "取消", IsCancel = true, Width = 104, Height = 36 };
+        refresh.Click += async (_,_) => await RefreshDevices();
+        ToolTip.SetTip(refresh,"重新读取录音设备和已打开的摄像头列表");
+        var repair = new Button { Name="repairDevices",Content="修复组件…",
+            IsVisible=availability.Audio!=null || availability.Camera!=null };
+        repair.Click += async (_,_) =>
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: SaveWindow owner }) return;
+            try { await owner.ShowRuntimeRepair(this); }
+            catch (Exception error) { Notice(error.Message); }
+        };
+        var cancel = new Button { Name="cancel",Content = "取消", IsCancel = true, Width = 104, Height = 36 };
         cancel.Click += (_,_) => Close(false);
+        foreach (var choice in new[] { output,input,camera,corner })
+        {
+            choice.CornerRadius=new(8);
+            choice.MaxDropDownHeight=280;
+            choice.HorizontalAlignment=HorizontalAlignment.Stretch;
+            choice.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+            choice.VerticalAlignment=VerticalAlignment.Top;
+            choice.VerticalContentAlignment=VerticalAlignment.Center;
+            choice.Height = choice == camera ? 36 : choice == corner ? 35 : 34;
+            choice.Bind(BackgroundProperty,choice.GetResourceObservable("FlyPinField"));
+            choice.Bind(BorderBrushProperty,choice.GetResourceObservable("FlyPinEdge"));
+            choice.Bind(ForegroundProperty,choice.GetResourceObservable("FlyPinLight"));
+        }
+        AutomationProperties.SetName(camera,"摄像头设备");
+        AutomationProperties.SetName(corner,"画中画位置");
+        foreach (var button in new[] { start,cancel,load,refresh,repair })
+        {
+            bool primary = button==start;
+            bool small = button==refresh || button==repair;
+            button.Height=small ? 25 : 36;
+            button.VerticalAlignment=VerticalAlignment.Top;
+            button.CornerRadius=new(small ? 7 : 11);
+            button.MinHeight=0;
+            button.Padding=small ? new(5,0) : new(8,1);
+            button.HorizontalContentAlignment=HorizontalAlignment.Center;
+            button.VerticalContentAlignment=VerticalAlignment.Center;
+            button.Bind(BackgroundProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinPanel"));
+            button.Bind(ForegroundProperty,button.GetResourceObservable(primary ? "FlyPinAccentText" : "FlyPinLight"));
+            button.Bind(BorderBrushProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinEdge"));
+        }
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 19, HorizontalAlignment = HorizontalAlignment.Right,
             Children = { cancel, start } };
-        Grid Device(CheckBox enabled, ComboBox choices)
+        var info = new Grid { ColumnDefinitions = new("*,Auto,Auto"),ColumnSpacing=4,Children = { hint,repair,refresh } };
+        Grid.SetColumn(repair,1);
+        Grid.SetColumn(refresh,2);
+        foreach (var check in new[] { quick,cues })
         {
-            var row = new Grid { ColumnDefinitions = new("128,*"), Children = { enabled, choices } };
-            Grid.SetColumn(choices,1);
-            return row;
+            check.Height=36;
+            check.VerticalAlignment=VerticalAlignment.Top;
+            check.HorizontalAlignment=HorizontalAlignment.Stretch;
+            check.Cursor=new Cursor(StandardCursorType.Hand);
+            check.Template=new FuncControlTemplate<CheckBox>((box,_) =>
+            {
+                var tick=new Avalonia.Controls.Shapes.Path
+                {
+                    Data=Geometry.Parse("M 2,7 L 6,11 L 13,4"), StrokeThickness=2,Name="Tick"
+                };
+                tick.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,box.GetResourceObservable("FlyPinAccentText"));
+                var square=new Border { CornerRadius=new(5),Width=17,Height=17,Margin=new(2,0,6,0),
+                    BorderThickness=new(1),Child=tick,Name="Square" };
+                square.Bind(BorderBrushProperty,box.GetResourceObservable("FlyPinEdge"));
+                var text=new TextBlock {Text=box.Content?.ToString(),VerticalAlignment=VerticalAlignment.Center,
+                    TextTrimming=TextTrimming.CharacterEllipsis};
+                text.Bind(ForegroundProperty,box.GetResourceObservable(box.IsEnabled?"FlyPinLight":"FlyPinMuted"));
+                IDisposable? fill=null;
+                void Mark()
+                {
+                    tick.IsVisible=box.IsChecked==true;
+                    fill?.Dispose();
+                    fill=square.Bind(BackgroundProperty,box.GetResourceObservable(tick.IsVisible?"FlyPinMint":"FlyPinField"));
+                }
+                box.IsCheckedChanged += (_,_)=>Mark();
+                Mark();
+                Grid.SetColumn(text,1);
+                return new Grid { ColumnDefinitions=new("25,*"),Background=Brushes.Transparent, Children={square,text} };
+            });
         }
-        var content = new Grid { Margin = new(18,10,22,16), RowDefinitions = new("43,43,28,46,43,42,42,*,40"),
-            Children = { Device(system,output.Box), Device(mic,input.Box), hint, new Grid { Children = { load, camera } },
-                corner, cues, quick, new Border(), actions } };
-        for (int i = 0; i < content.Children.Count; i++) Grid.SetRow(content.Children[i],i);
+        var content = new Grid { Margin = new(18,10,22,22), RowDefinitions = new("43,42,29,46,43,42,52,36"),
+            Children = { AudioRow("系统声音",system,output),AudioRow("麦克风",mic,input),info,
+                new Grid { Children = { load, camera } },corner,cues,quick,actions } };
+        for (int i=0;i<content.Children.Count;i++) Grid.SetRow(content.Children[i],i);
         Content = content;
+        UpdateDevices();
         start.Click += async (_,_) =>
         {
+            if (reading || !start.IsEnabled) return;
+            reading = true;
             content.IsEnabled = false;
             try
             {
-                Audio = new RecordingAudioSelection(output.Selected, input.Selected)
-                    .ForMode(system.IsChecked == true && !OperatingSystem.IsMacOS(),mic.IsChecked == true);
+                FastPath = null;
                 if (quick.IsChecked == true)
                 {
                     FastPath = ChooseQuickPath != null ? RecordingDestination.Validate(await ChooseQuickPath(),true)
                         : await RecordingDestination.Choose(this, folder, true, default);
                     if (FastPath == null || !IsVisible) return;
                 }
+                // A device may have disappeared while the target path was
+                // being chosen. Never substitute the default for a named ID.
+                var selected = SoundSelection();
+                if (selected.Output!=null || selected.Mic!=null)
+                {
+                    var current = await audioDevices();
+                    if (!IsVisible) return;
+                    if (!selected.Matches(current))
+                    {
+                        PopulateAudio(current);
+                        UpdateDevices();
+                        return;
+                    }
+                }
+                if (Camera is string id)
+                {
+                    var connected = await cameraDevices();
+                    if (!IsVisible) return;
+                    if (!connected.ContainsKey(id))
+                    {
+                        PopulateCamera(connected,id);
+                        UpdateDevices();
+                        return;
+                    }
+                }
+                Audio = selected;
                 Close(true);
             }
             catch (Exception e) { Notice(e.Message); }
-            finally { content.IsEnabled = true; }
+            finally { reading = false; content.IsEnabled = true; }
         };
+    }
+
+    private static Grid AudioRow(string label, CheckBox toggle, ComboBox devices)
+    {
+        var caption = new TextBlock { Text=label,Name=toggle.Name+"Label",Height=34,VerticalAlignment=VerticalAlignment.Top,
+            Padding=new(0,8,0,0), Cursor=new Cursor(StandardCursorType.Hand) };
+        caption.PointerPressed += (_,e) =>
+        {
+            if (!toggle.IsEnabled || !e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) return;
+            toggle.IsChecked=toggle.IsChecked!=true;
+            e.Handled=true;
+        };
+        AutomationProperties.SetName(toggle,label);
+        AutomationProperties.SetName(devices,label+"设备");
+        toggle.Width=62;
+        toggle.Height=32;
+        toggle.Margin=new(0,2,0,0);
+        toggle.VerticalAlignment=VerticalAlignment.Top;
+        toggle.Cursor=new Cursor(StandardCursorType.Hand);
+        toggle.Template=new FuncControlTemplate<CheckBox>((control,_) =>
+        {
+            var slide=new TranslateTransform();
+            var thumb=new Border { Name="Thumb", Width=21,Height=21,CornerRadius=new(11),Background=Brushes.White,
+                RenderTransform=slide,HorizontalAlignment=HorizontalAlignment.Left };
+            var rail=new Border { Name="Rail", Width=54,Height=27,CornerRadius=new(14), Padding=new(3),
+                HorizontalAlignment=HorizontalAlignment.Left,Margin=new(2,0,0,0),Child=thumb };
+            var off=Brush.Parse("#45635C");
+            void Render()
+            {
+                bool enabled=control.IsChecked==true;
+                slide.X=enabled ? 27 : 0;
+                rail.Background=enabled && Application.Current is { } app && app.TryGetResource("FlyPinMint",control.ActualThemeVariant,out var value) &&
+                    value is IBrush brush ? brush : off;
+                rail.Opacity=control.IsEnabled ? 1 : .5;
+            }
+            control.IsCheckedChanged += (_,_) => Render();
+            control.ActualThemeVariantChanged += (_,_) => Render();
+            rail.AttachedToVisualTree += (_,_) => Render();
+            Render();
+            if (DesktopTheme.Animations)
+                slide.Transitions=new Transitions { new DoubleTransition
+                    { Property=TranslateTransform.XProperty, Duration=TimeSpan.FromMilliseconds(160) } };
+            return rail;
+        });
+        var row=new Grid { ColumnDefinitions=new("61,62,6,*"),Children={caption,toggle,devices} };
+        Grid.SetColumn(toggle,1);
+        Grid.SetColumn(devices,3);
+        return row;
+    }
+
+    private RecordingAudioSelection SoundSelection() => new RecordingAudioSelection(
+        (output.SelectedItem as Device)?.Id,(input.SelectedItem as Device)?.Id)
+        .ForMode((Source&1)!=0 && !OperatingSystem.IsMacOS(),(Source&2)!=0);
+
+    private void PopulateAudio(RecordingAudioDevice[] devices)
+    {
+        foreach (var box in new[] { output,input })
+        {
+            bool speaker=box==output;
+            bool shared=speaker && OperatingSystem.IsMacOS();
+            string label=shared ? "由屏幕共享提供" : OperatingSystem.IsWindows() ? "Windows 默认设备" :
+                speaker ? "跟随系统默认输出" : "默认麦克风";
+            var list=devices.Where(d=>!shared && d is { Valid:true } && d.System==speaker)
+                .DistinctBy(d=>d.Id).OrderBy(d=>d.Name).ThenBy(d=>d.Id,StringComparer.Ordinal)
+                .Select(d=>(d.Id,d.Name));
+            Populate(box,label,list,(box.SelectedItem as Device)?.Id);
+        }
+    }
+
+    private static void Populate(ComboBox box,string first,IEnumerable<(string Id,string Name)> devices,string? wanted)
+    {
+        var all=devices.ToArray();
+        var items=new List<Device> { new(first) };
+        foreach (var device in all)
+        {
+            var name=all.Count(d=>d.Name==device.Name)>1 ? $"{device.Name} ({items.Count})" : device.Name;
+            items.Add(new(name,device.Id));
+        }
+        int index=items.FindIndex(d=>d.Id==wanted);
+        if (index<0)
+        {
+            index=items.Count;
+            items.Add(new Device("原设备不可用，请重新选择",wanted,true));
+        }
+        box.ItemsSource=items;
+        box.SelectedIndex=index;
+    }
+
+    private void UpdateDevices()
+    {
+        output.IsEnabled=(Source&1)!=0 && !OperatingSystem.IsMacOS();
+        input.IsEnabled=(Source&2)!=0;
+        corner.IsEnabled=Camera!=null;
+        bool Missing(ComboBox box) => box.IsEnabled && box.SelectedItem is not Device { Missing:false };
+        string? lost=Missing(output) ? "系统声音设备" : Missing(input) ? "麦克风" :
+            camera.IsVisible && Missing(camera) ? "摄像头" : null;
+        start.IsEnabled=lost==null;
+        refresh.IsEnabled=system.IsEnabled || mic.IsEnabled || cameraRequested;
+        Notice(lost==null ? normalHint : lost+"已断开，请重新选择或刷新设备。");
     }
 
     private void Notice(string value)
     {
         hint.Text = value;
-        ToolTip.SetTip(hint, value);
+        ToolTip.SetTip(hint,value);
     }
 
-    internal async Task LoadCameras()
+    private static async Task<Dictionary<string,string>> ListCameras()
     {
-        if (!load.IsEnabled || !load.IsVisible) return;
-        load.IsEnabled = false;
-        load.Content = "正在读取摄像头…";
+        if (OperatingSystem.IsWindows())
+            return await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"));
+        if (OperatingSystem.IsMacOS())
+            return await CameraDevices.MacList(Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Camera"));
+        return CameraDevices.List().ToDictionary(id=>id,id=>Path.GetFileName(id).Replace("-video-index0",""));
+    }
+
+    private void PopulateCamera(Dictionary<string,string> found,string? wanted)
+    {
+        bool empty=found.Count==0 && wanted==null;
+        camera.IsDropDownOpen=false;
+        camera.IsVisible=!empty;
+        load.IsVisible=empty;
+        if (empty) load.Content="未发现摄像头，点击重试";
+        Populate(camera,"关闭摄像头",found.Select(x=>(x.Key,x.Value)),wanted);
+    }
+
+    internal Task LoadCameras() => Scan(true);
+
+    private Task RefreshDevices() => Scan(false);
+
+    private async Task Scan(bool camerasOnly)
+    {
+        if (reading || !IsVisible || camerasOnly && (!load.IsVisible || !load.IsEnabled)) return;
+        reading=true;
+        refresh.IsEnabled=start.IsEnabled=load.IsEnabled=false;
+        camera.IsEnabled=false;
+        if (camerasOnly) { cameraRequested=true; load.Content="正在读取设备…"; }
+        string? error=null;
         try
         {
-            if (availability.Camera != null) throw new IOException("画中画组件不可用，请先修复组件。");
-            var namedDevices = OperatingSystem.IsWindows() && !fixture
-                ? await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory, "env", "bin", "ffmpeg.exe"))
-                : OperatingSystem.IsMacOS() && !fixture
-                ? await CameraDevices.MacList(Path.Combine(AppContext.BaseDirectory, "env", "recorder", "FlyPin.Camera"))
-                : null;
-            if (!IsVisible) return;
-            cameras = fixture ? ["fixture"] : namedDevices?.Keys.ToArray() ?? CameraDevices.List();
-            if (cameras.Length == 0) { load.Content = "未发现摄像头，点击重试"; return; }
-            var labels = new List<string> { "关闭画中画" };
-            foreach (var id in cameras)
+            if (!camerasOnly && (system.IsEnabled || mic.IsEnabled))
             {
-                string label = fixture ? "测试视频" : namedDevices?[id] ?? Path.GetFileName(id).Replace("-video-index0","");
-                if (namedDevices?.Values.Count(v => v == label) > 1) label += $" ({labels.Count})";
-                labels.Add(label);
+                var connected=await audioDevices();
+                if (!IsVisible) return;
+                PopulateAudio(connected);
             }
-            camera.ItemsSource = labels;
-            camera.SelectedIndex = 0;
-            load.IsVisible = false;
-            camera.IsVisible = true;
-            camera.Focus();
-            camera.IsDropDownOpen = true;
+            if (!cameraRequested) return;
+            if (availability.Camera!=null) throw new IOException("画中画组件不可用，请先修复组件。");
+            var wanted=(camera.SelectedItem as Device)?.Id;
+            var found=await cameraDevices();
+            if (!IsVisible) return;
+            PopulateCamera(found,wanted);
+            if (camerasOnly && camera.IsVisible)
+            {
+                camera.IsEnabled=true;
+                camera.Focus();
+                camera.IsDropDownOpen=true;
+            }
         }
-        catch (Exception e) { load.Content = "重新读取摄像头"; Notice(e.Message); }
-        finally { load.IsEnabled = true; }
+        catch (Exception e)
+        {
+            if (load.IsVisible && cameraRequested) load.Content="重新读取摄像头";
+            error=e.Message;
+        }
+        finally
+        {
+            reading=false;
+            camera.IsEnabled=true;
+            load.IsEnabled=cameraAllowed;
+            UpdateDevices();
+            if (error!=null) Notice(error);
+        }
     }
 }

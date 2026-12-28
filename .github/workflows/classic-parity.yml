@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-increment-${{ github.ref }}
+  group: flypin-parity-media-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.22'
+  FLYPIN_VERSION: '0.0.23'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
@@ -24,16 +24,16 @@ jobs:
           - rid: osx-arm64
             runner: xcode-27
             package: true
-            mac: 'customize outline nested scroll-finish text-delivery'
+            mac: 'recording-folders device-options export-retry export-blocked translation-edge'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'customize outline nested scroll-finish text-delivery'
+            mac: 'recording-folders device-options export-retry export-blocked translation-edge'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'pin-offset customize outline nested scroll-finish text-delivery'
-            wayland: 'customize outline nested scroll-finish text-delivery'
+            x11: 'pin-offset scroll-recall recording-folders device-options export-retry export-blocked translation-edge'
+            wayland: 'customize recording-folders device-options export-retry export-blocked translation-edge'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -67,6 +67,28 @@ jobs:
             -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
           mkdir -p artifacts/parity
           git rev-parse HEAD > artifacts/parity/revision.txt
+      - name: Use the FFmpeg shipped in this native package
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, shutil, tarfile, zipfile
+          rid = os.environ['RID']
+          packages = pathlib.Path("artifacts/ci-desktop") / rid
+          target = pathlib.Path("artifacts/checks/bin/FlyPin.Save/release/env/bin/ffmpeg")
+          target.parent.mkdir(parents=True, exist_ok=True)
+          if rid.startswith("linux"):
+              path = packages / ("FlyPin-" + os.environ["FLYPIN_VERSION"] + "-" + rid + ".tar.gz")
+              with tarfile.open(path, "r:gz") as archive:
+                  entry, = [item for item in archive if item.isfile() and item.name.endswith("/env/bin/ffmpeg")]
+                  with archive.extractfile(entry) as src, target.open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+          else:
+              package, = packages.glob("FlyPin-Desktop-*-managed.zip")
+              with zipfile.ZipFile(package) as archive:
+                  name, = [n for n in archive.namelist() if n.endswith("/env/bin/ffmpeg")]
+                  with archive.open(name) as src, target.open("xb") as dst:
+                      shutil.copyfileobj(src, dst)
+          target.chmod(0o755)
+          PY
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
         run: python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES

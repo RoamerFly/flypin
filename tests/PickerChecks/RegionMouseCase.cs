@@ -66,11 +66,13 @@ internal sealed partial class RegionPicker
             var b = ((ListBoxItem)list.Items[3]!).TranslatePoint(new Point(71,16),edit)!.Value;
             first.RaiseEvent(new PointerPressedEventArgs(first,pointer,edit,a,1,
                 new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
+            var captured = pointer.Captured?.GetType().Name;
             list.RaiseEvent(new PointerEventArgs(PointerMovedEvent,list,pointer,edit,b,2,
                 new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0));
             list.RaiseEvent(new PointerReleasedEventArgs(list,pointer,edit,b,3,
                 new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
-            Check(list.SelectedIndex==3 && placement.SelectedIndex==0,"drag first row to fourth before release");
+            Check(list.SelectedIndex==3 && placement.SelectedIndex==0,
+                $"drag first row to fourth before release (index {list.SelectedIndex}, mode {placement.SelectedIndex}, {a} to {b}, row {first.Bounds.Height}, captured {captured})");
             Click(ButtonFor(edit,"上移"));
             Check(list.SelectedIndex==2,"up follows selected action");
             Click(ButtonFor(edit,"下移"));

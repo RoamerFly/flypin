@@ -51,6 +51,9 @@ internal sealed class ClassicDesktopCheck : Application
                     "nested" => host.VerifyNestedLayers(Root),
                     "text-delivery" => host.VerifyTextDelivery(Root),
                     "scroll-finish" => host.VerifyScrollCompletion(Root),
+                    "export-retry" => host.VerifyExportRetry(Root),
+                    "device-options" => host.VerifyDeviceOptions(Root),
+                    "recording-folders" => host.CheckRecordingFolders(app,timeout.Token),
                     "keys" => RegionPicker.CheckRestoredKeys(app,timeout.Token),
                     "tiff" => host.RunDesktopCase(Root,timeout.Token),
                     "history-admin" => host.CheckHistoryManagement(),
@@ -321,6 +324,79 @@ public partial class SaveWindow
             Check(State().SequenceEqual(Enumerable.Range(0,4).Select(i=>i!=target)),
                 target<0 ? "F10-10 cancel has no effect" : "F10-10 only selected store cleared " + target);
         }
+    }
+
+    internal async Task CheckRecordingFolders(IClassicDesktopStyleApplicationLifetime app, CancellationToken stop)
+    {
+        void Check(bool ok,string text) => ClassicDesktopCheck.Check(ok,text);
+        string root=ClassicDesktopCheck.Root;
+        if (Portable.Data!=Path.Combine(root,"env","data")) throw new IOException("requires isolated profile");
+        Show();
+        var destination=Directory.CreateDirectory(Path.Combine(root,"my exports")).FullName;
+        Folder.Text=destination;
+        var web = new List<string>();
+        TestLessonPage=web.Add;
+        var menu=BuildClassicTrayMenu();
+        var tray=menu.Items.OfType<NativeMenuItem>().Single(i=>i.Header=="网页录课…");
+        typeof(NativeMenuItem).GetMethods(System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)
+            .Single(m=>m.Name.EndsWith(".RaiseClicked",StringComparison.Ordinal)).Invoke(tray,null);
+        await Dispatcher.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);
+        while(openingRecorder) await Task.Delay(15,stop);
+        var media=BuildMediaMenu();
+        var lesson=media.Items.OfType<MenuItem>().Single(i=>i.Header as string=="网页录课…");
+        lesson.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        while(openingRecorder) await Task.Delay(15,stop);
+        string page=Path.Combine(root,"env","tools","recorder.html");
+        using var resource=typeof(SaveWindow).Assembly.GetManifestResourceStream("FlyPin.Recorder.html")!;
+        using var output=new MemoryStream();
+        resource.CopyTo(output);
+        Check(web.SequenceEqual([page,page]) && File.ReadAllBytes(page).SequenceEqual(output.ToArray()) && pinEditor==null,
+            "F09-01 both tray and workbench prepare env/tools/recorder.html before launch");
+        TestLessonPage=null;
+        string Setup(bool fast)
+        {
+            string session=RecordingRecovery.NewSession(destination,fast);
+            Directory.CreateDirectory(session);
+            File.WriteAllText(Path.Combine(session,"session.lock"),"");
+            File.WriteAllBytes(Path.Combine(session,"clip-000000-0000000012.mkv"),[1,2,3]);
+            return session;
+        }
+        var normal=Setup(false);
+        var prior=Setup(true);
+        var size=new PixelSize(320,160);
+        var draft=new RecordingDraft(normal,size,12,false,false,destination);
+        Check(Path.GetDirectoryName(normal)==Path.Combine(root,"env","temp") &&
+            Path.GetDirectoryName(prior)==destination && Path.GetDirectoryName(draft.Suggested)==destination,
+            "F09-18 private edit workspace, chosen export path unchanged");
+        var sessions=RecordingRecovery.FindAvailable(destination);
+        Check(sessions.Length==2 && sessions.All(s=>s.Destination==destination) &&
+            sessions.Select(s=>s.Path).ToHashSet().SetEquals([normal,prior]),"F09-18 interrupted drafts from temp and older destination");
+        TestRecordingRecovery=true;
+        foreach(bool shortcut in new[]{true,false})
+        {
+            if (shortcut)
+            {
+                var action=new KeyEventArgs { RoutedEvent=KeyDownEvent, Key=Key.E, KeyModifiers=KeyModifiers.Shift |
+                    (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) };
+                RaiseEvent(action);
+                Check(action.Handled,"F09-18 workbench recovery shortcut");
+            }
+            else media.Items.OfType<MenuItem>().Single(i=>i.Header as string=="恢复录屏…")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Window? Active()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title?.StartsWith("恢复录屏")==true);
+            while (Active()==null && capturing) await Task.Delay(20,stop);
+            var dialog=Active() ?? throw new IOException("Recovery window not reached");
+            Check(dialog.GetVisualDescendants().OfType<ComboBox>().Single().ItemCount==2 &&
+                pinEditor==null,"F09-18 recovery reached from "+(shortcut?"keyboard":"menu"));
+            dialog.Close();
+            while(capturing) await Task.Delay(25,stop);
+        }
+        Check(RecordingRecovery.FindAvailable(destination).Length==2,"F09-18 recovery cancel keeps both source sessions");
+        var timeline=new RecordingCueTrack(normal,size,()=>[]);
+        RecordingDraft.Cleanup(normal,timeline);
+        Check(!Directory.Exists(normal) && Directory.Exists(prior) && File.Exists(page),
+            "F09-18 discard only removes completed temp draft");
+        TestRecordingRecovery=false;
     }
 
     internal async Task CheckHistoryLayers()

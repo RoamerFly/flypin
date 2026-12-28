@@ -146,10 +146,10 @@ internal static class RecordingToolbar
         var clock = new RecordingClock(TimeProvider.System);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        string NewSession() => Path.Combine(folder, ".FlyPin-" + Guid.NewGuid().ToString("N"));
+        string NewSession() => RecordingRecovery.NewSession(folder,fastPath!=null);
         string session = NewSession();
         void Failed(string message) => completed.TrySetException(new IOException(message +
-            (Directory.Exists(session) ? $" 未完成的录屏可从保存目录恢复。{session}" : "")));
+            (Directory.Exists(session) ? $" 请从工作台的“恢复录屏”找回未完成的录屏。{session}" : "")));
         bool sealedRecording = false;
         using var revocation = cast?.Revoked.Register(() =>
         {
@@ -513,7 +513,7 @@ internal static class RecordingToolbar
             }
             else
             {
-                var draft = new RecordingDraft(session,region.Size,clock.Frame,source > 0,ink.Timeline.HasInk);
+                var draft = new RecordingDraft(session,region.Size,clock.Frame,source > 0,ink.Timeline.HasInk,folder);
                 bar.Hide();
                 path = await owner.EditStoppedRecording(draft);
                 await QuitWorker();

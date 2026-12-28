@@ -6,6 +6,9 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     private bool openingRecorder;
+#if CLASSIC_NATIVE
+    internal Action<string>? TestLessonPage { get; set; }
+#endif
 
     // Keep the same browser-only page as the original Windows app. The browser
     // asks which tab to share and where the recording should be downloaded.
@@ -15,7 +18,7 @@ public partial class SaveWindow
         openingRecorder = true;
         try
         {
-            var directory = Directory.CreateDirectory(Path.Combine(Portable.Data, "tools"));
+            var directory = new DirectoryInfo(Portable.Workspace("tools"));
             if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("录课工具目录不能是链接。");
             string page = Path.Combine(directory.FullName, "recorder.html");
@@ -30,6 +33,9 @@ public partial class SaveWindow
             }
             finally { File.Delete(temp); }
             if (closed) return;
+#if CLASSIC_NATIVE
+            if (TestLessonPage is { } observe) { observe(page); return; }
+#endif
             using var file = await StorageProvider.TryGetFileFromPathAsync(page);
             if (file == null || !await Launcher.LaunchFileAsync(file))
                 throw new IOException("请用 Edge 或 Chrome 打开 " + page);

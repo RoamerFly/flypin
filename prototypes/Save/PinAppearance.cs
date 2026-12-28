@@ -157,6 +157,7 @@ internal sealed partial class PinWindow
     // arrive first, so accumulate relative to the last requested point.
     private PixelPoint? requestedPosition;
     private long lastPositionRequest;
+    private bool positionQueued;
 
     private void MoveOnePixel(Key key)
     {
@@ -169,6 +170,17 @@ internal sealed partial class PinWindow
         {
             requestedPosition = target;
             lastPositionRequest = now;
+            // Window.PositionChanged can be raised optimistically before
+            // the X server has processed the move. Coalesce one input turn.
+            if (!positionQueued)
+            {
+                positionQueued = true;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+                    positionQueued = false;
+                    if (IsVisible && requestedPosition is { } point) Position = point;
+                }, Avalonia.Threading.DispatcherPriority.Input);
+            }
+            return;
         }
         Position = target;
     }

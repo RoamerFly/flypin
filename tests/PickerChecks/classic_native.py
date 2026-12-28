@@ -7,7 +7,7 @@ import sys
 display, *suites = sys.argv[1:]
 if display not in ("x11", "wayland", "osx-arm64", "osx-x64") or not suites:
     raise SystemExit("Choose platform and explicit cases")
-if not set(suites) <= {"customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+if not set(suites) <= {"translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display
@@ -19,6 +19,12 @@ failed = []
 for case in suites:
     directory = root / case
     env = dict(os.environ, FLYPIN_CHECK_INCREMENT=case)
+    if case == "translation-edge":
+        env.update(FLYPIN_CHECK_INCREMENT="text-delivery", FLYPIN_TEXT_PART="edge")
+    if case == "export-blocked":
+        env.update(FLYPIN_CHECK_INCREMENT="export-retry", FLYPIN_CHECK_EXPORT_BLOCKED="1")
+    if case == "scroll-recall":
+        env.update(FLYPIN_CHECK_INCREMENT="scroll-finish", FLYPIN_SCROLL_CASES="17")
     if case == "pin-offset":
         env.update(FLYPIN_CHECK_INCREMENT="pin-detail", FLYPIN_PIN_CASES="07")
     if case == "tiff":

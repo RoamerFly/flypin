@@ -12,10 +12,16 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+#if CLASSIC_NATIVE
+    internal bool TestRecordingRecovery { get; set; }
+#endif
     private async void RecoverRecording(object? sender, RoutedEventArgs e)
     {
         if (closed || capturing || choosingRecordingFolder) return;
         var availability = UpdateRecordingAvailability();
+#if CLASSIC_NATIVE
+        if (TestRecordingRecovery) availability = availability with { Recovery=null };
+#endif
         if (availability.Recovery is string file)
         {
             Report(RecordingRepairHint(file) + " 原始录屏片段已保留。");
@@ -26,8 +32,8 @@ public partial class SaveWindow
         {
             var folder = (Folder.Text ?? "").Trim();
             if (!Directory.Exists(folder)) throw new IOException("请先选择录屏的保存目录。");
-            var entries = await Task.Run(() => RecordingRecovery.Find(folder));
-            if (entries.Length == 0) { Report("当前保存目录没有可恢复的录屏。"); return; }
+            var entries = await Task.Run(() => RecordingRecovery.FindAvailable(folder));
+            if (entries.Length == 0) { Report("暂存目录和当前保存目录均无可恢复的录屏。"); return; }
             var result = await RecordingRecovery.Choose(this, entries);
             if (result != null) RecordingSaved(result);
         }
@@ -46,6 +52,7 @@ internal static partial class RecordingRecovery
     internal sealed record Session(string Path, DateTime Date, int Complete, int Pending, long Bytes)
     {
         internal long TotalBytes { get; init; } = Bytes;
+        internal string? Destination { get; init; }
         public override string ToString() =>
             $"{Date:yyyy-MM-dd  HH:mm:ss}    {Complete} 段完整 · {Pending} 段待恢复    {Bytes / 1048576.0:0.00} MB    {Path[^6..]}";
     }
@@ -87,6 +94,22 @@ internal static partial class RecordingRecovery
         < 1073741824 => $"{bytes / 1048576d:0.##} MiB",
         _ => $"{bytes / 1073741824d:0.##} GiB"
     };
+
+    internal static string NewSession(string destination, bool quick) =>
+        Path.Combine(quick ? destination : Portable.Workspace("temp"), ".FlyPin-" + Guid.NewGuid().ToString("N"));
+
+    internal static Session[] FindAvailable(string destination)
+    {
+        // Also find interrupted recordings made by builds which used the
+        // output folder. Recovery must never export the MP4 into env/temp.
+        var output = Path.GetFullPath(destination);
+        string temp = Portable.Workspace("temp",create:false);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        return new[] { temp,output }.Where(Directory.Exists)
+            .DistinctBy(Path.TrimEndingDirectorySeparator,comparer)
+            .SelectMany(Find).OrderByDescending(s=>s.Date)
+            .Select(s=>s with { Destination=output }).ToArray();
+    }
 
     internal static Session[] Find(string folder)
     {
@@ -154,6 +177,8 @@ internal static partial class RecordingRecovery
             location.Text = entry?.Path;
             ToolTip.SetTip(location, entry?.Path);
         }
+        if (entries.FirstOrDefault()?.Destination is string destination)
+            status.Text = "恢复后另存 MP4，原始片段会保留。保存到 " + destination;
         Update();
         list.SelectionChanged += (_, _) => Update();
         bool selecting = false;
@@ -266,7 +291,7 @@ internal static partial class RecordingRecovery
         var lease = new FileInfo(Path.Combine(root.FullName, "session.lock"));
         if (!lease.Exists || lease.LinkTarget != null) throw new IOException("录屏目录不完整。");
         using var locked = OpenLease(lease);
-        var target = root.Parent!.FullName;
+        var target = entry.Destination ?? root.Parent!.FullName;
         var ink = FlyPin.Core.RecordingInkTimeline.RecoveryInputs(root);
         var inputs = root.GetFiles().Where(file => file.Name is "size.txt" or "format.txt" ||
             file.Name.StartsWith("clip-", StringComparison.Ordinal) ||

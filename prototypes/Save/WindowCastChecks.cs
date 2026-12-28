@@ -158,7 +158,7 @@ public partial class SaveWindow
             throw new IOException("Window recording did not release toolbar");
         if (interrupt || resize)
         {
-            var session = RecordingRecovery.Find(folder).Single();
+            var session = RecordingRecovery.FindAvailable(folder).Single();
             if (resize && (session.Complete != 2 || session.Pending != 0))
                 throw new IOException("Resize lost the active recording segment");
             await RecordingRecovery.Export(session, false).WaitAsync(limit.Token);

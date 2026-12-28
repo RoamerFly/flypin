@@ -18,12 +18,13 @@ internal sealed class RecordingDraft
     private readonly List<(string Path, int Start)> ink = [];
     internal int Frames { get; }
     internal double Duration => Frames / (double)RecordingExport.Fps;
-    internal string Folder => Path.GetDirectoryName(session)!;
+    internal string Folder { get; }
     internal string Suggested => Path.Combine(Folder, $"FlyPin_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}.mp4");
 
-    internal RecordingDraft(string directory, PixelSize size, int frames, bool audio, bool hasInk)
+    internal RecordingDraft(string directory, PixelSize size, int frames, bool audio, bool hasInk, string? destination = null)
     {
         session = Path.GetFullPath(directory);
+        Folder = destination == null ? Path.GetDirectoryName(session)! : Path.GetFullPath(destination);
         this.size = size;
         this.audio = audio;
         this.hasInk = hasInk;

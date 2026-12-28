@@ -129,12 +129,19 @@ public partial class SaveWindow
                     }
                     else if (id=="17")
                     {
-                        if (!DesktopCapture.UsesPortal) bar.Position=new PixelPoint(-25000,-25000);
+                        bool OnScreen() => Screens.All.Any(s=>s.WorkingArea.Contains(bar.Position));
+                        if (!DesktopCapture.UsesPortal)
+                        {
+                            bar.Position=new PixelPoint(-25000,-25000);
+                            if (OperatingSystem.IsLinux())
+                                await Wait(()=>!OnScreen(),"X11 did not confirm initial offscreen move");
+                        }
                         ActivateEditor(true);
-                        await Task.Delay(110);
+                        if (!DesktopCapture.UsesPortal)
+                            await Wait(OnScreen,"window system did not confirm the restored toolbar position");
                         Check(scrollController==controller && desktop.Windows.Count(w=>w.Title=="FlyPin 滚动截图")==1 &&
-                            (DesktopCapture.UsesPortal || Screens.All.Any(s=>s.WorkingArea.Contains(bar.Position))),
-                            "F1 returns one existing toolbar to the work area");
+                            (DesktopCapture.UsesPortal || OnScreen()),
+                            $"F1 returns one existing toolbar to the work area ({bar.Position})");
                         NativeClick(menu,"配置…");
                         await Wait(()=>desktop.Windows.OfType<ClassicPreferences>().Any(w=>w.IsVisible),"tray config unavailable");
                         var preferences=desktop.Windows.OfType<ClassicPreferences>().Single(w=>w.IsVisible);

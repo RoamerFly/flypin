@@ -40,7 +40,10 @@ internal static class TranslatedImage
                 canvas.ClipRect(rect);
                 paint.Color = background;
                 canvas.DrawRect(rect, paint);
-                paint.Color = background == SKColors.White ? SKColors.Black : SKColors.White;
+                // Match the original Color.GetBrightness() (HSL lightness).
+                int high = Math.Max(background.Red, Math.Max(background.Green, background.Blue));
+                int low = Math.Min(background.Red, Math.Min(background.Green, background.Blue));
+                paint.Color = (high + low) / 510f < .48f ? SKColors.White : SKColors.Black;
                 Draw(canvas, rect, text.Trim().ReplaceLineEndings("\n").Replace('\t', ' '), fonts, paint, cancel);
                 canvas.Restore();
                 drawn = true;
@@ -53,22 +56,25 @@ internal static class TranslatedImage
         finally { foreach (var font in fonts) font.Dispose(); }
     }
 
-    // Choose the polarity of the surrounding page, but always cover the old
-    // glyphs with an opaque surface, including on transparent screenshots.
+    // Sample the original, before any neighbouring regions were painted.
+    // Only opaque edges contribute, so underlying glyphs cannot show through.
     private static SKColor Background(SKBitmap image, int left, int top, int right, int bottom)
     {
-        int votes = 0;
+        int red = 0, green = 0, blue = 0, samples = 0;
         void Sample(int x, int y)
         {
             if (x < 0 || x >= image.Width || y < 0 || y >= image.Height) return;
             var c = image.GetPixel(x, y);
-            if (c.Alpha == 255) votes += 299*c.Red + 587*c.Green + 114*c.Blue >= 128000 ? 1 : -1;
+            if (c.Alpha != 255) return;
+            red += c.Red; green += c.Green; blue += c.Blue;
+            samples++;
         }
         Sample(left - 1, (top + bottom) / 2);
         Sample(right, (top + bottom) / 2);
         Sample((left + right) / 2, top - 1);
         Sample((left + right) / 2, bottom);
-        return votes < 0 ? SKColors.Black : SKColors.White;
+        return samples == 0 ? SKColors.White :
+            new SKColor((byte)(red / samples), (byte)(green / samples), (byte)(blue / samples));
     }
 
     private static SKFont NewFont(SKTypeface face) => new(face, Em)

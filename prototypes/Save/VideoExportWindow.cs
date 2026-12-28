@@ -566,6 +566,7 @@ public partial class SaveWindow
             if (exporting != null) return;
             using var request = exporting = new CancellationTokenSource();
             bool resumeSeek = false;
+            string? destination = null;
             workspace.IsEnabled = export.IsEnabled = false;
             dismiss.Content = "取消导出";
             try
@@ -589,7 +590,11 @@ public partial class SaveWindow
                 request.Token.ThrowIfCancellationRequested();
                 if (file == null) { feedback.Text = "已取消选择，可继续调整片段。"; return; }
                 if (!Path.HasExtension(file)) file += "." + extension;
-                if (draft != null) extension = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+                if (draft != null)
+                {
+                    destination = Path.GetDirectoryName(file);
+                    extension = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+                }
                 bool mp4 = extension == "mp4";
                 if (!Path.GetExtension(file).Equals("." + extension, StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException($"请使用 .{extension} 扩展名。");
@@ -610,6 +615,14 @@ public partial class SaveWindow
             catch (OperationCanceledException) when (request.IsCancellationRequested)
             {
                 feedback.Text = "已取消导出。原视频和剪辑设置已保留。";
+            }
+            catch (Exception) when (destination != null && !Directory.Exists(destination))
+            {
+                feedback.Text = "保存目录不可用，剪辑已保留。请换个位置重试。";
+            }
+            catch (UnauthorizedAccessException) when (destination != null)
+            {
+                feedback.Text = "无法读写录屏文件，剪辑已保留。请检查权限或换个位置重试。";
             }
             catch (Exception error) { feedback.Text = error.Message; }
             finally

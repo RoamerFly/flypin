@@ -54,6 +54,16 @@ internal static class TextFixtures
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
         {
             string body = await request.Content!.ReadAsStringAsync(stop);
+            if (request.RequestUri?.Host == "mock.invalid")
+            {
+                using var doc = JsonDocument.Parse(body);
+                string? prompt = doc.RootElement.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("text").GetString();
+                Targets.Add(prompt ?? "");
+                string answer = JsonSerializer.Serialize(new {
+                    choices = new[] { new { message = new { content = "  First line.\nSecond line.  " }, finish_reason = "stop" } }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
+            }
             string language = body.Split('&').Single(pair => pair.StartsWith("to=",StringComparison.Ordinal))[3..];
             Targets.Add(language);
             if (Mode == "hold")
@@ -100,12 +110,14 @@ public partial class SaveWindow
         if (Path.GetFullPath(Portable.Data) != Path.GetFullPath(Path.Combine(output, "env", "data")) ||
             tray != null || registered.Count != 0) throw new IOException("Non-isolated test");
         string part = Environment.GetEnvironmentVariable("FLYPIN_TEXT_PART") ?? "all";
-        if (part is not ("all" or "ocr" or "direct" or "voice" or "overlay" or "audio" or "audio-change" or "pins" or "cancel"))
+        if (part is not ("all" or "ocr" or "direct" or "voice" or "overlay" or "audio" or "audio-change" or "pins" or "cancel" or "edge"))
             throw new ArgumentException(part);
         Show();
         await Task.Delay(80);
         using var image = new SKBitmap(320, 120, SKColorType.Bgra8888, SKAlphaType.Premul);
         image.Erase(new SKColor(50, 90, 120));
+        image.SetPixel(11, 11, SKColors.Red);
+        image.SetPixel(180, 13, SKColors.Red);
         if (part is "all" or "ocr")
         {
             AssertText(ShouldPreviewSelectionText, "F07-04 fresh profile uses review");
@@ -137,6 +149,21 @@ public partial class SaveWindow
                 finally { if (window.IsVisible) window.Close(); }
             }
             if (part is "all" or "pins" or "cancel") await CheckTranslationPins(image, handler, part);
+            if (part is "all" or "edge")
+            {
+                image.SetPixel(7, 32, new SKColor(10, 20, 30));
+                image.SetPixel(126, 32, new SKColor(30, 60, 90));
+                image.SetPixel(67, 7, new SKColor(50, 100, 150));
+                image.SetPixel(67, 56, new SKColor(110, 160, 210));
+                image.SetPixel(176, 35, SKColors.Transparent);
+                image.SetPixel(293, 35, SKColors.Transparent);
+                image.SetPixel(235, 11, new SKColor(10, 20, 30, 128));
+                image.SetPixel(235, 59, SKColors.Transparent);
+                var window = new LanguageWindow("", () => image.Copy(), this, null, LanguageTask.Overlay);
+                window.Show(this);
+                try { await window.CheckClassicService(output, image, handler, fake); }
+                finally { window.Close(); }
+            }
         }
         finally
         {
@@ -286,6 +313,33 @@ internal sealed partial class LanguageWindow
         await UntilText(() => active == null, "request cancellation");
         AssertText(provider.Cancelled && !copy.IsEnabled && !saveOverlay.IsEnabled && result.Text?.Contains("已停止") == true,
             "F08-07 cancellation reaches simulated transport and clears stale output");
+    }
+
+    internal async Task CheckClassicService(string output, SKBitmap source, Provider provider, HttpClient fake)
+    {
+        await ProcessSample(provider, "normal");
+        string file = Path.Combine(output, "four-edges.png");
+        await SaveTranslation(_ => Task.FromResult<string?>(file));
+        using var png = SKBitmap.Decode(file);
+        AssertText(png.Width == source.Width && png.Height == source.Height &&
+            png.GetPixel(8,8) == new SKColor(50,85,120) && png.GetPixel(11,11) != source.GetPixel(11,11) &&
+            png.GetPixel(177,12) == SKColors.White && png.GetPixel(180,13) != source.GetPixel(180,13) &&
+            png.GetPixel(155,24) == source.GetPixel(155,24), "F08-07 original four-edge mean or no opaque samples uses white, original size and gap preserved");
+        bool light = false, dark = false;
+        for (int y = 8; y < 56; y++)
+            for (int x = 8; x < 126; x++)
+            {
+                light |= png.GetPixel(x,y).Red > 220;
+                dark |= x < 124 && y < 55 && png.GetPixel(x+169,y+4).Red < 35;
+            }
+        AssertText(light && dark, "F08-07 HSL brightness selects light and dark ink for differently coloured columns");
+        LanguageService.Current = new LanguageService(true, 3, Address: "https://mock.invalid/chat/completions", Model: "mock")
+            { Transport = fake };
+        await ProcessSample(provider, "normal");
+        AssertText(result.Text?.ReplaceLineEndings("\n") == "First line.\nSecond line." &&
+            provider.Targets[^1].Contains("只返回译文") && copy.IsEnabled && overlay == null &&
+            !saveOverlay.IsEnabled && feedback.Text == "译文已就绪。",
+            "F08-07 classic custom endpoint plain text retains paragraphs and clears previous overlay");
     }
 
     internal async Task CheckSpeech(Voice voice, Provider provider, bool initial)

@@ -158,7 +158,9 @@ public partial class SaveWindow
         Content = root;
     }
 
-    private void ShowMediaMenu(Control target)
+    private void ShowMediaMenu(Control target) => BuildMediaMenu().Open(target);
+
+    private ContextMenu BuildMediaMenu()
     {
         var menu = new ContextMenu();
         void Add(string label, Action action)
@@ -173,7 +175,12 @@ public partial class SaveWindow
         Add("录制 MP4 / GIF / WebP", () => RecordRegion(this,new RoutedEventArgs()));
         Add("实时窗口贴图", StartLive);
         if (menu.Items[4] is MenuItem live) live.IsEnabled = LocalWindowCast.Supported;
-        menu.Open(target);
+        menu.Items.Add(new Separator());
+        var recover = new MenuItem { Header="恢复录屏…", InputGesture = new KeyGesture(Key.E,
+            KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) };
+        recover.Click += RecoverRecording;
+        menu.Items.Add(recover);
+        return menu;
     }
 
     private async void ExportWorkbench()

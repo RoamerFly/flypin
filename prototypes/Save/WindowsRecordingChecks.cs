@@ -125,7 +125,7 @@ public partial class SaveWindow
         {
             await Task.Delay(cues ? 1780 : 820, limit.Token);
             await Finish();
-            if (!EditLastRecording.IsVisible || Directory.EnumerateDirectories(folder, ".FlyPin-*").Any())
+            if (!EditLastRecording.IsVisible || Directory.EnumerateDirectories(Portable.Workspace("temp"), ".FlyPin-*").Any())
                 throw new IOException("Recording not offered to editor or unfinished overlay files");
             return;
         }
@@ -141,13 +141,13 @@ public partial class SaveWindow
                 Click(question.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == (accept ? "重录" : "取消")));
                 await Find("暂停");
             }
-            var first = Directory.GetDirectories(folder,".FlyPin-*").Single();
+            var first = Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();
             await Restart(false);
             if (!Directory.Exists(first)) throw new IOException("Cancelled restart removed the old recording");
             Passed("cancel restart returns to recording and keeps previous clips");
             await Task.Delay(770,limit.Token);
             await Restart(true);
-            if (Directory.Exists(first) || Directory.GetDirectories(folder,".FlyPin-*").Length != 1)
+            if (Directory.Exists(first) || Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Length != 1)
                 throw new IOException("Confirmed restart did not replace the previous recording");
             Passed("confirmed restart discards old fragments and resumes");
             Click(await Find("矩形"));
@@ -169,7 +169,7 @@ public partial class SaveWindow
         Passed("stop directly to 680x500 editor, preview, six speeds, discard cancel, PgDn/PgUp, trim/speed, time and progress export");
         Show();
         string file = Directory.GetFiles(folder, "FlyPin_*.mp4").Single();
-        if (Toolbar() != null || Directory.EnumerateDirectories(folder, ".FlyPin-*").Any() ||
+        if (Toolbar() != null || Directory.EnumerateDirectories(Portable.Workspace("temp"), ".FlyPin-*").Any() ||
             Message.Text != "已保存   " + Path.GetFileName(file))
             throw new IOException("Recording output or toolbar cleanup failed");
         Passed("recording session cleaned, output reported");

@@ -12,6 +12,26 @@ internal static class Portable
 
     internal static string? Notice => Current.Notice;
 
+    // Portable profiles keep data, tools and temp side by side in env.
+    // On read-only mounts use the same layout in the external profile root.
+    internal static string Workspace(string child, bool create = true)
+    {
+        if (child is not ("tools" or "temp")) throw new ArgumentOutOfRangeException(nameof(child));
+        var data = new DirectoryInfo(Data);
+        var root = data.Name == "data" && (Current.External || data.Parent?.Name == "env")
+            ? data.Parent! : data;
+        var folder = new DirectoryInfo(Path.Combine(root.FullName,child));
+        if (root.LinkTarget!=null || root.Exists && root.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+            folder.LinkTarget!=null || folder.Exists && folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("录屏工作目录不能是链接。请选择完整的可写目录。");
+        if (create && !folder.Exists)
+        {
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder.FullName);
+            else Directory.CreateDirectory(folder.FullName,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        }
+        return folder.FullName;
+    }
+
     // App mounts change on every launch. Installations sharing the same
     // external profile should have a single shortcut and tray owner.
     internal static string ActivationScope => FlyPin.Updates.BundleProfile.Root is { } root

@@ -82,7 +82,7 @@ internal sealed record LanguageService(bool Custom = false, int Language = 0, st
         var picture = await Task.Run(() => ChatImage.Encode(image), token);
         var prompt = "识别图中可读文字，按原阅读顺序翻译成" + Names[Language] + "。只返回译文，保留有意义的分段。";
         var answer = await ChatClient.Complete(target, [ChatClient.User(prompt, [picture])],
-            prompt.Length + picture.EncodedLength, new Progress<string>(), token);
+            prompt.Length + picture.EncodedLength, new Progress<string>(), token, transport: Transport);
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有识别到可翻译的文字。");
         return answer.Trim();
@@ -95,19 +95,12 @@ internal sealed record LanguageService(bool Custom = false, int Language = 0, st
 
     internal async Task<TranslationOutput> WithOverlay(SKBitmap image, CancellationToken token)
     {
+        // The classic custom service promises plain text, not a geometry
+        // schema. Structured model overlays remain a separate extraction mode.
+        if (Custom) return new(await Translate(image, token), []);
         Validate();
         if (!Ready) throw new InvalidOperationException("请在「视觉识别」中配置截图翻译。");
-        if (!Custom) return await RequestYoudao(image, token);
-        var target = ChatConnection.Create(Address, Model, Token);
-        var picture = await Task.Run(() => ChatImage.Encode(image, true), token);
-        string instruction = LanguageTasks.Prompt(LanguageTask.Overlay, Names[Language]);
-        var messages = new object[] { new { role = "system", content = instruction }, ChatClient.User("处理这张图。", [picture]) };
-        string answer = await ChatClient.Complete(target, messages, instruction.Length + picture.EncodedLength,
-            new Progress<string>(), token);
-        token.ThrowIfCancellationRequested();
-        var blocks = LanguageTasks.ParseOverlay(answer, image.Width, image.Height);
-        if (blocks.Length == 0) throw new InvalidDataException("未找到可翻译的文字。");
-        return new(string.Join(Environment.NewLine, blocks.Select(b => b.Text)), blocks);
+        return await RequestYoudao(image, token);
     }
 
     private async Task<TranslationOutput> RequestYoudao(SKBitmap image, CancellationToken token)
