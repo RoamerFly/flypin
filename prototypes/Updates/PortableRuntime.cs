@@ -176,7 +176,13 @@ public static class PortableRuntime
                     throw new InvalidDataException("主程序版本与清单不符。");
                 var embedded = metadata.ManifestResources.Select(metadata.GetManifestResource)
                     .Where(r => r.Implementation.IsNil).Select(r => metadata.GetString(r.Name)).ToHashSet();
-                foreach (var resource in new[]{"FlyPin.NAudio.dll","FlyPin.zxing.dll","FlyPin.Recorder.html"})
+                // Previously installed builds used a single NAudio assembly. Never
+                // accept a partial 2.x pair, even if the old assembly is present.
+                bool core = embedded.Contains("FlyPin.NAudio.Core.dll");
+                bool wasapi = embedded.Contains("FlyPin.NAudio.Wasapi.dll");
+                if (core != wasapi || (!core && !embedded.Contains("FlyPin.NAudio.dll")))
+                    throw new InvalidDataException("缺少内嵌音频组件");
+                foreach (var resource in new[]{"FlyPin.zxing.dll","FlyPin.Recorder.html"})
                     if (!embedded.Contains(resource)) throw new InvalidDataException("缺少内嵌资源 " + resource);
             }
             return;

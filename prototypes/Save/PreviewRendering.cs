@@ -282,7 +282,21 @@ public partial class SaveWindow
         catch { result.Dispose(); throw; }
     }
 
-    private static Bitmap CopyPreview(SKBitmap bitmap) =>
-        new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul,
-            bitmap.GetPixels(), new PixelSize(bitmap.Width, bitmap.Height), new Vector(96, 96), bitmap.RowBytes);
+    private static Bitmap CopyPreview(SKBitmap bitmap)
+    {
+        static Bitmap FromPremultipliedBgra(SKBitmap pixels) =>
+            new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Premul, pixels.GetPixels(),
+                new PixelSize(pixels.Width, pixels.Height), new Vector(96, 96), pixels.RowBytes);
+
+        if (bitmap.ColorType == SKColorType.Bgra8888 && bitmap.AlphaType == SKAlphaType.Premul)
+            return FromPremultipliedBgra(bitmap);
+
+        // The native decoder can return RGBA or straight alpha. Convert using
+        // Skia's source format and stride before passing BGRA pixels to Avalonia.
+        using var source = bitmap.PeekPixels() ?? throw new IOException("无法读取图片像素。");
+        using var converted = new SKBitmap(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        if (!source.ReadPixels(converted.Info, converted.GetPixels(), converted.RowBytes, 0, 0))
+            throw new IOException("无法转换图片像素格式。");
+        return FromPremultipliedBgra(converted);
+    }
 }

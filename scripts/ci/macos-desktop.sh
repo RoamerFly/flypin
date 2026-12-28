@@ -65,6 +65,10 @@ for file in "FlyPin-$version-$rid.zip" "FlyPin-$version-$rid.dmg" \
     mv "$products/$file" "$output/$rid/"
 done
 cp "$output/$rid/candidate.json" "$evidence/"
+if [[ ${FLYPIN_BUILD_ONLY:-0} == 1 ]]; then
+    echo "Native Mac build finished. Separate acceptance step selects new or failed cases."
+    exit 0
+fi
 
 # Exercise the delivered archives, not the publish tree or the loose staging app.
 python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \

@@ -266,6 +266,12 @@ def collect(folder, cache, output, app="FlyPin.Save", windows_recording=False, l
             }
         )
     inventory = {"rid": rid, "packages": packages}
+    if app in {"FlyPin.Save", "FlyPin.Host"}:
+        project = output / "FlyPin"
+        project.mkdir()
+        root = Path(__file__).resolve().parents[2]
+        for name in ("LICENSE", "TRADEMARKS.md", "COMMERCIAL.md", "THIRD_PARTY_NOTICES.md"):
+            (project / name).write_bytes((root / name).read_bytes())
     if app == "FlyPin.Save" and (folder / "env/ocr").exists():
         from stage_ocr import inventory as ocr_inventory
         inventory["ocr"] = ocr_inventory(folder, rid)

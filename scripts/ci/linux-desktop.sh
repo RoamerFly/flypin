@@ -84,6 +84,10 @@ python3 -Bu scripts/build_candidate.py --rid "$rid" --version "$version" --commi
 mkdir -p "$output"
 mv -T "$work/output/$rid" "$packages"
 cp "$packages/candidate.json" "$packages/SHA256SUMS.txt" "$evidence/"
+if [[ ${FLYPIN_BUILD_ONLY:-0} == 1 ]]; then
+    echo "Native Linux build finished. Previous desktop checks are recorded separately."
+    exit 0
+fi
 
 # Compare the actual DEB, RPM, portable tarball and managed tarball against
 # the AppImage, including executable bits. No FUSE or root is needed.

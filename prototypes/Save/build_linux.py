@@ -37,7 +37,7 @@ Name: flypin
 Version: {version}
 Release: 1
 Summary: FlyPin screenshot editor (local test build)
-License: LicenseRef-FlyPin-local
+License: GPL-3.0-only
 AutoReqProv: no
 Requires: glibc >= 2.28, libgcc, libstdc++, libicu, openssl-libs, fontconfig, libX11, libXext, libXrender, libXrandr, libXfixes, libxkbcommon, libwayland-client.so.0()(64bit), libz.so.1()(64bit)
 Requires: libXcomposite.so.1()(64bit), libXmu.so.6()(64bit), libxcb, libXi, libXcursor, libSM, libICE

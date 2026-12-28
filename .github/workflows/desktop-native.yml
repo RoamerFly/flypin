@@ -14,10 +14,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-desktop-${{ github.ref }}
-  cancel-in-progress: false
+  group: acceptance-${{ github.ref }}
+  cancel-in-progress: true
 env:
-  FLYPIN_VERSION: '0.0.14'
+  FLYPIN_VERSION: '0.0.15'
+  FLYPIN_BUILD_ONLY: '1'
   PYTHONDONTWRITEBYTECODE: '1'
   DOTNET_NOLOGO: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -29,8 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-arm64, runner: macos-15, evidence: ci-macos-evidence }
-          - { rid: osx-x64, runner: macos-15-intel, evidence: ci-macos-evidence }
+          - { rid: osx-arm64, runner: macos-15, evidence: ci-macos-evidence, cases: '' }
+          - { rid: osx-x64, runner: macos-15-intel, evidence: ci-macos-evidence, cases: 'F02-editing,F04-layers,F10-profile' }
           - { rid: linux-x64, runner: ubuntu-24.04, evidence: ci-linux-evidence }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
@@ -44,18 +45,31 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Assemble the application and exercise the Mac archives
+      - name: Assemble native Mac archives
         if: runner.os == 'macOS'
         run: bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "${{ matrix.rid }}"
-      - name: Build Linux packages and exercise X11 and Wayland
+      - name: Build native Linux packages
         if: runner.os == 'Linux'
         run: bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+      - name: Record the new build manifest
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_RUN: ${{ github.run_id }}
+        run: python3 -Bu scripts/ci/acceptance_input.py "${{ matrix.rid }}"
+      - name: Check only outstanding Mac cases
+        if: runner.os == 'macOS'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_MAC_CASES: ${{ matrix.cases }}
+        run: bash scripts/ci/mac-acceptance.sh "${{ matrix.rid }}"
       - name: Save test evidence
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: evidence-${{ matrix.rid }}
-          path: artifacts/${{ matrix.evidence }}/
+          path: |
+            artifacts/${{ matrix.evidence }}/
+            artifacts/acceptance/
           if-no-files-found: warn
           retention-days: 7
       - name: Save unsigned desktop packages

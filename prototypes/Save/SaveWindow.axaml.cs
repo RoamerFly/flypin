@@ -830,9 +830,7 @@ public partial class SaveWindow : Window
             }
             else if (action is RegionAction.Pin or RegionAction.Annotate)
             {
-                using var pixels = source.Copy(SKColorType.Bgra8888)
-                    ?? throw new IOException("无法生成贴图。");
-                var image = CopyPreview(pixels);
+                var image = CopyPreview(source);
                 PinWindow pin;
                 try { pin = new PinWindow(image, Report); }
                 catch { image.Dispose(); throw; }
