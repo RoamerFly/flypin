@@ -10,7 +10,7 @@ $data=New-Item -ItemType Directory -Force (Join-Path $app 'env/data')
 Set-Content -LiteralPath (Join-Path $data.FullName 'settings.xml') -Value '<Preferences><HideFromCapture>false</HideFromCapture><Hotkeys>false</Hotkeys></Preferences>' -Encoding utf8
 $test=Join-Path $app 'PinSmoke.exe'
 $sources = 'PinSmoke.cs','ContentSmoke.cs','CaptureInkSmoke.cs','ClipboardSmoke.cs','PinInkSmoke.cs','RecordingInkSmoke.cs','RefreshSmoke.cs','LayoutSmoke.cs','OutputSmoke.cs','GuidesSmoke.cs','ArchiveSmoke.cs','HistorySmoke.cs','BrowseSmoke.cs','OcrCopySmoke.cs','EdgeCodeSmoke.cs','TableSmoke.cs','MergedTableSmoke.cs','ServiceSmoke.cs','RecordingHardwareSmoke.cs','RecordingRecoverySmoke.cs','DesktopExtensionsSmoke.cs','AnimatedPinSmoke.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
-& (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll "/r:$repo/env/lib/NAudio.dll" "/win32manifest:$repo/app.manifest" "/out:$test" $sources
+& (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:netstandard.dll "/r:$repo/env/lib/NAudio.Core.dll" "/r:$repo/env/lib/NAudio.Wasapi.dll" "/win32manifest:$repo/app.manifest" "/out:$test" $sources
 if($LASTEXITCODE){throw 'Pin verification compilation failed'}
 $phases=if($ContentOnly){'payload','content-write','content-read','capture-ink'}else{'write','read','payload','content-write','content-read','capture-ink'}
 if($PinInkOnly){$phases=@()}
@@ -21,7 +21,7 @@ if($RecordingInkOnly -or $RecordingHardwareOnly -or $RecordingRecoveryOnly -or $
     $lib=New-Item -ItemType Directory (Join-Path $app 'env/lib')
     $runtime=Split-Path (Resolve-Path -LiteralPath $ProgramPath)
     Copy-Item -LiteralPath (Join-Path $runtime 'env/bin/ffmpeg.exe') -Destination $bin.FullName
-    Copy-Item -LiteralPath (Join-Path $runtime 'env/lib/NAudio.dll') -Destination $lib.FullName
+    Copy-Item -LiteralPath "$repo/env/lib/NAudio.Core.dll","$repo/env/lib/NAudio.Wasapi.dll" -Destination $lib.FullName
 }
 if($OcrOnly -or $LegacyOcrOnly -or $OcrDeniedOnly -or $TableOnly -or $MergedOnly -or $MouseFlowOnly){
     $phases=if($MouseFlowOnly){"mouse-flow"}elseif($MergedOnly){"table-merged"}elseif($TableOnly){"table-edit"}elseif($OcrOnly){"ocr-copy"}elseif($OcrDeniedOnly){"ocr-denied"}else{"ocr-legacy"}

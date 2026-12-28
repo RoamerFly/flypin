@@ -1,19 +1,35 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 internal static class Program
 {
+    static readonly Lazy<Assembly> audioCore = new Lazy<Assembly>(() => LoadBundled("NAudio.Core"));
+    static readonly Lazy<Assembly> wasapi = new Lazy<Assembly>(() => LoadBundled("NAudio.Wasapi"));
+
+    static Assembly LoadBundled(string name)
+    {
+        using (var stream = typeof(Program).Assembly.GetManifestResourceStream("FlyPin." + name + ".dll"))
+        {
+            if (stream == null) throw new FileNotFoundException("缺少内置组件 " + name);
+            using (var reader = new BinaryReader(stream))
+                return Assembly.Load(reader.ReadBytes(checked((int)stream.Length)));
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
         AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
         {
             string name = new System.Reflection.AssemblyName(e.Name).Name;
-            return name == "zxing" || name == "NAudio"
+            if (name == "NAudio.Core") return audioCore.Value;
+            if (name == "NAudio.Wasapi") return wasapi.Value;
+            return name == "zxing"
                        ? System.Reflection.Assembly.LoadFrom(Path.Combine(Portable.Root, "lib", name + ".dll"))
                        : null;
         };

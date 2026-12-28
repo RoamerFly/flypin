@@ -16,10 +16,20 @@ try {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $archive = [IO.Compression.ZipFile]::OpenRead($pkg)
             try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($member),$dll,$true) } finally { $archive.Dispose() }
+            if ((Get-FileHash -LiteralPath $dll).Hash -ne $dllHash) { throw "$name DLL hash mismatch" }
         } finally { if (Test-Path $pkg) { Remove-Item -LiteralPath $pkg } }
     }
     Install-Assembly 'zxing.net' '0.16.11' 'lib/net48/zxing.dll' '7D39234D668E558B3D374D18116ED57021D7C0DF482801F1E1DB4F1DB9314EC3' '52F00A43F9574A411009899A6236F3EFB5B597FBAE0F3163DFEC9CBB0C1F4D38' 'zxing.dll'
-    Install-Assembly 'naudio' '1.10.0' 'lib/net35/NAudio.dll' 'E4A80EED41DAD794695F9C114432DE4667D20BDFA80825AA94D159708CF29217' 'BC4BACC3B8B28D898F1671B79F216CCA439F95EB60CD32D3E3ECAFBECAC42780' 'NAudio.dll'
+    Install-Assembly 'naudio.core' '2.2.1' 'lib/netstandard2.0/NAudio.Core.dll' '794645DBFD30E4880663D52D9D9224D55C301FA54228FF623C95D572C7887347' 'FCF493FC47A2F478A65303886B975FBDBF714CBB1F2D79F7FCE97E4BB16B01A8' 'NAudio.Core.dll'
+    Install-Assembly 'naudio.wasapi' '2.2.1' 'lib/netstandard2.0/NAudio.Wasapi.dll' 'C8396B8DBAB86A2619EDFD9158BEAF18C21CB86677099B5594950FD8651B9D1A' '618EF0E49D64E7A66DFE64BBF6AE81705B9D9683D8A9F321E5C3024D666BDF82' 'NAudio.Wasapi.dll'
+    $audioLicense = 'third-party/NAudio-LICENSE.txt'
+    if ((Get-FileHash -LiteralPath $audioLicense).Hash -ne 'B3B45984823D8604640D080A0254627E95D238F674DBAAF1A6D06196A420DA7C') {
+        throw 'Unexpected NAudio 2.2.1 license'
+    }
+    $audioRefs = foreach ($name in 'NAudio.Core.dll','NAudio.Wasapi.dll') {
+        "/resource:env/lib/$name,FlyPin.$name"
+        "/r:env/lib/$name"
+    }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $uiaRefs = 'UIAutomationClient.dll','UIAutomationTypes.dll','WindowsBase.dll' | ForEach-Object { "/r:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\$_" }
     [xml]$manifest = Get-Content -LiteralPath 'app.manifest' -Raw
@@ -36,7 +46,7 @@ try {
     try {
         $manifest.Save("$prefix.manifest")
         [IO.File]::WriteAllText("$prefix.cs", "[assembly:System.Reflection.AssemblyVersion(`"$Version.0`")]`n[assembly:System.Reflection.AssemblyFileVersion(`"$Version.0`")]")
-        & $compiler $uiaRefs /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/resource:$publicKey,FlyPin.UpdatePublicKey.xml" /resource:assets/recorder.html,FlyPin.Recorder.html /resource:assets/aurora-night.jpg,FlyPin.Night.jpg /resource:assets/aurora.jpg,FlyPin.Aurora.jpg /resource:assets/flypin.ico,FlyPin.Brand.ico /win32icon:assets/flypin.ico "/win32manifest:$prefix.manifest" "/out:$output" /r:env/lib/zxing.dll /r:env/lib/NAudio.dll /r:Microsoft.CSharp.dll /r:System.Security.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.Xml.dll /r:Microsoft.VisualBasic.dll /r:Accessibility.dll *.cs "$prefix.cs"
+        & $compiler $uiaRefs /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/resource:$publicKey,FlyPin.UpdatePublicKey.xml" /resource:assets/recorder.html,FlyPin.Recorder.html /resource:assets/aurora-night.jpg,FlyPin.Night.jpg /resource:assets/aurora.jpg,FlyPin.Aurora.jpg /resource:assets/flypin.ico,FlyPin.Brand.ico /win32icon:assets/flypin.ico "/win32manifest:$prefix.manifest" "/out:$output" /r:env/lib/zxing.dll $audioRefs /r:netstandard.dll /resource:LICENSE,FlyPin.LICENSE "/resource:$audioLicense,FlyPin.NAudio-LICENSE.txt" /r:Microsoft.CSharp.dll /r:System.Security.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.Xml.dll /r:Microsoft.VisualBasic.dll /r:Accessibility.dll *.cs "$prefix.cs"
         if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)" }
     } finally {
         foreach ($file in "$prefix.cs","$prefix.manifest") { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
@@ -44,6 +54,8 @@ try {
     if ($FfmpegPath) { Copy-Item -LiteralPath $FfmpegPath -Destination 'env/bin/ffmpeg.exe' -Force }
     $licenses = New-Item -ItemType Directory -Force -Path 'env/licenses'
     Copy-Item -Path 'third-party/*.txt' -Destination $licenses.FullName -Force
+    Copy-Item -LiteralPath 'LICENSE' -Destination 'env/licenses/FlyPin-LICENSE.txt' -Force
+    Copy-Item -LiteralPath 'TRADEMARKS.md','COMMERCIAL.md','THIRD_PARTY_NOTICES.md' -Destination $licenses.FullName -Force
     foreach ($tool in @(@('FFmpeg',$FfmpegPath), @('Node',$NodePath))) {
         if (!$tool[1]) { continue }
         $dir = Split-Path -Parent (Resolve-Path -LiteralPath $tool[1]).Path

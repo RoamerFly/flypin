@@ -3,15 +3,44 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $files = @(
-    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/lib/zxing.dll', 'env/lib/NAudio.dll', 'env/licenses/NAudio-LICENSE.txt',
+    'env/licenses/FlyPin-LICENSE.txt', 'env/licenses/TRADEMARKS.md',
+    'env/licenses/COMMERCIAL.md', 'env/licenses/THIRD_PARTY_NOTICES.md',
+    'FlyPin.exe', 'env/bin/ffmpeg.exe', 'env/bin/node.exe', 'env/lib/zxing.dll', 'env/licenses/NAudio-LICENSE.txt',
     'env/ocr/ocr.cjs', 'env/ocr/tesseract-core-lstm.js', 'env/ocr/tesseract-core-lstm.wasm',
     'env/ocr/models/chi_sim.traineddata', 'env/ocr/models/eng.traineddata', 'env/ocr/LICENSE',
     'env/licenses/FFmpeg-LICENSE.txt', 'env/licenses/Node-LICENSE.txt',
     'env/licenses/OCR-LICENSE.txt', 'env/licenses/ZXing-LICENSE.txt'
 )
+# A reused env can still have the 1.x Ms-PL notice or an old executable.
+$app = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'FlyPin.exe')))
+$resources = $app.GetManifestResourceNames()
+if ($resources -contains 'FlyPin.NAudio.dll' -or $resources -notcontains 'FlyPin.NAudio.Core.dll' -or
+    $resources -notcontains 'FlyPin.NAudio.Wasapi.dll') { throw 'Rebuild FlyPin with NAudio 2.x before packaging.' }
+$notices = @{
+    'FlyPin-LICENSE.txt' = 'LICENSE'
+    'NAudio-LICENSE.txt' = 'third-party/NAudio-LICENSE.txt'
+    'OCR-LICENSE.txt' = 'third-party/OCR-LICENSE.txt'
+    'ZXing-LICENSE.txt' = 'third-party/ZXing-LICENSE.txt'
+    'TRADEMARKS.md' = 'TRADEMARKS.md'
+    'COMMERCIAL.md' = 'COMMERCIAL.md'
+    'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.md'
+}
+foreach ($name in $notices.Keys) {
+    $original = Join-Path $PSScriptRoot $notices[$name]
+    $staged = Join-Path $PSScriptRoot "env/licenses/$name"
+    if ((Get-FileHash -LiteralPath $staged).Hash -ne (Get-FileHash -LiteralPath $original).Hash) {
+        throw "Stale notice: $name. Run build.ps1 before packaging."
+    }
+}
 if ($PublicRelease) {
     $files = @($files | Where-Object { $_ -notin 'env/bin/ffmpeg.exe','env/licenses/FFmpeg-LICENSE.txt' })
     $files += @('install-recording.cmd','install-recording.ps1')
+} elseif ((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'env/bin/ffmpeg.exe')).Hash -eq
+          '09948D4CDD0650DA6FF5A87577469F2A218DC2615AE379F8F734D24C49DE0F73') {
+    $license = Join-Path $PSScriptRoot 'env/licenses/FFmpeg-LICENSE.txt'
+    if ((Get-FileHash -LiteralPath $license).Hash -ne '8CEB4B9EE5ADEDDE47B31E975C1D90C73AD27B6B165A1DCD80C7C545EB65B903') {
+        throw 'Incorrect FFmpeg license. Run install-recording.ps1 again.'
+    }
 }
 if (!$OutputPath) {
     $version = (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'FlyPin.exe')).VersionInfo.FileVersion

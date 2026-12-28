@@ -1,5 +1,7 @@
 # FlyPin
 
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
+
 **Windows 截图、置顶贴图与原位复拍工具。**
 
 读教程时，把需要的几行截下来贴在编辑器旁边。反馈界面问题时，在图上画好箭头发给同事。等对方改完，再拍同一处，就能对照前后的变化。
@@ -7,6 +9,14 @@
 > **暂停发行**　FlyPin 正在准备 Windows、macOS 和 Linux 三端开发。三端功能对齐、构建和测试全部通过后再恢复下载。以下截图和说明来自已有的 Windows 版。
 
 [界面预览](#界面预览) · [功能亮点](#功能亮点) · [开始使用](#开始使用) · [常见问题](#常见问题) · [完整操作手册](manual/usage.md)
+
+## 开源许可与品牌
+
+Copyright © 2026 RoamerFly 及各贡献者。除另有标注的内容外，FlyPin 项目代码采用 [GNU GPL 第 3 版，仅此版本](LICENSE)（`SPDX-License-Identifier: GPL-3.0-only`）。本声明适用于包含本许可的版本。第三方组件和素材保留各自的权利及许可。
+
+你可以在工作中使用 FlyPin，也可以按 GPL 条款修改、收费或免费分发。分发时请保留适用的版权和许可声明，标明修改及日期，并按 GPL 提供对应源码。软件按现状提供，在适用法律允许的范围内不提供担保。
+
+需要其他许可条款时，请阅读[独立商业授权说明](COMMERCIAL.md)。另见[品牌使用政策](TRADEMARKS.md)、[第三方许可与分发说明](THIRD_PARTY_NOTICES.md)和[贡献指南](CONTRIBUTING.md)。
 
 ## 界面预览
 

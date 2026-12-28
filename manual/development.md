@@ -4,6 +4,10 @@
 
 ## 从源码构建和打包
 
+FlyPin 自有代码按 [GPL-3.0-only](../LICENSE) 分发。对外提供二进制、安装包或增量更新之前，请按[第三方许可与分发说明](../THIRD_PARTY_NOTICES.md)核对精确版本的源码、构建脚本及许可。内部打包不会自动生成完整对应源码。
+
+Windows 客户端使用 .NET Framework 4.8。构建从 NuGet 获取并校验 MIT 许可的 NAudio.Core 和 NAudio.Wasapi 2.2.1，内嵌到 EXE，兼容仅更新 EXE 的安装方式。旧版 NAudio.dll 不再随包分发。打包前请重新构建，确保 env/licenses 中的声明与本次构建一致。
+
 在 64 位 Windows 的项目目录中，用 PowerShell 执行以下命令，将示例路径替换为本机文件。指定 Windows x64 的 Node.js 和独立 FFmpeg 可执行文件，FFmpeg 需支持 gdigrab、FFV1、libx264、libwebp_anim、drawtext 和 setpts 的 strip_fps 选项。构建脚本首次下载并校验 OCR 核心包、语言模型和 ZXing.Net，随后复用本地组件。
 
 ```powershell
