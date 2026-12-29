@@ -27,26 +27,54 @@ internal sealed partial class PinWindow
     }
     private readonly MenuItem topItem = new() { Header = "窗口置顶", InputGesture = new KeyGesture(Key.T),
         ToggleType = MenuItemToggleType.CheckBox, IsChecked = true };
-    private int ShadowPadding => shadowEnabled ? 10 : 0;
-    // Avalonia rounds margin and border independently. At 125% their
-    // physical widths are 12 + 1, not round((10 + 1) * 1.25) == 14.
-    private int InsetPixels(double scale) => (int)Math.Round(ShadowPadding * scale) + (int)Math.Round(scale);
-    // Blend concentric rings back-to-front to reproduce PinGlow.Tint without
-    // an extra native window or a hit-testable control around each side.
-    private static BoxShadows PinGlow(double scale)
+    // A Wayland toplevel cannot offset itself to compensate for changing the
+    // frame. Leave its transparent margin in place while the glow is off.
+    private double ShadowPadding => shadowEnabled || DesktopCapture.UsesPortal ? Math.Max(10,9/RenderScaling) : 0;
+    private static int GlowPixels(double scale) => Math.Max(9,(int)Math.Round(10*scale));
+    private int InsetPixels(double scale) => shadowEnabled || DesktopCapture.UsesPortal ? GlowPixels(scale) : 0;
+
+    // PinGlow.cs (1.0.1) draws four strips outside the image. Top and bottom
+    // include the corners. The first corner pixel is one column past the edge,
+    // not the darkest point of a stack of square shadows.
+    private static readonly IBrush[] glowPalette = Enumerable.Range(0,221)
+        .Select(a => (IBrush)new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb((byte)a,0,117,81)))
+        .ToArray();
+
+    private static IBrush GlowTint(int distanceSquared,int pad)
     {
-        int pad = Math.Max(9,(int)Math.Round(10*scale));
-        var rings = new BoxShadow[pad];
-        int previous = 0;
-        for (int i=pad-1; i>=0; --i)
+        double d2 = distanceSquared * 100d / (pad * pad);
+        return glowPalette[(int)Math.Round(130*Math.Exp(-d2/16)+90*Math.Exp(-d2/.8))];
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        if (!shadowEnabled || editingForSave) return;
+        double scale = RenderScaling;
+        int pad = GlowPixels(scale);
+        int width = (int)Math.Round(Bounds.Width * scale), height = (int)Math.Round(Bounds.Height * scale);
+        if (width <= 2*pad || height <= 2*pad) return;
+        void Fill(IBrush tint,int x,int y,int w,int h) =>
+            context.FillRectangle(tint,new Rect(x/scale,y/scale,w/scale,h/scale));
+        for (int i=0; i<pad; i++)
         {
-            double d = i*10d/pad;
-            int alpha = (int)Math.Round(130*Math.Exp(-d*d/16)+90*Math.Exp(-d*d/.8));
-            var layer = (byte)Math.Round(255d*(alpha-previous)/(255-previous));
-            rings[i] = new BoxShadow { Spread=(i+1)/scale, Color=Color.FromArgb(layer,0,117,81) };
-            previous = alpha;
+            int top=pad-i-1, bottom=height-pad+i;
+            var tint=GlowTint(i*i,pad);
+            if (tint==glowPalette[0]) break;
+            Fill(tint,pad,top,width-2*pad,1);
+            Fill(tint,pad,bottom,width-2*pad,1);
+            Fill(tint,pad-i-1,pad,1,height-2*pad);
+            Fill(tint,width-pad+i,pad,1,height-2*pad);
+            for (int j=1; j<=pad; j++)
+            {
+                var corner=GlowTint(i*i+j*j,pad);
+                if (corner==glowPalette[0]) break;
+                Fill(corner,pad-j,top,1,1);
+                Fill(corner,pad-j,bottom,1,1);
+                Fill(corner,width-pad+j-1,top,1,1);
+                Fill(corner,width-pad+j-1,bottom,1,1);
+            }
         }
-        return new BoxShadows(rings[0],rings[1..]);
     }
     private readonly MenuItem pass = new() { Header = "鼠标穿透", InputGesture = new KeyGesture(Key.P) };
     private readonly MenuItem close = new() { Header = "关闭", InputGesture = new KeyGesture(Key.Escape) };
@@ -112,7 +140,7 @@ internal sealed partial class PinWindow
         if (Content is Border border)
         {
             border.Margin = new Thickness(ShadowPadding);
-            border.BoxShadow = shadowEnabled ? PinGlow(RenderScaling) : default;
+            InvalidateVisual();
         }
     }
 

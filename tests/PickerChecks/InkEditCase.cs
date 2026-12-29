@@ -129,13 +129,13 @@ public partial class SaveWindow
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         TextBox Input(Window w,string id)=>w.GetVisualDescendants().OfType<TextBox>().Single(t=>t.Name==id);
         mouse.Click(64,66);
-        var cancel=await Open("输入文字");
+        var cancel=await Open("添加文字");
         Input(cancel,"annotationText").Text="cancelled";
         ButtonClick(cancel,"取消");
         await InkUndoCase.Until(()=>ready() && !cancel.IsVisible,name+" cancel text",token);
         Check(ink.Marks.Length==0 && host.IsVisible,"F02-09 "+name+" cancelled prompt leaves source untouched");
         mouse.Click(64,66);
-        var dialog=await Open("输入文字");
+        var dialog=await Open("添加文字");
         var field=Input(dialog,"annotationText");
         field.Focus();
         var request=new TextInputMethodClientRequestedEventArgs { RoutedEvent=InputElement.TextInputMethodClientRequestedEvent };

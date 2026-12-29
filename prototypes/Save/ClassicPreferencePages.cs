@@ -463,9 +463,7 @@ public partial class SaveWindow
             button.Click += async (_, _) => await Run(work);
             Row(title, button);
         }
-        private void Link(string title, string label, string url) => ActionRow(title, label, async () =>
-        {
-            if (!await view.Launcher.LaunchUriAsync(new Uri(url))) throw new IOException("无法打开浏览器。");
-        });
+        private void Link(string title, string label, string url) =>
+            ActionRow(title, label, () => host.OpenAboutLink(view, url));
     }
 }

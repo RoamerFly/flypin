@@ -6,18 +6,64 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
-    private const string ProjectHome = "https://github.com/RoamerFly/FlyPin";
+    private const string ProjectHome = "https://github.com/RoamerFly/flypin";
     private const string DeveloperHome = "https://github.com/RoamerFly";
     private const string ClassicHelp = ProjectHome + "#readme";
+
+#if CLASSIC_NATIVE
+    private Func<Window, Uri, Task<bool>>? helpLinkFixture;
+#endif
+
+    private async Task<bool> LaunchHelpLink(Window owner, string address)
+    {
+        var uri = new Uri(address);
+#if CLASSIC_NATIVE
+        var launch = helpLinkFixture ?? throw new InvalidOperationException("No isolated help launcher.");
+        return await launch(owner, uri);
+#else
+        return await owner.Launcher.LaunchUriAsync(uri);
+#endif
+    }
 
     private async void OpenClassicHelp()
     {
         try
         {
-            if (!await Launcher.LaunchUriAsync(new Uri(ClassicHelp)))
+            if (!await LaunchHelpLink(this, ClassicHelp))
                 TrayMessage("无法打开使用说明。");
         }
-        catch (Exception error) { ShowDesktopError(error.Message); }
+        catch (Exception error) { await ShowDesktopNotice(error.Message, "使用说明"); }
+    }
+
+    private async Task OpenAboutLink(Window owner, string address)
+    {
+        string message;
+        try
+        {
+            if (await LaunchHelpLink(owner, address)) return;
+            message = "无法打开浏览器。";
+        }
+        catch (Exception error) { message = error.Message; }
+        if (closed || !owner.IsVisible) return;
+
+        // 1.0.1 AboutLink uses a single-button JadeDialog owned by Settings.
+        var dialog = new Window { Title = "FlyPin 设置", Width = 410, ShowInTaskbar = false,
+            CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        ClassicCaptureFields.Apply(dialog);
+        var text = ClassicText(message);
+        text.MaxWidth = 360;
+        text.Measure(new Size(365, double.PositiveInfinity));
+        dialog.Height = Math.Clamp(Math.Ceiling(text.DesiredSize.Height) + 10, 32, 220) + 76;
+        var body = new ScrollViewer { Content = text,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        var ok = ClassicButton("确定", () => dialog.Close(false), true);
+        ok.IsDefault = ok.IsCancel = true;
+        ok.Width = 85;
+        ok.Height = 33;
+        ok.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetRow(ok, 1);
+        dialog.Content = new Grid { Margin = new Thickness(14,8), RowDefinitions = new("*,42"), Children = { body,ok } };
+        await ShowSettingsDialog(dialog, owner);
     }
 
     private async void ClearLocalHistory()

@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using System.Globalization;
@@ -15,15 +16,18 @@ public partial class SaveWindow
     // window. Multiline edits belong to the selected mark's style dialog.
     internal static Window AnnotationPrompt(TextBox input,bool watermark)
     {
-        string title=watermark ? "添加水印" : "输入文字";
+        string title=watermark ? "添加水印" : "添加文字";
         string label=watermark ? "输入水印文字" : "要写在图上的文字";
-        var dialog=new Window { Title=title, Width=410, SizeToContent=SizeToContent.Height,
+        // JadeDialog.Ask reserves 32+117 px for a single line and AuroraWindow
+        // adds the 41 px banner without shrinking the entry or button rows.
+        var dialog=new Window { Title=title, Width=410, Height=32+117+41,
             CanResize=false,CanMaximize=false,CanMinimize=false,ShowInTaskbar=false,
             WindowStartupLocation=WindowStartupLocation.CenterOwner };
         ClassicCaptureFields.Apply(dialog);
         input.Name="annotationText";
         input.AcceptsReturn=false;
         input.MaxLength=2048;
+        input.Margin=new Thickness(3);
         input.CornerRadius=new CornerRadius(10);
         input.VerticalContentAlignment=VerticalAlignment.Center;
         input.Bind(TextBox.BorderBrushProperty,input.GetResourceObservable("FlyPinEdge"));
@@ -36,11 +40,15 @@ public partial class SaveWindow
         cancel.Width=76;
         accept.Width=85;
         cancel.Height=accept.Height=33;
-        var body=new Grid { Margin=new Thickness(14,8),RowDefinitions=new("32,40,42") };
-        Place(body,ClassicText(label));
+        cancel.VerticalContentAlignment=accept.VerticalContentAlignment=VerticalAlignment.Center;
+        var body=new Grid { Margin=new Thickness(14,8),RowDefinitions=new("*,40,42") };
+        var hint=Place(body,ClassicText(label));
+        hint.FontSize=12;
+        hint.Margin=new Thickness(3);
+        hint.VerticalAlignment=VerticalAlignment.Top;
         Place(body,input,row:1);
         Place(body,new StackPanel { Orientation=Orientation.Horizontal,Spacing=6,
-            HorizontalAlignment=HorizontalAlignment.Right,Children={cancel,accept} },row:2);
+            HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(6,0),Children={cancel,accept} },row:2);
         dialog.Content=new StackPanel { Children={ ClassicTitleStrip(title),body } };
         dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
         return dialog;
@@ -77,7 +85,7 @@ public partial class SaveWindow
         Func<decimal> Number(string title,string id,decimal value,decimal min,decimal max,bool fraction = false)
         {
             var culture = CultureInfo.CurrentCulture;
-            string Format(decimal v) => v.ToString(fraction ? "0.00#" : "0",culture);
+            string Format(decimal v) => v.ToString(fraction ? "0.00" : "0",culture);
             var input = new TextBox { Name = id, Text = Format(value), MaxLength = 10,
                 BorderThickness = new(0), TextAlignment = TextAlignment.Center, Padding = new(1,0),
                 VerticalContentAlignment = VerticalAlignment.Center };
@@ -85,6 +93,9 @@ public partial class SaveWindow
             decimal next = value;
             bool Read()
             {
+                // 1.0.1 displayed two decimals but retained the actual point
+                // size (e.g. 16.603) when only the text or colour changed.
+                if (fraction && input.Text==Format(next)) return true;
                 if (!decimal.TryParse(input.Text?.Trim(),NumberStyles.AllowDecimalPoint,culture,out var n) ||
                     n < min || n > max || (!fraction && decimal.Truncate(n) != n) ||
                     fraction && decimal.Round(n,3) != n)
@@ -107,7 +118,8 @@ public partial class SaveWindow
             void Stepper(int sign)
             {
                 var button = ClassicButton(sign < 0 ? "−" : "+",()=>Step(sign));
-                button.Height = 33;
+                button.Height = 36;
+                button.VerticalContentAlignment = VerticalAlignment.Center;
                 button.Padding = new(0);
                 button.Focusable = false;
                 AutomationProperties.SetName(button,title+(sign < 0 ? "，减少" : "，增加"));
@@ -116,12 +128,12 @@ public partial class SaveWindow
             Stepper(-1);
             Stepper(1);
             Place(row,input,1);
-            input.KeyDown += (_,e) =>
+            input.AddHandler(InputElement.KeyDownEvent,(_,e) =>
             {
-                if (e.Key is not (Key.Up or Key.Down)) return;
+                if (e.KeyModifiers!=KeyModifiers.None || e.Key is not (Key.Up or Key.Down)) return;
                 Step(e.Key == Key.Up ? 1 : -1);
                 e.Handled = true;
-            };
+            },RoutingStrategies.Tunnel);
             Row(title,row);
             return () => next;
         }
@@ -159,6 +171,7 @@ public partial class SaveWindow
         if (text)
         {
             ConfigureEditor(message);
+            ScrollViewer.SetVerticalScrollBarVisibility(message,ScrollBarVisibility.Visible);
             Row("文字",message);
         }
         var status = ClassicText("");
@@ -205,6 +218,7 @@ public partial class SaveWindow
         apply.Name = "applyMarkStyle";
         cancel.Width = apply.Width = 96;
         cancel.Height = apply.Height = 36;
+        cancel.VerticalContentAlignment = apply.VerticalContentAlignment = VerticalAlignment.Center;
         cancel.IsCancel = apply.IsDefault = true;
         fields.Children.Add(new StackPanel { Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel,apply } });

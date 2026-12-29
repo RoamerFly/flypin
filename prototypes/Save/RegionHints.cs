@@ -52,11 +52,17 @@ internal sealed partial class RegionPicker
         Cursor = GripCursor(kind,TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
     }
 
+    // Drag edges may round to a boundary. The colour, lens and keyboard
+    // cursor must always use the pixel containing the pointer instead.
+    private PixelPoint SamplePoint(Rect area, PixelSize size) =>
+        new(Math.Clamp((int)Math.Floor((cursor.X - area.X) * size.Width / area.Width), 0, size.Width - 1),
+            Math.Clamp((int)Math.Floor((cursor.Y - area.Y) * size.Height / area.Height), 0, size.Height - 1));
     private string? CursorColor(bool rgb = false)
     {
-        if (snapPixels == null || !hasPointer || !ContentRect().Contains(cursor)) return null;
-        var p = Pixel(cursor);
-        var color = snapPixels.GetPixel(Math.Clamp(p.X,0,snapPixels.Width-1),Math.Clamp(p.Y,0,snapPixels.Height-1));
+        var area = ContentRect();
+        if (snapPixels == null || !hasPointer || area.Width <= 0 || area.Height <= 0 || !area.Contains(cursor)) return null;
+        var p = SamplePoint(area, new(snapPixels.Width, snapPixels.Height));
+        var color = snapPixels.GetPixel(p.X, p.Y);
         return rgb ? $"rgb({color.Red}, {color.Green}, {color.Blue})" : $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
     }
 
@@ -65,7 +71,11 @@ internal sealed partial class RegionPicker
         if (TopLevel.GetTopLevel(this) is not Window host) return;
         try
         {
-            await (host.Clipboard ?? throw new IOException("剪贴板不可用。")).SetTextAsync(color);
+#if CLASSIC_NATIVE
+            if (sampleReceiver != null) await sampleReceiver(color);
+            else
+#endif
+                await (host.Clipboard ?? throw new IOException("剪贴板不可用。")).SetTextAsync(color);
             if (host.IsVisible && host.Content == surface) cancelSelection?.Invoke();
         }
         catch (Exception ex)

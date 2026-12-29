@@ -174,13 +174,14 @@ internal sealed partial class PinWindow
             case "06":
             {
                 var start=picture!.PointToScreen(default);
-                check(view.BoxShadow.Count==(int)Math.Round(10*RenderScaling) &&
-                    view.BoxShadow[0].Color is { R:0,G:117,B:81 },"default 10 DIP jade glow");
+                check(shadowEnabled && InsetPixels(RenderScaling)==(int)Math.Round(10*RenderScaling) &&
+                    GlowTint(0,InsetPixels(RenderScaling)) is Avalonia.Media.ISolidColorBrush
+                    { Color:{ R:0,G:117,B:81,A:220 } },"default 10 DIP jade glow");
                 Press(Key.Y);
                 await LayoutReady();
-                check(!shadowEnabled && view.BoxShadow.Count==0 &&
+                check(!shadowEnabled && (DesktopCapture.UsesPortal || view.Margin.Left==0) &&
                     (DesktopCapture.UsesPortal || start==picture!.PointToScreen(default)),
-                    $"Y removes glow without moving image ({start} -> {picture!.PointToScreen(default)}, {Position}, {shadowEnabled}, layers {view.BoxShadow.Count}, dpi {RenderScaling})");
+                    $"Y removes glow without moving image ({start} -> {picture!.PointToScreen(default)}, {Position}, {shadowEnabled}, inset {InsetPixels(RenderScaling)}, dpi {RenderScaling})");
                 Press(Key.Y);
                 await LayoutReady();
                 check(shadowEnabled && view.Margin.Left==10 && shadowItem.IsChecked &&

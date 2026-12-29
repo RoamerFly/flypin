@@ -2,6 +2,7 @@ using System.Xml;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Styling;
 using FlyPin.Core;
@@ -33,6 +34,27 @@ internal static class DesktopTheme
     {
         Setters = { new Setter(Visual.OpacityProperty, 0.86d) }
     };
+    // Keep already-open FlyPin menus on the same Aurora palette as the window.
+    private static readonly Styles MenuColors =
+    [
+        new Style(x => x.OfType<ContextMenu>()) { Setters =
+        {
+            new Setter(ContextMenu.BackgroundProperty, new DynamicResourceExtension("FlyPinPanel")),
+            new Setter(ContextMenu.BorderBrushProperty, new DynamicResourceExtension("FlyPinEdge"))
+        } },
+        new Style(x => x.OfType<ContextMenu>().Descendant().OfType<MenuItem>()) { Setters =
+        {
+            new Setter(MenuItem.ForegroundProperty, new DynamicResourceExtension("FlyPinLight"))
+        } },
+        new Style(x => x.OfType<ContextMenu>().Descendant().OfType<MenuItem>().Class(":disabled")) { Setters =
+        {
+            new Setter(MenuItem.ForegroundProperty, new DynamicResourceExtension("FlyPinMuted"))
+        } },
+        new Style(x => x.OfType<ContextMenu>().Descendant().OfType<MenuItem>().Class(":pointerover")) { Setters =
+        {
+            new Setter(MenuItem.BackgroundProperty, new DynamicResourceExtension("FlyPinMenuHover"))
+        } }
+    ];
     private static void UpdateMotion(Application app)
     {
         if (appearance.Animations)
@@ -70,6 +92,7 @@ internal static class DesktopTheme
         // separate accent text colour. Keep aliases for existing controls.
         Pair("FlyPinNight",        "#F3F8F6", "#071D20");
         Pair("FlyPinPanel",        "#EAF4EF", "#102E30");
+        Pair("FlyPinMenuHover",    "#BFD8CF", "#254E4C"); // 1.0.1 JadeMenuRenderer, 20% mint on panel
         Pair("FlyPinLight",        "#152F2A", "#EFFAF2");
         Pair("FlyPinMint",         "#14684F", "#7CEEC0");
         Pair("FlyPinHistorySelection", "#C5DCD3", "#224E48");
@@ -92,6 +115,7 @@ internal static class DesktopTheme
         Pair("FlyPinWarning",      "#8C3127", "#FFD6C9");
         app.Resources.ThemeDictionaries[ThemeVariant.Light] = light;
         app.Resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
+        if (!app.Styles.Contains(MenuColors)) app.Styles.Add(MenuColors);
 
         try { appearance = ClassicAppearance.Read(Portable.Data); }
         catch (Exception) { appearance = new(); }

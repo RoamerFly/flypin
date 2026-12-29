@@ -51,8 +51,7 @@ internal sealed partial class RegionPicker
         var physical = physicalBounds;
         bool local = physical == null || DesktopCapture.UsesPortal;
         var size = local ? selectionSize : physical!.Value.Size;
-        var point = new PixelPoint((int)Math.Floor((cursor.X-area.X)*size.Width/area.Width),
-            (int)Math.Floor((cursor.Y-area.Y)*size.Height/area.Height));
+        var point = SamplePoint(area, size);
         var next = NudgePoint(point,size,key);
         bool warped = !local && MovePointer(physical!.Value.Position + next);
         if (!warped) virtualFrom ??= cursor;

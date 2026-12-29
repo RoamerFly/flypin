@@ -109,7 +109,8 @@ internal sealed partial class PinWindow
         int Direction(double p, double length)
         {
             var border = InsetPixels(RenderScaling) / RenderScaling;
-            var edge = Math.Min(6 / RenderScaling, (length - 2 * border) / 4);
+            int pixels = (int)Math.Round((length - 2 * border) * RenderScaling);
+            double edge = Math.Min(6, pixels / 4) / RenderScaling;
             return p < border + edge ? -1 : p >= length - border - edge ? 1 : 0;
         }
         return (Direction(at.X, Width), Direction(at.Y, Height));
@@ -158,7 +159,9 @@ internal sealed partial class PinWindow
             double w = grip.X == 0 ? 0 : SnapshotSize.Width, h = grip.Y == 0 ? 0 : SnapshotSize.Height;
             double delta = ((p.X-grip.Down.X)*grip.X*w + (p.Y-grip.Down.Y)*grip.Y*h) / (w*w+h*h);
             ResizeTo(Math.Clamp(grip.Zoom * RenderScaling + delta, .1, 8) / RenderScaling);
-            int Offset(double diff, int sign) => (int)Math.Round(diff * RenderScaling * (1 - sign) / 2);
+            // 1.0.1 anchors the opposite edge and uses integer division to
+            // centre the other axis. An odd pixel stays on the trailing side.
+            int Offset(double diff, int sign) => (int)Math.Round(diff * RenderScaling) * (1 - sign) / 2;
             if (!DesktopCapture.UsesPortal)
                 Position = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));

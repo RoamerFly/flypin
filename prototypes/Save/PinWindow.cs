@@ -165,8 +165,7 @@ internal sealed partial class PinWindow : Window
         discard.Click += (_,_) => RequestDiscard();
         menu.AddRange([close,discard]);
         var view = new Border {
-            Background = Brushes.Transparent, BorderThickness = new Thickness(1),
-            BorderBrush = bitmap == null ? Brushes.Transparent : Brush.Parse("#71007563"),
+            Background = Brushes.Transparent,
             CornerRadius = new CornerRadius(bitmap == null ? 10 : 0),
             Child = body,
             ContextMenu = new ContextMenu { ItemsSource = PinMenuEntries(menu,more) }
@@ -187,8 +186,11 @@ internal sealed partial class PinWindow : Window
         };
         ScalingChanged += (_,_) =>
         {
-            if (!editingForSave && shadowEnabled) view.BoxShadow = PinGlow(RenderScaling);
+            if (editingForSave) return;
+            view.Margin = new Thickness(ShadowPadding);
+            InvalidateVisual();
         };
+        SizeChanged += (_,_) => { if (shadowEnabled && !editingForSave) InvalidateVisual(); };
         WireView(view);
         // Without a window manager (Xvfb), opening a pin need not activate
         // it. Avalonia can use the first arrow to establish keyboard focus
@@ -341,8 +343,11 @@ internal sealed partial class PinWindow : Window
 
     private bool Reachable(PixelRect area, PixelPoint point)
     {
-        var size = PixelSize.FromSize(new Size(Width, Height), RenderScaling);
-        var visible = area.Intersect(new PixelRect(point, size));
+        // Only the image, not its translucent surround, can be dragged.
+        int inset = InsetPixels(RenderScaling);
+        var size = new PixelSize(Math.Max(1,(int)Math.Round(Width*RenderScaling)-2*inset),
+            Math.Max(1,(int)Math.Round(Height*RenderScaling)-2*inset));
+        var visible = area.Intersect(new PixelRect(new PixelPoint(point.X+inset,point.Y+inset),size));
         return visible.Width >= Math.Min(16, size.Width) && visible.Height >= Math.Min(16, size.Height);
     }
 

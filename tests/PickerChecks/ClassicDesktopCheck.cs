@@ -39,6 +39,7 @@ internal sealed class ClassicDesktopCheck : Application
         {
             try
             {
+                using var lookScope = SaveWindow.LookDesktopScope(this);
                 DesktopTheme.Initialize(this);
                 var host = new SaveWindow();
                 host.ConfigureWorkbench();
@@ -141,6 +142,10 @@ internal sealed class ClassicDesktopCheck : Application
                     "update-entry" => host.CheckUpdateEntry(app),
                     "translation-default" => host.CheckTranslationDefault(app),
                     "translation-pin" => host.CheckTranslationPin(app),
+                    "sample-color" => RegionPicker.CheckSampleColor(app),
+                    "ink-controls" => host.CheckInkControls(app),
+                    "pin-edges" => host.CheckPinEdges(app),
+                    "look-help" => host.CheckLookHelp(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),

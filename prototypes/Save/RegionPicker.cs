@@ -42,6 +42,11 @@ internal sealed partial class RegionPicker : Decorator
     private bool KeepSelection(KeyModifiers modifiers) =>
         (!passive || regionAction != null) && toolbarOnRelease != modifiers.HasFlag(KeyModifiers.Shift);
 
+    private void LoseSelectionFocus()
+    {
+        DeactivateGrip();
+        SetGuideModifier(false);
+    }
     private void SetGuideModifier(bool pressed)
     {
         if (showAltGuides == pressed) return;
@@ -813,9 +818,8 @@ internal sealed partial class RegionPicker : Decorator
         };
         host.Deactivated += (_, _) =>
         {
-            picker.DeactivateGrip();
+            picker.LoseSelectionFocus();
             heldCapture = null;
-            picker.SetGuideModifier(false);
             if (refresh.Busy) refresh.Cancel();
         };
         host.KeyUp += (_, e) => {

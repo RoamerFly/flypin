@@ -8,7 +8,9 @@ internal sealed partial class RegionPicker
 {
     private static readonly Pen GuideLine = new(0xD550F5CDu, 1, DashStyle.Dash);
     private static readonly Pen ThirdLine = new(0xDEFFFFFFu, 1, DashStyle.Dash);
-    private static readonly Pen CrosshairLine = new(0xEBFFFFFFu, 1, DashStyle.Dot);
+    // Dot uses a zero-length stroke with flat caps on Skia. Explicit
+    // one-pixel dashes match the visible dotted cross in the old overlay.
+    private static readonly Pen CrosshairLine = new(0xEBFFFFFFu, 1, new DashStyle([1d,1d],0));
     private static readonly Pen LensBorder = new(0xFF50F5CDu, 1);
 
     private void DrawGuides(DrawingContext context, Rect area)
@@ -103,8 +105,8 @@ internal sealed partial class RegionPicker
 
         // Sample the unshaded bitmap, not the selection grid or a render of this control.
         var size = image.PixelSize;
-        int px = Math.Clamp((int)((cursor.X - area.X) * size.Width / area.Width), 0, size.Width - 1);
-        int py = Math.Clamp((int)((cursor.Y - area.Y) * size.Height / area.Height), 0, size.Height - 1);
+        var sample = SamplePoint(area, size);
+        int px = sample.X, py = sample.Y;
         double cell = Math.Clamp((double)guides.MagnifierZoom, 1, Math.Min(100, side));
         int radius = (int)Math.Ceiling(side / (2 * cell));
         int left = Math.Max(0, px - radius), top = Math.Max(0, py - radius);
