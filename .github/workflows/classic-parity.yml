@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.52'
+  FLYPIN_VERSION: '0.0.53'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,19 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'table-ruled table-unruled table-merged'
+            table_ocr: true
+            mac: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'table-ruled table-unruled table-merged'
+            table_ocr: true
+            mac: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'table-ruled table-unruled table-merged'
-            wayland: 'table-ruled table-unruled table-merged'
+            table_ocr: true
+            x11: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
+            wayland: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

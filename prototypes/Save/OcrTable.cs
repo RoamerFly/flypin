@@ -93,16 +93,22 @@ internal sealed partial class OcrTableWindow : Window
         DesktopTheme.StyleDialog(this);
         Title = "表格识别";
         Width = 610;
-        Height = 430;
+        Height = 430 + 41; // AuroraWindow adds its banner after sizing the content.
+        Name = "ocrResult";
+        selected.Classes.Remove("accent");
+        selected.CornerRadius = new CornerRadius(11);
+        selected.Bind(Button.BackgroundProperty,selected.GetResourceObservable("FlyPinMint"));
+        selected.Bind(Button.BorderBrushProperty,selected.GetResourceObservable("FlyPinMint"));
+        selected.Bind(Button.ForegroundProperty,selected.GetResourceObservable("FlyPinAccentText"));
         MinWidth = 430;
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         if (!loadAtOpen) LoadCells(result);
-        var panel = new Grid { Margin = new Thickness(16), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 14 };
+        var panel = new Grid { Margin = new Thickness(10), RowDefinitions = new("*,Auto") };
         var scroll = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var actions = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
-        var left = new Button { Content = "左转 90° 重识", IsVisible = reload != null };
-        var right = new Button { Content = "右转 90° 重识", IsVisible = reload != null };
+        var actions = new WrapPanel { Name = "ocrBar", Margin = new Thickness(5,0), HorizontalAlignment = HorizontalAlignment.Left };
+        var left = new Button { Name = "ocrLeft", Content = "左转 90° 重识", Width = 126, IsVisible = reload != null };
+        var right = new Button { Name = "ocrRight", Content = "右转 90° 重识", Width = 126, IsVisible = reload != null };
         var retry = new Button { Content = "原方向重试", IsVisible = false };
         int rotation = 0;
         async Task Load(int turns)
@@ -111,7 +117,7 @@ internal sealed partial class OcrTableWindow : Window
             rotation = (rotation + turns + 4) % 4;
             actions.IsEnabled = grid.IsEnabled = false;
             retry.IsVisible = false;
-            notice.Text = "正在识别表格结构和文字…";
+            notice.Text = "正在识别表格…";
             try
             {
                 var found = await reload(rotation, lifetime.Token);
@@ -168,22 +174,42 @@ internal sealed partial class OcrTableWindow : Window
             catch (Exception ex) { notice.Text = ex.Message; }
             finally { export.IsEnabled = true; }
         };
-        actions.HorizontalAlignment = HorizontalAlignment.Left;
         actions.Children.Add(selected);
         actions.Children.Add(export);
         actions.Children.Add(left);
         actions.Children.Add(right);
-        actions.Children.Add(retry);
+        foreach (var command in actions.Children)
+        {
+            command.Height = 37;
+            command.Margin = new Thickness(3,8,3,7);
+        }
         var more = new Button { Content = "更多" };
+        more.Bind(IsEnabledProperty,actions.GetObservable(IsEnabledProperty));
         more.Flyout = new Flyout { Content = new StackPanel { Spacing = 6,
             Children = { merge, split, undoLayout, redoLayout } } };
-        actions.Children.Add(more);
-        Grid.SetRow(scroll, 1);
-        Grid.SetRow(actions, 2);
-        panel.Children.Add(notice);
+        notice.Name = "ocrBanner";
+        notice.FontWeight = FontWeight.Bold;
+        notice.Margin = new Thickness(16,0);
+        notice.VerticalAlignment = VerticalAlignment.Center;
+        notice.TextWrapping = TextWrapping.NoWrap;
+        notice.TextTrimming = TextTrimming.CharacterEllipsis;
+        void MessageChanged()
+        {
+            Title = string.IsNullOrEmpty(notice.Text) ? "表格识别" : notice.Text;
+            ToolTip.SetTip(notice, Title);
+        }
+        notice.PropertyChanged += (_, args) => { if (args.Property == TextBlock.TextProperty) MessageChanged(); };
+        var extra = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0,0,10,0), Spacing = 6, Children = { retry,more } };
+        var sky = new AuroraSky();
+        Grid.SetColumnSpan(sky,2);
+        Grid.SetColumn(extra,1);
+        var banner = new Grid { Height = 41, ColumnDefinitions = new("*,Auto"), Children = { sky,notice,extra } };
+        Grid.SetRow(actions,1);
         panel.Children.Add(scroll);
         panel.Children.Add(actions);
-        Content = panel;
+        Grid.SetRow(panel,1);
+        Content = new Grid { RowDefinitions = new("Auto,*"), Children = { banner,panel } };
     }
 
     private CellRange CopyArea() => explicitSelection ? selection :
@@ -215,7 +241,7 @@ internal sealed partial class OcrTableWindow : Window
         Select(fields.Keys.First(), false);
         explicitSelection = false;
         selected.Content = "复制表格";
-        notice.Text = "双击编辑，右键编辑多行文字。按住 Shift 点击另一格可扩展选区。";
+        notice.Text = "表格识别 · 双击编辑，右键编辑多行文字";
     }
 
     private async Task EditMultiline(TextBox field)

@@ -56,6 +56,31 @@ public partial class SaveWindow
     private Func<SKImage,int,CancellationToken,Task<TableResult>>? testWorkbenchTableRead;
 #endif
 
+    private async void OpenClassicText()
+    {
+        if (closed || !IsEnabled || source == null || HasCaptureChild(this)) return;
+        try
+        {
+            OcrWindow window;
+            using (var pixels = CurrentPixels() ?? throw new IOException("无法读取当前图片。"))
+                window = new OcrWindow(SKImage.FromBitmap(pixels),0,workbenchReview:true)
+                {
+                    Archive = currentArchive,
+#if CLASSIC_NATIVE
+                    TextTransfer = OcrWindow.previewTransferFixture ?? new OcrTextTransfer(
+                        _ => throw new IOException("Missing review test writer"),
+                        () => throw new IOException("Missing review test reader")),
+#endif
+                };
+            await ShowSettingsDialog(window,this);
+            if (!closed && IsVisible && IsEnabled && CaptureDialog == null &&
+                workbenchCommands.TryGetValue("识别图片文字", out var command))
+                command.Focus();
+            await window.Reading;
+        }
+        catch (Exception error) { if (!closed) Report(error.Message); }
+    }
+
     private async void OpenClassicTable()
     {
         if (closed || !IsEnabled) return;
@@ -108,7 +133,7 @@ internal sealed partial class OcrWindow
 
     private Grid ProofreadLayout(Grid root, WrapPanel actions, WrapPanel recovery)
     {
-        Name = "captureOcrPreview";
+        Name = workbenchReview ? "ocrResult" : "captureOcrPreview";
         ClassicCaptureFields.Apply(this);
         this.Bind(Window.BackgroundProperty,this.GetResourceObservable("FlyPinPanel"));
         status.Name = "ocrBanner";
@@ -120,12 +145,25 @@ internal sealed partial class OcrWindow
         status.PropertyChanged += (_, e) =>
         {
             if (e.Property != TextBlock.TextProperty) return;
-            Title = status.Text ?? "识别文字";
+            Title = status.Text ?? (workbenchReview ? "图片转文字" : "识别文字");
             ToolTip.SetTip(status, status.Text);
         };
         var band = new Grid { Height = PreviewBand, Children = { new AuroraSky(), status } };
         root.RowSpacing = 0;
-        root.Children.Add(recovery);
+        if (workbenchReview)
+        {
+            band.ColumnDefinitions = new("*,Auto");
+            Grid.SetColumnSpan(band.Children[0],2);
+            Grid.SetColumn(recovery,1);
+            recovery.VerticalAlignment = VerticalAlignment.Center;
+            recovery.Margin = new Thickness(0,0,10,0);
+            band.Children.Add(recovery);
+            editor.AcceptsTab = false;
+            left.Name = "ocrLeft";
+            rotate.Name = "ocrRight";
+            left.Width = rotate.Width = 126;
+        }
+        else root.Children.Add(recovery);
         editor.Name = "ocrText";
         editor.FontSize = 12;
         editor.Padding = new Thickness(8,6);
@@ -211,7 +249,7 @@ internal sealed partial class OcrWindow
             comparison = new Bitmap(stream);
             content.ColumnDefinitions = new("42*,58*");
             Grid.SetColumn(editor, 1);
-            content.Children.Add(new Image { Source = comparison, Stretch = Stretch.Uniform, Margin = new(0, 0, 6, 0) });
+            content.Children.Add(new Image { Name = "ocrSource", Source = comparison, Stretch = Stretch.Uniform, Margin = new(0, 0, 6, 0) });
         }
         catch (Exception) { comparison?.Dispose(); comparison = null; }
     }

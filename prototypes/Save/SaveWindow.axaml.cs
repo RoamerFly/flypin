@@ -562,6 +562,7 @@ public partial class SaveWindow : Window
     private void RecognizeText(object? sender, RoutedEventArgs e)
     {
         if (source == null) { Report("请先截图或打开一张图片。"); return; }
+        if (workbench) { OpenClassicText(); return; }
         try
         {
             if (!flipX && !flipY) new OcrWindow(SKImage.FromBitmap(source),rotation) { Archive = currentArchive }.Show(this);

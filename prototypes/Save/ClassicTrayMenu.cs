@@ -161,7 +161,7 @@ public partial class SaveWindow
         KeyItem(0, "截图", () => ActivateDesktop(DesktopAction.Capture));
         KeyItem(2, "自定义 / 延时截图", () => ActivateDesktop(DesktopAction.Custom));
         KeyItem(5, "截图并复制", () => ActivateDesktop(DesktopAction.Copy));
-        Add("打开图片 / 多图拼接…", () => { ActivateEditor(false); JoinImages(this, new RoutedEventArgs()); });
+        Add("打开图片 / 多图拼接…", () => JoinImages(this, new RoutedEventArgs()));
         Add("网页录课…", () => OpenLessonRecorder(this, new RoutedEventArgs()));
         Add("截图历史…", ShowReviewHistory);
         KeyItem(1, "贴出剪贴板内容", () => InvokeShortcut(1));

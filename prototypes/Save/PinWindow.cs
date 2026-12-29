@@ -26,7 +26,7 @@ internal sealed partial class PinWindow : Window
     private sealed record ImageActions(Func<Window,byte[],Task> Copy,Action<PinWindow,byte[]> Recognize,
         Func<PinWindow,byte[],int?,Task> Translate);
     private ImageActions photo = new(PublishBitmap,
-        (pin,png) => new OcrWindow(SkiaSharp.SKImage.FromEncodedData(png),0) { Archive=pin.Archive }.Show(pin),
+        (pin,png) => new OcrWindow(SkiaSharp.SKImage.FromEncodedData(png),0,workbenchReview:true) { Archive=pin.Archive }.Show(pin),
         async (pin,png,language) =>
         {
             if (pin.SessionOwner is { } host) await host.TranslatePin(pin,png,pin.Archive,language);

@@ -10,6 +10,9 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+#if CLASSIC_NATIVE
+    private Func<FilePickerOpenOptions,string[]>? testJoinSelection;
+#endif
     private bool joiningImages;
     private bool CanJoin => !closed && !pinExport && !loadingImage && !savingImage && !capturing &&
         !editingInk && !pastingImage && !CropLayer.IsVisible && !preparingPin && pinEditor == null &&
@@ -21,42 +24,61 @@ public partial class SaveWindow
         joiningImages = true;
         try
         {
-            var chosen = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
+            var options = new FilePickerOpenOptions {
                 Title = "打开图片 / 多图拼接", AllowMultiple = true,
                 FileTypeFilter = [new FilePickerFileType("图片") {
                     Patterns = ["*.png","*.jpg","*.jpeg","*.bmp","*.gif","*.tif","*.tiff","*.webp"] }]
-            });
+            };
             string[] paths;
-            try { paths = chosen.Select(f => f.TryGetLocalPath() ?? throw new IOException("请选择本地图片。")).ToArray(); }
-            finally { foreach (var file in chosen) file.Dispose(); }
+#if CLASSIC_NATIVE
+            if (testJoinSelection is { } pick) paths = pick(options);
+            else
+#endif
+            {
+                var chosen = await StorageProvider.OpenFilePickerAsync(options);
+                try { paths = chosen.Select(f => f.TryGetLocalPath() ?? throw new IOException("请选择本地图片。")).ToArray(); }
+                finally { foreach (var file in chosen) file.Dispose(); }
+            }
             if (paths.Length > 0 && CanJoin) await JoinSelection(paths);
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (!closed) Report(error.Message); }
+        catch (Exception error) { if (!closed) await ShowDesktopNotice(error.Message,"多图拼接"); }
         finally { joiningImages = false; }
     }
 
     private async Task JoinSelection(string[] paths)
     {
         var original = source;
-        var yes = new Button { Content = "是", Width = 92, IsDefault = true };
-        var no = new Button { Content = "否", Width = 92 };
-        yes.Classes.Add("accent");
-        var dialog = new Window { Title = "多图拼接", CanResize = false,
-            Width = 365, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Margin = new(22), Spacing = 20, Children = {
-                new TextBlock { Text = "纵向拼接？选择“否”可横向拼接。", FontSize = 16 },
-                new StackPanel { Spacing = 9, Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Right, Children = { yes, no } }
-            } } };
-        yes.Click += (_,_) => dialog.Close(false);
-        no.Click += (_,_) => dialog.Close(true);
-        dialog.KeyDown += (_,e) =>
-        {
-            if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; dialog.Close(); }
-        };
+        var dialog = JoinDirectionDialog();
         var direction = await ShowCapturableDialog<bool?>(dialog,this);
         if (direction is not bool horizontal || !CanJoin) return;
+        await OpenJoinedImages(paths, horizontal, original);
+    }
+
+    private static Window JoinDirectionDialog()
+    {
+        var dialog = new Window { Title = "多图拼接", CanResize = false, ShowInTaskbar = false,
+            Width = 410, Height = 108 + 41, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        DesktopTheme.StyleDialog(dialog);
+        var yes = ClassicButton("是", () => dialog.Close(false), true);
+        var no = ClassicButton("否", () => dialog.Close(true));
+        yes.IsDefault = no.IsCancel = true;
+        yes.Width = 85;
+        no.Width = 76;
+        yes.Height = no.Height = 33;
+        var buttons = new StackPanel { Spacing = 6, Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(3,0), Children = { no, yes } };
+        Grid.SetRow(buttons,1);
+        var body = new Grid { Margin = new Thickness(14,8), RowDefinitions = new("*,42"),
+            Children = { ClassicText("纵向拼接？选择“否”可横向拼接。"), buttons } };
+        Grid.SetRow(body,1);
+        dialog.Content = new Grid { RowDefinitions = new("Auto,*"), Children = { ClassicTitleStrip("多图拼接"),body } };
+        return dialog;
+    }
+
+    private async Task OpenJoinedImages(string[] paths, bool horizontal, SKBitmap? original)
+    {
         SKBitmap? result = await Task.Run(() => JoinOriginals(paths,horizontal));
         try
         {
@@ -71,6 +93,11 @@ public partial class SaveWindow
         finally { result?.Dispose(); }
     }
 
+    private static void CheckJoinSize(int width,int height)
+    {
+        if (width > 32000 || height > 32000 || (long)width*height > 32000000)
+            throw new IOException("图片总尺寸过大，请减少图片数量。单边最多 32000 像素，合计最多 3200 万像素。");
+    }
     private static SKBitmap JoinOriginals(string[] paths, bool horizontal)
     {
         if (paths.Length == 0) throw new IOException("请选择图片。");
@@ -88,8 +115,7 @@ public partial class SaveWindow
                 offsets[i] = new PixelBox(horizontal ? width : 0,horizontal ? 0 : height,image.Width,image.Height);
                 width = horizontal ? checked(width + image.Width) : Math.Max(width,image.Width);
                 height = horizontal ? Math.Max(height,image.Height) : checked(height + image.Height);
-                if (width > 32000 || height > 32000 || (long)width*height > 32000000)
-                    throw new IOException("图片总尺寸过大，请减少图片数量。单边最多 32000 像素，合计最多 3200 万像素。");
+                CheckJoinSize(width,height);
             }
             return DrawJoin(new ImageJoin(width,height,offsets),parts,false,false,default);
         }

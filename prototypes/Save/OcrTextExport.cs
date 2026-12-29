@@ -4,49 +4,80 @@ using System.Xml;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
+using DBus = Tmds.DBus.Protocol;
 
 namespace FlyPin.Desktop;
 
 internal sealed partial class OcrWindow
 {
-    private readonly Button exportText = new() { Content = "导出文档…", IsEnabled = false,
+    private readonly Button exportText = new() { Content = "导出文档…", Width = 115, Height = 37, IsEnabled = false,
         HotKey = new KeyGesture(Key.S, KeyModifiers.Control) };
     private bool exportingText;
     private string? lastTextFolder;
+#if CLASSIC_NATIVE
+    private Func<FilePickerSaveOptions,DBus.VariantValue?,(string? File, string? Pattern)>? testTextPicker;
+#endif
 
     private Button TextExportButton()
     {
-        exportText.Click += async (_, _) => await ExportText("Word 文档", ".docx");
+        exportText.Click += async (_, _) => await ExportText();
         ToolTip.SetTip(exportText, "导出校对后的全部文字    Ctrl+S");
         return exportText;
     }
 
-    private async Task<string?> PickTextFile(string format, string extension, CancellationToken token)
+    private static (string File, bool MayReplace)? TextTarget(string? path, string? pattern)
     {
-        string title = "导出识别文字";
-        string name = "FlyPin_识别文字" + extension;
+        if (path == null) return null;
+        if (!Path.IsPathFullyQualified(path) || Path.EndsInDirectorySeparator(path))
+            throw new IOException("请使用本地可写目录。");
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        string selected = pattern switch { "*.md" => ".md", "*.txt" => ".txt", _ => ".docx" };
+        // Some pickers leave Word's suggested suffix after a format change.
+        // An adjusted destination never had its own overwrite confirmation.
+        if (extension.Length == 0 || (extension == ".docx" && selected != ".docx"))
+            return (Path.ChangeExtension(path, selected), false);
+        if (extension is not (".docx" or ".md" or ".txt"))
+            throw new IOException("请使用 .docx、.md 或 .txt 扩展名。");
+        return (path, true);
+    }
+
+    private async Task<(string File, bool MayReplace)?> PickTextFile(CancellationToken token)
+    {
         string? initial = lastTextFolder != null && await SaveWindow.FolderAvailable(lastTextFolder, 500, token)
             ? lastTextFolder : null;
         token.ThrowIfCancellationRequested();
-        if (DesktopCapture.UsesPortal)
+        var options = new FilePickerSaveOptions {
+            Title = "导出识别文字", SuggestedFileName = "识别文字.docx", DefaultExtension = "docx",
+            ShowOverwritePrompt = true,
+            FileTypeChoices = [new FilePickerFileType("Word 文档") { Patterns = ["*.docx"] },
+                new FilePickerFileType("Markdown") { Patterns = ["*.md"] },
+                new FilePickerFileType("文本文件") { Patterns = ["*.txt"] }]
+        };
+        DBus.VariantValue? filters = DesktopCapture.UsesPortal ? FolderPortal.SaveFilters(options.FileTypeChoices) : (DBus.VariantValue?)null;
+#if CLASSIC_NATIVE
+        var result = (testTextPicker ?? throw new IOException("Missing text export test picker"))(options, filters);
+        return TextTarget(result.File, result.Pattern);
+#else
+        if (filters != null)
         {
-            var (available, path) = await FolderPortal.Choose(this, title, initial, token, name);
-            if (available) return path;
+            string? pattern = null;
+            var (available, path) = await FolderPortal.Choose(this, options.Title, initial, token, options.SuggestedFileName,
+                filters, value => pattern = value);
+            if (available) return TextTarget(path, pattern);
             token.ThrowIfCancellationRequested();
         }
         using var start = initial == null ? null : await StorageProvider.TryGetFolderFromPathAsync(initial);
         token.ThrowIfCancellationRequested();
-        using var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
-            Title = title, SuggestedFileName = name, DefaultExtension = extension[1..],
-            SuggestedStartLocation = start, ShowOverwritePrompt = true,
-            FileTypeChoices = [new FilePickerFileType(format) { Patterns = ["*" + extension] },
-                new FilePickerFileType("Markdown") { Patterns = ["*.md"] },
-                new FilePickerFileType("文本文件") { Patterns = ["*.txt"] }]
-        });
-        return file == null ? null : file.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。");
+        options.SuggestedStartLocation = start;
+        var result = await StorageProvider.SaveFilePickerWithResultAsync(options);
+        using var file = result.File;
+        if (file == null) return null;
+        return TextTarget(file.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。"),
+            result.SelectedFileType?.Patterns?.FirstOrDefault());
+#endif
     }
 
-    private async Task ExportText(string format, string extension)
+    private async Task ExportText()
     {
         if (closed || exportingText || !exportText.IsEnabled) return;
         string snapshot = Result;
@@ -55,13 +86,11 @@ internal sealed partial class OcrWindow
         RefreshTextActions();
         try
         {
-            string? path = await PickTextFile(format, extension, token);
-            if (path == null || closed) return;
-            // Never append or replace a suffix after the picker approved a destination.
-            if (Path.GetExtension(path).ToLowerInvariant() is not (".docx" or ".md" or ".txt"))
-                throw new IOException("请使用 .docx、.md 或 .txt 扩展名。");
+            var pick = await PickTextFile(token);
+            if (pick == null || closed) return;
+            var (path, mayReplace) = pick.Value;
             status.Text = "正在导出校对后的文字…";
-            bool replaced = await Task.Run(() => SaveWindow.ExportOcrText(path, snapshot, token), token);
+            bool replaced = await Task.Run(() => SaveWindow.ExportOcrText(path, snapshot, token, mayReplace), token);
             if (closed) return;
             lastTextFolder = Path.GetDirectoryName(path);
             status.Text = "已导出 " + Path.GetFileName(path) +
@@ -85,7 +114,7 @@ public partial class SaveWindow
 {
     // As with Excel, the native picker confirms overwrites. Recheck the original
     // after encoding and only commit the completed file in its destination folder.
-    internal static bool ExportOcrText(string path, string text, CancellationToken token = default)
+    internal static bool ExportOcrText(string path, string text, CancellationToken token = default, bool mayReplace = true)
     {
         token.ThrowIfCancellationRequested();
         string extension = Path.GetExtension(path).ToLowerInvariant();
@@ -106,7 +135,7 @@ public partial class SaveWindow
                 }
             }
             token.ThrowIfCancellationRequested();
-        });
+        }, mayReplace);
         return replaced;
     }
 

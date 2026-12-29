@@ -65,6 +65,8 @@ internal sealed partial class PinWindow
 
     private byte[] CardSnapshot(PixelSize size)
     {
+        // A page change can be followed by Ctrl+S before the next layout pass.
+        UpdateLayout();
         if (Content is not Border { Child: Control body } || body.Bounds.Width <= 0 || body.Bounds.Height <= 0)
             throw new IOException("贴图内容尚未就绪。");
         using var image = new RenderTargetBitmap(size, new Vector(96 * size.Width / body.Bounds.Width, 96 * size.Height / body.Bounds.Height));
@@ -87,11 +89,12 @@ internal sealed partial class PinWindow
             size = new PixelSize(Math.Max(1,(int)Math.Round(size.Width*zoom*RenderScaling)),
                 Math.Max(1,(int)Math.Round(size.Height*zoom*RenderScaling)));
         DesktopCapture.CheckImageSize(size.Width,size.Height);
-        if (bitmap == null) return (CardSnapshot(size),null,size);
         var layers = mode == PinOutput.Layers ?
             new PinDocument(Png(true),marks.ToArray(),inkHidden,effects,zoom) : null;
-        byte[] png = Png(mode == PinOutput.Original);
-        if (mode == PinOutput.View && (normalOpacity < 1 || size!=SnapshotSize))
+        // Live card controls render at the requested size already, but like
+        // image pins still need their window opacity applied to the output.
+        byte[] png = bitmap == null ? CardSnapshot(size) : Png(mode == PinOutput.Original);
+        if (mode == PinOutput.View && (normalOpacity < 1 || bitmap != null && size!=SnapshotSize))
         {
             // Snapshot() in 1.0.1 uses the displayed physical size, opacity and
             // nearest-neighbour sampling for copy, save, quick save and print.

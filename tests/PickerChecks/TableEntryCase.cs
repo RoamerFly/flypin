@@ -92,13 +92,13 @@ public partial class SaveWindow
                     var table=OwnedWindows.OfType<OcrTableWindow>().Single(w=>w.IsVisible);
                     await Wait(()=>table.ClientSize.Width>0 && table.IsVisible,label+" table layout");
                     Check(calls==1 && matching && clicks==before+1 && opened.SequenceEqual(new Window[]{table}) &&
-                        table.Owner==this && table.Title=="表格识别" && table.Name=="ocrResult" &&
+                        table.Owner==this && table.Title=="正在识别表格…" && table.Name=="ocrResult" &&
                         Math.Abs(table.ClientSize.Width-610)*table.RenderScaling<=1.001 &&
-                        Math.Abs(table.ClientSize.Height-430)*table.RenderScaling<=1.001 &&
+                        Math.Abs(table.ClientSize.Height-471)*table.RenderScaling<=1.001 &&
                         table.WindowStartupLocation==WindowStartupLocation.CenterOwner &&
                         settingsCaptures.Count==1 && settingsCaptures[0].Dialog==table && !table.Reading.IsCompleted &&
                         !lifetime.IsCancellationRequested && !app.Windows.OfType<OcrWindow>().Any(),
-                        label+" one real workbench button click opens only the 610x430 table dialog, original image delivered");
+                        label+" one real workbench button click opens only the 610x471 table dialog, original image delivered");
                     table.CheckEntryState("busy");
                     if (route!="cancel")
                     {
@@ -144,7 +144,7 @@ internal sealed partial class OcrTableWindow
             retry==(phase=="failure") && (ready ? fields.Count==4 &&
                 Values().SelectMany(row=>row).SequenceEqual(new[]{"项目","数量","样本","17"}) &&
                 fields.Values.All(b=>b.IsEffectivelyEnabled && !b.IsReadOnly) :
-                fields.Count==0 && notice.Text==(busy?"正在识别表格结构和文字…":"未识别到表格。")),
+                fields.Count==0 && notice.Text==(busy?"正在识别表格…":"未识别到表格。")),
             "F07-12 "+phase+" grid, copy/export, rotation and retry state: "+notice.Text);
     }
 }

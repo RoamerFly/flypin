@@ -31,22 +31,25 @@ internal sealed partial class OcrWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private int rotation;
     private bool closed;
+    private readonly bool workbenchReview;
     internal SaveWindow.ArchiveTicket? Archive { get; set; }
     internal Task Reading { get; private set; } = Task.CompletedTask;
     internal string Result => editor.Text ?? "";
     internal string Notice => status.Text ?? "";
 
     internal OcrWindow(SKImage snapshot, int turns, bool fromSelection = false,
-        string? recovered = null, string? problem = null, bool direct = false, bool readFailed = false)
+        string? recovered = null, string? problem = null, bool direct = false, bool readFailed = false,
+        bool workbenchReview = false)
     {
         image = snapshot;
         selectionPreview = fromSelection;
+        this.workbenchReview = workbenchReview;
         rotation = turns;
         DesktopTheme.StyleDialog(this);
         Title = fromSelection ? "识别文字" : "图片转文字";
         Topmost = fromSelection;
         Width = fromSelection ? 572 : 610;
-        Height = fromSelection ? 315 + PreviewBand : 430;
+        Height = fromSelection ? 315 + PreviewBand : workbenchReview ? 430 + PreviewBand : 430;
         MinWidth = 380;
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -109,7 +112,7 @@ internal sealed partial class OcrWindow : Window
         status.VerticalAlignment = VerticalAlignment.Center;
         root.Children.Add(body);
         root.Children.Add(actions);
-        if (fromSelection) Content = ProofreadLayout(root, actions, extra);
+        if (fromSelection || workbenchReview) Content = ProofreadLayout(root, actions, extra);
         else
         {
             var header = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { status, extra } };
@@ -188,6 +191,7 @@ internal sealed partial class OcrWindow : Window
     {
         if (copying || closed) return false;
         copying = true;
+        if (workbenchReview) status.Text = "正在复制文字…";
         bool writable = !editor.IsReadOnly;
         bool tableEnabled = table.IsEnabled, retryEnabled = retryOcr.IsEnabled;
         bool rotateEnabled = rotate.IsEnabled, leftEnabled = left.IsEnabled;
@@ -199,7 +203,7 @@ internal sealed partial class OcrWindow : Window
         {
             await (TextTransfer ?? OcrTextTransfer.For(this)).Copy(text, lifetime.Token);
             if (closed) return false;
-            status.Text = selectionPreview ? "已复制识别文字" : "已复制文字。";
+            status.Text = selectionPreview || workbenchReview ? "已复制识别文字" : "已复制文字。";
             return true;
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
@@ -228,7 +232,7 @@ internal sealed partial class OcrWindow : Window
     private async Task Recognize()
     {
         retryOcr.IsVisible = repairOcr.IsVisible = false;
-        status.Text = selectionPreview ? "正在识别文字…" : "正在本机识别中英文…";
+        status.Text = selectionPreview || workbenchReview ? "正在识别文字…" : "正在本机识别中英文…";
         if (selectionPreview) editor.PlaceholderText = "正在本机识别…";
         table.IsEnabled = left.IsEnabled = rotate.IsEnabled = copy.IsEnabled = exportText.IsEnabled = format.IsEnabled = false;
         editor.IsReadOnly = true;
@@ -244,8 +248,9 @@ internal sealed partial class OcrWindow : Window
             });
             if (closed) return;
             SetScanned(text);
-            status.Text = selectionPreview
-                ? string.IsNullOrWhiteSpace(text) ? "未识别到文字，可调整方向再识别" : "识别文字 · 可编辑"
+            status.Text = selectionPreview || workbenchReview
+                ? string.IsNullOrWhiteSpace(text) ? "未识别到文字，可调整方向再识别"
+                    : workbenchReview ? "图片转文字 · 可编辑" : "识别文字 · 可编辑"
                 : text.Length == 0 ? "未识别到文字，可旋转图片后重试。" : $"已离线识别 {text.Length} 个字符，可直接修改。";
             if (!selectionPreview && (copyLong || autoCopy.IsChecked == true) && !string.IsNullOrWhiteSpace(text) &&
                 await CopyText(text) && copyLong && !closed) Close();
