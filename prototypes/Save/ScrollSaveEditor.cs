@@ -13,7 +13,7 @@ public partial class SaveWindow
     {
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var screen=(DesktopCapture.UsesPortal ? null : owner.Screens.ScreenFromWindow(owner)) ??
-            owner.Screens.Primary;
+            owner.Screens.Primary ?? owner.Screens.All.FirstOrDefault();
         if (screen==null) return;
         var area=screen.WorkingArea.Intersect(screen.Bounds);
         if (area.Width<=0 || area.Height<=0) area=screen.Bounds;
@@ -22,10 +22,19 @@ public partial class SaveWindow
         FitImageSave(new Size(area.Width/scale,area.Height/scale));
         // Wayland places transient surfaces. Never push a global position there.
         if (DesktopCapture.UsesPortal) return;
-        Opened+=(_,_)=>Dispatcher.UIThread.Post(()=>
+        void Align(int attempt)
         {
             if (!IsVisible || !owner.IsVisible || WindowState!=WindowState.Normal) return;
             var frame=FrameSize ?? ClientSize;
+            // X11 can map the client before the WM reports its frame extents.
+            // Wait only for that initial decoration, with a bounded fallback for
+            // tiling managers that intentionally leave the window undecorated.
+            if (OperatingSystem.IsLinux() && attempt<12 &&
+                frame.Width<=ClientSize.Width && frame.Height<=ClientSize.Height)
+            {
+                DispatcherTimer.RunOnce(()=>Align(attempt+1),TimeSpan.FromMilliseconds(16));
+                return;
+            }
             double borderX=Math.Max(0,frame.Width-ClientSize.Width);
             double borderY=Math.Max(0,frame.Height-ClientSize.Height);
             double maxWidth=Math.Max(1,Math.Floor(area.Width/scale-borderX));
@@ -41,7 +50,8 @@ public partial class SaveWindow
             }
             Position=new PixelPoint(Axis(area.X,area.Width,owner.Position.X,parent.Width,Width+borderX),
                 Axis(area.Y,area.Height,owner.Position.Y,parent.Height,Height+borderY));
-        },DispatcherPriority.Loaded);
+        }
+        Opened+=(_,_)=>Dispatcher.UIThread.Post(()=>Align(0),DispatcherPriority.Loaded);
     }
 
     internal async Task<bool> EditScrollCopy(Window owner, SKBitmap pixels, bool horizontal,
@@ -67,7 +77,6 @@ public partial class SaveWindow
                 pinExport = true, Topmost = owner.Topmost
             };
             pinEditor = child = editor;
-            editor.EditorHeading.Text = "长截图另存为";
             editor.SourceActions.IsVisible = editor.DesktopActions.IsVisible = false;
             editor.CopyCommand.IsVisible = editor.WindowSharing.IsVisible = false;
             editor.GlobalF1.IsVisible = editor.PauseFullscreen.IsVisible = false;
@@ -77,7 +86,9 @@ public partial class SaveWindow
             editor.SetSource(copy, horizontal);
             copy = null; // Owned by editor, including after crop or rotation.
             editor.ConfigureImageSave();
-            editor.Title = "FlyPin · 长截图另存为";
+            // ImageSaveWindow.Save(bar, image, directory, "长截图") in 1.0.1.
+            // Keep the common dialog title, using the supplied name as its filename.
+            editor.Stem.Text = "长截图";
             editor.PositionScrollSave(owner);
             editor.currentArchive = archive;
 

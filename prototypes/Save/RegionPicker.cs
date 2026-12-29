@@ -970,6 +970,7 @@ internal sealed partial class RegionPicker : Decorator
                 SetWindowPos(hwnd,0,origin.X,origin.Y,display.Width,display.Height,0x0014);
         }
         host.ScalingChanged += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
+        if (foreground?.Passive==true) X11Fullscreen.PreparePicker(host);
         host.Show();
         if (OperatingSystem.IsMacOS()) MacPointer.CoverDisplay(host, display);
         else if (manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }

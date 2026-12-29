@@ -23,19 +23,19 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-26
+            runner: macos-15
             package: false
-            mac: 'owner-center owner-edge states-day states-night states-history states-nested states-masked'
+            mac: 'owner-caption'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'owner-center owner-edge states-day states-night states-history states-nested states-masked'
+            mac: 'owner-caption'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'owner-center owner-edge states-day states-night states-history states-nested states-masked'
-            wayland: 'owner-center states-day states-night states-history states-nested states-masked'
-            focus: 'maximized fullscreen'
+            x11: 'owner-center owner-edge'
+            wayland: 'owner-center'
+            focus: 'fullscreen'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

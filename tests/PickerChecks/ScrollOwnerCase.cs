@@ -87,7 +87,8 @@ public partial class SaveWindow
     {
         string[] all=DesktopCapture.UsesPortal ? ["center"] : ["center","edge"];
         var selected=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_OWNER")?.Split(',') ?? all;
-        if (selected.Except(all).Any() || selected.Distinct().Count()!=selected.Length ||
+        string[] allowed=[..all,"caption"];
+        if (selected.Except(allowed).Any() || selected.Distinct().Count()!=selected.Length ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") || Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             app.MainWindow!=this || tray!=null || source!=null || canReactivate || IsVisible || registered.Count!=0 || pinEditor!=null)
             throw new IOException("Requires an empty isolated scroll desktop");
@@ -120,13 +121,13 @@ public partial class SaveWindow
             }
             await Wait(()=>parent.IsActive && save.IsEffectivelyEnabled && initial!=null,"preview active");
             var screen=(DesktopCapture.UsesPortal ? null : parent.Screens.ScreenFromWindow(parent)) ??
-                parent.Screens.Primary ?? throw new IOException("Missing display");
+                parent.Screens.Primary ?? parent.Screens.All.FirstOrDefault() ?? throw new IOException("Missing display");
             var area=screen.WorkingArea.Intersect(screen.Bounds);
             if (area.Width<=0 || area.Height<=0) area=screen.Bounds;
             double scale=OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
             foreach(var id in selected)
             {
-                if (!DesktopCapture.UsesPortal)
+                if (!DesktopCapture.UsesPortal && id!="caption")
                 {
                     var outer=ScrollOwnerNative.Frame(parent,scale);
                     int Origin(int start,int span,int size) => start+Math.Max(0,
@@ -143,12 +144,25 @@ public partial class SaveWindow
                     child.ClientSize.Width>100,"save dialog and stem");
                 var child=pinEditor!;
                 await child.pendingPreview.WaitAsync(token);
+                if (id=="caption")
+                {
+                    Check(child.Title=="保存图片" && child.Stem.Text=="长截图" && child.Stem.SelectedText=="长截图",
+                        $"F03-02 F06-15 title={child.Title} filename={child.Stem.Text} selection={child.Stem.SelectedText}");
+                    child.Close();
+                    await Wait(()=>!child.IsVisible && pinEditor==null && save.IsEffectivelyEnabled,"caption close");
+                    continue;
+                }
+                // Openbox adds the title and frame after mapping. Measure the
+                // actual decorated X11 surface, never just its client rectangle.
+                if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+                    await Wait(()=>child.FrameSize is { } size && size.Height>child.ClientSize.Height,
+                        "X11 save window frame extents");
                 await Snap(child,"scroll-save-"+id);
                 // ShowDialog disables native parent input. The IsEnabled styled
                 // property of the top-level can stay true while a modal is open.
-                Check(child.Owner==parent && child.IsDialog && !save.IsEffectivelyEnabled && child.Title=="FlyPin · 长截图另存为" &&
+                Check(child.Owner==parent && child.IsDialog && !save.IsEffectivelyEnabled && child.Title=="保存图片" &&
                     child.WindowStartupLocation==WindowStartupLocation.CenterOwner && child.CancelExport.IsCancel &&
-                    child.Stem.SelectedText==child.Stem.Text && !string.IsNullOrWhiteSpace(child.Stem.Text) &&
+                    child.Stem.SelectedText==child.Stem.Text && child.Stem.Text=="长截图" &&
                     child.source!=strip && child.source?.Width==strip.Width && child.source.Height==strip.Height,
                     $"F03-02 {id} parent={child.Owner==parent} modal={child.IsDialog} actionEnabled={save.IsEffectivelyEnabled} title={child.Title} startup={child.WindowStartupLocation} cancel={child.CancelExport.IsCancel} selected={child.Stem.SelectedText==child.Stem.Text} pixels={child.source?.Width}x{child.source?.Height} independent={child.source!=strip}");
                 if (!DesktopCapture.UsesPortal)
@@ -162,7 +176,7 @@ public partial class SaveWindow
                     Check(Math.Abs(dx-frame.X)<=3 && Math.Abs(dy-frame.Y)<=3 &&
                         frame.X>=area.X-1 && frame.Y>=area.Y-1 && frame.Right<=area.Right+1 && frame.Bottom<=area.Bottom+1 &&
                         (id!="edge" || dx!=x || dy!=y),
-                        $"F03-02 {id} scale={scale} work={area}, owner={anchor}, frame={frame}, expected={dx},{dy}");
+                        $"F03-02 {id} scale={scale} work={area}, owner={anchor}, frame={frame}, expected={dx},{dy}, client={child.ClientSize}");
                 }
                 else Check(child.ClientSize.Width*scale<=area.Width+1 && child.ClientSize.Height*scale<=area.Height+1,
                     "F03-02 Wayland client fits available area, absolute frame positioning is compositor-controlled");

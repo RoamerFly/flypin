@@ -14,6 +14,8 @@ internal sealed class X11Fullscreen : IDisposable
     [DllImport(Lib)] private static extern nint xcb_intern_atom_reply(nint connection, uint cookie, nint error);
     [DllImport(Lib)] private static extern uint xcb_get_property(nint connection, byte delete, uint window,
         uint property, uint type, uint offset, uint length);
+    [DllImport(Lib)] private static extern uint xcb_change_window_attributes_checked(nint connection,
+        uint window, uint mask, [In] uint[] values);
     [DllImport(Lib)] private static extern uint xcb_change_property_checked(nint connection, byte mode, uint window,
         uint property, uint type, byte format, uint length, [In] uint[] data);
     [DllImport(Lib)] private static extern nint xcb_request_check(nint connection, uint cookie);
@@ -79,6 +81,27 @@ internal sealed class X11Fullscreen : IDisposable
                Read(window, pid, Cardinal) != Environment.ProcessId;
     }
 
+    // An active fullscreen client can outrank even a managed "always on
+    // top" window. Map this short-lived, undecorated selection surface as
+    // a popup, like a menu. Do this only on our own unmapped X11 picker.
+    // Neither the source client's properties nor input grabs are changed.
+    internal static void PreparePicker(Avalonia.Controls.Window picker)
+    {
+        if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal || picker.IsVisible ||
+            picker.ShowActivated || !picker.Topmost ||
+            picker.TryGetPlatformHandle() is not { HandleDescriptor:"XID", Handle:var handle } || handle==0) return;
+        nint c=0;
+        try
+        {
+            c=xcb_connect(0,0);
+            if (c==0 || xcb_connection_has_error(c)!=0) return;
+            const uint OverrideRedirect=1u<<9;
+            var request=xcb_change_window_attributes_checked(c,(uint)handle,OverrideRedirect,[1]);
+            free(xcb_request_check(c,request));
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
+        finally { if (c!=0) xcb_disconnect(c); }
+    }
     // ICCCM WM_HINTS InputHint applies only to our overlay. A window manager
     // that declines the hint still gets Avalonia's nonactivating Show().
     internal static void SetInputHint(uint window,bool acceptsKeyboard)

@@ -124,6 +124,7 @@ groups_40 = {
     "chat-overlap": ("question-layout", "overlap"),
 }
 groups_43 = {
+    "owner-caption": ("scroll-owner", "caption"),
     "owner-center": ("scroll-owner", "center"),
     "owner-edge": ("scroll-owner", "edge"),
     **{"states-" + case: ("toolbar-states", case) for case in ("day","night","history","nested","masked")},
