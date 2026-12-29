@@ -213,26 +213,20 @@ internal sealed partial class PinWindow
     {
         CancelStroke();
         activeMark=-1;
-        if (!editingForSave)
-        {
-            // An existing mark edits only that mark. Each drawing tool keeps
-            // its own palette selection for subsequent strokes on this pin.
-            var choice = inkChoices.GetValueOrDefault(next) ?? new InkChoice(
-                next switch { PinTool.Cover=>0xff000000, PinTool.HighlightBox=>0xff55ff7f, _=>DesktopTheme.InkColor },
-                next switch {
-                    PinTool.Arrow=>DesktopTheme.ArrowWidth,
-                    PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve=>DesktopTheme.PenWidth,
-                    _=>DesktopTheme.BoxWidth
-                },0,DesktopTheme.MosaicSize,2,Math.Clamp((int)Math.Round(DesktopTheme.TextPixels),8,128),16,0,0,45);
-            (inkColor,thickness,arrowStyle,blockSize,factor,fontSize,badgeSize,numberStyle,numberShape,watermarkOpacity)=choice;
-        }
-        else if (tool != next)
-            thickness = next switch
-            {
-                PinTool.Arrow => DesktopTheme.ArrowWidth,
-                PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve => DesktopTheme.PenWidth,
-                _ => DesktopTheme.BoxWidth
-            };
+        // Separate per-tool palettes in both the pin and the image editor.
+        // Selecting a coloured pen must not change the first solid cover.
+        var choice = inkChoices.GetValueOrDefault(next) ?? new InkChoice(
+            next switch {
+                PinTool.Cover=>0xff000000, PinTool.HighlightBox=>0xff55ff7f,
+                PinTool.Watermark=>0xffffffff, _=>DesktopTheme.InkColor
+            },
+            next switch {
+                PinTool.Arrow=>DesktopTheme.ArrowWidth,
+                PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve=>DesktopTheme.PenWidth,
+                _=>DesktopTheme.BoxWidth
+            },0,DesktopTheme.MosaicSize,2,
+            Math.Clamp((int)Math.Round(DesktopTheme.TextPixels),next==PinTool.Watermark?20:8,128),16,0,0,45);
+        (inkColor,thickness,arrowStyle,blockSize,factor,fontSize,badgeSize,numberStyle,numberShape,watermarkOpacity)=choice;
         tool=next;
         if (editorNotice != null)
             editorNotice.Text = next switch
@@ -253,9 +247,8 @@ internal sealed partial class PinWindow
     {
         if (activeMark<0)
         {
-            if (!editingForSave)
-                inkChoices[tool] = new(inkColor,thickness,arrowStyle,blockSize,factor,fontSize,badgeSize,
-                    numberStyle,numberShape,watermarkOpacity);
+            inkChoices[tool] = new(inkColor,thickness,arrowStyle,blockSize,factor,fontSize,badgeSize,
+                numberStyle,numberShape,watermarkOpacity);
             return;
         }
         int index=activeMark;
@@ -493,6 +486,7 @@ internal sealed partial class PinWindow
         int[] opacities=[5,10,20,30,45,60,75,90,100];
         var alpha=Add("",()=>{ watermarkOpacity=opacities[(Array.IndexOf(opacities,watermarkOpacity)+1)%opacities.Length]; UpdateStyle(false); });
         var edit=Add("编辑文字",()=>EditLabel(marks[activeMark],activeMark));
+        var style=Add("编辑样式",ShowInkStyle);
         refreshTools=()=>{
             arrow.IsVisible=StyleTarget==PinTool.Arrow;
             arrow.Content=arrowStyle switch { 1=>"线形箭头", 2=>"双向箭头", _=>"实心箭头" };
@@ -504,7 +498,9 @@ internal sealed partial class PinWindow
             edit.IsVisible=activeMark>=0 && StyleTarget is PinTool.Text or PinTool.Watermark;
             setting.IsVisible=StyleTarget is PinTool.Mosaic or PinTool.Magnify;
             setting.Content=StyleTarget==PinTool.Mosaic ? $"色块 {blockSize} px" : $"放大 {factor} 倍";
-            color.IsEnabled=width.IsEnabled=StyleTarget is not (PinTool.Mosaic or PinTool.Spotlight);
+            style.IsEnabled=activeMark>=0 && StyleTarget is not (PinTool.Spotlight or PinTool.Ignore);
+            color.IsEnabled=StyleTarget is not (PinTool.Mosaic or PinTool.Spotlight);
+            width.IsEnabled=color.IsEnabled && StyleTarget is not (PinTool.Cover or PinTool.HighlightBox);
             for (int i=0;i<tools.Length;i++)
             {
                 tools[i].Background=Brush.Parse(i==(int)tool ? "#146650" : "#EDF5F2");

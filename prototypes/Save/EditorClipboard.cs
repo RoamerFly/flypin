@@ -75,9 +75,12 @@ public partial class SaveWindow
             var ticket = currentArchive;
             bool pdf = Extensions[Format.SelectedIndex] == ".pdf";
             var size = shown.PixelSize;
-            var bytes = await ImageOutputPng();
+            byte[] bytes;
+            if (workbench && workbenchAfter != null)
+                bytes = (await BuildFeedback(1,latestOnly:true)).Image ?? throw new IOException("无法读取复拍图。");
+            else bytes = await ImageOutputPng();
             if (closed || !IsVisible || shown != ReadyCopyPreview()) return;
-            await PinWindow.PublishBitmap(this, bytes);
+            await PublishSelection(bytes);
             if (!closed && shown == preview && !savingImage && !loadingImage)
                 Report((pdf ? "已将 PDF 预览复制为整张图片" : "已复制图片") + $"   {size.Width} × {size.Height} px");
             ticket?.SavePng(ArchiveTrigger.Copy, bytes);

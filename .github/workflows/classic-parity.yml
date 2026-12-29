@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-ink-${{ github.ref }}
+  group: flypin-parity-output-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.33'
+  FLYPIN_VERSION: '0.0.34'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -23,18 +23,18 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-15
+            runner: macos-26
             package: true
-            mac: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return format-files relink-place save-transform size-preview'
+            mac: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-auto scroll-pointer quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return format-files relink-place save-transform size-preview'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return'
+            mac: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-auto scroll-pointer scroll-mac'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return'
-            wayland: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-output scroll-return portal-preview'
+            x11: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-auto scroll-pointer'
+            wayland: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-pointer ink-shapes scroll-restart scroll-output scroll-return portal-preview'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -91,34 +91,60 @@ jobs:
       - name: Check Wayland window layout in Weston
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.wayland
         run: |
-          export XDG_RUNTIME_DIR="$(mktemp -d)"
-          chmod 700 "$XDG_RUNTIME_DIR"
-          # A bare headless backend has no keyboard seat. Only Weston sees the
-          # parent X server. The app always connects via its Wayland socket.
-          dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' bash -euc '
-            weston --backend=x11-backend.so --socket=flypin-check --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston.log" &
-            compositor=$!
-            trap "kill $compositor 2>/dev/null || true" EXIT
-            for step in {1..90}; do
-              win=$(xdotool search --onlyvisible --name "Weston" 2>/dev/null | head -1)
-              if test -z "$win"; then
-                win=$(xwininfo -root -tree | sed -nE "s/^ +([0-9a-fx]+) .*1600x1000[+-].*/\\1/p" | head -1)
+          failed=0
+          for suite in $WAYLAND_CASES; do
+            export suite
+            export XDG_RUNTIME_DIR="$(mktemp -d)"
+            chmod 700 "$XDG_RUNTIME_DIR"
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' bash -euc '
+              weston --backend=x11-backend.so --socket=flypin-check --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston-$suite.log" &
+              compositor=$!
+              trap "kill $compositor 2>/dev/null || true" EXIT
+              for step in {1..90}; do
+                win=$(xdotool search --onlyvisible --name "Weston" 2>/dev/null | head -1)
+                if test -z "$win"; then
+                  win=$(xwininfo -root -tree | sed -nE "s/^ +([0-9a-fx]+) .*1600x1000[+-].*/\\1/p" | head -1)
+                fi
+                if test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win"; then break; fi
+                sleep .1
+              done
+              xwininfo -root -tree > artifacts/parity/weston-host-$suite.txt
+              test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win" || { cat artifacts/parity/weston-host-$suite.txt; exit 1; }
+              xdotool windowfocus "$win" mousemove --window "$win" 1280 870 click 1
+              unset DISPLAY
+              export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
+              python3 tests/PickerChecks/classic_native.py wayland "$suite"
+            ' || failed=1
+          done
+          exit "$failed"
+      - name: Check independent PNG and paginated print output
+        if: always() && !cancelled() && matrix.package
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/verify-pixels" Pillow==11.3.0
+          export PYTHONPATH="$RUNNER_TEMP/verify-pixels"
+          failed=0
+          if [[ "$RID" == linux-x64 ]]; then targets=(x11 wayland); else targets=("$RID"); fi
+          for target in "${targets[@]}"; do
+            for mode in pin letter; do
+              case "$mode" in
+                pin) folder=pin-transform ;;
+                letter) folder=print-preview ;;
+              esac
+              if python3 -Bu tests/PickerChecks/output_pixels.py "$mode" "artifacts/parity/$target/$folder"; then
+                echo "::notice title=$target $mode pixels::PASS"
+              else
+                failed=1
               fi
-              if test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win"; then break; fi
-              sleep .1
             done
-            xwininfo -root -tree > artifacts/parity/weston-host.txt
-            test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win" || { cat artifacts/parity/weston-host.txt; exit 1; }
-            xdotool windowfocus "$win" mousemove --window "$win" 1280 870 click 1
-            unset DISPLAY
-            export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
-            python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
-          '
+          done
+          exit "$failed"
       - name: Decode the three PDF pages in both directions
         if: always() && !cancelled() && (contains(matrix.mac, 'scroll-output') || contains(matrix.x11, 'scroll-output') || contains(matrix.wayland, 'scroll-output'))
         run: |
-          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/scroll-decoder" Pillow==11.3.0
-          export PYTHONPATH="$RUNNER_TEMP/scroll-decoder"
+          if [[ ! -d "$RUNNER_TEMP/verify-pixels/PIL" ]]; then
+            python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/verify-pixels" Pillow==11.3.0
+          fi # Scroll
+          export PYTHONPATH="$RUNNER_TEMP/verify-pixels"
           targets=()
           if [[ "$MAC_CASES" == *scroll-output* ]]; then targets+=("$RID"); fi
           if [[ "$X11_CASES" == *scroll-output* ]]; then targets+=(x11); fi
@@ -137,8 +163,10 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
-          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/classic-decoder" Pillow==11.3.0
-          PYTHONPATH="$RUNNER_TEMP/classic-decoder" python3 -Bu tests/PickerChecks/format_pixels.py "artifacts/parity/$RID/format-files"
+          if [[ ! -d "$RUNNER_TEMP/verify-pixels/PIL" ]]; then
+            python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/verify-pixels" Pillow==11.3.0
+          fi # Export
+          PYTHONPATH="$RUNNER_TEMP/verify-pixels" python3 -Bu tests/PickerChecks/format_pixels.py "artifacts/parity/$RID/format-files"
           echo "::notice title=$RID decoded::PASS"
       - name: Keep native evidence
         if: always()

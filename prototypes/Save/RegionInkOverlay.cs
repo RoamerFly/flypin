@@ -40,11 +40,13 @@ internal sealed partial class RegionPicker
     // Only raster-sampling operations must be bounded by the actual pixel buffer.
     private static PinMark[] ForDrawing(PinMark[] marks, PixelSize size)
     {
-        if (!marks.Any(m => m.Samples && !m.Valid(size))) return marks;
+        // Pixelate clips its writes and clamps its samples itself. Keep
+        // its original endpoints so a cropped grid does not slide around.
+        if (!marks.Any(m => m.Tool == PinTool.Magnify && !m.Valid(size))) return marks;
         var output = new List<PinMark>(marks.Length);
         foreach (var mark in marks)
         {
-            if (!mark.Samples) { output.Add(mark); continue; }
+            if (mark.Tool != PinTool.Magnify) { output.Add(mark); continue; }
             var points = Array.ConvertAll(mark.Points, p => new MarkPoint(
                 Math.Clamp(p.X, 0, size.Width), Math.Clamp(p.Y, 0, size.Height)));
             if (points[0].X != points[^1].X && points[0].Y != points[^1].Y)
@@ -89,7 +91,7 @@ internal sealed partial class RegionPicker
         if (ink?.Erasing != null)
             return new((float)((cursor.X-area.X)*selectionSize.Width/area.Width),
                 (float)((cursor.Y-area.Y)*selectionSize.Height/area.Height));
-        if (ink?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow)
+        if (ink?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover)
         {
             var point = Pixel(cursor);
             return new(Math.Clamp(point.X, box.X, box.Right-1), Math.Clamp(point.Y, box.Y, box.Bottom-1));

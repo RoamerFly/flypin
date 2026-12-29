@@ -12,6 +12,9 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class OcrWindow : Window
 {
+#if CLASSIC_NATIVE
+    internal static Func<SKImage,int,CancellationToken,Task<string>>? pinReadFixture { get; set; }
+#endif
     private readonly SKImage image;
     private readonly TextBox editor = new() {
         AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 16,
@@ -222,7 +225,11 @@ internal sealed partial class OcrWindow : Window
         try
         {
             ArchiveOcr();
-            string text = await OfflineOcr.Read(image, rotation, lifetime.Token, (part, count) => {
+            string text =
+#if CLASSIC_NATIVE
+                pinReadFixture != null ? await pinReadFixture(image,rotation,lifetime.Token) :
+#endif
+                await OfflineOcr.Read(image, rotation, lifetime.Token, (part, count) => {
                 if (!closed) status.Text = $"正在本机识别长图，第 {part} / {count} 段…";
             });
             if (closed) return;

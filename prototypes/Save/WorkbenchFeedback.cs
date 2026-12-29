@@ -10,7 +10,7 @@ public partial class SaveWindow
 
     // Generate image and text from the same immutable snapshot. Highlight
     // changes before applying masks, as on the workbench and in history export.
-    private async Task<WorkbenchFeedback> BuildFeedback(int format)
+    private async Task<WorkbenchFeedback> BuildFeedback(int format, bool latestOnly = false)
     {
         if (source == null) throw new IOException("请先截图。");
         var active = source;
@@ -45,9 +45,20 @@ public partial class SaveWindow
             description = header + $"  /  复拍 {repeat:g}  /  " +
                 (count == 0 ? "未检出显著差异" : "橙色区域发生变化") + "\r\n" + note;
             if (highlight != null)
-                png = LegacyReview.Compare(PinWindow.Flatten(seed.Baseline,marks),PinWindow.Flatten(highlight,marks),description);
+            {
+                var latest = PinWindow.Flatten(highlight,marks);
+                png = latestOnly ? latest : LegacyReview.Compare(PinWindow.Flatten(seed.Baseline,marks),latest,description);
+            }
         }
         return new(format == 1 ? null : description,png);
+    }
+
+    // 1.0.1 Review.Sheet() is shared by Export, Quick Save and Print.
+    // Copy Image instead returns only the marked, highlighted latest frame.
+    private async Task<SKBitmap> ComparisonSheet()
+    {
+        var png = (await BuildFeedback(1)).Image ?? throw new IOException("无法生成对照图。");
+        return SKBitmap.Decode(png) ?? throw new IOException("无法读取对照图。");
     }
 
     // Publish the new in-memory comparison only after the saved slot has

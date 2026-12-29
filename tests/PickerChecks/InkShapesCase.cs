@@ -139,8 +139,18 @@ internal sealed partial class RegionPicker
             RegionPicker? Current()=>host.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
             await InkUndoCase.Until(()=>Current()?.Bounds.Width>100,"no shape surface",token);
             var picker=Current()!;
-            var area=picker.ContentRect();
-            Point Map(MarkPoint p)=>new(area.X+area.Width*p.X/frame.Width,area.Y+area.Height*p.Y/frame.Height);
+            // Weston configures fullscreen after the first 640x480 layout.
+            // The picker may reflow again while a snapshot or style window is
+            // open. Map each event and each probe in the current content rect.
+            if (DesktopCapture.UsesPortal && host.WindowState==WindowState.FullScreen)
+                await InkUndoCase.Until(()=>picker.GetPresentationSource()!=null && picker.Bounds.Height>0 &&
+                    picker.Bounds.Size==host.ClientSize,"fullscreen picker not mapped",token);
+            host.UpdateLayout();
+            Point Map(MarkPoint p)
+            {
+                var area=picker.ContentRect();
+                return new Point(area.X+area.Width*p.X/frame.Width,area.Y+area.Height*p.Y/frame.Height);
+            }
             using var mouse=new ShapePointer(picker,Map);
             void Tool(RegionAction action)=>picker.toolButtons[action].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void Menu(string caption)
@@ -182,7 +192,8 @@ internal sealed partial class RegionPicker
                     var px=image.GetPixel(i,j);
                     if (px.Red<70 && px.Green is >100 and <180 && Math.Abs(px.Green-px.Blue)<12) found=true;
                 }
-                Check(found,name+" 1.0.1 teal guide at "+mid);
+                Check(found,$"{name} 1.0.1 teal guide at {mid}, content {picker.ContentRect()}, "+
+                    $"window {host.ClientSize}, snapshot {image.Width}x{image.Height}");
             }
             if (name=="arrow")
             {

@@ -124,17 +124,29 @@ internal static class ScrollToolbar
         var grid = new ScrollViewer { Content = controls,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
-        // On Wayland only the compositor can position desktop surfaces.
-        // Attach the passive thumbnail to the toolbar using its popup anchor.
-        Grid? portalDock = DesktopCapture.UsesPortal ? new Grid { Children = { grid } } : null;
+        // Wayland does not allow absolute desktop positioning. Keep the
+        // thumbnail on the toolbar's surface. A nested xdg_popup must not
+        // outlive its parent when acquiring a frame or showing a modal.
+        Grid? portalDock = DesktopCapture.UsesPortal ?
+            new Grid { RowDefinitions=new RowDefinitions("Auto,Auto"), Children = { grid } } : null;
         var bar = new Window {
             Title = "FlyPin 滚动截图", Width = Math.Min((int)(area.Width/scale),stripWidth+(manual ? 74 : 0)),
             Height = manual ? 60 : stripHeight, CanResize = false,
             WindowDecorations = WindowDecorations.None, Topmost = true, ShowActivated = false,
             ShowInTaskbar = false, Content = (Control?)portalDock ?? grid, WindowStartupLocation = WindowStartupLocation.Manual
         };
-        bar.Bind(Window.BackgroundProperty,bar.GetResourceObservable("FlyPinPanel"));
-        if (!DesktopCapture.UsesPortal) bar.Position = position ?? area.Position;
+        if (portalDock != null)
+        {
+            grid.Height=bar.Height;
+            grid.Bind(ScrollViewer.BackgroundProperty,bar.GetResourceObservable("FlyPinPanel"));
+            bar.TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
+            bar.Background=Brushes.Transparent;
+        }
+        else
+        {
+            bar.Bind(Window.BackgroundProperty,bar.GetResourceObservable("FlyPinPanel"));
+            bar.Position = position ?? area.Position;
+        }
         EnableMove(bar,grip);
         using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
             scale,portalDock,region,desktop);
@@ -152,6 +164,13 @@ internal static class ScrollToolbar
             status.Text = text.StartsWith("已拼接") || text.StartsWith("已继续") ? Dimensions() : text;
             ToolTip.SetTip(status, text);
             Avalonia.Automation.AutomationProperties.SetHelpText(status,text);
+        }
+        void RememberPointer(SKBitmap frame, int prepended)
+        {
+            if (include.IsChecked != true) return;
+            var bounds = OperatingSystem.IsMacOS() ? region : target;
+            pointer.Remember(bounds,session.Position,prepended,frame,desktop.Width,area,
+                documentLength:session.Length);
         }
         void StopAuto(string? message = null)
         {
@@ -271,7 +290,9 @@ internal static class ScrollToolbar
         bool HideOverlays()
         {
             bool hideBar=manual || panels.OverlapsSelection;
-            bool hidePreview=panels.PreviewOverlapsSelection || hideBar && portalDock != null;
+            // An attached Wayland preview hides with its parent. Keep its
+            // layout intact until the replacement frame arrives.
+            bool hidePreview=panels.PreviewOverlapsSelection;
             if (hidePreview) panels.Suspend();
             if (hideBar) bar.Hide();
             return hideBar || hidePreview;
@@ -372,6 +393,7 @@ internal static class ScrollToolbar
                                 if (changing) directionChanged?.Invoke(horizontal);
                                 UpdateAutoTip();
                                 pointer.Reset(horizontal);
+                                RememberPointer(fresh,0);
                                 direction = 1;
                                 missed = 0;
                                 matched = true;
@@ -431,7 +453,6 @@ internal static class ScrollToolbar
                 if (HideOverlays())
                 {
                     take = false;
-                    bar.Hide();
                     await Task.Delay(350, token);
                 }
                 try
@@ -477,12 +498,7 @@ internal static class ScrollToolbar
                         panels.Update(session,matched);
                     }
                     axis.IsEnabled = !session.HasScrolled && !previewRequested;
-                    if (delta is int shift && include.IsChecked == true)
-                    {
-                        var bounds = OperatingSystem.IsMacOS() ? region : target;
-                        pointer.Remember(bounds, session.Position, Math.Max(0, -previous - shift), frame, desktop.Width, area,
-                            documentLength:session.Length);
-                    }
+                    if (delta is int shift) RememberPointer(frame,Math.Max(0, -previous - shift));
                     if (delta == null)
                     {
                         // Let a slow page finish repainting before sending another wheel event.

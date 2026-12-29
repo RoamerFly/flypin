@@ -55,7 +55,7 @@ internal sealed class RegionInk(PixelSize size)
     internal bool Active => draft != null;
     // Workbench.cs PaintGesture: a thin teal guide during drag, then
     // the configured outline or arrowhead only after the button is up.
-    internal PinMark? ShapeGuide => tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow &&
+    internal PinMark? ShapeGuide => tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover &&
         draft != null && draft.Length > Marks.Length ? draft[^1] : null;
 
     internal static void DrawGuide(Avalonia.Media.DrawingContext dc, PinMark guide,

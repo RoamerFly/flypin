@@ -249,8 +249,7 @@ public partial class SaveWindow
                 preparingQuickSheet = true;
                 try
                 {
-                    var png = (await BuildFeedback(1)).Image ?? throw new IOException("无法生成对照图。");
-                    using var sheet = SKBitmap.Decode(png) ?? throw new IOException("无法读取对照图。");
+                    using var sheet = await ComparisonSheet();
                     if (closed || capturing || savingImage || !IsEnabled) return;
                     currentArchive?.Save(ArchiveTrigger.Save, sheet);
                     await QuickWrite(this,sheet,new(sheet.Width,sheet.Height,0,"",92,false,true));

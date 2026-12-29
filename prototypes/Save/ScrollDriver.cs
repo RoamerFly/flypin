@@ -19,6 +19,7 @@ internal sealed class ScrollDriver : IDisposable
     private readonly CancellationTokenSource stop;
     private IScrollWheel? wheel;
     private int steady;
+    private bool sent;
     private bool disposed;
 
     internal ScrollDriver(PixelRect area, PixelSize frame, PixelRect region, WindowCast? cast,
@@ -55,6 +56,7 @@ internal sealed class ScrollDriver : IDisposable
         if (cast != null)
         {
             await cast.ScrollStep(frame, region, horizontal, direction, token);
+            sent = true;
             return;
         }
         if (wheel == null)
@@ -66,6 +68,7 @@ internal sealed class ScrollDriver : IDisposable
                 : throw new IOException("当前桌面不支持主动滚动，请手动滚动。");
         }
         wheel.Step(horizontal, direction);
+        sent = true;
     }
 
     // Count only frames observed after a wheel event. Never guess the next
@@ -73,10 +76,16 @@ internal sealed class ScrollDriver : IDisposable
     internal string? Observe(int? shift)
     {
         if (shift == null) return "画面重叠不足，请慢慢回滚到上一处，再继续。";
+        // After re-enabling auto during a mismatch, the first successful
+        // recovery read may have no corresponding wheel event.
+        if (!sent) return null;
+        sent = false;
         if (shift == 0)
             return ++steady >= 3 ? "画面连续未变，已停止自动滚动。" : null;
+        // 1.0.1 keeps its direction when the user moves inside an already
+        // captured span. The toolbar separately stops after a real trim.
         steady = 0;
-        return Math.Sign(shift.Value) == direction ? null : "滚动方向改变，已停下。可手动滚动后再开启。";
+        return null;
     }
 
     public void Dispose()

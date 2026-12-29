@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -19,7 +18,14 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
     private readonly List<Window> shades = [];
     private readonly ThumbnailView view = new();
     private Window? preview;
-    private Popup? anchored;
+    private Border? anchored;
+    private double stripHeight;
+    private void SetDock(bool visible)
+    {
+        if (anchored == null) return;
+        anchored.IsVisible=visible;
+        toolbar.Height=stripHeight+(visible ? view.Height+8 : 0);
+    }
     private bool enabled = true, expanded, suspended;
     private bool ended;
     private PixelSize size;
@@ -56,8 +62,11 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         if (ended) return;
         if (portalDock != null)
         {
-            anchored = new Popup { Name="longPreviewDock", PlacementTarget=portalDock, IsLightDismissEnabled=false,
-                Placement=PlacementMode.BottomEdgeAlignedRight, VerticalOffset=8, Child=view, IsHitTestVisible=false };
+            stripHeight=toolbar.Height;
+            anchored = new Border { Name="longPreviewDock", HorizontalAlignment=HorizontalAlignment.Right,
+                Margin=new Thickness(0,8,0,0), Child=view, IsHitTestVisible=false, IsVisible=false };
+            anchored.Bind(Border.BackgroundProperty,toolbar.GetResourceObservable("FlyPinNight"));
+            Grid.SetRow(anchored,1);
             portalDock.Children.Add(anchored);
             return;
         }
@@ -112,12 +121,12 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             if (!expanded && Math.Max(region.X,desktop.Width-region.Right)<size.Width+10*scale &&
                 Math.Max(region.Y,desktop.Height-region.Bottom)<size.Height+10*scale)
             {
-                anchored.IsOpen=false;
+                SetDock(false);
                 return false;
             }
             view.Width=size.Width/scale;
             view.Height=size.Height/scale;
-            anchored.IsOpen=true;
+            SetDock(true);
             return true;
         }
         if (target is not { } box) return false;
@@ -169,11 +178,11 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
     internal bool Toggle(ScrollSession session,bool aligned)
     {
         if (!CanShowLive) return false;
-        if (anchored?.IsOpen==true) { enabled=false; anchored.IsOpen=false; return true; }
+        if (anchored?.IsVisible==true) { enabled=false; SetDock(false); return true; }
         if (preview?.IsVisible == true) { enabled = false; preview.Hide(); return true; }
         enabled = expanded = true;
         Update(session,aligned);
-        return preview?.IsVisible == true || anchored?.IsOpen == true;
+        return preview?.IsVisible == true || anchored?.IsVisible == true;
     }
 
     internal void Update(ScrollSession session,bool aligned)
@@ -190,14 +199,14 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             view.Refresh(mini,session,aligned);
             Reposition();
         }
-        catch (Exception) { enabled = false; preview?.Hide(); if (anchored != null) anchored.IsOpen=false; }
+        catch (Exception) { enabled = false; preview?.Hide(); SetDock(false); }
     }
 
     internal void Suspend()
     {
         suspended=true;
         preview?.Hide();
-        if (anchored != null) anchored.IsOpen=false;
+        SetDock(false);
     }
     internal void Resume()
     {
@@ -214,7 +223,7 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         preview?.Close();
         if (anchored != null)
         {
-            anchored.IsOpen=false;
+            anchored.IsVisible=false;
             anchored.Child=null;
             portalDock!.Children.Remove(anchored);
         }

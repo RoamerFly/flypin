@@ -93,24 +93,46 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
             (int)Math.Max(a.X,b.X),(int)Math.Max(a.Y,b.Y));
     }
 
-    private void Pixelate(SKBitmap image)
+    private SKRectI VisibleBox(SKBitmap image)
     {
         var box=Bounds();
-        int step=Math.Max(2,Width);
-        // Work on premultiplied BGRA directly so transparent samples replace the full block.
+        var visible=new SKRectI(Math.Max(0,box.Left),Math.Max(0,box.Top),
+            Math.Min(image.Width,box.Right),Math.Min(image.Height,box.Bottom));
+        return visible.Width<=0 || visible.Height<=0 ? default : visible;
+    }
+
+    private void Pixelate(SKBitmap image,SKBitmap? original,SKRectI sourceArea)
+    {
+        var visible=VisibleBox(image);
+        if (visible.IsEmpty) return;
+        // The block grid belongs to the mark, not the current selection. A
+        // later crop can cut a block on any side without shifting its centre.
+        var box=Bounds();
+        int step=Math.Clamp(Width,2,128);
+        int left=box.Left+(visible.Left-box.Left)/step*step;
+        int top=box.Top+(visible.Top-box.Top)/step*step;
         var pixels=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(image.GetPixelSpan());
         int stride=image.RowBytes/4;
-        for (int y=box.Top;y<box.Bottom;y+=step)
+        var input=original ?? image;
+        var samples=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,uint>(input.GetPixelSpan());
+        int sampleStride=input.RowBytes/4;
+        for (int y=top;y<visible.Bottom;y+=step)
         {
             int h=Math.Min(step,box.Bottom-y);
-            var row=pixels.Slice(y*stride+box.Left,box.Width);
-            for (int x=0;x<box.Width;x+=step)
+            int sampleY=Math.Clamp(y+h/2,visible.Top,visible.Bottom-1)-sourceArea.Top;
+            int first=Math.Max(y,visible.Top);
+            var row=pixels.Slice(first*stride+visible.Left,visible.Width);
+            for (int x=left;x<visible.Right;x+=step)
             {
-                int w=Math.Min(step,box.Width-x);
-                uint center=pixels[(y+h/2)*stride+box.Left+x+w/2];
-                row.Slice(x,w).Fill(center);
+                int w=Math.Min(step,box.Right-x);
+                int sampleX=Math.Clamp(x+w/2,visible.Left,visible.Right-1)-sourceArea.Left;
+                uint center=samples[sampleY*sampleStride+sampleX];
+                // Replace the entire premultiplied pixel. Blending a clear
+                // sample over a confidential image would reveal that image.
+                row[(Math.Max(x,visible.Left)-visible.Left)..(Math.Min(x+w,visible.Right)-visible.Left)].Fill(center);
             }
-            for (int i=1;i<h;i++) row.CopyTo(pixels.Slice((y+i)*stride+box.Left,box.Width));
+            for (int i=first+1;i<Math.Min(y+h,visible.Bottom);i++)
+                row.CopyTo(pixels.Slice(i*stride+visible.Left,visible.Width));
         }
         image.NotifyPixelsChanged();
     }
@@ -122,17 +144,18 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
         return SKRectI.Create(box.Left+(box.Width-w)/2,box.Top+(box.Height-h)/2,w,h);
     }
 
-    // All lenses read the same masked background. Keep only the bounding area
-    // of their source rectangles, independent of the number of overlapping lenses.
-    private static SKBitmap? SnapshotLenses(SKBitmap input,PinMark[] marks,out SKRectI area)
+    // Lenses sample the masked image; mosaics must not resample other
+    // mosaics or ink. Limit each snapshot to the union of its source areas.
+    private static SKBitmap? SnapshotSamples(SKBitmap input,PinMark[] marks,PinTool tool,out SKRectI area)
     {
         area=default;
         foreach (var m in marks)
         {
-            if (m.Tool!=PinTool.Magnify) continue;
+            if (m.Tool!=tool) continue;
             var box=m.Bounds();
-            if (box.Width<2 || box.Height<2) continue;
-            var sample=m.LensSample();
+            if (tool==PinTool.Magnify && (box.Width<2 || box.Height<2)) continue;
+            var sample=tool==PinTool.Mosaic ? m.VisibleBox(input) : m.LensSample();
+            if (sample.IsEmpty) continue;
             area=area.IsEmpty ? sample : SKRectI.Union(area,sample);
         }
         if (area.IsEmpty) return null;
@@ -148,22 +171,30 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
 
     internal static void Composite(SKBitmap input,PixelRect rect,PinMark[] marks)
     {
-        // Sample only masked pixels, even if a cover was added after the lens.
-        if (marks.Any(m=>m.Tool==PinTool.Mosaic))
+        bool lens=marks.Any(m=>m.Tool==PinTool.Magnify);
+        int lastMask=Array.FindLastIndex(marks,m=>m.Tool==PinTool.Mosaic);
+        if (lastMask>=0 || lens)
         {
-            using (var before=new SKCanvas(input))
-                foreach (var mark in marks)
-                    if (mark.Tool==PinTool.Cover) mark.Draw(before);
+            // No sample, even one in a different block, may copy the content
+            // underneath a solid cover. Reapply the cover in layer order below.
+            using var before=new SKCanvas(input);
             foreach (var mark in marks)
-                if (mark.Tool==PinTool.Mosaic) mark.Pixelate(input);
+                if (mark.Tool==PinTool.Cover) mark.Draw(before);
         }
+        // A single first mosaic can safely read its own disjoint source
+        // blocks in place. Preserve source pixels when annotations precede it.
+        SKRectI sourceArea=default;
+        bool preserve=lastMask>=0 && (lastMask>0 || lens || marks.Any(m=>m.Tool==PinTool.Spotlight));
+        using var source=preserve ? SnapshotSamples(input,marks,PinTool.Mosaic,out sourceArea) : null;
+        if (lens && lastMask>=0)
+            foreach (var mark in marks)
+                if (mark.Tool==PinTool.Mosaic) mark.Pixelate(input,source,sourceArea);
         using var ink=new SKCanvas(input);
         ink.Translate(-rect.X,-rect.Y);
-        bool lens=marks.Any(m=>m.Tool==PinTool.Magnify);
-        if (lens)
+        if (lens && lastMask>=0)
             foreach (var mark in marks)
                 if (mark.Tool==PinTool.Cover) mark.Draw(ink);
-        using var masked=SnapshotLenses(input,marks,out var area);
+        using var masked=SnapshotSamples(input,marks,PinTool.Magnify,out var area);
         if (marks.Any(m=>m.Tool==PinTool.Spotlight))
         {
             ink.Save();
@@ -174,7 +205,13 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
         }
         foreach (var mark in marks)
         {
-            if (mark.Tool is PinTool.Spotlight or PinTool.Mosaic) continue;
+            if (mark.Tool==PinTool.Spotlight) continue;
+            if (mark.Tool==PinTool.Mosaic)
+            {
+                ink.Flush();
+                mark.Pixelate(input,source,sourceArea);
+                continue;
+            }
             if (mark.Tool==PinTool.Magnify)
             {
                 var box=mark.Bounds();
@@ -189,8 +226,8 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
             }
             mark.Draw(ink);
         }
-        // A lens over a covered area must never overwrite its solid mask.
-        if (masked!=null)
+        // Neither a lens nor a later mosaic may overwrite a solid cover.
+        if (masked!=null || lastMask>=0)
             foreach (var mark in marks)
                 if (mark.Tool==PinTool.Cover) mark.Draw(ink);
     }

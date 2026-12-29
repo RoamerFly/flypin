@@ -2,7 +2,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
@@ -37,6 +36,20 @@ public partial class SaveWindow
         return image;
     }
 
+    // PNG decoders may use RGBA while captured samples are BGRA. SKColor
+    // compares logical channels exactly, irrespective of byte order and stride.
+    private static bool SameScrollPixels(SKBitmap? actual, SKBitmap expected)
+    {
+        if (actual == null || actual.Width!=expected.Width || actual.Height!=expected.Height) return false;
+        var observed=actual.Pixels;
+        var reference=expected.Pixels;
+        for(int i=0;i<reference.Length;i++)
+            if (observed[i]!=reference[i])
+                throw new IOException($"Pixel {i%actual.Width},{i/actual.Width} {actual.ColorType} {observed[i]} "+
+                    $"expected {expected.ColorType} {reference[i]}");
+        return true;
+    }
+
     internal async Task CheckScrollState(IClassicDesktopStyleApplicationLifetime app)
     {
         if (Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") || canReactivate || tray!=null ||
@@ -44,7 +57,7 @@ public partial class SaveWindow
             throw new IOException("Fresh isolated data and detached workbench required");
         string[] all=["axis","restart","preview","edge","pdf-v","pdf-h","output","save","quick"];
         var selected=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_STATE")?.Split(',') ?? all;
-        string[] followup=["pin-retry","save-return","actions-return","portal-preview","portal-edge"];
+        string[] followup=["restart-copy","copy-only","pin-deliver","pin-retry","save-return","actions-return","portal-preview","portal-edge"];
         if (selected.Length==0 || selected.Except(all.Concat(followup)).Any()) throw new IOException("Unknown scroll state case");
         var settings=LongCaptureSettings.Read(Portable.Data);
         if (settings!=new LongCaptureSettings(false,false,true,true)) throw new IOException("Wrong defaults");
@@ -54,6 +67,12 @@ public partial class SaveWindow
         var token=stop.Token;
         foreach(string id in selected)
         {
+            void Step(string what)
+            {
+                if (DesktopCapture.UsesPortal)
+                    File.AppendAllText(Path.Combine(Root,"steps.txt"),$"{DateTime.UtcNow:HH:mm:ss.fff} {id} {what}\n");
+            }
+            Step("building initial stitch");
             bool horizontal=id=="pdf-h", pdf=id is "pdf-v" or "pdf-h";
             bool axisCase=id=="axis", edge=id is "edge" or "portal-edge";
             int start=pdf ? 3040 : axisCase || edge ? 0 : 80;
@@ -68,8 +87,6 @@ public partial class SaveWindow
                 if (session.Append(frame)!=40) throw new IOException("Cannot stage "+id+" row "+i);
             }
             using var expected=ScrollPattern(horizontal,0,start+span,cross);
-            static bool Same(SKBitmap? actual,SKBitmap expected)=>actual!=null && actual.Width==expected.Width &&
-                actual.Height==expected.Height && actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan());
             var changes=new List<bool>();
             int reads=0, wheels=0, copies=0;
             bool contaminated=false;
@@ -89,20 +106,22 @@ public partial class SaveWindow
                 if (mode=="mismatch") return ScrollPattern(false,0,span,cross,5000);
                 return ScrollPattern(horizontal,start,span,cross);
             }
-            bool refuseCopy=id=="restart";
+            bool refuseCopy=id is "restart" or "restart-copy";
             testCaptureOutput=png=>
             {
                 using var actual=SKBitmap.Decode(png);
-                if (!Same(actual,expected)) throw new IOException("Wrong copied pixels");
+                if (!SameScrollPixels(actual,expected)) throw new IOException("Wrong copied pixels");
                 copies++;
                 if (refuseCopy) throw new IOException("模拟复制失败");
                 return Task.CompletedTask;
             };
             scrollFileFixture=_=>null;
             scrollRecognitionFixture=(_,_)=>throw new IOException("Unexpected recognition");
+            Step("creating toolbar");
             var operation=ScrollToolbar.RunSession(session,area,region,area.Size,1,horizontal,null,null,token,Read,
                 changes.Add,virtualWheel:()=>new StateWheel(()=> { start+=20; wheels++; }));
             var bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
+            Step("toolbar created");
             T Find<T>(string name) where T:Control =>
                 bar.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
             var axis=Find<ComboBox>("direction");
@@ -113,7 +132,13 @@ public partial class SaveWindow
             void KeyPress(Key key)=>bar.RaiseEvent(new KeyEventArgs { RoutedEvent=InputElement.KeyDownEvent, Key=key });
             async Task Wait(Func<bool> ok,string what)
             {
-                for(int n=0;n<245 && !ok();n++) await Task.Delay(16,token);
+                Step("wait "+what);
+                for(int n=0;n<245 && !ok();n++)
+                {
+                    if (operation.IsFaulted) await operation;
+                    await Task.Delay(16,token);
+                }
+                Step((ok()?"ready ":"timeout ")+what);
                 if (!ok()) throw new IOException($"{id} {what}, reads {reads}, state {state.Text}, windows "+
                     string.Join(",",app.Windows.Where(w=>w.IsVisible).Select(w=>w.Title)));
             }
@@ -131,7 +156,7 @@ public partial class SaveWindow
                 await Wait(()=>ready.IsEnabled && bar.IsVisible && bar.IsEnabled &&
                     button.IsKeyboardFocusWithin && !bar.OwnedWindows.Any(w=>w.IsVisible),"focus after "+reason);
                 using var current=session.Finish();
-                Check(!operation.IsCompleted && !IsVisible && pinEditor==null && Same(current,expected),
+                Check(!operation.IsCompleted && !IsVisible && pinEditor==null && SameScrollPixels(current,expected),
                     "F06-14 "+reason+" restores focus on "+button.Name+" and exact stitch");
             }
             async Task FinishAfterReturn()
@@ -142,7 +167,7 @@ public partial class SaveWindow
                 KeyPress(Key.E);
                 using var result=await operation.WaitAsync(token);
                 using var more=ScrollPattern(horizontal,0,start+span);
-                Check(Same(result,more),"F06-14 "+id+" actually continues another 40px");
+                Check(SameScrollPixels(result,more),"F06-14 "+id+" actually continues another 40px");
             }
             void Next()
             {
@@ -151,14 +176,18 @@ public partial class SaveWindow
             }
             async Task Restart(bool yes,string response)
             {
+                Step("restart "+response+(yes?" confirm":" cancel"));
                 KeyPress(Key.L);
                 Window? Dialog()=>app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="重新开始长截图");
                 await Wait(()=>Dialog()!=null,"restart prompt");
                 mode=response;
                 var control=Dialog()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string==
                     (yes ? "重新开始":"取消"));
+                if (DesktopCapture.UsesPortal)
+                    await Wait(()=>control.Bounds.Width>1 && control.IsEffectivelyVisible,"mapped restart button");
+                Step("close restart dialog "+response);
                 Click(control);
-                await Wait(()=>ready.IsEnabled && bar.IsEnabled,"restart returns");
+                await Wait(()=>ready.IsEnabled && bar.IsEnabled && bar.IsVisible && Dialog()==null,"restart returns");
                 mode=response=="fresh" ? "fresh" : "ordinary";
             }
             try
@@ -182,16 +211,19 @@ public partial class SaveWindow
                     KeyPress(Key.E);
                     using var result=await operation.WaitAsync(token);
                     using var horizontalStrip=ScrollPattern(true,0,128,161,9000);
-                    Check(Same(result,horizontalStrip),"F06-05 changed direction uses the fresh screen, not the old first frame");
+                    Check(SameScrollPixels(result,horizontalStrip),"F06-05 changed direction uses the fresh screen, not the old first frame");
                 }
-                else if (id=="restart")
+                else if (id is "restart" or "restart-copy")
                 {
-                    await Restart(false,"ordinary");
-                    foreach(var response in new[]{"missing","wrong","error"})
+                    if (id=="restart")
                     {
-                        await Restart(true,response);
-                        Check(!axis.IsEnabled && !operation.IsCompleted && ready.IsEnabled,
-                            "F06-13 declined, then "+response+" first frame preserves locked stitch");
+                        await Restart(false,"ordinary");
+                        foreach(var response in new[]{"missing","wrong","error"})
+                        {
+                            await Restart(true,response);
+                            Check(!axis.IsEnabled && !operation.IsCompleted && ready.IsEnabled,
+                                "F06-13 declined, then "+response+" first frame preserves locked stitch");
+                        }
                     }
                     Invoke("copyLong");
                     await Wait(()=>ready.IsEnabled && copies==1,"copy retry retains original 241 rows");
@@ -201,7 +233,7 @@ public partial class SaveWindow
                     KeyPress(Key.E);
                     using var result=await operation.WaitAsync(token);
                     using var fresh=ScrollPattern(false,0,161,96,8000);
-                    Check(Same(result,fresh),"F06-13 only fresh first frame survives successful replacement");
+                    Check(SameScrollPixels(result,fresh),"F06-13 only fresh first frame survives successful replacement");
                 }
                 else if (pdf)
                 {
@@ -222,7 +254,7 @@ public partial class SaveWindow
                     KeyPress(Key.E);
                     using var result=await operation.WaitAsync(token);
                     using var more=ScrollPattern(horizontal,0,3241);
-                    Check(Same(result,more),"F06-16 "+id+" unchanged page order and subsequent 40px stitch");
+                    Check(SameScrollPixels(result,more),"F06-16 "+id+" unchanged page order and subsequent 40px stitch");
                 }
                 else if (id=="preview")
                 {
@@ -267,12 +299,13 @@ public partial class SaveWindow
                 else if (id is "portal-preview" or "portal-edge")
                 {
                     if (!DesktopCapture.UsesPortal) throw new IOException("Wayland dock requires Wayland");
-                    var dock=Find<Popup>("longPreviewDock");
-                    overlayVisible=()=>dock.IsOpen || bar.IsVisible;
+                    var dock=Find<Border>("longPreviewDock");
+                    overlayVisible=()=>bar.IsVisible || dock.IsEffectivelyVisible;
                     async Task VerifyDock(bool matched,string phase)
                     {
-                        await Wait(()=>ready.IsEnabled && bar.IsVisible && dock.IsOpen &&
-                            dock.Child is { Bounds.Width: >10, Bounds.Height: >10 },"portal view "+phase);
+                        await Wait(()=>ready.IsEnabled && bar.IsVisible && dock.IsEffectivelyVisible &&
+                            dock.Child is { Bounds.Width: >10, Bounds.Height: >10 } &&
+                            dock.Bounds.Bottom<=bar.ClientSize.Height+1,"portal view "+phase);
                         var view=dock.Child!;
                         var size=PixelSize.FromSize(view.Bounds.Size,1);
                         using var output=new RenderTargetBitmap(size,new Vector(96,96));
@@ -288,11 +321,11 @@ public partial class SaveWindow
                         var top=2+(int)Math.Round((pixels.Height-4)*(double)session.Position/session.Length);
                         Check(blue && (matched ? green.Length>=2 && Math.Abs(green.Min()-top)<=2 &&
                             green.Max()>=pixels.Height-4 : green.Length==0) && !operation.IsCompleted && !contaminated,
-                            $"F06-06 Wayland {phase} compositor dock, blue={blue}, green={string.Join(",",green)}, top={top}");
+                            $"F06-06 Wayland {phase} same-surface dock, blue={blue}, green={string.Join(",",green)}, top={top}");
                     }
                     if (edge)
                     {
-                        Check(!dock.IsOpen,"F06-06 Wayland edge collapsed initially");
+                        Check(!dock.IsVisible,"F06-06 Wayland edge collapsed initially");
                         Invoke("toggleLongPreview");
                         await VerifyDock(true,"expanded");
                     }
@@ -304,7 +337,7 @@ public partial class SaveWindow
                         await Wait(()=>reads==1 && state.Text?.Contains("重新读取")==true,"Wayland mismatch");
                         await VerifyDock(false,"mismatch");
                         Invoke("toggleLongPreview");
-                        await Wait(()=>ready.IsEnabled && !dock.IsOpen,"hide Wayland view");
+                        await Wait(()=>ready.IsEnabled && !dock.IsVisible,"hide Wayland view");
                         Invoke("toggleLongPreview");
                         await VerifyDock(false,"toggled");
                     }
@@ -315,8 +348,8 @@ public partial class SaveWindow
                     await VerifyDock(true,"continued");
                     KeyPress(Key.Escape);
                     using var dismissed=await operation.WaitAsync(token);
-                    Check(!dock.IsOpen && dock.Child==null && !contaminated,
-                        "F06-06 Wayland hides both surfaces before reading and releases preview on exit");
+                    Check(!dock.IsVisible && dock.Child==null && !contaminated,
+                        "F06-06 Wayland hides toolbar and preview before reading and releases preview on exit");
                 }
                 else if (edge)
                 {
@@ -331,14 +364,17 @@ public partial class SaveWindow
                         "F06-06 expanded overlay removed for acquisition and restored after new pixels");
                     KeyPress(Key.Escape);
                 }
-                else if (id=="pin-retry")
+                else if (id is "pin-retry" or "pin-deliver")
                 {
                     var button=await Prepare("pinLong");
-                    scrollPinFixture=img=>throw new IOException(Same(img,expected)?"模拟贴出失败":"交付图像已改变");
-                    Click(button);
-                    await Returned(button,"pin failure");
-                    Check(state.Text=="模拟贴出失败" && pins.Count==0,"F06-14 failed pin creates no window");
-                    scrollPinFixture=null;
+                    if (id=="pin-retry")
+                    {
+                        scrollPinFixture=img=>throw new IOException(SameScrollPixels(img,expected)?"模拟贴出失败":"交付图像已改变");
+                        Click(button);
+                        await Returned(button,"pin failure");
+                        Check(state.Text=="模拟贴出失败" && pins.Count==0,"F06-14 failed pin creates no window");
+                        scrollPinFixture=null;
+                    }
                     var e=new KeyEventArgs { RoutedEvent=InputElement.KeyDownEvent, Key=Key.T,
                         KeyModifiers=OperatingSystem.IsMacOS()?KeyModifiers.Meta:KeyModifiers.Control };
                     bar.RaiseEvent(e);
@@ -348,7 +384,7 @@ public partial class SaveWindow
                     {
                         using var original=SKBitmap.Decode(pin.Png(true));
                         Check(e.Handled && pin.IsVisible && !bar.IsVisible && result==null && scrollController==null &&
-                            Same(original,expected),"F06-14 retry Ctrl/Cmd+T delivers all pixels, closes the controller once");
+                            SameScrollPixels(original,expected),"F06-14 retry Ctrl/Cmd+T delivers all pixels, closes the controller once");
                     }
                     finally { pin.ExitSession(false); }
                 }
@@ -382,7 +418,7 @@ public partial class SaveWindow
                     Click(page.Save);
                     await Wait(()=>!page.savingImage && page.Save.IsEnabled && !string.IsNullOrEmpty(page.Message.Text),"write error");
                     Check(Directory.Exists(occupied) && page.IsVisible && !ready.IsEnabled && page.exportedPath==null &&
-                        Same(page.source,expected),"F06-14 failed image write retains modal, exact pixels and destination");
+                        SameScrollPixels(page.source,expected),"F06-14 failed image write retains modal, exact pixels and destination");
                     Click(page.CancelExport);
                     await Returned(button,"failed image save dismissed");
                     await FinishAfterReturn();
@@ -397,7 +433,7 @@ public partial class SaveWindow
                         "F06-14 bad PDF path reported without writing");
                     var ocr=await Prepare("ocrLong");
                     scrollRecognitionFixture=(owner,pixels)=>throw new IOException(
-                        owner==bar && Same(pixels,expected)?"模拟识字失败":"识字输入已改变");
+                        owner==bar && SameScrollPixels(pixels,expected)?"模拟识字失败":"识字输入已改变");
                     Click(ocr);
                     await Returned(ocr,"OCR failure");
                     Check(state.Text=="模拟识字失败","F06-14 recognition error shown in controller");
@@ -407,25 +443,30 @@ public partial class SaveWindow
                     Check(state.Text?.Contains("取消")==true,"F06-14 cancelled recognition kept controls available");
                     await FinishAfterReturn();
                 }
-                else if (id=="output")
+                else if (id is "output" or "copy-only")
                 {
-                    Invoke("splitPdf");
-                    await Wait(()=>ready.IsEnabled && state.Text?.Contains("取消")==true,"cancel PDF");
-                    Click(Find<Button>("saveLong"));
-                    await Wait(()=>pinEditor is { IsVisible:true },"save");
-                    Click(pinEditor!.CancelExport);
-                    await Wait(()=>ready.IsEnabled && pinEditor==null,"cancel image");
-                    Check(!operation.IsCompleted && bar.IsVisible,"F06-14 dismissed PDF and image requests keep the controls");
-                    bool recognized=false;
-                    scrollRecognitionFixture=(owner,image)=>
+                    if (id=="output")
                     {
-                        recognized=owner==bar && Same(image,expected);
-                        return Task.FromResult(true);
-                    };
-                    Invoke("ocrLong");
-                    await Wait(()=>ready.IsEnabled && recognized,"recognition callback");
-                    Check(!operation.IsCompleted && bar.IsVisible,"F06-14 recognition receives unscaled stitch and continues");
+                        Invoke("splitPdf");
+                        await Wait(()=>ready.IsEnabled && state.Text?.Contains("取消")==true,"cancel PDF");
+                        Click(Find<Button>("saveLong"));
+                        await Wait(()=>pinEditor is { IsVisible:true },"save");
+                        Click(pinEditor!.CancelExport);
+                        await Wait(()=>ready.IsEnabled && pinEditor==null,"cancel image");
+                        Check(!operation.IsCompleted && bar.IsVisible,"F06-14 dismissed PDF and image requests keep the controls");
+                        bool recognized=false;
+                        scrollRecognitionFixture=(owner,image)=>
+                        {
+                            recognized=owner==bar && SameScrollPixels(image,expected);
+                            return Task.FromResult(true);
+                        };
+                        Invoke("ocrLong");
+                        await Wait(()=>ready.IsEnabled && recognized,"recognition callback");
+                        Check(!operation.IsCompleted && bar.IsVisible,"F06-14 recognition receives unscaled stitch and continues");
+                    }
                     Invoke("copyLong");
+                    await Wait(()=>operation.IsCompleted || ready.IsEnabled,"copy completion");
+                    if (!operation.IsCompleted && copies==0) throw new IOException("Copy rejected: "+state.Text);
                     using var result=await operation.WaitAsync(token);
                     Check(copies==1 && !bar.IsVisible && result==null && scrollController==null,
                         "F06-14 one complete PNG to isolated receiver ends capture");
@@ -446,13 +487,14 @@ public partial class SaveWindow
                     }
                     using var result=await operation.WaitAsync(token);
                     using var saved=SKBitmap.Decode(Path.Combine(Root,id+"-state.png"));
-                    Check(result==null && scrollController==null && !bar.IsVisible && Same(saved,expected),
+                    Check(result==null && scrollController==null && !bar.IsVisible && SameScrollPixels(saved,expected),
                         "F06-14 "+id+" retained stitched pixels, closes only after successful file output");
                 }
                 if (id is "preview" or "edge")
                 {
                     using var dismissed=await operation.WaitAsync(token);
                 }
+                Step("toolbar operation returned");
                 int stopped=reads;
                 await Task.Delay(245,token);
                 Check(!bar.IsVisible && Mini()==null && reads==stopped && source==null,id+" no frame reads or draft replacement after exit");
@@ -466,6 +508,7 @@ public partial class SaveWindow
                 scrollRecognitionFixture=null;
                 scrollPinFixture=null;
                 testCaptureOutput=null;
+                Step("disposed");
             }
         }
     }

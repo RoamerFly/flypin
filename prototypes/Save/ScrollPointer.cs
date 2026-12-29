@@ -12,6 +12,9 @@ internal sealed class ScrollPointer : IDisposable
     private PixelPoint position;
     private SKBitmap? image;
 
+#if CLASSIC_NATIVE
+    internal static Func<PixelRect,(PixelPoint,SKBitmap)?>? SyntheticPointer;
+#endif
     internal ScrollPointer(bool horizontal) => this.horizontal = horizontal;
 
     internal void Reset(bool across) { Clear(); horizontal = across; }
@@ -19,6 +22,13 @@ internal sealed class ScrollPointer : IDisposable
     internal void Remember(PixelRect target, int origin, int prepended, SKBitmap frame, int desktopWidth, PixelRect? area = null,
         bool allowPartial = false, int documentLength = int.MaxValue)
     {
+#if CLASSIC_NATIVE
+        if (SyntheticPointer is { } read)
+        {
+            RememberSample(origin,prepended,documentLength,read(target));
+            return;
+        }
+#endif
         var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame, true, !allowPartial)
             : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
         RememberSample(origin,prepended,documentLength,sample);

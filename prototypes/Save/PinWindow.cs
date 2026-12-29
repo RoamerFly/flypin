@@ -86,7 +86,7 @@ internal sealed partial class PinWindow : Window
         {
             var read = new MenuItem { Header = "识别" };
             recognize.Click += (_, _) => {
-                try { photo.Recognize(this,Png()); }
+                try { photo.Recognize(this,RecognitionInput()); }
                 catch (Exception ex) { report(ex.Message); }
             };
             read.Items.Add(recognize);
@@ -97,7 +97,7 @@ internal sealed partial class PinWindow : Window
                 try
                 {
                     if (pen != null || cropping != null) throw new IOException("请先结束绘制或裁剪。");
-                    await photo.Translate(this,Png(),language);
+                    await photo.Translate(this,RecognitionInput(),language);
                 }
                 catch (Exception error) { if (!exiting) report("无法打开翻译与提取。" + error.Message); }
                 finally { if (!exiting) translate.IsEnabled = true; }
@@ -113,7 +113,7 @@ internal sealed partial class PinWindow : Window
             }
             var barcode = new MenuItem { Header = "二维码 / 条码" };
             barcode.Click += (_, _) => {
-                try { new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(Png())).Show(this); }
+                try { new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(RecognitionInput())).Show(this); }
                 catch (Exception ex) { report(ex.Message); }
             };
             read.Items.Add(barcode);
@@ -453,7 +453,7 @@ internal sealed partial class PinWindow : Window
 
     internal async Task CopyBitmap()
     {
-        var png = bitmap == null ? ExportSnapshot(PinOutput.View).Png : Png();
+        var png = ExportSnapshot(PinOutput.View).Png;
         await photo.Copy(this, png);
         Archive?.SavePng(ArchiveTrigger.Copy, png);
     }
@@ -492,10 +492,22 @@ internal sealed partial class PinWindow : Window
         catch (Exception error) { report(error.Message); }
     }
 
-    internal byte[] Png(bool source = false)
+    // PinInput in 1.0.1 reads the oriented, marked crop at source resolution.
+    // Black-and-white, inversion and brightness are applied only when drawing the view.
+    private byte[] RecognitionInput()
+    {
+        var input = effects with { Gray=false, Inverse=false, Brightness=0 };
+        if (input==effects) return Png();
+        using var oriented = input.Render(bitmap!,inkHidden ? null : marks);
+        return EncodePinPng(oriented ?? bitmap!);
+    }
+
+    internal byte[] Png(bool source = false) => EncodePinPng(source ? bitmap! : adjusted ?? bitmap!);
+
+    private static byte[] EncodePinPng(Bitmap pixels)
     {
         using var stream = new MemoryStream();
-        (source ? bitmap! : adjusted ?? bitmap!).Save(stream, new PngBitmapEncoderOptions());
+        pixels.Save(stream, new PngBitmapEncoderOptions());
         return stream.ToArray();
     }
 

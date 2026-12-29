@@ -14,18 +14,28 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     private bool printBusy;
+    private bool preparingPrint;
 
     private void PrintImage(object? sender, RoutedEventArgs e) => PrintCurrent(false);
     private void PrintPreviewImage(object? sender, RoutedEventArgs e) => PrintCurrent(true);
 
     private async void PrintCurrent(bool preview)
     {
-        if (printBusy || closed || capturing || savingImage || !IsEnabled ||
+        if (preparingPrint || printBusy || closed || capturing || savingImage || editingInk || loadingImage || !IsEnabled ||
             CaptureDialog != null || OwnedWindows.Any(w => w.IsVisible)) return;
         if (source == null) { Report("请先截图或打开图片，再进行打印。"); return; }
         if (!Save.IsEnabled) { Report("请等待预览完成，并检查图片尺寸。"); return; }
+        preparingPrint = true;
         try
         {
+            if (workbench && workbenchAfter != null)
+            {
+                using var sheet = await ComparisonSheet();
+                if (closed || capturing || savingImage || !IsEnabled) return;
+                if (preview) await PrintPreview(sheet);
+                else await PrintDirect(sheet, this);
+                return;
+            }
             var (w, h) = OutputSize();
             CheckSize(w, h);
             using var image = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -40,6 +50,7 @@ public partial class SaveWindow
             else await PrintDirect(image, this);
         }
         catch (Exception error) { if (!closed) Report(error.Message); }
+        finally { preparingPrint = false; }
     }
 
     private async Task PrintDirect(SKBitmap image, Window owner)
@@ -145,7 +156,11 @@ public partial class SaveWindow
             {
                 if (save)
                 {
+#if CLASSIC_NATIVE
+                    string? path = testPrintPdfPath;
+#else
                     string? path = await ChoosePrintPdf(dialog, job.Token);
+#endif
                     if (path == null) return;
                     if (!Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
                         throw new IOException("请使用 .pdf 文件扩展名。");
@@ -210,11 +225,15 @@ internal static class PrintOutput
     internal static Task<bool> Confirm(Window owner, SKBitmap image, PrintLayout? plan, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+#if CLASSIC_NATIVE
+        return Task.FromResult(SaveWindow.TestPrintConfirmation?.Invoke(owner,image,plan) ?? false);
+#else
         if (OperatingSystem.IsWindows())
             return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);
         if (OperatingSystem.IsMacOS()) return PrintMac.Send(image, plan, token);
         if (OperatingSystem.IsLinux()) return PrintPortal.Send(owner, image, plan, token);
         throw new PlatformNotSupportedException("此系统不支持打印，请在打印预览中保存 PDF。");
+#endif
     }
 
     internal static bool Landscape(SKBitmap image, PrintLayout? plan) =>

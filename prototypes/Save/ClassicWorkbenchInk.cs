@@ -94,7 +94,7 @@ public partial class SaveWindow
 
     private void DrawGesture()
     {
-        if (board is { Active:true, Tool:PinTool.Box or PinTool.Ellipse or PinTool.Arrow })
+        if (board is { Active:true, Tool:PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover })
         {
             if (shapeOverlay == null)
             {
@@ -193,7 +193,7 @@ public partial class SaveWindow
         double y = (offset.Y / scale / preview.PixelSize.Height + .5) * source.Height;
         if (!clamp && (x<0 || y<0 || x>source.Width || y>source.Height)) return null;
         if (board?.Erasing != null) return new MarkPoint((float)x,(float)y);
-        if (board?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow)
+        if (board?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover)
             return new MarkPoint(Math.Clamp((int)x,0,source.Width-1),Math.Clamp((int)y,0,source.Height-1));
         return new MarkPoint((float)Math.Clamp(x,0,source.Width),(float)Math.Clamp(y,0,source.Height));
     }

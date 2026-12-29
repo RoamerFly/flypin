@@ -188,8 +188,10 @@ public partial class SaveWindow
         if (closed || source == null || pinEditor != null || capturing || loadingImage || editingInk) return;
         try
         {
-            using var pixels = CurrentPixels() ?? throw new IOException("无法读取当前视图。");
-            await ShowImageSave(pixels, currentArchive);
+            var ticket = currentArchive;
+            using var pixels = workbenchAfter != null ? await ComparisonSheet() :
+                CurrentPixels() ?? throw new IOException("无法读取当前视图。");
+            if (!closed && !capturing && !savingImage && IsEnabled) await ShowImageSave(pixels, ticket);
         }
         catch (Exception error) { ShowDesktopError(error.Message); }
     }

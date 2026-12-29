@@ -7,7 +7,7 @@ import sys
 display, *suites = sys.argv[1:]
 if display not in ("x11", "wayland", "osx-arm64", "osx-x64") or not suites:
     raise SystemExit("Choose platform and explicit cases")
-if not set(suites) <= {"ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+if not set(suites) <= {"scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display
@@ -24,6 +24,18 @@ for case in suites:
                   "scroll-output":"pdf-v,pdf-h,output,save,quick",
                   "scroll-return":"pin-retry,save-return,actions-return", "portal-preview":"portal-preview,portal-edge"}
         env.update(FLYPIN_CHECK_INCREMENT="scroll-state", FLYPIN_SCROLL_STATE=groups[case])
+    if case=="scroll-mac":
+        env.update(FLYPIN_CHECK_INCREMENT="scroll-state",
+                   FLYPIN_SCROLL_STATE="restart-copy,copy-only,pin-deliver,save-return,actions-return,save,quick")
+    if case=="scroll-restart":
+        env.update(FLYPIN_CHECK_INCREMENT="scroll-state", FLYPIN_SCROLL_STATE="restart")
+    if case in ("scroll-trim","scroll-auto","scroll-pointer","scroll-keys"):
+        modes = {"scroll-trim":"trim-v,trim-h,cover", "scroll-auto":"auto-v,auto-h",
+                 "scroll-pointer":"portal-pointer" if display=="wayland" else "pointer-v,pointer-h,fresh-pointer",
+                 "scroll-keys":"keys-off,keys-on,keys-copy"}
+        env.update(FLYPIN_CHECK_INCREMENT="scroll-motion", FLYPIN_SCROLL_MOTION=modes[case])
+    if case in ("review-threshold","review-repeat","review-dispatch","print-preview"):
+        env.update(FLYPIN_CHECK_INCREMENT="review-outputs", FLYPIN_REVIEW_OUTPUTS=case.split("-")[1])
     if case in ("large-wide","large-area"):
         env.update(FLYPIN_CHECK_INCREMENT="large-memory", FLYPIN_LARGE_CASES=case.split("-")[1])
     if case == "translation-edge":
@@ -36,6 +48,7 @@ for case in suites:
         env.update(FLYPIN_CHECK_INCREMENT="pin-detail", FLYPIN_PIN_CASES="07")
     if case == "tiff":
         env["FLYPIN_TIFF_CASE"] = str(Path("artifacts/tiff-fixture").resolve(strict=True))
+    probe = None
     try:
         probe = subprocess.run(["dotnet", str(target), str(directory)], timeout=51, env=env)
         report = (directory / "checks.txt").read_text(encoding="utf-8").splitlines()
@@ -47,8 +60,14 @@ for case in suites:
         if status.is_file():
             progress = status.read_text(encoding="utf-8").splitlines()
             print(f"::notice title={display} {case} progress::{len(progress)} checks, last {progress[-1:]}")
+        trace = directory / "steps.txt"
+        if trace.is_file():
+            last = trace.read_text(encoding="utf-8").splitlines()[-2:]
+            print(f"::notice title={display} {case} trace::{last}")
         detail = directory / "error.txt"
         reason = str(error)
+        if probe is not None and probe.returncode != 0:
+            reason = f"exit {probe.returncode}, " + reason
         if detail.is_file():
             reason = " / ".join(detail.read_text(encoding="utf-8").splitlines()[:3])
         print(f"::error title={display} {case}::{reason[:690].replace('%','%25')}")

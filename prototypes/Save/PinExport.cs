@@ -78,13 +78,16 @@ internal sealed partial class PinWindow
         var layers = mode == PinOutput.Layers ?
             new PinDocument(Png(true),marks.ToArray(),inkHidden,effects,zoom) : null;
         byte[] png = Png(mode == PinOutput.Original);
-        if (mode == PinOutput.View && normalOpacity < 1)
+        if (mode == PinOutput.View && (normalOpacity < 1 || size!=SnapshotSize))
         {
-            using var image = SKBitmap.Decode(png) ?? throw new IOException("无法读取贴图。");
-            using var transparent = new SKBitmap(image.Width, image.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            // Snapshot() in 1.0.1 uses the displayed physical size, opacity and
+            // nearest-neighbour sampling for copy, save, quick save and print.
+            using var image = SKImage.FromEncodedData(png) ?? throw new IOException("无法读取贴图。");
+            using var view = new SKBitmap(size.Width,size.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
             using var paint = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(255 * normalOpacity)), BlendMode = SKBlendMode.Src };
-            using (var canvas = new SKCanvas(transparent)) canvas.DrawBitmap(image,0,0,paint);
-            png = EditorInkRenderer.Png(transparent);
+            using (var canvas = new SKCanvas(view))
+                canvas.DrawImage(image,new SKRect(0,0,size.Width,size.Height),new SKSamplingOptions(SKFilterMode.Nearest),paint);
+            png = EditorInkRenderer.Png(view);
         }
         return (png,layers,size);
     }
@@ -155,7 +158,7 @@ public partial class SaveWindow
     private void PreparePinExport(PinOutput mode,byte[] png,PixelSize size)
     {
         string title = mode switch {
-            PinOutput.Original => "贴图原图", PinOutput.View => "贴图当前视图", _ => "可编辑贴图"
+            PinOutput.Original => "贴图原图", PinOutput.View => "贴图", _ => "可编辑贴图"
         };
         Title = "另存为 · "+title;
         EditorHeading.Text = title;
@@ -164,7 +167,7 @@ public partial class SaveWindow
         CancelExport.IsVisible = true;
         Save.ContextMenu = null;
         ToolTip.SetTip(Save,"Ctrl+S 保存，Esc 取消");
-        Stem.Text = title+"_"+DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        Stem.Text = mode == PinOutput.Layers ? title+"_"+DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") : title;
         if (mode == PinOutput.Layers)
         {
             Format.SelectedIndex = 0;
