@@ -44,6 +44,26 @@ internal sealed partial class RegionPicker
         host.Activated += Layout;
         LayoutUpdated += Layout;
         Layout(null, EventArgs.Empty);
+        nint ObserveNative(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
+        {
+            if (message is 0x201 or 0x202 or 0x203)
+                InputLog($"mouse {message:X} point={lParam & 65535},{(lParam >> 16) & 65535} handled={handled}");
+            return 0;
+        }
+        Win32Properties.AddWndProcHookCallback(host, ObserveNative);
+        host.Closed += (_, _) => Win32Properties.RemoveWndProcHookCallback(host, ObserveNative);
+        host.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || anchor != null) return;
+            var here = this.PointToScreen(e.GetPosition(this));
+            if (here != lastHover)
+            {
+                lastHover = here;
+                InputLog($"hover {here.X},{here.Y}");
+            }
+        }, RoutingStrategies.Tunnel, true);
+        host.AddHandler(PointerPressedEvent, (_, _) =>
+            InputLog("pressed " + State()), RoutingStrategies.Bubble, true);
         LayoutUpdated += (_, _) =>
         {
             if (recalled is not { } box || !CanChooseAction ||
@@ -65,6 +85,7 @@ internal sealed partial class RegionPicker
     }
 
     private PixelRect? reportedSelection;
+    private PixelPoint? lastHover;
 }
 
 public partial class SaveWindow

@@ -390,10 +390,18 @@ def scenario(origin, back, sw, sh, command):
             require(u.GetCursorPos(c.byref(point)) and (point.x,point.y)==(px,py),
                     "Mouse did not reach requested physical pixel")
 
+        # A foreground HWND and a measured control can precede hit testing
+        # on the cold first frame. Require a real move in from a different
+        # point, then check for a drag anchor before moving with the button.
+        move(-1)
+        wait(lambda: f"hover {x-width//12},{y-height//12}" in events(), "picker receiving pointer movement")
         move(0)
+        wait(lambda: [s for s in events() if s.startswith("hover ")][-1:] == [f"hover {x},{y}"],
+             "application hit the starting pixel")
+        focus(picker)
         u.mouse_event(2, 0, 0, 0, 0)
         try:
-            settle(.08)
+            wait(lambda: any(s.startswith("pressed anchor=True ") for s in events()), "drag start in picker", 3)
             require(u.GetAsyncKeyState(1) & 0x8000, "Left button not down")
             for i in range(1, 13):
                 focus(picker)
