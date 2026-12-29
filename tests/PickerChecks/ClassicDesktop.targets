@@ -73,6 +73,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RecordDestinationCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinRestoreCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinInputX11Case.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordPathWorkerCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />

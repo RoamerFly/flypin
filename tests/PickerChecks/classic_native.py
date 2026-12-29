@@ -142,6 +142,7 @@ groups_45 = {
     **{"destination-" + case: ("record-destination", case) for case in ("cancel","switch","draft","retry")},
     **{"contour-" + case: ("toolbar-contour", case) for case in ("day","fractional")},
     **{"restore-" + case: ("pin-restore", case) for case in ("tray","groups")},
+    "pin-input-unlocked": ("pin-input-x11","unlocked"),
     "pin-input-x11": ("pin-input-x11","underlay"),
 }
 subsets = {**groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45}

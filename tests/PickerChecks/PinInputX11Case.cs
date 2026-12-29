@@ -27,6 +27,12 @@ public partial class SaveWindow
                 throw new IOException("Expected the isolated GitHub X11 desktop");
         }
         Guard();
+        bool unlocked = Environment.GetEnvironmentVariable("FLYPIN_PIN_INPUT_X11") switch
+        {
+            "unlocked" => true,
+            null or "locked" => false,
+            _ => throw new ArgumentException("Unknown X11 pin input scenario")
+        };
         if (pins.Count != 0 || Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Expected an empty pin session");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(24));
@@ -57,6 +63,8 @@ public partial class SaveWindow
         async Task Pointer(PixelPoint point,bool click)
         {
             Guard();
+            if (unlocked && DesktopCapture.PinFixturePointer().Down)
+                throw new IOException("Button still down before move to "+point);
             if (!receiver.IsVisible || !Area(receiver).Contains(point))
                 throw new IOException("Input outside fixture "+point);
             var info = new ProcessStartInfo("/usr/bin/xdotool") { UseShellExecute = false,
@@ -68,6 +76,8 @@ public partial class SaveWindow
             try { await tool.WaitForExitAsync(token); }
             finally { if (!tool.HasExited) { tool.Kill(); await tool.WaitForExitAsync(); } }
             if (tool.ExitCode != 0) throw new IOException("XTEST driver rejected "+point);
+            if (unlocked) await Wait(() => DesktopCapture.PinFixturePointer() == (point,false),
+                "XTEST did not settle at "+point+" with button up");
         }
         static void Pass(PinWindow pin)
         {
@@ -93,7 +103,7 @@ public partial class SaveWindow
                 // Ordinary left presses on an unlocked pin start a native WM
                 // drag. Use the real lock command to isolate click routing from
                 // Openbox's pending move when the pointer travels to the peer.
-                InkUndoCase.KeyPress(pin,Key.L);
+                if (!unlocked) InkUndoCase.KeyPress(pin,Key.L);
                 pin.AddHandler(InputElement.PointerPressedEvent,(_,e) =>
                 {
                     if (e.GetCurrentPoint(pin).Properties.IsLeftButtonPressed) over[slot]++;
@@ -125,6 +135,66 @@ public partial class SaveWindow
                 Trace(error);
                 throw new IOException(error);
             }
+            async Task Settle(string phase)
+            {
+                // Require five consecutive observations of the expected pair
+                // and stacking after Openbox has processed the release.
+                int stable = 0;
+                for (int n=0; n<42; n++)
+                {
+                    await Task.Delay(40,token);
+                    if (!DesktopCapture.PinFixturePointer().Down && Stationary() && Above(0) && Above(1))
+                    {
+                        if (++stable == 5) return;
+                    }
+                    else stable = 0;
+                }
+                var error = $"{phase} pointer={DesktopCapture.PinFixturePointer()} {Details(0)} / {Details(1)}";
+                Trace(error);
+                throw new IOException(error);
+            }
+            async Task PressUnlocked(int i,PixelPoint? dragTo = null)
+            {
+                var start = at[i];
+                await Pointer(start,false);
+                await Wait(() => pair[i].IsPointerOver,"pointer outside unlocked pin "+i);
+                await Settle("before unlocked press "+i);
+                int old = over[i];
+                // A normal click starts BeginMoveDrag too. Wait for the client
+                // to receive the press and hand it to the WM before releasing.
+                try
+                {
+                    Guard();
+                    await XInput("mousedown 1",token);
+                    await Wait(() => over[i] == old+1,"unlocked pin did not receive press "+i);
+                    await Task.Delay(150,token);
+                    if (DesktopCapture.PinFixturePointer() != (start,true))
+                        throw new IOException("Unexpected state after press: "+DesktopCapture.PinFixturePointer());
+                    if (dragTo is { } end)
+                    {
+                        if (!Area(cells.Children[i]).Contains(end) || Area(pair[i]).Contains(end))
+                            throw new IOException("Drag must end on the same receiver, outside the original pin");
+                        for (int step=1; step<=6; step++)
+                        {
+                            var next = new PixelPoint(start.X+(end.X-start.X)*step/6,start.Y+(end.Y-start.Y)*step/6);
+                            Guard();
+                            await XInput($"mousemove {next.X} {next.Y}",token);
+                            await Task.Delay(55,token);
+                            if (DesktopCapture.PinFixturePointer() != (next,true))
+                                throw new IOException("X11 drag lost button or missed "+next);
+                        }
+                        Trace($"drag {start} -> {end} before release {Details(i)}");
+                    }
+                }
+                finally
+                {
+                    Guard();
+                    using var release = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await XInput("mouseup 1",release.Token);
+                }
+                await Wait(() => DesktopCapture.PinFixturePointer() == (dragTo ?? start,false),
+                    "Openbox button release missing "+i);
+            }
             async Task Hit(int i,bool pass,string step)
             {
                 await CheckPlacement(i,"before "+step);
@@ -132,21 +202,47 @@ public partial class SaveWindow
                 var expected = pass ? under : over;
                 int next = expected[i]+1;
                 Trace($"{step} before {Details(i)}");
-                await Pointer(at[i],true);
+                if (unlocked && !pass) await PressUnlocked(i);
+                else await Pointer(at[i],true);
+                if (unlocked) await Settle("after "+step);
                 Trace($"{step} after {Details(i)}");
                 await Wait(() => over.Sum()+under.Sum() > total,"No X11 click delivered: "+step+" "+Details(i));
                 await CheckPlacement(i,"after "+step);
                 Check(expected[i] == next && over.Sum()+under.Sum() == total+1,
                     $"F04-15 XTEST {step} at {at[i]} {Counts()}");
             }
-            await Hit(0,false,"left initially");
-            await Hit(1,false,"right initially");
-            Pass(first);
-            Pass(second);
-            Check(!first.IsHitTestVisible && !second.IsHitTestVisible && first.Opacity == .5 && second.Opacity == .35,
-                "F04-15 two pins above real receivers, opacity capped independently");
-            await Hit(0,true,"left through");
-            await Hit(1,true,"right through");
+            await Hit(0,false,unlocked ? "unlocked left initially" : "left initially");
+            if (unlocked) await Task.Delay(550,token);
+            await Hit(1,false,unlocked ? "unlocked right initially" : "right initially");
+            if (unlocked)
+            {
+                await Task.Delay(550,token);
+                var delta = new PixelPoint(54,120);
+                var destination = at[0]+delta;
+                var wanted = first.Position+delta;
+                await PressUnlocked(0,destination);
+                // Only change the expectations. The application's actual pin
+                // position comes exclusively from the native Openbox drag.
+                at[0] = destination;
+                positions = (wanted,positions.Item2);
+                await Settle("after native drag");
+                Check(Stationary() && over.SequenceEqual([2,1]) && under.SequenceEqual([0,0]) &&
+                    first.Opacity == .74 && second.Opacity == .35,
+                    $"F04-15 unlocked drag by {delta} reached {wanted}, peer stayed put, {Counts()}");
+                Pass(first);
+                Check(!first.IsHitTestVisible && second.IsHitTestVisible && first.Opacity == .5 && second.Opacity == .35,
+                    "F04-15 only relocated pin passes through");
+                await Hit(0,true,"unlocked through at new position");
+            }
+            else
+            {
+                Pass(first);
+                Pass(second);
+                Check(!first.IsHitTestVisible && !second.IsHitTestVisible && first.Opacity == .5 && second.Opacity == .35,
+                    "F04-15 two pins above real receivers, opacity capped independently");
+                await Hit(0,true,"left through");
+                await Hit(1,true,"right through");
+            }
 
             Window? Bar(PinWindow pin) => pin.OwnedWindows.SingleOrDefault(w => w.IsVisible && w.Title == "退出鼠标穿透");
             await Pointer(receiver.PointToScreen(new Point(40,40)),false);
@@ -166,6 +262,16 @@ public partial class SaveWindow
                 "X11 pointer did not reach exit button at "+target);
             await Pointer(target,true);
             await Wait(() => first.IsHitTestVisible && Bar(first) == null,"physical click on edge exit");
+            if (unlocked)
+            {
+                await Settle("after unlocked edge exit");
+                await Hit(0,false,"unlocked recovered at new position");
+                Check(first.IsHitTestVisible && second.IsHitTestVisible && Stationary() &&
+                    first.Opacity == .74 && second.Opacity == .35 &&
+                    over.SequenceEqual([3,1]) && under.SequenceEqual([1,0]),
+                    $"F04-15 unlocked edge restored opacity at {positions}, {Counts()}");
+                return;
+            }
             Check(first.Opacity == .74 && second.Opacity == .35 && !second.IsHitTestVisible && Stationary(),
                 "F04-15 edge action restores left only at original position and opacity");
             await Hit(0,false,"left recovered by edge");
@@ -189,6 +295,24 @@ public partial class SaveWindow
             foreach (var pin in pins.ToArray()) pin.ExitSession(false);
             receiver.Close();
         }
+    }
+}
+
+internal static partial class DesktopCapture
+{
+    internal static (PixelPoint Point,bool Down) PinFixturePointer()
+    {
+        SaveWindow.RequirePinXvfb();
+        if (!RecordingHost.LocalX11) throw new IOException("Expected the isolated X11 test");
+        var display = XOpenDisplay(0);
+        if (display == 0) throw new IOException("Missing Xvfb");
+        try
+        {
+            if (XQueryPointer(display,XDefaultRootWindow(display),out _,out _,out int x,out int y,
+                out _,out _,out uint mask) == 0) throw new IOException("Xvfb pointer unavailable");
+            return (new PixelPoint(x,y),(mask & (1u<<8)) != 0);
+        }
+        finally { XCloseDisplay(display); }
     }
 }
 #endif

@@ -109,6 +109,9 @@ internal sealed class ClassicDesktopCheck : Application
                     "record-destination" => host.CheckRecordDestination(app),
                     "pin-restore" => host.CheckPinRestore(app),
                     "pin-input-x11" => host.CheckPinInputX11(app),
+#if FLYPIN_DIAGNOSTICS
+                    "record-path-worker" => host.CheckRecordPathWorker(app),
+#endif
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),
