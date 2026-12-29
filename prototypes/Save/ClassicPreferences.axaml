@@ -95,7 +95,8 @@
   </Window.Styles>
   <Grid ColumnDefinitions="185,*" RowDefinitions="80,*,56" Background="{DynamicResource FlyPinPanel}">
     <Border Grid.RowSpan="3" Background="{DynamicResource FlyPinNight}">
-      <ScrollViewer>
+      <ScrollViewer x:Name="NavigationScroll" HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto" Focusable="False">
         <StackPanel Margin="12,12,4,0" HorizontalAlignment="Left">
           <TextBlock Text="FlyPin  设置" Height="47" Padding="8,9,0,0" FontSize="21" FontWeight="Bold"/>
           <StackPanel x:Name="Navigation"/>
@@ -107,17 +108,20 @@
       <Border Background="{DynamicResource FlyPinNight}" Opacity=".29"/>
       <TextBlock x:Name="Heading" FontSize="28" FontWeight="Bold" Margin="23,0" VerticalAlignment="Center"/>
     </Grid>
-    <ScrollViewer x:Name="Body" Grid.Column="1" Grid.Row="1" Background="{DynamicResource FlyPinPanel}">
+    <ScrollViewer x:Name="Body" Grid.Column="1" Grid.Row="1" Background="{DynamicResource FlyPinPanel}"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False">
       <StackPanel x:Name="Rows" Margin="17,17,36,14" Spacing="8"/>
     </ScrollViewer>
     <Grid Grid.Column="1" Grid.Row="2" Margin="15,4" ColumnDefinitions="*,Auto" ColumnSpacing="8">
       <TextBlock x:Name="Feedback" VerticalAlignment="Center" TextWrapping="Wrap" MaxLines="2"
                  TextTrimming="CharacterEllipsis" Foreground="{DynamicResource FlyPinErrorInk}"/>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
-        <Button x:Name="ResetButton" Classes="footer" Content="恢复默认"/>
-        <Button x:Name="DismissButton" Classes="footer" Content="取消" IsCancel="True"/>
-        <Button x:Name="ApplyButton" Classes="footer primary" Content="应用设置" IsDefault="True"/>
-      </StackPanel>
+      <!-- The old right-to-left footer inserted Apply first. Keep the same
+           keyboard order without reversing the text or the visual layout. -->
+      <Grid Grid.Column="1" VerticalAlignment="Center" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="8">
+        <Button Grid.Column="2" x:Name="ApplyButton" Classes="footer primary" Content="应用设置" IsDefault="True"/>
+        <Button Grid.Column="1" x:Name="DismissButton" Classes="footer" Content="取消" IsCancel="True"/>
+        <Button Grid.Column="0" x:Name="ResetButton" Classes="footer" Content="恢复默认"/>
+      </Grid>
     </Grid>
   </Grid>
 </Window>

@@ -226,6 +226,8 @@ public partial class SaveWindow
                 if (old.Global != next.Global) host.GlobalF1.IsChecked = next.Global;
             }
             DesktopTheme.Appearance = next.Look;
+            if (host.workbench && old.Look.EditorSky != next.Look.EditorSky)
+                host.workbenchSky.InvalidateVisual();
             if (old.Theme != next.Theme && Application.Current is { } app) DesktopTheme.Apply(app, next.Theme);
             if (old.SaveFolder != next.SaveFolder) host.Folder.Text = ResolvePlace(next.SaveFolder);
             if (old.Pins != next.Pins) host.ApplyPinSessionSettings(next.Pins);

@@ -303,7 +303,7 @@ public partial class QuestionWindow
         fixtureTrace?.Invoke("begin");
         var user = ChatClient.User(turn.Prompt, turn.Images.Select(p => p.Data).ToArray());
         string prefix = $"{turn.Heading}\n{turn.Prompt}\n\n回答\n";
-        Transcript.Begin(turn.Heading, turn.Prompt, turn.Images.FirstOrDefault().Preview);
+        Transcript.Begin(turn.Heading, turn.Prompt, turn.Images.Select(image=>image.Preview));
         DisplayTurn(prefix);
         using var operation = new CancellationTokenSource();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);

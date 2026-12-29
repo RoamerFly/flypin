@@ -11,34 +11,55 @@ namespace FlyPin.Desktop;
 // semantic ranges alongside it; never parse model output to infer the speaker.
 public sealed class ChatTranscript : ScrollViewer
 {
-    private sealed record Part(long Start, int HeadingLength, int Length, bool Mine, string Caption, byte[]? Picture);
+    private sealed record Part(long Start, int HeadingLength, int Length, bool Mine, string Caption, byte[][] Pictures);
     private readonly List<Part> committed = [];
-    private readonly StackPanel rows = new() { Spacing = 8, Margin = new(6, 4) };
+    private readonly StackPanel rows = new() { Spacing=10, Margin=new(12,12,31,10) };
     private readonly List<Bitmap> pictures = [];
     private Part? question;
     private Part? answer;
     private long committedLength, visibleStart = -1;
     private bool scrollScheduled;
+    private bool following=true;
+    private int screenshot;
     internal string Text { get; private set; } = "";
+
+    protected override Type StyleKeyOverride => typeof(ScrollViewer);
 
     public ChatTranscript()
     {
         Content = rows;
         Background = Brushes.Transparent;
+        SizeChanged += (_,_) =>
+        {
+            foreach (var bubble in rows.Children.OfType<Border>()) Fit(bubble);
+            if (following) ScheduleLatest();
+        };
+        ScrollChanged += (_,e) =>
+        {
+            // The first render can publish the scroll extent after the
+            // window's Loaded callback. Defer until the actual range exists.
+            if (e.ExtentDelta.Y!=0 || e.ViewportDelta.Y!=0)
+            {
+                if (following) ScheduleLatest();
+            }
+            else if (e.OffsetDelta.Y!=0 && !scrollScheduled)
+                following=Offset.Y+Viewport.Height>=Extent.Height-6;
+        };
     }
 
-    internal void Begin(string heading, string prompt, Bitmap? thumbnail)
+    internal void Begin(string heading, string prompt, IEnumerable<Bitmap>? thumbnails)
     {
-        byte[]? image = null;
-        if (thumbnail != null)
+        following=true;
+        var images=(thumbnails ?? []).Select(thumbnail=>
         {
             using var stream = new MemoryStream();
             thumbnail.Save(stream, new PngBitmapEncoderOptions());
-            image = stream.ToArray();
-        }
+            return stream.ToArray();
+        }).ToArray();
+        string title=images.Length==0 ? "追问" : $"截图 {screenshot+1}";
         int headingLength = heading.Length + 1;
-        question = new(committedLength, headingLength, headingLength + prompt.Length + 2, true, heading, image);
-        answer = new(committedLength + question.Length, "回答\n".Length, 0, false, "回答", null);
+        question = new(committedLength, headingLength, headingLength + prompt.Length + 2, true, title, images);
+        answer = new(committedLength + question.Length, "回答\n".Length, 0, false, images.Length==0 ? "回答" : title+" 的回答", []);
     }
 
     internal void Update(string value, bool commit)
@@ -47,6 +68,7 @@ public sealed class ChatTranscript : ScrollViewer
         if (question == null || answer == null) return;
         answer = answer with { Length = Math.Max(0, value.Length - question.Length) };
         if (!commit) return;
+        if (question.Pictures.Length!=0) screenshot++;
         committed.Add(question);
         committed.Add(answer);
         committedLength += value.Length;
@@ -57,6 +79,8 @@ public sealed class ChatTranscript : ScrollViewer
     {
         committed.Clear();
         committedLength = 0;
+        following=true;
+        screenshot=0;
         question = answer = null;
         visibleStart = -1;
         ClearRows();
@@ -71,7 +95,8 @@ public sealed class ChatTranscript : ScrollViewer
 
     internal void ShowText(string text, long start, bool follow)
     {
-        if (visibleStart != start || text != Text)
+        bool changedPage=visibleStart!=start;
+        if (changedPage || text != Text)
         {
             Text = text;
             visibleStart = start;
@@ -88,26 +113,37 @@ public sealed class ChatTranscript : ScrollViewer
             if (question != null) RenderPart(question, start);
             if (answer != null) RenderPart(answer, start);
         }
-        if (!follow) { Offset = default; return; }
+        if (!follow) { following=false; if (changedPage) Offset=default; return; }
+        if (following) ScheduleLatest();
+    }
+
+    internal void ShowError(string text)
+    {
+        AddBubble("发送失败 · 可重试",text,[],false,true);
+        visibleStart = -1;
+        FollowLatest();
+    }
+
+    internal void FollowLatest()
+    {
+        following = true;
+        ScheduleLatest();
+    }
+
+    private void ScheduleLatest()
+    {
         if (scrollScheduled) return;
         scrollScheduled = true;
         Dispatcher.UIThread.Post(() =>
         {
             scrollScheduled = false;
-            if (visibleStart == start) ScrollToEnd();
+            if (!following || rows.Children.Count==0) return;
+            UpdateLayout();
+            var last=rows.Children[^1];
+            double start=Math.Max(0,rows.Margin.Top+last.Bounds.Top-6);
+            if (last.Bounds.Height+6<=Viewport.Height) ScrollToEnd();
+            else Offset=new Vector(0,Math.Min(start,Math.Max(0,Extent.Height-Viewport.Height)));
         }, DispatcherPriority.Loaded);
-    }
-
-    internal void ShowError(string text)
-    {
-        var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
-        body.Bind(TextBlock.ForegroundProperty, body.GetResourceObservable("FlyPinErrorInk"));
-        var bubble = new Border { Padding = new(12, 8), CornerRadius = new(12), Child = body, Margin = new(0,0,26,0),
-            HorizontalAlignment = HorizontalAlignment.Left };
-        bubble.Bind(Border.BackgroundProperty, bubble.GetResourceObservable("FlyPinErrorSurface"));
-        rows.Children.Add(bubble);
-        visibleStart = -1;
-        Dispatcher.UIThread.Post(ScrollToEnd, DispatcherPriority.Loaded);
     }
 
     private void RenderPart(Part part, long start)
@@ -115,25 +151,52 @@ public sealed class ChatTranscript : ScrollViewer
         if (part.Start + part.Length <= start || part.Start >= start + Text.Length) return;
         int first = (int)Math.Clamp(part.Start + part.HeadingLength - start, 0, Text.Length);
         int end = (int)Math.Clamp(part.Start + part.Length - start, first, Text.Length);
-        var panel = new StackPanel { Spacing = 4 };
-        var label = new TextBlock { Text = part.Caption, FontSize = 12, FontWeight = FontWeight.SemiBold };
-        label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("FlyPinMint"));
+        AddBubble(part.Caption,Text[first..end].TrimEnd('\n'),part.Start>=start ? part.Pictures : [],part.Mine,false);
+    }
+
+    private void AddBubble(string caption,string text,byte[][] previews,bool mine,bool error)
+    {
+        var panel = new StackPanel { Spacing=5 };
+        var label = new TextBlock { Text=caption, FontSize=12, Height=22, VerticalAlignment=VerticalAlignment.Center };
+        label.Bind(TextBlock.ForegroundProperty,label.GetResourceObservable(error ? "FlyPinErrorInk" : "FlyPinMint"));
         panel.Children.Add(label);
-        if (part.Picture != null && part.Start >= start)
+        foreach (var bytes in previews)
         {
-            using var input = new MemoryStream(part.Picture);
+            using var input = new MemoryStream(bytes);
             var bitmap = new Bitmap(input);
             pictures.Add(bitmap);
-            panel.Children.Add(new Image { Source = bitmap, MaxWidth = 115, MaxHeight = 58, Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Left });
+            var preview = new Image { Source=bitmap, Name="screenshotThumbnail", MaxHeight=Math.Min(128,Math.Max(16,bitmap.PixelSize.Height)),
+                MaxWidth=bitmap.PixelSize.Width, MinHeight=16, Stretch=Stretch.Uniform,
+                HorizontalAlignment=HorizontalAlignment.Left };
+            Avalonia.Automation.AutomationProperties.SetName(preview,"已发送截图预览");
+            panel.Children.Add(preview);
         }
-        var body = new SelectableTextBlock { Text = Text[first..end].TrimEnd('\n'), TextWrapping = TextWrapping.Wrap };
-        body.Bind(TextBlock.ForegroundProperty, body.GetResourceObservable("FlyPinLight"));
-        panel.Children.Add(body);
-        var bubble = new Border { Padding = new(12, 8), CornerRadius = new(12), Child = panel,
-            Margin = part.Mine ? new(26, 0, 0, 0) : new(0, 0, 26, 0),
-            HorizontalAlignment = part.Mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
-        bubble.Bind(Border.BackgroundProperty, bubble.GetResourceObservable(part.Mine ? "FlyPinChatQuestion" : "FlyPinField"));
+        var body = new SelectableTextBlock { Text=text, TextWrapping=TextWrapping.Wrap, MinHeight=19,
+            Margin=new Thickness(0,0,0,15) };
+        body.Bind(TextBlock.ForegroundProperty,body.GetResourceObservable("FlyPinLight"));
+        Avalonia.Automation.AutomationProperties.SetName(body,caption);
+        panel.Children.Add(new ScrollViewer { Content=body, MaxHeight=540,
+            HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto });
+        var bubble = new Border { Name=mine ? "questionBubble" : error ? "errorBubble" : "answerBubble",
+            Padding=new(11,5,11,4), BorderThickness=new(1), CornerRadius=new(14), Child=panel,
+            HorizontalAlignment=mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
+        Avalonia.Automation.AutomationProperties.SetName(bubble,caption);
+        bubble.Bind(Border.BackgroundProperty,bubble.GetResourceObservable(mine ? "FlyPinChatQuestion" :
+            error ? "FlyPinErrorSurface" : "FlyPinField"));
+        bubble.Bind(Border.BorderBrushProperty,bubble.GetResourceObservable("FlyPinEdge"));
+        Fit(bubble);
         rows.Children.Add(bubble);
+    }
+
+    private void Fit(Border bubble)
+    {
+        // ChatTranscript.cs:120–124,177–197. Reserve the 1.0.1 scrollbar
+        // gutter even on platforms where the thumb floats over content.
+        double available=Math.Max(135,Bounds.Width-43);
+        double cap=Math.Max(125,Math.Floor(available*(bubble.Name=="questionBubble" ? .83 : .91)));
+        bubble.MinWidth=Math.Min(142,cap);
+        bubble.MaxWidth=cap;
+        if (bubble.Name=="answerBubble") bubble.Width=cap;
     }
 }

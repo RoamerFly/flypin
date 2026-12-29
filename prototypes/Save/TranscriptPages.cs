@@ -77,7 +77,11 @@ public partial class QuestionWindow
 
     private void PreviousPage(object? sender, RoutedEventArgs e) => ShowPage(Math.Max(0, page - 1), false);
     private void NextPage(object? sender, RoutedEventArgs e) => ShowPage(Math.Min(page + 1, pages.Count - 1), false);
-    private void LatestPage(object? sender, RoutedEventArgs e) => ShowPage(pages.Count - 1, true);
+    private void LatestPage(object? sender, RoutedEventArgs e)
+    {
+        Transcript.FollowLatest();
+        ShowPage(pages.Count - 1, true);
+    }
 
     private async void CopyConversation(object? sender, RoutedEventArgs e)
     {

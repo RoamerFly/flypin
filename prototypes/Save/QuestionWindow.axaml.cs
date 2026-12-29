@@ -227,9 +227,7 @@ public partial class QuestionWindow : Window
             return false;
         }
         if (!FitsDraft(image.EncodedLength, true, capture)) return false;
-        double ratio = Math.Min(1, Math.Min(110d / source.Width, 44d / source.Height));
-        using var thumbnail = ChatImage.EncodePng(source, Math.Max(1,(int)(source.Width * ratio)),
-            Math.Max(1,(int)(source.Height * ratio)));
+        using var thumbnail = HistoryThumbnail(source);
         using var stream = thumbnail.AsStream();
         var preview = new Bitmap(stream);
         var entry = (image, preview);
@@ -326,7 +324,28 @@ public partial class QuestionWindow : Window
 
     private static bool FullscreenFront() => ForegroundFullscreen.KeepFocus();
 
-    internal void PrepareForeground() => foreground?.Prepare();
+    internal void PrepareForeground()
+    {
+        if (IsVisible) PositionChat();
+        foreground?.Prepare();
+    }
+
+    // 1.0.1 crops only the thumbnail of an extreme strip. The complete
+    // attachment has already been encoded independently by ChatImage.
+    internal static SKData HistoryThumbnail(SKBitmap source)
+    {
+        int w=source.Width, h=source.Height;
+        using var crop=new SKBitmap();
+        if (Math.Max(w,h)>=Math.Min(w,h)*5d)
+        {
+            w=Math.Min(w,h*4/3);
+            h=Math.Min(h,w);
+            if (!source.ExtractSubset(crop,new SKRectI(0,0,w,h))) throw new IOException("无法生成缩略图。");
+            source=crop;
+        }
+        double scale=Math.Min(1,256d/Math.Max(w,h));
+        return ChatImage.EncodePng(source,Math.Max(1,(int)Math.Round(w*scale)),Math.Max(1,(int)Math.Round(h*scale)));
+    }
 
     private void SetPassive(bool passive)
     {
@@ -358,6 +377,17 @@ public partial class QuestionWindow : Window
 
     private void PasteFollowup(object? sender, RoutedEventArgs e) => PasteAttachment(null, e);
 
+    internal static PixelRect? ChatPlacement(PixelRect current, int captionHeight, bool visible,
+        IEnumerable<PixelRect> workspaces, PixelRect target)
+    {
+        // A partially reachable title on any screen preserves the user's
+        // placement, even when the pointer is over a different monitor.
+        var title=new PixelRect(current.X,current.Y,current.Width,Math.Max(1,captionHeight));
+        if (visible && workspaces.Any(area=>area.Intersects(title))) return null;
+        int w=Math.Min(target.Width,current.Width),h=Math.Min(target.Height,current.Height);
+        return new PixelRect(target.Right-w,target.Y,w,h);
+    }
+
     private void PositionChat()
     {
         try
@@ -365,10 +395,13 @@ public partial class QuestionWindow : Window
             DesktopCapture.Displays(Screens, out var pointer);
             var screen = (pointer is { } p ? Screens.ScreenFromPoint(p) : null) ?? Screens.Primary;
             if (screen == null) { WindowStartupLocation = WindowStartupLocation.CenterScreen; return; }
-            var area = screen.WorkingArea;
-            Width = Math.Min(Width, area.Width / screen.Scaling);
-            Height = Math.Min(Height, area.Height / screen.Scaling);
-            Position = new PixelPoint(area.Right - (int)Math.Round(Width * screen.Scaling), area.Y);
+            var scale=screen.Scaling;
+            var current=new PixelRect(Position.X,Position.Y,(int)Math.Round(Width*scale),(int)Math.Round(Height*scale));
+            if (ChatPlacement(current,(int)Math.Round(24*scale),IsVisible,Screens.All.Select(s=>s.WorkingArea),
+                screen.WorkingArea) is not { } place) return;
+            Width=Math.Min(Width,place.Width/scale);
+            Height=Math.Min(Height,place.Height/scale);
+            Position=place.Position;
         }
         catch (Exception) { WindowStartupLocation = WindowStartupLocation.CenterScreen; }
     }

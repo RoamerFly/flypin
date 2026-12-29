@@ -36,14 +36,14 @@
     </Style>
   </Window.Styles>
   <Grid Margin="12" RowDefinitions="46,28,58,*,28,47,54,42">
-    <Grid Margin="3,3,3,2">
+    <Grid Margin="3">
       <local:AuroraSky/>
-      <Grid Margin="15,4,8,4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+      <Grid Margin="13,4,8,4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
         <TextBlock Text="截图问答" VerticalAlignment="Center"/>
         <TextBlock x:Name="Destination" Grid.Column="1" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}"
                    TextTrimming="CharacterEllipsis"/>
         <Border Grid.Column="2" Background="{DynamicResource FlyPinNight}" Padding="1,2">
-          <Button x:Name="Connect" Width="92" Height="29" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
+          <Button x:Name="Connect" Width="92" Height="28" Click="Configure" HotKey="Ctrl+L">模型连接</Button>
         </Border>
       </Grid>
     </Grid>
@@ -58,7 +58,7 @@
     <TextBox Grid.Row="2" x:Name="SharedRules" Margin="3" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="4000"
              ToolTip.Tip="每次提问都要遵循的要求" AutomationProperties.Name="统一要求"/>
     <Grid Grid.Row="3" RowDefinitions="*,Auto" Margin="3">
-      <local:ChatTranscript x:Name="Transcript" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"/>
+      <local:ChatTranscript x:Name="Transcript" AutomationProperties.Name="问答消息" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"/>
       <Grid Grid.Row="1" x:Name="PageBar" IsVisible="False" Margin="0,4,0,0" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
         <Button x:Name="Earlier" Click="PreviousPage">上一页</Button>
         <TextBlock Grid.Column="1" x:Name="PageNumber" VerticalAlignment="Center" Foreground="{DynamicResource FlyPinMuted}"/>

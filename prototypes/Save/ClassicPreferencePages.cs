@@ -30,9 +30,19 @@ public partial class SaveWindow
             foreach (string name in Sections)
             {
                 var item = new Button { Content = name, Classes = { "navigation" } };
-                item.Click += (_, _) => Display(name);
+                item.Click += (_, _) =>
+                {
+                    item.Focus();
+                    Display(name);
+                };
                 view.Navigation.Children.Add(item);
             }
+            view.Opened += (_, _) =>
+            {
+                var selected = view.Navigation.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Content,page));
+                selected?.Focus();
+                selected?.BringIntoView();
+            };
             view.DismissButton.Click += (_, _) => view.Close(false);
             view.Closing += (_, e) => { if (busy) e.Cancel = true; };
             view.ApplyButton.Click += async (_, _) => await Apply();
@@ -349,10 +359,16 @@ public partial class SaveWindow
         private async Task ChooseFolder(Action<string> accept)
         {
             var offset = view.Body.Offset;
-            using var folder = (await view.StorageProvider.OpenFolderPickerAsync(
-                new FolderPickerOpenOptions { Title = "选择目录", AllowMultiple = false })).FirstOrDefault();
-            if (folder?.TryGetLocalPath() is not string path) return;
-            accept(path);
+#if CLASSIC_NATIVE
+            if (testPreferenceFolder != null) accept(testPreferenceFolder);
+            else
+#endif
+            {
+                using var folder = (await view.StorageProvider.OpenFolderPickerAsync(
+                    new FolderPickerOpenOptions { Title = "选择目录", AllowMultiple = false })).FirstOrDefault();
+                if (folder?.TryGetLocalPath() is not string path) return;
+                accept(path);
+            }
             Display(page);
             view.Body.Offset = offset;
         }
