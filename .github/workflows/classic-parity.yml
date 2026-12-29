@@ -23,18 +23,9 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-15
+            runner: macos-26
             package: true
             mac: 'boundary-context boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: true
-            mac: 'boundary-context boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: true
-            x11: 'boundary-context boundary-suffix boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
-            wayland: 'boundary-context boundary-suffix boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
