@@ -15,6 +15,8 @@ public partial class ClassicPreferences : Window
         InitializeComponent();
         ClassicCaptureFields.Apply(this);
         FontSize = 9.5 * 96 / 72;
+        ActualThemeVariantChanged += (_,_) => RefreshControlBrushes();
+        RefreshControlBrushes();
     }
 }
 

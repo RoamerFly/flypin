@@ -9,51 +9,14 @@ public partial class SaveWindow
         private void Services()
         {
             Group("截图问答与视觉识别");
-            var presets = QuestionModel.Presets;
-            var provider = draft.Model.Length == 0 ? presets.Length - 1 :
-                QuestionModel.Find(draft.Model, Uri.TryCreate(draft.VisionAddress, UriKind.Absolute, out var url) ? url : null);
-            Select("模型服务", presets.Select(p => p.Name).ToArray(), provider, index =>
+            var connection = new VisionConnection(host,draft.VisionAddress,draft.Model,draft.VisionKey);
+            connection.Changed += () =>
             {
-                if (index == provider) return;
-                draft.Model = presets[index].Models.FirstOrDefault() ?? "";
-                draft.VisionAddress = presets[index].Endpoint ?? "";
-                draft.VisionKey = "";
-                Display(page);
-            });
-            TextBox? visionSecret = null;
-            if (presets[provider].Endpoint == null)
-            {
-                Field("完整接口地址", draft.VisionAddress, s =>
-                {
-                    if (draft.VisionAddress == s.Trim()) return;
-                    draft.VisionAddress = s.Trim();
-                    draft.VisionKey = "";
-                    visionSecret?.Clear();
-                }, 4096);
-                Field("视觉模型", draft.Model, s => draft.Model = s.Trim(), 512);
-            }
-            else
-            {
-                string[] models = presets[provider].Models;
-                Select("视觉模型", models, Array.IndexOf(models, draft.Model), i =>
-                {
-                    draft.Model = models[i];
-                    draft.VisionAddress = presets[provider].Endpoint!;
-                });
-            }
-            visionSecret = Field("API Key", draft.VisionKey, s =>
-            {
-                draft.VisionKey = s;
-                if (presets[provider].Endpoint != null) draft.VisionAddress = presets[provider].Endpoint!;
-            }, 4096, secret: true);
-            ActionRow("验证只发送内置测试图", "验证连接", async () =>
-            {
-                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                var target = ChatConnection.Create(presets[provider].Endpoint ?? draft.VisionAddress, draft.Model, draft.VisionKey);
-                Feedback("正在验证图片识别能力…");
-                await QuestionWindow.VerifyVision(target, cancel.Token);
-                Feedback("已连接，图片识别正常。");
-            });
+                draft.VisionAddress = connection.Endpoint;
+                draft.Model = connection.Model;
+                draft.VisionKey = connection.Key;
+            };
+            view.Rows.Children.Add(connection);
             Field("统一要求", draft.Instructions, s => draft.Instructions = s, 4000, true);
             Info("配置接口后，新问答会自动发送问答截图及统一要求。文字草稿和粘贴图片需另行发送。");
             Group("截图翻译");

@@ -41,14 +41,8 @@ public partial class QuestionWindow
         {
             var saved = ReadModel();
             string model = connection?.Model ?? saved;
-            var providers = QuestionModel.Presets;
-            int initial = QuestionModel.Find(model, connection?.Address);
-            var service = new ComboBox { ItemsSource = providers.Select(p => p.Name).ToArray(), SelectedIndex = initial };
-            var presetModel = new ComboBox();
-            var customModel = new TextBox { Text = providers[initial].Endpoint == null ? model : "", MaxLength = 512 };
-            var address = new TextBox { Text = providers[initial].Endpoint == null ? connection?.Address.AbsoluteUri : null,
-                PlaceholderText = "https://…/v1/chat/completions" };
-            var secret = new TextBox { PasswordChar = '●', Text = connection?.Token, PlaceholderText = "仅本次窗口使用" };
+            var form = new VisionConnection(editor,connection?.Address.AbsoluteUri ?? "",model,connection?.Token ?? "");
+            var hint = form.Hint;
             var remember = new CheckBox { Content = "记住模型名称", IsChecked = saved.Length > 0 };
             var store = new CheckBox { Content = "保存连接到系统凭据库", IsChecked = false };
             var load = new Button { Content = "载入已保存连接" };
@@ -56,88 +50,31 @@ public partial class QuestionWindow
             var credentials = new WrapPanel { Children = { store, load, forget } };
             foreach (var item in credentials.Children) item.Margin = new Thickness(0, 0, 8, 0);
             ToolTip.SetTip(store, "默认仅本次窗口使用。勾选并应用后保存地址、模型和密钥，下次可手动载入。");
-            var verify = new Button { Content = "验证连接", Width = 112, HorizontalContentAlignment = HorizontalAlignment.Center };
-            var hint = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
             var apply = new Button { Content = "使用此连接", Classes = { "accent" } };
             var cancel = new Button { Content = "取消", IsCancel = true };
             var disclosure = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = connection == null
                 ? "应用后，待发的问答截图及后续问答截图会自动发送至此服务。输入的文字和粘贴图片需另行发送。"
                 : "后续问答截图会自动发至此服务。切换连接将清空已完成的对话，保留草稿。" };
-            Grid Field(string label, Control control)
-            {
-                AutomationProperties.SetName(control, label);
-                control.HorizontalAlignment = HorizontalAlignment.Stretch;
-                var row = new Grid { ColumnDefinitions = new("104,*"), MinHeight = 42, ColumnSpacing = 8 };
-                Grid.SetColumn(control, 1);
-                row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
-                row.Children.Add(control);
-                return row;
-            }
-            var serviceRow = Field("模型服务", service);
-            var addressRow = Field("完整接口地址", address);
-            var presetRow = Field("视觉模型", presetModel);
-            var customRow = Field("视觉模型", customModel);
-            var secretRow = Field("API Key", secret);
-            var verifyRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-            Grid.SetColumn(verify, 1);
-            verifyRow.Children.Add(hint);
-            verifyRow.Children.Add(verify);
             var footer = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10 };
             Grid.SetColumn(cancel, 1);
             Grid.SetColumn(apply, 2);
             footer.Children.Add(remember);
             footer.Children.Add(cancel);
             footer.Children.Add(apply);
-            var dialog = new Window { Title = "问答模型连接", Width = 510, CanResize = false,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
-                Content = new StackPanel { Margin = new Thickness(20), Spacing = 10,
-                    Children = { serviceRow, addressRow, presetRow, customRow, secretRow, verifyRow, credentials, disclosure, footer } } };
+            var dialog = new Window { Title="问答模型连接", Width=500, CanResize=false,
+                WindowStartupLocation=WindowStartupLocation.CenterOwner, SizeToContent=SizeToContent.Height,
+                Content=new StackPanel { Children={
+                    SaveWindow.ClassicTitleStrip("模型连接"),
+                    new StackPanel { Margin=new Thickness(12,10,12,12), Spacing=8,
+                        Children={ form,credentials,footer,disclosure } }
+                } } };
             DesktopTheme.StyleDialog(dialog);
-            QuestionModel Service() => providers[service.SelectedIndex];
-            ChatConnection Current()
-            {
-                string url = Service().Endpoint ?? address.Text ?? "";
-                string engine = Service().Endpoint == null ? customModel.Text ?? "" : presetModel.SelectedItem as string ?? "";
-                if (Service().Endpoint != null && string.IsNullOrWhiteSpace(secret.Text))
-                    throw new ArgumentException("请填写所选服务的 API Key。");
-                return ChatConnection.Create(url, engine, secret.Text ?? "");
-            }
-
-            CancellationTokenSource? checking = null;
-            void ResetProbe()
-            {
-                checking?.Cancel();
-                checking = null;
-                verify.Content = "验证连接";
-                verify.IsEnabled = true;
-                hint.Text = "验证只发送内置测试图。";
-            }
-            void SelectService(string? selected)
-            {
-                bool custom = Service().Endpoint == null;
-                presetRow.IsVisible = !custom;
-                addressRow.IsVisible = customRow.IsVisible = custom;
-                presetModel.ItemsSource = Service().Models;
-                presetModel.SelectedIndex = custom ? -1 : Math.Max(0, Array.IndexOf(Service().Models, selected));
-                ResetProbe();
-            }
-            SelectService(model);
-            service.SelectionChanged += (_, _) =>
-            {
-                if (service.SelectedIndex < 0) return;
-                secret.Clear();
-                SelectService(null);
-            };
-            address.TextChanging += (_, _) => { secret.Clear(); ResetProbe(); };
-            customModel.TextChanging += (_, _) => ResetProbe();
-            presetModel.SelectionChanged += (_, _) => ResetProbe();
-            secret.TextChanging += (_, _) => ResetProbe();
             bool accessing = false;
             async Task<bool> WithVault(Func<Task> action)
             {
                 if (accessing || closed || !dialog.IsVisible) return false;
                 accessing = true;
-                ResetProbe();
+                form.ResetProbe();
                 var content = (Control)dialog.Content!;
                 content.IsEnabled = false;
                 hint.Text = "正在访问系统凭据库…";
@@ -155,12 +92,7 @@ public partial class QuestionWindow
             {
                 var loaded = await Task.Run(() => QuestionVault.Load(Portable.Data));
                 if (closed || !dialog.IsVisible) return;
-                int index = QuestionModel.Find(loaded.Model, loaded.Address);
-                service.SelectedIndex = index;
-                SelectService(loaded.Model);
-                address.Text = providers[index].Endpoint == null ? loaded.Address.AbsoluteUri : "";
-                customModel.Text = providers[index].Endpoint == null ? loaded.Model : "";
-                secret.Text = loaded.Token;
+                form.Load(loaded.Address.AbsoluteUri,loaded.Model,loaded.Token);
                 store.IsChecked = false;
                 hint.Text = "已载入。核对后点击“使用此连接”才会生效。";
             });
@@ -174,36 +106,13 @@ public partial class QuestionWindow
                     hint.Text = "已删除本机凭据库中的连接。";
                 });
             };
-            dialog.Closed += (_, _) => checking?.Cancel();
-            dialog.Opened += (_, _) => service.Focus();
+            dialog.Opened += (_, _) => form.FocusService();
             cancel.Click += (_, _) => dialog.Close(false);
-            verify.Click += async (_, _) =>
-            {
-                using var job = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                checking = job;
-                verify.IsEnabled = false;
-                hint.Text = "正在检查图片识别能力…";
-                try
-                {
-                    await VerifyVision(Current(), job.Token);
-                    if (checking != job) return;
-                    verify.Content = "验证通过";
-                    hint.Text = "已连接，图片识别正常。";
-                }
-                catch (Exception error)
-                {
-                    if (checking != job) return;
-                    hint.Text = error is ArgumentException or InvalidDataException ? error.Message : "验证失败，请检查接口地址和连接。";
-                    verify.Content = "重新验证";
-                    verify.IsEnabled = true;
-                }
-                finally { if (checking == job) checking = null; }
-            };
             apply.Click += async (_, _) =>
             {
                 try
                 {
-                    var next = Current();
+                    var next = form.Current();
                     if (connection != null && next != connection && (pages[0].Length > 0 || queue.Count > 0 || interruptedReply != null))
                     {
                         var detail = queue.Count > 0 ? $"保留 {queue.Count} 条排队内容，点击继续后会按顺序发往新连接。" : "保留当前草稿和待发图片。";

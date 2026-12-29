@@ -78,6 +78,20 @@ groups_39 = {
     "language-drag": ("workbench-language", "drag"),
     "board-divider": ("workbench-layout", "divider,repeat"),
 }
+groups_41 = {
+    "transfer-reserved": ("preference-transfer", "reserved"),
+    "transfer-fields": ("preference-transfer", "fields"),
+    "transfer-malformed": ("preference-transfer", "malformed"),
+    "transfer-days": ("preference-transfer", "days"),
+    "control-update": ("control-state", "update"),
+    "control-alignment": ("control-state", "alignment"),
+    "control-day": ("control-state", "day"),
+    "control-night": ("control-state", "night"),
+    "connection-settings": ("connection-preset", "settings"),
+    "connection-chat": ("connection-preset", "chat"),
+    "connection-verify": ("connection-preset", "verify"),
+    "connection-reset": ("connection-preset", "reset"),
+}
 groups_40 = {
     "preferences-apply": ("preference-restart", "apply"),
     "preferences-cancel": ("preference-restart", "cancel"),
@@ -91,8 +105,8 @@ groups_40 = {
     "chat-history": ("question-layout", "history"),
     "chat-overlap": ("question-layout", "overlap"),
 }
-subsets = {**groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40}
-if not set(suites) <= {"preference-layout","question-layout","preference-restart","editor-appearance","workbench-language","ask-first","workbench-preview","toolbar-dock","toolbar-style","workbench-layout","pin-focus","workbench-route","selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+subsets = {**groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41}
+if not set(suites) <= {"connection-preset","control-state","reset-preference","preference-transfer","preference-layout","question-layout","preference-restart","editor-appearance","workbench-language","ask-first","workbench-preview","toolbar-dock","toolbar-style","workbench-layout","pin-focus","workbench-route","selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display

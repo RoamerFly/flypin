@@ -56,7 +56,8 @@ public partial class SaveWindow
                     Translation = original.Translation with { Custom = false, Language = 0 },
                     VisionAddress = original.VisionAddress,
                     VisionKey = original.VisionKey,
-                    Model = original.VisionAddress.Length == 0 ? "" : original.Model
+                    Model = original.VisionAddress.Length == 0 ? "" : original.Model,
+                    Instructions = "回答我截图中的问题，给出答案和简要理由。"
                 };
                 loadedFromXml = false;
                 pendingColor = null;
@@ -88,7 +89,10 @@ public partial class SaveWindow
             {
                 if (pendingColor != null) throw new InvalidDataException("请在标注页输入六位颜色，如 #D84A2F。");
                 draft.Validate();
-                if (draft.Quick != original.Quick && File.Exists(draft.Quick.DirectoryPath()))
+                // The default quick-save folder is resolved when saving. A
+                // desktop folder need not exist to restore that default.
+                if (draft.Quick != original.Quick && !string.IsNullOrWhiteSpace(draft.Quick.Folder) &&
+                    File.Exists(draft.Quick.DirectoryPath()))
                     throw new IOException("快速保存目录指向文件，请重新选择。");
                 if (original.Pins.RestoreSession && !draft.Pins.RestoreSession &&
                     !await host.ConfirmStopPinRecovery(view)) return;
@@ -132,7 +136,7 @@ public partial class SaveWindow
                             return Task.CompletedTask;
                         });
                     Switch("启动时检查更新", draft.Updates, b => draft.Updates = b,
-                        PortableLaunch.Managed ? null : "当前启动方式不支持自动检查更新。");
+                        PortableLaunch.Managed ? null : "当前启动方式不支持自动检查更新。", compactReason:true);
                     Switch(OperatingSystem.IsWindows() ? "在资源管理器右键菜单中显示 FlyPin" :
                         OperatingSystem.IsLinux() ? "图片打开方式中显示「FlyPin · 置顶图片」" : "图片打开方式中显示 FlyPin",
                         draft.FileMenu, b => draft.FileMenu = b, unavailable["menu"]);
@@ -343,7 +347,7 @@ public partial class SaveWindow
             ActionRow("选择留存目录", "浏览文件夹…", () => ChooseFolder(path => draft.Archive = draft.Archive with { Folder = StoredPlace(path) }));
             Field("文件名模板", draft.Archive.Template, s => draft.Archive = draft.Archive with { Template = s }, 512);
             Switch("覆盖同名文件", draft.Archive.Overwrite, b => draft.Archive = draft.Archive with { Overwrite = b });
-            Number("保留天数（0 不清理）", draft.Archive.KeepDays, 0, 365, n => draft.Archive = draft.Archive with { KeepDays = n });
+            Number("保留天数（0 不清理）", draft.Archive.KeepDays, 0, 365, n => draft.Archive = draft.Archive.WithDays(n));
             Group("留存操作");
             void Event(string text, ArchiveTrigger flag) => Switch(text, draft.Archive.Triggers.HasFlag(flag),
                 b => draft.Archive = draft.Archive with { Triggers = b ? draft.Archive.Triggers | flag : draft.Archive.Triggers & ~flag });
@@ -384,7 +388,7 @@ public partial class SaveWindow
             label.Classes.Add("hint");
             view.Rows.Children.Add(label);
         }
-        private void Row(string title, Control control)
+        private Border Row(string title, Control control)
         {
             AutomationProperties.SetName(control, title);
             if (control is Button button && control is not ToggleButton)
@@ -398,14 +402,19 @@ public partial class SaveWindow
             Grid.SetColumn(control, 1);
             row.Children.Add(Label(title));
             row.Children.Add(control);
-            view.Rows.Children.Add(new Border { Classes = { "card" }, Child = row });
+            var card = new Border { Classes = { "card" }, Child = row };
+            view.Rows.Children.Add(card);
+            return card;
         }
-        private void Switch(string title, bool enabled, Action<bool> set, string? unavailable = null)
+        private void Switch(string title, bool enabled, Action<bool> set, string? unavailable = null, bool compactReason = false)
         {
             var toggle = new ToggleButton { Classes = { "switch" }, IsChecked = enabled, IsEnabled = unavailable == null };
             toggle.Click += (_, _) => set(toggle.IsChecked == true);
-            Row(title, toggle);
-            if (unavailable != null) Info(unavailable);
+            var card = Row(title, toggle);
+            if (unavailable == null) return;
+            AutomationProperties.SetHelpText(toggle, unavailable);
+            if (compactReason) ToolTip.SetTip(card, unavailable);
+            else Info(unavailable);
         }
         private void Select(string title, string[] values, int index, Action<int> set)
         {

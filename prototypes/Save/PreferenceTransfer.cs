@@ -32,7 +32,7 @@ public partial class SaveWindow
                 new XElement("AutoName", draft.Archive.Template), new XElement("AutoFolder", draft.Archive.Folder),
                 new XElement("AutoEvents", draft.Archive.Triggers.ToString().Replace(", ", " ")),
                 new XElement("AutoClean", draft.Archive.KeepDays > 0),
-                new XElement("AutoCleanDays", draft.Archive.KeepDays == 0 ? 7 : draft.Archive.KeepDays),
+                new XElement("AutoCleanDays", draft.Archive.ConfiguredDays),
                 new XElement("YoudaoLanguage", draft.Translation.LanguageCode),
                 new XElement("CustomTranslation", draft.Translation.Custom),
                 new XElement("CaptureCursor", draft.Toolbar.IncludeCursor), new XElement("CaptureTextButtons", draft.Toolbar.TextButtons),
@@ -83,13 +83,18 @@ public partial class SaveWindow
             })).FirstOrDefault();
             if (selected == null) return;
             using var input = await selected.OpenReadAsync();
-            var next = draft.Copy();
-            await Task.Run(() => LoadDraft(input, next));
-            draft = next;
+            draft = await ReadImportedDraft(input, draft);
             loadedFromXml = true;
             pendingColor = null;
             Display("系统");
             Feedback("已载入草稿，请核对快捷键、截图与保存选项，点击应用设置后生效。");
+        }
+
+        private static async Task<PreferenceDraft> ReadImportedDraft(Stream input, PreferenceDraft previous)
+        {
+            var next = previous.Copy();
+            await Task.Run(() => LoadDraft(input, next));
+            return next;
         }
 
         private static void LoadDraft(Stream input, PreferenceDraft next)
@@ -164,14 +169,14 @@ public partial class SaveWindow
                 if (!Enum.TryParse(names, out flags) || (flags & ~ArchiveTrigger.All) != 0)
                     throw new InvalidDataException("自动保存操作无效。");
             }
-            int days = Field("AutoCleanDays") is string count ? XmlConvert.ToInt32(count) : Math.Max(1, archive.KeepDays);
+            int days = Field("AutoCleanDays") is string count ? XmlConvert.ToInt32(count) : archive.ConfiguredDays;
             bool cleanup = FlagOr("AutoClean", archive.KeepDays > 0);
-            if (cleanup && days is < 1 or > 365) throw new InvalidDataException("自动清理天数应为 1 到 365。");
+            if (days is < 1 or > 365) throw new InvalidDataException("自动清理天数应为 1 到 365。");
             next.Archive = archive with
             {
                 Enabled = FlagOr("AutoSave", archive.Enabled), Overwrite = FlagOr("AutoOverwrite", archive.Overwrite),
                 Folder = FolderOr("AutoFolder", archive.Folder), Template = Field("AutoName") ?? archive.Template,
-                Triggers = flags, KeepDays = cleanup ? days : 0
+                Triggers = flags, KeepDays = cleanup ? days : 0, RememberedDays = days
             };
 
             // Readers only see fixed filenames from the checked projection.

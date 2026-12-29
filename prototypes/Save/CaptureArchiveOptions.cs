@@ -20,6 +20,13 @@ public partial class SaveWindow
     private sealed record CaptureArchiveOptions(bool Enabled, ArchiveTrigger Triggers, string Folder,
         string Template, bool Overwrite, int KeepDays)
     {
+        // Preferences.xml stores the interval independently of whether cleanup
+        // is enabled. KeepDays remains the sole gate for deleting old archives.
+        public int RememberedDays { get; init; } = 7;
+        internal int ConfiguredDays => KeepDays > 0 ? KeepDays : RememberedDays;
+        internal CaptureArchiveOptions WithDays(int days) =>
+            this with { KeepDays = days, RememberedDays = days > 0 ? days : ConfiguredDays };
+
         private static string FilePath => Path.Combine(Portable.Data, "capture-archive.json");
         internal static CaptureArchiveOptions Defaults =>
             new(false, ArchiveTrigger.All, "", QuickOptions.Defaults.Template, false, 0);
@@ -33,7 +40,7 @@ public partial class SaveWindow
 
         private CaptureArchiveOptions Checked()
         {
-            if ((Triggers & ~ArchiveTrigger.All) != 0 || KeepDays is < 0 or > 365 ||
+            if ((Triggers & ~ArchiveTrigger.All) != 0 || KeepDays is < 0 or > 365 || RememberedDays is < 1 or > 365 ||
                 Folder.Length > 4096 || Folder.Contains('\0') || Template.Length > 512)
                 throw new InvalidDataException("自动留存设置无效，请重新设置。");
             if (Enabled && Triggers == ArchiveTrigger.None) throw new IOException("请至少勾选一个留存操作。");
@@ -126,7 +133,7 @@ public partial class SaveWindow
         var overwrite = new CheckBox { Content = "覆盖同名文件（默认自动编号）", IsChecked = initial.Overwrite };
         var cleanup = new CheckBox { Content = "清理超过", IsChecked = initial.KeepDays > 0 };
         var days = new TextBox { Width = 62, Margin = new(6,0,6,0), MaxLength = 3,
-            Text = (initial.KeepDays > 0 ? initial.KeepDays : 7).ToString(CultureInfo.InvariantCulture) };
+            Text = initial.ConfiguredDays.ToString(CultureInfo.InvariantCulture) };
         var dayLabel = Note("天的自动留存图片");
         dayLabel.VerticalAlignment = VerticalAlignment.Center;
         var retention = new WrapPanel { Children = { cleanup, days, dayLabel } };
@@ -158,7 +165,8 @@ public partial class SaveWindow
                 || keep is < 1 or > 365)) throw new IOException("保留天数请填 1 至 365 之间的整数。");
             string path = (folder.Text ?? "").Trim();
             return new(enabled.IsChecked == true, flags, Path.IsPathFullyQualified(path) ? StoredPlace(path) : path,
-                template.Text ?? "", overwrite.IsChecked == true, keep);
+                template.Text ?? "", overwrite.IsChecked == true, keep)
+                { RememberedDays = keep > 0 ? keep : initial.ConfiguredDays };
         }
         void Refresh()
         {
