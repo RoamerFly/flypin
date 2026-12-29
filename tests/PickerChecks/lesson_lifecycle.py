@@ -31,6 +31,10 @@ def check(condition, message):
     with (output / "checks.txt").open("a", encoding="utf8") as log:
         print(message, file=log)
     print(message, flush=True)
+    if os.getenv("FLYPIN_LESSON_HEADLESS")=="1" and os.getenv("GITHUB_ACTIONS")=="true":
+        # Show the last completed checkpoint even when the browser hangs during teardown.
+        detail = message.replace("%","%25").replace("\n"," ").replace("\r"," ")[:180]
+        print("::notice title=Intel headless tab capture::"+detail, flush=True)
 
 
 def deny(ctx):
@@ -90,7 +94,9 @@ def ended(ctx, tag):
               and original.startswith("blob:") and page.locator("#save").get_attribute("href") == original
               and page.locator("#preview").get_attribute("src") == original,
               "Cancelling replacement preserves the undownloaded video")
-        page.locator("#preview").evaluate("v=>v.play()")
+        # A play() promise can stay pending when a browser defers playback.
+        # Check the video clock with the same finite timeout as the other UI steps.
+        page.locator("#preview").evaluate("v=>{ v.play().catch(()=>{}); }")
         page.wait_for_function("()=>document.querySelector('#preview').currentTime > 0.18")
         rgb = page.locator("#preview").evaluate("""v=>{
           v.pause();
@@ -129,7 +135,11 @@ def run():
             if protocol not in {"x11", "wayland"} or (protocol == "wayland" and os.getenv("DISPLAY")):
                 raise RuntimeError("Expected one isolated Linux display")
             backend = ["--ozone-platform=" + protocol]
-        browser = pw.chromium.launch(channel=channel, headless=False, args=backend + [
+        headless = os.environ.get("FLYPIN_LESSON_HEADLESS") == "1"
+        if headless and (sys.platform != "darwin" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+            raise RuntimeError("The headless fallback is limited to the hosted Mac job")
+        check(True, "Launching " + channel + (" headless" if headless else " windowed"))
+        browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, args=backend + [
             "--auto-select-tab-capture-source-by-title=" + tag, "--disable-background-networking",
             "--window-position=0,0", "--window-size=1200,850", "--use-fake-device-for-media-stream"])
         check(True, channel + " " + browser.version)
@@ -160,10 +170,14 @@ if __name__ == "__main__":
     if not cases or channel not in {"chrome", "msedge", "chromium"}:
         raise ValueError("Provide browser and pending cases")
     output.mkdir(parents=True)
+    if os.getenv("FLYPIN_LESSON_HEADLESS") == "1" and sys.platform == "darwin":
+        import faulthandler
+        faulthandler.dump_traceback_later(75, exit=True)
     try:
         run()
     except Exception as error:
         (output / "error.txt").write_text(traceback.format_exc(), encoding="utf8")
         print("::error title=Lesson lifecycle::" + str(error)[:420].replace("\n", " ").replace("%", "%25"))
         raise
-    print("::notice title=Lesson lifecycle::PASS " + output.parent.name + " " + " ".join(cases))
+    mode = "headless" if os.getenv("FLYPIN_LESSON_HEADLESS") == "1" else "windowed"
+    print("::notice title=Lesson lifecycle::PASS " + output.parent.name + " " + mode + " " + " ".join(cases))

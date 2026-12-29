@@ -136,6 +136,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "text-review" => host.CheckTextReview(app),
                     "pin-text-compare" => host.CheckPinTextCompare(app),
                     "classic-headers" => host.CheckClassicHeaders(app),
+                    "table-turn" => host.CheckTableTurn(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),

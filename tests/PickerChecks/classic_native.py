@@ -175,6 +175,7 @@ groups_51 = {
     "recording-filters": ("clip-picker", "formats"),
 }
 groups_52 = {
+    **{"table-turn-" + case: ("table-turn",case) for case in ("left","right")},
     **{"table-" + case: ("table-layout", case) for case in ("ruled","unruled","merged")},
 }
 groups_53 = {

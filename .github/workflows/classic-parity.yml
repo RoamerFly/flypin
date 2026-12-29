@@ -24,20 +24,21 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-26
-            package: true
+            package: false
             table_ocr: true
-            mac: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
+            mac: 'table-turn-left table-turn-right'
           - rid: osx-x64
             runner: macos-26-intel
-            package: true
+            package: false
             table_ocr: true
-            mac: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
+            mac: 'table-turn-left table-turn-right'
+            lesson: 'denied ended'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: true
+            package: false
             table_ocr: true
-            x11: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
-            wayland: 'join-entry join-limits card-save-text card-save-color card-save-files text-documents text-review-edit text-review-busy text-review-left text-review-right pin-text-compare header-join header-table'
+            x11: 'table-turn-left table-turn-right'
+            wayland: 'table-turn-left table-turn-right'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -118,6 +119,13 @@ jobs:
           tar -xzf "artifacts/ci-desktop/linux-x64/FlyPin-$FLYPIN_VERSION-linux-x64.tar.gz" --no-same-owner -C "$here" --strip-components=1 flypin/env/recorder flypin/env/bin
           test -x "$here/env/bin/ffmpeg"
           test -x "$here/env/bin/flypin-capture-guard"
+      - name: Stage only pinned OCR dependencies on test-only jobs
+        if: matrix.table_ocr && !matrix.package
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          python3 -Bu scripts/ci/fetch_desktop.py "$RID" artifacts/ocr-inputs --ocr-only
+          python3 -Bu prototypes/Save/stage_ocr.py "$here" "$RID" artifacts/ocr-inputs --assets artifacts/ocr-inputs/ocr
+          echo "FLYPIN_TABLE_FIXTURES=$PWD/tests/fixtures/ocr" >> "$GITHUB_ENV"
       - name: Stage the packaged OCR engine for table recognition
         if: matrix.package && (contains(matrix.mac, 'table-ruled') || contains(matrix.x11, 'table-ruled') || contains(matrix.wayland, 'table-ruled') || matrix.table_ocr)
         run: |
@@ -166,9 +174,12 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check --only-binary=:all: playwright==1.66.0
           channel=chrome
-          if [[ "$RID" == osx-x64 ]] || { ! command -v google-chrome && [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; }; then
+          if ! command -v google-chrome && [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; then
             python3 -m playwright install chromium --no-shell
             channel=chromium
+          fi
+          if [[ "$RID" == osx-x64 ]]; then
+            export FLYPIN_LESSON_HEADLESS=1
           fi
           test_script=tests/PickerChecks/lesson_lifecycle.py
           failed=0

@@ -83,6 +83,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rid", choices=("linux-x64", "osx-x64", "osx-arm64"))
     parser.add_argument("dest", type=Path)
+    parser.add_argument("--ocr-only", action="store_true", help="Stage OCR prerequisites without the video encoder")
     opts = parser.parse_args()
     rid, dest = opts.rid, opts.dest
     (dest / "ocr/models").mkdir(parents=True, exist_ok=True)
@@ -94,7 +95,9 @@ def main():
     archive = "node-v22.22.2-" + suffix
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         tasks = [pool.submit(fetch, "https://nodejs.org/dist/v22.22.2/" + archive, dest / archive, checksum),
-                 pool.submit(engine, dest), pool.submit(encoder, rid, dest)]
+                 pool.submit(engine, dest)]
+        if not opts.ocr_only:
+            tasks.append(pool.submit(encoder, rid, dest))
         for name, expected in CORE.items():
             if name.startswith("models/"):
                 url = f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESS}/{Path(name).name}"
