@@ -16,6 +16,8 @@ internal static class ScrollToolbar
     // asking the native capture backend for a desktop, cursor or wheel.
     internal static Func<CancellationToken,Task<SKBitmap?>>? SyntheticScrollFrame;
 #endif
+    // Recorder placement is deliberately separate. Its compact mode depends
+    // on a null result and the recorder has a different inset and alignment.
     internal static PixelPoint? Placement(PixelRect area, PixelRect target, double scale, int toolbarWidth = 514, int toolbarHeight = 60)
     {
         int width = (int)Math.Ceiling(toolbarWidth * scale), height = (int)Math.Ceiling(toolbarHeight * scale);
@@ -28,6 +30,51 @@ internal static class ScrollToolbar
         if (area.Right - target.Right >= width + gap) return new(target.Right + gap, y);
         if (target.X - area.X >= width + gap) return new(target.X - width - gap, y);
         return null;
+    }
+
+    // LongWindow.cs (1.0.1): outer padding, grip, dimensions, direction,
+    // automatic scroll and ten 36px commands with 2px margins on each side.
+    private const int CaptureWidth = 8 + 17 + 98 + (96+4) + (67+4) + 10*(36+4);
+
+    internal static PixelRect CapturePlacement(PixelRect work, PixelRect target, double scale,
+        int stripWidth, int stripHeight)
+    {
+        int w = (int)Math.Ceiling(stripWidth*scale), h = (int)Math.Ceiling(stripHeight*scale);
+        int gap = (int)Math.Ceiling(10*scale);
+        PixelRect Fit(int x,int y) => new(
+            Math.Clamp(x,work.X,Math.Max(work.X,work.Right-w)),
+            Math.Clamp(y,work.Y,Math.Max(work.Y,work.Bottom-h)),w,h);
+        if (w <= work.Width && h <= work.Height)
+        {
+            int left = work.X+gap, right = work.Right-w-gap, top = work.Y+gap, bottom = work.Bottom-h-gap;
+            PixelRect[] choices = [
+                Fit(target.Right-w,target.Bottom+gap), Fit(target.Right-w,target.Y-h-gap),
+                Fit(target.Right+gap,target.Y), Fit(target.X-w-gap,target.Y),
+                Fit(left,top), Fit(right,top), Fit(left,bottom), Fit(right,bottom)
+            ];
+            foreach (var box in choices) if (!box.Intersects(target)) return box;
+        }
+        // No clear slot. Keep the strip reachable and hide it before reading
+        // the next frame, rather than shrinking the user's capture rectangle.
+        return Fit(target.Right-w,work.Bottom-h-gap);
+    }
+
+    internal static (int Width,int Height,PixelPoint Position,bool Manual) CaptureLayout(
+        PixelRect work, PixelRect? target, double scale, bool shared, bool differentScale)
+    {
+        int available = Math.Max(1,(int)(work.Width/scale));
+        int width = Math.Min(available,CaptureWidth);
+        // A narrow screen keeps a single horizontally scrollable row.
+        int height = width < CaptureWidth ? 60 : 44;
+        var position = target is { } box ? CapturePlacement(work,box,scale,width,height) : default;
+        bool manual = !shared && (differentScale || target == null || position.Intersects(target.Value));
+        if (manual)
+        {
+            width = Math.Min(available,CaptureWidth+74);
+            height = 60;
+            if (target is { } selected) position = CapturePlacement(work,selected,scale,width,height);
+        }
+        return (width,height,target.HasValue ? position.Position : work.Position,manual);
     }
 
     internal static void EnableMove(Window bar,Control handle)
@@ -67,11 +114,15 @@ internal static class ScrollToolbar
         catch (Exception) { settings = LongCaptureSettings.Defaults; }
         var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
         var placementTarget = desktop == area.Size ? target : CastMonitor.Map(area, desktop, region);
-        int stripWidth = Math.Min(696,Math.Max(260,(int)(area.Width/scale)));
-        int stripHeight = stripWidth < 696 ? 60 : 44;
-        var position = !DesktopCapture.UsesPortal && placementTarget is PixelRect mapped
-            ? Placement(area,mapped,scale,stripWidth,stripHeight) : null;
-        bool manual = cast == null && (DesktopCapture.UsesPortal || !position.HasValue || desktop != area.Size);
+        var editor = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
+        var work = area;
+        if (!DesktopCapture.UsesPortal && editor?.Screens.All.FirstOrDefault(s => s.Bounds == area) is { } screen)
+        {
+            var inset = screen.WorkingArea.Intersect(area);
+            if (inset.Width > 0 && inset.Height > 0) work = inset;
+        }
+        var (stripWidth,stripHeight,position,manual) = CaptureLayout(work,DesktopCapture.UsesPortal ? null : placementTarget,
+            scale,cast != null,desktop != area.Size);
         var status = new TextBlock { Name = "dimensions", Width = 98, FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
@@ -97,7 +148,6 @@ internal static class ScrollToolbar
                 : horizontal ? "向右滚动选区中心的窗口。" : "滚动选区中心的窗口，沿用上一次手动滚动方向。"));
         }
         UpdateAutoTip();
-        var editor = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
         var grip = new TextBlock { Text = "⠿", Width = 17, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Stretch,Padding = new Thickness(0,7) };
         ToolTip.SetTip(grip,"拖动工具栏");
@@ -116,9 +166,10 @@ internal static class ScrollToolbar
         var next = new Button { Width = 70, Content = "下一帧", Padding = new Thickness(6,3), IsVisible = manual };
         var outputs = new[] { pdf,quick,ocr,pin,save,copy };
         foreach (var item in outputs) item.IsEnabled = editor != null;
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, Margin = new Thickness(4,0),
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4,0),
             VerticalAlignment = VerticalAlignment.Center,
             Children = { grip,status,axis,auto,restart,preview,pdf,quick,ocr,pin,save,done,copy,cancel,next } };
+        foreach (var control in controls.Children.Skip(2)) control.Margin = new Thickness(2,0);
         var detail = new MenuItem { Header = "查看完整长图…" };
         controls.ContextMenu = new ContextMenu { ItemsSource = new Control[] { detail,trim,include } };
         var grid = new ScrollViewer { Content = controls,
@@ -131,8 +182,8 @@ internal static class ScrollToolbar
             new Grid { RowDefinitions=new RowDefinitions("Auto,Auto"), Children = { grid } } : null;
         using var feedback = new ScrollFeedback((Control?)portalDock ?? grid,status);
         var bar = new Window {
-            Title = "FlyPin 滚动截图", Width = Math.Min((int)(area.Width/scale),stripWidth+(manual ? 74 : 0)),
-            Height = manual ? 60 : stripHeight, CanResize = false,
+            Title = "FlyPin 滚动截图", Width = stripWidth,
+            Height = stripHeight, CanResize = false,
             WindowDecorations = WindowDecorations.None, Topmost = true, ShowActivated = false,
             ShowInTaskbar = false, Content = feedback, WindowStartupLocation = WindowStartupLocation.Manual
         };
@@ -146,7 +197,7 @@ internal static class ScrollToolbar
         else
         {
             bar.Bind(Window.BackgroundProperty,bar.GetResourceObservable("FlyPinPanel"));
-            bar.Position = position ?? area.Position;
+            bar.Position = position;
         }
         EnableMove(bar,grip);
         using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,

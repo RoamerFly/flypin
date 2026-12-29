@@ -1,0 +1,247 @@
+#if CLASSIC_NATIVE
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using SkiaSharp;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    private const string RecordProbeRoot="FLYPIN_RECORD_ORIGIN_X11_ROOT";
+
+    // NativeSnap starts a new copy of the current executable. The check
+    // executable has a different entry point from the regular desktop app.
+    internal static int RunRecordOriginX11Probe()
+    {
+        if (Environment.GetEnvironmentVariable(RecordProbeRoot) is not { Length:>0 } directory ||
+            !Directory.Exists(directory) || !Console.IsOutputRedirected) return 2;
+        ClassicDesktopCheck.Root=directory;
+        RequirePinXvfb();
+        return DesktopCapture.RunSnapWorker();
+    }
+
+    // Another process owns the X client. Keep its original interior blue
+    // while FlyPin reads the document and takes the pre-options preview.
+    // Only after the dialog opens can the live four-color image exist.
+    private const string RecordOriginWindow="""
+        import os, subprocess, sys, tkinter as tk
+        root=tk.Tk()
+        root.overrideredirect(True)
+        root.geometry("384x224+72+76")
+        canvas=tk.Canvas(root,bg="#184460",bd=0,highlightthickness=0)
+        canvas.pack(fill="both",expand=True)
+        canvas.create_rectangle(32,32,352,192,fill="#2266bb",outline="")
+        root.update()
+        xid=str(root.winfo_id())
+        subprocess.run(["/usr/bin/xprop","-id",xid,"-f","_NET_WM_PID","32c",
+                        "-set","_NET_WM_PID",str(os.getpid())],check=True,stdout=subprocess.DEVNULL)
+        print(xid)
+        def change(stream,mask):
+            command=stream.readline().strip()
+            if command=="move":
+                root.geometry("+1060+106")
+                for x,y,r,b,c in [(32,32,140,92,"#ed4435"),(140,32,352,92,"#27c668"),
+                                  (32,92,140,192,"#2766de"),(140,92,352,192,"#f5c628")]:
+                    canvas.create_rectangle(x,y,r,b,fill=c,outline="")
+                root.lift()
+            elif command=="covered":
+                cover=tk.Toplevel(root,bg="#da33c4")
+                cover.overrideredirect(True)
+                cover.geometry("82x58+180+140")
+                cover.lift()
+            else:
+                root.destroy()
+                return
+            root.update()
+            print(command)
+        root.tk.createfilehandler(sys.stdin,tk.READABLE,change)
+        root.mainloop()
+        """;
+
+    internal async Task CheckRecordOriginX11(IClassicDesktopStyleApplicationLifetime app)
+    {
+        RequirePinXvfb();
+        if (app.MainWindow!=this || IsVisible || !workbench || source!=null || canReactivate || tray!=null ||
+            registered.Count!=0 || testCaptureSource!=null || testMediaSelection!=null || TestRecordDialog ||
+            RecordingHost.Fixture || DesktopCapture.UsesPortal || !RecordingToolbar.Available ||
+            Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
+            Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
+            Environment.GetEnvironmentVariable(RecordProbeRoot)!=null)
+            throw new IOException("A clean isolated X11 workbench and packaged recorder are required");
+        string[] all=["move","closed","covered"];
+        var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_ORIGIN_X11")?.Split(',') ?? all;
+        if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
+            throw new ArgumentException("Unexpected X11 recording route");
+        var area=DesktopCapture.Displays(Screens,false).Areas.Single();
+        if (area!=new PixelRect(0,0,1600,1000)) throw new IOException("Unexpected Xvfb screen "+area);
+        var crop=new PixelRect(104,108,320,160);
+        var shifted=new PixelRect(1092,138,320,160);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(31));
+        var token=timeout.Token;
+        RecordingOptions? Options()=>app.Windows.OfType<RecordingOptions>().SingleOrDefault(w=>w.IsVisible);
+        Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin · 快速 MP4");
+        Button? Stop()=>Bar()?.GetVisualDescendants().OfType<Button>().SingleOrDefault(
+            b=>b.Content as string=="停止并保存" && b.IsEffectivelyEnabled);
+        async Task Until(Func<bool> ready,string step)
+        {
+            while (!ready())
+            {
+                if (token.IsCancellationRequested) throw new IOException(step+": "+Message.Text);
+                await Task.Delay(35);
+            }
+        }
+        Environment.SetEnvironmentVariable(RecordProbeRoot,Root);
+        try
+        {
+            foreach (var route in routes)
+            {
+                string label="F09-04 X11 "+route;
+                string output=Directory.CreateDirectory(Path.Combine(Root,route)).FullName;
+                string movie=Path.Combine(output,"origin.mp4");
+                Folder.Text=output;
+                using var client=Process.Start(new ProcessStartInfo("/usr/bin/python3") {
+                    UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,
+                    ArgumentList={"-I","-u","-c",RecordOriginWindow}
+                }) ?? throw new IOException("Missing X11 fixture");
+                try
+                {
+                    if (!long.TryParse(await client.StandardOutput.ReadLineAsync(token),out var xid))
+                        throw new IOException(label+" client did not map");
+                    var scene=await SnapTargets.Read(area,area.Size,token,true);
+                    var target=scene.LiveTarget(new(126,128),crop) ?? throw new IOException(
+                        $"{label} XID {xid} pid {client.Id} not found at {crop} (visualOnly={scene.VisualOnly})");
+                    var anchor=new ReviewAnchor(area,area.Size,crop,ReviewAnchor.CurrentBackend) { ActiveWindow=target };
+                    var initial=await DesktopCapture.Grab(crop,true,token) ?? throw new IOException(label+" original");
+                    SetSource(initial,anchor:anchor);
+                    Report(""); // Do not inherit the previous branch's refusal message.
+                    Show();
+                    await pendingPreview.WaitAsync(token);
+                    var button=workbenchCommands["长截图 / 录屏…"];
+                    await Until(()=>button.IsEffectivelyVisible && button.Bounds.Width>0,label+" workbench");
+                    button.BringIntoView();
+                    var menu=BuildMediaMenu();
+                    var record=menu.Items.OfType<MenuItem>().Single(m=>m.Header as string=="录制 MP4 / GIF / WebP");
+                    menu.Open(button);
+                    try
+                    {
+                        await Until(()=>record.IsEffectivelyVisible && record.Bounds.Width>0,label+" command");
+                        Check(record.IsEffectivelyEnabled && CurrentReviewAnchor()==anchor &&
+                            target.Window.Handle==(nint)xid && target.Window.Process==client.Id &&
+                            initial.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
+                            $"{label} actual workbench crop {crop} bound to XID {xid} pid {client.Id}");
+                        record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    }
+                    finally { if (menu.IsOpen) menu.Close(); }
+                    await Until(()=>Options()?.ClientSize.Width>300 || !capturing,label+" options");
+                    var dialog=Options() ?? throw new IOException(label+" missing options: "+Message.Text);
+                    dialog.UpdateLayout();
+                    T Field<T>(string name) where T:Control =>
+                        dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+                    Field<CheckBox>("inputCues").IsChecked=false;
+                    Field<CheckBox>("quick").IsChecked=true;
+                    dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+                    using var before=await DesktopCapture.Grab(crop,true,token) ?? throw new IOException(label+" preview");
+                    Check(!IsVisible && before.GetPixel(20,20)==initial.GetPixel(20,20) &&
+                        dialog.Source==0 && dialog.Camera==null && !dialog.Clicks &&
+                        Field<Button>("start").IsEffectivelyEnabled && !Directory.EnumerateFileSystemEntries(output).Any(),
+                        label+" original visible before confirmation, no audio, camera or prior session");
+                    await client.StandardInput.WriteLineAsync(route);
+                    if (route=="closed")
+                    {
+                        await client.WaitForExitAsync(token);
+                        Check(client.ExitCode==0,label+" native owner exited during options");
+                    }
+                    else
+                    {
+                        if (await client.StandardOutput.ReadLineAsync(token)!=route) throw new IOException(label+" fixture lost");
+                        using var live=await DesktopCapture.Grab(route=="move"?shifted:crop,true,token)
+                            ?? throw new IOException(label+" fixture unreadable");
+                        Check(route=="move" ? live.GetPixel(20,20)==new SKColor(0xed,0x44,0x35) :
+                            live.GetPixel(94,48)==new SKColor(0xda,0x33,0xc4) &&
+                            live.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
+                            label+" changed native pixels while options still open");
+                    }
+                    int sessions=0;
+                    using var watch=new FileSystemWatcher(output,".FlyPin-*") { NotifyFilter=NotifyFilters.DirectoryName };
+                    watch.Created+=(_,_)=>Interlocked.Increment(ref sessions);
+                    watch.EnableRaisingEvents=true;
+                    Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(()=>!capturing || Stop()!=null,label+" start");
+                    if (Stop() is { } stop)
+                    {
+                        await Task.Delay(1200,token);
+                        stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    await Until(()=>!capturing && IsVisible,label+" return");
+                    Check(dialog.FastPath==movie && Options()==null && Bar()==null && CurrentReviewAnchor()==anchor &&
+                        source==initial && initial.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
+                        label+" confirmed options, restored original workbench image and window binding");
+                    if (route=="move")
+                    {
+                        Check(lastRecording==movie && File.Exists(movie) && Volatile.Read(ref sessions)==1 &&
+                            !Directory.EnumerateDirectories(output).Any(),label+" one finalized movie: "+Message.Text);
+                        await CheckX11FirstFrame(movie,shifted,token);
+                    }
+                    else
+                    {
+                        Check(Message.Text=="原窗口已变化、不可见或被遮挡。请恢复原窗口或重新框选录屏区域。" &&
+                            lastRecording==null && Volatile.Read(ref sessions)==0 &&
+                            !Directory.EnumerateFileSystemEntries(output).Any(),
+                            label+" refused stale crop without creating session or movie: "+Message.Text);
+                    }
+                }
+                finally
+                {
+                    if (IsVisible) Hide();
+                    if (!client.HasExited) { client.Kill(); await client.WaitForExitAsync(); }
+                }
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(RecordProbeRoot,null);
+            pendingSelection?.Cancel();
+            Options()?.Close(false);
+        }
+    }
+
+    private static async Task CheckX11FirstFrame(string movie,PixelRect region,CancellationToken token)
+    {
+        string png=Path.Combine(Root,"origin-first.png");
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")) {
+            UseShellExecute=false,ArgumentList={"-nostdin","-loglevel","error","-i",movie,"-map","0:v:0",
+                "-frames:v","1","-threads","1","-n",png}
+        };
+        using var decoder=Process.Start(info) ?? throw new IOException("Missing FFmpeg");
+        try { await decoder.WaitForExitAsync(token); }
+        finally { if (!decoder.HasExited) decoder.Kill(); }
+        if (decoder.ExitCode!=0) throw new IOException("Cannot decode first recorded frame");
+        using var pixels=SKBitmap.Decode(png) ?? throw new IOException("Empty first frame");
+        Check(pixels.Width==region.Width && pixels.Height==region.Height,
+            $"F09-04 X11 frame 0 at {region}: decoded {pixels.Width}×{pixels.Height}");
+        // Independently calculate each asymmetric quadrant. Ignore the two
+        // pixels around a chroma boundary, not a translated or resized crop.
+        SKColor[] expected=[new(0xed,0x44,0x35),new(0x27,0xc6,0x68),new(0x27,0x66,0xde),new(0xf5,0xc6,0x28)];
+        int[] tested=new int[4],matches=new int[4];
+        for (int y=0;y<pixels.Height;y++)
+        for (int x=0;x<pixels.Width;x++)
+        {
+            if (x is >=106 and <110 || y is >=58 and <62) continue;
+            int i=(x>=108?1:0)+(y>=60?2:0);
+            var actual=pixels.GetPixel(x,y);
+            var wanted=expected[i];
+            tested[i]++;
+            if (Math.Abs(actual.Red-wanted.Red)<=24 && Math.Abs(actual.Green-wanted.Green)<=24 &&
+                Math.Abs(actual.Blue-wanted.Blue)<=24) matches[i]++;
+        }
+        Check(tested.Select((n,i)=>matches[i]>=n*.99).All(ok=>ok),
+            "F09-04 X11 frame 0 live moved client, matching RGB pixels "+string.Join(", ",
+                tested.Select((n,i)=>matches[i]+"/"+n)));
+    }
+}
+#endif

@@ -972,6 +972,10 @@ internal sealed partial class RegionPicker : Decorator
         host.ScalingChanged += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Fit);
         if (foreground?.Passive==true) X11Fullscreen.PreparePicker(host);
         host.Show();
+        using var fullscreenKeys = foreground?.Passive == true && action != null && relocation == null
+            ? X11Fullscreen.PickerCommands(host, () => picker.passive && !picker.reviewingText &&
+                picker.textEntry == null && !revoked.IsCancellationRequested)
+            : null;
         if (OperatingSystem.IsMacOS()) MacPointer.CoverDisplay(host, display);
         else if (manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }
         if (!picker.passive)

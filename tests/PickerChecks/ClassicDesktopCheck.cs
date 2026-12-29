@@ -20,6 +20,7 @@ internal sealed class ClassicDesktopCheck : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--snap-boxes"]) return SaveWindow.RunRecordOriginX11Probe();
         Root = Path.GetFullPath(args.Single());
         if (Directory.Exists(Root)) return 2;
         Portable.Data = Directory.CreateDirectory(Path.Combine(Root,"env","data")).FullName;
@@ -112,6 +113,9 @@ internal sealed class ClassicDesktopCheck : Application
 #if FLYPIN_DIAGNOSTICS
                     "record-path-worker" => host.CheckRecordPathWorker(app),
 #endif
+                    "record-origin-x11" => host.CheckRecordOriginX11(app),
+                    "scroll-input-x11" => host.CheckScrollInputX11(app),
+                    "scroll-placement" => host.CheckScrollPlacement(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),

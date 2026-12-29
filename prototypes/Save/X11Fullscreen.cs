@@ -1,4 +1,8 @@
 using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
 
 namespace FlyPin.Desktop;
 
@@ -72,13 +76,146 @@ internal sealed class X11Fullscreen : IDisposable
         finally { free(reply); }
     }
 
-    internal bool IsActive()
+    internal bool IsActive() => ActiveSource() != 0;
+
+    private uint ActiveSource()
     {
-        if (connection == 0 || fullscreen == 0 || xcb_connection_has_error(connection) != 0) return false;
-        const uint Window = 33, AtomType = 4, Cardinal = 6;
-        uint window = Read(root, active, Window);
+        if (connection == 0 || fullscreen == 0 || xcb_connection_has_error(connection) != 0) return 0;
+        const uint WindowType = 33, AtomType = 4, Cardinal = 6;
+        uint window = Read(root, active, WindowType);
         return window != 0 && Read(window, state, AtomType, fullscreen) != 0 &&
-               Read(window, pid, Cardinal) != Environment.ProcessId;
+               Read(window, pid, Cardinal) != Environment.ProcessId ? window : 0;
+    }
+
+    // Limit the shortcuts to the original focused client. Never register on
+    // the root window or select keyboard events from the desktop or client.
+    [DllImport("libX11.so.6")] private static extern byte XKeysymToKeycode(nint display, nuint symbol);
+    [DllImport(Lib)] private static extern uint xcb_grab_key_checked(nint connection, byte ownerEvents,
+        uint window, ushort modifiers, byte key, byte pointerMode, byte keyboardMode);
+    [DllImport(Lib)] private static extern nint xcb_poll_for_event(nint connection);
+
+    internal static IDisposable? PickerCommands(Window picker, Func<bool> activePicker)
+    {
+        if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal || !picker.IsVisible ||
+            !activePicker() || picker.TryGetPlatformHandle()?.HandleDescriptor != "XID") return null;
+        SelectionCommands? scope = null;
+        try
+        {
+            scope = new SelectionCommands(picker,activePicker);
+            if (scope.Install()) return scope;
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
+        catch { scope?.Dispose(); throw; }
+        scope?.Dispose();
+        return null;
+    }
+
+    private sealed class SelectionCommands(Window picker, Func<bool> activePicker) : IDisposable
+    {
+        private readonly X11Fullscreen source = new();
+        private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+        private uint client;
+        private byte escape, enter, held;
+        private int? released;
+        private long nextCheck;
+
+        private bool Ready => picker.IsVisible && picker.IsEffectivelyEnabled && picker.Opacity > 0 &&
+            picker.WindowState != WindowState.Minimized && activePicker();
+
+        internal bool Install()
+        {
+            if (!Ready || (client = source.ActiveSource()) == 0 || client == source.root) return false;
+            nint display = XOpenDisplay(0);
+            if (display == 0) return false;
+            try
+            {
+                escape = XKeysymToKeycode(display,0xff1b);
+                enter = XKeysymToKeycode(display,0xff0d);
+            }
+            finally { XCloseDisplay(display); }
+            if (escape == 0 || enter == 0 || escape == enter) return false;
+            foreach (byte command in new[] { escape, enter })
+            foreach (ushort locks in new ushort[] { 0, 2, 16, 18 }) // CapsLock, NumLock
+            {
+                uint cookie = xcb_grab_key_checked(source.connection,0,client,locks,command,1,1);
+                nint error = xcb_request_check(source.connection,cookie);
+                if (error == 0) continue;
+                free(error);
+                return false; // Do not replace an existing shortcut.
+            }
+            picker.PropertyChanged += Changed;
+            picker.Closed += Closed;
+            timer.Tick += Poll;
+            timer.Start();
+            return true;
+        }
+
+        private void Changed(object? sender,AvaloniaPropertyChangedEventArgs e)
+        {
+            if (!Ready) Dispose();
+        }
+
+        private void Closed(object? sender,EventArgs e) => Dispose();
+
+        private void Poll(object? sender,EventArgs e)
+        {
+            if (source.connection == 0) return;
+            try
+            {
+                bool finish = released.HasValue;
+                long now = Environment.TickCount64;
+                if (!Ready || xcb_connection_has_error(source.connection) != 0 ||
+                    ((finish || now >= nextCheck) && source.ActiveSource() != client))
+                {
+                    Dispose();
+                    return;
+                }
+                if (now >= nextCheck) nextCheck = now+150;
+                nint evt;
+                while ((evt = xcb_poll_for_event(source.connection)) != 0)
+                {
+                    try
+                    {
+                        byte type = Marshal.ReadByte(evt);
+                        if (type is not (2 or 3) || (uint)Marshal.ReadInt32(evt,12) != client) continue;
+                        byte command = Marshal.ReadByte(evt,1);
+                        if (command != escape && command != enter) continue;
+                        int time = Marshal.ReadInt32(evt,4);
+                        if (type == 2)
+                        {
+                            if (held == 0) held = command;
+                            // Core X11 repeat sends a release/press pair with
+                            // one timestamp. Ignore it, including across polls.
+                            else if (command == held && released == time)
+                            {
+                                released = null;
+                                finish = false;
+                            }
+                        }
+                        else if (command == held) { released = time; finish = false; }
+                    }
+                    finally { free(evt); }
+                }
+                // Allow one turn and a round trip to rule out a repeat.
+                if (!finish) return;
+                var key = held == escape ? Key.Escape : Key.Enter;
+                released = null;
+                held = 0;
+                picker.RaiseEvent(new KeyEventArgs { RoutedEvent=InputElement.KeyDownEvent, Key=key });
+            }
+            catch { Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            timer.Stop();
+            timer.Tick -= Poll;
+            picker.PropertyChanged -= Changed;
+            picker.Closed -= Closed;
+            // Closing the private connection releases the entire partial or
+            // completed registration, even if the fullscreen client has exited.
+            source.Dispose();
+        }
     }
 
     // An active fullscreen client can outrank even a managed "always on

@@ -16,7 +16,7 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
-assert scenario in ("tray-host", "fullscreen", "maximized")
+assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys")
 out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
 os.environ.update({k: str(out / "profile" / k) for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
@@ -137,9 +137,68 @@ def cursor_pixels():
         x11.XCloseDisplay(display)
 
 
+def fullscreen_keys(state):
+    # Only the two commands on our own empty Tk fixture. Never inspect text input.
+    events = []
+    for key in ("Escape", "Return"):
+        for edge in ("KeyPress", "KeyRelease"):
+            window.bind(f"<{edge}-{key}>", lambda _, k=key, e=edge: events.append((k,e)))
+
+    def focused(stage):
+        active = xd("getactivewindow")
+        with (out/"focus.txt").open("a") as evidence:
+            print(stage, "active", active, "origin", origin, "selector", selector(), "fixture", events, file=evidence)
+        assert active == origin and "_NET_WM_STATE_FULLSCREEN" in state(), stage
+
+    def no_copy():
+        result = sp.run(["xclip", "-selection", "clipboard", "-o", "-t", "image/png"],
+                        stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=3)
+        assert not result.stdout, "copied before Return release"
+
+    for key in ("Escape", "Return"):
+        events.clear()
+        focused("before "+key)
+        xd("key","F1")
+        wait(selector, "fullscreen F1 before "+key, 14)
+        settle(.42)
+        drag(250,170,1090,500)
+        selected = selector()
+        assert selected, key+" selection missing"
+        focused("selected "+key)
+        xd("keydown",key)
+        try:
+            # Hold through the server repeat delay. A repeat is not a release.
+            settle(.92)
+            focused("held "+key)
+            assert selector() == selected and not events, ("early action or leak", key, events)
+            no_copy()
+        finally:
+            xd("keyup",key)
+        wait(lambda: not selector(),key+" release closes selection")
+        settle(.18)
+        focused("released "+key)
+        assert not events, ("selection command reached origin",key,events)
+        if key == "Escape":
+            no_copy()
+        else:
+            image = clipboard((840,330))
+            assert image.getcolors(2) == [(840*330,background)], "selection included marks, controls or unrelated pixels"
+            image.save(out/"confirmed.png")
+        # Same key now belongs entirely to the source, before a new F1.
+        xd("key",key)
+        wait(lambda: len(events)>=2, key+" command released back to fixture")
+        assert events == [(key,"KeyPress"), (key,"KeyRelease")], events
+        focused("returned "+key)
+        with (out/"checks.txt").open("a") as checks:
+            print("F01-36",key,"held, release, source retains focus and receives next command",file=checks)
+    with (out/"checks.txt").open("a") as checks:
+        print("F01-36 Escape cancels without copying; second F1 Enter yields clean 840x330 PNG\nPASS",file=checks)
+    print("::notice title=x11 fullscreen-keys::PASS Escape and Return only on release, focus retained, plain PNG and commands returned")
+
+
 def source_focus(mode):
     # Inspect only events sent to this empty fixture on the isolated virtual desktop.
-    full = mode == "fullscreen"
+    full = mode in ("fullscreen", "fullscreen-keys")
     flags = "fullscreen" if full else "maximized_vert,maximized_horz"
     sp.run(["wmctrl","-i","-r",hex(int(origin)),"-b","add,"+flags], check=True, timeout=4)
     def state():
@@ -147,6 +206,9 @@ def source_focus(mode):
     wait(lambda: all(("_NET_WM_STATE_"+x.upper()) in state() for x in flags.split(",")), "origin "+mode)
     settle(.35)
     assert ("_NET_WM_STATE_FULLSCREEN" in state()) == full
+    if mode == "fullscreen-keys":
+        fullscreen_keys(state)
+        return
     events = []
     window.bind("<Button-5>", lambda e: events.append("wheel"))
     window.bind("<KeyPress-F6>", lambda e: events.append("F6"))

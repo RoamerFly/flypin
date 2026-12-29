@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.45'
+  FLYPIN_VERSION: '0.0.46'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -22,10 +22,24 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: osx-arm64
+            runner: macos-26
+            package: true
+            mac: 'scroll-placement'
+            lesson: 'denied ended'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: true
+            mac: 'scroll-placement'
+            lesson: 'denied ended'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: false
-            x11: 'pin-input-unlocked'
+            package: true
+            x11: 'origin-x-move origin-x-closed origin-x-covered scroll-input-x11 scroll-placement'
+            wayland: 'scroll-placement'
+            focus: 'fullscreen-keys'
+            lesson: 'denied ended'
+            lesson_wayland: 'denied ended'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -76,6 +90,52 @@ jobs:
           mkdir -p artifacts/parity
           git rev-parse HEAD > artifacts/parity/revision.txt
           echo "RUNNER_ENVIRONMENT=${{ runner.environment }}" >> "$GITHUB_ENV"
+      - name: Use the archived recorder and FFmpeg for live X11 window movement
+        if: matrix.package && contains(matrix.x11, 'origin-x-')
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          tar -xzf "artifacts/ci-desktop/linux-x64/FlyPin-$FLYPIN_VERSION-linux-x64.tar.gz" --no-same-owner -C "$here" --strip-components=1 flypin/env/recorder flypin/env/bin
+          test -x "$here/env/bin/ffmpeg"
+          test -x "$here/env/bin/flypin-capture-guard"
+      - name: Check sharing ends and unsaved lesson in a disposable browser
+        if: always() && !cancelled() && (matrix.lesson || matrix.lesson_wayland)
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          LESSON_CASES: ${{ matrix.lesson }}
+          WAYLAND_LESSON_CASES: ${{ matrix.lesson_wayland }}
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: playwright==1.66.0
+          channel=chrome
+          if ! command -v google-chrome && [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; then
+            python3 -m playwright install chromium --no-shell
+            channel=chromium
+          fi
+          test_script=tests/PickerChecks/lesson_lifecycle.py
+          failed=0
+          if [[ "$RID" == linux-x64 ]]; then
+            if [[ -n "$LESSON_CASES" ]]; then
+              dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' env XDG_SESSION_TYPE=x11 python3 -Bu "$test_script" assets/recorder.html artifacts/parity/x11/lesson "$channel" $LESSON_CASES || failed=1
+            fi
+            if [[ -n "$WAYLAND_LESSON_CASES" ]]; then
+              export XDG_RUNTIME_DIR="$(mktemp -d)" WAYLAND_DISPLAY=flypin-lesson XDG_SESSION_TYPE=wayland
+              unset DISPLAY
+              chmod 700 "$XDG_RUNTIME_DIR"
+              weston --backend=headless-backend.so --socket=flypin-lesson --width=1600 --height=1000 --idle-time=0 --log="$RUNNER_TEMP/weston-lesson.log" &
+              compositor=$!
+              trap "kill $compositor 2>/dev/null || true" EXIT
+              for step in {1..90}; do
+                if test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; then break; fi
+                sleep .1
+              done
+              test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" || { cat "$RUNNER_TEMP/weston-lesson.log"; exit 1; }
+              dbus-run-session -- python3 -Bu "$test_script" assets/recorder.html artifacts/parity/wayland/lesson "$channel" $WAYLAND_LESSON_CASES || failed=1
+            fi
+          else
+            [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
+            test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+            python3 -Bu "$test_script" assets/recorder.html "artifacts/parity/$RID/lesson" "$channel" $LESSON_CASES || failed=1
+          fi
+          exit "$failed"
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
         run: |

@@ -109,8 +109,8 @@ public partial class SaveWindow
                     {
                         var work = screen.WorkingArea;
                         bar.Position = selection is { } box
-                            ? ScrollToolbar.Placement(work,box,screen.Scaling,(int)Math.Ceiling(bar.Width),
-                                (int)Math.Ceiling(bar.Height)) ?? work.Position : work.Position;
+                            ? ScrollToolbar.CapturePlacement(work,box,screen.Scaling,(int)Math.Ceiling(bar.Width),
+                                (int)Math.Ceiling(bar.Height)).Position : work.Position;
                     }
                 }
             }
