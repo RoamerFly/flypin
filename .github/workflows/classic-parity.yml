@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.50'
+  FLYPIN_VERSION: '0.0.51'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,17 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'table-copy table-files pin-open-files pin-gif-copy clip-output-speed clip-output-formats card-copy-text card-copy-color code-workbench code-pin clip-overlay'
+            mac: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'table-copy table-files pin-open-files pin-gif-copy clip-output-speed clip-output-formats'
+            mac: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters scroll-placement'
+            lesson: 'denied ended'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'table-copy table-files pin-open-files pin-gif-copy clip-output-speed clip-output-formats'
-            wayland: 'table-copy table-files pin-open-files pin-gif-copy clip-output-speed clip-output-formats'
+            x11: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters'
+            wayland: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -127,6 +128,13 @@ jobs:
             chmod 755 "$here/env/bin/ffmpeg"
           fi
           test -x "$here/env/bin/ffmpeg"
+      - name: Check outstanding Mac interactions
+        if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
+        run: |
+          # Check the actual execution architecture before accepting UI results.
+          [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
       - name: Check sharing ends and unsaved lesson in a disposable browser
         timeout-minutes: 4
         if: always() && !cancelled() && (matrix.lesson || matrix.lesson_wayland)
@@ -137,7 +145,7 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check --only-binary=:all: playwright==1.66.0
           channel=chrome
-          if ! command -v google-chrome && [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; then
+          if [[ "$RID" == osx-x64 ]] || { ! command -v google-chrome && [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; }; then
             python3 -m playwright install chromium --no-shell
             channel=chromium
           fi
@@ -167,13 +175,6 @@ jobs:
             python3 -Bu "$test_script" assets/recorder.html "artifacts/parity/$RID/lesson" "$channel" $LESSON_CASES || failed=1
           fi
           exit "$failed"
-      - name: Check outstanding Mac interactions
-        if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
-        run: |
-          # Check the actual execution architecture before accepting UI results.
-          [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
-          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
-          python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
       - name: Check X11 focus with an external application
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.focus
         env:

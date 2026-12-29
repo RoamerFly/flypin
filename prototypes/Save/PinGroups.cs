@@ -114,6 +114,7 @@ internal sealed partial class PinWindow
     internal void ChangeGroups(string[] names)
     {
         Groups=names;
+        SessionOwner?.QueuePinList();
         SaveLayout();
     }
 

@@ -87,6 +87,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)TableTransferCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinMediaCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ClipOutputCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinFreezeCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TableEntryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TrayGroupsCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ClipPickerCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />

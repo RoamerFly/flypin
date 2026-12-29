@@ -233,6 +233,21 @@ public partial class SaveWindow
                     Link("使用手册", "查看操作说明", ProjectHome + "/blob/main/manual/usage.md");
                     ActionRow("检查本地签名清单和完整包", "离线更新", () => host.ShowOfflinePackage(view));
                     ActionRow("录屏、音频与文字识别组件", "检查与修复", () => host.ShowRuntimeRepair(view));
+                    if (PortableLaunch.Managed)
+                    {
+                        var rollback = new Button { Content = "回退到旧版…" };
+                        rollback.Click += async (_, _) =>
+                        {
+                            bool proceed = false;
+                            await Run(async () => proceed = await host.ConfirmPreference(view,"回退到旧版",
+                                "继续将关闭设置并放弃未应用的更改。核对旧版备份后，还需要确认才能重启回退。","继续"));
+                            if (!proceed || !view.IsVisible || host.closed) return;
+                            view.Close(false);
+                            await Task.Yield();
+                            if (!view.IsVisible && !host.closed) host.CheckPortableUpdate(true);
+                        };
+                        Row("检查本地旧版备份",rollback);
+                    }
                     break;
             }
         }

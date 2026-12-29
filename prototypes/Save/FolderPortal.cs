@@ -1,4 +1,6 @@
+using Avalonia.Platform.Storage;
 using Tmds.DBus.Protocol;
+using DBus = Tmds.DBus.Protocol;
 
 namespace FlyPin.Desktop;
 
@@ -7,7 +9,41 @@ internal static class FolderPortal
     private const string Bus = "org.freedesktop.portal.Desktop";
     private const string Root = "/org/freedesktop/portal/desktop";
     private const string Request = "org.freedesktop.portal.Request";
-    private record Reply(uint Status, string[] Locations);
+    private record Reply(uint Status, string[] Locations, VariantValue? CurrentFilter);
+
+    // FileChooser.SaveFile uses a(sa(us)). A glob is a kind-0 rule.
+    internal static VariantValue SaveFilters(IReadOnlyList<FilePickerFileType> types)
+    {
+        var filters = new DBus.Array<DBus.Struct<string,DBus.Array<DBus.Struct<uint,string>>>>();
+        foreach (var type in types)
+        {
+            var globs = new DBus.Array<DBus.Struct<uint,string>>();
+            foreach (var pattern in type.Patterns ?? []) globs.Add(DBus.Struct.Create(0u,pattern));
+            if (type.Patterns is { Count: > 0 }) filters.Add(DBus.Struct.Create(type.Name,globs));
+        }
+        return filters.AsVariantValue();
+    }
+
+    // Only use a glob if this request actually offered it. Some hosts omit
+    // current_filter entirely, in which case the returned filename decides.
+    internal static string? SelectedPattern(VariantValue? filters, VariantValue? current)
+    {
+        if (filters is not { Type:VariantValueType.Array } choices ||
+            current is not { Type:VariantValueType.Struct, Count:2 } filter ||
+            filter.GetItem(0).Type != VariantValueType.String ||
+            filter.GetItem(1) is not { Type:VariantValueType.Array, Count:>0 } rules ||
+            rules.GetItem(0) is not { Type:VariantValueType.Struct, Count:2 } first ||
+            first.GetItem(0).Type != VariantValueType.UInt32 || first.GetItem(0).GetUInt32() != 0 ||
+            first.GetItem(1).Type != VariantValueType.String) return null;
+        string pattern = first.GetItem(1).GetString();
+        for (int i=0;i<choices.Count;i++)
+        {
+            var offered = choices.GetItem(i).GetItem(1);
+            for (int j=0;j<offered.Count;j++)
+                if (offered.GetItem(j).GetItem(1).GetString()==pattern) return pattern;
+        }
+        return null;
+    }
 
     private static MessageBuffer Open(DBusConnection connection, string token, string title, string parent,
         string? initialFolder, string? fileName, VariantValue? fileFilters)
@@ -16,6 +52,13 @@ internal static class FolderPortal
         writer.WriteMethodCallHeader(Bus, Root, "org.freedesktop.portal.FileChooser", fileName == null ? "OpenFile" : "SaveFile", "ssa{sv}");
         writer.WriteString(parent);
         writer.WriteString(title);
+        writer.WriteDictionary(Options(token,initialFolder,fileName,fileFilters));
+        return writer.CreateMessage();
+    }
+
+    internal static Dictionary<string, VariantValue> Options(string token, string? initialFolder,
+        string? fileName, VariantValue? fileFilters)
+    {
         var options = new Dictionary<string, VariantValue> {
             ["handle_token"] = VariantValue.String(token)
         };
@@ -35,8 +78,7 @@ internal static class FolderPortal
         }
         if (initialFolder != null)
             options["current_folder"] = VariantValue.Array(System.Text.Encoding.UTF8.GetBytes(initialFolder + "\0"));
-        writer.WriteDictionary(options);
-        return writer.CreateMessage();
+        return options;
     }
 
     private static MessageBuffer Close(DBusConnection connection, string path)
@@ -51,12 +93,14 @@ internal static class FolderPortal
         var reader = message.GetBodyReader();
         uint status = reader.ReadUInt32();
         var fields = reader.ReadDictionaryOfStringToVariantValue();
-        return new Reply(status, fields.TryGetValue("uris", out var locations) ? locations.GetArray<string>() : []);
+        return new Reply(status, fields.TryGetValue("uris", out var locations) ? locations.GetArray<string>() : [],
+            fields.TryGetValue("current_filter",out var current) ? current : (VariantValue?)null);
     }
 
     // A cancelled system dialog must never launch another chooser.
     internal static async Task<(bool Available, string? Folder)> Choose(Avalonia.Controls.Window owner, string title,
-        string? initialFolder, CancellationToken cancel, string? fileName = null, VariantValue? fileFilters = null)
+        string? initialFolder, CancellationToken cancel, string? fileName = null, VariantValue? fileFilters = null,
+        Action<string>? selectedPattern = null)
     {
         if (DBusAddress.Session is not { } address) return (false, null);
         using var connection = new DBusConnection(address);
@@ -102,6 +146,8 @@ internal static class FolderPortal
             !Path.IsPathFullyQualified(uri.LocalPath) || uri.LocalPath.Contains('\0') ||
             (fileName == null ? !Directory.Exists(uri.LocalPath) : Path.EndsInDirectorySeparator(uri.LocalPath)))
             throw new IOException("系统没有返回可用的本地路径，请重新选择。");
+        if (selectedPattern != null && SelectedPattern(fileFilters,reply.CurrentFilter) is { } pattern)
+            selectedPattern(pattern);
         return (true, fileName == null ? Path.TrimEndingDirectorySeparator(uri.LocalPath) : uri.LocalPath);
     }
 }

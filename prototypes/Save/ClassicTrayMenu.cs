@@ -92,12 +92,6 @@ public partial class SaveWindow
         catch(Exception error) { if(!closed) await ShowDesktopNotice(error.Message,"贴图组"); }
     }
 
-    private async void CheckTrayComponents()
-    {
-        try { await ShowRuntimeRepair(this); }
-        catch (Exception error) { if (!closed) await ShowDesktopNotice(error.Message,"组件检查与修复"); }
-    }
-
     private void ToggleTrayShortcuts(bool pause)
     {
         if (!GlobalF1.IsVisible) return;
@@ -108,6 +102,8 @@ public partial class SaveWindow
 
     private Action? refreshTrayShortcuts;
     private void RefreshTrayShortcuts() => refreshTrayShortcuts?.Invoke();
+    private string? TrayShortcutConflict => shortcutError?.Replace(" 已被占用，将自动重试。",
+        " 已被占用，可从托盘操作",StringComparison.Ordinal);
 
     private int pinNumber;
     private Action? refreshTrayPins;
@@ -118,7 +114,8 @@ public partial class SaveWindow
         pin.AssignTrayTitle(++pinNumber);
         pin.PropertyChanged += (_,change) =>
         {
-            if (change.Property == IsVisibleProperty) QueuePinList();
+            if (change.Property == IsVisibleProperty ||
+                change.Property == IsHitTestVisibleProperty && !DesktopCapture.UsesPortal) QueuePinList();
         };
         pin.Closed += (_,_) => QueuePinList();
         QueuePinList();
@@ -132,7 +129,7 @@ public partial class SaveWindow
 
     // Native hosts may cache submenus across openings. Coalesce changes after
     // the current action so a click never removes its own item mid-dispatch.
-    private void QueuePinList()
+    internal void QueuePinList()
     {
         if (closed || pinListRefreshQueued || refreshTrayPins == null) return;
         pinListRefreshQueued = true;
@@ -210,27 +207,31 @@ public partial class SaveWindow
         Add("打开工作台", () => ActivateEditor(false));
         Add("配置…", ShowPreferences);
         Split();
-        Add("检查与修复组件…", CheckTrayComponents);
         Add("检查更新…", CheckClassicUpdate);
-        if (PortableLaunch.Managed) Add("回退到旧版…", () => CheckPortableUpdate(true));
         Add("使用说明", OpenClassicHelp);
         Add("退出 FlyPin", Close, exit: true);
         void RefreshKeys()
         {
-            conflict.Header = shortcutError ?? "";
-            conflict.IsVisible = !string.IsNullOrEmpty(shortcutError);
+            conflict.Header = TrayShortcutConflict ?? "";
+            conflict.IsVisible = !string.IsNullOrEmpty(conflict.Header);
             foreach (var (id, entry) in keys)
             {
-                var chord = bindings.Where(x => x.Value == id).Select(x => x.Key.ToString()).FirstOrDefault();
-                entry.Item.Header = chord == null ? entry.Name : entry.Name + "    " + chord;
+                // A portal grant describes the actual shortcut, which can differ
+                // from the local editor binding or omit a requested action.
+                var chord = grantedKeys != null || DesktopCapture.UsesPortal && !GlobalF1.IsVisible
+                    ? grantedKeys?.GetValueOrDefault(WaylandShortcutIds[id])
+                    : bindings.Where(x => x.Value == id).Select(x => x.Key.ToString()).FirstOrDefault();
+                entry.Item.Header = string.IsNullOrWhiteSpace(chord) ? entry.Name : entry.Name + "    " + chord;
             }
-            disable.IsChecked = GlobalF1.IsChecked != true;
+            disable.IsChecked = grantedKeys == null ? GlobalF1.IsChecked != true : grantedKeys.Count == 0;
             pause.IsChecked = PauseFullscreen.IsChecked == true;
             disable.IsEnabled = pause.IsEnabled = retry.IsEnabled = GlobalF1.IsVisible;
         }
         // Some native menu exporters cache the menu until a property changes.
         // Refresh on successful edits too, not just the next NeedsUpdate event.
         refreshTrayShortcuts = RefreshKeys;
+        PortalKeysChanged -= RefreshTrayShortcuts;
+        PortalKeysChanged += RefreshTrayShortcuts;
         void RefreshPins()
         {
             keys[3].Item.IsEnabled = closedPins.Count != 0;
@@ -252,12 +253,6 @@ public partial class SaveWindow
                 sub.ToggleType = MenuItemToggleType.CheckBox;
                 sub.IsChecked = pin.IsVisible;
             }
-        }
-        refreshTrayPins = RefreshPins;
-        void Refresh()
-        {
-            RefreshKeys();
-            RefreshPins();
             groups.Menu!.Items.Clear();
             Item(groups.Menu, "将可见贴图存为一组…", () => EditTrayGroup(null)).IsEnabled = pins.Any(p=>p.IsVisible);
             var names = PinGroupNames().ToArray();
@@ -265,7 +260,7 @@ public partial class SaveWindow
             var remove = new NativeMenuItem("移除贴图组") { Menu = new NativeMenu(), IsEnabled = names.Length != 0 };
             foreach (var name in names)
             {
-                Item(groups.Menu,name,()=>ShowPinSet(name));
+                Item(groups.Menu,name,()=>{ if (PinGroupNames().Contains(name)) ShowPinSet(name); });
                 Item(rename.Menu!,name,()=>EditTrayGroup(name));
                 Item(remove.Menu!,name,()=>EditTrayGroup(name,true));
             }
@@ -273,8 +268,10 @@ public partial class SaveWindow
             groups.Menu.Items.Add(rename);
             groups.Menu.Items.Add(remove);
         }
-        Refresh();
-        menu.NeedsUpdate += (_, _) => Refresh();
+        refreshTrayPins = RefreshPins;
+        RefreshKeys();
+        RefreshPins();
+        menu.NeedsUpdate += (_, _) => { RefreshKeys(); RefreshPins(); };
         return menu;
     }
 }

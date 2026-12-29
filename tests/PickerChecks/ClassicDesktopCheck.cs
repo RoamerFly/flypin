@@ -125,6 +125,10 @@ internal sealed class ClassicDesktopCheck : Application
                     "table-transfer" => host.CheckTableTransfer(app),
                     "pin-media" => host.CheckPinMedia(app),
                     "clip-output" => host.CheckClipOutput(app),
+                    "pin-freeze" => host.CheckPinFreeze(app),
+                    "table-entry" => host.CheckTableEntry(app),
+                    "tray-groups" => host.CheckTrayGroups(app),
+                    "clip-picker" => host.CheckClipPicker(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),
@@ -355,10 +359,11 @@ public partial class SaveWindow
         NativeMenuItem[] List() => Menu().Single(x=>x.Header=="当前贴图（3）").Menu!.Items.OfType<NativeMenuItem>().ToArray();
         var all=Menu().Where(item=>item is not NativeMenuItemSeparator).Select(item=>item.Header??string.Empty).ToList();
         File.WriteAllLines(Path.Combine(ClassicDesktopCheck.Root,"tray.txt"),all);
-        Check(all.IndexOf("检查与修复组件…")==all.IndexOf("配置…")+1 &&
-            all.IndexOf("检查更新…")==all.IndexOf("检查与修复组件…")+1 &&
+        int copy = all.FindIndex(x=>x.StartsWith("截图并复制",StringComparison.Ordinal));
+        Check(all.IndexOf("配置…")>=0 && all.IndexOf("检查更新…")==all.IndexOf("配置…")+1 &&
+            !all.Contains("检查与修复组件…") && !all.Contains("回退到旧版…") &&
             all[^2]=="使用说明" && all[^1]=="退出 FlyPin" &&
-            all.IndexOf("截图并复制")<all.IndexOf("截图历史…"),"F10-06 tray action order and maintenance");
+            copy>=0 && copy<all.IndexOf("截图历史…"),"F10-06 classic tray order without extra maintenance items");
         ToggleTrayPin(pins[1],false);
         Check(List().Select(i=>i.IsChecked).SequenceEqual(new[]{true,false,true}),"F10-07 visibility checkmarks on 3 pins");
         ChangePinSet(null,"A");

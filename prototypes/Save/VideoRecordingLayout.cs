@@ -217,37 +217,68 @@ internal static class RecordingDestination
     }
     internal static string? InitialFolder(string folder) =>
         Path.IsPathFullyQualified(folder) && Directory.Exists(folder) ? folder : null;
+#if CLASSIC_NATIVE
+    internal static Func<Window,FilePickerSaveOptions,string?,Tmds.DBus.Protocol.VariantValue?,
+        (string? Path,int Index)>? TestClipPicker { get; set; }
+#endif
     internal static async Task<string?> Choose(Window owner, string folder, bool quick, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string title = quick ? "保存快速 MP4" : "导出录屏";
         var initialFolder = InitialFolder(folder);
-        string suggested = $"FlyPin_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}.mp4";
-        if (DesktopCapture.UsesPortal)
-        {
-            var (available, path) = await FolderPortal.Choose(owner, title, initialFolder, token, suggested);
-            if (available) return Validate(path, quick);
-            token.ThrowIfCancellationRequested();
-        }
-        using var initial = initialFolder == null ? null :
-            await owner.StorageProvider.TryGetFolderFromPathAsync(initialFolder);
-        token.ThrowIfCancellationRequested();
+        string suggested = quick ? $"FlyPin_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}.mp4" :
+            $"录屏-{DateTime.Now:yyyyMMdd-HHmmss}";
         var formats = new List<FilePickerFileType> { new("MP4 视频") { Patterns = ["*.mp4"] } };
         if (!quick)
         {
             formats.Add(new("GIF 动图") { Patterns = ["*.gif"] });
-            formats.Add(new("动态 WebP") { Patterns = ["*.webp"] });
+            formats.Add(new("WebP 动图") { Patterns = ["*.webp"] });
         }
-        var result = await owner.StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions {
-            Title = title, SuggestedFileName = suggested, SuggestedStartLocation = initial, DefaultExtension = "mp4",
+        var options = new FilePickerSaveOptions {
+            Title = title, SuggestedFileName = suggested, DefaultExtension = "mp4",
             ShowOverwritePrompt = false, FileTypeChoices = formats
-        });
+        };
+        Tmds.DBus.Protocol.VariantValue? filters = DesktopCapture.UsesPortal
+            ? FolderPortal.SaveFilters(formats) : (Tmds.DBus.Protocol.VariantValue?)null;
+#if CLASSIC_NATIVE
+        if (TestClipPicker is { } pick)
+        {
+            var (choice,index) = pick(owner,options,initialFolder,filters);
+            token.ThrowIfCancellationRequested();
+            string? pattern = choice == null || index < 0 ? null : filters is { } offered
+                ? FolderPortal.SelectedPattern(offered,offered.GetItem(index)) : formats[index].Patterns![0];
+            return Selected(choice,quick,pattern);
+        }
+#endif
+        if (filters != null)
+        {
+            string? selected = null;
+            var (available, path) = await FolderPortal.Choose(owner,title,initialFolder,token,suggested,filters,
+                pattern=>selected=pattern);
+            token.ThrowIfCancellationRequested();
+            if (available) return Selected(path,quick,selected);
+        }
+        using var initial = initialFolder == null ? null :
+            await owner.StorageProvider.TryGetFolderFromPathAsync(initialFolder);
+        token.ThrowIfCancellationRequested();
+        options.SuggestedStartLocation = initial;
+        var result = await owner.StorageProvider.SaveFilePickerWithResultAsync(options);
         using var target = result.File;
+        token.ThrowIfCancellationRequested();
         if (target == null) return null;
         string file = target.TryGetLocalPath() ?? throw new IOException("请选择本地文件。");
-        if (!quick && result.SelectedFileType?.Patterns?.FirstOrDefault() is "*.gif" or "*.webp" &&
-            (!Path.HasExtension(file) || Path.GetExtension(file).Equals(".mp4",StringComparison.OrdinalIgnoreCase)))
-            file = Path.ChangeExtension(file,result.SelectedFileType.Patterns[0][1..]);
-        return Validate(file, quick);
+        return Selected(file,quick,result.SelectedFileType?.Patterns?.FirstOrDefault());
+    }
+
+    // A chooser may append its default .mp4 even after a filter change.
+    // Validate the final destination, including collisions after conversion.
+    private static string? Selected(string? path, bool quick, string? pattern)
+    {
+        if (path == null) return null;
+        if (!quick && pattern is "*.gif" or "*.webp" &&
+            (!Path.HasExtension(path) || Path.GetExtension(path).Equals(".mp4",StringComparison.OrdinalIgnoreCase)))
+            path = Path.ChangeExtension(path,pattern[1..]);
+        return Validate(path,quick);
     }
 
     internal static string? Validate(string? path, bool quick)

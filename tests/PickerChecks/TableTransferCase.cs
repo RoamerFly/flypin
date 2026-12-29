@@ -23,7 +23,7 @@ public partial class SaveWindow
             IsVisible || source != null || Portable.Data != Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Requires detached workbench and fresh isolated data");
-        string[] all = ["copy","files"];
+        string[] all = ["copy","files","suffix"];
         var routes = Environment.GetEnvironmentVariable("FLYPIN_TABLE_TRANSFER")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count() != routes.Length)
             throw new ArgumentException("Unknown or repeated table transfer route");
@@ -100,6 +100,32 @@ internal sealed partial class OcrTableWindow
             return;
         }
 
+        if (route == "suffix")
+        {
+            string target = Path.Combine(Root,"过滤器.xlsx");
+            string csvPath = Path.ChangeExtension(target,".csv");
+            File.WriteAllText(target,"keep this workbook");
+            async Task Filter(string path,string? pattern)
+            {
+                TestTablePicker = (_,_) => (path,pattern);
+                Click(export);
+                await InkUndoCase.Until(() => export.IsEnabled, "picker suffix", token);
+            }
+            await Filter(target, "*.csv");
+            Check(File.ReadAllText(target)=="keep this workbook" && File.ReadAllText(csvPath).Contains("中文") &&
+                notice.Text=="已导出 过滤器.csv","F07-17 CSV filter corrects unchanged XLSX suffix, workbook untouched");
+            File.WriteAllText(csvPath,"preserve me");
+            await Filter(target, "*.csv");
+            Check(File.ReadAllText(csvPath)=="preserve me" && notice.Text!.StartsWith("未能保存") &&
+                !Directory.EnumerateFiles(Root,".flypin-*.xlsx").Any(), "F07-17 unconfirmed CSV collision never replaces");
+            string noExt = Path.Combine(Root,"无后缀");
+            await Filter(noExt, "*.csv");
+            await Filter(noExt, null);
+            Check(File.ReadAllText(noExt + ".csv").Contains("中文") &&
+                File.ReadAllBytes(noExt + ".xlsx") is [80,75, ..] && !File.Exists(noExt),
+                "F07-17 missing extensions follow CSV filter or default XLSX");
+            return;
+        }
         RectangleSelection(); // Export the full document even with a smaller active range.
         // The layout engine rounds DIP edges to physical pixels at fractional scaling.
         bool Size(Button b,double w) => b.Width == w && b.Height == 37 &&
@@ -118,7 +144,7 @@ internal sealed partial class OcrTableWindow
                 calls++;
                 received = options;
                 filters = portal;
-                return destination;
+                return (destination, extension == null ? null : "*" + extension);
             };
             Click(export);
             await InkUndoCase.Until(() => export.IsEnabled,"file picker completion",token);

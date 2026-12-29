@@ -81,7 +81,7 @@ internal sealed partial class OcrTableWindow : Window
         Width = 104, Height = 37, Classes = { "accent" } };
 #if CLASSIC_NATIVE
     internal Func<string,string?>? TestTableCopy { get; set; }
-    internal Func<FilePickerSaveOptions,DBus.VariantValue?,string?>? TestTablePicker { get; set; }
+    internal Func<FilePickerSaveOptions,DBus.VariantValue?,(string? File, string? Pattern)>? TestTablePicker { get; set; }
 #endif
     private bool explicitSelection;
     internal Task Reading { get; private set; } = Task.CompletedTask;
@@ -161,9 +161,9 @@ internal sealed partial class OcrTableWindow : Window
             export.IsEnabled = false;
             try
             {
-                var path = await PickWorkbook();
-                if (path == null || lifetime.IsCancellationRequested) return;
-                await SaveWorkbook(path);
+                var pick = await PickWorkbook();
+                if (pick == null || lifetime.IsCancellationRequested) return;
+                await SaveWorkbook(pick.Value.File, pick.Value.MayReplace);
             }
             catch (Exception ex) { notice.Text = ex.Message; }
             finally { export.IsEnabled = true; }
@@ -358,7 +358,7 @@ internal sealed partial class OcrTableWindow : Window
         anchor = after;
     }
 
-    private async Task SaveWorkbook(string path)
+    private async Task SaveWorkbook(string path, bool mayReplace = true)
     {
         if (Path.GetExtension(path).ToLowerInvariant() is not (".xlsx" or ".csv"))
         {
@@ -368,7 +368,7 @@ internal sealed partial class OcrTableWindow : Window
         string name = Path.GetFileName(path);
         try
         {
-            await Export(path);
+            await Export(path, mayReplace);
         }
         catch (UnauthorizedAccessException)
         {
@@ -419,21 +419,21 @@ internal sealed partial class OcrTableWindow : Window
         return "";
     }
 
-    // FileChooser.SaveFile expects a(sa(us)). Each record holds a label and
-    // one or more globs (kind 0) from the same choices as the native picker.
-    private static DBus.VariantValue WorkbookFilters(IReadOnlyList<FilePickerFileType> types)
+    // Some pickers return the suggested .xlsx suffix even after selecting CSV.
+    // Only the file actually confirmed by the user is eligible for replacement.
+    private static (string File, bool MayReplace)? WorkbookTarget(string? path, string? pattern)
     {
-        var filters = new DBus.Array<DBus.Struct<string,DBus.Array<DBus.Struct<uint,string>>>>();
-        foreach (var type in types)
-        {
-            var globs = new DBus.Array<DBus.Struct<uint,string>>();
-            foreach (var pattern in type.Patterns!) globs.Add(DBus.Struct.Create(0u,pattern));
-            filters.Add(DBus.Struct.Create(type.Name,globs));
-        }
-        return filters.AsVariantValue();
+        if (path == null) return null;
+        if (!Path.IsPathFullyQualified(path) || Path.EndsInDirectorySeparator(path))
+            throw new IOException("请使用本地可写目录。");
+        string ext = Path.GetExtension(path);
+        if (pattern == "*.csv" && (ext.Length == 0 || ext.Equals(".xlsx", StringComparison.OrdinalIgnoreCase)))
+            return (Path.ChangeExtension(path, ".csv"), false);
+        if (ext.Length == 0) return (Path.ChangeExtension(path, ".xlsx"), false);
+        return (path, true);
     }
 
-    private async Task<string?> PickWorkbook()
+    private async Task<(string File, bool MayReplace)?> PickWorkbook()
     {
         var cancel = lifetime.Token;
         string folder = await Task.Run(LastDirectory);
@@ -445,22 +445,27 @@ internal sealed partial class OcrTableWindow : Window
             FileTypeChoices = [new FilePickerFileType("Excel 工作簿") { Patterns = ["*.xlsx"] },
                 new FilePickerFileType("CSV 表格") { Patterns = ["*.csv"] }]
         };
-        DBus.VariantValue? filters = DesktopCapture.UsesPortal ? WorkbookFilters(options.FileTypeChoices) : (DBus.VariantValue?)null;
+        DBus.VariantValue? filters = DesktopCapture.UsesPortal ? FolderPortal.SaveFilters(options.FileTypeChoices) : (DBus.VariantValue?)null;
 #if CLASSIC_NATIVE
-        return (TestTablePicker ?? throw new IOException("Missing table test picker"))(options,filters);
+        var result = (TestTablePicker ?? throw new IOException("Missing table test picker"))(options, filters);
+        return WorkbookTarget(result.File, result.Pattern);
 #else
         if (filters != null)
         {
-            var (available, path) = await FolderPortal.Choose(this, options.Title, initial, cancel, options.SuggestedFileName, filters);
-            if (available) return path;
+            string? pattern = null;
+            var (available, path) = await FolderPortal.Choose(this, options.Title, initial, cancel, options.SuggestedFileName,
+                filters, value => pattern = value);
+            if (available) return WorkbookTarget(path, pattern);
             cancel.ThrowIfCancellationRequested();
         }
         using var start = initial == null ? null : await StorageProvider.TryGetFolderFromPathAsync(initial);
         cancel.ThrowIfCancellationRequested();
         options.SuggestedStartLocation = start;
-        using var target = await StorageProvider.SaveFilePickerAsync(options);
+        var result = await StorageProvider.SaveFilePickerWithResultAsync(options);
+        using var target = result.File;
         if (target == null) return null;
-        return target.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。");
+        return WorkbookTarget(target.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。"),
+            result.SelectedFileType?.Patterns?.FirstOrDefault());
 #endif
     }
 
@@ -520,7 +525,7 @@ internal sealed partial class OcrTableWindow : Window
         catch (Exception ex) { notice.Text = ex.Message; }
     }
 
-    internal Task Export(string path)
+    internal Task Export(string path, bool mayReplace = true)
     {
         var values = Values();
         var merges = table.Merges;
@@ -536,6 +541,6 @@ internal sealed partial class OcrTableWindow : Window
                     csv.WriteLine(string.Join(",", row.Select(text => "\"" + text.Replace("\"", "\"\"") + "\"")));
             }
             else TableGrid.SaveCells(temp, values, merges);
-        }));
+        }, mayReplace));
     }
 }

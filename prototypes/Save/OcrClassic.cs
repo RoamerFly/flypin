@@ -52,6 +52,10 @@ public partial class SaveWindow
         finally { if (!shown) image?.Dispose(); }
     }
 
+#if CLASSIC_NATIVE
+    private Func<SKImage,int,CancellationToken,Task<TableResult>>? testWorkbenchTableRead;
+#endif
+
     private async void OpenClassicTable()
     {
         if (closed || !IsEnabled) return;
@@ -64,9 +68,15 @@ public partial class SaveWindow
             var window = new OcrTableWindow(new TableResult([[""]], []), async (rotation, token) =>
             {
                 ticket?.Save(ArchiveTrigger.Ocr, pixels);
+#if CLASSIC_NATIVE
+                if (testWorkbenchTableRead is { } read) return await read(snapshot,rotation,token);
+#endif
                 return await OfflineOcr.ReadTable(snapshot, rotation, token);
-            }, loadAtOpen: true);
+            }, loadAtOpen: true) { Name = "ocrResult" };
             await ShowSettingsDialog(window, this);
+            if (!closed && IsVisible && IsEnabled && CaptureDialog == null &&
+                workbenchCommands.TryGetValue("表格转 Excel", out var command))
+                command.Focus();
             await window.Reading;
         }
         catch (Exception error) { if (!closed) Report(error.Message); }

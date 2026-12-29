@@ -193,6 +193,7 @@ public partial class SaveWindow
         }
         closedPins.Clear();
         closedPins.AddRange(next);
+        QueuePinList();
         sessionOnly.Clear();
         sessionOnly.UnionWith(temporary);
     }

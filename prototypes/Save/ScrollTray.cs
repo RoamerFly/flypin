@@ -58,10 +58,13 @@ public partial class SaveWindow
             if (menu == target) return;
             DetachMenu();
             menu = target;
-            int index = Math.Min(1,menu.Items.Count);
-            menu.Items.Insert(index, recallItem);
-            menu.Items.Insert(index+1, finishItem);
-            menu.Items.Insert(index+2, stopItem);
+            // The optional shortcut-conflict row precedes Capture even when hidden.
+            var capture = menu.Items.OfType<NativeMenuItem>().FirstOrDefault(i =>
+                i.Header == "截图" || i.Header?.StartsWith("截图    ",StringComparison.Ordinal) == true);
+            int index = capture == null ? Math.Min(1,menu.Items.Count) : menu.Items.IndexOf(capture)+1;
+            menu.Items.Insert(index, stopItem);
+            menu.Items.Insert(index+1, recallItem);
+            menu.Items.Insert(index+2, finishItem);
         }
 
         internal void DetachMenu()

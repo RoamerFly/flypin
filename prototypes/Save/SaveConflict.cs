@@ -50,9 +50,11 @@ public partial class SaveWindow
 
     // The native picker already requested overwrite confirmation. Recheck the destination
     // after the workbook has been encoded, sharing the image export conflict rules.
-    internal static void WriteConfirmedWorkbook(string path, Action<string> write)
+    internal static void WriteConfirmedWorkbook(string path, Action<string> write, bool mayReplace = true)
     {
-        var existing = InspectExisting(path);
+        // If the picker returned a different suffix, only a new file is allowed.
+        // File.Move below rejects races even when the destination appears during encoding.
+        var existing = mayReplace ? InspectExisting(path) : null;
         string temp = Path.Combine(Path.GetDirectoryName(path)!, $".flypin-{Guid.NewGuid():N}.xlsx");
         try
         {
