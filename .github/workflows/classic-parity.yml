@@ -29,19 +29,19 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Prepare ordinary Windows build without diagnostic switches
+      - name: Build the Windows entry point with a read-only input observer
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==11.3.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" -o "$env:RUNNER_TEMP/flypin-input-publish"
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsInputObserver.targets" -o "$env:RUNNER_TEMP/flypin-input-publish"
       - name: Select a synthetic window with F1 and verify clipboard and save focus
         shell: pwsh
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py save
+          python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py save enter direct
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-input-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {

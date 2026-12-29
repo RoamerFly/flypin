@@ -1,6 +1,6 @@
 """Real F1 + selection on a disposable GitHub-hosted Windows runner only.
 
-Publish ordinary win-x64 self-contained FlyPin.Save into RUNNER_TEMP/flypin-input-publish.
+Publish win-x64 FlyPin.Save with WindowsInputObserver.targets into RUNNER_TEMP/flypin-input-publish.
 Run with Python 3.12 and Pillow. Upload only flypin-input-proof/checks.txt.
 Never take a screenshot here. Compare only a new image owned by the tested process.
 """
@@ -10,10 +10,12 @@ from hashlib import sha256
 import io
 import os
 from pathlib import Path
+import shutil
 import subprocess as sp
 import sys
 import threading
 import time
+from xml.sax.saxutils import escape
 
 
 def require(ok, message):
@@ -135,10 +137,18 @@ def visible():
     return items
 
 
+def events():
+    path = process.folder / "input-events.txt"
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except (FileNotFoundError, PermissionError):
+        return []
+
+
 def modal_anchor(hwnd, title, dialog):
     # SettingsCapture.ShowResultDialog maps a 1-DIP transparent owner to
     # return a modal result without making the tray workbench visible.
-    if title not in ("", "Window") or not dialog or hwnd == dialog:
+    if not dialog or hwnd == dialog:
         return False
     u.GetWindow.restype = ptr
     if u.GetWindow(ptr(dialog), 4) != hwnd:  # GW_OWNER
@@ -151,7 +161,14 @@ def modal_anchor(hwnd, title, dialog):
     if not u.GetClientRect(ptr(hwnd), c.byref(rect)):
         return False
     size = (u.GetDpiForWindow(ptr(hwnd)) + 95) // 96
-    return hidden or (0 < rect.right <= size and 0 < rect.bottom <= size)
+    # The compositor can implement Opacity without WS_EX_LAYERED. Require the
+    # observed Avalonia owner itself, plus OS ownership and pixel bounds.
+    matched = f"transparent {hwnd}" in events()
+    details = (rect.right, rect.bottom, bool(hidden), matched)
+    if getattr(process, "owner_details", None) != details:
+        process.owner_details = details
+        note(f"GW_OWNER client={rect.right}x{rect.bottom} alphaZero={bool(hidden)} transparentOwner={matched}")
+    return matched and 0 < rect.right <= size and 0 < rect.bottom <= size
 
 
 def stage(target):
@@ -295,7 +312,7 @@ def windows(sw, sh, command):
             g.DeleteObject(ptr(brush))
 
 
-def image_check(sequence):
+def image_check(sequence, command):
     from PIL import Image, BmpImagePlugin
 
     def read():
@@ -330,7 +347,7 @@ def image_check(sequence):
     expected = b"".join((bytes(colors[i])*int(width/2) + bytes(colors[i+1])*int(width/2))*int(height/2)
                         for i in (0, 2))
     require(actual == expected, "Clipboard pixels do not match all four synthetic quadrants")
-    note(f"PASS Ctrl+C exact RGB {width}x{height} SHA256 {sha256(expected).hexdigest()}")
+    note(f"PASS {command} exact RGB {width}x{height} SHA256 {sha256(expected).hexdigest()}")
 
 
 def scenario(origin, back, sw, sh, command):
@@ -344,10 +361,24 @@ def scenario(origin, back, sw, sh, command):
             require(u.WindowFromPoint(w.POINT(px, py)) == expected,
                     "SCREEN UNAVAILABLE: synthetic cover obscured")
         require(u.SetCursorPos(x, y), "Cursor positioning failed")
-        observe(f"{command} before F1")
-        press(origin, 0x70)
-        picker = wait(lambda: stage(picker_title), "F1 did not foreground the sole selection window", 14)
-        settle(.85)
+        observe(f"{command} before launch")
+        if command == "direct":
+            # Same resident as the ordinary tray icon. Only this explicit
+            # request should copy on mouse-up without a confirmation key.
+            other = sp.Popen([str(process.folder / exe.name), "--capture-copy"], cwd=process.folder, env=process.fixture_env,
+                             stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+            try:
+                wait(lambda: other.poll() is not None, "Direct capture handoff", 8)
+                require(other.returncode == 0, "Secondary instance rejected direct capture")
+            finally:
+                if other.poll() is None:
+                    other.terminate()
+                    other.wait(timeout=3)
+        else:
+            press(origin, 0x70)
+        picker = wait(lambda: stage(picker_title), "Missing foreground selection window", 14)
+        wait(lambda: any(line.startswith("ready ") for line in events()), "active picker with layout")
+        settle(.15)
         focus(picker)
 
         def move(i):
@@ -370,11 +401,23 @@ def scenario(origin, back, sw, sh, command):
         finally:
             u.mouse_event(4, 0, 0, 0, 0)
 
+        if command == "direct":
+            wait(lambda: stage(None) and u.GetForegroundWindow() == origin,
+                 "Direct mouse-up did not finish and restore the original source")
+            image_check(before, command)
+            note("PASS secondary direct-copy command finished on mouse-up in resident process")
+            return
+
         def selected():
             require(stage(picker_title) == picker and u.GetClipboardSequenceNumber() == before,
                     "Mouse release left the picker, changed clipboard or opened another window")
 
-        settle(.6, selected)
+        def ready():
+            selected()
+            return f"toolbar {x},{y},{width},{height}" in events()
+
+        wait(ready, "exact selection plus visible, laid-out toolbar")
+        settle(.2, selected)
         # Only compare the known test colours on the foreground picker over
         # our fixture. A foreground window alone does not imply a selection.
         u.GetDC.restype = ptr
@@ -393,12 +436,12 @@ def scenario(origin, back, sw, sh, command):
         finally:
             u.ReleaseDC(None,ptr(dc))
         observe(f"{command} after release")
-        note(f"PASS {command}: F1 and drag release retained only the focused selection")
-        if command == "copy":
-            press(picker, ord("C"), ctrl=True)
+        note(f"PASS {command}: F1 and drag retained the focused selection and toolbar")
+        if command in ("copy", "enter"):
+            press(picker, ord("C") if command == "copy" else 0x0d, ctrl=command=="copy")
 
             def restored():
-                observe("after Ctrl+C")
+                observe(f"after {command}")
                 return stage(None) and u.GetForegroundWindow() == origin
 
             failures = []
@@ -408,7 +451,7 @@ def scenario(origin, back, sw, sh, command):
                 note("PASS copied; original foreground restored without an editor")
             except RuntimeError as error:
                 failures.append(str(error))
-                if stage(picker_title) == picker and u.GetClipboardSequenceNumber() == before:
+                if command == "copy" and stage(picker_title) == picker and u.GetClipboardSequenceNumber() == before:
                     # Retain the Ctrl+C failure even if the primary action works.
                     press(picker, 0x0d)
                     settle(.65)
@@ -416,7 +459,7 @@ def scenario(origin, back, sw, sh, command):
             # Clipboard verification is independent of foreground restoration.
             # Never activate a window to rescue a failed focus assertion.
             try:
-                image_check(before)
+                image_check(before,command)
             except Exception as error:
                 failures.append(str(error))
             require(not failures, " / ".join(failures))
@@ -433,23 +476,47 @@ def scenario(origin, back, sw, sh, command):
             save = wait(saving, "Ctrl+S did not open only the save page", 10)
             settle(.45)
             require(stage(save_title) == save, "Save page lost focus or opened another window")
+            require(any(line.startswith("key S mods=Control ") and "enabled=True bar=True" in line
+                        for line in events()), "Ctrl+S not delivered to the ready picker")
+            require(f"save {width}x{height} isolated=True" in events(), "Unexpected save preview or destination")
             press(save, 0x1b)
-            wait(lambda: stage(None), "Esc did not close the save page")
-            settle(.45)
-            require(stage(None) and u.GetClipboardSequenceNumber() == before,
-                    "Cancel opened a new window or changed clipboard")
-            note("PASS Ctrl+S only save page; Esc closed it with no extra window or copy")
+
+            def original():
+                observe("after Esc")
+                return stage(None) and u.GetForegroundWindow() == origin
+
+            wait(original, "Esc did not return focus to original window")
+            settle(.45, lambda: require(original(), "Source lost focus after Esc"))
+            require(u.GetClipboardSequenceNumber() == before, "Cancel changed clipboard")
+            require("closed exported=False" in events() and not any(process.destination.iterdir())
+                    and process.history.read_bytes() == process.seed, "Cancel exported or changed save history")
+            note("PASS Ctrl+S sole save page; Esc restored source without export, extra window or copy")
     finally:
         observe(f"{command} final")
+        for line in events():
+            if not line.startswith("transparent "):
+                note(f"{command} app: {line}")
 
 
 def run_one(command, scratch, sw, sh):
     global process
     scratch.mkdir()
+    folder = shutil.copytree(publish, scratch / "app")
+    destination = scratch / "exports"
+    destination.mkdir()
+    history = folder / "env" / "data" / "image-save.xml"
+    seed = (f"<ImageSaveHistory><LastFolder>{escape(str(destination))}</LastFolder>"
+            "<LastFormat>.png</LastFormat></ImageSaveHistory>").encode()
+    if command == "save":
+        history.parent.mkdir(parents=True)
+        history.write_bytes(seed)
     env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "SystemDrive", "COMSPEC") if key in os.environ}
     env.update(TEMP=str(scratch), TMP=str(scratch), USERPROFILE=str(scratch), LOCALAPPDATA=str(scratch),
                APPDATA=str(scratch), PATH=str(Path(env['SystemRoot'])/'System32'), DOTNET_EnableDiagnostics="0")
-    process = sp.Popen([str(exe)], cwd=publish, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    env.update(FLYPIN_INPUT_OBSERVE="1", FLYPIN_INPUT_EXPORT=str(destination))
+    process = sp.Popen([str(folder / exe.name)], cwd=folder, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    process.folder, process.destination, process.history, process.seed = folder, destination, history, seed
+    process.fixture_env = env
     try:
         u.WaitForInputIdle(ptr(int(process._handle)), 10000)
         settle(2)
@@ -475,8 +542,8 @@ def main():
     note(f"Hosted WinSta0/Default {sw}x{sh}; no screen images written")
     failures = []
     commands = sys.argv[1:] or ["copy", "save"]
-    require(commands and set(commands) <= {"copy","save"} and len(commands) == len(set(commands)),
-            "Expected distinct copy or save operations")
+    require(commands and set(commands) <= {"copy","save","enter","direct"} and len(commands) == len(set(commands)),
+            "Expected distinct clipboard or save operations")
     for command in commands:
         # Independent processes and fixtures allow Ctrl+S diagnostics even if
         # Ctrl+C left an editor up or returned focus to the wrong window.
