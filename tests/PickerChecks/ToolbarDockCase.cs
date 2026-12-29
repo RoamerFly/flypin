@@ -49,13 +49,22 @@ internal sealed partial class RegionPicker
                 picker.combinedDisplay=monitors.Length>1;
                 picker.recalled=box;
                 window.UpdateLayout();
-                await Task.Delay(180,stop.Token);
-                window.UpdateLayout();
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(window.UpdateLayout,
+                    Avalonia.Threading.DispatcherPriority.Background);
                 var bar=(Border)picker.Child!;
                 Check(bar.Bounds==expected,"F01-22 "+name+" actual="+bar.Bounds+" expected="+expected);
-                Visual? Target(Point at) => window.InputHitTest(picker.TranslatePoint(at,window)!.Value) as Visual;
+                // Weston can parent a Window under a separate presentation
+                // root. Hit test the composited surface in root coordinates.
+                var root = picker.GetPresentationSource()?.RootVisual ?? throw new IOException("Detached toolbar");
+                if (root is not IInputElement input) throw new IOException("No input root: "+root.GetType());
+                Visual? Target(Point at) => input.InputHitTest(picker.TranslatePoint(at,root)!.Value) as Visual;
                 Button? Hit(Point at) => Target(at)?.GetSelfAndVisualAncestors().OfType<Button>().FirstOrDefault();
                 var buttons=((SelectionButtons)bar.Child!).Children.OfType<Button>().ToArray();
+                // A completed layout does not mean the compositor has
+                // presented this location yet. Wait for its first live cell,
+                // then check every original corner, center and gap.
+                var origin=buttons[0].TranslatePoint(new Point(17,17),picker)!.Value;
+                for(int delay=0; delay<130 && Hit(origin)!=buttons[0]; delay++) await Task.Delay(20,stop.Token);
                 foreach(var button in buttons)
                 {
                     var p=button.TranslatePoint(default,picker)!.Value;
@@ -64,7 +73,7 @@ internal sealed partial class RegionPicker
                         var at=new Point(p.X+point.X,p.Y+point.Y);
                         var hit=Hit(at);
                         if (hit!=button && (hit!=null || button.IsEnabled))
-                            throw new IOException($"F01-22 {name} {button.Tag} miss at {at}, got {hit?.Tag} target={Target(at)} center={Target(new Point(p.X+17,p.Y+17))} surface={picker.Bounds} at={button.Bounds}");
+                            throw new IOException($"F01-22 {name} {button.Tag} miss at {at}, got {hit?.Tag} root={root.GetType().Name} active={window.IsActive} target={Target(at)} center={Target(new Point(p.X+17,p.Y+17))} surface={picker.Bounds} at={button.Bounds}");
                     }
                     if (Hit(new Point(p.X+35,p.Y+17))!=null) throw new IOException("Gap hit "+name+" "+button.Tag);
                 }

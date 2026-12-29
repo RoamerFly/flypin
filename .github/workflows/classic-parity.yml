@@ -22,19 +22,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-arm64
-            runner: macos-26
-            package: true
-            mac: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag retake-slot retake-screen retake-limits'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: true
-            mac: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: true
-            x11: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag'
-            wayland: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag board-divider'
+            package: false
+            wayland: 'dock-corners dock-screens'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
