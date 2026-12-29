@@ -65,7 +65,7 @@ internal sealed partial class PinWindow
 
     private void ToggleOriginalView()
     {
-        if (locked || Editing || cropping != null) return;
+        if (locked || paths != null || Editing || cropping != null || resizing != null) return;
         var previous = originalView;
         originalView = previous == null ? (zoom, normalOpacity) : null;
         ResizeTo(previous?.Zoom ?? 1 / RenderScaling);
@@ -166,7 +166,7 @@ internal sealed partial class PinWindow
         };
         view.PointerReleased += (_, e) =>
         {
-            if (resizing?.Pointer == e.Pointer)
+            if (resizing?.Pointer == e.Pointer && e.InitialPressMouseButton == MouseButton.Left)
             {
                 resizing = null;
                 e.Pointer.Capture(null);

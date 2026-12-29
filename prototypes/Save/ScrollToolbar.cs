@@ -124,16 +124,20 @@ internal static class ScrollToolbar
         var grid = new ScrollViewer { Content = controls,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        // On Wayland only the compositor can position desktop surfaces.
+        // Attach the passive thumbnail to the toolbar using its popup anchor.
+        Grid? portalDock = DesktopCapture.UsesPortal ? new Grid { Children = { grid } } : null;
         var bar = new Window {
             Title = "FlyPin 滚动截图", Width = Math.Min((int)(area.Width/scale),stripWidth+(manual ? 74 : 0)),
             Height = manual ? 60 : stripHeight, CanResize = false,
             WindowDecorations = WindowDecorations.None, Topmost = true, ShowActivated = false,
-            ShowInTaskbar = false, Content = grid, WindowStartupLocation = WindowStartupLocation.Manual
+            ShowInTaskbar = false, Content = (Control?)portalDock ?? grid, WindowStartupLocation = WindowStartupLocation.Manual
         };
         bar.Bind(Window.BackgroundProperty,bar.GetResourceObservable("FlyPinPanel"));
         if (!DesktopCapture.UsesPortal) bar.Position = position ?? area.Position;
         EnableMove(bar,grip);
-        using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,scale);
+        using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
+            scale,portalDock,region,desktop);
         // Sharing ends independently of the document. It must cancel the wheel
         // and any pending read, but never an active save or the user's decision.
         using var stop = new CancellationTokenSource();
@@ -184,18 +188,26 @@ internal static class ScrollToolbar
         {
             preview.IsEnabled = detail.IsEnabled = done.IsEnabled = ready;
             foreach (var item in outputs) item.IsEnabled = ready && editor != null;
-            restart.IsEnabled = next.IsEnabled = ready && !reviewing;
+            restart.IsEnabled = ready && !reviewing;
+            next.IsEnabled = restart.IsEnabled && driver == null;
             axis.IsEnabled = ready && !reviewing && !session.HasScrolled;
             auto.IsEnabled = ready && !reviewing && (!DesktopCapture.UsesPortal || cast?.CanScroll == true);
         }
+        Button? resumeFocus = null;
         void RequestAction(ScrollAction action)
         {
             if (!preview.IsEnabled || stop.IsCancellationRequested) return;
             if (action is ScrollAction.Restart or ScrollAction.ChangeAxis && capture.IsCancellationRequested) return;
+            // Disabling a command removes keyboard focus, so remember the
+            // originating button before a child dialog changes its owner.
+            resumeFocus = outputs.FirstOrDefault(item => item.IsKeyboardFocusWithin);
             requested = action;
             previewRequested = true;
-            if (driver != null) StopAuto("操作结束后可重新开启自动滚动。");
-            take = false;
+            if (action != ScrollAction.TogglePreview || !panels.CanShowLive)
+            {
+                if (driver != null) StopAuto("操作结束后可重新开启自动滚动。");
+                take = false;
+            }
             UpdateAvailability(false);
             resumeAction?.TrySetResult();
         }
@@ -256,6 +268,14 @@ internal static class ScrollToolbar
             missed = 0;
             return true;
         }
+        bool HideOverlays()
+        {
+            bool hideBar=manual || panels.OverlapsSelection;
+            bool hidePreview=panels.PreviewOverlapsSelection || hideBar && portalDock != null;
+            if (hidePreview) panels.Suspend();
+            if (hideBar) bar.Hide();
+            return hideBar || hidePreview;
+        }
         var token = stop.Token;
         try
         {
@@ -281,16 +301,13 @@ internal static class ScrollToolbar
                     // Append can mutate the document while its snapshot is used.
                     previewRequested = false;
                     var action = requested;
-                    if (!reviewing) Message("已暂停拼接");
+                    if (!reviewing && action != ScrollAction.TogglePreview) Message("已暂停拼接");
                     try
                     {
                         if (action == ScrollAction.TogglePreview)
                         {
-                            if (panels.Toggle(session))
-                            {
-                                Message($"已拼接 {session.Length} px");
-                                continue;
-                            }
+                            if (panels.Toggle(session,matched)) continue;
+                            if (driver != null) StopAuto();
                             action = ScrollAction.Preview;
                         }
                         if (action == ScrollAction.Configure && editor != null)
@@ -321,50 +338,45 @@ internal static class ScrollToolbar
                             Message($"已拼接 {session.Length} px");
                             continue;
                         }
-                        if (action == ScrollAction.ChangeAxis)
+                        if (action is ScrollAction.ChangeAxis or ScrollAction.Restart)
                         {
-                            if (session.HasScrolled) { Message("已滚动，无法更改方向"); continue; }
-                            bool across = axis.SelectedIndex == 1;
-                            using var first = session.Finish();
-                            session = new ScrollSession(first,across);
-                            horizontal = across;
-                            directionChanged?.Invoke(across);
-                            direction = 1;
-                            missed = 0;
-                            UpdateAutoTip();
-                            pointer.Reset(across);
-                            matched = true;
-                            panels.Update(session,true);
-                            Message($"已拼接 {session.Length} px");
-                            continue;
-                        }
-                        if (action == ScrollAction.Restart)
-                        {
+                            bool changing=action==ScrollAction.ChangeAxis;
+                            if (changing && session.HasScrolled) { Message("已滚动，无法更改方向"); continue; }
+                            bool across=changing ? axis.SelectedIndex==1 : horizontal;
+                            ScrollSession.CheckSize(across ? region.Height : region.Width,
+                                across ? region.Width : region.Height);
                             if (session.HasScrolled && !await ConfirmRestart(bar,editor,capture.Token))
                             {
                                 Message("已取消，拼接结果已保留");
                                 continue;
                             }
-                            if (manual || panels.OverlapsSelection) bar.Hide();
+                            HideOverlays();
                             await Task.Delay(350, capture.Token);
                             if (Occluded()) continue;
                             using var request = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
                             request.CancelAfter(TimeSpan.FromSeconds(90));
                             using var fresh = await read(request.Token);
+                            request.Token.ThrowIfCancellationRequested();
                             if (Occluded()) continue;
                             if (fresh == null) Message("未获得新画面，已保留原拼接");
+                            else if (fresh.Width!=region.Width || fresh.Height!=region.Height)
+                                Message("选区大小已变化，已保留原拼接");
                             else
                             {
-                                // Replace only after the new first frame has loaded.
-                                var replacement = await Task.Run(() => new ScrollSession(fresh, horizontal), capture.Token);
-                                capture.Token.ThrowIfCancellationRequested();
+                                // Both changes start from the current screen. Leave
+                                // the old session and axis intact on a failed read.
+                                var replacement = await Task.Run(() => new ScrollSession(fresh,across), request.Token);
+                                request.Token.ThrowIfCancellationRequested();
                                 session = replacement;
-                                pointer.Clear();
+                                horizontal=across;
+                                if (changing) directionChanged?.Invoke(horizontal);
+                                UpdateAutoTip();
+                                pointer.Reset(horizontal);
                                 direction = 1;
                                 missed = 0;
                                 matched = true;
                                 panels.Update(session,true);
-                                Message("已从当前画面重新开始");
+                                Message(changing ? $"已拼接 {session.Length} px" : "已从当前画面重新开始");
                             }
                         }
                         else
@@ -402,8 +414,13 @@ internal static class ScrollToolbar
                     finally
                     {
                         if (!closed && !bar.IsVisible && !token.IsCancellationRequested) bar.Show();
+                        if (!closed && !token.IsCancellationRequested) panels.Resume();
                         axis.SelectedIndex = horizontal ? 1 : 0;
                         UpdateAvailability(!token.IsCancellationRequested);
+                        if (!closed && !token.IsCancellationRequested && bar.IsVisible &&
+                            resumeFocus is { IsEnabled:true } button && !bar.OwnedWindows.Any(w => w.IsVisible))
+                            button.Focus();
+                        resumeFocus = null;
                     }
                     // Let the compositor remove the preview before reading the desktop again.
                     if (!capture.IsCancellationRequested) await Task.Delay(450, token);
@@ -411,7 +428,7 @@ internal static class ScrollToolbar
                 }
                 var pulse = driver;
                 if (manual && !take && pulse == null) { await Task.Delay(100, token); continue; }
-                if (manual || panels.OverlapsSelection)
+                if (HideOverlays())
                 {
                     take = false;
                     bar.Hide();
@@ -447,6 +464,7 @@ internal static class ScrollToolbar
                     {
                         if (pulse != null && pulse == driver && pulse.Observe(0) is string idle) StopAuto(idle);
                         if (manual) status.Text = "已取消，可重试";
+                        else await Task.Delay(220,capture.Token);
                         continue;
                     }
                     int previous = session.Position, length = session.Length;
@@ -512,6 +530,7 @@ internal static class ScrollToolbar
                 finally
                 {
                     if (!closed && !bar.IsVisible && !token.IsCancellationRequested) bar.Show();
+                    if (!closed && !token.IsCancellationRequested) panels.Resume();
                 }
                 if (!capture.IsCancellationRequested) await Task.Delay(220, token);
             }

@@ -247,6 +247,9 @@ public partial class SaveWindow
         else if (extension == ".gif") bytes = StillGif.Encode(bitmap, token);
         else
         {
+            // DrawView flushed the final pixels. Sharing this buffer with Skia
+            // avoids an extra full raster (160 MB at 8000 x 5000) during encoding.
+            bitmap.SetImmutable();
             using var image = SKImage.FromBitmap(bitmap);
             using var data = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png,
                 size.Quality);

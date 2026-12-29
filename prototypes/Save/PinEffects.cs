@@ -65,7 +65,9 @@ internal sealed partial class PinWindow
         {
             var size = SnapshotSize;
             SetEffects(effects.Apply(index,bitmap!.PixelSize));
-            if (index == 0) { originalView = null; ChangeOpacity(defaultOpacity); }
+            // Reset the image and opacity, not the middle-button return point.
+            // As in 1.0.1, only a new zoom/opacity gesture ends that round trip.
+            if (index == 0) ChangeOpacity(defaultOpacity);
             if (size != SnapshotSize) ResizeTo(zoom);
             SaveLayout();
         }

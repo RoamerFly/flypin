@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-controls-${{ github.ref }}
+  group: flypin-parity-ink-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.32'
+  FLYPIN_VERSION: '0.0.33'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -24,8 +24,17 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-15
-            package: false
-            mac: 'format-files relink-place save-transform size-preview'
+            package: true
+            mac: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return format-files relink-place save-transform size-preview'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: true
+            mac: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return'
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: true
+            x11: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return'
+            wayland: 'quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-output scroll-return portal-preview'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -66,8 +75,7 @@ jobs:
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
         run: |
-          # No application packaging on this catch-up run. Verify the
-          # architecture here as well as in the full native package builder.
+          # Check the actual execution architecture before accepting UI results.
           [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
           python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
@@ -106,6 +114,24 @@ jobs:
             export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
             python3 tests/PickerChecks/classic_native.py wayland $WAYLAND_CASES
           '
+      - name: Decode the three PDF pages in both directions
+        if: always() && !cancelled() && (contains(matrix.mac, 'scroll-output') || contains(matrix.x11, 'scroll-output') || contains(matrix.wayland, 'scroll-output'))
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/scroll-decoder" Pillow==11.3.0
+          export PYTHONPATH="$RUNNER_TEMP/scroll-decoder"
+          targets=()
+          if [[ "$MAC_CASES" == *scroll-output* ]]; then targets+=("$RID"); fi
+          if [[ "$X11_CASES" == *scroll-output* ]]; then targets+=(x11); fi
+          if [[ "$WAYLAND_CASES" == *scroll-output* ]]; then targets+=(wayland); fi
+          failed=0
+          for target in "${targets[@]}"; do
+            if python3 -Bu tests/PickerChecks/scroll_pixels.py "artifacts/parity/$target/scroll-output"; then
+              echo "::notice title=$target PDF pages::PASS"
+            else
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Independently decode the pending Apple Silicon exports
         if: always() && !cancelled() && matrix.rid == 'osx-arm64' && contains(matrix.mac, 'format-files')
         run: |

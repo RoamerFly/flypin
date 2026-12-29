@@ -29,7 +29,13 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
             if (x>w+reach || y>h+reach) return false;
             if (Samples || Tool is PinTool.Spotlight or PinTool.Cover or PinTool.HighlightBox) return true;
             if (Tool is PinTool.Box or PinTool.Ignore || w==0 || h==0) return x>=w-reach || y>=h-reach;
-            return Math.Abs(MathF.Sqrt(x*x/(w*w)+y*y/(h*h))-1)*Math.Min(w,h)<=reach;
+            // Testing normalized radii turns a small hit tolerance into a wide
+            // band near the ends of a long ellipse. Stroke its real outline.
+            using var ellipse = new SKPath();
+            ellipse.AddOval(new SKRect(-w,-h,w,h));
+            using var pen = new SKPaint { Style=SKPaintStyle.Stroke, StrokeWidth=2*reach };
+            using var border = pen.GetFillPath(ellipse);
+            return border.Contains(x,y);
         }
         if (Tool==PinTool.Curve && Points.Length>2)
         {
@@ -189,6 +195,26 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
                 if (mark.Tool==PinTool.Cover) mark.Draw(ink);
     }
 
+    // The original pens use ArrowAnchor (an equilateral triangle of side
+    // 2 * width) or AdjustableArrowCap(3,4,false). The caps have a fixed
+    // size in pen widths, including when both caps overlap on short lines.
+    internal readonly record struct ArrowGeometry(Point From,Point To,Vector Head,Vector Side,bool Shaft);
+    internal static ArrowGeometry Arrow(Point a,Point b,double width,int style)
+    {
+        var delta=new Vector(b.X-a.X,b.Y-a.Y);
+        var length=delta.Length;
+        if (length<=0) return default;
+        Vector unit=delta/length;
+        bool open=style==1, both=style==2;
+        var head=unit*(width*(open ? 4 : Math.Sqrt(3)));
+        var side=new Vector(-unit.Y,unit.X)*(width*(open ? 1.5 : 1));
+        // Meet the filled triangle at the middle of its base-to-tip span.
+        // The line cap is flat. Do not draw a backwards shaft on tiny arrows.
+        double inset=open ? 0 : head.Length*.5;
+        return new(a+unit*(both ? inset : 0),b-unit*inset,head,side,
+            length>inset*(both ? 2 : 1));
+    }
+
     internal void Draw(SKCanvas canvas)
     {
         if (Label!=null) { DrawLabel(canvas); return; }
@@ -207,9 +233,16 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
                 paint.Style = SKPaintStyle.Fill;
                 canvas.DrawCircle(start.X,start.Y,StrokeWidth*.5f,paint);
                 break;
-            case PinTool.Magnify:
-            case PinTool.Box: canvas.DrawRect(rect,paint); break;
-            case PinTool.Ellipse: canvas.DrawOval(rect,paint); break;
+            case PinTool.Magnify: canvas.DrawRect(rect,paint); break;
+            case PinTool.Box:
+            case PinTool.Ellipse:
+                // GDI+ places integer coordinates at pixel centres. Rectangle
+                // corners are mitred, unlike freehand curves and polylines.
+                rect.Offset(.5f,.5f);
+                paint.StrokeJoin=SKStrokeJoin.Miter;
+                if (Tool==PinTool.Box) canvas.DrawRect(rect,paint);
+                else canvas.DrawOval(rect,paint);
+                break;
             case PinTool.Ignore:
                 using (var dash = SKPathEffect.CreateDash([Width*3f, Width*1.5f], 0))
                 {
@@ -223,26 +256,29 @@ internal sealed partial record PinMark(PinTool Tool,uint Color,int Width,MarkPoi
                 canvas.DrawRect(rect,paint);
                 break;
             case PinTool.Arrow:
-                float dx=end.X-start.X,dy=end.Y-start.Y;
-                float length=MathF.Sqrt(dx*dx+dy*dy);
-                if (length<=0) return;
-                float scale=Math.Min(.55f,4f*Width/length);
-                dx*=scale;
-                dy*=scale;
-                float tail = ArrowStyle == 2 ? .7f : 0, tip = ArrowStyle == 1 ? 0 : .7f;
-                canvas.DrawLine(start.X+dx*tail,start.Y+dy*tail,end.X-dx*tip,end.Y-dy*tip,paint);
-                if (ArrowStyle != 1) paint.Style=SKPaintStyle.Fill;
-                void Head(float x, float y, float vx, float vy)
+                var a=new Point(start.X+.5,start.Y+.5);
+                var b=new Point(end.X+.5,end.Y+.5);
+                if (a==b) return;
+                var geometry=Arrow(a,b,Width,ArrowStyle);
+                static SKPoint Pixel(Point p)=>new((float)p.X,(float)p.Y);
+                paint.StrokeCap=SKStrokeCap.Butt;
+                paint.StrokeJoin=SKStrokeJoin.Miter;
+                if (geometry.Shaft) canvas.DrawLine(Pixel(geometry.From),Pixel(geometry.To),paint);
+                void Head(Point tip,Vector direction)
                 {
-                    using var head = new SKPath();
-                    head.MoveTo(x-vx+vy*.45f,y-vy-vx*.45f);
-                    head.LineTo(x,y);
-                    head.LineTo(x-vx-vy*.45f,y-vy+vx*.45f);
-                    if (ArrowStyle != 1) head.Close();
-                    canvas.DrawPath(head,paint);
+                    using var path=new SKPath();
+                    path.MoveTo(Pixel(tip-direction+geometry.Side));
+                    path.LineTo(Pixel(tip));
+                    path.LineTo(Pixel(tip-direction-geometry.Side));
+                    if (ArrowStyle!=1)
+                    {
+                        path.Close();
+                        paint.Style=SKPaintStyle.Fill;
+                    }
+                    canvas.DrawPath(path,paint);
                 }
-                Head(end.X,end.Y,dx,dy);
-                if (ArrowStyle == 2) Head(start.X,start.Y,-dx,-dy);
+                Head(b,geometry.Head);
+                if (ArrowStyle==2) Head(a,-geometry.Head);
                 break;
             default:
                 using (var stroke=Path()) canvas.DrawPath(stroke,paint);

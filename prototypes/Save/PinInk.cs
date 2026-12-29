@@ -164,17 +164,24 @@ internal sealed partial class PinWindow
         else if (HandleNodeKey(e,command)) return true;
         else if (e.Key==Key.Escape)
         {
-            if (pen!=null || eraser!=null) CancelStroke();
+            if (pen!=null || eraser!=null || activeMark>=0)
+            {
+                activeMark=-1;
+                CancelStroke();
+                refreshTools?.Invoke();
+            }
             else EditInk(false);
         }
-        else if (command && e.Key==Key.Z && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        else if (e.Key==Key.Z && e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Shift) or
+            (KeyModifiers.Meta | KeyModifiers.Shift))
         {
             CancelStroke();
             if (marks.Length!=0) CommitInk([]);
         }
-        else if (command && e.Key is Key.Z or Key.Y) History(e.Key==Key.Y);
+        else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.Z or Key.Y)
+            History(e.Key==Key.Y);
         else if (pen!=null) return true;
-        else if (e.Key is Key.Delete or Key.Back) RemoveActive();
+        else if (e.KeyModifiers==KeyModifiers.None && e.Key is Key.Delete or Key.Back) RemoveActive();
         else if (e.KeyModifiers==KeyModifiers.None && e.Key>=Key.D1 && e.Key<=Key.D8)
         {
             ChooseTool((PinTool)(e.Key-Key.D1));
@@ -352,9 +359,14 @@ internal sealed partial class PinWindow
             }
             else if (tool==PinTool.Select)
             {
+                var area=PictureBounds();
+                if (area.Width<=0 || area.Height<=0) return;
                 var where=Original(e.GetPosition(host));
                 movingVertex=FindVertex(e.GetPosition(host),e.KeyModifiers);
-                if (movingVertex<0) activeMark=Array.FindLastIndex(marks,m=>m.Hit(where,(float)(4/zoom)));
+                // Use the displayed image scale, including during initial layout
+                // and DPI transitions when the requested zoom can be stale.
+                float tolerance=(float)(4*SnapshotSize.Width/area.Width);
+                if (movingVertex<0) activeMark=Array.FindLastIndex(marks,m=>m.Hit(where,tolerance));
                 preview.InvalidateVisual();
                 if (activeMark<0) { refreshTools?.Invoke(); return; }
                 altCopy=e.KeyModifiers.HasFlag(KeyModifiers.Alt);
@@ -388,7 +400,7 @@ internal sealed partial class PinWindow
         };
         host.PointerCaptureLost += (_,e) => { if (pen==e.Pointer && pen.Captured!=host) CancelStroke(); };
         host.PointerReleased += (_,e) => {
-            if (pen!=e.Pointer) return;
+            if (pen!=e.Pointer || e.InitialPressMouseButton!=MouseButton.Left) return;
             e.Handled=true;
             try
             {
@@ -562,26 +574,24 @@ internal sealed partial class PinWindow
             else if (tool==PinTool.Arrow)
             {
                 var end=points[^1];
-                var delta=new Vector(end.X-points[0].X,end.Y-points[0].Y);
-                if (delta.Length<=0) return;
-                var head=delta*Math.Min(.55,4*owner.thickness*owner.zoom/delta.Length);
-                bool open=owner.arrowStyle==1, both=owner.arrowStyle==2;
-                context.DrawLine(line,both ? points[0]+head*.7 : points[0],open ? end : end-head*.7);
+                if (end==points[0]) return;
+                var arrow=PinMark.Arrow(points[0],end,line.Thickness,owner.arrowStyle);
+                bool open=owner.arrowStyle==1;
+                if (arrow.Shaft) context.DrawLine(line,arrow.From,arrow.To);
                 void Head(Point tip, Vector direction)
                 {
-                    var side=new Vector(-direction.Y,direction.X)*.45;
                     var triangle=new StreamGeometry();
                     using (var path=triangle.Open())
                     {
-                        path.BeginFigure(tip-direction+side,!open);
+                        path.BeginFigure(tip-direction+arrow.Side,!open);
                         path.LineTo(tip);
-                        path.LineTo(tip-direction-side);
+                        path.LineTo(tip-direction-arrow.Side);
                         path.EndFigure(!open);
                     }
                     context.DrawGeometry(open ? null : brush,open ? line : null,triangle);
                 }
-                Head(end,head);
-                if (both) Head(points[0],head * -1);
+                Head(end,arrow.Head);
+                if (owner.arrowStyle==2) Head(points[0],-arrow.Head);
             }
             else for (int i=1;i<points.Count;i++) context.DrawLine(line,points[i-1],points[i]);
         }

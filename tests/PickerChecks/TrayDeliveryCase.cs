@@ -241,7 +241,7 @@ internal sealed partial class RegionPicker
         if (route is "f1" or "legacy" or "candidate")
             Check(toolbar.TextButtons==(route=="legacy") && toolButtons.ContainsKey(RegionAction.Save) &&
                 toolButtons.ContainsKey(RegionAction.Edit),route+" expected F1 toolbar source");
-        if (route is "enter" or "copy")
+        if (route is "enter" or "copy" or "quick-key" or "quick-more")
         {
             toolButtons[RegionAction.Arrow].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (live)
@@ -251,7 +251,21 @@ internal sealed partial class RegionPicker
             }
             else Drag(300,340,700,340);
             Check(ink?.Marks.Length==1 && ink.Marks[0].Tool==PinTool.Arrow,route+" added arrow");
-            await KeyDownForTest(route=="enter"?Key.Enter:Key.C);
+            if (route=="quick-more")
+            {
+                RaiseEvent(new KeyEventArgs { Key=Key.F10, KeyModifiers=KeyModifiers.Shift, RoutedEvent=KeyDownEvent });
+                await Task.Delay(80,token);
+                var save=moreMenu!.ItemsSource!.OfType<MenuItem>().Single(
+                    m=>Avalonia.Automation.AutomationProperties.GetName(m)=="快速保存");
+                Check(moreMenu.IsOpen && save.IsEnabled && !toolButtons.ContainsKey(RegionAction.QuickSave),
+                    "F03-19 default quick save belongs under More");
+                save.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                moreMenu.Hide();
+            }
+            else if (route=="quick-key")
+                RaiseEvent(new KeyEventArgs { Key=Key.S, KeyModifiers=KeyModifiers.Control|KeyModifiers.Shift,
+                    RoutedEvent=KeyDownEvent });
+            else await KeyDownForTest(route=="enter"?Key.Enter:Key.C);
         }
         else if (route is "save" or "edit")
             toolButtons[route=="save"?RegionAction.Save:RegionAction.Edit].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

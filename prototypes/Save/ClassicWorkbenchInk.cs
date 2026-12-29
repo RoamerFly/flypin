@@ -18,6 +18,8 @@ public partial class SaveWindow
     private PinTool activeTool = PinTool.Select;
     private readonly Dictionary<PinTool,Button> boardButtons = [];
     private Image? gesture;
+    private BoardEraser? eraseOverlay;
+    private BoardShapeGuide? shapeOverlay;
     private Bitmap? gestureBitmap;
     private TextBox? boardText;
     private MarkPoint textOrigin;
@@ -49,18 +51,76 @@ public partial class SaveWindow
 
     private void ClearGesture()
     {
+        if (eraseOverlay != null) { PreviewArea.Children.Remove(eraseOverlay); eraseOverlay = null; }
+        if (shapeOverlay != null) { PreviewArea.Children.Remove(shapeOverlay); shapeOverlay = null; }
         if (gesture != null) { PreviewArea.Children.Remove(gesture); gesture = null; }
         gestureBitmap?.Dispose(); gestureBitmap = null;
     }
 
+    private double BoardScale => source == null || preview == null ? 1 :
+        (previewZoom ?? FitScale()) / RenderScaling * preview.PixelSize.Width / source.Width;
+
+    private Point BoardPosition(MarkPoint point)
+    {
+        double scale = BoardScale;
+        return new Point(PreviewArea.Bounds.Width/2+(point.X-source!.Width/2d)*scale,
+            PreviewArea.Bounds.Height/2+(point.Y-source.Height/2d)*scale)+previewPan;
+    }
+
+    // Erasing is a tentative operation. Draw its cursor and hit outlines on
+    // the existing view, never another copy of the image with covers removed.
+    private sealed class BoardEraser(SaveWindow owner) : Control
+    {
+        public override void Render(DrawingContext context)
+        {
+            if (owner.board?.Erasing is not { } sweep || owner.source == null) return;
+            var bounds = new Rect(owner.BoardPosition(new(0,0)),
+                owner.BoardPosition(new(owner.source.Width,owner.source.Height)));
+            using var clip = context.PushClip(bounds);
+            sweep.Draw(context,owner.BoardPosition,owner.BoardPosition(new((float)sweep.Cursor.X,(float)sweep.Cursor.Y)));
+        }
+    }
+
+    private sealed class BoardShapeGuide(SaveWindow owner) : Control
+    {
+        public override void Render(DrawingContext dc)
+        {
+            if (owner.board?.ShapeGuide is not { } guide || owner.source == null) return;
+            using var clip = dc.PushClip(new Rect(owner.BoardPosition(new(0,0)),
+                owner.BoardPosition(new(owner.source.Width,owner.source.Height))));
+            RegionInk.DrawGuide(dc,guide,owner.BoardPosition,2/owner.RenderScaling);
+        }
+    }
+
     private void DrawGesture()
     {
+        if (board is { Active:true, Tool:PinTool.Box or PinTool.Ellipse or PinTool.Arrow })
+        {
+            if (shapeOverlay == null)
+            {
+                shapeOverlay = new BoardShapeGuide(this) { IsHitTestVisible = false };
+                PreviewArea.Children.Add(shapeOverlay);
+            }
+            shapeOverlay.InvalidateVisual();
+            return;
+        }
+        if (board?.Erasing != null)
+        {
+            if (eraseOverlay == null)
+            {
+                eraseOverlay = new BoardEraser(this) { IsHitTestVisible = false };
+                PreviewArea.Children.Add(eraseOverlay);
+            }
+            eraseOverlay.InvalidateVisual();
+            return;
+        }
         if (paintQueued) return;
         paintQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
             paintQueued = false;
-            if (closed || board == null || source == null || !board.Active) return;
+            if (closed || board == null || source == null || !board.Active || board.Erasing != null ||
+                board.ShapeGuide != null) return;
             try
             {
                 using var pixels = RegionPicker.RenderSelection(uncropped ?? source, board.Preview);
@@ -132,6 +192,9 @@ public partial class SaveWindow
         double x = (offset.X / scale / preview.PixelSize.Width + .5) * source.Width;
         double y = (offset.Y / scale / preview.PixelSize.Height + .5) * source.Height;
         if (!clamp && (x<0 || y<0 || x>source.Width || y>source.Height)) return null;
+        if (board?.Erasing != null) return new MarkPoint((float)x,(float)y);
+        if (board?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow)
+            return new MarkPoint(Math.Clamp((int)x,0,source.Width-1),Math.Clamp((int)y,0,source.Height-1));
         return new MarkPoint((float)Math.Clamp(x,0,source.Width),(float)Math.Clamp(y,0,source.Height));
     }
 
@@ -209,7 +272,8 @@ public partial class SaveWindow
         else if (ink.Tool is PinTool.Text or PinTool.Watermark) OpenBoardText(p,pos);
         else
         {
-            if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift))) return;
+            if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift),
+                BoardScale)) return;
             if (e.ClickCount == 2 && ink.Selected >= 0 && ink.Marks[ink.Selected].Label is { } label &&
                 ink.Marks[ink.Selected].Tool is PinTool.Text or PinTool.Watermark)
             {
@@ -220,6 +284,7 @@ public partial class SaveWindow
             {
                 drawingPointer = e.Pointer;
                 drawingPointer.Capture(PreviewArea);
+                if (ink.Erasing != null) DrawGesture();
             }
         }
         e.Handled = true;
@@ -245,6 +310,16 @@ public partial class SaveWindow
         e.Handled = true;
     }
 
+    private void CancelBoardStroke(RegionInk model)
+    {
+        var pointer = drawingPointer;
+        drawingPointer = null;
+        model.Cancel();
+        if (model.Selected >= 0) model.SelectMark(-1);
+        pointer?.Capture(null);
+        ClearGesture();
+    }
+
     private void BoardKey(object? sender, KeyEventArgs e)
     {
         if (e.Handled || boardText != null || workbenchNote?.IsKeyboardFocusWithin == true ||
@@ -252,6 +327,18 @@ public partial class SaveWindow
         var mods = e.KeyModifiers;
         if (OperatingSystem.IsMacOS() && mods.HasFlag(KeyModifiers.Meta))
             mods = (mods & ~KeyModifiers.Meta) | KeyModifiers.Control;
+        if (ink.DrawingPath && (mods == KeyModifiers.Control && e.Key == Key.Z ||
+            mods == KeyModifiers.None && e.Key == Key.Back))
+        {
+            ink.PopNode();
+            if (ink.DrawingPath) DrawGesture(); else ClearGesture();
+            e.Handled = true;
+            return;
+        }
+        if ((ink.Active || ink.DrawingPath) &&
+            (mods == KeyModifiers.Control && e.Key is Key.Z or Key.Y ||
+             mods == (KeyModifiers.Control|KeyModifiers.Shift) && e.Key == Key.Z))
+            CancelBoardStroke(ink);
         switch ((mods,e.Key))
         {
             case (KeyModifiers.Control,Key.Z): CommitBoard(ink.Undo()); break;
@@ -260,9 +347,8 @@ public partial class SaveWindow
             case (KeyModifiers.None,Key.Delete or Key.Back): CommitBoard(ink.Delete()); break;
             case (KeyModifiers.None,Key.Enter) when ink.DrawingPath: CommitBoard(ink.FinishPath()); break;
             case (KeyModifiers.None,Key.Escape):
-                if (!ink.Cancel()) SelectBoardTool(PinTool.Select);
-                drawingPointer?.Capture(null); drawingPointer = null;
-                ClearGesture();
+                if (ink.Active || ink.DrawingPath || ink.Selected >= 0) CancelBoardStroke(ink);
+                else SelectBoardTool(PinTool.Select);
                 break;
             case (KeyModifiers.None,Key.Left) when ink.Selected>=0: CommitBoard(ink.Nudge(-1,0)); break;
             case (KeyModifiers.None,Key.Right) when ink.Selected>=0: CommitBoard(ink.Nudge(1,0)); break;

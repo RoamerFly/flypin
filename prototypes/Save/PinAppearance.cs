@@ -40,6 +40,7 @@ internal sealed partial class PinWindow
     private readonly MenuItem close = new() { Header = "关闭", InputGesture = new KeyGesture(Key.Escape) };
     private readonly MenuItem lockItem = new() { Header = "锁定", InputGesture = new KeyGesture(Key.L) };
     private readonly MenuItem opacityItem = new() { Header = "不透明度 100%" };
+    private readonly MenuItem toggleView = new() { Header = "切换原始视图    中键" };
     private readonly MenuItem shadowItem = new() { Header = "开启阴影", InputGesture = new KeyGesture(Key.Y) };
 
     private static double NormalOpacity(double value) => double.IsFinite(value) ? Math.Clamp(value, .1, 1) : 1;
@@ -62,7 +63,6 @@ internal sealed partial class PinWindow
         if (defaultOpacity != settings.PinOpacity / 100d)
         {
             defaultOpacity = settings.PinOpacity / 100d;
-            originalView = null;
             ChangeOpacity(defaultOpacity);
         }
     }
@@ -88,6 +88,7 @@ internal sealed partial class PinWindow
             Title = customTitle != null ? "FlyPin 贴图 · " + customTitle : paths != null ? "文件贴图" :
                 original == null ? "FlyPin 贴图" : PinColor.TryParse(original, out _) ? "颜色贴图 · " + original.Trim() : "文字贴图";
         lockItem.IsChecked = locked;
+        toggleView.IsEnabled = !locked && paths == null;
         topItem.IsChecked = Topmost;
         close.IsEnabled = !locked;
         pass.Header = throughPreference && IsHitTestVisible ? "恢复上次鼠标穿透" : "鼠标穿透";
@@ -113,7 +114,7 @@ internal sealed partial class PinWindow
         foreach (int n in new[] { 100, 90, 80, 70, 60, 50, 40, 30, 20, 10 })
         {
             var choice = new MenuItem { Header = $"{n}%" };
-            choice.Click += (_, _) => ChangeOpacity(n / 100d);
+            choice.Click += (_, _) => { originalView = null; ChangeOpacity(n / 100d); };
             opacityItem.Items.Add(choice);
         }
         more.Items.Add(opacityItem);
@@ -129,7 +130,9 @@ internal sealed partial class PinWindow
         if (e.ClickCount == 2)
         {
             e.Handled = true;
-            if (doubleClickCloses) Close();
+            // The image host handles Shift + double-click for thumbnails.
+            // On a card or live frame the same chord must never close the pin.
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift) && doubleClickCloses) Close();
             return;
         }
         requestedPosition = null;
@@ -200,7 +203,7 @@ internal sealed partial class PinWindow
         locked = !locked;
         RefreshAppearance();
         SaveLayout();
-        report(locked ? "贴图已锁定。右键选择“解除锁定”，或按 L 解锁。" : "已解除贴图锁定。");
+        report(locked ? "贴图已锁定。再次选择“锁定”或按 L 解锁。" : "已解除贴图锁定。");
     }
 
     private void ChangeOpacity(double value)

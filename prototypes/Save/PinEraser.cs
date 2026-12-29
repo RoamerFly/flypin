@@ -3,53 +3,70 @@ using Avalonia.Media;
 
 namespace FlyPin.Desktop;
 
-internal sealed partial class PinWindow
+// Keep the original layers intact until release. Even repeatedly passing
+// over a cover must not erase the annotations underneath that cover.
+internal sealed class EraseStroke(PinMark[] layers, Point cursor)
 {
-    private const double EraserRadius = 8;
-    private EraseStroke? eraser;
+    internal readonly PinMark[] Layers = layers;
+    internal readonly HashSet<int> Hits = [];
+    internal readonly Rect[] Bounds = layers.Select(BoundsOf).ToArray();
+    internal Point Cursor = cursor;
 
-    // Keep the original layers intact until release. Even repeatedly passing
-    // over a cover must not erase the annotations underneath that cover.
-    private sealed class EraseStroke(PinMark[] layers, Point cursor)
+    private static Rect BoundsOf(PinMark mark)
     {
-        internal readonly PinMark[] Layers = layers;
-        internal readonly HashSet<int> Hits = [];
-        internal readonly Rect[] Bounds = layers.Select(BoundsOf).ToArray();
-        internal Point Cursor = cursor;
-
-        private static Rect BoundsOf(PinMark mark)
+        // Measure labels once per gesture, not at every pointer sample.
+        var points = mark.SelectionPoints();
+        float left = points[0].X, right = left, top = points[0].Y, bottom = top;
+        foreach (var point in points)
         {
-            // Measure labels once per gesture, not at every pointer sample.
-            var points = mark.SelectionPoints();
-            float left = points[0].X, right = left, top = points[0].Y, bottom = top;
-            foreach (var point in points)
-            {
-                left = Math.Min(left, point.X);
-                right = Math.Max(right, point.X);
-                top = Math.Min(top, point.Y);
-                bottom = Math.Max(bottom, point.Y);
-            }
-            return new Rect(left, top, right - left, bottom - top);
+            left = Math.Min(left, point.X);
+            right = Math.Max(right, point.X);
+            top = Math.Min(top, point.Y);
+            bottom = Math.Max(bottom, point.Y);
         }
+        return new Rect(left, top, right - left, bottom - top);
+    }
 
-        internal void Track(MarkPoint point, float tolerance)
+    internal void Track(MarkPoint point, float tolerance)
+    {
+        for (int i = Layers.Length - 1; i >= 0; i--)
         {
-            for (int i = Layers.Length - 1; i >= 0; i--)
-            {
-                var mark = Layers[i];
-                var box = Bounds[i];
-                float reach = tolerance + (mark.Label == null ? mark.StrokeWidth * .5f : 0);
-                // Cardinal spline control points may extend 1/6 of the span
-                // beyond the nodes. Exclude distant curves before stroking them.
-                if (mark.Tool == PinTool.Curve) reach += (float)Math.Max(box.Width, box.Height) / 6;
-                if (point.X < box.X - reach || point.X > box.Right + reach ||
-                    point.Y < box.Y - reach || point.Y > box.Bottom + reach) continue;
-                if (mark.Label == null && !mark.Hit(point, tolerance)) continue;
-                Hits.Add(i);
-                break;
-            }
+            var mark = Layers[i];
+            var box = Bounds[i];
+            float reach = tolerance + (mark.Label == null ? mark.StrokeWidth * .5f : 0);
+            // Cardinal spline control points may extend 1/6 of the span
+            // beyond the nodes. Exclude distant curves before stroking them.
+            if (mark.Tool == PinTool.Curve) reach += (float)Math.Max(box.Width, box.Height) / 6;
+            if (point.X < box.X - reach || point.X > box.Right + reach ||
+                point.Y < box.Y - reach || point.Y > box.Bottom + reach) continue;
+            if (mark.Label == null && !mark.Hit(point, tolerance)) continue;
+            Hits.Add(i);
+            break;
         }
     }
+    internal const double Radius = 8;
+    internal void Draw(DrawingContext context, Func<MarkPoint,Point> map, Point center)
+    {
+        var edge = new Pen(Brushes.White, 3);
+        var dashed = new Pen(Brushes.Teal, 1.5, DashStyle.Dash);
+        foreach (int i in Hits)
+        {
+            var box = Bounds[i];
+            var a = map(new((float)box.X, (float)box.Y));
+            var b = map(new((float)box.Right, (float)box.Bottom));
+            var view = new Rect(a, b).Normalize();
+            var outline = new Rect(view.X - 3, view.Y - 3, view.Width + 6, view.Height + 6);
+            context.DrawRectangle(null, edge, outline);
+            context.DrawRectangle(null, dashed, outline);
+        }
+        context.DrawEllipse(null, edge, center, Radius, Radius);
+        context.DrawEllipse(null, new Pen(Brushes.Teal, 1.5), center, Radius, Radius);
+    }
+}
+
+internal sealed partial class PinWindow
+{
+    private EraseStroke? eraser;
 
     private void BeginErase(Point start)
     {
@@ -68,7 +85,7 @@ internal sealed partial class PinWindow
         var start = stroke.Cursor;
         double dx = end.X - start.X, dy = end.Y - start.Y;
         int steps = (int)Math.Clamp(Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy)) / 4), 1, 8192);
-        float tolerance = (float)(EraserRadius * SnapshotSize.Width / area.Width);
+        float tolerance = (float)(EraseStroke.Radius * SnapshotSize.Width / area.Width);
         for (int i = 1; i <= steps; i++)
         {
             var sample = new Point(start.X + dx * i / steps, start.Y + dy * i / steps);
@@ -92,19 +109,6 @@ internal sealed partial class PinWindow
     {
         if (eraser is not { } stroke) return;
         using var clip = context.PushClip(PictureBounds());
-        var edge = new Pen(Brushes.White, 3);
-        var dashed = new Pen(Brushes.Teal, 1.5, DashStyle.Dash);
-        foreach (int i in stroke.Hits)
-        {
-            var box = stroke.Bounds[i];
-            var a = OnPin(new((float)box.X, (float)box.Y));
-            var b = OnPin(new((float)box.Right, (float)box.Bottom));
-            var view = new Rect(a, b).Normalize();
-            var outline = new Rect(view.X - 3, view.Y - 3, view.Width + 6, view.Height + 6);
-            context.DrawRectangle(null, edge, outline);
-            context.DrawRectangle(null, dashed, outline);
-        }
-        context.DrawEllipse(null, edge, stroke.Cursor, EraserRadius, EraserRadius);
-        context.DrawEllipse(null, new Pen(Brushes.Teal, 1.5), stroke.Cursor, EraserRadius, EraserRadius);
+        stroke.Draw(context, OnPin, stroke.Cursor);
     }
 }

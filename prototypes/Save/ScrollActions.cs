@@ -74,6 +74,11 @@ internal static class ScrollActions
 
 public partial class SaveWindow
 {
+#if CLASSIC_NATIVE
+    private Func<string,string?>? scrollFileFixture { get; set; }
+    private Func<Window,SKBitmap,Task<bool>>? scrollRecognitionFixture { get; set; }
+#endif
+
     private async void StartLongCapture(bool horizontal)
     {
         if (scrollController != null) { scrollController.Recall(); return; }
@@ -163,10 +168,17 @@ public partial class SaveWindow
                     return png.ToArray();
                 }, token);
                 token.ThrowIfCancellationRequested();
+#if CLASSIC_NATIVE
+                if (testCaptureOutput is { } receive) await receive(bytes);
+                else
+#endif
                 await PinWindow.PublishBitmap(owner, bytes);
                 archive?.Save(ArchiveTrigger.Copy, pixels);
                 return true;
             case ScrollAction.Pin:
+#if CLASSIC_NATIVE
+                scrollPinFixture?.Invoke(pixels);
+#endif
                 var bitmap = CopyPreview(pixels);
                 PinWindow pin;
                 try { pin = new PinWindow(bitmap, Report) { Archive = archive }; }
@@ -175,6 +187,9 @@ public partial class SaveWindow
                 archive?.Save(ArchiveTrigger.Pin, pixels);
                 return true;
             case ScrollAction.Ocr:
+#if CLASSIC_NATIVE
+                if (scrollRecognitionFixture is { } recognize) return await recognize(owner,pixels);
+#endif
                 var image = SKImage.FromBitmap(pixels) ?? throw new IOException("无法读取长图。");
                 OcrWindow dialog;
                 try { dialog = new OcrWindow(image, 0) { Archive = archive, Topmost = owner.Topmost }; }

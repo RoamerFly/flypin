@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,12 +13,14 @@ namespace FlyPin.Desktop;
 
 // Keep a real hole in the desktop. An uncomposited X11 window can otherwise
 // turn transparent pixels into an opaque black rectangle over the source.
-internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? target, double scale) : IDisposable
+internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? target, double scale,
+    Grid? portalDock = null, PixelRect region = default, PixelSize desktop = default) : IDisposable
 {
     private readonly List<Window> shades = [];
     private readonly ThumbnailView view = new();
     private Window? preview;
-    private bool enabled = true;
+    private Popup? anchored;
+    private bool enabled = true, expanded, suspended;
     private bool ended;
     private PixelSize size;
     private PixelRect work;
@@ -50,7 +53,15 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
 
     internal void Start()
     {
-        if (target is not { } box || ended) return;
+        if (ended) return;
+        if (portalDock != null)
+        {
+            anchored = new Popup { Name="longPreviewDock", PlacementTarget=portalDock, IsLightDismissEnabled=false,
+                Placement=PlacementMode.BottomEdgeAlignedRight, VerticalOffset=8, Child=view, IsHitTestVisible=false };
+            portalDock.Children.Add(anchored);
+            return;
+        }
+        if (target is not { } box) return;
         work = (toolbar.Screens.ScreenFromPoint(box.Position)?.WorkingArea ?? screen).Intersect(screen);
         if (work.Width <= 0 || work.Height <= 0) work = screen;
         var selection = screen.Intersect(box);
@@ -86,23 +97,38 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
 
     private PixelRect ToolbarBounds => new(toolbar.Position,PixelSize.FromSize(new Size(toolbar.Width,toolbar.Height),toolbar.RenderScaling));
     internal bool OverlapsSelection => target is { } box && ToolbarBounds.Intersects(box);
+    internal bool CanShowLive => !ended && (target.HasValue || anchored != null);
+    internal bool PreviewOverlapsSelection => target is { } box && preview is { IsVisible:true } &&
+        new PixelRect(preview.Position,PixelSize.FromSize(preview.ClientSize,preview.RenderScaling)).Intersects(box);
     private void Moved(object? sender,PixelPointEventArgs args) => Reposition();
 
     private bool Reposition()
     {
-        if (ended || !enabled || target is not { } box || size.Width <= 0 || size.Height <= 0) return false;
+        if (ended || suspended || !enabled || size.Width <= 0 || size.Height <= 0) return false;
+        if (anchored != null)
+        {
+            // Avoid covering a nearly full-screen source by default. An
+            // explicit toggle always works, including on small monitors.
+            if (!expanded && Math.Max(region.X,desktop.Width-region.Right)<size.Width+10*scale &&
+                Math.Max(region.Y,desktop.Height-region.Bottom)<size.Height+10*scale)
+            {
+                anchored.IsOpen=false;
+                return false;
+            }
+            view.Width=size.Width/scale;
+            view.Height=size.Height/scale;
+            anchored.IsOpen=true;
+            return true;
+        }
+        if (target is not { } box) return false;
         int gap = (int)Math.Ceiling(10*scale);
         int w = size.Width, h = size.Height;
         PixelPoint[] candidates = [new(box.Right+gap,box.Bottom-h),new(box.X-w-gap,box.Bottom-h),
             new(box.Right-w,box.Bottom+gap),new(box.Right-w,box.Y-h-gap),
             new(work.X+gap,work.Y+gap),new(work.Right-w-gap,work.Y+gap),
             new(work.X+gap,work.Bottom-h-gap),new(work.Right-w-gap,work.Bottom-h-gap)];
-        if (work.Width >= w && work.Height >= h)
-        foreach (var point in candidates)
+        bool Show(PixelRect bounds,bool allowOverlap)
         {
-            var bounds = new PixelRect(Math.Clamp(point.X,work.X,work.Right-w),
-                Math.Clamp(point.Y,work.Y,work.Bottom-h),w,h);
-            if (bounds.Intersects(box) || bounds.Intersects(ToolbarBounds)) continue;
             if (preview == null)
             {
                 preview = Passive("长图预览",bounds,scale);
@@ -112,27 +138,48 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             preview.Width = w / scale;
             preview.Height = h / scale;
             preview.Position = bounds.Position;
-            if (!preview.IsVisible) preview.Show();
-            if (!new PixelRect(preview.Position,PixelSize.FromSize(preview.ClientSize,preview.RenderScaling)).Intersects(box))
-                return true;
+            if (!preview.IsVisible)
+            {
+                preview.Show();
+                PinInput.SetPassThrough(preview,true);
+            }
+            if (allowOverlap || !PreviewOverlapsSelection) return true;
             preview.Hide();
+            return false;
+        }
+        if (work.Width >= w && work.Height >= h)
+        {
+            PixelRect? fallback=null;
+            foreach (var point in candidates)
+            {
+                var bounds = new PixelRect(Math.Clamp(point.X,work.X,work.Right-w),
+                    Math.Clamp(point.Y,work.Y,work.Bottom-h),w,h);
+                if (bounds.Intersects(ToolbarBounds)) continue;
+                if (!bounds.Intersects(box) && Show(bounds,false)) return true;
+                fallback ??= bounds;
+            }
+            // As in 1.0.1, reserve an overlapping corner only when explicitly
+            // requested. The controller hides this window for every frame.
+            if (expanded && fallback is { } corner) return Show(corner,true);
         }
         preview?.Hide();
         return false;
     }
 
-    internal bool Toggle(ScrollSession session)
+    internal bool Toggle(ScrollSession session,bool aligned)
     {
-        if (ended || target == null) return false;
+        if (!CanShowLive) return false;
+        if (anchored?.IsOpen==true) { enabled=false; anchored.IsOpen=false; return true; }
         if (preview?.IsVisible == true) { enabled = false; preview.Hide(); return true; }
-        enabled = true;
-        Update(session,true);
-        return preview?.IsVisible == true;
+        enabled = expanded = true;
+        Update(session,aligned);
+        return preview?.IsVisible == true || anchored?.IsOpen == true;
     }
 
     internal void Update(ScrollSession session,bool aligned)
     {
-        if (ended || !enabled || target is not { } box) return;
+        if (!CanShowLive || !enabled) return;
+        var box=target ?? region;
         try
         {
             int maxW = (int)((session.Horizontal ? 340 : 188)*scale);
@@ -143,11 +190,21 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             view.Refresh(mini,session,aligned);
             Reposition();
         }
-        catch (Exception) { enabled = false; preview?.Hide(); }
+        catch (Exception) { enabled = false; preview?.Hide(); if (anchored != null) anchored.IsOpen=false; }
     }
 
-    internal void Suspend() { preview?.Hide(); }
-    internal void Resume() { if (view.Ready) Reposition(); }
+    internal void Suspend()
+    {
+        suspended=true;
+        preview?.Hide();
+        if (anchored != null) anchored.IsOpen=false;
+    }
+    internal void Resume()
+    {
+        if (!suspended) return;
+        suspended=false;
+        if (view.Ready) Reposition();
+    }
     public void Dispose()
     {
         if (ended) return;
@@ -155,6 +212,12 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         toolbar.PositionChanged -= Moved;
         ClearShades();
         preview?.Close();
+        if (anchored != null)
+        {
+            anchored.IsOpen=false;
+            anchored.Child=null;
+            portalDock!.Children.Remove(anchored);
+        }
         view.Dispose();
     }
 
@@ -185,7 +248,7 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             if (!aligned) return;
             var current = horizontal ? new Rect(2+area.Width*offset,2,area.Width*span,area.Height) :
                 new Rect(2,2+area.Height*offset,area.Width,area.Height*span);
-            context.DrawRectangle(null,new Pen(Brush.Parse("#23D585"),2),current);
+            context.DrawRectangle(null,new Pen(Brush.Parse("#41D57F"),2),current);
         }
         public void Dispose() { image?.Dispose(); image = null; }
     }

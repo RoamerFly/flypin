@@ -17,15 +17,22 @@ internal sealed record PinSessionSettings(bool RestoreSession, bool ConfirmPinCl
 
     internal static PinSessionSettings Load(string data)
     {
+        PinSessionSettings? current = null;
+        bool hasDoubleClick = false, hasOpacity = false;
         try
         {
             using var input = File.Open(Path.Combine(data, FileName), FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete);
             if (input.Length > 4096) throw new InvalidDataException("贴图会话设置文件过大。");
-            var settings = JsonSerializer.Deserialize<PinSessionSettings>(input, Json)
+            // Early desktop builds wrote only the two session switches. Do not
+            // let optional constructor defaults mask a migrated 1.0.1 choice.
+            using var document = JsonDocument.Parse(input);
+            current = document.RootElement.Deserialize<PinSessionSettings>(Json)
                 ?? throw new InvalidDataException("贴图会话设置为空。");
-            if (settings.PinOpacity is < 20 or > 100) throw new InvalidDataException("贴图不透明度应为 20–100%。");
-            return settings;
+            if (current.PinOpacity is < 20 or > 100) throw new InvalidDataException("贴图不透明度应为 20–100%。");
+            hasDoubleClick = document.RootElement.TryGetProperty(nameof(DoubleClickCloses), out _);
+            hasOpacity = document.RootElement.TryGetProperty(nameof(PinOpacity), out _);
+            if (hasDoubleClick && hasOpacity) return current;
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
@@ -40,8 +47,11 @@ internal sealed record PinSessionSettings(bool RestoreSession, bool ConfirmPinCl
             "false" or "0" => false,
             _ => throw new InvalidDataException("旧版贴图会话设置无法识别。")
         };
-        int opacity = int.TryParse(legacy.Value("PinOpacity"), out var n) && n is >= 20 and <= 100 ? n : 100;
-        return new(Read("RestoreSession", true), Read("ConfirmPinClose", false), Read("DoubleClickPin", true), opacity);
+        int opacity = hasOpacity ? current!.PinOpacity :
+            int.TryParse(legacy.Value("PinOpacity"), out var n) && n is >= 20 and <= 100 ? n : 100;
+        return new(current?.RestoreSession ?? Read("RestoreSession", true),
+            current?.ConfirmPinClose ?? Read("ConfirmPinClose", false),
+            hasDoubleClick ? current!.DoubleClickCloses : Read("DoubleClickPin", true), opacity);
     }
 
     // Migration applies on restart. Reading a staged choice here must never

@@ -154,7 +154,6 @@ public partial class SaveWindow
         }
         EndPinSolo();
         var others = pins.Where(p => p != selected && p.IsVisible).ToArray();
-        if (others.Length == 0) { Report("当前只有这张贴图可见。"); return; }
         if (others.Any(pin => !pin.CanHideForSolo))
         {
             Report("请先完成其他贴图的编辑、对话或实时共享，再单独显示。");

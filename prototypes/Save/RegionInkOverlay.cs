@@ -86,6 +86,14 @@ internal sealed partial class RegionPicker
     private MarkPoint InkPoint(PixelRect box)
     {
         var area = ContentRect();
+        if (ink?.Erasing != null)
+            return new((float)((cursor.X-area.X)*selectionSize.Width/area.Width),
+                (float)((cursor.Y-area.Y)*selectionSize.Height/area.Height));
+        if (ink?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow)
+        {
+            var point = Pixel(cursor);
+            return new(Math.Clamp(point.X, box.X, box.Right-1), Math.Clamp(point.Y, box.Y, box.Bottom-1));
+        }
         return new((float)Math.Clamp((cursor.X - area.X) * selectionSize.Width / area.Width, box.X, box.Right),
             (float)Math.Clamp((cursor.Y - area.Y) * selectionSize.Height / area.Height, box.Y, box.Bottom));
     }
@@ -144,7 +152,14 @@ internal sealed partial class RegionPicker
         else if (ink.Tool is PinTool.Text or PinTool.Watermark) StartText(p, null);
         else
         {
-            if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift)))
+            var bounds = SelectionBounds(box);
+            var mask = ink.Tool == PinTool.Erase ? shape?.Preview(bounds) : null;
+            bool Inside(MarkPoint sample) => sample.X >= box.X && sample.X < box.Right &&
+                sample.Y >= box.Y && sample.Y < box.Bottom &&
+                (mask == null || mask.FillContains(new Point(bounds.X+(sample.X-box.X)*bounds.Width/box.Width,
+                    bounds.Y+(sample.Y-box.Y)*bounds.Height/box.Height)));
+            if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift),
+                ink.Tool == PinTool.Select ? 1 : bounds.Width/box.Width, ink.Tool == PinTool.Erase ? Inside : null))
             {
                 RefreshInk();
                 e.Handled = true;
@@ -254,12 +269,18 @@ internal sealed partial class RegionPicker
         else if (ink.DrawingPath && e.Key == Key.Enter) FinishInkLine();
         else if (ink.DrawingPath && (e.Key == Key.Back ||
                  e.Key == Key.Z && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)) ink.PopNode();
+        else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.Z or Key.Y)
+        {
+            if (ink.Active) CancelInkGesture();
+            if (e.Key == Key.Z) ink.Undo(); else ink.Redo();
+        }
+        else if (e.Key == Key.Z && (e.KeyModifiers & ~KeyModifiers.Shift) is KeyModifiers.Control or KeyModifiers.Meta)
+        {
+            if (ink.Active) CancelInkGesture();
+            ink.Clear();
+        }
         else if (ink.Active) return true;
-        else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key == Key.Z) ink.Undo();
-        else if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 &&
-                 e.Key == Key.Z && e.KeyModifiers.HasFlag(KeyModifiers.Shift)) ink.Clear();
-        else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key == Key.Y) ink.Redo();
-        else if (e.Key is Key.Delete or Key.Back) ink.Delete();
+        else if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Delete or Key.Back) ink.Delete();
         // Arrow keys adjust the capture bounds, even while a mark is selected.
         else return false;
         RefreshInk();
@@ -271,7 +292,7 @@ internal sealed partial class RegionPicker
     private Bitmap RenderInk(PixelRect box, PinMark[] marks)
     {
         if (inkPreview != null && renderedRegion == box && renderedMarks == marks) return inkPreview;
-        var relative = ForDrawing(ink!.InRegion(box, true), box.Size);
+        var relative = ForDrawing(ink!.InRegion(box, ink.ShapeGuide == null), box.Size);
         if (inkPreview?.PixelSize != box.Size) ReleasePreview();
         inkPreview ??= new WriteableBitmap(box.Size, new Vector(96,96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         using var target = inkPreview.Lock();
@@ -311,10 +332,15 @@ internal sealed partial class RegionPicker
     {
         // A grip drag temporarily hides the canvas. Keep marks in screen pixels
         // and redraw the visible portion against the released selection.
-        if (moving == null && ink?.Preview is { Length: > 0 } marks)
+        if (moving == null && ink?.Preview is { Length: > 0 } preview)
         {
             using var clip = dc.PushGeometryClip(outline);
-            dc.DrawImage(RenderInk(box, marks), bounds);
+            var guide = ink.ShapeGuide;
+            var marks = guide == null ? preview : ink.Marks;
+            if (marks.Length > 0) dc.DrawImage(RenderInk(box, marks), bounds);
+            if (guide != null)
+                RegionInk.DrawGuide(dc,guide,p=>new Point(bounds.X+(p.X-box.X)*bounds.Width/box.Width,
+                    bounds.Y+(p.Y-box.Y)*bounds.Height/box.Height),2*bounds.Width/box.Width);
             if (!snapshot && ink.Selected >= 0 && ink.Selected < marks.Length)
             {
                 var points = marks[ink.Selected].SelectionPoints();
@@ -327,6 +353,12 @@ internal sealed partial class RegionPicker
                     foreach (var node in marks[ink.Selected].Points)
                         dc.DrawEllipse(Brushes.White,new Pen(InkAccent,1), Map(node.X,node.Y),3,3);
             }
+        }
+        if (!snapshot && ink?.Erasing is { } sweep)
+        {
+            using var clip = dc.PushGeometryClip(outline);
+            sweep.Draw(dc,p => new Point(bounds.X+(p.X-box.X)*bounds.Width/box.Width,
+                bounds.Y+(p.Y-box.Y)*bounds.Height/box.Height),cursor);
         }
         if (Browsing) return;
         // Masks clip the picture. The eight handles and their connecting

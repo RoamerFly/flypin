@@ -9,13 +9,16 @@ internal sealed class RegionInk(PixelSize size)
 {
     private readonly List<PinMark[]> undo = [], redo = [];
     private readonly List<MarkPoint> stroke = [];
-    private readonly HashSet<int> erased = [];
+    internal EraseStroke? Erasing { get; private set; }
+    private double eraseScale;
+    private Func<MarkPoint,bool>? withinEraseArea;
     private PinMark[]? draft;
     private MarkPoint start, last;
     private int pointLimit;
     private PinTool tool = PinTool.Select;
     private bool duplicate, constrain;
     private int node = -1;
+    private ClassicAppearance defaults = DesktopTheme.Appearance;
     private uint color = DesktopTheme.InkColor;
     private int width = DesktopTheme.BoxWidth;
     private float textSize = DesktopTheme.TextPixels;
@@ -50,6 +53,23 @@ internal sealed class RegionInk(PixelSize size)
     internal PinMark[] Preview => draft ?? Marks;
     internal int Selected { get; private set; } = -1;
     internal bool Active => draft != null;
+    // Workbench.cs PaintGesture: a thin teal guide during drag, then
+    // the configured outline or arrowhead only after the button is up.
+    internal PinMark? ShapeGuide => tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow &&
+        draft != null && draft.Length > Marks.Length ? draft[^1] : null;
+
+    internal static void DrawGuide(Avalonia.Media.DrawingContext dc, PinMark guide,
+        Func<MarkPoint,Point> map, double thickness)
+    {
+        var pen = new Avalonia.Media.Pen(Avalonia.Media.Brushes.Teal,thickness);
+        var a = map(guide.Points[0]);
+        var b = map(guide.Points[^1]);
+        var rect = new Rect(a,b).Normalize();
+        if (guide.Tool == PinTool.Arrow) dc.DrawLine(pen,a,b);
+        else if (guide.Tool == PinTool.Ellipse) dc.DrawEllipse(null,pen,rect.Center,rect.Width/2,rect.Height/2);
+        else dc.DrawRectangle(null,pen,rect);
+    }
+
     internal bool CanUndo => undo.Count != 0;
     internal bool CanRedo => redo.Count != 0;
 
@@ -63,21 +83,35 @@ internal sealed class RegionInk(PixelSize size)
             Selected = -1;
             nodes.Clear();
             tool = value;
-            color = value switch {
-                PinTool.HighlightBox => 0xff55ff7f, PinTool.Cover => 0xff000000,
-                PinTool.Watermark => 0xffffffff, PinTool.Ignore => 0xff4682b4, _ => DesktopTheme.InkColor
-            };
-            width = value switch {
-                PinTool.Pen => DesktopTheme.PenWidth, PinTool.Arrow => DesktopTheme.ArrowWidth,
-                PinTool.Mosaic => DesktopTheme.MosaicSize, _ => DesktopTheme.BoxWidth
-            };
-            textSize = value == PinTool.Number ? 14 : Math.Max(value == PinTool.Watermark ? 20 : 8, DesktopTheme.TextPixels);
+            ReadDefaults();
         }
+    }
+
+    // Preferences can change while the workbench stays open on the same
+    // tool. Apply the new style to the next stroke only, never to a selection.
+    private void ReadDefaults()
+    {
+        defaults = DesktopTheme.Appearance;
+        color = tool switch {
+            PinTool.HighlightBox => 0xff55ff7f, PinTool.Cover => 0xff000000,
+            PinTool.Watermark => 0xffffffff, PinTool.Ignore => 0xff4682b4, _ => DesktopTheme.InkColor
+        };
+        width = tool switch {
+            PinTool.Pen => defaults.PenWidth, PinTool.Arrow => defaults.ArrowWidth,
+            PinTool.Mosaic => defaults.MosaicSize, _ => defaults.BoxWidth
+        };
+        textSize = tool == PinTool.Number ? 14 : Math.Max(tool == PinTool.Watermark ? 20 : 8, defaults.TextPixels);
+    }
+
+    private void RefreshDefaults()
+    {
+        if (tool is not (PinTool.Select or PinTool.Erase) && !Active && !DrawingPath &&
+            defaults != DesktopTheme.Appearance) ReadDefaults();
     }
 
     internal uint Color
     {
-        get => color;
+        get { RefreshDefaults(); return color; }
         set
         {
             color = value | 0xff000000u;
@@ -87,7 +121,7 @@ internal sealed class RegionInk(PixelSize size)
 
     internal int Width
     {
-        get => width;
+        get { RefreshDefaults(); return width; }
         set
         {
             width = Math.Clamp(value, 1, 128);
@@ -95,7 +129,7 @@ internal sealed class RegionInk(PixelSize size)
         }
     }
 
-    internal float TextSize => textSize;
+    internal float TextSize { get { RefreshDefaults(); return textSize; } }
     internal bool CanEditStyle => !Active && Selected >= 0 &&
         Marks[Selected].Tool is not (PinTool.Spotlight or PinTool.Ignore);
 
@@ -115,7 +149,8 @@ internal sealed class RegionInk(PixelSize size)
         if (mark.Label != null) textSize = mark.Label.EffectiveSize;
     }
 
-    internal int Hit(MarkPoint point) => Array.FindLastIndex(Marks, mark => mark.Hit(point, 4));
+    internal int Hit(MarkPoint point, float tolerance = 5) =>
+        Array.FindLastIndex(Marks, mark => mark.Hit(point, tolerance));
 
     private bool Commit(PinMark[] next, int selected = -1)
     {
@@ -151,6 +186,7 @@ internal sealed class RegionInk(PixelSize size)
     {
         if (Active) return false;
         var p = Clamp(point);
+        RefreshDefaults();
         bool water = Tool == PinTool.Watermark;
         var mark = new PinMark(water ? PinTool.Watermark : PinTool.Text, color, width, [p, p])
             { Label = new PinLabel(text, 14, 0, 0, 0, water ? 45 : 100).WithSize(textSize) };
@@ -166,6 +202,7 @@ internal sealed class RegionInk(PixelSize size)
         if (!IsPathTool || Marks.Length >= 4096 || nodes.Count >= 65536 ||
             Marks.Sum(m => m.Points.Length) + nodes.Count >= 262144) return false;
         var p = Clamp(point);
+        RefreshDefaults();
         if (nodes.Count == 0 || nodes[^1] != p) nodes.Add(p);
         return true;
     }
@@ -192,9 +229,11 @@ internal sealed class RegionInk(PixelSize size)
         return result;
     }
 
-    internal bool Begin(MarkPoint point, bool copy = false, bool axis = false)
+    internal bool Begin(MarkPoint point, bool copy = false, bool axis = false,
+        double viewScale = 1, Func<MarkPoint,bool>? contains = null)
     {
         if (Active || Tool is PinTool.Text or PinTool.Watermark || IsPathTool) return false;
+        RefreshDefaults();
         duplicate = copy;
         constrain = axis;
         node = -1;
@@ -209,7 +248,8 @@ internal sealed class RegionInk(PixelSize size)
         Selected = -1;
         if (Tool == PinTool.Select)
         {
-            Selected = Hit(start);
+            var tolerance = (float)Math.Max(1,5/(double.IsFinite(viewScale) && viewScale>0 ? viewScale : 1));
+            Selected = Hit(start,tolerance);
             if (Selected < 0) return false;
             var mark = Marks[Selected];
             color = mark.Color;
@@ -219,7 +259,13 @@ internal sealed class RegionInk(PixelSize size)
             if (mark.Label != null) textSize = mark.Label.EffectiveSize;
         }
         draft = Marks;
-        if (Tool == PinTool.Erase) EraseTo(start);
+        if (Tool == PinTool.Erase)
+        {
+            eraseScale = double.IsFinite(viewScale) && viewScale > 0 ? viewScale : 1;
+            withinEraseArea = contains;
+            Erasing = new EraseStroke(Marks, new Point(start.X,start.Y));
+            EraseTo(start);
+        }
         else if (Tool is PinTool.Pen or PinTool.Highlight) stroke.Add(start);
         else if (Tool == PinTool.Number)
         {
@@ -230,29 +276,30 @@ internal sealed class RegionInk(PixelSize size)
         return true;
     }
 
-    // Hit-test the original stack throughout one gesture so an eraser cannot
-    // accidentally punch through overlapping layers on successive moves.
+    // The 1.0.1 canvas tracks pending hits on the original image. In
+    // particular a covered area must remain covered until the mouse is up.
     private void EraseTo(MarkPoint point)
     {
+        if (Erasing is not { } sweep) return;
         float dx = point.X - last.X, dy = point.Y - last.Y;
-        int steps = Math.Clamp((int)Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy)) / 4), 1, 8192);
-        int before = erased.Count;
+        int steps = (int)Math.Clamp(Math.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))*eraseScale/4), 1, 8192);
+        float tolerance = (float)Math.Max(1.6,EraseStroke.Radius/eraseScale);
         for (int i = 1; i <= steps; i++)
         {
             var sample = new MarkPoint(last.X + dx * i / steps, last.Y + dy * i / steps);
-            int hit = Array.FindLastIndex(Marks, mark => mark.Hit(sample, 8));
-            if (hit >= 0) erased.Add(hit);
+            if (sample.X >= 0 && sample.X < Size.Width && sample.Y >= 0 && sample.Y < Size.Height &&
+                withinEraseArea?.Invoke(sample) != false) sweep.Track(sample,tolerance);
         }
-        if (erased.Count != before) draft = Marks.Where((_, i) => !erased.Contains(i)).ToArray();
+        sweep.Cursor = new Point(point.X,point.Y);
     }
 
     internal bool Move(MarkPoint point)
     {
         if (!Active) return false;
-        var p = Clamp(point);
+        var p = Erasing != null ? point : Clamp(point);
         if (p == last) return false;
         var previous = draft;
-        if (Tool == PinTool.Erase) EraseTo(p);
+        if (Tool == PinTool.Erase) { EraseTo(p); last = p; return true; }
         else if (Tool == PinTool.Select)
         {
             var mark = Marks[Selected];
@@ -279,7 +326,7 @@ internal sealed class RegionInk(PixelSize size)
             else
             {
                 int min = Tool == PinTool.Magnify ? 2 : 1;
-                bool area = Tool is not (PinTool.Arrow or PinTool.Polyline);
+                bool area = Tool is not (PinTool.Arrow or PinTool.Polyline or PinTool.Box or PinTool.Ellipse);
                 if (p == start || area && (Math.Abs((int)p.X - (int)start.X) < min ||
                                            Math.Abs((int)p.Y - (int)start.Y) < min))
                 {
@@ -301,6 +348,8 @@ internal sealed class RegionInk(PixelSize size)
         if (!Active) return false;
         Move(point);
         var next = Preview;
+        if (Erasing is { Hits.Count: > 0 } sweep)
+            next = Marks.Where((_,i) => !sweep.Hits.Contains(i)).ToArray();
         if (Tool is PinTool.Pen or PinTool.Highlight && stroke.Count == 1)
             next = [.. Marks, new PinMark(Tool, color, width, [start, start])];
         ResetGesture();
@@ -311,7 +360,8 @@ internal sealed class RegionInk(PixelSize size)
     {
         draft = null;
         stroke.Clear();
-        erased.Clear();
+        Erasing = null;
+        withinEraseArea = null;
     }
 
     internal bool Cancel()

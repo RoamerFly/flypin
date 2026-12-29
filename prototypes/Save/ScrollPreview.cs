@@ -252,6 +252,9 @@ public partial class SaveWindow
 
     private async Task<string?> ChooseScrollFile(Window owner, string extension, CancellationToken token)
     {
+#if CLASSIC_NATIVE
+        if (scrollFileFixture is { } pick) return pick(extension);
+#endif
         string title = extension == ".pdf" ? "保存分页 PDF" : "保存长截图";
         string name = $"FlyPin_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}{extension}";
         string? initial = await FolderAvailable(CurrentFolder, 500, token) ? CurrentFolder : null;

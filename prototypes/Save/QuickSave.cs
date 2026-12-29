@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using SkiaSharp;
+using Tmds.DBus.Protocol;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -19,11 +20,39 @@ public partial class SaveWindow
         RevealQuickFile(path);
     }
 
-    private void RevealQuickFile(string path)
+    // Opening the folder alone loses the saved item among similarly named captures.
+    private static MessageBuffer FileSelection(DBusConnection bus, string path)
+    {
+        const string name = "org.freedesktop.FileManager1";
+        using var writer = bus.GetMessageWriter();
+        writer.WriteMethodCallHeader(name,"/org/freedesktop/FileManager1",name,"ShowItems","ass");
+        writer.WriteArray(new[] { new Uri(path).AbsoluteUri });
+        writer.WriteString("");
+        return writer.CreateMessage();
+    }
+
+    private static async Task<bool> SelectLinuxFile(string path)
+    {
+        if (DBusAddress.Session is not { } address) return false;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var bus = new DBusConnection(address);
+            await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
+            await bus.CallMethodAsync(FileSelection(bus, path)).WaitAsync(timeout.Token);
+            return true;
+        }
+        catch (Exception) { return false; } // desktops without FileManager1 still allow xdg-open
+    }
+
+    private async void RevealQuickFile(string path)
     {
         try
         {
             if (!File.Exists(path)) throw new IOException("文件已移动或删除。");
+#if CLASSIC_NATIVE
+            if (testRevealFile != null) { testRevealFile(path); return; }
+#endif
             var info = new System.Diagnostics.ProcessStartInfo { UseShellExecute = false };
             if (OperatingSystem.IsWindows())
             {
@@ -39,6 +68,7 @@ public partial class SaveWindow
             }
             else
             {
+                if (await SelectLinuxFile(path) || closed) return;
                 info.FileName = "xdg-open";
                 info.ArgumentList.Add(Path.GetDirectoryName(path)!);
             }
@@ -203,12 +233,31 @@ public partial class SaveWindow
         throw new IOException("同名文件过多，请修改快速保存模板。");
     }
 
+    private bool preparingQuickSheet;
+
     private async void QuickEditor(object? sender,RoutedEventArgs e)
     {
         if (source == null || !Save.IsEnabled || capturing || savingImage || !IsEnabled ||
+            preparingQuickSheet || editingInk || loadingImage || boardText != null || board?.Active == true ||
             OwnedWindows.Any(w => w.IsVisible)) return;
         try
         {
+            // Review.Sheet() in 1.0.1 saves both views, their masks and the
+            // caption. The source alone contains only the annotated baseline.
+            if (workbench && workbenchAfter != null)
+            {
+                preparingQuickSheet = true;
+                try
+                {
+                    var png = (await BuildFeedback(1)).Image ?? throw new IOException("无法生成对照图。");
+                    using var sheet = SKBitmap.Decode(png) ?? throw new IOException("无法读取对照图。");
+                    if (closed || capturing || savingImage || !IsEnabled) return;
+                    currentArchive?.Save(ArchiveTrigger.Save, sheet);
+                    await QuickWrite(this,sheet,new(sheet.Width,sheet.Height,0,"",92,false,true));
+                }
+                finally { preparingQuickSheet = false; }
+                return;
+            }
             var (w,h) = OutputSize();
             using var copy = source.Copy() ?? throw new IOException("无法复制当前图片。");
             ArchiveCurrent(ArchiveTrigger.Save);
