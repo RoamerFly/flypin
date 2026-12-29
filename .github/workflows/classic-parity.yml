@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.51'
+  FLYPIN_VERSION: '0.0.52'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,17 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters'
+            mac: 'table-ruled table-unruled table-merged'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters scroll-placement'
-            lesson: 'denied ended'
+            mac: 'table-ruled table-unruled table-merged'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters'
-            wayland: 'table-direct table-suffix pin-freeze tray-layout tray-active recording-filters'
+            x11: 'table-ruled table-unruled table-merged'
+            wayland: 'table-ruled table-unruled table-merged'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -116,6 +115,25 @@ jobs:
           tar -xzf "artifacts/ci-desktop/linux-x64/FlyPin-$FLYPIN_VERSION-linux-x64.tar.gz" --no-same-owner -C "$here" --strip-components=1 flypin/env/recorder flypin/env/bin
           test -x "$here/env/bin/ffmpeg"
           test -x "$here/env/bin/flypin-capture-guard"
+      - name: Stage the packaged OCR engine for table recognition
+        if: matrix.package && (contains(matrix.mac, 'table-ruled') || contains(matrix.x11, 'table-ruled') || contains(matrix.wayland, 'table-ruled') || matrix.table_ocr)
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          archive="artifacts/ci-desktop/$RID/FlyPin-$FLYPIN_VERSION-$RID"
+          mkdir -p "$here/env/bin"
+          if [[ "$RID" == linux-x64 ]]; then
+            tar -xzf "$archive.tar.gz" --no-same-owner -C "$here" --strip-components=1 flypin/env/bin/node flypin/env/ocr
+          else
+            stage=$(mktemp -d "$RUNNER_TEMP/ocr.XXXXXXXX")
+            prefix=FlyPin.app/Contents/MacOS/env
+            unzip -oq "$archive.zip" "$prefix/bin/node" "$prefix/ocr/*" -d "$stage"
+            cp -R "$stage/$prefix/ocr" "$here/env/"
+            cp "$stage/$prefix/bin/node" "$here/env/bin/"
+            chmod 755 "$here/env/bin/node"
+          fi
+          test -x "$here/env/bin/node"
+          test -s "$here/env/ocr/ocr.cjs"
+          echo "FLYPIN_TABLE_FIXTURES=$PWD/tests/fixtures/ocr" >> "$GITHUB_ENV"
       - name: Use the bundled encoder for synthetic clip editing
         if: matrix.package && (contains(matrix.mac, 'clip-') || ((contains(matrix.wayland, 'clip-') || contains(matrix.x11, 'clip-')) && !contains(matrix.x11, 'origin-x-')))
         run: |

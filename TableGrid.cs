@@ -114,6 +114,21 @@ internal static partial class TableGrid
                     horizontal[y, x] = !inferMerges || !Missing(ink, true, rows[y+1], cols[x], cols[x+1]);
             }
 
+        if (inferMerges)
+        {
+            // Letter strokes can support one another in HasSegment before the
+            // perpendicular candidates are filtered. A divider missing in every
+            // final interval would add a phantom row/column of merged cells.
+            var keptRows = rows.Where((line, i) => i == 0 || i == height ||
+                Enumerable.Range(0, width).Any(x => horizontal[i-1, x])).ToList();
+            var keptCols = cols.Where((line, i) => i == 0 || i == width ||
+                Enumerable.Range(0, height).Any(y => vertical[y, i-1])).ToList();
+            // Re-evaluate crossing segments over the enlarged intervals. Each
+            // pass removes at least one internal line and keeps both borders.
+            if (keptRows.Count != rows.Count || keptCols.Count != cols.Count)
+                return Ruled(ink, keptRows, keptCols);
+        }
+
         var seen = new bool[height, width];
         var merges = new List<Rectangle>();
         for (int y = 0; y < height; y++)

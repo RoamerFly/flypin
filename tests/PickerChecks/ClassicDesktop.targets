@@ -91,6 +91,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)TableEntryCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TrayGroupsCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ClipPickerCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TableLayoutCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />

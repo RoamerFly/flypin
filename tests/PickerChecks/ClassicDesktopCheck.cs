@@ -129,6 +129,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "table-entry" => host.CheckTableEntry(app),
                     "tray-groups" => host.CheckTrayGroups(app),
                     "clip-picker" => host.CheckClipPicker(app),
+                    "table-layout" => host.CheckTableLayout(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),
