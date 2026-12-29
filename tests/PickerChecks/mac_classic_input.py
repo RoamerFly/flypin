@@ -1,0 +1,65 @@
+"""Mac-only CI. Each case uses a new app, empty profile and native pasteboard peer."""
+import os
+from pathlib import Path
+import platform
+import subprocess as sp
+import sys
+import tempfile
+
+
+CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation")
+
+
+def main(rid, *requested):
+    if (sys.platform != "darwin" or os.geteuid() == 0 or
+            os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or
+            rid != {"arm64": "osx-arm64", "x86_64": "osx-x64"}.get(platform.machine()) or
+            sp.run(["sysctl", "-in", "sysctl.proc_translated"], stdout=sp.PIPE).stdout.strip() == b"1"):
+        raise SystemExit("Native GitHub-hosted Mac required")
+    cases = requested or CASES
+    if len(cases) != len(set(cases)) or not set(cases) <= set(CASES):
+        raise SystemExit("Unknown or repeated case")
+    root = Path(__file__).resolve().parents[2]
+    os.chdir(root)
+    evidence = root / "artifacts/parity" / rid
+    evidence.mkdir(parents=True, exist_ok=True)
+    revision = sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    summary = [f"{revision} {rid} {platform.machine()} macOS {platform.mac_ver()[0]}"]
+    failed = []
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+        work = Path(tmp)
+        peer = work / "peer"
+        sp.run(["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "Foundation",
+                "tests/PickerChecks/mac_input_peer.m", "-o", peer], check=True, timeout=90)
+        sp.run(["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "--artifacts-path", work / "checks",
+                "-c", "Release", "-p:NuGetAudit=false",
+                f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/MacClassicInput.targets"],
+               check=True, timeout=240)
+        target = work / "checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
+        for name in cases:
+            proof = evidence / ("mac-" + name)
+            try:
+                result = sp.run(["dotnet", target, name, proof, peer], timeout=45)
+                lines = (proof / "checks.txt").read_text(encoding="utf-8").splitlines()
+                if result.returncode or lines[-1:] != ["PASS"]:
+                    raise RuntimeError(f"exit {result.returncode}, checks={len(lines)}")
+            except (OSError, RuntimeError, sp.TimeoutExpired) as exc:
+                error = proof / "error.txt"
+                reason = str(exc)
+                if error.is_file():
+                    reason = error.read_text(encoding="utf-8").splitlines()[0]
+                failed.append(name)
+                summary.append(f"{name} FAIL {reason}")
+                print(f"::error title={rid} {name}::{reason[:500].replace('%','%25')}")
+            else:
+                summary.append(f"{name} PASS " + " | ".join(lines[:-1]))
+                print(summary[-1])
+            (evidence / "mac-input.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+    passed = [name for name in cases if name not in failed]
+    print(f"::notice title={rid} Mac input::{len(passed)}/{len(cases)} " + " ".join(passed))
+    if failed:
+        raise SystemExit("Failed: " + ", ".join(failed))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
