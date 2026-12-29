@@ -173,6 +173,7 @@ public partial class QuestionWindow
             if (!await Confirm(this, "移除首条", $"移除这条问题和 {first.Images.Length} 张图片？\n{first.Summary}", "移除") || closed) return;
             queue.Dequeue().Release();
             retryHead = false;
+            Transcript.ClearFailure();
             DisplayTurn("");
             RefreshActions();
             Status.Text = queue.Count > 0 ? "已移除首条，点击继续发送剩余问题。" : "已移除首条，草稿保留。";
@@ -225,7 +226,7 @@ public partial class QuestionWindow
             if (!success)
             {
                 DisplayTurn("");
-                Transcript.ShowError(Status.Text ?? "未能完成回答。");
+                if (page!=pages.Count-1) ShowPage(pages.Count-1,true);
                 retryHead = true;
                 if (!turn.Capture && queue.Count == 1 && pending.Count == 0 && string.IsNullOrEmpty(Draft.Text) && !selecting &&
                     turn.Instructions == instructions)
@@ -358,16 +359,20 @@ public partial class QuestionWindow
         // A failed retry that received no text must not erase the previous fragment.
         if (!closed)
         {
+            string? excerpt=null;
             try
             {
                 string? text = reply ?? progress.ReadChanges(includeDisplayed: true);
                 if (!string.IsNullOrWhiteSpace(text))
                 {
+                    // A complete fragment remains available in the paged reader.
+                    excerpt=text.Length>PageSize ? text[..PageEnd(text,0)]+"…" : text;
                     interruptedReply = (turn.Summary, text);
                     InterruptedReply.IsVisible = true;
                 }
             }
             catch (OutOfMemoryException) { Status.Text += " 内存不足，未能保留回答片段。"; }
+            Transcript.RememberFailure(turn.Prompt,excerpt,Status.Text ?? "未能完成回答。");
         }
         return false;
     }

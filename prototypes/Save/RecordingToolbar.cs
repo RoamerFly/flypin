@@ -41,7 +41,7 @@ internal static class RecordingToolbar
         bool monitor = cast?.HideRecordingControls == true;
         bool compact = monitor || cast == null && placement == null;
         var position = placement ?? area.Position;
-        GlobalShortcut? pauseKey = null;
+        IDisposable? pauseKey = null;
         bool hasAudio = cast != null ? RecordingHost.PortalAudio :
             !RecordingHost.Fixture ? OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || RecordingHost.LocalAudio :
             Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
@@ -268,7 +268,7 @@ internal static class RecordingToolbar
                         else if (recording) Handle(false);
                     };
                 }
-                else pauseKey = GlobalShortcut.RegisterRecordingPause(bar, () => {
+                else pauseKey = owner.UseRecordingPause(bar, () => {
                     if (busy && !recording) pauseRequested = true;
                     else if (recording) Handle(false);
                 });

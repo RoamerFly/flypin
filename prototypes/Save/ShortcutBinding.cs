@@ -74,7 +74,6 @@ internal readonly record struct ShortcutBinding(string Key, uint Mods)
         _ = binding.Codes;
         if ((mods & 11) == 0 && key.Length == 1)
             throw new InvalidDataException("字母或数字需要配合 Ctrl、Alt 或系统键。");
-        if (mods == 0 && key == "F8") throw new InvalidDataException("F8 用于录屏暂停，请更换快捷键。");
         return binding;
     }
 

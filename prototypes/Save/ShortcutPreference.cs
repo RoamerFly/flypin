@@ -101,9 +101,10 @@ public partial class SaveWindow
         ? (x11Fullscreen ??= new X11Fullscreen()).IsActive()
         : ForegroundFullscreen.IsActive());
 
-    private void ReleaseBindings()
+    private void ReleaseBindings(bool keepRecordingPause = false)
     {
-        foreach (var item in registered.Values) item.Dispose();
+        if (!keepRecordingPause) recordingPause?.Release(shutdown:true);
+        foreach (var item in registered.Values) ReleaseOrdinaryBinding(item);
         registered.Clear();
     }
 
@@ -136,6 +137,7 @@ public partial class SaveWindow
     // is already registered. Detached editors can still use the saved keys.
     private bool TryLocalShortcut(Avalonia.Input.KeyEventArgs e)
     {
+        if (recordingPause != null && RecordingF8.Matches(e)) return true;
         if (closed || EditingShortcut) return false;
         if (!shortcutProfileRead && bindings.Count == 0) ReadShortcutProfile();
         foreach (var (key, index) in bindings)
@@ -174,10 +176,18 @@ public partial class SaveWindow
 
     private GlobalShortcut RegisterBinding(ShortcutBinding key)
     {
+        // Re-enabling hotkeys or editing a profile while recording must not
+        // request a second native grab for the recorder's pause key.
+        if (key == RecordingF8 && recordingPause != null) return recordingPause.Native;
         GlobalShortcut? registration = null;
         registration = bindShortcut(this,key,() => {
-            if (closed || registration == null || registered.GetValueOrDefault(key) != registration ||
-                !bindings.TryGetValue(key,out int action)) return;
+            if (closed || registration == null) return;
+            if (recordingPause is { } active && active.Native == registration)
+            {
+                active.Press();
+                return;
+            }
+            if (registered.GetValueOrDefault(key) != registration || !bindings.TryGetValue(key,out int action)) return;
             if (EditingShortcut) return;
             if (ShouldPause) { RefreshShortcut(); return; }
             InvokeShortcut(action);
@@ -211,7 +221,7 @@ public partial class SaveWindow
             ShortcutProfile.Write(Portable.Data,values);
             foreach (var key in registered.Keys.Except(next.Keys).ToArray())
             {
-                registered[key].Dispose();
+                ReleaseOrdinaryBinding(registered[key]);
                 registered.Remove(key);
             }
             bindings = next;
@@ -220,7 +230,7 @@ public partial class SaveWindow
             retryAt = 0;
             RefreshShortcut();
         }
-        finally { foreach (var item in staged.Values) item.Dispose(); }
+        finally { foreach (var item in staged.Values) ReleaseOrdinaryBinding(item); }
     }
 
     private string RetryShortcuts()
@@ -281,7 +291,7 @@ public partial class SaveWindow
     {
         if (!enabled || paused)
         {
-            ReleaseBindings();
+            ReleaseBindings(keepRecordingPause:true);
             retryAt = 0;
             return false;
         }

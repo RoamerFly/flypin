@@ -17,9 +17,10 @@ internal static class ShortcutChecks
         if (profile.Count != 5 || profile[new ShortcutBinding("2",2)] != 1 ||
             ShortcutBinding.Parse("shift + CONTROL + y") != ShortcutBinding.Parse("Ctrl+Shift+Y") ||
             ShortcutBinding.Parse("Alt+1")!.Value.Codes != (49u,18u,49u) ||
+            ShortcutBinding.Parse("F8")!.Value.Codes != (0x77u,0x64u,0xffc5u) ||
             ShortcutBinding.Parse("Ctrl+F12")!.Value.Codes != (123u,111u,0xffc9u))
             throw new IOException("Shortcut mapping changed");
-        foreach (var chord in new[] { "F8","Ctrl+","Shift+Shift+F2","Ctrl+1+2","Ctrl+F31","Alt","B" })
+        foreach (var chord in new[] { "Ctrl+","Shift+Shift+F2","Ctrl+1+2","Ctrl+F31","Alt","B" })
         {
             try { ShortcutBinding.Parse(chord); throw new IOException("Accepted invalid shortcut "+chord); }
             catch (InvalidDataException) { }

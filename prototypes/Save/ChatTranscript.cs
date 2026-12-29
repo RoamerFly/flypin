@@ -17,6 +17,11 @@ public sealed class ChatTranscript : ScrollViewer
     private readonly List<Bitmap> pictures = [];
     private Part? question;
     private Part? answer;
+    // Uncommitted display only. No failed turn or fragment enters the copyable
+    // pages, the model history or the list of completed exchanges.
+    private sealed record Failure(Part Question,string Prompt,string Caption,string? Excerpt,string Error);
+    private Failure? failure;
+    internal bool HasFailure => failure!=null;
     private long committedLength, visibleStart = -1;
     private bool scrollScheduled;
     private bool following=true;
@@ -49,6 +54,7 @@ public sealed class ChatTranscript : ScrollViewer
 
     internal void Begin(string heading, string prompt, IEnumerable<Bitmap>? thumbnails)
     {
+        ClearFailure();
         following=true;
         var images=(thumbnails ?? []).Select(thumbnail=>
         {
@@ -77,6 +83,7 @@ public sealed class ChatTranscript : ScrollViewer
 
     internal void Reset()
     {
+        failure=null;
         committed.Clear();
         committedLength = 0;
         following=true;
@@ -93,7 +100,29 @@ public sealed class ChatTranscript : ScrollViewer
         pictures.Clear();
     }
 
-    internal void ShowText(string text, long start, bool follow)
+    internal void RememberFailure(string prompt,string? excerpt,string error)
+    {
+        if (question==null || answer==null) return;
+        failure=new Failure(question,prompt,answer.Caption,excerpt,error);
+        visibleStart=-1;
+    }
+
+    internal void ClearFailure()
+    {
+        if (failure==null) return;
+        failure=null;
+        visibleStart=-1;
+    }
+
+    internal bool ForgetExcerpt()
+    {
+        if (failure?.Excerpt==null) return false;
+        failure=failure with { Excerpt=null };
+        visibleStart=-1;
+        return true;
+    }
+
+    internal void ShowText(string text, long start, bool follow, bool lastPage)
     {
         bool changedPage=visibleStart!=start;
         if (changedPage || text != Text)
@@ -112,6 +141,12 @@ public sealed class ChatTranscript : ScrollViewer
                 RenderPart(committed[i], start);
             if (question != null) RenderPart(question, start);
             if (answer != null) RenderPart(answer, start);
+            if (lastPage && failure is { } failed)
+            {
+                AddBubble(failed.Question.Caption,failed.Prompt,failed.Question.Pictures,true,false);
+                if (failed.Excerpt!=null) AddBubble(failed.Caption+"（未完成）",failed.Excerpt,[],false,false);
+                ShowError(failed.Error);
+            }
         }
         if (!follow) { following=false; if (changedPage) Offset=default; return; }
         if (following) ScheduleLatest();
@@ -120,7 +155,6 @@ public sealed class ChatTranscript : ScrollViewer
     internal void ShowError(string text)
     {
         AddBubble("发送失败 · 可重试",text,[],false,true);
-        visibleStart = -1;
         FollowLatest();
     }
 

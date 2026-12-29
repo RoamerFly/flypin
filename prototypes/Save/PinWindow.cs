@@ -435,6 +435,7 @@ internal sealed partial class PinWindow : Window
         WindowState = WindowState.Normal;
         if (!wayland || !wasPassing) Center(index);
         Show();
+        ResumeSoloTools();
         GroupHidden=false;
         SaveLayout();
         Activate();

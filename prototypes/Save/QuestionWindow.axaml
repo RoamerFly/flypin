@@ -47,13 +47,14 @@
         </Border>
       </Grid>
     </Grid>
-    <Grid Grid.Row="1" Margin="3,0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+    <!-- Keep the queue actions anchored when a partial answer becomes available. -->
+    <Grid Grid.Row="1" Margin="3,0" ColumnDefinitions="Auto,*,88,Auto,Auto" ColumnSpacing="6">
       <Button x:Name="Rules" Content="统一要求" Click="EditInstructions" Background="Transparent" BorderThickness="0"
               Foreground="{DynamicResource FlyPinMint}" Padding="4,0" ToolTip.Tip="管理统一要求"/>
       <TextBlock Grid.Column="1" x:Name="QueueInfo" Foreground="{DynamicResource FlyPinMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-      <Button Grid.Column="2" x:Name="Skip" Click="SkipFirst" IsVisible="False">移除首条</Button>
-      <Button Grid.Column="3" x:Name="Enqueue" Click="QueueDraft" IsVisible="False">排队</Button>
-      <Button Grid.Column="4" x:Name="InterruptedReply" IsVisible="False" Click="ShowInterruptedReply" ToolTip.Tip="仅本窗口保留上一次中断的回答">未完成回答</Button>
+      <Button Grid.Column="3" x:Name="Skip" Click="SkipFirst" IsVisible="False">移除首条</Button>
+      <Button Grid.Column="4" x:Name="Enqueue" Click="QueueDraft" IsVisible="False">排队</Button>
+      <Button Grid.Column="2" x:Name="InterruptedReply" IsVisible="False" Click="ShowInterruptedReply" ToolTip.Tip="仅本窗口保留上一次中断的回答">未完成回答</Button>
     </Grid>
     <TextBox Grid.Row="2" x:Name="SharedRules" Margin="3" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="4000"
              ToolTip.Tip="每次提问都要遵循的要求" AutomationProperties.Name="统一要求"/>

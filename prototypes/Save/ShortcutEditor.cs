@@ -20,7 +20,7 @@ public partial class SaveWindow
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var panel = new StackPanel { Margin = new(24), Spacing = 12 };
         var fields = new List<TextBox>();
-        panel.Children.Add(new TextBlock { Text = "留空取消绑定。示例  Ctrl+Shift+A、Alt+1、F6。F8 留给录屏。", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "留空取消绑定。示例  Ctrl+Shift+A、Alt+1、F6。录屏控制条隐藏时，F8 临时用于暂停录制。", TextWrapping = TextWrapping.Wrap });
         for (int i = 0; i < ShortcutProfile.Labels.Length; i++)
         {
             var label = ShortcutProfile.Labels[i];

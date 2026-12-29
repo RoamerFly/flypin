@@ -17,6 +17,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)ResetPreferenceCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ControlStateCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ConnectionPresetCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)QuestionBoundaryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordingShortcutCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)InterruptedAnswerCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinBusyCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PreferenceLayoutCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionLayoutCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PreferenceRestartCase.cs" />

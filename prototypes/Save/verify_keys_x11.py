@@ -69,7 +69,7 @@ process = start()
 try:
     capture("F6")
     key(target,"alt+1")
-    key(wait("自定义 / 延时截图"),"Escape")
+    key(wait("自定义截图"),"Escape")
     wait("保存图片")
     key(target,"ctrl+shift+y")
     wait("选择截图区域")
@@ -111,7 +111,7 @@ try:
     if os.environ.get("KEYSHOT"):
         _,w,h,x,y = ui.window("全局快捷键")
         ui.grab_area(x,y,w,h).save(os.environ["KEYSHOT"])
-    for rejected in ("F8","Ctrl+2","Ctrl+Ctrl+Q"):
+    for rejected in ("Ctrl+2","Ctrl+Ctrl+Q"):
         change(dialog,rejected)
         assert wait("全局快捷键") == dialog and not profile.exists()
     f7 = ui.x.XKeysymToKeycode(ui.d,0xffc4)
@@ -143,13 +143,13 @@ try:
     ui.flush(.9)
     absent("选择截图区域")
     capture("F7")
-    print("PASS reserved, duplicate and occupied chords rejected, old registration retained, successful rebind")
+    print("PASS duplicate and occupied chords rejected, old registration retained, successful rebind")
     stop()
     ui.x.XGrabKey(ui.d,f7,0,root,0,1,1)
     ui.flush()
     process = start()
     key(target,"alt+1")
-    key(wait("自定义 / 延时截图"),"Escape")
+    key(wait("自定义截图"),"Escape")
     ui.x.XUngrabKey(ui.d,f7,0,root)
     ui.flush(2.8)
     capture("F7")

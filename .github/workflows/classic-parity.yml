@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.41'
+  FLYPIN_VERSION: '0.0.42'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: macos-15
             package: true
-            mac: 'reset-preference transfer-fields transfer-malformed transfer-days transfer-reserved control-alignment control-update control-day control-night connection-settings connection-chat connection-verify connection-reset'
+            mac: 'boundary-context boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'reset-preference transfer-fields transfer-malformed transfer-days transfer-reserved control-alignment control-update control-day control-night connection-settings connection-chat connection-verify connection-reset'
+            mac: 'boundary-context boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'reset-preference transfer-fields transfer-malformed transfer-days transfer-reserved control-alignment control-update control-day control-night connection-settings connection-chat connection-verify connection-reset'
-            wayland: 'reset-preference transfer-fields transfer-malformed transfer-days transfer-reserved control-alignment control-update control-day control-night connection-settings connection-chat connection-verify connection-reset'
+            x11: 'boundary-context boundary-suffix boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
+            wayland: 'boundary-context boundary-suffix boundary-ordinary boundary-stream boundary-stop boundary-exit recording-f8-manual recording-f8-own recording-f8-temporary recording-f8-conflict interrupted-layout interrupted-retry busy-ink busy-drag busy-dialog busy-live transfer-f8'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -61,6 +61,9 @@ jobs:
           else
             bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
           fi
+      - name: Compare the two finished archives with their offline notices
+        if: matrix.package
+        run: python3 -Bu tests/PickerChecks/verify_archive_notices.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID"
       - name: Prepare isolated X11 keyboard and clipboard
         if: always() && !cancelled() && runner.os == 'Linux'
         run: |

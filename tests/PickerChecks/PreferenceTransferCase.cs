@@ -127,19 +127,14 @@ public partial class SaveWindow
                     Check(true,$"F10-14 {broken.Length} invalid files rejected with original disk and draft unchanged");
                     break;
 
-                case "reserved":
-                    byte[] reservedBefore = ExportDraft();
-                    try
-                    {
-                        await Import(SamplePreferences.Replace("Ctrl+F8","F8"));
-                        throw new InvalidOperationException("Expected conflict with recording");
-                    }
-                    catch (InvalidDataException error) when (error.Message.Contains("F8"))
-                    {
-                        Check(reservedBefore.SequenceEqual(ExportDraft()) && !Directory.EnumerateFileSystemEntries(Data).Any(),
-                            "F10-14 bare F8 conflicts with recording, rejection preserves all fields");
-                    }
+                case "f8":
+                    await Import(SamplePreferences.Replace("Ctrl+F8","F8"));
+                    Check(draft.Keys.SequenceEqual(new[]{"F6","Ctrl+7","Alt+8","Ctrl+9","","F8"}) &&
+                        XElement.Load(new MemoryStream(ExportDraft())).Element("CopyKey")?.Value=="F8" &&
+                        !Directory.EnumerateFileSystemEntries(Data).Any(),
+                        "F10-14 1.0.1 standalone F8 survives the XML draft and export with original five siblings");
                     break;
+
                 case "days":
                     await Import("<Preferences><Delay>9</Delay><AutoCleanDays>41</AutoCleanDays><AutoClean>false</AutoClean></Preferences>");
                     draft.Archive.Store();

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 
 namespace FlyPin.Desktop;
 
@@ -14,9 +15,41 @@ internal sealed partial class PinWindow
     private readonly MenuItem solo = new() { Header = "隐藏其他贴图", InputGesture = new KeyGesture(Key.V),
         ToggleType = MenuItemToggleType.CheckBox };
     private readonly MenuItem groupsItem = new() { Header = "移动到贴图组" };
-    internal bool CanHideForSolo => !IsLive && !waitingForLive && !Editing && cropping == null &&
-        IsEnabled && !OwnedWindows.Any(w => w.IsVisible);
+    // Persistent tray hiding cannot suspend an editor. V may temporarily
+    // hide it between gestures, but never strand a dialog or a live stream.
+    private bool resumeSoloPalette;
+    internal bool CanHideForSolo => !Editing && !resumeSoloPalette && exitBar?.IsVisible != true && CanSuspendForSolo;
+    internal bool CanSuspendForSolo => !exiting && IsEnabled && !editingForSave &&
+        !IsLive && !waitingForLive && !confirmingDiscard && !askingClose && pen == null && cropping == null &&
+        resizing == null && paletteGripOrigin == null && dragOffset == null &&
+        Content is not Border { ContextMenu.IsOpen: true } && !OwnedWindows.Any(w => w.IsVisible && w != exitBar) &&
+        !(palette is { IsOpen: true, Child: { } bar } && bar.GetVisualDescendants().OfType<Control>()
+            .Any(c => c.ContextMenu?.IsOpen == true || c is ComboBox { IsDropDownOpen: true }));
     internal void SetSoloAction(bool active) => solo.IsChecked = active;
+
+    internal void SuspendForSolo()
+    {
+        resumeSoloPalette = palette?.IsOpen == true;
+        try
+        {
+            // EditInk(false) would clear the selected mark, polyline and offsets.
+            if (resumeSoloPalette) palette!.IsOpen = false;
+            exitBar?.Hide();
+            Hide();
+        }
+        catch
+        {
+            if (IsVisible) ResumeSoloTools();
+            throw;
+        }
+    }
+
+    private void ResumeSoloTools()
+    {
+        if (!resumeSoloPalette || exiting || !IsVisible) return;
+        palette!.IsOpen = true;
+        resumeSoloPalette = false;
+    }
 
     private void PopulateGroups()
     {
@@ -70,6 +103,7 @@ internal sealed partial class PinWindow
         Show();
         CheckWorkArea(index);
         if (!IsHitTestVisible) PinInput.SetPassThrough(this, true);
+        ResumeSoloTools();
     }
     internal string GroupTitle => (paths!=null ? "文件" : original!=null ? "文字" :
         animation!=null ? "动图" : "图片") + $"  {SnapshotSize.Width} × {SnapshotSize.Height}" +
@@ -93,7 +127,8 @@ internal sealed partial class PinWindow
         else
         {
             StopLive();
-            if (Editing) EditInk(false);
+            if (Editing || resumeSoloPalette) EditInk(false);
+            resumeSoloPalette = false;
             CancelCrop();
             Hide();
         }
@@ -145,6 +180,9 @@ public partial class SaveWindow
 
     internal void TogglePinSolo(PinWindow selected)
     {
+        // A checkable menu item toggles before Click. Keep the check in sync
+        // even when a busy peer prevents this request from taking effect.
+        selected.SetSoloAction(soloPin == selected);
         if (closed || !pins.Contains(selected) || !selected.IsVisible || !selected.IsEnabled) return;
         if (soloPin == selected)
         {
@@ -154,9 +192,9 @@ public partial class SaveWindow
         }
         EndPinSolo();
         var others = pins.Where(p => p != selected && p.IsVisible).ToArray();
-        if (others.Any(pin => !pin.CanHideForSolo))
+        if (others.Any(pin => !pin.CanSuspendForSolo))
         {
-            Report("请先完成其他贴图的编辑、对话或实时共享，再单独显示。");
+            Report("请先结束其他贴图的拖动、对话或实时共享，再单独显示。");
             return;
         }
         try
@@ -166,7 +204,7 @@ public partial class SaveWindow
             foreach (var other in others)
             {
                 soloHidden.Add(other);
-                other.Hide();
+                other.SuspendForSolo();
             }
             refreshGroups?.Invoke();
             Report("已单独显示。再按 V 恢复此前可见的贴图。");

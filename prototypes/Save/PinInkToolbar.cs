@@ -10,6 +10,7 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class PinWindow
 {
+    private PixelPoint? paletteGripOrigin;
     private static readonly Dictionary<PinTool,(string Name,string Icon)> InkIcons = new()
     {
         [PinTool.Select] = ("选择标注", "M3 2 L20 11 L12 13 L10 21 Z M12 13 L18 20"),
@@ -69,13 +70,12 @@ internal sealed partial class PinWindow
         }
         var grip = Icon("拖动工具栏", "M8 5 h.5 M14 5 h.5 M8 11 h.5 M14 11 h.5 M8 17 h.5 M14 17 h.5",()=>{},22);
         grip.Cursor = new Cursor(StandardCursorType.SizeAll);
-        PixelPoint? origin = null;
         PixelPoint corner = default;
         double startX = 0,startY = 0;
         grip.AddHandler(PointerPressedEvent,(_,e) =>
         {
             if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
-            origin = grip.PointToScreen(e.GetPosition(grip));
+            paletteGripOrigin = grip.PointToScreen(e.GetPosition(grip));
             corner = box.PointToScreen(default);
             startX = palette!.HorizontalOffset;
             startY = palette.VerticalOffset;
@@ -84,7 +84,7 @@ internal sealed partial class PinWindow
         },Avalonia.Interactivity.RoutingStrategies.Tunnel);
         grip.PointerMoved += (_,e) =>
         {
-            if (e.Pointer.Captured != grip || origin is not { } at) return;
+            if (e.Pointer.Captured != grip || paletteGripOrigin is not { } at) return;
             var p = grip.PointToScreen(e.GetPosition(grip));
             int dx=p.X-at.X,dy=p.Y-at.Y;
             // On positioned desktops the grip must stay reachable even if
@@ -99,8 +99,8 @@ internal sealed partial class PinWindow
             palette!.HorizontalOffset = startX + dx/RenderScaling;
             palette.VerticalOffset = startY + dy/RenderScaling;
         };
-        grip.PointerReleased += (_,e) => { origin = null; e.Pointer.Capture(null); };
-        grip.PointerCaptureLost += (_,_) => origin = null;
+        grip.PointerReleased += (_,e) => { paletteGripOrigin = null; e.Pointer.Capture(null); };
+        grip.PointerCaptureLost += (_,_) => paletteGripOrigin = null;
 
         void Group(params PinTool[] values)
         {

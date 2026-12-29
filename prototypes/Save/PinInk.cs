@@ -181,6 +181,7 @@ internal sealed partial class PinWindow
         else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.Z or Key.Y)
             History(e.Key==Key.Y);
         else if (pen!=null) return true;
+        else if (!editingForSave && e.Key==Key.V && e.KeyModifiers==KeyModifiers.None) return false;
         else if (e.KeyModifiers==KeyModifiers.None && e.Key is Key.Delete or Key.Back) RemoveActive();
         else if (e.KeyModifiers==KeyModifiers.None && e.Key>=Key.D1 && e.Key<=Key.D8)
         {

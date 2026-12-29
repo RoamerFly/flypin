@@ -67,8 +67,8 @@ public partial class QuestionWindow
         string text = pages[page];
         long start = 0;
         for (int i = 0; i < page; i++) start += pages[i].Length;
-        Transcript.ShowText(text, start, bottom);
-        Latest.IsVisible = text.Length > 0;
+        Transcript.ShowText(text, start, bottom, page==pages.Count-1);
+        Latest.IsVisible = text.Length > 0 || Transcript.HasFailure;
         PageBar.IsVisible = pages.Count > 1;
         Earlier.IsEnabled = page > 0;
         Later.IsEnabled = page + 1 < pages.Count;

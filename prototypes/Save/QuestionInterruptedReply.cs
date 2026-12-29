@@ -15,6 +15,7 @@ public partial class QuestionWindow
     {
         interruptedReply = null;
         InterruptedReply.IsVisible = false;
+        if (Transcript.ForgetExcerpt()) ShowPage(page,true);
     }
 
     private async void ShowInterruptedReply(object? sender, RoutedEventArgs e)
