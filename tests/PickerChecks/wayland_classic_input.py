@@ -7,6 +7,7 @@ from a real user's desktop or claim access to an actual display.
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -42,8 +43,14 @@ def run_cases():
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
-            rc = sp.run(command, env=env, cwd=app, timeout=65).returncode
-            if rc:
+            result = sp.run(command, env=env, cwd=app, timeout=65, stdout=sp.PIPE, stderr=sp.STDOUT)
+            (out/"seat.log").write_bytes(result.stdout)
+            log = result.stdout.decode(errors="replace")
+            print(log,end="")
+            if result.returncode:
+                if "::error title=wayland " not in log:
+                    details = " / ".join(log.strip().splitlines()[-8:])[-820:]
+                    print(f"::error title=wayland {name} seat::exit={result.returncode} {details}")
                 failed.append(name)
     if failed:
         raise SystemExit("Failed Wayland cases: " + " ".join(failed))
@@ -60,13 +67,15 @@ def seat(name, out):
     try:
         for _ in range(85):
             assert weston.poll() is None, "Weston stopped"
-            win = sp.run(["xdotool","search","--onlyvisible","--name","Weston"],
-                         capture_output=True, timeout=3, text=True).stdout.splitlines()
+            tree = sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
+            win = re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s1600x1000[+-]",tree,re.M)
             if win and (Path.home()/socket).is_socket():
                 break
             time.sleep(.1)
         else:
-            raise RuntimeError("Missing Weston X11 window or socket")
+            raise RuntimeError(("Missing Weston X11 window or socket",tree[-400:]))
+        (out/"host.txt").write_text(tree,encoding="utf-8")
+        time.sleep(.5)
         os.environ.pop("DISPLAY")
         os.environ["WAYLAND_DISPLAY"] = socket
         exercise(name, out, host, win[0])
@@ -81,7 +90,7 @@ def exercise(name, out, host, win):
     gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gio, Gdk, GLib, Gtk
-    from PIL import Image, ImageGrab
+    from PIL import Image
 
     def xd(*args):
         return sp.check_output(["xdotool", *map(str,args)], env=host, text=True, timeout=4).strip()
@@ -156,7 +165,12 @@ def exercise(name, out, host, win):
     app = None
 
     def snap(label=None):
-        screen = ImageGrab.grab(xdisplay=host["DISPLAY"]).crop((x,y,x+1600,y+1000)).convert("RGB")
+        # Ubuntu builds of PIL need not include the optional XCB extension.
+        capture = Path.home()/"weston-frame.png"
+        sp.run(["scrot","-o",str(capture)],env=host,timeout=4,check=True)
+        with Image.open(capture) as desktop:
+            screen = desktop.crop((x,y,x+1600,y+1000)).convert("RGB")
+        capture.unlink()
         if label:
             screen.save(out/(label+".png"))
         return screen
@@ -278,8 +292,8 @@ def exercise(name, out, host, win):
         (out/"checks.txt").write_text(detail+"\nPASS\n",encoding="utf-8")
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
-        snap("failure")
         print(f"::error title=wayland {name}::{str(exc)[:350]}")
+        snap("failure")
         raise
     finally:
         if app is not None and app.poll() is None:

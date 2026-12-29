@@ -94,9 +94,7 @@ public partial class SaveWindow
     {
         bool target = CurrentFolder == Environment.GetEnvironmentVariable("FLYPIN_INPUT_EXPORT");
         RegionPicker.InputLog($"save {OriginalWidth}x{OriginalHeight} isolated={target}");
-        if (Owner is Window { Opacity: 0, ShowActivated: false, ShowInTaskbar: false,
-            WindowDecorations: WindowDecorations.None, Width: 1, Height: 1 } owner)
-            RegionPicker.InputLog($"transparent {owner.TryGetPlatformHandle()?.Handle}");
+        RegionPicker.InputLog($"save owner={Owner != null}");
         Closed += (_, _) => RegionPicker.InputLog($"closed exported={exportedPath != null}");
     }
 }

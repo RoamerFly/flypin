@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SkiaSharp;
 using static FlyPin.Desktop.ClassicDesktopCheck;
@@ -94,7 +95,10 @@ public partial class SaveWindow
         };
         try
         {
-            foreach(bool shortcut in new[]{false,true})
+            bool boardOnly=Environment.GetEnvironmentVariable("FLYPIN_EXPLICIT_SAVE")=="workbench";
+            if (boardOnly)
+                initial.Update(h => { h.LastFolder=output; h.LastFormat=".bmp"; h.Recent.Add(output); });
+            foreach(bool shortcut in boardOnly ? Array.Empty<bool>() : new[]{false,true})
             {
                 string route=shortcut ? "selection shortcut" : "toolbar save";
                 var color=shortcut ? SKColors.DarkGreen : SKColors.MidnightBlue;
@@ -106,6 +110,9 @@ public partial class SaveWindow
                 await Task.Delay(125,token);
                 host.GetVisualDescendants().OfType<RegionPicker>().Single().SaveWithArrow(host,shortcut);
                 var save=await Dialog();
+                if (OperatingSystem.IsWindows())
+                    Check(save.Owner==null && app.Windows.Single(w=>w.IsVisible)==save,
+                        "F03-01 Windows tray save has no mapped placeholder owner");
                 Check(!capturing && !host.IsVisible && !IsVisible && save.classicImageSave &&
                     save.Title=="保存图片" && app.Windows.Count(w=>w.IsVisible && w.Opacity>0)==1 &&
                     save.source is {Width:520,Height:240} && save.uncropped==null && save.editorMarks.Length==0 &&
@@ -149,6 +156,12 @@ public partial class SaveWindow
             await Until(()=>workbenchNote.IsKeyboardFocusWithin,"note focus missing");
             workbenchNote.RaiseEvent(new KeyEventArgs { Key=Key.S, KeyModifiers=OperatingSystem.IsMacOS() ?
                 KeyModifiers.Meta : KeyModifiers.Control,RoutedEvent=InputElement.KeyDownEvent });
+            await Dispatcher.UIThread.InvokeAsync(() => {}, DispatcherPriority.Background);
+            Check(pinEditor==null && workbenchNote.IsKeyboardFocusWithin && Draft(),
+                "F02-21 Ctrl+S in a focused note leaves the draft in place");
+            var export=workbenchCommands["导出图片…"];
+            Check(export.IsEffectivelyEnabled && export.IsEffectivelyVisible,"F02-22 visible export command");
+            export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var page=await Dialog();
             Check(IsVisible && page.Owner==this && page.Format.SelectedIndex==2 && SameFolder(page.CurrentFolder,output) &&
                 page.source is { Width:190, Height:130 } && page.source.GetPixel(40,45)==SKColors.Black &&
@@ -159,7 +172,7 @@ public partial class SaveWindow
             page.Close();
             await Until(()=>pinEditor==null && workbenchNote.IsKeyboardFocusWithin,"owner focus not restored");
             var final=ImageSaveHistory.Load();
-            Check(IsVisible && Draft() && calls==2 && copies==0 && !Directory.EnumerateFileSystemEntries(cancelled).Any() &&
+            Check(IsVisible && Draft() && calls==(boardOnly ? 0 : 2) && copies==0 && !Directory.EnumerateFileSystemEntries(cancelled).Any() &&
                 final.LastFolder==saved.LastFolder && final.LastFormat==saved.LastFormat &&
                 final.Recent.SequenceEqual(saved.Recent) && paths.SequenceEqual(RecordPaths()) &&
                 !File.Exists(LegacyReview.BaselinePath),"F03-03 window close restores note focus and unsaved layers without side effects");

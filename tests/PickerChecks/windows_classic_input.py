@@ -145,39 +145,10 @@ def events():
         return []
 
 
-def modal_anchor(hwnd, title, dialog):
-    # SettingsCapture.ShowResultDialog maps a 1-DIP transparent owner to
-    # return a modal result without making the tray workbench visible.
-    if not dialog or hwnd == dialog:
-        return False
-    u.GetWindow.restype = ptr
-    if u.GetWindow(ptr(dialog), 4) != hwnd:  # GW_OWNER
-        return False
-    rect = w.RECT()
-    alpha = c.c_ubyte()
-    flags, key = w.DWORD(), w.DWORD()
-    hidden = (u.GetLayeredWindowAttributes(ptr(hwnd), c.byref(key), c.byref(alpha), c.byref(flags))
-              and flags.value & 2 and not alpha.value)
-    if not u.GetClientRect(ptr(hwnd), c.byref(rect)):
-        return False
-    size = (u.GetDpiForWindow(ptr(hwnd)) + 95) // 96
-    # The compositor can implement Opacity without WS_EX_LAYERED. Require the
-    # observed Avalonia owner itself, plus OS ownership and pixel bounds.
-    matched = f"transparent {hwnd}" in events()
-    details = (rect.right, rect.bottom, bool(hidden), matched)
-    if getattr(process, "owner_details", None) != details:
-        process.owner_details = details
-        note(f"GW_OWNER client={rect.right}x{rect.bottom} alphaZero={bool(hidden)} transparentOwner={matched}")
-    return matched and 0 < rect.right <= size and 0 < rect.bottom <= size
-
-
 def stage(target):
     windows = visible()
     if target is None:
         return not windows
-    if target == save_title:
-        dialog = next((hwnd for hwnd, title in windows if title == target), None)
-        windows = [(h,t) for h,t in windows if not modal_anchor(h,t,dialog)]
     if len(windows) == 1 and windows[0][1] == target and u.GetForegroundWindow() == windows[0][0]:
         return windows[0][0]
     return None
@@ -191,8 +162,7 @@ def trace(origin, back, sequence):
     def observe(step):
         nonlocal previous
         views = visible()
-        dialog = next((h for h,t in views if t == save_title), None)
-        app = {h: ("modal-owner" if modal_anchor(h,t,dialog) else names.get(t,"other")) for h,t in views}
+        app = {h: names.get(t, "other") for h, t in views}
 
         def who(hwnd):
             if not hwnd:
@@ -487,6 +457,9 @@ def scenario(origin, back, sw, sh, command):
             require(any(line.startswith("key S mods=Control ") and "enabled=True bar=True" in line
                         for line in events()), "Ctrl+S not delivered to the ready picker")
             require(f"save {width}x{height} isolated=True" in events(), "Unexpected save preview or destination")
+            u.GetWindow.restype = ptr
+            require("save owner=False" in events() and not u.GetWindow(ptr(save), 4),
+                    "Tray save unexpectedly created a native or managed owner")
             press(save, 0x1b)
 
             def original():
@@ -502,8 +475,7 @@ def scenario(origin, back, sw, sh, command):
     finally:
         observe(f"{command} final")
         for line in events():
-            if not line.startswith("transparent "):
-                note(f"{command} app: {line}")
+            note(f"{command} app: {line}")
 
 
 def run_one(command, scratch, sw, sh):

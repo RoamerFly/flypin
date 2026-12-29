@@ -5,6 +5,7 @@ import platform
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 
 CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation")
@@ -26,15 +27,31 @@ def main(rid, *requested):
     revision = sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     summary = [f"{revision} {rid} {platform.machine()} macOS {platform.mac_ver()[0]}"]
     failed = []
+    log = evidence / "mac-input.txt"
+    log.write_text(summary[0] + "\n", encoding="utf-8")
+
+    def build(stage, args, timeout):
+        start = time.monotonic()
+        try:
+            sp.run(args, check=True, timeout=timeout)
+        except (sp.CalledProcessError, sp.TimeoutExpired, OSError) as error:
+            message = f"{stage} {type(error).__name__} after {time.monotonic()-start:.1f}s"
+            print(f"::error title={rid} preparation::{message}")
+            with log.open("a", encoding="utf-8") as out:
+                print(message, file=out)
+            raise
+        summary.append(f"{stage} built in {time.monotonic()-start:.1f}s")
+        log.write_text("\n".join(summary) + "\n", encoding="utf-8")
+
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
         work = Path(tmp)
         peer = work / "peer"
-        sp.run(["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "Foundation",
-                "tests/PickerChecks/mac_input_peer.m", "-o", peer], check=True, timeout=90)
-        sp.run(["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "--artifacts-path", work / "checks",
-                "-c", "Release", "-p:NuGetAudit=false",
-                f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/MacClassicInput.targets"],
-               check=True, timeout=240)
+        build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "Foundation",
+                         "tests/PickerChecks/mac_input_peer.m", "-o", peer], timeout=120)
+        build("FlyPin", ["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "--artifacts-path", work / "checks",
+                         "-c", "Release", "-p:NuGetAudit=false",
+                         f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/MacClassicInput.targets"],
+              timeout=480)
         target = work / "checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
         for name in cases:
             proof = evidence / ("mac-" + name)
@@ -54,7 +71,7 @@ def main(rid, *requested):
             else:
                 summary.append(f"{name} PASS " + " | ".join(lines[:-1]))
                 print(summary[-1])
-            (evidence / "mac-input.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+            log.write_text("\n".join(summary) + "\n", encoding="utf-8")
     passed = [name for name in cases if name not in failed]
     print(f"::notice title={rid} Mac input::{len(passed)}/{len(cases)} " + " ".join(passed))
     if failed:
@@ -62,4 +79,8 @@ def main(rid, *requested):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    try:
+        main(*sys.argv[1:])
+    except (sp.SubprocessError, OSError, SystemExit) as error:
+        print(f"::error title=Mac input startup or completion::{str(error)[:450]}")
+        raise

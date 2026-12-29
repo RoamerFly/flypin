@@ -1,0 +1,77 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace FlyPin.Desktop;
+
+// Report the address of this process's icon, never post a tray callback.
+// All commands still come from the real Windows shell, mouse and keyboard.
+internal sealed partial class WindowsTrayNotice
+{
+    internal static (nint Window, uint Id)? ReadTestAddress(TrayIcon icon) => Address(icon);
+}
+
+public partial class SaveWindow
+{
+    static SaveWindow()
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("FLYPIN_TRAY_OBSERVE") != "1") return;
+        Window.WindowOpenedEvent.AddClassHandler<SaveWindow>((_, _) => RegionPicker.InputLog("editor-opened"),
+            RoutingStrategies.Direct | RoutingStrategies.Bubble);
+        bool ready = false;
+        bool reported = false;
+        string? last = null;
+        DispatcherTimer.Run(() =>
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
+                app.MainWindow is not SaveWindow owner) return true;
+            if (!ready)
+            {
+                ready = true;
+                RegionPicker.InputLog("resident");
+            }
+            if (!reported && owner.tray is { IsVisible: true } icon && WindowsTrayNotice.ReadTestAddress(icon) is { } slot)
+            {
+                reported = true;
+                RegionPicker.InputLog($"tray {slot.Window} {slot.Id}");
+            }
+            var host = app.Windows.FirstOrDefault(w => w.IsActive && w.Title?.StartsWith("选择截图区域") == true);
+            var picker = host?.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
+            string? value = picker?.WindowsTrayState();
+            if (value != null && value != last) RegionPicker.InputLog(value);
+            last = value;
+            return !owner.closed;
+        }, TimeSpan.FromMilliseconds(60));
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal string? WindowsTrayState()
+    {
+        if (Bounds.Width <= 0 || Bounds.Height <= 0) return null;
+        string details = $"layer={depth} text={toolbar.TextButtons} cursor={guides.NestedCaptureCursor}";
+        if (!CanChooseAction || recalled is not { } rect ||
+            Child is not { IsVisible: true, Bounds.Width: > 0, Bounds.Height: > 0 } bar) return details;
+        string BoundsOf(Rect box)
+        {
+            var a = this.PointToScreen(box.TopLeft);
+            var b = this.PointToScreen(box.BottomRight);
+            return $"{a.X},{a.Y},{b.X},{b.Y}";
+        }
+        string CenterOf(RegionAction action)
+        {
+            if (!toolButtons.TryGetValue(action, out var item) || item.Bounds.Width <= 0) return "-";
+            var at = item.PointToScreen(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2));
+            return $"{at.X},{at.Y}";
+        }
+        details += $" rect={rect.X},{rect.Y},{rect.Width},{rect.Height} bar={BoundsOf(bar.Bounds)}" +
+            $" arrow={CenterOf(RegionAction.Arrow)} save={CenterOf(RegionAction.Save)}" +
+            $" drawing={SelectedInkAction(RegionAction.Arrow)} marked={ink?.Marks is [{ Tool: PinTool.Arrow }]}";
+        if (hoverCaption is { } tip && hoverTarget?.Tag is RegionAction.Save) details += $" tip={BoundsOf(tip.Box)}";
+        return details;
+    }
+}

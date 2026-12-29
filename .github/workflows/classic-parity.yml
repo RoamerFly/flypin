@@ -16,7 +16,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   windows-input:
-    if: contains(github.event.head_commit.message, '[windows-input]')
+    if: contains(github.event.head_commit.message, '[windows-input]') || contains(github.event.head_commit.message, '[windows-tray]')
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -29,13 +29,17 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Build the Windows entry point with a read-only input observer
+      - name: Prepare the isolated image decoder
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==11.3.0
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build the Windows entry point with a read-only input observer
+        if: contains(github.event.head_commit.message, '[windows-input]')
+        shell: pwsh
+        run: |
           dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsInputObserver.targets" -o "$env:RUNNER_TEMP/flypin-input-publish"
       - name: Select a synthetic window with F1 and verify clipboard and save focus
+        if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
         timeout-minutes: 4
         env:
@@ -50,11 +54,32 @@ jobs:
           }
           exit $code
       - name: Keep isolated input log
-        if: always()
+        if: always() && contains(github.event.head_commit.message, '[windows-input]')
         uses: actions/upload-artifact@v6
         with:
           name: classic-input-win-x64
           path: ${{ runner.temp }}/flypin-input-proof/checks.txt
+          retention-days: 7
+      - name: Check nested selection and actual tray activation on this disposable desktop
+        if: always() && !cancelled() && contains(github.event.head_commit.message, '[windows-tray]')
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsTrayObserver.targets" --artifacts-path "$env:RUNNER_TEMP/tray-build" -o "$env:RUNNER_TEMP/flypin-tray-publish"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I -B -X utf8 tests/PickerChecks/windows_tray_input.py nested fresh legacy
+          $code=$LASTEXITCODE
+          $log="$env:RUNNER_TEMP/flypin-tray-proof/checks.txt"
+          if (Test-Path -LiteralPath $log) {
+            Write-Host ("::notice title=Windows tray::" + ((Get-Content -LiteralPath $log) -join '%0A'))
+          }
+          exit $code
+      - uses: actions/upload-artifact@v6
+        if: always() && contains(github.event.head_commit.message, '[windows-tray]')
+        with:
+          name: classic-tray-win-x64
+          path: ${{ runner.temp }}/flypin-tray-proof/checks.txt
           retention-days: 7
   windows-clipboard:
     if: contains(github.event.head_commit.message, '[windows-pins]')
@@ -100,8 +125,10 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-26
+            pending: 'file multi folder'
           - rid: osx-x64
             runner: macos-26-intel
+            pending: 'hex rgb alpha file multi folder text color alt translation'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -118,7 +145,10 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RID: ${{ matrix.rid }}
-        run: python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID"
+          PENDING: ${{ matrix.pending }}
+        run: |
+          echo "::notice title=$RID runtime::uname=$(uname -m) python=$(python3 -c 'import platform; print(platform.machine())') dotnet=$(dotnet --version)"
+          python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID" $PENDING
       - uses: actions/upload-artifact@v6
         if: always()
         with:

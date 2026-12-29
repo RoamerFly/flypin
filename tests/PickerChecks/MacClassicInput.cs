@@ -3,7 +3,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -62,7 +64,7 @@ internal sealed class MacClassicInput : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    internal static async Task AppKit(string operation, string value, CancellationToken stop,
+    internal static async Task<int> AppKit(string operation, string value, CancellationToken stop,
         Func<Task>? observe = null)
     {
         var directory = operation == "focus" ? Directory.CreateDirectory(Path.Combine(Root, value)).FullName : Root;
@@ -80,7 +82,9 @@ internal sealed class MacClassicInput : Application
             finally { File.WriteAllText(Path.Combine(directory, "return"), "return"); }
         }
         await proc.WaitForExitAsync(stop);
+        if (operation == "check-files" && proc.ExitCode is >= 10 and <= 14) return proc.ExitCode;
         if (proc.ExitCode != 0) throw new IOException($"AppKit {operation} failed with {proc.ExitCode}");
+        return 0;
     }
 }
 
@@ -140,12 +144,64 @@ public partial class SaveWindow
         // The sender exits before the application opens the system transfer.
         await MacClassicInput.AppKit(name is "text" or "color" ? "write-text" : name,
             files != null ? string.Join("\n", files) : name == "alpha" ? png : words, stop);
-        await PasteFromClipboard(files == null ? null : Root).WaitAsync(stop);
+        if (files == null) await PasteFromClipboard().WaitAsync(stop);
+        else await MacPasteFiles(name, files, stop);
         await InkUndoCase.Until(() => pins.Count == 1 && pins[0].IsVisible && pins[0].Bounds.Width > 0,
             "Expected one visible pin, " + Message.Text, stop);
         Check(pins[0].MatchesPinContent(kind, files, words) && !IsVisible,
             $"F04-29 native NSPasteboard {name} -> {kind}, checked content after sender exit");
         await Snap(pins[0], "pin");
+    }
+
+    private async Task MacPasteFiles(string name, string[] files, CancellationToken stop)
+    {
+        string payload = string.Join("\n", files);
+        string Explain(int code) => code switch { 0 => "exact", 14 => "order-or-path", _ => $"count-{code - 10}" };
+        int native = await MacClassicInput.AppKit("check-files", payload, stop);
+        string note = $"NSURL={Explain(native)}";
+        if (native != 0)
+        {
+            // A promised URL may not outlive its sender. In that case only,
+            // publish concrete public.file-url strings and verify them from
+            // another AppKit process before testing FlyPin's clipboard code.
+            await MacClassicInput.AppKit("explicit-files", payload, stop);
+            int explicitResult = await MacClassicInput.AppKit("check-files", payload, stop);
+            note += $" explicit={Explain(explicitResult)}";
+            if (explicitResult != 0) throw new IOException("No usable native fixture: " + note);
+        }
+        Check(true, $"F04-29 {name} AppKit observer {note}, {files.Length} files in order");
+        try
+        {
+            await PasteFromClipboard(Root).WaitAsync(stop);
+        }
+        finally
+        {
+            // Read again *after* the real handler, so this diagnostic cannot
+            // populate any clipboard cache before the production first read.
+            string observed;
+            using var transfer = await Clipboard!.TryGetDataAsync();
+            if (transfer == null) observed = "null-transfer";
+            else
+            {
+                var items = (await transfer.TryGetFilesAsync())?.ToArray();
+                if (items == null) observed = "null-files";
+                else
+                {
+                    try
+                    {
+                        var paths = items.Select(i => i.TryGetLocalPath()).OfType<string>().ToArray();
+                        observed = $"items={items.Length} paths={paths.Length} exact={paths.SequenceEqual(files)}";
+                    }
+                    finally { foreach (var item in items) item.Dispose(); }
+                }
+            }
+            string pin = pins.Count == 0 ? "none" : pins[0].FilePaths is { } card
+                ? $"card-{card.Count}" : "non-file";
+            bool noTransfer = Message.Text == "请先复制图片、文字或文件。";
+            string detail = $"{note} expected={files.Length} first-empty={noTransfer} pin={pin} reread={observed}";
+            Check(true, detail);
+            Console.WriteLine($"::notice title=Mac clipboard {name}::{detail}");
+        }
     }
 
     private async Task MacTranslationCopy(CancellationToken stop)

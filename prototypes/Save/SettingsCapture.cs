@@ -12,7 +12,27 @@ public partial class SaveWindow
     private Func<Window, CancellationToken, Task<bool>> copyDialog = CopyDialogRegion;
 
     private Task<bool> ShowSaveDialog(SaveWindow dialog, Window owner, CancellationToken cancel = default) =>
-        ShowCapturableDialog<bool>(dialog, owner, () => !dialog.savingImage, cancel);
+        WithDialogCapture(dialog, () => !dialog.savingImage, cancel, () =>
+            OperatingSystem.IsWindows() && !owner.IsVisible && dialog.classicImageSave
+                ? ShowTraySave(dialog)
+                : ShowResultDialog<bool>(dialog, owner));
+
+    // A tray capture has no visible parent. Windows can enlarge Avalonia's
+    // 1 DIP modal owner to a second 32 x 39 client. The save page already
+    // reports its result via exportedPath, so wait for its actual close.
+    private static async Task<bool> ShowTraySave(SaveWindow dialog)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Closed(object? sender, EventArgs args) => done.TrySetResult(dialog.exportedPath != null);
+        dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        dialog.Closed += Closed;
+        try
+        {
+            dialog.Show();
+            return await done.Task;
+        }
+        finally { dialog.Closed -= Closed; }
+    }
 
     // The main editor reports failed saves inline. Do not hide or replace the
     // draft when the user wants a copy of the still-visible error.
@@ -96,8 +116,12 @@ public partial class SaveWindow
     internal Task<bool> ShowSettingsDialog(Window dialog, Window owner) =>
         ShowCapturableDialog<bool>(dialog, owner);
 
-    internal async Task<T> ShowCapturableDialog<T>(Window dialog, Window owner,
-        Func<bool>? canCapture = null, CancellationToken cancel = default)
+    internal Task<T> ShowCapturableDialog<T>(Window dialog, Window owner,
+        Func<bool>? canCapture = null, CancellationToken cancel = default) =>
+        WithDialogCapture(dialog, canCapture, cancel, () => ShowResultDialog<T>(dialog, owner));
+
+    private async Task<T> WithDialogCapture<T>(Window dialog, Func<bool>? canCapture,
+        CancellationToken cancel, Func<Task<T>> show)
     {
         string title = dialog.Title ?? "FlyPin";
         bool selecting = false;
@@ -135,7 +159,7 @@ public partial class SaveWindow
         }, RoutingStrategies.Tunnel);
         dialog.Closing += (_, e) => { if (selecting) e.Cancel = true; };
         settingsCaptures.Add((dialog, Snapshot));
-        try { return await ShowResultDialog<T>(dialog, owner); }
+        try { return await show(); }
         finally { settingsCaptures.RemoveAll(item => item.Dialog == dialog); }
     }
 
