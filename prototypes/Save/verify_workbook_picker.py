@@ -68,7 +68,7 @@ with sp.Popen(["./FlyPin.Save", "--table-smoke", samples, out]) as app:
         assert first.is_file() and history.read_text() == "env/data/报表 2026"
         press("Return")
         dialog()
-        assert (target/"FlyPin.xlsx").is_file()
+        assert (target/"识别表格.xlsx").is_file()
         press("Return")
         dialog()
         denied = home/"blocked"
@@ -89,7 +89,7 @@ with sp.Popen(["./FlyPin.Save", "--table-smoke", samples, out]) as app:
         tables.check(out)
         edited = [row.copy() for row in tables.REPORT]
         edited[3][2] = tables.EDIT
-        for path in (first, target/"FlyPin.xlsx", data/"另一目录/FlyPin.xlsx", home/"recovered.xlsx"):
+        for path in (first, target/"识别表格.xlsx", data/"另一目录/识别表格.xlsx", home/"recovered.xlsx"):
             tables.verify(path, edited, tables.MERGES)
         print("PASS cancelled picker, reused portable folder, denied write and preserved edits on retry")
     finally:

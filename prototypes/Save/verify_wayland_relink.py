@@ -532,7 +532,7 @@ def workbook():
             tables.check(out)
             edited = [row.copy() for row in tables.REPORT]
             edited[3][2] = tables.EDIT
-            for path in (home/"first.xlsx", home/"FlyPin.xlsx", out/"env/data/另一目录/FlyPin.xlsx", home/"recovered.xlsx"):
+            for path in (home/"first.xlsx", home/"识别表格.xlsx", out/"env/data/另一目录/识别表格.xlsx", home/"recovered.xlsx"):
                 tables.verify(path,edited,tables.MERGES)
             print("PASS native Wayland portal cancelled, switched folder, denied write and retried")
         except Exception:

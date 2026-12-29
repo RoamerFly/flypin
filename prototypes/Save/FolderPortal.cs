@@ -9,7 +9,8 @@ internal static class FolderPortal
     private const string Request = "org.freedesktop.portal.Request";
     private record Reply(uint Status, string[] Locations);
 
-    private static MessageBuffer Open(DBusConnection connection, string token, string title, string parent, string? initialFolder, string? fileName)
+    private static MessageBuffer Open(DBusConnection connection, string token, string title, string parent,
+        string? initialFolder, string? fileName, VariantValue? fileFilters)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader(Bus, Root, "org.freedesktop.portal.FileChooser", fileName == null ? "OpenFile" : "SaveFile", "ssa{sv}");
@@ -23,7 +24,15 @@ internal static class FolderPortal
             options["directory"] = VariantValue.Bool(true);
             options["multiple"] = VariantValue.Bool(false);
         }
-        else options["current_name"] = VariantValue.String(fileName);
+        else
+        {
+            options["current_name"] = VariantValue.String(fileName);
+            if (fileFilters is { Count: > 0 } filters)
+            {
+                options["filters"] = filters;
+                options["current_filter"] = filters.GetItem(0);
+            }
+        }
         if (initialFolder != null)
             options["current_folder"] = VariantValue.Array(System.Text.Encoding.UTF8.GetBytes(initialFolder + "\0"));
         writer.WriteDictionary(options);
@@ -46,7 +55,8 @@ internal static class FolderPortal
     }
 
     // A cancelled system dialog must never launch another chooser.
-    internal static async Task<(bool Available, string? Folder)> Choose(Avalonia.Controls.Window owner, string title, string? initialFolder, CancellationToken cancel, string? fileName = null)
+    internal static async Task<(bool Available, string? Folder)> Choose(Avalonia.Controls.Window owner, string title,
+        string? initialFolder, CancellationToken cancel, string? fileName = null, VariantValue? fileFilters = null)
     {
         if (DBusAddress.Session is not { } address) return (false, null);
         using var connection = new DBusConnection(address);
@@ -68,7 +78,7 @@ internal static class FolderPortal
         Reply reply;
         try
         {
-            var returned = await connection.CallMethodAsync(Open(connection, token, title, parent.Handle, initialFolder, fileName),
+            var returned = await connection.CallMethodAsync(Open(connection, token, title, parent.Handle, initialFolder, fileName, fileFilters),
                 static (message, _) => message.GetBodyReader().ReadObjectPathAsString()).WaitAsync(cancel);
             if (returned != path) throw new IOException("系统文件选择器返回了意外的请求标识。");
             reply = await pending.Task.WaitAsync(cancel);

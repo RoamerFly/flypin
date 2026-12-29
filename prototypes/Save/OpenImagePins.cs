@@ -16,6 +16,9 @@ public partial class SaveWindow
     private bool PinInputBusy => closed || pinExport || pinEditor != null || loadingImage || savingImage ||
         capturing || CaptureDialog != null || !IsEnabled;
 
+#if CLASSIC_NATIVE
+    internal Func<FilePickerOpenOptions,string[]>? TestPinSelection { get; set; }
+#endif
     private async void OpenImagePins(object? sender, RoutedEventArgs e)
     {
         const int maxFiles = DesktopActivation.MaxDocuments;
@@ -23,33 +26,35 @@ public partial class SaveWindow
         pastingPins = true;
         try
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            var options = new FilePickerOpenOptions
             {
                 Title = "选择要置顶的图片",
                 AllowMultiple = true,
                 FileTypeFilter = [new FilePickerFileType("图片") { Patterns = PinImagePatterns }]
-            });
-            string[] paths;
-            try
+            };
+            string?[] selected;
+#if CLASSIC_NATIVE
+            if (TestPinSelection is { } pick) selected = pick(options);
+            else
+#endif
             {
-                if (files.Count == 0 || PinInputBusy) return;
-                if (files.Count > maxFiles)
-                    throw new IOException($"一次最多贴出 {maxFiles} 张图片，请分批选择。");
-                paths = files.Select(file => file.TryGetLocalPath()).OfType<string>()
-                    .Where(path => Path.IsPathFullyQualified(path) &&
-                        DesktopActivation.IsImage(path))
-                    .Distinct(FolderComparer).ToArray();
+                var files = await StorageProvider.OpenFilePickerAsync(options);
+                try { selected = files.Select(file => file.TryGetLocalPath()).ToArray(); }
+                finally { foreach (var file in files) file.Dispose(); }
             }
-            finally { foreach (var file in files) file.Dispose(); }
-
-            await PinBatch(paths, files.Count);
+            if (selected.Length == 0 || PinInputBusy) return;
+            if (selected.Length > maxFiles)
+                throw new IOException($"一次最多贴出 {maxFiles} 张图片，请分批选择。");
+            var paths = selected.OfType<string>().Where(path => Path.IsPathFullyQualified(path) &&
+                DesktopActivation.IsImage(path)).Distinct(FolderComparer).ToArray();
+            await PinBatch(paths,selected.Length,notify:true);
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (!closed) Report("打开图片贴图失败。" + error.Message); }
+        catch (Exception error) { if (!closed) await ShowDesktopNotice("打开图片贴图失败。" + error.Message,"图片贴图"); }
         finally { pastingPins = false; }
     }
 
-    private async Task PinBatch(string[] paths, int requested)
+    private async Task PinBatch(string[] paths, int requested, bool notify = false)
     {
         // Check the entire selection before opening any windows, both for the
         // picker and for file-manager activation.
@@ -58,10 +63,16 @@ public partial class SaveWindow
         if (PinInputBusy) throw new IOException("当前正在处理其他操作，请稍后再贴图。");
         var unreadable = paths.Except(images,FolderComparer).FirstOrDefault();
         if (images.Length == 0) throw new IOException("没有可读取的本地图片，请重新选择。" + Path.GetFileName(unreadable));
-        await ExpandImages(images);
-        if (!closed && requested > images.Length)
-            Report($"{Message.Text} 另跳过 {requested - images.Length} 个重复或不可用的文件。" +
-                (unreadable == null ? "" : "首个不可读文件为 " + Path.GetFileName(unreadable)));
+        var (added,failure) = await ExpandImages(images);
+        if (closed || requested == added) return;
+        string message = $"已置顶 {added} 张图片。";
+        if (paths.Length > added)
+            message += $"\n有 {paths.Length-added} 个文件无法读取。\n" + (failure ?? Path.GetFileName(unreadable));
+        if (requested > paths.Length) message += $"\n另跳过 {requested-paths.Length} 个重复或不可用的文件。";
+        // A tray-initiated selection can finish while the workbench and its
+        // status label are hidden. Report the failed file without showing it.
+        if (notify) await ShowDesktopNotice(message,"图片贴图");
+        else Report(message);
     }
 
     private static string[] CheckPinBatch(string[] paths)

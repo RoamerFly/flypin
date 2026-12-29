@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using SkiaSharp;
 using CellRange = System.Drawing.Rectangle;
+using DBus = Tmds.DBus.Protocol;
 
 namespace FlyPin.Desktop;
 
@@ -72,11 +73,16 @@ internal sealed partial class OcrTableWindow : Window
     private readonly Button redoLayout = new() { Content = "重做布局" };
     private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly Button export = new() { Content = "导出 Excel" };
+    private readonly Button export = new() { Content = "导出文档…", Width = 115, Height = 37 };
     private CellRange anchor;
     private CellRange selection;
 
-    private readonly Button selected = new() { Content = "复制表格", Classes = { "accent" } };
+    private readonly Button selected = new() { Name = "copyOcr", Content = "复制表格",
+        Width = 104, Height = 37, Classes = { "accent" } };
+#if CLASSIC_NATIVE
+    internal Func<string,string?>? TestTableCopy { get; set; }
+    internal Func<FilePickerSaveOptions,DBus.VariantValue?,string?>? TestTablePicker { get; set; }
+#endif
     private bool explicitSelection;
     internal Task Reading { get; private set; } = Task.CompletedTask;
 
@@ -98,7 +104,6 @@ internal sealed partial class OcrTableWindow : Window
         var left = new Button { Content = "左转 90° 重识", IsVisible = reload != null };
         var right = new Button { Content = "右转 90° 重识", IsVisible = reload != null };
         var retry = new Button { Content = "原方向重试", IsVisible = false };
-        export.Content = "导出表格…";
         int rotation = 0;
         async Task Load(int turns)
         {
@@ -146,7 +151,7 @@ internal sealed partial class OcrTableWindow : Window
                 return;
             }
             if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
-                fields.TryGetValue(selection, out var cell) && cell.IsKeyboardFocusWithin &&
+                fields.TryGetValue(selection, out var cell) && !cell.IsReadOnly && cell.IsKeyboardFocusWithin &&
                 cell.SelectionStart != cell.SelectionEnd) return;
             e.Handled = true;
             await Copy(CopyArea());
@@ -367,12 +372,12 @@ internal sealed partial class OcrTableWindow : Window
         }
         catch (UnauthorizedAccessException)
         {
-            notice.Text = $"无权写入“{name}”。请重新点击“导出 Excel”，选择可写目录。";
+            notice.Text = $"无权写入“{name}”。请重新点击“导出文档…”，选择可写目录。";
             return;
         }
         catch (DirectoryNotFoundException)
         {
-            notice.Text = "目录已不可用。请重新点击“导出 Excel”，选择其他目录。";
+            notice.Text = "目录已不可用。请重新点击“导出文档…”，选择其他目录。";
             return;
         }
         catch (IOException ex)
@@ -414,28 +419,49 @@ internal sealed partial class OcrTableWindow : Window
         return "";
     }
 
+    // FileChooser.SaveFile expects a(sa(us)). Each record holds a label and
+    // one or more globs (kind 0) from the same choices as the native picker.
+    private static DBus.VariantValue WorkbookFilters(IReadOnlyList<FilePickerFileType> types)
+    {
+        var filters = new DBus.Array<DBus.Struct<string,DBus.Array<DBus.Struct<uint,string>>>>();
+        foreach (var type in types)
+        {
+            var globs = new DBus.Array<DBus.Struct<uint,string>>();
+            foreach (var pattern in type.Patterns!) globs.Add(DBus.Struct.Create(0u,pattern));
+            filters.Add(DBus.Struct.Create(type.Name,globs));
+        }
+        return filters.AsVariantValue();
+    }
+
     private async Task<string?> PickWorkbook()
     {
         var cancel = lifetime.Token;
         string folder = await Task.Run(LastDirectory);
         string? initial = await SaveWindow.FolderAvailable(folder, 500, cancel) ? folder : null;
         cancel.ThrowIfCancellationRequested();
-        if (DesktopCapture.UsesPortal)
+        var options = new FilePickerSaveOptions {
+            Title = "导出表格", SuggestedFileName = "识别表格.xlsx", DefaultExtension = "xlsx",
+            ShowOverwritePrompt = true,
+            FileTypeChoices = [new FilePickerFileType("Excel 工作簿") { Patterns = ["*.xlsx"] },
+                new FilePickerFileType("CSV 表格") { Patterns = ["*.csv"] }]
+        };
+        DBus.VariantValue? filters = DesktopCapture.UsesPortal ? WorkbookFilters(options.FileTypeChoices) : (DBus.VariantValue?)null;
+#if CLASSIC_NATIVE
+        return (TestTablePicker ?? throw new IOException("Missing table test picker"))(options,filters);
+#else
+        if (filters != null)
         {
-            var (available, path) = await FolderPortal.Choose(this, "导出表格", initial, cancel, "FlyPin.xlsx");
+            var (available, path) = await FolderPortal.Choose(this, options.Title, initial, cancel, options.SuggestedFileName, filters);
             if (available) return path;
             cancel.ThrowIfCancellationRequested();
         }
         using var start = initial == null ? null : await StorageProvider.TryGetFolderFromPathAsync(initial);
         cancel.ThrowIfCancellationRequested();
-        using var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
-            Title = "导出表格", SuggestedFileName = "FlyPin.xlsx", DefaultExtension = "xlsx",
-            SuggestedStartLocation = start, ShowOverwritePrompt = true,
-            FileTypeChoices = [new FilePickerFileType("Excel 工作簿") { Patterns = ["*.xlsx"] },
-                new FilePickerFileType("CSV 表格") { Patterns = ["*.csv"] }]
-        });
+        options.SuggestedStartLocation = start;
+        using var target = await StorageProvider.SaveFilePickerAsync(options);
         if (target == null) return null;
         return target.TryGetLocalPath() ?? throw new IOException("请使用本地可写目录。");
+#endif
     }
 
     private void Select(CellRange range, bool extend)
@@ -467,11 +493,11 @@ internal sealed partial class OcrTableWindow : Window
         return values;
     }
 
-    private string TextFor(CellRange range)
+    private string TextFor(CellRange range, string? rowSeparator = null)
     {
         static string Quote(string text) => text.IndexOfAny(['\t','\n','"']) < 0
             ? text : "\"" + text.Replace("\"", "\"\"") + "\"";
-        return string.Join(Environment.NewLine, Values().Skip(range.Top).Take(range.Height)
+        return string.Join(rowSeparator ?? Environment.NewLine, Values().Skip(range.Top).Take(range.Height)
             .Select(row => string.Join("\t", row.Skip(range.Left).Take(range.Width).Select(Quote))));
     }
 
@@ -479,10 +505,16 @@ internal sealed partial class OcrTableWindow : Window
     {
         try
         {
+            // The original grid uses CRLF between records and LF within quoted cells.
+            string text = TextFor(range,"\r\n");
+#if CLASSIC_NATIVE
+            string? received = await Task.FromResult((TestTableCopy ?? throw new IOException("Missing table test receiver"))(text));
+#else
             var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
-            string text = TextFor(range);
             await clipboard.SetTextAsync(text);
-            notice.Text = (await clipboard.TryGetTextAsync())?.ReplaceLineEndings() == text.ReplaceLineEndings()
+            string? received = await clipboard.TryGetTextAsync();
+#endif
+            notice.Text = received?.ReplaceLineEndings() == text.ReplaceLineEndings()
                 ? $"已复制 {range.Height} 行 × {range.Width} 列。" : "未能确认复制，请重试。";
         }
         catch (Exception ex) { notice.Text = ex.Message; }
@@ -499,7 +531,7 @@ internal sealed partial class OcrTableWindow : Window
             if (Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
             {
                 using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                using var csv = new StreamWriter(stream, new System.Text.UTF8Encoding(true));
+                using var csv = new StreamWriter(stream, new System.Text.UTF8Encoding(true)) { NewLine = "\r\n" };
                 foreach (var row in values)
                     csv.WriteLine(string.Join(",", row.Select(text => "\"" + text.Replace("\"", "\"\"") + "\"")));
             }

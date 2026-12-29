@@ -832,7 +832,7 @@ public partial class SaveWindow
         return true;
     }
 
-    private async Task ExpandImages(string[] paths)
+    private async Task<(int Added,string? Failure)> ExpandImages(string[] paths)
     {
         int added = 0;
         string? firstFailure = null;
@@ -851,13 +851,14 @@ public partial class SaveWindow
         }
         foreach (var path in paths)
         {
-            if (closed) return;
+            if (closed) return (added,firstFailure);
             string? reason = null;
             if (await TryPinImage(path,Place,text => reason = text)) added++;
             else firstFailure ??= Path.GetFileName(path) + (reason == null ? "" : " " + reason);
         }
         if (!closed) Report($"已置顶 {added} 张图片。" +
             (firstFailure == null ? "" : $"有 {paths.Length-added} 个文件无法读取。{firstFailure}"));
+        return (added,firstFailure);
     }
 
     private const string PendingPinNotice = "预览正在生成，请稍后贴图。";
