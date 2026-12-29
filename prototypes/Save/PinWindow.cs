@@ -120,8 +120,8 @@ internal sealed partial class PinWindow : Window
                 translationTarget.Items.Add(item);
             }
             var barcode = new MenuItem { Header = "二维码 / 条码" };
-            barcode.Click += (_, _) => {
-                try { new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(RecognitionInput())).Show(this); }
+            barcode.Click += async (_, _) => {
+                try { await new BarcodeWindow(SkiaSharp.SKImage.FromEncodedData(RecognitionInput()),true).ShowDialog(this); }
                 catch (Exception ex) { report(ex.Message); }
             };
             read.Items.Add(barcode);

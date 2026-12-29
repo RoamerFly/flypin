@@ -18,7 +18,7 @@ public partial class SaveWindow
             Portable.Data != Path.Combine(Path.GetFullPath(Evidence.Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Requires a detached workbench and empty isolated data");
-        string[] all = ["workbench","pin"];
+        string[] all = ["workbench","pin","appearance"];
         var routes = Environment.GetEnvironmentVariable("FLYPIN_BARCODE_ROUTES")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count() != routes.Length)
             throw new ArgumentException("Unknown or repeated barcode route");
@@ -51,6 +51,24 @@ public partial class SaveWindow
 
         foreach (string route in routes)
         {
+            if (route == "appearance")
+            {
+                Show();
+                try
+                {
+                    foreach (bool pin in new[] { false,true })
+                    {
+                        using var sample = Sample("FlyPin-Sample");
+                        var dialog = new BarcodeWindow(SKImage.FromBitmap(sample),pin);
+                        var shown = dialog.ShowDialog(this);
+                        try { await dialog.CheckBarcodeLook(pin,token); }
+                        finally { if (dialog.IsVisible) dialog.Close(); }
+                        await shown.WaitAsync(token);
+                    }
+                }
+                finally { Hide(); }
+                continue;
+            }
             if (route == "workbench")
             {
                 Show();
@@ -116,6 +134,42 @@ public partial class SaveWindow
 
 internal sealed partial class BarcodeWindow
 {
+    internal async Task CheckBarcodeLook(bool pin,CancellationToken token)
+    {
+        await InkUndoCase.Until(()=>reading.IsCompleted && copy.IsEffectivelyVisible &&
+            copy.Bounds.Width>0 && (pin ? ClientSize.Height<210 : ClientSize.Height>=249),"barcode appearance",token);
+        await Task.Delay(150,token);
+        bool Primary(Button b) => Application.Current?.TryGetResource("FlyPinMint",ActualThemeVariant,out var mint)==true &&
+            mint is Avalonia.Media.ISolidColorBrush wanted && b.Background is Avalonia.Media.ISolidColorBrush actual &&
+            actual.Color==wanted.Color && !b.Classes.Contains("accent");
+        bool CloseTo(double x,double target)=>Math.Abs(x-target)*RenderScaling<=1.01;
+        Point PositionOf(Control item)=>item.TranslatePoint(default,this) ?? throw new IOException("No layout");
+        if (!pin)
+        {
+            Evidence.Check(Primary(copy) && CloseTo(mode.Bounds.Height,34) && CloseTo(status.Bounds.Height,25) &&
+                CloseTo(PositionOf(copy).Y+copy.Bounds.Height,ClientSize.Height-10),
+                $"F07-18 themed footer {copy.Background}, mode {mode.Bounds.Size}, format {status.Bounds.Size}, {ClientSize}");
+            await Evidence.Snap(this,"look-workbench");
+            return;
+        }
+        Evidence.Check(!CanResize && !ShowInTaskbar && Primary(copy) && copy.IsDefault && dismiss.IsCancel &&
+            !dismiss.IsDefault && CloseTo(ClientSize.Width,410) && CloseTo(copy.Bounds.Width,85) &&
+            CloseTo(dismiss.Bounds.Width,76) && CloseTo(copy.Bounds.Height,33) && CloseTo(dismiss.Bounds.Height,33) &&
+            PositionOf(copy).X>PositionOf(dismiss).X && !text.IsVisible && prompt.Text=="FlyPin-Sample\n\n复制识别结果？",
+            $"F07-20 compact message, No then Yes, {ClientSize} {dismiss.Bounds.Size} {copy.Bounds.Size} {copy.Background}");
+        await Evidence.Snap(this,"look-confirm");
+        PresentResult(new Result(string.Concat(Enumerable.Repeat("第一行内容 FlyPin ",200)),null,[],BarcodeFormat.QR_CODE));
+        await InkUndoCase.Until(()=>CloseTo(ClientSize.Height,296),"long barcode height cap",token);
+        UpdateLayout();
+        Evidence.Check(prompt.Bounds.Height>ClientSize.Height && PositionOf(copy).Y+copy.Bounds.Height<=ClientSize.Height,
+            "F07-20 scrollable long result keeps the actions visible at the height cap");
+        PresentResult(null);
+        await InkUndoCase.Until(()=>ClientSize.Height<=125 && dismiss.IsDefault && dismiss.Bounds.Width>=84,
+            "short no-code height",token);
+        Evidence.Check(Primary(dismiss) && !copy.IsVisible && dismiss.IsCancel && CloseTo(dismiss.Bounds.Width,85),
+            "F07-20 compact empty dialog retains one primary default/cancel button");
+        await Evidence.Snap(this,"look-no-code");
+    }
     internal async Task VerifyBarcodeRoute(Window owner,string? expected,string action,CancellationToken token)
     {
         var writes = new List<string>();
@@ -150,8 +204,8 @@ internal sealed partial class BarcodeWindow
             return;
         }
         Evidence.Check(Title == "识别" && !mode.IsVisible && dismiss.IsEffectivelyVisible && dismiss.IsEnabled &&
-            text.IsVisible == found && prompt.IsVisible == found && copy.IsVisible == found &&
-            (found ? prompt.Text == "复制识别结果？" && (string?)copy.Content == "是" && (string?)dismiss.Content == "否"
+            !text.IsVisible && prompt.IsVisible == found && copy.IsVisible == found &&
+            (found ? prompt.Text == expected+"\n\n复制识别结果？" && (string?)copy.Content == "是" && (string?)dismiss.Content == "否"
                 : status.IsEffectivelyVisible && status.Text == "未识别到二维码或条码。" && (string?)dismiss.Content == "确定"),
             $"F07-20 {action} pin confirmation choices");
         if (action == "否") await Evidence.Snap(this,"barcode-pin");

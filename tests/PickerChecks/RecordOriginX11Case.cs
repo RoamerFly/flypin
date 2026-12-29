@@ -106,7 +106,7 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             Environment.GetEnvironmentVariable(RecordProbeRoot)!=null)
             throw new IOException("A clean isolated X11 workbench and packaged recorder are required");
-        string[] all=["move","closed","covered","fresh"];
+        string[] all=["move","closed","covered","fresh","native"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_ORIGIN_X11")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
             throw new ArgumentException("Unexpected X11 recording route");
@@ -154,7 +154,7 @@ public partial class SaveWindow
                     Report(""); // Do not inherit the previous branch's refusal message.
                     Show();
                     await pendingPreview.WaitAsync(token);
-                    if (route=="fresh")
+                    if (route is "fresh" or "native")
                     {
                         await client.StandardInput.WriteLineAsync("new-region");
                         if (await client.StandardOutput.ReadLineAsync(token)!="new-region")
@@ -165,6 +165,37 @@ public partial class SaveWindow
                         var host=Picker()!;
                         await Task.Delay(180,token);
                         var picker=host.GetVisualDescendants().OfType<RegionPicker>().Single();
+                        if (route=="native")
+                        {
+                            async Task Send(params string[] args)
+                            {
+                                RequirePinXvfb();
+                                var psi=new ProcessStartInfo("/usr/bin/xdotool") { UseShellExecute=false };
+                                foreach (string arg in args) psi.ArgumentList.Add(arg);
+                                using var tool=Process.Start(psi) ?? throw new IOException("Missing XTEST");
+                                await tool.WaitForExitAsync(token);
+                                if (tool.ExitCode!=0) throw new IOException("XTEST failed");
+                            }
+                            async Task Observe(Func<bool> ready,string stage)
+                            {
+                                for (int poll=0;poll<100 && !ready();poll++) await Task.Delay(30,token);
+                                var visible=string.Join(",",app.Windows.Where(w=>w.IsVisible).Select(w=>w.Title));
+                                Check(ready(),$"F09-04 XTEST {stage} active={host.IsActive} {host.Position} {host.ClientSize} "+
+                                    $"{picker.RecordInputState()} windows={visible} message={Message.Text}");
+                            }
+                            await Observe(()=>host.IsActive && picker.Bounds.Width>0,"picker");
+                            await Send("mousemove","1092","138","sleep","0.12","mousedown","1","sleep","0.12",
+                                "mousemove","1412","298","sleep","0.12","mouseup","1");
+                            await Observe(()=>picker.RecordInputBox(shifted),"toolbar");
+                            await Send("key","g");
+                            await Observe(()=>Options()?.ClientSize.Width>300,"G");
+                            var cancel=Options()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="cancel");
+                            cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            await Observe(()=>Options()==null && !capturing && IsVisible,"cancel");
+                            Check(source==initial && CurrentReviewAnchor()==anchor && !Directory.EnumerateFileSystemEntries(output).Any(),
+                                "F09-04 G delivered after native drag, cancellation left original binding and folder unchanged");
+                            continue;
+                        }
                         picker.CompleteQuestionSelection(host,"plain-record-key",shifted);
                         Check(CurrentReviewAnchor()==anchor,
                             "F09-04 fresh rectangle at 1092,138 with old workbench document still bound");
@@ -318,5 +349,14 @@ public partial class SaveWindow
             "F09-04 X11 frame 0 live moved client, matching RGB pixels "+string.Join(", ",
                 tested.Select((n,i)=>matches[i]+"/"+n)));
     }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal bool RecordInputBox(PixelRect expected) =>
+        recalled==expected && Child is { IsVisible:true } && toolButtons.TryGetValue(RegionAction.Record,out var button) &&
+        button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Bounds.Width>0;
+
+    internal string RecordInputState() => $"box={recalled} focus={IsKeyboardFocusWithin} media={CanStartMedia} passive={passive}";
 }
 #endif

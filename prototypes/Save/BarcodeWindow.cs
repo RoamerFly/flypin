@@ -47,7 +47,7 @@ internal sealed partial class BarcodeWindow : Window
     internal Func<string,string?>? TestBarcodeCopy { get; set; }
 #endif
 
-    internal BarcodeWindow(SKImage image)
+    internal BarcodeWindow(SKImage image, bool confirmPin = false)
     {
         snapshot = image;
         DesktopTheme.StyleDialog(this);
@@ -57,27 +57,24 @@ internal sealed partial class BarcodeWindow : Window
         MinWidth = 340;
         MinHeight = 250;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var root = new Grid { Margin = new Thickness(10), RowSpacing = 8, RowDefinitions = new("Auto,Auto,*,Auto,Auto") };
-        Grid.SetRow(status, 1);
-        Grid.SetRow(text, 2);
-        Grid.SetRow(prompt, 3);
         Avalonia.Automation.AutomationProperties.SetName(mode,"条码识别模式");
-        var buttons = new StackPanel { Spacing = 8, Children = { copy, dismiss } };
-        Grid.SetRow(buttons, 4);
-        copy.Classes.Add("accent");
-        root.Children.Add(mode);
-        root.Children.Add(status);
-        root.Children.Add(text);
-        root.Children.Add(prompt);
-        root.Children.Add(buttons);
-        Content = root;
+        if (confirmPin) ConfigurePinPrompt();
+        else
+        {
+            var root = new Grid { Margin = new Thickness(10), RowDefinitions = new("34,25,*,38") };
+            Grid.SetRow(status, 1);
+            Grid.SetRow(text, 2);
+            Grid.SetRow(copy, 3);
+            text.Margin = new Thickness(0, 0, 0, 4);
+            status.VerticalAlignment = VerticalAlignment.Center;
+            root.Children.Add(mode);
+            root.Children.Add(status);
+            root.Children.Add(text);
+            root.Children.Add(copy);
+            Content = root;
+        }
+        ButtonColors(copy,true);
         Opened += (_, _) => {
-            if (Owner is PinWindow)
-            {
-                buttons.Orientation = Orientation.Horizontal;
-                buttons.HorizontalAlignment = HorizontalAlignment.Right;
-                ConfigurePinPrompt();
-            }
             mode.SelectionChanged += (_, _) => reading = Read();
             reading = Read();
         };
@@ -114,14 +111,46 @@ internal sealed partial class BarcodeWindow : Window
 #endif
     }
 
+    private static void ButtonColors(Button button, bool primary)
+    {
+        // The Fluent accent template would override the user's FlyPin palette.
+        button.Bind(Button.BackgroundProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinPanel"));
+        button.Bind(Button.ForegroundProperty,button.GetResourceObservable(primary ? "FlyPinAccentText" : "FlyPinLight"));
+        button.Bind(Button.BorderBrushProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinEdge"));
+    }
+
     private void ConfigurePinPrompt()
     {
+        // 1.0.1 JadeDialog places a single scrollable message over the
+        // right-aligned No/Yes pair. A missing code has only the OK button.
         fromPin = true;
         Title = "识别";
+        ShowInTaskbar = CanResize = false;
         Topmost = true;
+        MinHeight = 108;
+        Width = 410;
+        Height = 108;
         mode.IsVisible = text.IsVisible = copy.IsVisible = false;
-        dismiss.IsVisible = true;
+        dismiss.IsVisible = dismiss.IsDefault = true;
+        dismiss.Width = copy.Width = 85;
+        copy.MinHeight = dismiss.MinHeight = copy.Height = dismiss.Height = 33;
         copy.Content = "是";
+        prompt.MaxWidth = 360;
+        prompt.TextWrapping = TextWrapping.Wrap;
+        var body = new StackPanel { Children = { prompt, status } };
+        var message = new ScrollViewer
+        {
+            Content = body, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+        };
+        var foot = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center, Spacing = 6, Margin = new Thickness(3,0),
+            Children = { dismiss, copy }
+        };
+        Grid.SetRow(foot,1);
+        Content = new Grid { Margin = new Thickness(14,8), RowDefinitions = new("*,42"), Children = { message,foot } };
     }
 
     private void PresentResult(Result? decoded)
@@ -131,9 +160,18 @@ internal sealed partial class BarcodeWindow : Window
         copy.IsEnabled = !string.IsNullOrEmpty(text.Text);
         status.Text = decoded?.BarcodeFormat.ToString() ?? (fromPin ? "未识别到二维码或条码。" : "未识别到匹配的二维码或条码");
         if (!fromPin) return;
-        status.IsVisible = !copy.IsEnabled;
-        text.IsVisible = prompt.IsVisible = copy.IsVisible = copy.IsEnabled;
-        dismiss.Content = copy.IsEnabled ? "否" : "确定";
+        bool found = copy.IsEnabled;
+        status.IsVisible = !found;
+        prompt.Text = found ? text.Text + "\n\n复制识别结果？" : "";
+        prompt.IsVisible = copy.IsVisible = found;
+        dismiss.Content = found ? "否" : "确定";
+        dismiss.Width = found ? 76 : 85;
+        dismiss.IsDefault = !found;
+        copy.IsDefault = found;
+        ButtonColors(dismiss,!found);
+        var message = found ? prompt : status;
+        message.Measure(new Size(365,double.PositiveInfinity));
+        Height = Math.Clamp(Math.Ceiling(message.DesiredSize.Height)+10,32,220)+76;
     }
 
     private async Task Read()

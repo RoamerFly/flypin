@@ -146,7 +146,7 @@ groups_45 = {
     "pin-input-x11": ("pin-input-x11","underlay"),
 }
 groups_46 = {
-    **{"origin-x-" + case: ("record-origin-x11", case) for case in ("move","closed","covered","fresh")},
+    **{"origin-x-" + case: ("record-origin-x11", case) for case in ("move","closed","covered","fresh","native")},
     "scroll-input-x11": ("scroll-input-x11","wheel"),
     "scroll-placement": ("scroll-placement","edges"),
 }
@@ -158,7 +158,7 @@ groups_47 = {
 }
 groups_48 = {
     **{"card-copy-" + case: ("pin-card-copy", case) for case in ("text","color")},
-    **{"code-" + case: ("barcode-routes", case) for case in ("workbench","pin")},
+    **{"code-" + case: ("barcode-routes", case) for case in ("workbench","pin","appearance")},
     "clip-overlay": ("clip-keys","overlay"),
 }
 subsets = {**groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45, **groups_46, **groups_47, **groups_48}
