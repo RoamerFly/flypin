@@ -99,8 +99,8 @@ internal sealed partial class PinWindow
         freeze = new MenuItem { Header = "转为图片贴图", InputGesture = new Avalonia.Input.KeyGesture(Avalonia.Input.Key.F) };
         toggle.Click += (_,_) => PauseAnimation(!paused);
         freeze.Click += (_,_) => FreezeFrame();
-        menu.Add(toggle);
         menu.Add(freeze);
+        menu.Add(toggle);
         PropertyChanged += (_,e) => {
             if (e.Property == IsVisibleProperty) ScheduleFrame();
         };

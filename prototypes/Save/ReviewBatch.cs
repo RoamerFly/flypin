@@ -52,7 +52,7 @@ internal sealed partial record LegacyReview
         string stem = System.IO.Path.GetFileNameWithoutExtension(Path);
         int split = stem.IndexOf("--", StringComparison.Ordinal);
         string name = (split < 0 ? stem : stem[..split]) + "--" + label + ".flypin";
-        if (System.Text.Encoding.UTF8.GetByteCount(name) > 255)
+        if (!OperatingSystem.IsWindows() && System.Text.Encoding.UTF8.GetByteCount(name) > 255)
             throw new IOException("文件名过长，请缩短名称。");
         // A restored or renamed record may still contain its original
         // AutomaticFile marker. Never recreate that automatic filename.
@@ -115,7 +115,11 @@ internal sealed partial record LegacyReview
         var ext = System.IO.Path.GetExtension(name);
         for (int i = 0; ; i++)
         {
-            string target = System.IO.Path.Combine(folder, i == 0 ? name : $"{stem} ({i}){ext}");
+            // HistoryWindow.ExportTo uses ImageOutput.SaveFile's numeric
+            // suffix for PNGs. Recycle-bin names keep their separate convention.
+            string next = i == 0 ? name : ext.Equals(".png",StringComparison.OrdinalIgnoreCase) ?
+                $"{stem}_{i}{ext}" : $"{stem} ({i}){ext}";
+            string target = System.IO.Path.Combine(folder,next);
             try { File.Move(source, target); return; }
             catch (IOException) when (i < 999 && File.Exists(target)) { }
         }

@@ -31,12 +31,19 @@ internal sealed partial class PinWindow
         var print = new MenuItem { Header = "打印…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
         print.Click += (_,_) => SessionOwner?.PrintPin(this);
         more.Items.Add(print);
-        if (effectsMenu != null)
+        more.Items.Add(pass);
+        more.Items.Add(new Separator());
+        if (effectsMenu != null && paths == null)
         {
             var raw = new MenuItem { Header = "复制原图" };
             raw.Click += async (_, _) =>
             {
-                try { await photo.Copy(this, Png(true)); report("已复制原图。"); }
+                try
+                {
+                    if (!EnsureCardPixels()) return;
+                    await photo.Copy(this, Png(true));
+                    report("已复制原图。");
+                }
                 catch (Exception error) { report(error.Message); }
             };
             effectsMenu.Items.Add(new Separator());
@@ -47,7 +54,11 @@ internal sealed partial class PinWindow
             toggleView.Click += (_,_) => ToggleOriginalView();
             effectsMenu.Items.Add(actual);
             effectsMenu.Items.Add(toggleView);
-            more.Items.Add(Output("保存可编辑副本…", PinOutput.Layers));
+            if (original == null)
+            {
+                layerOutput = Output("保存可编辑副本…", PinOutput.Layers);
+                more.Items.Add(layerOutput);
+            }
         }
         menu.Add(more);
     }
@@ -65,9 +76,11 @@ internal sealed partial class PinWindow
 
     internal (byte[] Png,PinDocument? Layers,PixelSize Size) ExportSnapshot(PinOutput mode)
     {
+        if (original != null && mode == PinOutput.Original && !EnsureCardPixels())
+            throw new IOException("文字贴图尚未就绪。");
         if (bitmap == null && mode != PinOutput.View || pen != null || cropping != null)
             throw new IOException("请先结束绘制或裁剪。");
-        if (mode == PinOutput.Layers && (IsLive || animation != null))
+        if (mode == PinOutput.Layers && (IsLive || animation != null || original != null))
             throw new IOException("请先定格画面，再保存可编辑副本。");
         var size = mode == PinOutput.Original ? bitmap!.PixelSize : SnapshotSize;
         if (mode == PinOutput.View)

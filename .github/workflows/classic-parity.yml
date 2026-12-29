@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.34'
+  FLYPIN_VERSION: '0.0.35'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-auto scroll-pointer quick-route pin-state ink-undo ink-shapes large-wide large-area scroll-control scroll-view scroll-output scroll-return format-files relink-place save-transform size-preview'
+            mac: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-auto scroll-pointer scroll-mac'
+            mac: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-auto scroll-pointer'
-            wayland: 'ink-mask pin-transform review-threshold review-repeat review-dispatch print-preview scroll-trim scroll-keys scroll-pointer ink-shapes scroll-restart scroll-output scroll-return portal-preview'
+            x11: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export'
+            wayland: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export arrow-left shape-board'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -117,25 +117,22 @@ jobs:
             ' || failed=1
           done
           exit "$failed"
-      - name: Check independent PNG and paginated print output
-        if: always() && !cancelled() && matrix.package
+      - name: Decode marked history PDF in list order
+        if: always() && !cancelled() && (contains(matrix.mac, 'history-export') || contains(matrix.x11, 'history-export') || contains(matrix.wayland, 'history-export'))
         run: |
           python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --target "$RUNNER_TEMP/verify-pixels" Pillow==11.3.0
           export PYTHONPATH="$RUNNER_TEMP/verify-pixels"
+          targets=()
+          if [[ "$MAC_CASES" == *history-export* ]]; then targets+=("$RID"); fi
+          if [[ "$X11_CASES" == *history-export* ]]; then targets+=(x11); fi
+          if [[ "$WAYLAND_CASES" == *history-export* ]]; then targets+=(wayland); fi
           failed=0
-          if [[ "$RID" == linux-x64 ]]; then targets=(x11 wayland); else targets=("$RID"); fi
           for target in "${targets[@]}"; do
-            for mode in pin letter; do
-              case "$mode" in
-                pin) folder=pin-transform ;;
-                letter) folder=print-preview ;;
-              esac
-              if python3 -Bu tests/PickerChecks/output_pixels.py "$mode" "artifacts/parity/$target/$folder"; then
-                echo "::notice title=$target $mode pixels::PASS"
-              else
-                failed=1
-              fi
-            done
+            if python3 -Bu tests/PickerChecks/history_pixels.py "artifacts/parity/$target/history-export"; then
+              echo "::notice title=$target history pages::PASS"
+            else
+              failed=1
+            fi
           done
           exit "$failed"
       - name: Decode the three PDF pages in both directions

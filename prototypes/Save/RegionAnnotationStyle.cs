@@ -11,6 +11,41 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    // JadeDialog.Ask in 1.0.1 accepts the initial single line in a separate
+    // window. Multiline edits belong to the selected mark's style dialog.
+    internal static Window AnnotationPrompt(TextBox input,bool watermark)
+    {
+        string title=watermark ? "添加水印" : "输入文字";
+        string label=watermark ? "输入水印文字" : "要写在图上的文字";
+        var dialog=new Window { Title=title, Width=410, SizeToContent=SizeToContent.Height,
+            CanResize=false,CanMaximize=false,CanMinimize=false,ShowInTaskbar=false,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner };
+        ClassicCaptureFields.Apply(dialog);
+        input.Name="annotationText";
+        input.AcceptsReturn=false;
+        input.MaxLength=2048;
+        input.CornerRadius=new CornerRadius(10);
+        input.VerticalContentAlignment=VerticalAlignment.Center;
+        input.Bind(TextBox.BorderBrushProperty,input.GetResourceObservable("FlyPinEdge"));
+        ConfigureEditor(input);
+        AutomationProperties.SetName(input,label);
+        var cancel=ClassicButton("取消",()=>dialog.Close(false));
+        var accept=ClassicButton("确定",()=>dialog.Close(true),true);
+        cancel.IsCancel=true;
+        accept.IsDefault=true;
+        cancel.Width=76;
+        accept.Width=85;
+        cancel.Height=accept.Height=33;
+        var body=new Grid { Margin=new Thickness(14,8),RowDefinitions=new("32,40,42") };
+        Place(body,ClassicText(label));
+        Place(body,input,row:1);
+        Place(body,new StackPanel { Orientation=Orientation.Horizontal,Spacing=6,
+            HorizontalAlignment=HorizontalAlignment.Right,Children={cancel,accept} },row:2);
+        dialog.Content=new StackPanel { Children={ ClassicTitleStrip(title),body } };
+        dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
+        return dialog;
+    }
+
     // The selection and the workbench edit a copy of one selected mark.
     // Only Apply creates a history entry. The model can change while a modal
     // dialog is open, for example when a capture replaces the document.

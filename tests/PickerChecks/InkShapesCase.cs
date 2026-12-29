@@ -129,9 +129,10 @@ internal sealed partial class RegionPicker
     {
         PinMark[]? delivered=null;
         var bounds=new PixelRect(0,0,frame.Width,frame.Height);
+        var previous=app.Windows.ToHashSet();
         var result=Select(frame,new PixelRect(0,0,960,630),initial:bounds,action:_=>{},
             annotated:m=>delivered=m,revoked:token);
-        Window? Selector()=>app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
+        Window? Selector()=>app.Windows.SingleOrDefault(w=>!previous.Contains(w) && w.IsVisible && w.Title=="选择截图区域");
         await InkUndoCase.Until(()=>Selector()!=null,"no shape selector",token);
         var host=Selector()!;
         try
@@ -142,9 +143,19 @@ internal sealed partial class RegionPicker
             // Weston configures fullscreen after the first 640x480 layout.
             // The picker may reflow again while a snapshot or style window is
             // open. Map each event and each probe in the current content rect.
-            if (DesktopCapture.UsesPortal && host.WindowState==WindowState.FullScreen)
-                await InkUndoCase.Until(()=>picker.GetPresentationSource()!=null && picker.Bounds.Height>0 &&
-                    picker.Bounds.Size==host.ClientSize,"fullscreen picker not mapped",token);
+            var initialSize=host.ClientSize;
+            if (DesktopCapture.UsesPortal)
+            {
+                bool Fullscreen()
+                {
+                    var size=PixelSize.FromSize(host.ClientSize,host.RenderScaling);
+                    return host.WindowState==WindowState.FullScreen && picker.GetPresentationSource()?.RootVisual==host &&
+                        picker.Bounds.Size==host.ClientSize && host.Screens.All.Any(screen=>
+                            Math.Abs(screen.Bounds.Width-size.Width)<=1 && Math.Abs(screen.Bounds.Height-size.Height)<=1);
+                }
+                await InkUndoCase.Until(Fullscreen,$"fullscreen picker not mapped, initial={initialSize}, "+
+                    $"screens={string.Join("/",host.Screens.All.Select(s=>s.Bounds))}",token);
+            }
             host.UpdateLayout();
             Point Map(MarkPoint p)
             {
@@ -179,11 +190,20 @@ internal sealed partial class RegionPicker
                 picker.RenderInk(bounds,ink.Marks).Save(stream,new PngBitmapEncoderOptions());
                 return SKBitmap.Decode(stream.ToArray());
             }
-            async Task Guide(int x,int y)
+            void Guide(int x,int y)
             {
-                Check(ink.ShapeGuide!=null && ink.Marks.Length==0,name+" drag leaves committed layers untouched");
-                await Snap(host,name+"-guide");
-                using var image=SKBitmap.Decode(Path.Combine(Root,name+"-guide.png"));
+                var guide=ink.ShapeGuide;
+                Check(guide!=null && ink.Marks.Length==0,name+" drag leaves committed layers untouched");
+                // Capture between synthetic move and release in the very same
+                // dispatcher turn. Snap() waits 190ms and allows a compositor
+                // pointer-enter/move from a different pointer to move the tip.
+                host.UpdateLayout();
+                var path=Path.Combine(Root,name+"-guide.png");
+                using var rendered=new RenderTargetBitmap(new PixelSize((int)host.ClientSize.Width,
+                    (int)host.ClientSize.Height),new Vector(96,96));
+                rendered.Render(host);
+                rendered.Save(path,new PngBitmapEncoderOptions());
+                using var image=SKBitmap.Decode(path);
                 var mid=picker.TranslatePoint(Map(new(x,y)),host)!.Value;
                 bool found=false;
                 for (int j=(int)mid.Y-4;j<=(int)mid.Y+4;j++)
@@ -192,8 +212,12 @@ internal sealed partial class RegionPicker
                     var px=image.GetPixel(i,j);
                     if (px.Red<70 && px.Green is >100 and <180 && Math.Abs(px.Green-px.Blue)<12) found=true;
                 }
-                Check(found,$"{name} 1.0.1 teal guide at {mid}, content {picker.ContentRect()}, "+
-                    $"window {host.ClientSize}, snapshot {image.Width}x{image.Height}");
+                bool geometry=name!="arrow" || (guide!.Tool==PinTool.Arrow &&
+                    guide.Points[0]==new MarkPoint(56,56) && guide.Points[^1]==new MarkPoint(136,56));
+                Check(found && geometry,$"{name} 1.0.1 teal guide at {mid}, center={image.GetPixel((int)mid.X,(int)mid.Y)}, "+
+                    $"draft={guide!.Tool} {guide.Points[0]}..{guide.Points[^1]}, cursor={picker.cursor}, "+
+                    $"selection={picker.recalled}, content={picker.ContentRect()}, size={initialSize}->{host.ClientSize}, "+
+                    $"state={host.WindowState}, scale={host.RenderScaling}, snapshot={image.Width}x{image.Height}");
             }
             if (name=="arrow")
             {
@@ -219,7 +243,7 @@ internal sealed partial class RegionPicker
                     await InkUndoCase.Until(()=>!dialog.IsVisible && ink.Marks[ink.Selected].ArrowStyle==index,"style apply",token);
                 }
                 mouse.Start(56,56,136,56);
-                await Guide(90,56);
+                Guide(90,56);
                 mouse.End(136,56);
                 mouse.Start(61,110,56,110);
                 mouse.End(56,110);
@@ -263,7 +287,7 @@ internal sealed partial class RegionPicker
                 if (name!="ellipse-crop")
                 {
                     mouse.Start(76,80,244,120);
-                    await Guide(160,80);
+                    Guide(160,80);
                     mouse.End(244,120);
                 }
                 else ink.Load([new PinMark(tool,0xffd84a2f,5,[new(76,80),new(244,120)])]);

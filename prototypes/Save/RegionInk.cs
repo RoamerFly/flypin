@@ -55,12 +55,20 @@ internal sealed class RegionInk(PixelSize size)
     internal bool Active => draft != null;
     // Workbench.cs PaintGesture: a thin teal guide during drag, then
     // the configured outline or arrowhead only after the button is up.
-    internal PinMark? ShapeGuide => tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover &&
+    internal PinMark? ShapeGuide => (DrawingPath || tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover) &&
         draft != null && draft.Length > Marks.Length ? draft[^1] : null;
 
     internal static void DrawGuide(Avalonia.Media.DrawingContext dc, PinMark guide,
         Func<MarkPoint,Point> map, double thickness)
     {
+        if (guide.HasNodes)
+        {
+            // The hovering point is a straight rubber band. It must never
+            // change the curve interpolated through the accepted vertices.
+            var points=guide.Points[..^1].Select(map).ToArray();
+            DrawPendingPath(dc,points,map(guide.Points[^1]),guide.Tool==PinTool.Curve,thickness);
+            return;
+        }
         var pen = new Avalonia.Media.Pen(Avalonia.Media.Brushes.Teal,thickness);
         var a = map(guide.Points[0]);
         var b = map(guide.Points[^1]);
@@ -68,6 +76,49 @@ internal sealed class RegionInk(PixelSize size)
         if (guide.Tool == PinTool.Arrow) dc.DrawLine(pen,a,b);
         else if (guide.Tool == PinTool.Ellipse) dc.DrawEllipse(null,pen,rect.Center,rect.Width/2,rect.Height/2);
         else dc.DrawRectangle(null,pen,rect);
+    }
+
+    internal static void DrawPendingPath(Avalonia.Media.DrawingContext dc,Point[] points,Point? hover,
+        bool curve,double thickness)
+    {
+        if (points.Length==0) return;
+        var line=new Avalonia.Media.Pen(Mint,thickness);
+        if (points.Length>1)
+        {
+            var path=new Avalonia.Media.StreamGeometry();
+            using (var ctx=path.Open())
+            {
+                ctx.BeginFigure(points[0],false);
+                for (int i=1;i<points.Length;i++)
+                {
+                    if (curve && points.Length>2)
+                    {
+                        var (a,b)=PinMark.Controls(points[Math.Max(0,i-2)],points[i-1],points[i],
+                            points[Math.Min(points.Length-1,i+1)]);
+                        ctx.CubicBezierTo(a,b,points[i]);
+                    }
+                    else ctx.LineTo(points[i]);
+                }
+                ctx.EndFigure(false);
+            }
+            dc.DrawGeometry(null,line,path);
+        }
+        if (hover is { } cursor) dc.DrawLine(line,points[^1],cursor);
+    }
+
+    internal static Avalonia.Media.IBrush Mint =>
+        Avalonia.Application.Current?.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark ?
+            Avalonia.Media.Brush.Parse("#7CEEC0") : Avalonia.Media.Brush.Parse("#14684F");
+
+    internal static void DrawHandles(Avalonia.Media.DrawingContext dc,Point[] points,double unit)
+    {
+        if (points.Length==0) return;
+        var brush=Mint;
+        var rect=new Rect(new Point(points.Min(p=>p.X),points.Min(p=>p.Y)),
+            new Point(points.Max(p=>p.X),points.Max(p=>p.Y))).Inflate(4*unit);
+        dc.DrawRectangle(null,new Avalonia.Media.Pen(brush,unit,Avalonia.Media.DashStyle.Dash),rect);
+        foreach (var p in points)
+            dc.DrawRectangle(brush,null,new Rect(p.X-3*unit,p.Y-3*unit,6*unit,6*unit));
     }
 
     internal bool CanUndo => undo.Count != 0;
@@ -222,7 +273,7 @@ internal sealed class RegionInk(PixelSize size)
 
     internal bool FinishPath()
     {
-        if (nodes.Count < 2) return false;
+        if (nodes.Count < 2) { nodes.Clear(); draft=null; return false; }
         var result = Commit([.. Marks,new PinMark(tool, color, width, nodes.ToArray())]);
         nodes.Clear();
         draft = null;
@@ -245,17 +296,21 @@ internal sealed class RegionInk(PixelSize size)
             if (Marks.Length >= 4096 || pointLimit < 2) return false;
         }
         start = last = Clamp(point);
+        int previousSelection=Selected;
         Selected = -1;
         if (Tool == PinTool.Select)
         {
             var tolerance = (float)Math.Max(1,5/(double.IsFinite(viewScale) && viewScale>0 ? viewScale : 1));
-            Selected = Hit(start,tolerance);
+            // An already selected node wins over a later overlapping layer.
+            // Grabbing an unselected path moves the entire mark.
+            if (!duplicate && previousSelection>=0 && Marks[previousSelection].HasNodes)
+                node = Array.FindIndex(Marks[previousSelection].Points,
+                    p => Math.Abs(p.X-start.X)<=tolerance && Math.Abs(p.Y-start.Y)<=tolerance);
+            Selected = node>=0 ? previousSelection : Hit(start,tolerance);
             if (Selected < 0) return false;
             var mark = Marks[Selected];
             color = mark.Color;
             width = mark.Width;
-            if (mark.HasNodes && !duplicate)
-                node = Array.FindIndex(mark.Points, p => Math.Abs(p.X-start.X) <= 5 && Math.Abs(p.Y-start.Y) <= 5);
             if (mark.Label != null) textSize = mark.Label.EffectiveSize;
         }
         draft = Marks;
@@ -303,10 +358,11 @@ internal sealed class RegionInk(PixelSize size)
         else if (Tool == PinTool.Select)
         {
             var mark = Marks[Selected];
-            float dx = p.X-start.X, dy = p.Y-start.Y;
+            var origin = node>=0 ? mark.Points[node] : start;
+            float dx = p.X-origin.X, dy = p.Y-origin.Y;
             if (constrain && node < 0)
             {
-                if (Math.Abs(dx) > Math.Abs(dy)) dy = 0;
+                if (Math.Abs(dx) >= Math.Abs(dy)) dy = 0;
                 else dx = 0;
             }
             var moved = mark.Move(dx, dy, Size, node);

@@ -23,7 +23,8 @@ public partial class SaveWindow
     private Bitmap? gestureBitmap;
     private TextBox? boardText;
     private MarkPoint textOrigin;
-    private bool editingLabel, paintQueued;
+    private Window? boardPrompt;
+    private bool paintQueued;
     private IPointer? drawingPointer;
 
     private RegionInk? ActiveBoard()
@@ -42,7 +43,7 @@ public partial class SaveWindow
 
     private void ResetBoard()
     {
-        if (boardText != null) { PreviewArea.Children.Remove(boardText); boardText = null; }
+        if (boardText != null) CloseBoardText(false);
         board = null; appliedMarks = null;
         drawingPointer?.Capture(null);
         drawingPointer = null;
@@ -85,24 +86,30 @@ public partial class SaveWindow
     {
         public override void Render(DrawingContext dc)
         {
-            if (owner.board?.ShapeGuide is not { } guide || owner.source == null) return;
+            if (owner.board is not { } model || owner.source == null) return;
             using var clip = dc.PushClip(new Rect(owner.BoardPosition(new(0,0)),
                 owner.BoardPosition(new(owner.source.Width,owner.source.Height))));
-            RegionInk.DrawGuide(dc,guide,owner.BoardPosition,2/owner.RenderScaling);
+            if (model.ShapeGuide is { } guide)
+                RegionInk.DrawGuide(dc,guide,owner.BoardPosition,2/owner.RenderScaling);
+            else if (model.Selected>=0 && model.Preview[model.Selected].HasNodes)
+                RegionInk.DrawHandles(dc,model.Preview[model.Selected].Points.Select(owner.BoardPosition).ToArray(),
+                    1/owner.RenderScaling);
         }
     }
 
     private void DrawGesture()
     {
-        if (board is { Active:true, Tool:PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover })
+        bool drawingGuide=board is { Active:true, Tool:PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic
+            or PinTool.Cover or PinTool.Polyline or PinTool.Curve };
+        if (drawingGuide || board is { Selected:>=0 } current && current.Preview[current.Selected].HasNodes)
         {
             if (shapeOverlay == null)
             {
-                shapeOverlay = new BoardShapeGuide(this) { IsHitTestVisible = false };
+                shapeOverlay = new BoardShapeGuide(this) { IsHitTestVisible = false, ZIndex=1 };
                 PreviewArea.Children.Add(shapeOverlay);
             }
             shapeOverlay.InvalidateVisual();
-            return;
+            if (drawingGuide || board?.Active!=true) return;
         }
         if (board?.Erasing != null)
         {
@@ -143,6 +150,7 @@ public partial class SaveWindow
     private async Task CommitBoardEdits(bool changed)
     {
         ClearGesture();
+        if (board is { Selected:>=0 } selection && selection.Marks[selection.Selected].HasNodes) DrawGesture();
         if (!changed || board == null || editingInk || closed || source == null) return;
         var model = board;
         bool changedExclusions = workbenchAfter != null && !editorMarks.Where(m => m.Tool == PinTool.Ignore)
@@ -193,7 +201,8 @@ public partial class SaveWindow
         double y = (offset.Y / scale / preview.PixelSize.Height + .5) * source.Height;
         if (!clamp && (x<0 || y<0 || x>source.Width || y>source.Height)) return null;
         if (board?.Erasing != null) return new MarkPoint((float)x,(float)y);
-        if (board?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover)
+        if (board?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover
+            or PinTool.Polyline or PinTool.Curve or PinTool.Select or PinTool.Number or PinTool.Text or PinTool.Watermark)
             return new MarkPoint(Math.Clamp((int)x,0,source.Width-1),Math.Clamp((int)y,0,source.Height-1));
         return new MarkPoint((float)Math.Clamp(x,0,source.Width),(float)Math.Clamp(y,0,source.Height));
     }
@@ -201,7 +210,8 @@ public partial class SaveWindow
     private void SelectBoardTool(PinTool tool)
     {
         if (boardText != null) CloseBoardText(true);
-        if (board?.Active == true) { board.Cancel(); ClearGesture(); }
+        if (board?.Active == true) board.Cancel();
+        ClearGesture();
         activeTool = tool;
         if (board != null) board.Tool = tool;
         foreach (var item in boardButtons)
@@ -214,35 +224,36 @@ public partial class SaveWindow
         PreviewArea.Focus();
     }
 
-    private void OpenBoardText(MarkPoint point, Point position, string? existing = null)
+    private async void OpenBoardText(MarkPoint point, Point position, string? existing = null)
     {
-        textOrigin = point; editingLabel = existing != null;
-        var field = boardText = new TextBox { Text = existing ?? "", AcceptsReturn = true, Width = 260,
-            MaxHeight = 150, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(
-                Math.Clamp(position.X,0,Math.Max(0,PreviewArea.Bounds.Width-265)),
-                Math.Clamp(position.Y,0,Math.Max(0,PreviewArea.Bounds.Height-54)),0,0) };
-        ConfigureEditor(field);
-        field.AddHandler(KeyDownEvent, (_,e) =>
+        if (boardText!=null || board==null) return;
+        if (existing!=null) { EditBoardStyle(); return; }
+        var model=board;
+        textOrigin=point;
+        var field=boardText=new TextBox();
+        try
         {
-            if (e.Key == Key.Escape || (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None))
-            {
-                e.Handled = true;
-                CloseBoardText(e.Key == Key.Enter);
-            }
-        }, RoutingStrategies.Tunnel);
-        PreviewArea.Children.Add(field);
-        field.Focus(); field.SelectAll();
+            var dialog=boardPrompt=AnnotationPrompt(field,model.Tool==PinTool.Watermark);
+            bool accepted=await ShowCapturableDialog<bool>(dialog,this);
+            if (boardText==field) CloseBoardText(accepted && !closed && board==model);
+        }
+        catch (Exception error)
+        {
+            if (boardText==field) CloseBoardText(false);
+            if (!closed) Report(error.Message);
+        }
     }
 
     private void CloseBoardText(bool accept)
     {
         if (boardText is not { } field) return;
-        boardText = null;
-        PreviewArea.Children.Remove(field);
-        PreviewArea.Focus();
-        if (!accept || board == null || string.IsNullOrWhiteSpace(field.Text)) return;
-        bool ok = editingLabel ? board.SetText(field.Text) : board.AddText(textOrigin,field.Text);
+        var dialog=boardPrompt;
+        boardText=null;
+        boardPrompt=null;
+        if (dialog?.IsVisible==true) dialog.Close(false);
+        if (!closed && IsVisible) PreviewArea.Focus();
+        if (!accept || board==null || string.IsNullOrWhiteSpace(field.Text)) return;
+        bool ok=board.AddText(textOrigin,field.Text);
         if (!ok) Report("文字过长或无法放置。");
         CommitBoard(ok);
     }
@@ -251,11 +262,7 @@ public partial class SaveWindow
     {
         if (comparisonPanel != null || drawingPointer != null) return;
         var pos = e.GetPosition(PreviewArea);
-        if (boardText != null)
-        {
-            if (!boardText.Bounds.Contains(pos)) { CloseBoardText(true); e.Handled = true; }
-            return;
-        }
+        if (boardText != null) return;
         if (ActiveBoard() is not { } ink || ToSource(pos,false) is not { } p) return;
         var state = e.GetCurrentPoint(PreviewArea).Properties;
         if (state.IsRightButtonPressed && ink.DrawingPath)
@@ -266,14 +273,15 @@ public partial class SaveWindow
         PreviewArea.Focus();
         if (ink.IsPathTool)
         {
+            ink.AddNode(p);
             if (e.ClickCount >= 2) CommitBoard(ink.FinishPath());
-            else { ink.AddNode(p); DrawGesture(); }
+            else { ink.PreviewNode(p); DrawGesture(); }
         }
         else if (ink.Tool is PinTool.Text or PinTool.Watermark) OpenBoardText(p,pos);
         else
         {
             if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift),
-                BoardScale)) return;
+                BoardScale)) { ClearGesture(); return; }
             if (e.ClickCount == 2 && ink.Selected >= 0 && ink.Marks[ink.Selected].Label is { } label &&
                 ink.Marks[ink.Selected].Tool is PinTool.Text or PinTool.Watermark)
             {

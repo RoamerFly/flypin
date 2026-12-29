@@ -20,7 +20,7 @@ internal sealed partial class RegionPicker
     private readonly Canvas textLayer = new();
     private TextBox? textEntry;
     private MarkPoint textPoint;
-    private bool editingLabel;
+    private Window? textPrompt;
     private bool toolbarHidden;
     private bool inkMode;
     private bool magnify;
@@ -91,7 +91,8 @@ internal sealed partial class RegionPicker
         if (ink?.Erasing != null)
             return new((float)((cursor.X-area.X)*selectionSize.Width/area.Width),
                 (float)((cursor.Y-area.Y)*selectionSize.Height/area.Height));
-        if (ink?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover)
+        if (ink?.Tool is PinTool.Box or PinTool.Ellipse or PinTool.Arrow or PinTool.Mosaic or PinTool.Cover
+            or PinTool.Polyline or PinTool.Curve or PinTool.Select or PinTool.Number or PinTool.Text or PinTool.Watermark)
         {
             var point = Pixel(cursor);
             return new(Math.Clamp(point.X, box.X, box.Right-1), Math.Clamp(point.Y, box.Y, box.Bottom-1));
@@ -186,60 +187,46 @@ internal sealed partial class RegionPicker
 
     private const string PassiveTextHint = "全屏中可用鼠标标注，退出全屏后可输入文字。";
 
-    private void StartText(MarkPoint point, string? previous)
+    private async void StartText(MarkPoint point, string? previous)
     {
-        if (ink == null || recalled is not PixelRect box) return;
+        if (ink == null || recalled == null || textEntry != null || TopLevel.GetTopLevel(this) is not Window owner) return;
         if (passive)
         {
             layerWarning = PassiveTextHint;
             InvalidateVisual();
             return;
         }
-        editingLabel = previous != null;
-        textPoint = point;
-        var area = ContentRect();
-        double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
-        double left = area.Left + point.X * sx, top = area.Top + point.Y * sy;
-        var editor = textEntry = new TextBox {
-            Text = previous ?? "", PlaceholderText = "输入文字，回车确认", MaxLength = 2048,
-            FontSize = Math.Max(12, ink.TextSize * sy), Foreground = new SolidColorBrush(Color.FromUInt32(ink.Color)),
-            MinWidth = 150, MaxWidth = Math.Max(150, Math.Min(Bounds.Width - 12, (box.Right-point.X) * sx + 16)),
-            MaxHeight = Math.Max(40, Bounds.Height - 12), AcceptsReturn = true,
-            Background = Brushes.White, Padding = new Thickness(4), BorderBrush = Brush.Parse("#14866B")
-        };
-        Canvas.SetLeft(editor, Math.Clamp(left-4, 0, Math.Max(0, Bounds.Width-editor.MaxWidth-6)));
-        Canvas.SetTop(editor, Math.Clamp(top-4, 0, Math.Max(0, Bounds.Height-editor.FontSize*1.5-20)));
-        textLayer.Children.Add(editor);
-        editor.AddHandler(KeyDownEvent, (_, e) =>
+        if (previous != null) { await EditInkStyle(); return; }
+        var model=ink;
+        var editor=textEntry=new TextBox();
+        textPoint=point;
+        try
         {
-            if (e.Key == Key.Escape || e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
-            {
-                e.Handled = true;
-                FinishText(e.Key != Key.Escape);
-            }
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        editor.Focus();
-        editor.SelectAll();
+            var dialog=textPrompt=SaveWindow.AnnotationPrompt(editor,model.Tool==PinTool.Watermark);
+            var accept=await dialog.ShowDialog<bool>(owner);
+            if (textEntry==editor) FinishText(accept && owner.IsVisible && ink==model);
+        }
+        catch (Exception error)
+        {
+            if (textEntry==editor) FinishText(false);
+            layerWarning=error.Message;
+            InvalidateVisual();
+        }
     }
 
     private bool FinishText(bool apply)
     {
         if (textEntry is not { } editor) return true;
-        string value = editor.Text ?? "";
-        if (apply && ink != null && !string.IsNullOrWhiteSpace(value) &&
-            !(editingLabel ? ink.Marks[ink.Selected].Label?.Text == value || ink.SetText(value) : ink.AddText(textPoint, value)))
-        {
-            layerWarning = "文字区域过大，请缩短内容或减小字号。";
-            editor.Focus();
-            InvalidateVisual();
-            return false;
-        }
-        textEntry = null;
-        textLayer.Children.Remove(editor);
-        layerWarning = null;
+        var dialog=textPrompt;
+        textEntry=null;
+        textPrompt=null;
+        if (dialog?.IsVisible==true) dialog.Close(false);
+        string value=editor.Text ?? "";
+        bool ok=!apply || ink==null || string.IsNullOrWhiteSpace(value) || ink.AddText(textPoint,value);
+        layerWarning=ok ? null : "文字区域过大，请缩短内容或减小字号。";
         RefreshInk();
         if (!passive) Focus();
-        return true;
+        return ok;
     }
 
     private bool HandleInkKey(KeyEventArgs e)
@@ -349,11 +336,9 @@ internal sealed partial class RegionPicker
                 Point Map(float x, float y) => new(bounds.X + (x-box.X)*bounds.Width/box.Width, bounds.Y + (y-box.Y)*bounds.Height/box.Height);
                 var selection = new Rect(Map(points.Min(p => p.X),points.Min(p => p.Y)),
                     Map(points.Max(p => p.X),points.Max(p => p.Y))).Inflate(4);
-                dc.DrawRectangle(null, new Pen(Brushes.White, 2), selection);
-                dc.DrawRectangle(null, new Pen(InkAccent, 1, DashStyle.Dash), selection);
                 if (marks[ink.Selected].HasNodes)
-                    foreach (var node in marks[ink.Selected].Points)
-                        dc.DrawEllipse(Brushes.White,new Pen(InkAccent,1), Map(node.X,node.Y),3,3);
+                    RegionInk.DrawHandles(dc,points.Select(p=>Map(p.X,p.Y)).ToArray(),bounds.Width/box.Width);
+                else dc.DrawRectangle(null,new Pen(InkAccent,1,DashStyle.Dash),selection);
             }
         }
         if (!snapshot && ink?.Erasing is { } sweep)

@@ -13,6 +13,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)RegionCaptionCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ShortcutLifecycleCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TrayDeliveryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)HistoryWindowCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)InkEditCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinMenuCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)HistoryPageCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ReviewOutputsCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinTransformCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)InkMaskCase.cs" />

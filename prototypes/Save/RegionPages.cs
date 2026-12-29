@@ -152,7 +152,7 @@ internal sealed partial class RegionPicker
                             pagePanel = HistoryPanel(monitor,size), toolbar = current.toolbar,
                             regionAction = root.regionAction, primary = root.primary
                         };
-                        picker.AddPageHeader(next,files.Length);
+                        picker.AddPageHeader(next,files.Length,monitor.Width);
                         StoreDraft();
                         Release();
                         Page = picker;
@@ -249,27 +249,32 @@ internal sealed partial class RegionPicker
         return new Rect(panel.Center.X-w/2,panel.Center.Y+22-h/2,w,h);
     }
 
-    private void AddPageHeader(int index, int total)
+    private void AddPageHeader(int index, int total, double monitorWidth)
     {
         var panel = pagePanel;
         var nav = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4,
+            Width = Math.Min(290, monitorWidth / 2),
             VerticalAlignment = VerticalAlignment.Center };
-        void Add(string title, Action run, bool enabled = true)
+        void Add(string id,string label, Action run, bool enabled = true)
         {
-            var button = new Button { Content = title, Width = Math.Clamp((panel.Width-16)/4,32,88),
+            var button = new Button { Name = id, Content = label, Width = Math.Clamp((nav.Width-12)/3,32,88),
                 Height = 30, Padding = new Thickness(4,1), Focusable = false, IsEnabled = enabled,
                 HorizontalContentAlignment = HorizontalAlignment.Center };
             button.Click += (_,_) => run();
             nav.Children.Add(button);
         }
-        Add("较早　,", () => browser!.Browse(1),index+1 < total);
-        Add(index == 0 ? "当前画面　." : "较新　.", () => browser!.Browse(-1));
-        Add("返回选区", () => browser!.Leave());
-        var title = new TextBlock { Text = $"截图历史　{index+1} / {total}　　{selectionSize.Width} × {selectionSize.Height} px",
+        Add("older","较早　,", () => browser!.Browse(1),index+1 < total);
+        Add("newer",index == 0 ? "当前画面　." : "较新　.", () => browser!.Browse(-1));
+        Add("return","返回选区", () => browser!.Leave());
+        var title = new TextBlock { Name="historyCaption",
+            Text = $"截图历史　{index+1} / {total}　　{selectionSize.Width} × {selectionSize.Height} px",
             VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        title.Bind(TextBlock.ForegroundProperty,title.GetResourceObservable("FlyPinLight"));
         Grid.SetColumn(nav,1);
-        var header = new Border { Width = panel.Width, Height = 44, Padding = new Thickness(10,4,6,4),
-            Background = BarBackground, Child = new Grid { ColumnDefinitions = new("*,Auto"), Children = { title,nav } } };
+        var controls = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new Thickness(10,4,6,4),
+            Children = { title,nav } };
+        var header = new Border { Name = "historyPage", Width = panel.Width, Height = 44, ClipToBounds = true,
+            Background = BarBackground, Child = new Grid { Children = { new AuroraSky(), controls } } };
         Canvas.SetTop(header,panel.Y);
         Canvas.SetLeft(header,panel.X);
         textLayer.Children.Add(header);

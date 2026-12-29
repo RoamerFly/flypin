@@ -96,7 +96,7 @@ internal sealed class PinHistoryPreview : IDisposable
         return row;
     }
 
-    internal async void Select(LegacyReview? item)
+    internal async void Select(LegacyReview? item, Action? onFailure = null)
     {
         pending?.Cancel();
         view.Source = null;
@@ -119,7 +119,14 @@ internal sealed class PinHistoryPreview : IDisposable
             finally { reads.Release(); }
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested) { }
-        catch (Exception error) { if (!load.IsCancellationRequested) detail.Text = "无法预览。" + error.Message; }
+        catch (Exception error)
+        {
+            if (!load.IsCancellationRequested)
+            {
+                onFailure?.Invoke();
+                detail.Text = "无法预览。" + error.Message;
+            }
+        }
         finally { if (pending == load) pending = null; }
     }
 

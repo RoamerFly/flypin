@@ -81,7 +81,15 @@ internal sealed partial class PinWindow : Window
         var recognize = new MenuItem { Header = "文字", InputGesture = new KeyGesture(Key.C, KeyModifiers.Shift) };
         var translate = new MenuItem { Header = "翻译", InputGesture = new KeyGesture(Key.Q, KeyModifiers.Control) };
         Control body;
-        if (text != null) body = BuildTextPin(menu,text);
+        if (text != null)
+        {
+            textCard = BuildTextPin(menu,text);
+            AddEffects(menu);
+            picture = new Image { IsVisible = false, Stretch = Stretch.Uniform };
+            var cardHost = (Grid)WithCrop(picture,menu);
+            cardHost.Children.Insert(0,textCard);
+            body = cardHost;
+        }
         else if (files == null)
         {
             var read = new MenuItem { Header = "识别" };
@@ -120,7 +128,6 @@ internal sealed partial class PinWindow : Window
             menu.AddRange([read,translate,translationTarget]);
             stopLive.Click+=(_,_)=>StopLive();
             focusSource.Click+=(_,_)=>FocusSource();
-            menu.Add(focusSource);
             menu.Add(stopLive);
             if (animation != null) SetUpPlayback(menu);
             AddEffects(menu);
@@ -128,7 +135,14 @@ internal sealed partial class PinWindow : Window
             picture = new Image { Source = snapshot, Stretch = Stretch.Uniform };
             body = WithCrop(picture,menu);
         }
-        else body = BuildCard(menu);
+        else
+        {
+            body = BuildCard(menu);
+            // File cards deliberately keep these two positions disabled.
+            effectsMenu = new MenuItem { Header = "图像处理", IsEnabled = false };
+            cropMenu = new MenuItem { Header = "缩略图模式", IsEnabled = false, InputGesture = new KeyGesture(Key.R) };
+            menu.Add(effectsMenu);
+        }
         if (bitmap == null)
         {
             var cardCopy = new MenuItem { Header = "复制当前图像" };
@@ -140,7 +154,7 @@ internal sealed partial class PinWindow : Window
             menu.Add(cardCopy);
         }
         AddExports(menu, more);
-        more.Items.Add(pass);
+        if (snapshot != null) more.Items.Add(focusSource);
         more.Items.Add(keep);
         more.Items.Add(temporary);
         solo.Click += (_, _) => SessionOwner?.TogglePinSolo(this);
@@ -155,14 +169,21 @@ internal sealed partial class PinWindow : Window
             BorderBrush = bitmap == null ? Brushes.Transparent : Brush.Parse("#71007563"),
             CornerRadius = new CornerRadius(bitmap == null ? 10 : 0),
             Child = body,
-            ContextMenu = new ContextMenu { ItemsSource = menu }
+            ContextMenu = new ContextMenu { ItemsSource = PinMenuEntries(menu,more) }
         };
         Content = view;
+        // Keyboard and programmatic opens can skip Opening. Update the
+        // group submenu before first paint on both paths, once per opening.
+        bool menuPrepared = false;
         view.ContextMenu.Opening += (_, _) =>
         {
-            PopulateGroups();
-            if (cropMenu != null) cropMenu.IsEnabled = !IsLive;
-            if (effectsMenu != null) effectsMenu.IsEnabled = !IsLive;
+            RefreshPinMenu();
+            menuPrepared = true;
+        };
+        view.ContextMenu.Opened += (_, _) =>
+        {
+            if (!menuPrepared) RefreshPinMenu();
+            menuPrepared = false;
         };
         ScalingChanged += (_,_) =>
         {
@@ -202,7 +223,7 @@ internal sealed partial class PinWindow : Window
                 ManageGroups?.Invoke();
             }
             else if (IsLive && e.Key==Key.F) { StopLive(); e.Handled=true; }
-            else if (bitmap != null && e.Key is Key.S or Key.O or Key.E &&
+            else if (paths == null && (original == null || e.Key!=Key.E) && e.Key is Key.S or Key.O or Key.E &&
                 e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
             {
                 e.Handled = true;
@@ -225,7 +246,7 @@ internal sealed partial class PinWindow : Window
                 e.Handled = true;
                 SessionOwner?.PrintPin(this);
             }
-            else if (bitmap != null && (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Shift ||
+            else if (bitmap != null && original==null && (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Shift ||
                 e.Key == Key.Q && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta))
             {
                 e.Handled = true;
@@ -238,7 +259,7 @@ internal sealed partial class PinWindow : Window
                 SessionOwner.TogglePinSolo(this);
             }
             else if (AppearanceKey(e)) e.Handled = true;
-            else if (bitmap != null && e.Key == Key.R && e.KeyModifiers == KeyModifiers.None)
+            else if (paths == null && e.Key == Key.R && e.KeyModifiers == KeyModifiers.None)
             {
                 ToggleCrop();
                 e.Handled = true;
@@ -370,6 +391,7 @@ internal sealed partial class PinWindow : Window
                 if (layout.Effects is { Rotation: >= 0 and <= 3, Brightness: >= -10 and <= 10 })
                 {
                     var saved = layout.Effects;
+                    if (saved!=default && original!=null && !EnsureCardPixels()) saved=default;
                     if (bitmap != null && saved.Crop is { } crop && !crop.Fits(saved.Oriented(bitmap.PixelSize)))
                         saved = saved with { Crop = null };
                     SetEffects(saved);
@@ -611,7 +633,7 @@ internal sealed partial class PinWindow : Window
         return new Bitmap(stream);
     }
 
-    internal PixelSize SnapshotSize => original != null ? textSize : adjusted?.PixelSize ?? bitmap?.PixelSize ?? FileCardSize;
+    internal PixelSize SnapshotSize => adjusted?.PixelSize ?? bitmap?.PixelSize ?? (original != null ? textSize : FileCardSize);
 
     internal static void Restore(Action<PinWindow> add, Action<string> report, Func<string[],Task> expand, bool auto = false)
     {

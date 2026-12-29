@@ -222,7 +222,7 @@ internal sealed partial class PinWindow
             },
             next switch {
                 PinTool.Arrow=>DesktopTheme.ArrowWidth,
-                PinTool.Pen or PinTool.Highlight or PinTool.Polyline or PinTool.Curve=>DesktopTheme.PenWidth,
+                PinTool.Pen or PinTool.Highlight=>DesktopTheme.PenWidth,
                 _=>DesktopTheme.BoxWidth
             },0,DesktopTheme.MosaicSize,2,
             Math.Clamp((int)Math.Round(DesktopTheme.TextPixels),next==PinTool.Watermark?20:8,128),16,0,0,45);

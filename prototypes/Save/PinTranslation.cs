@@ -17,10 +17,11 @@ internal sealed partial class PinWindow
     internal void EnableTranslationCopy()
     {
         if (Translation is not { Length: > 0 } value) return;
-        if (Content is Border { ContextMenu: { } menu } && menu.ItemsSource is List<MenuItem> commands)
+        if (Content is Border { ContextMenu: { } menu })
         {
+            var commands = menu.Items.OfType<Control>().ToList();
             var shortcut = new KeyGesture(Key.C, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
-            var image = commands.FirstOrDefault(item => item.Header as string == "复制当前图像");
+            var image = commands.OfType<MenuItem>().FirstOrDefault(item => item.Header as string == "复制当前图像");
             if (image != null) image.InputGesture = null;
             var copy = new MenuItem { Header = "复制译文", InputGesture = shortcut };
             copy.Click += (_, _) => CopyText(value);

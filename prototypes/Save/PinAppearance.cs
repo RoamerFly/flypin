@@ -105,7 +105,7 @@ internal sealed partial class PinWindow
 
     private void AddAppearance(List<MenuItem> menu, MenuItem more)
     {
-        var rename = new MenuItem { Header = "设置标题…", InputGesture = new KeyGesture(Key.F2) };
+        var rename = new MenuItem { Header = "设置标题", InputGesture = new KeyGesture(Key.F2) };
         rename.Click += (_, _) => RenamePin();
         lockItem.ToggleType = shadowItem.ToggleType = MenuItemToggleType.CheckBox;
         topItem.Click += (_, _) => ToggleTop();

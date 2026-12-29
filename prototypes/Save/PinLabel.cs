@@ -51,7 +51,10 @@ internal sealed partial record PinMark
     {
         var (text,size,fill,ink)=LayoutLabel();
         int w=(int)size.Width,h=(int)size.Height;
-        var dimensions=new PixelSize(w,h);
+        // Preserve the full 1.0.1 badge diameter. An outlined badge extends
+        // by half the pen width beyond its logical bounds on every side.
+        int padding=Tool==PinTool.Number && Label!.Shape==1 ? (int)Math.Ceiling(h/28d) : 0;
+        var dimensions=new PixelSize(w+padding*2,h+padding*2);
         using var surface=new RenderTargetBitmap(dimensions,new Vector(96,96));
         using (var dc=surface.CreateDrawingContext())
         // LCD subpixel text assumes an opaque background and corrupts transparent glyph edges.
@@ -59,15 +62,15 @@ internal sealed partial record PinMark
         {
             if (Tool==PinTool.Number)
             {
-                var box=new Rect(1,1,w-2,h-2);
+                var box=new Rect(padding,padding,w,h);
                 if (Label!.Shape==2) dc.DrawRectangle(fill,null,box,h*.2,h*.2);
                 else dc.DrawEllipse(fill,Label.Shape==1 ? new Pen(ink,Math.Max(1,h/14d)) : null,
                     box.Center,box.Width/2,box.Height/2);
-                dc.DrawText(text,new Point((w-text.Width)/2,(h-text.Height)/2));
+                dc.DrawText(text,new Point(padding+(w-text.Width)/2,padding+(h-text.Height)/2));
             }
             else dc.DrawText(text,new Point(2,2));
         }
-        using var pixels=new SKBitmap(w,h,SKColorType.Bgra8888,SKAlphaType.Premul);
+        using var pixels=new SKBitmap(dimensions.Width,dimensions.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
         using (var buffer=new LockedFramebuffer(pixels.GetPixels(),dimensions,pixels.RowBytes,
             new Vector(96,96),PixelFormat.Bgra8888,AlphaFormat.Premul,()=>{}))
             surface.CopyPixels(buffer);
@@ -75,7 +78,7 @@ internal sealed partial record PinMark
         canvas.Translate(Points[0].X,Points[0].Y);
         canvas.RotateDegrees(-90*(Label!.Orientation&3));
         if ((Label.Orientation&4)!=0) canvas.Scale(-1,1);
-        if (Tool==PinTool.Number) canvas.Translate(-w/2f,-h/2f);
+        if (Tool==PinTool.Number) canvas.Translate(-w/2-padding,-h/2-padding);
         canvas.DrawBitmap(pixels,0,0);
         canvas.Restore();
     }

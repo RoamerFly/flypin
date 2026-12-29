@@ -63,13 +63,21 @@ internal sealed partial class PinWindow
     {
         if (tool!=PinTool.Select || activeMark<0 || !marks[activeMark].HasNodes ||
             (modifiers & CopyModifiers)!=0) return -1;
-        return Array.FindLastIndex(marks[activeMark].Points,p=>((Vector)(OnPin(p)-click)).Length<=6);
+        return Array.FindIndex(marks[activeMark].Points,p=>{
+            var location=OnPin(p);
+            return Math.Abs(location.X-click.X)<=5 && Math.Abs(location.Y-click.Y)<=5;
+        });
     }
 
     private void DrawNodes(DrawingContext dc,IEnumerable<MarkPoint> points,bool curve,bool pending)
     {
         var pts=points.Select(OnPin).ToArray();
         using var clip=dc.PushClip(PictureBounds());
+        if (pending)
+        {
+            RegionInk.DrawPendingPath(dc,pts,hover,curve,2/RenderScaling);
+            return;
+        }
         var pen=new Pen(new SolidColorBrush(Color.FromUInt32(inkColor)),thickness*zoom);
         var path=new StreamGeometry();
         using (var ctx=path.Open())
@@ -87,8 +95,6 @@ internal sealed partial class PinWindow
             ctx.EndFigure(false);
         }
         dc.DrawGeometry(null,pen,path);
-        if (pending && hover is { } cursor) dc.DrawLine(pen,pts[^1],cursor);
-        var edge=new Pen(Brushes.Teal,1.5);
-        foreach (var p in pts) dc.DrawEllipse(Brushes.White,edge,p,4,4);
+        RegionInk.DrawHandles(dc,pts,1/RenderScaling);
     }
 }

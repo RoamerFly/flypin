@@ -47,6 +47,9 @@ internal sealed partial class PinWindow
 public partial class SaveWindow
 {
     private Window? reviewHistory;
+#if CLASSIC_NATIVE
+    private Func<string,string?>? testHistoryPicker = null;
+#endif
     private bool openingReview;
     private static LegacyReview[] HistorySelection(ListBox list) =>
         list.Selection.SelectedIndexes.Order().Select(i => (LegacyReview)list.Items[i]!).ToArray();
@@ -174,12 +177,12 @@ public partial class SaveWindow
         actions.Margin = new Thickness(0,0,4,0);
         foreach (var action in actions.Children.OfType<Button>())
         {
-            action.Width = 102; action.Height = 32; action.CornerRadius = new(10);
+            action.Width = 104; action.Height = 34; action.CornerRadius = new(10);
             action.HorizontalContentAlignment = HorizontalAlignment.Center;
             action.VerticalContentAlignment = VerticalAlignment.Center;
-            action.Bind(BackgroundProperty,action.GetResourceObservable("FlyPinPanel"));
+            action.Bind(BackgroundProperty,action.GetResourceObservable(action == open ? "FlyPinMint" : "FlyPinPanel"));
             action.Bind(BorderBrushProperty,action.GetResourceObservable("FlyPinEdge"));
-            action.Bind(ForegroundProperty,action.GetResourceObservable("FlyPinLight"));
+            action.Bind(ForegroundProperty,action.GetResourceObservable(action == open ? "FlyPinAccentText" : "FlyPinLight"));
         }
         var capture = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 5, LineSpacing = 5,
             Children = { local,legacy,browse,bin,import,compare,repeat,original,baseline,again,rebind,follow,reconnect,policy,ranges } };
@@ -201,6 +204,8 @@ public partial class SaveWindow
         list.ContextMenu = new ContextMenu { Items = { tools } };
         var summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var images = new PinHistoryPreview(list,message);
+        bool exporting = false;
+        window.Closing += (_, e) => { if (exporting && !closed && !e.IsProgrammatic) e.Cancel = true; };
         capture.Bind(IsEnabledProperty, actions.GetObservable(IsEnabledProperty));
         void Cell(Control child, int row, int column = 0, int span = 1)
         {
@@ -299,7 +304,7 @@ public partial class SaveWindow
             move.IsEnabled = count > 0 && (location.Text == home || location.Text == trash);
             move.Content = location.Text == trash ? "还原" : "删除…";
             summary.Text = $"{list.Items.Count} / {entries.Count} 张　已选 {count} 张";
-            images.Select(list.SelectedItem as LegacyReview);
+            images.Select(list.SelectedItem as LegacyReview, () => open.IsEnabled = false);
             if (count == 0) message.Text = "请选择截图";
         };
         async Task RenameSelected()
@@ -330,7 +335,7 @@ public partial class SaveWindow
         {
             if (e.Key == Key.M && e.KeyModifiers == KeyModifiers.Alt)
             { e.Handled = true; ToggleTools(); return; }
-            if (e.Key == Key.Escape) { e.Handled = true; window.Close(); return; }
+            if (e.Key == Key.Escape) { e.Handled = true; if (!exporting) window.Close(); return; }
             if (!actions.IsEnabled) return;
             if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
             {
@@ -493,6 +498,9 @@ public partial class SaveWindow
         };
         async Task<string?> PickFolder(string title)
         {
+#if CLASSIC_NATIVE
+            if (testHistoryPicker != null) return testHistoryPicker(title);
+#endif
             if (DesktopCapture.UsesPortal)
             {
                 var result = await FolderPortal.Choose(window, title, null, lifetime.Token);
@@ -507,6 +515,9 @@ public partial class SaveWindow
         async Task<string?> PickPdf()
         {
             const string name = "截图历史.pdf", title = "导出截图 PDF";
+#if CLASSIC_NATIVE
+            if (testHistoryPicker != null) return testHistoryPicker(title);
+#endif
             if (DesktopCapture.UsesPortal)
             {
                 var (available, path) = await FolderPortal.Choose(window,title,null,lifetime.Token,name);
@@ -520,7 +531,10 @@ public partial class SaveWindow
         }
         async Task Export(bool merge)
         {
+            if (exporting || !actions.IsEnabled) return;
             var items = HistorySelection(list);
+            if (items.Length == 0) return;
+            exporting = true;
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
             try
             {
@@ -548,7 +562,7 @@ public partial class SaveWindow
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (Exception ex) { message.Text = ex.Message; }
-            finally { actions.IsEnabled = list.IsEnabled = search.IsEnabled = true; }
+            finally { exporting = false; actions.IsEnabled = list.IsEnabled = search.IsEnabled = true; }
         }
         browse.Click += async (_, _) => {
             try

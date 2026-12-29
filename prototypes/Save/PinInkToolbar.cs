@@ -70,11 +70,13 @@ internal sealed partial class PinWindow
         var grip = Icon("拖动工具栏", "M8 5 h.5 M14 5 h.5 M8 11 h.5 M14 11 h.5 M8 17 h.5 M14 17 h.5",()=>{},22);
         grip.Cursor = new Cursor(StandardCursorType.SizeAll);
         PixelPoint? origin = null;
+        PixelPoint corner = default;
         double startX = 0,startY = 0;
         grip.AddHandler(PointerPressedEvent,(_,e) =>
         {
             if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
             origin = grip.PointToScreen(e.GetPosition(grip));
+            corner = box.PointToScreen(default);
             startX = palette!.HorizontalOffset;
             startY = palette.VerticalOffset;
             e.Pointer.Capture(grip);
@@ -84,8 +86,18 @@ internal sealed partial class PinWindow
         {
             if (e.Pointer.Captured != grip || origin is not { } at) return;
             var p = grip.PointToScreen(e.GetPosition(grip));
-            palette!.HorizontalOffset = startX + (p.X-at.X)/RenderScaling;
-            palette.VerticalOffset = startY + (p.Y-at.Y)/RenderScaling;
+            int dx=p.X-at.X,dy=p.Y-at.Y;
+            // On positioned desktops the grip must stay reachable even if
+            // the pointer is dragged off-screen. Wayland places its own popup.
+            if (!DesktopCapture.UsesPortal && Screens.ScreenFromPoint(p) is { } screen)
+            {
+                var area = screen.WorkingArea;
+                var pixels = PixelSize.FromSize(box.Bounds.Size,RenderScaling);
+                dx = Math.Clamp(corner.X+dx,area.X,Math.Max(area.X,area.Right-pixels.Width))-corner.X;
+                dy = Math.Clamp(corner.Y+dy,area.Y,Math.Max(area.Y,area.Bottom-pixels.Height))-corner.Y;
+            }
+            palette!.HorizontalOffset = startX + dx/RenderScaling;
+            palette.VerticalOffset = startY + dy/RenderScaling;
         };
         grip.PointerReleased += (_,e) => { origin = null; e.Pointer.Capture(null); };
         grip.PointerCaptureLost += (_,_) => origin = null;

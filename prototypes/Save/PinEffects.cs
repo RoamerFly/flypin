@@ -28,7 +28,7 @@ internal sealed partial class PinWindow
 
     private bool EffectKey(KeyEventArgs e)
     {
-        if (bitmap == null || e.KeyModifiers != KeyModifiers.None) return false;
+        if (paths != null || e.KeyModifiers != KeyModifiers.None) return false;
         int index = e.Key switch
         {
             >= Key.D0 and <= Key.D8 => e.Key-Key.D0,
@@ -44,6 +44,11 @@ internal sealed partial class PinWindow
     {
         var previous = adjusted;
         picture!.Source = result ?? source;
+        if (textCard != null)
+        {
+            textCard.IsVisible = result == null;
+            picture.IsVisible = result != null;
+        }
         adjusted = result;
         previous?.Dispose();
     }
@@ -60,7 +65,7 @@ internal sealed partial class PinWindow
 
     private void ChangeEffect(int index)
     {
-        if (IsLive) return;
+        if (IsLive || !EnsureCardPixels()) return;
         try
         {
             var size = SnapshotSize;

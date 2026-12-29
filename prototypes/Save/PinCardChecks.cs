@@ -14,10 +14,10 @@ internal sealed partial class PinWindow
     {
         await Task.Delay(100);
         var menu = ((Border)Content!).ContextMenu!;
-        var item = menu.Items.Cast<MenuItem>().Single(i => i.Header as string == command);
+        var item = menu.Items.OfType<MenuItem>().Single(i => i.Header as string == command);
         if (submenuCount != null && item.Items.Count < submenuCount || index != null && selected != index ||
-            !menu.Items.Cast<MenuItem>().Any(i => i.Header as string == "复制当前图像") ||
-            !menu.Items.Cast<MenuItem>().Any(i => i.Header as string == "当前图像另存为…"))
+            !menu.Items.OfType<MenuItem>().Any(i => i.Header as string == "复制当前图像") ||
+            !menu.Items.OfType<MenuItem>().Any(i => i.Header as string == "当前图像另存为…"))
             throw new IOException("Incomplete card actions or wrong selected file");
         var (png,_,size) = ExportSnapshot(PinOutput.View);
         using var pixels = SKBitmap.Decode(png);

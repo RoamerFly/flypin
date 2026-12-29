@@ -22,7 +22,7 @@ internal sealed partial class PinWindow
 
     private Rect PictureBounds()
     {
-        var bounds = picture!.Bounds;
+        var bounds = textCard is { IsVisible:true } card ? card.Bounds : picture!.Bounds;
         var size = SnapshotSize;
         double scale = Math.Min(bounds.Width/size.Width,bounds.Height/size.Height);
         double w = size.Width*scale, h = size.Height*scale;
@@ -36,7 +36,7 @@ internal sealed partial class PinWindow
 
     private void ToggleCrop()
     {
-        if (IsLive || bitmap == null) return;
+        if (IsLive || !EnsureCardPixels()) return;
         if (effects.Crop != null) { ChangeCrop(null,true); return; }
         var full = CurrentArea();
         var center = new PixelPoint(full.Width/2,full.Height/2);
@@ -107,7 +107,7 @@ internal sealed partial class PinWindow
             Background = Brush.Parse("#44258F81"), IsVisible = false, IsHitTestVisible = false };
         var layer = new Canvas { IsHitTestVisible = false, Children = { selection } };
         var host = new Grid { Background = Brushes.Transparent, Children = { image, layer } };
-        AddInk(host,menu);
+        if (original == null) AddInk(host,menu);
         host.PointerExited += (_,_) => hover = null;
         host.PointerPressed += (_,e) => {
             if (Editing || IsLive || cropping != null) return;
@@ -117,7 +117,7 @@ internal sealed partial class PinWindow
             bool shift = point.Properties.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Shift);
             if (shift && e.ClickCount==2) { ToggleCrop(); e.Handled = true; return; }
             bool pan = shift && effects.Crop != null && !locked;
-            if (!pan && !point.Properties.IsRightButtonPressed) return;
+            if (!pan && !point.Properties.IsRightButtonPressed || !EnsureCardPixels()) return;
             cropping = new Drag(e.Pointer,point.Position,CurrentArea(),pan);
             e.Pointer.Capture(host);
             e.Handled = true;
