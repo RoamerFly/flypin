@@ -5,6 +5,10 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+#if CLASSIC_NATIVE
+    private Func<string, string, CancellationToken, Task<UpdatePreview?>>? updateSourceFixture;
+#endif
+
     // Never infer a network update source. A manual check reads only the
     // selected managed inbox or the signed HTTPS catalog typed in this dialog.
     private async Task<string?> ShowClassicUpdate(Window owner)
@@ -15,10 +19,16 @@ public partial class SaveWindow
         reviewedUpdate = true;
         try
         {
+            string history = lastUpdateFailure.Length > 0 ? "上次操作　" + lastUpdateFailure : "";
+#if CLASSIC_NATIVE
+            // Entry tests exercise the real modal and its owner, without a live source.
+            var installation = new ComponentInstallation("隔离检查", Portable.Data, "") { UpdateFormats = ["zip"] };
+            var inbox = Path.Combine(Portable.Data, "incoming");
+            var Read = updateSourceFixture ?? throw new InvalidOperationException("Missing isolated update source.");
+#else
             var installation = ComponentInstallation.Detect(AppContext.BaseDirectory);
             if (installation.UpdateFormats.Length == 0) throw new IOException(installation.Recovery);
             string? inbox = null;
-            string history = lastUpdateFailure.Length > 0 ? "上次操作　" + lastUpdateFailure : "";
             if (PortableLaunch.Managed)
             {
                 if (installation.Folder == null) throw new IOException("无法确定托管更新目录，请通过原安装渠道更新。");
@@ -59,6 +69,7 @@ public partial class SaveWindow
                 }, token);
             }
 
+#endif
             var dialog = new ClassicUpdateWindow(installation, inbox, owner != this, history.Trim(), Read,
                 SaveSkip, error => lastUpdateFailure = error, ShowOfflinePackage);
             bool accepted = await ShowSettingsDialog(dialog, owner);

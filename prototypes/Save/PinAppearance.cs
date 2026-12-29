@@ -98,7 +98,8 @@ internal sealed partial class PinWindow
         // GNOME/KWin identify an individual pin using its original opaque title.
         if (!DesktopCapture.UsesPortal)
             Title = customTitle != null ? "FlyPin 贴图 · " + customTitle : paths != null ? "文件贴图" :
-                original == null ? "FlyPin 贴图" : PinColor.TryParse(original, out _) ? "颜色贴图 · " + original.Trim() : "文字贴图";
+                Translation is { Length: > 0 } ? "译文贴图" : original == null ? "FlyPin 贴图" :
+                PinColor.TryParse(original, out _) ? "颜色贴图 · " + original.Trim() : "文字贴图";
         lockItem.IsChecked = locked;
         toggleView.IsEnabled = !locked && paths == null;
         topItem.IsChecked = Topmost;

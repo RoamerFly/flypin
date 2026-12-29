@@ -17,6 +17,7 @@ internal sealed partial class PinWindow
     internal void EnableTranslationCopy()
     {
         if (Translation is not { Length: > 0 } value) return;
+        Name = "translationPin";
         if (Content is Border { ContextMenu: { } menu })
         {
             var commands = menu.Items.OfType<Control>().ToList();
@@ -103,7 +104,7 @@ public partial class SaveWindow
             string text = await service.Translate(image, request.Token);
             if (closed || request.IsCancellationRequested || !progress.IsVisible) return;
             var card = TranslationCard(text, selection, work);
-            var pin = new PinWindow(card, Report) { Translation = text, Title = "译文贴图", ShowActivated = progress.ShowActivated };
+            var pin = new PinWindow(card, Report) { Translation = text, ShowActivated = progress.ShowActivated };
             pin.EnableTranslationCopy();
             double fit = Math.Min(1, Math.Min((double)work.Width / card.PixelSize.Width, (double)work.Height / card.PixelSize.Height));
             int w = Math.Max(1, (int)(card.PixelSize.Width * fit)), h = Math.Max(1, (int)(card.PixelSize.Height * fit));
@@ -111,7 +112,7 @@ public partial class SaveWindow
             progress.Hide();
             AddPin(pin);
             ticket?.Save(ArchiveTrigger.Translate, image);
-            Report("已贴出译文。按 Ctrl+C 复制文字，右键可复制图片。");
+            Report("译文已置顶。按 Ctrl+C 复制译文，Esc 关闭。");
         }
         catch (OperationCanceledException) { if (!closed && progress.IsVisible) Report("翻译请求超时。"); }
         catch (Exception e)

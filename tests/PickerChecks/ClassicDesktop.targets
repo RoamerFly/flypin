@@ -99,6 +99,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)PinTextCompareCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ClassicHeadersCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TableTurnCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)OfferTimerCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)UpdateEntryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TranslationDefaultCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TranslationPinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />

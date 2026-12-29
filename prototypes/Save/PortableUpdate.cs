@@ -113,22 +113,41 @@ public partial class SaveWindow
     internal async void CheckLocalOffer()
     {
         if (!PortableLaunch.Managed) return;
+        await ScheduleLocalOffer(Task.Delay, skipped => PortableLaunch.OfferAsync(Portable.Data, skipped), CheckClassicUpdate);
+    }
+
+    // The classic startup timer waits for an idle desktop before consulting the
+    // inbox. If a capture starts during that check, re-read the offer after 15s.
+    private async Task ScheduleLocalOffer(Func<TimeSpan,Task> delay, Func<string,Task<string>> read, Action show)
+    {
+        int generation = ++offerGeneration;
+        bool Current() => !closed && !reviewedUpdate && generation == offerGeneration && StartupEnabled();
+        bool Busy() => capturing || savingImage || pinExport || quickBusy || loadingImage || updateCheck ||
+            CaptureDialog != null || !IsEnabled || HasCaptureChild(this);
         try
         {
-            int generation=++offerGeneration;
-            if (!StartupEnabled()) return;
-            await Task.Delay(TimeSpan.FromSeconds(5));
-            if (closed || reviewedUpdate || generation!=offerGeneration || !StartupEnabled()) return;
-            string ignored=LegacySkipped();
-            var version=await PortableLaunch.OfferAsync(Portable.Data,ignored);
-            if (closed || generation!=offerGeneration || reviewedUpdate || version.Length==0 || !StartupEnabled()) return;
-            offeredVersion=version;
-            UpdateLabel.Text="发现本地更新 "+version;
-            UpdateNotice.IsVisible=true;
-            if (!capturing && !savingImage && !pinExport && !quickBusy && CaptureDialog == null &&
-                IsEnabled && !HasCaptureChild(this)) CheckClassicUpdate();
+            var interval = TimeSpan.FromSeconds(5);
+            while (Current())
+            {
+                await delay(interval);
+                if (!Current()) return;
+                if (Busy()) continue;
+                string version = await read(LegacySkipped());
+                if (!Current() || version.Length == 0 || version == PortableLaunch.ReadSkipped(Portable.Data,LegacySkipped()))
+                    return;
+                if (Busy())
+                {
+                    interval = TimeSpan.FromSeconds(15);
+                    continue;
+                }
+                offeredVersion = version;
+                UpdateLabel.Text = "发现本地更新 " + version;
+                UpdateNotice.IsVisible = true;
+                show();
+                return;
+            }
         }
-        catch (Exception) { } // An unreadable preference must not interrupt startup.
+        catch (Exception) { } // Startup stays usable. Manual checks report errors.
     }
 
     private void SkipOffer(object? sender,Avalonia.Interactivity.RoutedEventArgs args)
