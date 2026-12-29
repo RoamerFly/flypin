@@ -152,9 +152,18 @@ internal sealed partial class RegionPicker : Decorator
     {
         var point = new PixelPoint(box.X+box.Width/2, box.Y+box.Height/2);
         foreach (var monitor in monitors)
-            if (monitor.Contains(point)) return monitor;
+            // A shared edge belongs to the monitor starting there.
+            if (point.X >= monitor.X && point.X < monitor.Right &&
+                point.Y >= monitor.Y && point.Y < monitor.Bottom) return monitor;
         // The center can be in an empty corner of an L-shaped monitor setup.
-        return monitors.MaxBy(m => (long)m.Intersect(box).Width*m.Intersect(box).Height);
+        // 1.0.1 uses Screen.FromPoint(center). In a gap it picks the closest
+        // screen to that point, even if more of the selection crosses another.
+        return monitors.MinBy(m =>
+        {
+            long dx = point.X-Math.Clamp(point.X,m.X,m.Right-1);
+            long dy = point.Y-Math.Clamp(point.Y,m.Y,m.Bottom-1);
+            return dx*dx + dy*dy;
+        });
     }
 
     private Rect MonitorBounds(Rect area, bool byPointer = false)

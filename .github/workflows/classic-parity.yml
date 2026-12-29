@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.38'
+  FLYPIN_VERSION: '0.0.39'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'toolbar-style workbench-layout desk-escape desk-print desk-translate desk-cancel desk-send pin-edge pin-order retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
+            mac: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag retake-slot retake-screen retake-limits'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'toolbar-style workbench-layout desk-escape desk-print desk-translate desk-cancel desk-send pin-edge pin-order'
+            mac: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'toolbar-style workbench-layout desk-escape desk-print desk-translate desk-cancel desk-send pin-edge pin-order grip-deactivate clip-image clip-file clip-multi clip-folder clip-text clip-color'
-            wayland: 'toolbar-style workbench-layout desk-escape desk-print desk-translate desk-cancel desk-send pin-edge pin-order grip-deactivate'
+            x11: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag'
+            wayland: 'workbench-preview dock-corners dock-screens ask-selection ask-connect ask-rules language-look language-translation language-formula language-layout language-drag board-divider'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

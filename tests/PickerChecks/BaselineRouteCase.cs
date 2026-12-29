@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
@@ -50,16 +51,33 @@ public partial class SaveWindow
             if (!condition()) throw new IOException(detail+" / "+Message.Text+" / "+
                 string.Join(",",app.Windows.Where(x=>x.IsVisible).Select(x=>x.Title)));
         }
-        void Click(string name)
+        async Task Click(string name)
         {
-            var button=this.GetVisualDescendants().OfType<Button>().Single(x=>x.Content as string==name);
-            if (!button.IsEffectivelyEnabled) throw new IOException("Inactive: "+name);
+            // After Replace the sidebar's ScrollViewer may not have built
+            // its visual tree yet. On cold start the 1.0.1 welcome button
+            // contains an icon and caption, and the sidebar is hidden.
+            bool welcome=source==null;
+            Panel entries=welcome ? workbenchHero : workbenchActions.Content as StackPanel ??
+                throw new IOException("Missing workbench action column");
+            string? Caption(Button b)=>welcome ? AutomationProperties.GetName(b) : b.Content as string;
+            var buttons=entries.Children.OfType<Button>().ToArray();
+            var matches=buttons.Where(b=>Caption(b)==name).ToArray();
+            string section=welcome ? "welcome" : "sidebar";
+            if (matches.Length!=1)
+                throw new IOException($"Expected one {section} action '{name}', found {matches.Length}: "+
+                    string.Join(", ",buttons.Select(Caption)));
+            var button=matches[0];
+            UpdateLayout();
+            await Wait(()=>button.IsEffectivelyVisible && button.Bounds.Width>0 && button.Bounds.Height>0 &&
+                workbenchRoot.GetVisualDescendants().Contains(button),$"Attach {section} action '{name}'");
+            if (!button.IsEffectivelyEnabled) throw new IOException($"Inactive {section} action '{name}'");
+            button.BringIntoView();
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
         async Task Store()
         {
             await pendingPreview.WaitAsync(token);
-            Click("保存为基准");
+            await Click("保存为基准");
             await Wait(()=>!savingBaseline && baselineStored && File.Exists(LegacyReview.BaselinePath),"save baseline slot");
         }
         Window? Picker()=>app.Windows.FirstOrDefault(x=>x.IsVisible && x.Title=="选择截图区域" &&
@@ -77,7 +95,7 @@ public partial class SaveWindow
             {
                 string saved=Path.Combine(Directory.GetParent(Root)!.FullName,"slot","env","data","baseline.flypin");
                 File.Copy(saved,LegacyReview.BaselinePath);
-                Click("打开上次基准");
+                await Click("打开上次基准");
                 await Wait(()=>baselineStored && comparisonView!=null,"open the saved slot at startup");
                 using var after=SKBitmap.Decode(workbenchAfter);
                 Check(workbenchNote!.Text=="记录 B" && after.GetPixel(0,0)==SKColors.Olive &&
@@ -149,12 +167,12 @@ public partial class SaveWindow
                 {
                     workbenchNote.Focus();
                     await Wait(()=>workbenchNote.IsKeyboardFocusWithin,"focus before original-position retake");
-                    Click("复拍原位置");
+                    await Click("复拍原位置");
                     await Wait(()=>!savingBaseline && IsVisible && workbenchNote.IsKeyboardFocusWithin,"focus after missing display");
                     Check(reads==0 && Message.Text?.Contains("布局")==true && CurrentReviewAnchor()==anchor &&
                         workbenchAfter==null && File.ReadAllBytes(LegacyReview.BaselinePath).SequenceEqual(initial),
                         "F05-18 missing display or changed backend stops before capture, focus and saved baseline preserved");
-                    Click("重新定位复拍");
+                    await Click("重新定位复拍");
                     await Wait(()=>Picker()!=null,"cancelled placement picker");
                     var overlay=Picker()!;
                     await RegionPicker.TestRetakePointer(overlay,location,true);
@@ -164,7 +182,7 @@ public partial class SaveWindow
                         "F05-19 out-of-bounds placement and cancel keep original archive, note and anchor");
                     continue;
                 }
-                Click("重新定位复拍");
+                await Click("重新定位复拍");
                 await Wait(()=>Picker()!=null,"original-size retake picker");
                 await RegionPicker.TestRetakePointer(Picker()!,location,false);
                 await Wait(()=>!savingBaseline && IsVisible && comparisonView!=null,"relocated comparison");
@@ -181,7 +199,7 @@ public partial class SaveWindow
                         $"corners={after.GetPixel(0,0)}/{after.GetPixel(after.Width-1,after.Height-1)}, note={workbenchNote.Text}");
                 }
                 Verify(SKColors.Red);
-                Click("复拍原位置");
+                await Click("复拍原位置");
                 if (DesktopCapture.UsesPortal)
                 {
                     await Wait(()=>Picker()!=null,"portal retake confirmation");
@@ -256,7 +274,7 @@ public partial class SaveWindow
         finally { target.Close(); }
     }
 
-    private async Task CheckBaselineWindow(Action<string> click,Func<Window?> picker,
+    private async Task CheckBaselineWindow(Func<string,Task> click,Func<Window?> picker,
         Func<Func<bool>,string,Task> wait,CancellationToken token)
     {
         var next=Path.Combine(Root,"retake-fixture");
@@ -295,7 +313,7 @@ public partial class SaveWindow
                 canvas.SetPixel(selected.X,selected.Y,++reads==1 ? SKColors.Blue : SKColors.Gold);
                 return Task.FromResult<SKBitmap?>(canvas);
             };
-            click("重新定位复拍");
+            await click("重新定位复拍");
             await wait(()=>picker()!=null,"relink picker");
             RegionPicker.TestWindowRetake(picker()!,selected);
             await wait(()=>!savingBaseline && IsVisible,"relinked comparison");
@@ -312,7 +330,7 @@ public partial class SaveWindow
             await wait(()=>Target() is {} moved && moved.Handle==native.Handle &&
                 moved.Bounds.X==native.Bounds.X+176 && moved.Bounds.Y==native.Bounds.Y+120,"child window moved");
             selected=Inside(Target()!.Value);
-            click("复拍原位置");
+            await click("复拍原位置");
             await wait(()=>!savingBaseline && IsVisible,"follow relocated child");
             Verify(SKColors.Gold);
             File.WriteAllText(Path.Combine(next,"end"),"");

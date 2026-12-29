@@ -204,21 +204,45 @@ public partial class SaveWindow
                     var shot = new ReviewCapture(seed,anchor);
                     shot.Capture(after,display,display.Size,region);
                     await ApplyWorkbenchRetake(source!,seed,marks,shot);
-                    await Snap(this,cases.Contains("repeat") ? "workbench-repeat" : "workbench-divider");
                     var panel = comparisonPanel ?? throw new IOException("comparison missing");
                     var slider = panel.GetVisualDescendants().OfType<Slider>().Single();
+                    // A dismissed modal can release its owner before the compositor
+                    // sends keyboard enter. Don't give the slider focus ourselves.
+                    if (DesktopCapture.UsesPortal && !IsActive) Activate();
+                    await Until(()=>IsEnabled && (!DesktopCapture.UsesPortal || IsActive) &&
+                        slider.IsEffectivelyVisible && slider.IsEffectivelyEnabled &&
+                        slider.GetPresentationSource()?.RootVisual!=null &&
+                        panel.Bounds.Width>128 && panel.Bounds.Height>0 && slider.Bounds.Width>20,
+                        "waiting for the workbench and divider to be ready");
+                    await Snap(this,cases.Contains("repeat") ? "workbench-repeat" : "workbench-divider");
+                    if (cases.Contains("repeat"))
+                    {
+                        CheckStage(true);
+                        Check(workbenchTitle.Text=="前后对照   ·   左侧基准 / 右侧复拍     420 × 240" &&
+                            Message.Text=="橙色标出变化。拖动滑杆对照，或复制图文反馈。" &&
+                            Near(panel.Bounds.Height,38) && Near(panel.Bounds.Y,workbenchTools.Bounds.Bottom+3) &&
+                            Near(panel.Bounds.Bottom,workbenchMemo.Bounds.Y-3) &&
+                            AutomationProperties.GetName(slider)=="前后对照分界" && slider.Value==50 &&
+                            comparisonView is { Fraction:.5 } && !Preview.IsVisible,
+                            "F02-21 repeat title, exact hint and centered 38px divider between tools and note");
+                    }
                     if (cases.Contains("divider"))
                     {
                         using var pointer = new Pointer(584, PointerType.Mouse,true);
-                        Point At(double x) => panel.TranslatePoint(new Point(x,panel.Bounds.Height/2),this)!.Value;
+                        // Wayland decorations can place the Window inside a separate
+                        // presentation root. Pointer coordinates must use that root.
+                        var root = slider.GetPresentationSource()?.RootVisual ?? throw new IOException("Detached divider");
+                        Point At(double x) => panel.TranslatePoint(new Point(x,panel.Bounds.Height/2),root)!.Value;
                         var span=panel.Bounds.Width-128;
-                        slider.RaiseEvent(new PointerPressedEventArgs(slider,pointer,this,At(64+.243*span),1,
+                        slider.RaiseEvent(new PointerPressedEventArgs(slider,pointer,root,At(64+.243*span),1,
                             new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
                         Check(slider.IsKeyboardFocusWithin && slider.Value==24 && comparisonView?.Fraction==.24,
-                            "F02-21 click immediately seeks divider relative to 64px track margin");
-                        slider.RaiseEvent(new PointerEventArgs(PointerMovedEvent,slider,pointer,this,At(64+.713*span),2,
+                            $"F02-21 click immediately seeks divider relative to 64px track margin, active={IsActive}, " +
+                            $"focus={slider.IsKeyboardFocusWithin}, value={slider.Value}, fraction={comparisonView?.Fraction}, " +
+                            $"panel={panel.Bounds}, slider={slider.Bounds}, root={root.GetType().Name}");
+                        slider.RaiseEvent(new PointerEventArgs(PointerMovedEvent,slider,pointer,root,At(64+.713*span),2,
                             new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0));
-                        slider.RaiseEvent(new PointerReleasedEventArgs(slider,pointer,this,At(64+.713*span),3,
+                        slider.RaiseEvent(new PointerReleasedEventArgs(slider,pointer,root,At(64+.713*span),3,
                             new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
                         InkUndoCase.KeyPress(slider,Key.Left);
                         Check(pointer.Captured==null && slider.Value==70 && comparisonView?.Fraction==.70,
@@ -230,14 +254,6 @@ public partial class SaveWindow
                     }
                     if (cases.Contains("repeat"))
                     {
-                        CheckStage(true);
-                        Check(workbenchTitle.Text=="前后对照   ·   左侧基准 / 右侧复拍     420 × 240" &&
-                            Message.Text=="橙色标出变化。拖动滑杆对照，或复制图文反馈。" &&
-                            Near(panel.Bounds.Height,38) && Near(panel.Bounds.Y,workbenchTools.Bounds.Bottom+3) &&
-                            Near(panel.Bounds.Bottom,workbenchMemo.Bounds.Y-3) &&
-                            AutomationProperties.GetName(slider)=="前后对照分界" && slider.Value==50 &&
-                            comparisonView is { Fraction:.5 } && !Preview.IsVisible,
-                            "F02-21 repeat title, exact hint and centered 38px divider between tools and note");
                         slider.Value = 37;
                         Click(boardButtons[PinTool.Box]);
                         var model = ActiveBoard() ?? throw new IOException("No editable comparison");

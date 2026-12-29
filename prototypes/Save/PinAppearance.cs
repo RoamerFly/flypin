@@ -136,6 +136,9 @@ internal sealed partial class PinWindow
             return;
         }
         requestedPosition = null;
+#if CLASSIC_NATIVE
+        if (TestMoveRequest != null) { TestMoveRequest(e); return; }
+#endif
         base.BeginMoveDrag(e);
     }
 

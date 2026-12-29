@@ -4,32 +4,53 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 
 namespace FlyPin.Desktop;
 
 internal sealed partial class LanguageWindow
 {
+    private void StyleCommands(params Button[] actions)
+    {
+        // Fluent's accent class and default top alignment otherwise override
+        // the colors and vertical centering of the 1.0.1 command row.
+        foreach (var action in actions)
+        {
+            bool primary = action == submit;
+            action.HorizontalContentAlignment = HorizontalAlignment.Center;
+            action.VerticalContentAlignment = VerticalAlignment.Center;
+            action.Bind(Button.BackgroundProperty,action.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinPanel"));
+            action.Bind(Button.ForegroundProperty,action.GetResourceObservable(primary ? "FlyPinAccentText" : "FlyPinLight"));
+            action.Bind(Button.BorderBrushProperty,action.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinEdge"));
+        }
+    }
+
     private void SetupClassicTranslation()
     {
         Title = "翻译";
-        Width = 810; Height = 465; MinWidth = 670; MinHeight = 380;
+        ClassicCaptureFields.Apply(this);
+        Width = 810; Height = 465 + 41; MinWidth = 670; MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         language.SelectedIndex = LanguageService.Current.Language;
         language.Width = 150;
         var languageLabel = new TextBlock { Text = "目标语言", VerticalAlignment = VerticalAlignment.Center };
-        var service = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-        var settings = new Button { Content = "设置翻译服务…", IsVisible = editor != null };
-        var head = new Grid { ColumnDefinitions = new("Auto,Auto,*,Auto"), ColumnSpacing = 8,
-            Children = { languageLabel, language, service, settings } };
-        Grid.SetColumn(language, 1); Grid.SetColumn(service, 2); Grid.SetColumn(settings, 3);
+        language.Height = 34;
+        language.Name = "translationLanguage";
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { languageLabel, language } };
         using var source = snapshot();
         var original = SaveWindow.TranslationPreview(source);
-        var image = new Image { Source = original, Stretch = Stretch.Uniform };
+        var image = new Image { Name = "translationPreview", Source = original, Stretch = Stretch.Uniform };
+        Avalonia.Automation.AutomationProperties.SetName(image,"翻译图片预览");
         var layer = new ComboBox { ItemsSource = new[] { "原图", "译文覆盖" }, SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = false };
         layer.SelectionChanged += (_, _) => image.Source = layer.SelectedIndex == 1 && overlay != null ? overlay.Translated : original;
+        layer.Height = 35;
+        layer.Name = "translationLayer";
         Grid.SetRow(layer, 1);
-        var images = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 6, Children = { image, layer } };
+        var images = new Grid { RowDefinitions = new("*,35"), Children = { image, layer } };
+        images.Bind(Panel.BackgroundProperty,images.GetResourceObservable("FlyPinNight"));
+        result.Name = "translationResult";
         Grid.SetColumn(result, 1);
         SaveWindow.ConfigureEditor(result);
         result.IsReadOnly = true;
@@ -37,7 +58,7 @@ internal sealed partial class LanguageWindow
         var body = new Grid { ColumnDefinitions = new("57*,43*"), ColumnSpacing = 8, Children = { images, result } };
         var read = new Button { Content = "朗读", Width = 89, IsEnabled = false };
         BindReading(read);
-        submit.Classes.Add("accent");
+        StyleCommands(submit,copy,read,saveOverlay);
         submit.Width = 126;
         submit.Content = "开始翻译";
         copy.Content = "复制译文";
@@ -45,22 +66,17 @@ internal sealed partial class LanguageWindow
         saveOverlay.Content = "保存覆盖图…";
         saveOverlay.IsVisible = true;
         saveOverlay.Width = 128;
-        var actions = new WrapPanel { ItemSpacing = 8, Children = { submit, copy, read, saveOverlay } };
+        submit.Name = "sendTranslation"; copy.Name = "copyTranslation";
+        read.Name = "readTranslation"; saveOverlay.Name = "saveOverlay";
+        submit.Height = copy.Height = read.Height = saveOverlay.Height = 36;
+        var actions = new WrapPanel { ItemSpacing = 8, Margin = new Thickness(0,5,0,0),
+            Children = { submit, copy, read, saveOverlay } };
         Grid.SetRow(body, 1); Grid.SetRow(feedback, 2); Grid.SetRow(actions, 3);
-        Content = new Grid { Margin = new Thickness(12), RowSpacing = 8, RowDefinitions = new("Auto,*,Auto,Auto"),
+        var layout = new Grid { RowDefinitions = new("46,*,Auto,48"),
             Children = { head, body, feedback, actions } };
-
-        void Refresh()
-        {
-            var selected = LanguageService.Current;
-            service.Text = selected.Ready ? selected.ToString() : "尚未配置翻译服务";
-            language.SelectedIndex = selected.Language;
-        }
-        Refresh();
-        settings.Click += async (_, _) =>
-        {
-            if (editor != null && await editor.ConfigureTranslation(this)) Refresh();
-        };
+        Grid.SetRow(layout,1);
+        Content = new Grid { Margin = new Thickness(12), RowDefinitions = new("41,*"),
+            Children = { SaveWindow.ClassicTitleStrip("翻译"),layout } };
         saveOverlay.Click += async (_, _) => await SaveTranslation(PickTranslation);
         copy.Click += async (_, _) => await CopyResult(false);
         submit.Click += async (_, _) =>
@@ -69,7 +85,7 @@ internal sealed partial class LanguageWindow
             if (active != null) { active.Cancel(); return; }
             if (!LanguageService.Current.Ready)
             {
-                if (editor != null && await editor.ConfigureTranslation(this)) Refresh();
+                if (editor != null && await editor.ConfigureTranslation(this)) language.SelectedIndex = LanguageService.Current.Language;
                 if (closed || !LanguageService.Current.Ready) return;
             }
             stopSpeech?.Invoke();
@@ -80,7 +96,7 @@ internal sealed partial class LanguageWindow
             overlay = null;
             spokenLanguage = null;
             result.Text = "正在翻译…";
-            settings.IsEnabled = language.IsEnabled = read.IsEnabled = copy.IsEnabled = layer.IsEnabled = saveOverlay.IsEnabled = false;
+            language.IsEnabled = read.IsEnabled = copy.IsEnabled = layer.IsEnabled = saveOverlay.IsEnabled = false;
             submit.Content = "取消翻译";
             feedback.Text = "正在翻译…";
             try
@@ -125,7 +141,7 @@ internal sealed partial class LanguageWindow
                 active = null;
                 if (!closed)
                 {
-                    settings.IsEnabled = language.IsEnabled = true;
+                    language.IsEnabled = true;
                     saveOverlay.IsEnabled = layer.IsEnabled = overlay != null;
                     submit.Content = "开始翻译";
                 }

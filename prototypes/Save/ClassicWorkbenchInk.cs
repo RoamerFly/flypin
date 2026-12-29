@@ -53,6 +53,7 @@ public partial class SaveWindow
 
     private void ClearGesture()
     {
+        comparisonView?.EndDraft();
         if (eraseOverlay != null) { PreviewArea.Children.Remove(eraseOverlay); eraseOverlay = null; }
         if (shapeOverlay != null) { PreviewArea.Children.Remove(shapeOverlay); shapeOverlay = null; }
         if (gesture != null) { PreviewArea.Children.Remove(gesture); gesture = null; }
@@ -131,6 +132,11 @@ public partial class SaveWindow
                 board.ShapeGuide != null) return;
             try
             {
+                if (comparisonView is { } split)
+                {
+                    split.ShowDraft(uncropped ?? source,board.Preview);
+                    return;
+                }
                 using var pixels = RegionPicker.RenderSelection(uncropped ?? source, board.Preview);
                 if (gesture == null)
                 {

@@ -153,7 +153,12 @@ internal sealed partial class LanguageWindow : Window
             SetupClassicTranslation();
             return;
         }
-        Title = initialMode == LanguageTask.Formula ? "公式 / 版面识别" : "翻译与提取";
+        if (initialMode == LanguageTask.Formula)
+        {
+            SetupClassicVision();
+            return;
+        }
+        Title = "翻译与提取";
         Width = 680; Height = 650; MinWidth = 545; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         sourceText.Text = text;
@@ -180,12 +185,6 @@ internal sealed partial class LanguageWindow : Window
         mode.SelectionChanged += (_, _) => UpdateMode();
         mode.SelectedIndex = initialMode is { } initial ? (int)initial : string.IsNullOrWhiteSpace(text) ? 1 : 0;
         UpdateMode();
-        if (initialMode == LanguageTask.Formula && LanguageService.Vision is { } configured)
-        {
-            endpoint.Text = configured.Address.AbsoluteUri;
-            model.Text = configured.Model;
-            secret.Text = configured.Token;
-        }
         endpoint.TextChanging += (_, _) => secret.Clear();
         copy.Click += async (_, _) => await CopyResult(false);
         copyImage.Click += async (_, _) => await CopyResult(true);
@@ -213,6 +212,13 @@ internal sealed partial class LanguageWindow : Window
     {
         try
         {
+#if CLASSIC_NATIVE
+            if (!picture && TestResultOutput != null)
+            {
+                await TestResultOutput(result.Text ?? "");
+                return;
+            }
+#endif
             var board = Clipboard ?? throw new IOException("剪贴板不可用。");
             if (picture && overlay != null)
             {

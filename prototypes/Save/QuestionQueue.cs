@@ -212,6 +212,14 @@ public partial class QuestionWindow
         var target = connection;
         while (!closed && queue.TryPeek(out var turn))
         {
+            // The rules field stays editable while a reply is in progress.
+            // Save new edits before draining the next item, without changing
+            // the instructions already captured by an earlier question.
+            if (rulesEdited && !TrySaveEditedRules())
+            {
+                RefreshActions();
+                return;
+            }
             bool success = await SendTurn(turn, target, transport);
             if (closed) return;
             if (!success)

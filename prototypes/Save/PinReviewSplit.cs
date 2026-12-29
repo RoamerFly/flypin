@@ -4,16 +4,61 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
 // The split view occupies the workbench preview slot and never changes the
 // editable source. Only the explicit comparison copy includes the orange diff.
-internal sealed class PinReviewSplit(Bitmap before, Bitmap after) : Control, IDisposable
+internal sealed class PinReviewSplit(Bitmap before, Bitmap after, byte[] highlighted) : Control, IDisposable
 {
     internal double Fraction = .5;
     internal event Action<double>? Dragged;
+    private SKBitmap? draftSource;
+    private WriteableBitmap? draft;
+    internal bool Previewing => draft != null;
+    private int DividerPixel => before.PixelSize.Width * (int)Math.Round(100*Fraction) / 100;
+
+    // Workbench.cs Canvas.DrawMarkPreview draws both complete images and
+    // clips at the divider. Magnifiers and mosaics must sample their own
+    // source, never the other side. Keep only one composite display buffer
+    // during a drag and decode the highlighted frame at most once.
+    internal void ShowDraft(SKBitmap original, PinMark[] marks)
+    {
+        var size = before.PixelSize;
+        int divider = DividerPixel;
+        draft ??= new WriteableBitmap(size,new Vector(96,96),PixelFormat.Bgra8888,AlphaFormat.Premul);
+        using (var output = draft.Lock())
+        {
+            void DrawPart(SKBitmap source,int start,int width)
+            {
+                using var painted = RegionPicker.RenderSelection(source,marks);
+                using var pixels = painted.PeekPixels();
+                var part = new SKImageInfo(width,size.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+                if (pixels == null || !pixels.ReadPixels(part,output.Address+4*start,output.RowBytes,start,0))
+                    throw new IOException("无法生成对照标注预览。");
+            }
+            if (divider > 0) DrawPart(original,0,divider);
+            if (divider < size.Width)
+            {
+                draftSource ??= SKBitmap.Decode(highlighted) ?? throw new IOException("无法读取复拍图。");
+                DrawPart(draftSource,divider,size.Width-divider);
+            }
+        }
+        InvalidateVisual();
+    }
+
+    internal void EndDraft()
+    {
+        if (draft == null) return;
+        draftSource?.Dispose();
+        draftSource = null;
+        draft.Dispose();
+        draft = null;
+        InvalidateVisual();
+    }
+
     private Rect Fit()
     {
         var size = before.PixelSize;
@@ -25,11 +70,15 @@ internal sealed class PinReviewSplit(Bitmap before, Bitmap after) : Control, IDi
     {
         var fit = Fit();
         if (fit.Width <= 0 || fit.Height <= 0) return;
-        double x = fit.X + Fraction * fit.Width;
-        if (Fraction > 0)
-            using (dc.PushClip(new Rect(fit.Left,fit.Top,x-fit.Left,fit.Height))) dc.DrawImage(before,fit);
-        if (Fraction < 1)
-            using (dc.PushClip(new Rect(x,fit.Top,Math.Max(0,fit.Right-x),fit.Height))) dc.DrawImage(after,fit);
+        double x = fit.X + DividerPixel*fit.Width/before.PixelSize.Width;
+        if (draft != null) dc.DrawImage(draft,fit);
+        else
+        {
+            if (Fraction > 0)
+                using (dc.PushClip(new Rect(fit.Left,fit.Top,x-fit.Left,fit.Height))) dc.DrawImage(before,fit);
+            if (Fraction < 1)
+                using (dc.PushClip(new Rect(x,fit.Top,Math.Max(0,fit.Right-x),fit.Height))) dc.DrawImage(after,fit);
+        }
         if (Fraction is > 0 and < 1)
             dc.DrawLine(new Pen(Brushes.Teal,2), new Point(x,fit.Top),new Point(x,fit.Bottom));
     }
@@ -55,7 +104,7 @@ internal sealed class PinReviewSplit(Bitmap before, Bitmap after) : Control, IDi
     {
         if (e.Pointer.Captured == this) e.Pointer.Capture(null);
     }
-    public void Dispose() { before.Dispose(); after.Dispose(); }
+    public void Dispose() { EndDraft(); before.Dispose(); after.Dispose(); }
 }
 
 public partial class SaveWindow
@@ -153,7 +202,7 @@ public partial class SaveWindow
         using var result = EditorInkRenderer.Render(raw,marks);
         var left = CopyPreview(previous!);
         PinReviewSplit split;
-        try { split = new PinReviewSplit(left, CopyPreview(result)); }
+        try { split = new PinReviewSplit(left, CopyPreview(result),tinted); }
         catch { left.Dispose(); throw; }
         // Edits re-render both sides while retaining the chosen divider.
         // Replacing a document, on the other hand, always starts at 50%.
@@ -169,7 +218,12 @@ public partial class SaveWindow
         Avalonia.Automation.AutomationProperties.SetName(slider,"前后对照分界");
         StyleDivider(slider);
         split.Dragged += value => slider.Value = Math.Round(value * 100);
-        slider.ValueChanged += (_,_) => { split.Fraction = slider.Value / 100; split.InvalidateVisual(); };
+        slider.ValueChanged += (_,_) =>
+        {
+            split.Fraction = slider.Value / 100;
+            if (split.Previewing && split == comparisonView) DrawGesture();
+            else split.InvalidateVisual();
+        };
         var bar = new Grid { ColumnDefinitions = new("54,*,54") };
         Place(bar,WorkbenchLabel("基准",12,"FlyPinLight")).Margin = new(12,0,0,0);
         Place(bar,slider,1);
