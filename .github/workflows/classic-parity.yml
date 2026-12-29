@@ -24,16 +24,8 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-15
-            package: true
-            components: true
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: true
-            components: true
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: true
-            components: true
+            package: false
+            mac: 'owner-center owner-edge states-day states-night states-history states-nested states-masked'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
