@@ -17,7 +17,8 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
 picker_scenarios = ("tray-escape", "color-copy", "cursor-125", "cursor-200",
-                    "frozen-pointer", "refresh-source", "alt-guides")
+                    "frozen-pointer", "refresh-source", "alt-guides",
+                    "startup-conflict", "legacy-conflict", "repeat-launch")
 assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save", *picker_scenarios)
 out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
@@ -60,12 +61,30 @@ def prop(conn, sender, path, interface, key):
             "RegisteredStatusNotifierItems": V("as", [s+p for s,p in registered])}[key]
 
 
+def observe(*args):
+    # A native dialog can vanish between XQueryTree and XGetWindowAttributes.
+    # Openbox can also briefly have no _NET_ACTIVE_WINDOW during this handoff.
+    # Repeat the observation only. Never repeat input or accept a failed read
+    # as evidence that a dialog disappeared or focus returned.
+    for attempt in range(8):
+        result = sp.run(args, capture_output=True, timeout=3)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.decode(errors="replace")
+        detail = result.stderr.decode(errors="replace").strip().replace("\n"," ")[:170]
+        with (out/"observations.txt").open("a", encoding="utf-8") as log:
+            print(*args, "attempt", attempt+1, "exit", result.returncode, detail, file=log)
+        time.sleep(.035)
+    raise RuntimeError(("X11 read failed",args,result.returncode,detail))
+
+
 def xd(*args):
+    if args == ("getactivewindow",):
+        return observe("xdotool","getactivewindow").strip()
     return sp.check_output(["xdotool", *map(str, args)], timeout=4, text=True).strip()
 
 
 def tree():
-    return sp.check_output(["xwininfo", "-root", "-tree"], timeout=3).decode(errors="replace")
+    return observe("xwininfo", "-root", "-tree")
 
 
 def visible_window(title):
@@ -73,6 +92,10 @@ def visible_window(title):
     for line in tree().splitlines():
         if f'"{title}"' in line and '"FlyPin.Save"' in line:
             state = sp.run(["xwininfo","-id",line.split()[0]], capture_output=True, timeout=3)
+            if state.returncode:
+                if line.strip() in tree():
+                    raise RuntimeError(("Cannot determine selector visibility",state.stderr[:150]))
+                continue
             if b"IsViewable" in state.stdout:
                 return line.strip()
     return ""
@@ -345,6 +368,97 @@ def finish_picker():
     settle(.15)
 
 
+def tray_labels():
+    _, layout = call(uid, menu, menu_interface, "GetLayout", V("(iias)", (0, -1, ["label","visible"])))
+    return [p["label"] for _,p,_ in layout[2] if p.get("visible",True) and p.get("label")]
+
+
+def reserve_f1():
+    # Own exactly one unmapped chord on the disposable Xvfb before FlyPin
+    # starts. Closing the X connection releases the conflict atomically.
+    x11 = c.CDLL("libX11.so.6")
+    x11.XOpenDisplay.restype = c.c_void_p
+    display = c.c_void_p(x11.XOpenDisplay(None))
+    assert display.value
+    code = x11.XKeysymToKeycode(display, 0xffbe)
+    assert code
+    x11.XGrabKey(display, code, 0, x11.XDefaultRootWindow(display), 0, 1, 1)
+    x11.XSync(display,0)
+    return lambda:x11.XCloseDisplay(display)
+
+
+def startup_conflict():
+    labels = tray_labels()
+    log_step("F01-01 startup menu", labels[:5])
+    def warning(values):
+        return any("F1" in value and "已被占用" in value for value in values)
+    assert warning(labels), labels[:5]
+    assert any(s.startswith("截图 ") and s.endswith("F1") for s in labels)
+    delay = "Ctrl+Shift+F10" if scenario == "legacy-conflict" else "Alt+1"
+    assert any(s.startswith("自定义 / 延时截图") and s.endswith(delay) for s in labels), labels[:5]
+    assert not visible_window("FlyPin · 截图与复拍") and not visible_window("保存图片")
+    ready = screenshot("resident")
+    assert ImageChops.difference(before_launch,ready).getbbox() is None, "cold launch changed the desktop"
+    release_conflict()
+    wait(lambda:not warning(tray_labels()), "automatic F1 rebind", 7)
+    assert any(s.startswith("截图 ") and s.endswith("F1") for s in tray_labels())
+    start_picker()
+    assert "第 " not in selector() and not visible_window("FlyPin · 截图与复拍")
+    drag(250,170,1090,500)
+    snap = screenshot("after-rebind")
+    assert snap.getpixel((410,270)) == background and snap.getpixel((1140,340)) != background
+    xd("key","Escape")
+    finish_picker()
+    assert len(set(registered)) == 1
+    if scenario == "legacy-conflict":
+        assert settings.read_bytes() == legacy
+    log_step("F01-01 F10-01",scenario, "tray F1 and", delay, "cold desktop unchanged,",
+             "conflict visible then automatically cleared, one F1 and one Escape")
+
+
+def repeat_launch():
+    def forward(*args):
+        with sp.Popen([binary,*args],cwd=binary.parent) as other:
+            try:
+                wait(lambda:other.poll() is not None, "forward "+str(args))
+                assert other.returncode == 0, (args,other.returncode)
+            finally:
+                if other.poll() is None:
+                    other.terminate()
+
+    def only_resident(title):
+        wait(lambda:visible_window(title), title)
+        settle(.3)
+        assert len(set(registered)) == 1 and proc.poll() is None
+        assert not visible_window("保存图片") and not visible_window("FlyPin · 截图与复拍")
+        handle = visible_window(title).split()[0]
+        assert int(xd("getwindowpid",handle)) == proc.pid, ("wrong window owner",title)
+
+    forward()
+    only_resident("FlyPin")
+    screenshot("already-running")
+    source = out/"中文 单图.png"
+    rgb = (82,213,105)
+    Image.new("RGB",(204,122),rgb).save(source)
+    forward("--pin-file",source)
+    only_resident("FlyPin 贴图")
+    assert not visible_window("FlyPin"), "launch notice survived handoff"
+    pin = screenshot("image-pin")
+    assert sum(pixel == rgb for pixel in pin.getdata()) == 204*122, "forwarded image differs"
+    log_step("F10-02 same resident",proc.pid,"received plain launch notice, then 204x122 image pin")
+    forward("--capture-custom")
+    only_resident("自定义截图")
+    screenshot("delay")
+    xd("key","Escape")
+    wait(lambda:not visible_window("自定义截图"),"delay cancelled")
+    xd("windowactivate",origin)
+    start_picker()
+    xd("key","Escape")
+    finish_picker()
+    assert len(set(registered)) == 1 and visible_window("FlyPin 贴图")
+    log_step("F10-02 forwarded delay, no save, one tray item and single F1 release, pin retained")
+
+
 def tray_escape():
     events = []
     window.bind("<KeyPress-Escape>", lambda e: events.append("Escape"))
@@ -560,6 +674,18 @@ background = (56,74,98)
 stage = "startup"
 compositor = None
 try:
+    if scenario in ("startup-conflict","legacy-conflict"):
+        settings = binary.parent/"env/data/settings.xml"
+        assert not settings.exists() and not (settings.parent/"shortcuts.json").exists()
+        if scenario == "legacy-conflict":
+            legacy = (b"<Preferences><Hotkeys>true</Hotkeys><CaptureKey>F1</CaptureKey>"
+                      b"<DelayKey>Ctrl+Shift+F10</DelayKey></Preferences>")
+            settings.parent.mkdir(parents=True,exist_ok=True)
+            settings.write_bytes(legacy)
+        release_conflict = reserve_f1()
+        window.update()
+        time.sleep(.35)
+        before_launch = screenshot("before-launch")
     if scenario == "refresh-source":
         compositor = sp.Popen(["xcompmgr","-n"])
         time.sleep(.35)
@@ -582,6 +708,8 @@ try:
                 test = {"tray-escape":tray_escape, "color-copy":color_copy,
                         "cursor-125":cursor_steps, "cursor-200":cursor_steps,
                         "frozen-pointer":frozen_pointer, "alt-guides":alt_guides,
+                        "startup-conflict":startup_conflict, "legacy-conflict":startup_conflict,
+                        "repeat-launch":repeat_launch,
                         "refresh-source":refresh_source}[scenario]
                 test()
                 log_step("PASS")
@@ -657,7 +785,9 @@ try:
                 proc.terminate()
                 proc.wait(timeout=5)
 except Exception as error:
-    print(f"::error title=x11 tray {stage}::{str(error)[:380]}")
+    proof = out/"checks.txt"
+    recent = proof.read_text(encoding="utf-8").splitlines()[-2:] if proof.exists() else []
+    print(f"::error title=x11 tray {stage}::{str(error)[:380]} recent={recent}")
     raise
 finally:
     if compositor and compositor.poll() is None:

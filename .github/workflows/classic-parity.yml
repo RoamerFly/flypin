@@ -152,17 +152,26 @@ jobs:
           path: artifacts/parity/wayland-input/
           retention-days: 7
   native:
-    if: contains(github.event.head_commit.message, '[x11-input]')
+    if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:
       fail-fast: false
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: osx-arm64
+            runner: macos-26
+            package: false
+            mac: 'mosaic-parity glow-toggle translation-language update-tray update-about offer-timer'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'mosaic-parity glow-toggle'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            focus: 'tray-escape color-copy cursor-125 cursor-200 frozen-pointer alt-guides refresh-source'
-            x11: 'edges-glow'
+            focus: 'cursor-125 cursor-200 frozen-pointer startup-conflict legacy-conflict repeat-launch'
+            x11: 'mosaic-parity'
+            wayland: 'mosaic-parity'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

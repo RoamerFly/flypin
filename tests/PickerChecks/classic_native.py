@@ -200,6 +200,8 @@ groups_55 = {
     **{"edges-"+key: ("pin-edges",key) for key in ("glow","edge","return")},
 }
 groups_56 = {
+    "mosaic-parity": ("mosaic-parity", "diagonal,alpha"),
+    "glow-toggle": ("pin-detail", "06"),
     "picker-detail": ("picker-detail", "guides,keys,board,save"),
     "pin-editor-keys": ("pin-editor-keys", "effects,window"),
     "pin-square": ("pin-editor-keys", "square"),
@@ -250,8 +252,8 @@ for case in suites:
         env.update(FLYPIN_CHECK_INCREMENT="export-retry", FLYPIN_CHECK_EXPORT_BLOCKED="1")
     if case == "scroll-recall":
         env.update(FLYPIN_CHECK_INCREMENT="scroll-finish", FLYPIN_SCROLL_CASES="17")
-    if case == "pin-offset":
-        env.update(FLYPIN_CHECK_INCREMENT="pin-detail", FLYPIN_PIN_CASES="07")
+    if case in ("glow-toggle", "pin-offset"):
+        env.update(FLYPIN_CHECK_INCREMENT="pin-detail", FLYPIN_PIN_CASES="06" if case=="glow-toggle" else "07")
     if case == "tiff":
         env["FLYPIN_TIFF_CASE"] = str(Path("artifacts/tiff-fixture").resolve(strict=True))
     probe = None
