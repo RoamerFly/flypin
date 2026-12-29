@@ -41,7 +41,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py
+          python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py save
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-input-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {

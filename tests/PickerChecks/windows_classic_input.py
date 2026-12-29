@@ -135,10 +135,32 @@ def visible():
     return items
 
 
+def modal_anchor(hwnd, title, dialog):
+    # SettingsCapture.ShowResultDialog maps a 1-DIP transparent owner to
+    # return a modal result without making the tray workbench visible.
+    if title not in ("", "Window") or not dialog or hwnd == dialog:
+        return False
+    u.GetWindow.restype = ptr
+    if u.GetWindow(ptr(dialog), 4) != hwnd:  # GW_OWNER
+        return False
+    rect = w.RECT()
+    alpha = c.c_ubyte()
+    flags, key = w.DWORD(), w.DWORD()
+    hidden = (u.GetLayeredWindowAttributes(ptr(hwnd), c.byref(key), c.byref(alpha), c.byref(flags))
+              and flags.value & 2 and not alpha.value)
+    if not u.GetClientRect(ptr(hwnd), c.byref(rect)):
+        return False
+    size = (u.GetDpiForWindow(ptr(hwnd)) + 95) // 96
+    return hidden or (0 < rect.right <= size and 0 < rect.bottom <= size)
+
+
 def stage(target):
     windows = visible()
     if target is None:
         return not windows
+    if target == save_title:
+        dialog = next((hwnd for hwnd, title in windows if title == target), None)
+        windows = [(h,t) for h,t in windows if not modal_anchor(h,t,dialog)]
     if len(windows) == 1 and windows[0][1] == target and u.GetForegroundWindow() == windows[0][0]:
         return windows[0][0]
     return None
@@ -151,7 +173,9 @@ def trace(origin, back, sequence):
 
     def observe(step):
         nonlocal previous
-        app = {hwnd: names.get(title, "other") for hwnd, title in visible()}
+        views = visible()
+        dialog = next((h for h,t in views if t == save_title), None)
+        app = {h: ("modal-owner" if modal_anchor(h,t,dialog) else names.get(t,"other")) for h,t in views}
 
         def who(hwnd):
             if not hwnd:
@@ -354,7 +378,9 @@ def scenario(origin, back, sw, sh, command):
         # Only compare the known test colours on the foreground picker over
         # our fixture. A foreground window alone does not imply a selection.
         u.GetDC.restype = ptr
-        dc = u.GetDC(ptr(picker))
+        # A GPU-composited Avalonia window's own DC can be empty. Read just
+        # these five points on the synthetic surface from the composed output.
+        dc = u.GetDC(None)
         require(dc, "Missing picker surface")
         try:
             def matches(px, py, quadrant):
@@ -365,7 +391,7 @@ def scenario(origin, back, sw, sh, command):
             dimmed = not matches(x-60, y+30, 0)
             note(f"{command} selection quadrants={sum(hits)}/4 outsideDimmed={dimmed}")
         finally:
-            u.ReleaseDC(ptr(picker),ptr(dc))
+            u.ReleaseDC(None,ptr(dc))
         observe(f"{command} after release")
         note(f"PASS {command}: F1 and drag release retained only the focused selection")
         if command == "copy":
@@ -448,7 +474,10 @@ def main():
             "SCREEN UNAVAILABLE: need one interactive monitor at least 800x600")
     note(f"Hosted WinSta0/Default {sw}x{sh}; no screen images written")
     failures = []
-    for command in ("copy", "save"):
+    commands = sys.argv[1:] or ["copy", "save"]
+    require(commands and set(commands) <= {"copy","save"} and len(commands) == len(set(commands)),
+            "Expected distinct copy or save operations")
+    for command in commands:
         # Independent processes and fixtures allow Ctrl+S diagnostics even if
         # Ctrl+C left an editor up or returned focus to the wrong window.
         watchdog = threading.Timer(52, abort, args=(command,))
