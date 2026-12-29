@@ -102,17 +102,37 @@ public partial class SaveWindow
 
 internal static class RecordingDestination
 {
+    // The fast encoder needs to create a session next to this exact file.
+    // Check the new choice only after Save As, without touching the output.
+    internal static void CheckQuickFolder(string path)
+    {
+        string folder = Path.GetDirectoryName(path) ?? throw new IOException("请选择可用的本地文件夹。");
+        try
+        {
+            string scratch = Path.Combine(folder,".flypin-write-" + Guid.NewGuid().ToString("N"));
+            using var probe = new FileStream(scratch,FileMode.CreateNew,FileAccess.Write,
+                FileShare.None,4096,FileOptions.DeleteOnClose);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or NotSupportedException)
+        {
+            throw new IOException("所选目录不可写，请重新选择快速 MP4 的保存位置。",ex);
+        }
+    }
+    internal static string? InitialFolder(string folder) =>
+        Path.IsPathFullyQualified(folder) && Directory.Exists(folder) ? folder : null;
     internal static async Task<string?> Choose(Window owner, string folder, bool quick, CancellationToken token)
     {
         string title = quick ? "保存快速 MP4" : "导出录屏";
+        var initialFolder = InitialFolder(folder);
         string suggested = $"FlyPin_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}.mp4";
         if (DesktopCapture.UsesPortal)
         {
-            var (available, path) = await FolderPortal.Choose(owner, title, folder, token, suggested);
+            var (available, path) = await FolderPortal.Choose(owner, title, initialFolder, token, suggested);
             if (available) return Validate(path, quick);
             token.ThrowIfCancellationRequested();
         }
-        using var initial = await owner.StorageProvider.TryGetFolderFromPathAsync(folder);
+        using var initial = initialFolder == null ? null :
+            await owner.StorageProvider.TryGetFolderFromPathAsync(initialFolder);
         token.ThrowIfCancellationRequested();
         var formats = new List<FilePickerFileType> { new("MP4 视频") { Patterns = ["*.mp4"] } };
         if (!quick)

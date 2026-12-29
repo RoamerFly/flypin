@@ -468,7 +468,7 @@ internal sealed partial class PinWindow : Window
         throughPreference = true;
         SaveLayout();
         StartExitBar();
-        report(DesktopCapture.UsesPortal ? "已开启鼠标穿透。请从托盘菜单退出。" :
+        report(DesktopCapture.UsesPortal ? "已开启鼠标穿透。可从托盘菜单或工作台的贴图组（Ctrl+G）退出。" :
             "已开启鼠标穿透。使用贴图边缘按钮或托盘菜单退出。");
     }
 
@@ -700,6 +700,7 @@ public partial class SaveWindow
         catch { pin.ExitSession(false); throw; }
         EndPinSolo();
         pins.Add(pin);
+        WatchPinPassThrough(pin);
         pin.QuickPin = QuickPinImage;
         pin.ExportPin = ExportFromPin;
         pin.SessionOwner = this;

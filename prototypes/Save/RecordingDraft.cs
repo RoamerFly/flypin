@@ -24,7 +24,8 @@ internal sealed class RecordingDraft
     internal RecordingDraft(string directory, PixelSize size, int frames, bool audio, bool hasInk, string? destination = null)
     {
         session = Path.GetFullPath(directory);
-        Folder = destination == null ? Path.GetDirectoryName(session)! : Path.GetFullPath(destination);
+        Folder = destination == null ? Path.GetDirectoryName(session)! :
+            RecordingDestination.InitialFolder(destination) ?? string.Empty;
         this.size = size;
         this.audio = audio;
         this.hasInk = hasInk;

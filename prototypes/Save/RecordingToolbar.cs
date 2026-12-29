@@ -44,10 +44,18 @@ internal static class RecordingToolbar
         IRecordingCast? cast, SkiaSharp.SKBitmap frame, bool windowsPattern, Action<string>? encoderSelected = null,
         ReviewAnchor? recordingAnchor = null)
     {
+        var portal = DesktopCapture.UsesPortal;
+#if CLASSIC_NATIVE
+        bool optionsOnly = owner.TestRecordDialog;
+        if (optionsOnly) portal = false;
+        var availability = optionsOnly ? new RecordingAvailability(true,null,null,null,null,null) :
+            await RecordingAvailability.InspectForRecordingAsync(AppContext.BaseDirectory);
+#else
         var availability = await RecordingAvailability.InspectForRecordingAsync(AppContext.BaseDirectory);
+#endif
         if (availability.Missing is string missing)
             throw new IOException($"录屏组件缺失或不可用 {missing}，请检查与修复组件。");
-        if (!availability.CanRecord || DesktopCapture.UsesPortal != (cast != null) || region.Width < 2 || region.Height < 2 ||
+        if (!availability.CanRecord || portal != (cast != null) || region.Width < 2 || region.Height < 2 ||
             (recordingAnchor != null && cast != null))
             throw new IOException("请重新选择录屏区域。");
         var original = region;
@@ -70,8 +78,17 @@ internal static class RecordingToolbar
             Environment.GetEnvironmentVariable("PULSE_SINK") == "flypin_test" &&
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is string runtime &&
             Environment.GetEnvironmentVariable("PULSE_SERVER") == $"unix:{runtime}/pulse/native";
-        var issue = hasAudio && OperatingSystem.IsLinux()
-            ? await Task.Run(() => RecordingHost.CheckAudioTools(true)) : null;
+        bool inspectAudioTools = hasAudio && OperatingSystem.IsLinux();
+#if CLASSIC_NATIVE
+        if (optionsOnly)
+        {
+            // Keep the normal audio controls, without querying physical devices.
+            fixture = true;
+            hasAudio = true;
+            inspectAudioTools = false;
+        }
+#endif
+        var issue = inspectAudioTools ? await Task.Run(() => RecordingHost.CheckAudioTools(true)) : null;
         if (issue != null && issue.Tool != "pacat") hasAudio = false;
         bool audioMissing = OperatingSystem.IsWindows() && availability.Audio != null;
         bool micMissing = OperatingSystem.IsMacOS() && availability.Audio != null;
@@ -85,7 +102,7 @@ internal static class RecordingToolbar
             (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || RecordingHost.LocalX11);
         async Task<RecordingOptions?> Configure(string? message)
         {
-            var devices = hasAudio && !audioMissing && !windowsPattern && !RecordingHost.Fixture
+            var devices = hasAudio && !audioMissing && !windowsPattern && !fixture && !RecordingHost.Fixture
                 ? await RecordingAudioPicker.Query() : [];
             var dialog = new RecordingOptions(availability,region,folder,windowsPattern,fixture,canSample,
                 hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices);
@@ -97,6 +114,9 @@ internal static class RecordingToolbar
         }
         var settings = await Configure(notice);
         if (settings == null) return null;
+#if CLASSIC_NATIVE
+        if (optionsOnly) throw new IOException("The isolated options test must never start a worker.");
+#endif
         if (recordingAnchor != null)
         {
             region = await owner.RecordingRegion(recordingAnchor,area,previewSize,original,null);
@@ -181,7 +201,7 @@ internal static class RecordingToolbar
         var clock = new RecordingClock(TimeProvider.System);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        string NewSession() => RecordingRecovery.NewSession(folder,fastPath!=null);
+        string NewSession() => RecordingRecovery.SessionForOutput(fastPath);
         string session = NewSession();
         void Failed(string message) => completed.TrySetException(new IOException(message +
             (Directory.Exists(session) ? $" 请从工作台的“恢复录屏”找回未完成的录屏。{session}" : "")));
@@ -435,6 +455,10 @@ internal static class RecordingToolbar
                     camera = retry.Camera;
                     corner = retry.Corner;
                     fastPath = retry.FastPath;
+                    // The failed worker has not created a session. A second
+                    // confirmation can change both mode and output volume.
+                    session = NewSession();
+                    ink.Retake(session);
                     showClicks = retry.Clicks;
                     showCommands = retry.SupportsCommands;
                     SetMode();

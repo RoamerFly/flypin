@@ -175,7 +175,11 @@ internal sealed class RecordingOptions : Window
                 {
                     FastPath = ChooseQuickPath != null ? RecordingDestination.Validate(await ChooseQuickPath(),true)
                         : await RecordingDestination.Choose(this, folder, true, default);
-                    if (FastPath == null || !IsVisible) return;
+                    if (!IsVisible) return;
+                    // 1.0.1 leaves the recording flow when Save As is cancelled.
+                    if (FastPath == null) { Close(false); return; }
+                    await Task.Run(() => RecordingDestination.CheckQuickFolder(FastPath));
+                    if (!IsVisible) return;
                 }
                 // A device may have disappeared while the target path was
                 // being chosen. Never substitute the default for a named ID.

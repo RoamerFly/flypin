@@ -92,6 +92,9 @@ public partial class SaveWindow
     private RecordingAvailability UpdateRecordingAvailability()
     {
         var availability = RecordingAvailability.Inspect(AppContext.BaseDirectory);
+#if CLASSIC_NATIVE
+        if (TestRecordDialog) availability = new(true,null,null,null,null,null);
+#endif
         Record.IsVisible = Recover.IsVisible = availability.Included;
         if (Bounds.Width > 0) ArrangeRecordingActions(Bounds.Width);
         string? detail = availability switch
@@ -115,7 +118,7 @@ public partial class SaveWindow
             var repair = new Button { Content = "检查与修复组件", Padding = new Thickness(12, 5) };
             repair.Click += async (_, _) =>
             {
-                if (closed || capturing || choosingRecordingFolder || !repair.IsEnabled) return;
+                if (closed || capturing || !repair.IsEnabled) return;
                 repair.IsEnabled = false;
                 try { await ShowRuntimeRepair(this); }
                 catch (Exception error) { if (!closed) Report(error.Message); }

@@ -17,7 +17,7 @@ public partial class SaveWindow
 #endif
     private async void RecoverRecording(object? sender, RoutedEventArgs e)
     {
-        if (closed || capturing || choosingRecordingFolder) return;
+        if (closed || capturing) return;
         var availability = UpdateRecordingAvailability();
 #if CLASSIC_NATIVE
         if (TestRecordingRecovery) availability = availability with { Recovery=null };
@@ -95,6 +95,14 @@ internal static partial class RecordingRecovery
         _ => $"{bytes / 1073741824d:0.##} GiB"
     };
 
+    // Keep ordinary drafts in the application workspace. Quick exports use
+    // the volume the user just selected, so completion is a local rename.
+    internal static string SessionForOutput(string? quickPath)
+    {
+        if (quickPath == null) return NewSession(string.Empty,false);
+        string output = RecordingDestination.Validate(quickPath,true)!;
+        return NewSession(Path.GetDirectoryName(output)!,true);
+    }
     internal static string NewSession(string destination, bool quick) =>
         Path.Combine(quick ? destination : Portable.Workspace("temp"), ".FlyPin-" + Guid.NewGuid().ToString("N"));
 

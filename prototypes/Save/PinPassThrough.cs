@@ -46,7 +46,8 @@ internal sealed partial class PinWindow
     {
         StopExitBar();
         // Wayland does not expose the global pointer, nor can a client reliably
-        // position a second surface above this one. The tray remains available.
+        // position a second surface above this one. The tray and pin group
+        // window offer the same per-pin action without following the pointer.
         if (DesktopCapture.UsesPortal) return;
         exitHover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(130) };
         exitHover.Tick += (_,_) =>
@@ -122,5 +123,43 @@ internal sealed partial class PinWindow
         };
         grip.PointerReleased += (_,e) => { dragOffset = null; e.Pointer.Capture(null); };
         grip.PointerCaptureLost += (_,_) => dragOffset = null;
+    }
+}
+
+public partial class SaveWindow
+{
+    private Action? refreshTrayPassThrough;
+    private bool passThroughRefreshQueued;
+
+    // Wayland tray hosts can cache a menu without raising NeedsUpdate. Refresh
+    // after the transition (including batch recovery), outside the click event.
+    private void WatchPinPassThrough(PinWindow pin)
+    {
+        if (!DesktopCapture.UsesPortal) return;
+        pin.PropertyChanged += (_,change) =>
+        {
+            if (change.Property == IsHitTestVisibleProperty) QueueRefresh();
+        };
+        pin.Closed += (_,_) => QueueRefresh();
+        void QueueRefresh()
+        {
+            if (closed || passThroughRefreshQueued) return;
+            passThroughRefreshQueued = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                passThroughRefreshQueued = false;
+                if (closed) return;
+                refreshTrayPassThrough?.Invoke();
+                refreshGroups?.Invoke();
+            });
+        }
+    }
+
+    private void RestoreSinglePin(PinWindow pin)
+    {
+        // An exported menu command may arrive after a pin at this ordinal
+        // was closed. Never retarget it by title or position in the list.
+        if (!closed && pins.Contains(pin) && !pin.IsHitTestVisible)
+            pin.ExitPassThrough();
     }
 }

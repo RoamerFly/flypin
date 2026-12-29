@@ -299,7 +299,12 @@ public partial class SaveWindow
                     }
                     catch (Exception ex) { status.Text=ex.Message; }
                 };
-                row.Children.Add(visible);
+                if (DesktopCapture.UsesPortal && !pin.IsHitTestVisible)
+                {
+                    var restore = ActionButton("退出鼠标穿透", () => RestoreSinglePin(pin));
+                    row.Children.Add(new StackPanel { Children = { visible,restore } });
+                }
+                else row.Children.Add(visible);
                 row.Children.Add(ActionButton("移入指定组",()=>{
                     var group=Input();
                     if (pin.Groups.Length!=0 && !Confirm($"将第 {pins.IndexOf(pin)+1} 张贴图移入",group)) return;

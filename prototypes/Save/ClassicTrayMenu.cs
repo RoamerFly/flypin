@@ -147,6 +147,26 @@ public partial class SaveWindow
         {
             foreach (var pin in pins.ToArray()) pin.ExitPassThrough();
         });
+        NativeMenuItem? single = null;
+        if (DesktopCapture.UsesPortal)
+        {
+            single = new NativeMenuItem("退出单张贴图的鼠标穿透") { Menu = new NativeMenu() };
+            menu.Items.Add(single);
+            refreshTrayPassThrough = RefreshInteraction;
+        }
+        void RefreshInteraction()
+        {
+            interact.IsVisible = pins.Any(p => !p.IsHitTestVisible);
+            if (single == null) return;
+            single.Menu!.Items.Clear();
+            for (int i = 0; i < pins.Count; i++)
+            {
+                var pin = pins[i];
+                if (!pin.IsHitTestVisible)
+                    Item(single.Menu,$"{i+1} · {pin.DisplayTitle}",() => RestoreSinglePin(pin));
+            }
+            single.IsVisible = single.IsEnabled = single.Menu.Items.Count != 0;
+        }
         Split();
         var list = new NativeMenuItem("当前贴图（0）") { Menu = new NativeMenu() };
         menu.Items.Add(list);
@@ -183,7 +203,7 @@ public partial class SaveWindow
             keys[3].Item.IsEnabled = closedPins.Count != 0;
             keys[4].Item.IsEnabled = toggle.IsEnabled = list.IsEnabled = pins.Count != 0;
             toggle.Header = pins.Any(p => p.IsVisible) ? "隐藏全部贴图" : "显示全部贴图";
-            interact.IsVisible = pins.Any(p => !p.IsHitTestVisible);
+            RefreshInteraction();
             list.Header = $"当前贴图（{pins.Count}）";
             list.Menu!.Items.Clear();
             foreach (var pin in pins)

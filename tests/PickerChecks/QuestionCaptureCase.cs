@@ -187,18 +187,21 @@ internal sealed partial class RegionPicker
         Drag(240,220,760,460);
         host.UpdateLayout();
         var box=new PixelRect(240,220,520,240);
-        bool plain=route is "plain-key" or "plain-click";
+        bool plainRecord=route is "plain-record-key" or "plain-record-click";
+        bool plain=plainRecord || route is "plain-key" or "plain-click";
         if (plain)
         {
+            var expected=plainRecord?RegionAction.Record:RegionAction.Scroll;
+            string label=(plainRecord?"F09-03 ":"F06-01 ")+route;
             Check(primary==RegionAction.Copy && depth==0 && !Browsing && shape==null &&
                 host.IsVisible && recalled==box && Child is { IsVisible:true } && OpenMenu==null &&
-                toolButtons.TryGetValue(RegionAction.Scroll,out var scroll) && scroll.IsEffectivelyVisible &&
-                scroll.Bounds.Width>0 && scroll.IsEffectivelyEnabled && TopLevel.GetTopLevel(scroll)==host,
-                "F06-01 "+route+" F1 release shows long capture on the first-level rectangular selection");
+                toolButtons.TryGetValue(expected,out var media) && media.IsEffectivelyVisible &&
+                media.Bounds.Width>0 && media.IsEffectivelyEnabled && TopLevel.GetTopLevel(media)==host,
+                label+" F1 release shows "+(plainRecord?"recording":"long capture")+" on the first-level rectangular selection");
             var dispatch=regionAction ?? throw new IOException("No ordinary selection dispatcher");
             regionAction=action=>{
-                Check(action==RegionAction.Scroll && recalled==box,
-                    "F06-01 "+route+" dispatches long capture at 240,220 520x240");
+                Check(action==expected && recalled==box,
+                    label+" dispatches "+(plainRecord?"recording":"long capture")+" at 240,220 520x240");
                 dispatch(action);
             };
         }
@@ -206,7 +209,7 @@ internal sealed partial class RegionPicker
             toolButtons.ContainsKey(RegionAction.Ask),"F01-26 ordinary release offers Ask as default");
         if (plain || route is "long-key" or "long-click" or "record-key" or "record-click")
         {
-            bool record=route.StartsWith("record-",StringComparison.Ordinal);
+            bool record=plainRecord || route.StartsWith("record-",StringComparison.Ordinal);
             var button=toolButtons[record?RegionAction.Record:RegionAction.Scroll];
             if (!button.IsVisible || !button.IsEffectivelyEnabled || TopLevel.GetTopLevel(button)!=host)
                 throw new IOException("Missing media command in regular toolbar: "+route);

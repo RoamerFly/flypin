@@ -16,27 +16,14 @@ internal readonly record struct MediaRoute(bool? Horizontal, bool Record, bool S
 
 public partial class SaveWindow
 {
-    private bool choosingRecordingFolder;
-
-    private static bool WritableRecordingFolder(string folder)
+#if CLASSIC_NATIVE
+    internal bool TestRecordDialog { get; set; }
+#endif
+    // An old image export folder is only a suggestion. Recording options
+    // must be reachable even if a previous drive has been disconnected.
+    private bool CanOpenRecording()
     {
-        if (!Path.IsPathFullyQualified(folder)) return false;
-        try
-        {
-            string path = Path.Combine(folder, ".flypin-write-" + Guid.NewGuid().ToString("N"));
-            using var check = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                4096, FileOptions.DeleteOnClose);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            return false;
-        }
-    }
-
-    private async Task<bool> PrepareRecordingFolder(CancellationToken cancel)
-    {
-        if (closed || choosingRecordingFolder) return false;
+        if (closed) return false;
         var availability = UpdateRecordingAvailability();
         if (!availability.Included)
         {
@@ -55,28 +42,7 @@ public partial class SaveWindow
                 "当前系统无法录屏，请在设置 → 关于中检查录屏组件和桌面环境。");
             return false;
         }
-        choosingRecordingFolder = true;
-        bool restoreHidden = !IsVisible;
-        try
-        {
-            string folder = CurrentFolder;
-            if (await Task.Run(() => WritableRecordingFolder(folder), cancel))
-                return !closed && !cancel.IsCancellationRequested && FolderComparer.Equals(CurrentFolder, folder);
-            if (closed || cancel.IsCancellationRequested) return false;
-            if (restoreHidden) { Show(); Activate(); }
-            string? replacement = await PickFolder("原目录不可写，请选择录屏保存目录");
-            if (closed || cancel.IsCancellationRequested || replacement == null) return false;
-            if (!await Task.Run(() => WritableRecordingFolder(replacement), cancel))
-                throw new IOException("录屏目录不可写，请更换保存位置。");
-            if (closed || cancel.IsCancellationRequested) return false;
-            Folder.Text = replacement;
-            return true;
-        }
-        finally
-        {
-            choosingRecordingFolder = false;
-            if (restoreHidden && IsVisible && !closed) Hide();
-        }
+        return true;
     }
 
     private async Task CaptureMediaSelection(RegionAction action, SKBitmap frame, PixelRect area,
@@ -95,8 +61,10 @@ public partial class SaveWindow
 #if CLASSIC_NATIVE
         // Stop a recording route before the directory picker, portal or devices.
         if (route.Record && testMediaSelection != null) { testMediaSelection(action,region); return; }
+        // A synthetic frame supplied by the isolated options test is local.
+        if (route.Record && TestRecordDialog) route = route with { Shared = false };
 #endif
-        if (route.Record && !await PrepareRecordingFolder(cancel)) return;
+        if (route.Record && !CanOpenRecording()) return;
         cancel.ThrowIfCancellationRequested();
         if (closed) return;
         if (!route.Shared)

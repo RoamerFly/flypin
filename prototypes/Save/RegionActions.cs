@@ -233,7 +233,10 @@ internal sealed partial class RegionPicker
         {
             RegionAction.Box => "M1 1 H21 V21 H1 Z",
             RegionAction.Arrow => "M2 11 H20 M12 3 L20 11 L12 19",
-            RegionAction.Pen => "M1 21 L3 14 L15 2 Q17 0 20 3 Q22 5 20 7 L8 19 Z M3 14 L8 19 M13 4 L18 9",
+            // Segoe MDL2 E70F / E72C in the 1.0.1 capture are left of the
+            // button centre. Use their measured 22-DIP cells without a second
+            // scale. The two long pen edges lie on x+y = 17.9 and 24.1.
+            RegionAction.Pen => "M2.06 18.94 L3.5 14.4 L14.45 3.45 A2.2 2.2 0 0 1 17.55 6.55 L6.6 17.5 Z M3.5 14.4 L6.6 17.5 M13.25 4.65 L16.35 7.75",
             RegionAction.Erase => "M-0.5 14 L11 1.5 L18.5 9 L9 19 H4 Z M4 9 L11 16.5 M4 19 H15",
             RegionAction.Annotate => "M2 12 C-1 5 5 0 10 0 C24 0 25 19 11 20.5 Q6 21 9 14 C10 8 5 13 2 12 Z M5 7.8 h0.8 M9 5 h0.8 M14.5 6.4 h0.8 M16 12 h0.8 M12 15.5 h0.8",
             RegionAction.Undo => "M2.5 1 V5.5 H7 M2.5 5.5 C11 -6 22 5 13.5 13 L6.5 20",
@@ -252,7 +255,7 @@ internal sealed partial class RegionPicker
             RegionAction.Scroll => "M5 8 L11 2 L17 8 M5 14 L11 20 L17 14",
             RegionAction.ScrollHorizontal => "M8 5 L2 11 L8 17 M14 5 L20 11 L14 17",
             RegionAction.Record => "M0 6.5 H14.5 V15 H0 Z M14.5 9 L20 6.5 V15 L14.5 12",
-            RegionAction.Refresh => "M7 2 A10 10 0 1 0 15 2 M2 2 H7 V7",
+            RegionAction.Refresh => "M7.5 3.4 A8 8 0 1 0 12.5 3.4 M3.7 3 H7.5 V6.5",
             RegionAction.Cancel => "M2 3.5 L16.5 18 M2 18 L16.5 3.5",
             RegionAction.Print => "M5 7 V2 H17 V7 M5 16 H2 V7 H20 V16 H17 M5 13 H17 V20 H5 Z",
             _ => "M0.7 11 h0.5 M9 11 h0.5 M17.3 11 h0.5"
@@ -262,10 +265,11 @@ internal sealed partial class RegionPicker
         {
             Data = StreamGeometry.Parse(path), Width = 22, Height = 22, Stretch = Stretch.None,
             Stroke = InkForeground, StrokeThickness = scan ? 1.5 : kind switch {
-                null => 2, RegionAction.Annotate or RegionAction.Cancel or RegionAction.Pen or RegionAction.Erase => 1.36,
-                RegionAction.Refresh or RegionAction.Undo or RegionAction.Copy or RegionAction.Pin => 1.27, _ => 1.15 },
+                null => 2, RegionAction.Pen or RegionAction.Refresh => 1,
+                RegionAction.Annotate or RegionAction.Cancel or RegionAction.Erase => 1.36,
+                RegionAction.Undo or RegionAction.Copy or RegionAction.Pin => 1.27, _ => 1.15 },
             RenderTransformOrigin = new RelativePoint(.5,.5,RelativeUnit.Relative),
-            RenderTransform = scan ? null : new ScaleTransform(.82,.82),
+            RenderTransform = kind is RegionAction.Ocr or RegionAction.Pen or RegionAction.Refresh ? null : new ScaleTransform(.82,.82),
             StrokeLineCap = scan ? PenLineCap.Flat : PenLineCap.Round,
             StrokeJoin = scan ? PenLineJoin.Miter : PenLineJoin.Round
         };

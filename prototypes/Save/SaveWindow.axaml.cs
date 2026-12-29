@@ -599,7 +599,7 @@ public partial class SaveWindow : Window
         if (capturing || closed) return;
         try
         {
-            if (!await PrepareRecordingFolder(default) || closed || capturing) return;
+            if (!CanOpenRecording()) return;
             if (!workbench || DesktopCapture.UsesPortal || CurrentReviewAnchor() is not { Shape: null } anchor)
             {
                 await Capture(record: true);
@@ -864,8 +864,7 @@ public partial class SaveWindow : Window
     {
         if (record)
         {
-            string folder = (Folder.Text ?? "").Trim();
-            if (!Directory.Exists(folder)) throw new IOException("请先选择可用的保存目录。");
+            string folder = CurrentFolder;
             string? encoder = null;
             var path = await RecordingToolbar.Run(this, area, r,
                 Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder, cast, frame, windowsPattern,
