@@ -13,6 +13,18 @@ internal sealed partial class PinWindow
     private double normalOpacity = 1, defaultOpacity = 1;
     private bool locked, shadowEnabled = true, throughPreference, doubleClickCloses = true;
     internal string DisplayTitle => customTitle ?? GroupTitle;
+    // 1.0.1 numbers each newly tracked pin once, including cards. Its title
+    // keeps the original client size even when the view is later resized.
+    private string? initialTitle;
+    internal string TrayTitle => customTitle ?? initialTitle ?? DisplayTitle;
+    internal void AssignTrayTitle(int number)
+    {
+        var size = SnapshotSize;
+        int Pixels(int value) => Math.Max(1,(int)Math.Round(value * zoom * RenderScaling));
+        initialTitle = paths != null ? "文件贴图" : Translation != null ? "译文贴图" :
+            original != null ? PinColor.TryParse(original, out _) ? "颜色贴图 · " + original.Trim() : "文字贴图" :
+            $"贴图 {number} · {Pixels(size.Width)} × {Pixels(size.Height)}";
+    }
     private readonly MenuItem topItem = new() { Header = "窗口置顶", InputGesture = new KeyGesture(Key.T),
         ToggleType = MenuItemToggleType.CheckBox, IsChecked = true };
     private int ShadowPadding => shadowEnabled ? 10 : 0;
@@ -234,27 +246,44 @@ internal sealed partial class PinWindow
     {
         try
         {
-            var field = new TextBox { Text = customTitle ?? "", MaxLength = MaxTitle, PlaceholderText = "留空恢复默认标题" };
-            var cancel = new Button { Content = "取消", IsCancel = true };
-            var save = new Button { Content = "确定", IsDefault = true };
-            save.Classes.Add("accent");
-            var dialog = new Window {
-                Title = "设置贴图标题", Width = 360, CanResize = false, Topmost = true,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.Height,
-                Content = new StackPanel { Margin = new(18), Spacing = 12, Children = {
-                    field, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
-                        HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, save } }
-                } }
-            };
-            dialog.Opened += (_, _) => { field.Focus(); field.SelectAll(); };
-            save.Click += (_, _) => dialog.Close(true);
-            cancel.Click += (_, _) => dialog.Close(false);
+            var field = new TextBox { Text = TrayTitle, MaxLength = MaxTitle };
+            var dialog = SaveWindow.PinTitlePrompt(field);
+            dialog.Topmost = Topmost;
             bool accepted = SessionOwner is { } editor ? await editor.ShowSettingsDialog(dialog,this) : await dialog.ShowDialog<bool>(this);
-            if (!accepted || exiting) return;
-            customTitle = CleanTitle(field.Text);
+            if (!accepted || exiting || CleanTitle(field.Text) is not { } title) return;
+            customTitle = title;
             RefreshAppearance();
             SaveLayout();
+            SessionOwner?.PinTitleChanged();
         }
         catch (Exception error) { report("无法设置贴图标题。" + error.Message); }
+    }
+}
+
+public partial class SaveWindow
+{
+    internal static Window PinTitlePrompt(TextBox field)
+    {
+        const string title = "设置标题", label = "贴图标题";
+        var dialog = new Window { Title=title, Width=410, SizeToContent=SizeToContent.Height,
+            CanResize=false,CanMaximize=false,CanMinimize=false,ShowInTaskbar=false,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner };
+        ClassicCaptureFields.Apply(dialog);
+        ConfigureEditor(field);
+        Avalonia.Automation.AutomationProperties.SetName(field,label);
+        var cancel = ClassicButton("取消",()=>dialog.Close(false));
+        var save = ClassicButton("确定",()=>dialog.Close(true),true);
+        cancel.IsCancel = save.IsDefault = true;
+        cancel.Width=76;
+        save.Width=85;
+        cancel.Height=save.Height=33;
+        var body = new Grid { Margin=new Thickness(14,8),RowDefinitions=new("32,40,42") };
+        Place(body,ClassicText(label));
+        Place(body,field,row:1);
+        Place(body,new StackPanel { Orientation=Orientation.Horizontal,Spacing=6,
+            HorizontalAlignment=HorizontalAlignment.Right,Children={cancel,save} },row:2);
+        dialog.Content = new StackPanel { Children={ ClassicTitleStrip(title),body } };
+        dialog.Opened += (_,_) => { field.Focus(); field.SelectAll(); };
+        return dialog;
     }
 }

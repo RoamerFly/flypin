@@ -56,7 +56,7 @@ def ended(ctx, tag):
     source = ctx.new_page()
     fixture = output / "lesson.html"
     fixture.write_text(f"""<!doctype html><title>{tag}</title>
-        <body style="background:#168453;color:white;font:32px Arial">FlyPin lesson test <span></span>
+        <body style="margin:0;height:100vh;background:linear-gradient(#cf3030,#cf3030) top left/50% 50% no-repeat,linear-gradient(#168453,#168453) top right/50% 50% no-repeat,linear-gradient(#3333dc,#3333dc) bottom left/50% 50% no-repeat,#eacc32;color:white;font:32px Arial">FlyPin lesson test <span></span>
         <script>setInterval(()=>document.querySelector('span').textContent=performance.now().toFixed(),80)</script>""")
     source.goto(fixture.as_uri())
     page = ctx.new_page()
@@ -96,9 +96,13 @@ def ended(ctx, tag):
           v.pause();
           const ctx=document.createElement('canvas').getContext('2d');
           ctx.drawImage(v,0,0,10,10);
-          return [...ctx.getImageData(5,5,1,1).data];
+          return [[2,2],[7,2],[2,7],[7,7]].map(([x,y])=>[...ctx.getImageData(x,y,1,1).data]);
         }""")
-        check(all(abs(a-b) < 14 for a,b in zip(rgb, [22,132,83,255])), "Playback matches the lesson " + str(rgb))
+        # Colour conversion between RGB and WebM YUV varies by browser backend.
+        # Compare the full spatial pattern, away from any chroma boundary.
+        patches = [[207,48,48,255], [22,132,83,255], [51,51,220,255], [234,204,50,255]]
+        check(len(rgb)==4 and all(max(abs(a-b) for a,b in zip(samples, patch)) <= 24
+                                  for samples, patch in zip(rgb, patches)), "Lesson quadrants " + str(rgb))
         with page.expect_download() as saving:
             page.locator("#save").click()
         target = output / "lesson.webm"

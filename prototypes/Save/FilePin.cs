@@ -96,7 +96,7 @@ internal sealed partial class PinWindow
         Item("复制选中路径",() => CopyPaths(false));
         if (files.Length > 1)
         {
-            Item("复制全部文件",() => CopyFiles(true),new(Key.C,KeyModifiers.Control|KeyModifiers.Shift));
+            Item("复制全部文件",() => CopyFiles(true));
             Item("复制全部路径",() => CopyPaths(true));
         }
         var previous = Item("上一页",() => { TurnPage(-1); return Task.CompletedTask; },new(Key.PageUp));
@@ -107,7 +107,6 @@ internal sealed partial class PinWindow
             bool exists = File.Exists(files[selected]) || Directory.Exists(files[selected]);
             open.IsEnabled = reveal.IsEnabled = copy.IsEnabled = exists;
         };
-        Item("分别贴出图片",ExpandImages,new(Key.I,KeyModifiers.Control));
         refreshCard = () =>
         {
             int first = selected/PageSize*PageSize;
@@ -172,8 +171,17 @@ internal sealed partial class PinWindow
     }
 
     private Task ExpandImages() => expand!(paths!);
-    private Task CopyPaths(bool all) => (Clipboard ?? throw new IOException("剪贴板不可用。"))
-        .SetTextAsync(all ? string.Join(Environment.NewLine, paths!) : paths![selected]);
+#if CLASSIC_NATIVE
+    internal Action<string>? TestPathOutput { get; set; }
+#endif
+    private Task CopyPaths(bool all)
+    {
+        string text = all ? string.Join(Environment.NewLine, paths!) : paths![selected];
+#if CLASSIC_NATIVE
+        if (TestPathOutput != null) { TestPathOutput(text); return Task.CompletedTask; }
+#endif
+        return (Clipboard ?? throw new IOException("剪贴板不可用。")).SetTextAsync(text);
+    }
 
     private async Task<IStorageItem> ResolveItem(string path)
     {

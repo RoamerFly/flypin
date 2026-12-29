@@ -109,6 +109,40 @@ public partial class SaveWindow
     private Action? refreshTrayShortcuts;
     private void RefreshTrayShortcuts() => refreshTrayShortcuts?.Invoke();
 
+    private int pinNumber;
+    private Action? refreshTrayPins;
+    private bool pinListRefreshQueued;
+
+    private void WatchPinList(PinWindow pin)
+    {
+        pin.AssignTrayTitle(++pinNumber);
+        pin.PropertyChanged += (_,change) =>
+        {
+            if (change.Property == IsVisibleProperty) QueuePinList();
+        };
+        pin.Closed += (_,_) => QueuePinList();
+        QueuePinList();
+    }
+
+    internal void PinTitleChanged()
+    {
+        QueuePinList();
+        refreshGroups?.Invoke();
+    }
+
+    // Native hosts may cache submenus across openings. Coalesce changes after
+    // the current action so a click never removes its own item mid-dispatch.
+    private void QueuePinList()
+    {
+        if (closed || pinListRefreshQueued || refreshTrayPins == null) return;
+        pinListRefreshQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            pinListRefreshQueued = false;
+            if (!closed) refreshTrayPins?.Invoke();
+        });
+    }
+
     private NativeMenu BuildClassicTrayMenu()
     {
         var menu = new NativeMenu();
@@ -197,9 +231,8 @@ public partial class SaveWindow
         // Some native menu exporters cache the menu until a property changes.
         // Refresh on successful edits too, not just the next NeedsUpdate event.
         refreshTrayShortcuts = RefreshKeys;
-        void Refresh()
+        void RefreshPins()
         {
-            RefreshKeys();
             keys[3].Item.IsEnabled = closedPins.Count != 0;
             keys[4].Item.IsEnabled = toggle.IsEnabled = list.IsEnabled = pins.Count != 0;
             toggle.Header = pins.Any(p => p.IsVisible) ? "隐藏全部贴图" : "显示全部贴图";
@@ -208,8 +241,9 @@ public partial class SaveWindow
             list.Menu!.Items.Clear();
             foreach (var pin in pins)
             {
-                var sub = Item(list.Menu, pin.DisplayTitle, () =>
+                var sub = Item(list.Menu, pin.TrayTitle, () =>
                 {
+                    if (!pins.Contains(pin)) return;
                     bool show = !pin.IsVisible;
                     EndPinSolo();
                     ToggleTrayPin(pin, show);
@@ -218,6 +252,12 @@ public partial class SaveWindow
                 sub.ToggleType = MenuItemToggleType.CheckBox;
                 sub.IsChecked = pin.IsVisible;
             }
+        }
+        refreshTrayPins = RefreshPins;
+        void Refresh()
+        {
+            RefreshKeys();
+            RefreshPins();
             groups.Menu!.Items.Clear();
             Item(groups.Menu, "将可见贴图存为一组…", () => EditTrayGroup(null)).IsEnabled = pins.Any(p=>p.IsVisible);
             var names = PinGroupNames().ToArray();

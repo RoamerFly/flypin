@@ -232,12 +232,14 @@ public partial class SaveWindow
                 (string.IsNullOrWhiteSpace(end.Text) || TrySeconds(end.Text, out to)) &&
                 from < duration && to > from && to <= duration + .0005;
             cursor.SetRange(valid ? from : 0, valid ? Math.Min(to, duration) : duration, valid);
-            selection.Text = valid
+            selection.Text = valid && draft != null
+                ? RecordingRangeLabel(from,to)
+                : valid
                 ? $"保留 {Seconds(from)} 至 {Seconds(to)} 秒    ·    导出约 {Seconds((to - from) / SelectedSpeed)} 秒"
                 : "请调整起止时间，或点“完整片段”重新选择。";
         }
 
-        private sealed class TrimTimeline : Control
+        private sealed partial class TrimTimeline : Control
         {
             private enum Part { Playhead, Start, End }
             private const double MarginX = 14;
@@ -346,12 +348,19 @@ public partial class SaveWindow
 
             private void DragTo(double x)
             {
+                if (owner.draft is { } recording)
+                {
+                    double fraction = Math.Clamp((x - 11) / RecordingSpan, 0, 1);
+                    Seek(Math.Round(fraction * (recording.Frames - 1)) / RecordingExport.Fps);
+                    return;
+                }
                 double seconds = (x - offset - MarginX) / Span * owner.duration;
                 Seek(seconds, move: active == Part.End ? -1 : 0);
             }
 
             public override void Render(DrawingContext context)
             {
+                if (owner.draft != null) { DrawRecordingRange(context); return; }
                 context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
                 context.DrawRectangle(track, null, new Rect(MarginX, 10, Span, 16), 4, 4);
                 if (owner.duration <= 0) return;
@@ -386,7 +395,8 @@ public partial class SaveWindow
                 Focus();
                 var p = e.GetPosition(this);
                 offset = 0;
-                if (p.Y < 28) active = Part.Playhead;
+                if (owner.draft != null) active = RecordingPart(p);
+                else if (p.Y < 28) active = Part.Playhead;
                 else
                 {
                     // Handles sit outside their edges so both remain reachable
@@ -428,6 +438,11 @@ public partial class SaveWindow
 
             protected override void OnKeyDown(KeyEventArgs e)
             {
+                if (owner.draft != null && e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+                {
+                    keyboardFocus = true;
+                    InvalidateVisual();
+                }
                 if (e.Key is Key.Left or Key.Right)
                 {
                     if (owner.draft != null) active = Part.Playhead;
@@ -453,7 +468,7 @@ public partial class SaveWindow
         private void RequestFrame(bool debounce)
         {
             seek?.Cancel();
-            time.Text = duration > 0 ? $"{Seconds(cursor.Value)} / {Seconds(duration)} 秒" : "";
+            UpdatePosition();
             pending = ReadFrame(path, cursor.Value, debounce);
         }
 
@@ -489,10 +504,10 @@ public partial class SaveWindow
                     shown?.Dispose();
                     shown = frame.Bitmap;
                     SetTiming(frame.DurationSeconds, frame.FrameRate, frame.Frames);
-                    time.Text = $"{Seconds(cursor.Value)} / {Seconds(duration)} 秒";
+                    UpdatePosition();
                     string rate = frameTimes != null ? $"第 {frameTimes.Nearest(cursor.Value) + 1} / {frameTimes.Count} 帧" :
                         frameRate is double fps ? $"约 {Seconds(fps)} fps" : "按 12 fps 估算";
-                    frameStatus.Text = draft != null ? $"第 {(int)Math.Round(at * RecordingExport.Fps) + 1} / {draft.Frames} 帧"
+                    frameStatus.Text = draft != null ? ""
                         : $"{rate} · ← → 微调 · 设为终点会保留当前帧 · F1 截图并复制";
                 }
                 finally { previewSlot.Release(); }

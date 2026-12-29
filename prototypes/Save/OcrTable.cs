@@ -132,10 +132,17 @@ internal sealed partial class OcrTableWindow : Window
         AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (!Reading.IsCompleted || fields.Count == 0) return;
-            if (e.Key == Key.F2 && fields.TryGetValue(selection, out var edit))
+            if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None)
             {
-                e.Handled = true;
-                await EditMultiline(edit);
+                // Ordinary cells already edit in place. F2 opens a separate
+                // editor only for the active, read-only merged cell.
+                var edit = fields.Values.FirstOrDefault(field => field.IsKeyboardFocusWithin)
+                    ?? fields.GetValueOrDefault(selection);
+                if (edit is { IsReadOnly: true })
+                {
+                    e.Handled = true;
+                    await EditMultiline(edit);
+                }
                 return;
             }
             if (e.Key != Key.C || e.KeyModifiers is not (KeyModifiers.Control or KeyModifiers.Meta) ||
@@ -208,29 +215,44 @@ internal sealed partial class OcrTableWindow : Window
 
     private async Task EditMultiline(TextBox field)
     {
-        var editor = new TextBox { Text = field.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 145 };
+        if (!grid.IsEnabled || lifetime.IsCancellationRequested || OwnedWindows.Any(w => w.IsVisible)) return;
+        const string title = "编辑单元格";
+        var editor = new TextBox { Name = "cellText", Text = field.Text, AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap, Padding = new Thickness(8,6), CornerRadius = new CornerRadius(8) };
         SaveWindow.ConfigureEditor(editor);
-        var cancel = new Button { Content = "取消", IsCancel = true };
-        var confirm = new Button { Content = "确定", Classes = { "accent" } };
+        ScrollViewer.SetVerticalScrollBarVisibility(editor,ScrollBarVisibility.Auto);
+        var confirm = new Button { Name = "applyCell", Content = "应用", Height = 38,
+            HorizontalAlignment = HorizontalAlignment.Stretch, Classes = { "accent" } };
+        // AuroraWindow inserted a 41px banner above the 450 × 240 client.
+        var header = new Grid { Children = { new AuroraSky(), new TextBlock { Text = title, FontWeight = FontWeight.Bold,
+            Margin = new Thickness(16,0), VerticalAlignment = VerticalAlignment.Center } } };
+        var content = new Grid { Margin = new Thickness(10), RowDefinitions = new("41,*,38"),
+            Children = { header,editor,confirm } };
+        Grid.SetRow(editor,1);
+        Grid.SetRow(confirm,2);
         var dialog = new Window
         {
-            Title = "编辑多行文字", Width = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.Height, Content = new StackPanel { Margin = new(14), Spacing = 10, Children = {
-                editor, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                    Spacing = 8, Children = { cancel, confirm } }
-            } }
+            Title = title, Width = 450, Height = 281, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = content
         };
         DesktopTheme.StyleDialog(dialog);
+        ClassicCaptureFields.Apply(dialog);
         dialog.Opened += (_, _) => editor.Focus();
-        cancel.Click += (_, _) => dialog.Close(false);
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            dialog.Close(false);
+        };
         confirm.Click += (_, _) => dialog.Close(true);
-        if (await dialog.ShowDialog<bool>(this) && !lifetime.IsCancellationRequested) field.Text = editor.Text;
+        if (await dialog.ShowDialog<bool>(this) && !lifetime.IsCancellationRequested && fields.ContainsValue(field))
+            field.Text = (editor.Text ?? "").ReplaceLineEndings("\n");
     }
 
     private void AddCell(CellRange range, string text)
     {
         var field = new TextBox {
-            Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, IsReadOnly = range.Width > 1 || range.Height > 1,
             MinHeight = 46, Padding = new Thickness(8), CornerRadius = new CornerRadius(0),
             VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -240,24 +262,36 @@ internal sealed partial class OcrTableWindow : Window
         Grid.SetColumnSpan(field, range.Width);
         Grid.SetRowSpan(field, range.Height);
         CellRange Current() => new(range.X, range.Y, Grid.GetColumnSpan(field), Grid.GetRowSpan(field));
-        field.AddHandler(PointerPressedEvent, (_, e) =>
+        field.AddHandler(PointerPressedEvent, async (_, e) =>
         {
-            if (!e.GetCurrentPoint(field).Properties.IsRightButtonPressed || !selection.Contains(Current()))
-                Select(Current(), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            var buttons = e.GetCurrentPoint(field).Properties;
+            if (!buttons.IsRightButtonPressed || !selection.Contains(Current()))
+                Select(Current(), !buttons.IsRightButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            if (buttons.IsLeftButtonPressed && e.ClickCount == 2 && field.IsReadOnly)
+            {
+                e.Handled = true;
+                await EditMultiline(field);
+            }
         }, RoutingStrategies.Tunnel);
-        var edit = new MenuItem { Header = "编辑多行文字", InputGesture = new KeyGesture(Key.F2) };
-        var join = new MenuItem { Header = "合并单元格" };
-        var divide = new MenuItem { Header = "拆分单元格" };
+        var edit = new MenuItem { Header = "编辑多行文字" };
+        var join = new MenuItem { Header = "合并所选单元格" };
+        ToolTip.SetTip(join,"保留左上角的文字。其它格有内容时，请先整理文字。");
+        var divide = new MenuItem { Header = "拆分合并单元格" };
         var all = new MenuItem { Header = "复制表格" };
         var context = new ContextMenu { ItemsSource = new[] { edit, join, divide, all } };
-        context.Opening += (_, _) =>
+        bool Active() => grid.IsEnabled && fields.GetValueOrDefault(Current()) == field;
+        void Refresh()
         {
-            join.IsEnabled = merge.IsEnabled;
-            divide.IsEnabled = split.IsEnabled;
-        };
-        edit.Click += async (_, _) => await EditMultiline(field);
-        join.Click += (_, _) => { if (merge.IsEnabled) ToggleSpan(selection); };
-        divide.Click += (_, _) => { if (split.IsEnabled) ToggleSpan(selection); };
+            edit.IsEnabled = Active();
+            edit.InputGesture = field.IsReadOnly ? new KeyGesture(Key.F2) : null;
+            join.IsEnabled = Active() && merge.IsEnabled && selection.Contains(Current());
+            divide.IsEnabled = Active() && table.Merges.Contains(Current());
+        }
+        context.Opening += (_, _) => Refresh();
+        context.Opened += (_, _) => Refresh();
+        edit.Click += async (_, _) => { if (Active()) await EditMultiline(field); };
+        join.Click += (_, _) => { if (Active() && merge.IsEnabled && selection.Contains(Current())) ToggleSpan(selection); };
+        divide.Click += (_, _) => { if (Active() && table.Merges.Contains(Current())) ToggleSpan(Current()); };
         all.Click += async (_, _) => await Copy(new(0, 0, table.Rows[0].Length, table.Rows.Length));
         field.ContextMenu = context;
         field.GotFocus += (_, _) => { if (!selection.Contains(Current())) Select(Current(), false); };
@@ -299,6 +333,7 @@ internal sealed partial class OcrTableWindow : Window
         var field = fields[before];
         fields.Remove(before);
         fields.Add(after, field);
+        field.IsReadOnly = !splitting;
         Grid.SetColumnSpan(field, after.Width);
         Grid.SetRowSpan(field, after.Height);
         for (int y = area.Top; y < area.Bottom; y++)

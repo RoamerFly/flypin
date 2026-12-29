@@ -119,6 +119,7 @@ public partial class SaveWindow
     {
         scrollController?.DetachMenu();
         refreshTrayPassThrough = null;
+        refreshTrayPins = null;
         if (tray == null) return;
         var app = Avalonia.Application.Current;
         if (app != null && TrayIcon.GetIcons(app)?.Contains(tray) == true)

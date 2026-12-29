@@ -1,5 +1,7 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -35,6 +37,82 @@ public partial class SaveWindow
         private bool confirming;
         internal bool Discarded { get; private set; }
 
+        private static string RecordingSeconds(double frames) =>
+            (frames / RecordingExport.Fps).ToString("0.00") + " 秒";
+
+        private void UpdatePosition()
+        {
+            if (draft == null)
+                time.Text = duration > 0 ? $"{Seconds(cursor.Value)} / {Seconds(duration)} 秒" : "";
+            else
+            {
+                int frame = (int)Math.Round(cursor.Value * RecordingExport.Fps);
+                time.Text = $"预览  {RecordingSeconds(frame)}    第 {frame + 1} / {draft.Frames} 帧";
+            }
+        }
+
+        private string RecordingRangeLabel(double from, double to)
+        {
+            double first = Math.Round(from * RecordingExport.Fps), after = Math.Round(to * RecordingExport.Fps);
+            return $"保留 {RecordingSeconds(first)} 至 {RecordingSeconds(after)}     导出时长 " +
+                RecordingSeconds((after - first) / SelectedSpeed);
+        }
+
+        // The stopped-session ruler uses frame centres, including the last
+        // displayed frame. The external file editor uses an exclusive end
+        // timestamp and supports variable-rate media.
+        private sealed partial class TrimTimeline
+        {
+            private static readonly Pen RecordingTrack = new(Brush.Parse("#34534F"), 5) { LineCap = PenLineCap.Round };
+            private bool keyboardFocus;
+            private double RecordingSpan => Math.Max(1, Bounds.Width - 22);
+            private double RecordingX(double seconds, int offset = 0)
+            {
+                double frame = Math.Round(seconds * RecordingExport.Fps) + offset;
+                return 11 + Math.Round(frame / Math.Max(1, owner.draft!.Frames - 1) * RecordingSpan);
+            }
+
+            internal void ConfigureRecording()
+            {
+                Name = "playhead";
+                Margin = new(3);
+                Height = 30;
+                Cursor = new Cursor(StandardCursorType.Hand);
+                AutomationProperties.SetName(this,"预览帧与保留范围");
+                ToolTip.SetTip(this,"拖动下方把手调整保留范围。← → 逐帧，Home / End 首尾帧，PageUp / PageDown 前后一秒。");
+                GotFocus += (_, e) => keyboardFocus = e.NavigationMethod == NavigationMethod.Tab;
+                ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+            }
+
+            private Part RecordingPart(Point point)
+            {
+                keyboardFocus = false;
+                if (point.Y <= Bounds.Height / 2 + 2) return Part.Playhead;
+                double left = RecordingX(first);
+                double a = Math.Abs(point.X - left), b = Math.Abs(point.X - RecordingX(last, -1));
+                if (Math.Min(a,b) > 9) return Part.Playhead;
+                return a < b || a == b && point.X < left ? Part.Start : Part.End;
+            }
+
+            private void DrawRecordingRange(DrawingContext context)
+            {
+                var bounds = new Rect(Bounds.Size);
+                context.FillRectangle(Brushes.Transparent, bounds);
+                if (owner.duration <= 0 || !valid) return;
+                var mint = Application.Current is { } app &&
+                    app.TryGetResource("FlyPinMint", ActualThemeVariant, out var color) && color is IBrush brush
+                    ? brush : selected;
+                double y = Bounds.Height / 2, a = RecordingX(first), b = RecordingX(last, -1);
+                context.DrawLine(RecordingTrack, new Point(11,y), new Point(11 + RecordingSpan,y));
+                context.DrawLine(new Pen(mint,5) { LineCap = PenLineCap.Round }, new Point(a,y), new Point(b,y));
+                context.FillRectangle(mint, new Rect(a-2,y+3,4,8));
+                context.FillRectangle(mint, new Rect(b-2,y+3,4,8));
+                context.DrawEllipse(Brushes.White,null,new Point(RecordingX(Value),y),6,6);
+                if (IsFocused && keyboardFocus)
+                    context.DrawRectangle(null,new Pen(mint,1,DashStyle.Dot),bounds.Deflate(.5));
+            }
+        }
+
         private async void ConfirmDiscard()
         {
             confirming = true;
@@ -59,27 +137,46 @@ public partial class SaveWindow
             Width = 680; Height = 500;
             MinWidth = 565; MinHeight = 438;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            cursor.Height = 36;
-            cursor.Name = "playhead";
+            ClassicCaptureFields.Apply(this);
+            preview.Name = "framePreview";
+            cursor.ConfigureRecording();
+            startHere.Name = "setStart";
+            endHere.Name = "setEnd";
+            clock.Name = "clock";
+            progress.Name = "progress";
             speed.Name = "speed";
+            AutomationProperties.SetName(speed, "导出速度");
             speed.ItemsSource = new[] { "0.25 倍速", "0.5 倍速", "原速", "1.5 倍速", "2 倍速", "4 倍速" };
             speed.SelectedIndex = 2;
-            speed.Width = 115;
+            speed.Width = 110;
             speed.Height = 36;
+            speed.CornerRadius = new(8);
+            speed.Bind(ComboBox.BackgroundProperty,speed.GetResourceObservable("FlyPinField"));
+            speed.Bind(ComboBox.BorderBrushProperty,speed.GetResourceObservable("FlyPinEdge"));
+            speed.Bind(ComboBox.ForegroundProperty,speed.GetResourceObservable("FlyPinLight"));
             startHere.Width = endHere.Width = 100;
             reset.Width = 95;
             export.Content = "导出文件…";
             export.Name = "export";
-            export.Classes.Add("accent");
             export.Width = 130;
             dismiss.Content = "放弃录制";
-            dismiss.Width = 100;
+            dismiss.Width = 95;
+            foreach (var button in new[] { startHere, endHere, reset, export, dismiss })
+            {
+                button.Height = 36;
+                button.CornerRadius = new(9);
+                button.HorizontalContentAlignment = HorizontalAlignment.Center;
+                button.Bind(Button.BackgroundProperty, button.GetResourceObservable(button == export ? "FlyPinMint" : "FlyPinPanel"));
+                button.Bind(Button.ForegroundProperty, button.GetResourceObservable(button == export ? "FlyPinAccentText" : "FlyPinLight"));
+                button.Bind(Button.BorderBrushProperty, button.GetResourceObservable(button == export ? "FlyPinMint" : "FlyPinEdge"));
+            }
             feedback.VerticalAlignment = frameStatus.VerticalAlignment = VerticalAlignment.Center;
             feedback.MaxLines = 2;
             feedback.TextTrimming = frameStatus.TextTrimming = TextTrimming.CharacterEllipsis;
             frameStatus.MaxLines = 1;
             frameStatus.HorizontalAlignment = HorizontalAlignment.Right;
-            var monitor = new Border { Child = preview, Background = Brush.Parse("#102E30") };
+            var monitor = new Border { Child = preview, Margin = new(3) };
+            monitor.Bind(Border.BackgroundProperty,monitor.GetResourceObservable("FlyPinPanel"));
             var position = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10, Children = { time, frameStatus } };
             Grid.SetColumn(frameStatus, 1);
             var trim = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
@@ -87,7 +184,7 @@ public partial class SaveWindow
             var overlays = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16,
                 Children = { clock, progress } };
             selection.VerticalAlignment = VerticalAlignment.Center;
-            var tools = new Grid { RowDefinitions = new("*,28,36,46,32,30"),
+            var tools = new Grid { RowDefinitions = new("*,28,36,46,29,30"),
                 Children = { monitor, position, cursor, trim, overlays, selection } };
             for (int i = 0; i < tools.Children.Count; i++) Grid.SetRow(tools.Children[i], i);
             var footer = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8, Children = { dismiss, feedback, export } };

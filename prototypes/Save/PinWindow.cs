@@ -700,6 +700,7 @@ public partial class SaveWindow
         catch { pin.ExitSession(false); throw; }
         EndPinSolo();
         pins.Add(pin);
+        WatchPinList(pin);
         WatchPinPassThrough(pin);
         pin.QuickPin = QuickPinImage;
         pin.ExportPin = ExportFromPin;
@@ -781,7 +782,7 @@ public partial class SaveWindow
             if (paths.Length == 1 && await TryPinImage(paths[0])) return;
             if (closed) return;
             AddPin(new PinWindow(paths, Report, ExpandImages));
-            Report($"文件贴图共 {paths.Length} 项。右键可复制、打开或分别贴出图片。");
+            Report("右键文件可打开、复制或查看所在位置。");
             return;
         }
         if (testDirectory != null) throw new IOException("Clipboard did not contain files");

@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.46'
+  FLYPIN_VERSION: '0.0.47'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,21 +25,18 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'scroll-placement'
-            lesson: 'denied ended'
+            mac: 'flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'scroll-placement'
-            lesson: 'denied ended'
+            mac: 'flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'origin-x-move origin-x-closed origin-x-covered scroll-input-x11 scroll-placement'
-            wayland: 'scroll-placement'
-            focus: 'fullscreen-keys'
-            lesson: 'denied ended'
-            lesson_wayland: 'denied ended'
+            x11: 'origin-x-move flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
+            wayland: 'flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
+            lesson: 'ended'
+            lesson_wayland: 'ended'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -97,6 +94,18 @@ jobs:
           tar -xzf "artifacts/ci-desktop/linux-x64/FlyPin-$FLYPIN_VERSION-linux-x64.tar.gz" --no-same-owner -C "$here" --strip-components=1 flypin/env/recorder flypin/env/bin
           test -x "$here/env/bin/ffmpeg"
           test -x "$here/env/bin/flypin-capture-guard"
+      - name: Use the bundled encoder for synthetic clip editing
+        if: matrix.package && (contains(matrix.mac, 'clip-') || ((contains(matrix.wayland, 'clip-') || contains(matrix.x11, 'clip-')) && !contains(matrix.x11, 'origin-x-')))
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          mkdir -p "$here/env/bin"
+          if [[ "$RID" == linux-x64 ]]; then
+            tar -xzf "artifacts/ci-desktop/$RID/FlyPin-$FLYPIN_VERSION-$RID.tar.gz" --no-same-owner -C "$here" --strip-components=1 flypin/env/bin/ffmpeg
+          else
+            unzip -p "artifacts/ci-desktop/$RID/FlyPin-$FLYPIN_VERSION-$RID.zip" FlyPin.app/Contents/MacOS/env/bin/ffmpeg > "$here/env/bin/ffmpeg"
+            chmod 755 "$here/env/bin/ffmpeg"
+          fi
+          test -x "$here/env/bin/ffmpeg"
       - name: Check sharing ends and unsaved lesson in a disposable browser
         if: always() && !cancelled() && (matrix.lesson || matrix.lesson_wayland)
         env:

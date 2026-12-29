@@ -44,7 +44,7 @@ public partial class SaveWindow
         def change(stream,mask):
             command=stream.readline().strip()
             if command=="move":
-                root.geometry("+1060+106")
+                root.geometry("384x224+1060+106")
                 for x,y,r,b,c in [(32,32,140,92,"#ed4435"),(140,32,352,92,"#27c668"),
                                   (32,92,140,192,"#2766de"),(140,92,352,192,"#f5c628")]:
                     canvas.create_rectangle(x,y,r,b,fill=c,outline="")
@@ -57,8 +57,16 @@ public partial class SaveWindow
             else:
                 root.destroy()
                 return
-            root.update()
-            print(command)
+            # X11 configures and repaints the moved window asynchronously.
+            # Respond only after Tk has serviced the configure and expose events.
+            def acknowledge():
+                root.update_idletasks()
+                root.winfo_pointerxy()
+                if command=="move" and (root.winfo_rootx(),root.winfo_rooty(),root.winfo_width(),root.winfo_height())!=(1060,106,384,224):
+                    print("unexpected geometry "+root.winfo_geometry())
+                else:
+                    print(command)
+            root.after(80,acknowledge)
         root.tk.createfilehandler(sys.stdin,tk.READABLE,change)
         root.mainloop()
         """;
@@ -158,13 +166,24 @@ public partial class SaveWindow
                     }
                     else
                     {
-                        if (await client.StandardOutput.ReadLineAsync(token)!=route) throw new IOException(label+" fixture lost");
-                        using var live=await DesktopCapture.Grab(route=="move"?shifted:crop,true,token)
-                            ?? throw new IOException(label+" fixture unreadable");
-                        Check(route=="move" ? live.GetPixel(20,20)==new SKColor(0xed,0x44,0x35) :
-                            live.GetPixel(94,48)==new SKColor(0xda,0x33,0xc4) &&
-                            live.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
-                            label+" changed native pixels while options still open");
+                        var acknowledgement=await client.StandardOutput.ReadLineAsync(token);
+                        if (acknowledgement!=route) throw new IOException(label+" fixture lost: "+acknowledgement);
+                        for (int poll=0;;poll++)
+                        {
+                            using var live=await DesktopCapture.Grab(route=="move"?shifted:crop,true,token)
+                                ?? throw new IOException(label+" fixture unreadable");
+                            var pixel=live.GetPixel(20,20);
+                            bool settled=route=="move" ? pixel==new SKColor(0xed,0x44,0x35) :
+                                live.GetPixel(94,48)==new SKColor(0xda,0x33,0xc4) &&
+                                pixel==new SKColor(0x22,0x66,0xbb);
+                            if (settled || poll==30)
+                            {
+                                Check(settled,
+                                    $"{label} changed pixels {pixel} under options {dialog.Position} + {dialog.ClientSize}, wait {poll}");
+                                break;
+                            }
+                            await Task.Delay(40,token);
+                        }
                     }
                     int sessions=0;
                     using var watch=new FileSystemWatcher(output,".FlyPin-*") { NotifyFilter=NotifyFilters.DirectoryName };
