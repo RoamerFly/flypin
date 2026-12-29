@@ -185,14 +185,25 @@ def focus(hwnd):
 
 def press(hwnd, key, ctrl=False):
     focus(hwnd)
+    def send(code, up=False):
+        scan = u.MapVirtualKeyW(code, 0)
+        require(0 < scan < 256, "Windows virtual key mapping")
+        u.keybd_event(code, scan, 2 if up else 0, 0)
     if ctrl:
-        u.keybd_event(17, 0, 0, 0)
+        send(0xa2)  # left Ctrl
     try:
-        u.keybd_event(key, 0, 0, 0)
-        u.keybd_event(key, 0, 2, 0)
+        if ctrl:
+            settle(.12)
+            focus(hwnd)
+            require(u.GetAsyncKeyState(17) & 0x8000, "Ctrl not down on test desktop")
+        send(key)
+        try:
+            settle(.06)
+        finally:
+            send(key, True)
     finally:
         if ctrl:
-            u.keybd_event(17, 0, 2, 0)
+            send(0xa2, True)
 
 
 class WindowClass(c.Structure):
@@ -312,19 +323,23 @@ def scenario(origin, back, sw, sh, command):
         observe(f"{command} before F1")
         press(origin, 0x70)
         picker = wait(lambda: stage(picker_title), "F1 did not foreground the sole selection window", 14)
-        settle(.40)
+        settle(.85)
         focus(picker)
 
         def move(i):
             px, py = x+width*i//12, y+height*i//12
-            require(u.WindowFromPoint(w.POINT(px, py)) == picker and u.SetCursorPos(px, py),
-                    "SCREEN UNAVAILABLE: pointer outside FlyPin selection")
-            settle(.035)
+            require(u.WindowFromPoint(w.POINT(px, py)) == picker, "Pointer outside selection")
+            u.mouse_event(0x8001, ((px*2+1)*32768)//sw, ((py*2+1)*32768)//sh, 0, 0)
+            settle(.065)
+            point = w.POINT()
+            require(u.GetCursorPos(c.byref(point)) and (point.x,point.y)==(px,py),
+                    "Mouse did not reach requested physical pixel")
 
         move(0)
         u.mouse_event(2, 0, 0, 0, 0)
         try:
             settle(.08)
+            require(u.GetAsyncKeyState(1) & 0x8000, "Left button not down")
             for i in range(1, 13):
                 focus(picker)
                 move(i)
@@ -336,6 +351,21 @@ def scenario(origin, back, sw, sh, command):
                     "Mouse release left the picker, changed clipboard or opened another window")
 
         settle(.6, selected)
+        # Only compare the known test colours on the foreground picker over
+        # our fixture. A foreground window alone does not imply a selection.
+        u.GetDC.restype = ptr
+        dc = u.GetDC(ptr(picker))
+        require(dc, "Missing picker surface")
+        try:
+            def matches(px, py, quadrant):
+                require(u.WindowFromPoint(w.POINT(px,py)) == picker, "Picker obscured")
+                value = g.GetPixel(ptr(dc), px, py)
+                return all(abs(((value >> (8*i)) & 255) - c) < 4 for i,c in enumerate(colors[quadrant]))
+            hits = [matches(x+width*(1+2*(i%2))//4, y+height*(1+2*(i//2))//4, i) for i in range(4)]
+            dimmed = not matches(x-60, y+30, 0)
+            note(f"{command} selection quadrants={sum(hits)}/4 outsideDimmed={dimmed}")
+        finally:
+            u.ReleaseDC(ptr(picker),ptr(dc))
         observe(f"{command} after release")
         note(f"PASS {command}: F1 and drag release retained only the focused selection")
         if command == "copy":
@@ -352,6 +382,11 @@ def scenario(origin, back, sw, sh, command):
                 note("PASS copied; original foreground restored without an editor")
             except RuntimeError as error:
                 failures.append(str(error))
+                if stage(picker_title) == picker and u.GetClipboardSequenceNumber() == before:
+                    # Retain the Ctrl+C failure even if the primary action works.
+                    press(picker, 0x0d)
+                    settle(.65)
+                    observe("diagnostic Enter after Ctrl+C failure")
             # Clipboard verification is independent of foreground restoration.
             # Never activate a window to rescue a failed focus assertion.
             try:

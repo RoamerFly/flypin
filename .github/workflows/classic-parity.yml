@@ -45,9 +45,8 @@ jobs:
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-input-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {
-            foreach ($line in (Get-Content -LiteralPath $log)) {
-              Write-Host "::notice title=Windows input::$line"
-            }
+            $lines=Get-Content -LiteralPath $log
+            Write-Host ("::notice title=Windows input::" + ($lines -join '%0A'))
           }
           exit $code
       - name: Keep isolated input log
