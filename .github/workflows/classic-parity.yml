@@ -22,21 +22,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-arm64
-            runner: macos-26
-            package: true
-            mac: 'flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: true
-            mac: 'flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: true
-            x11: 'origin-x-move flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
-            wayland: 'flat-output pin-list pin-files table-multiline table-merge clip-keys clip-trim clip-entry'
-            lesson: 'ended'
-            lesson_wayland: 'ended'
+            package: false
+            x11: 'origin-x-move'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -87,6 +76,29 @@ jobs:
           mkdir -p artifacts/parity
           git rev-parse HEAD > artifacts/parity/revision.txt
           echo "RUNNER_ENVIRONMENT=${{ runner.environment }}" >> "$GITHUB_ENV"
+      - name: Assemble only the recording dependencies for pending X11 inputs
+        if: "!matrix.package && contains(matrix.x11, 'origin-x-')"
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r linux-x64 --self-contained true \
+            -p:NuGetAudit=false "-p:Version=$FLYPIN_VERSION" -p:DebugType=None -p:DebugSymbols=false \
+            --artifacts-path "$PWD/artifacts/encoder" -o "$here/env/recorder"
+          mkdir -p "$here/env/bin"
+          cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
+          python3 -Bu - "$here" <<'PY'
+          from pathlib import Path
+          import sys, zipfile
+          sys.path.insert(0, "scripts/ci")
+          from fetch_desktop import encoder
+          from linux_encoder import verify, FILES
+          dest = Path('artifacts/encoder-input')
+          encoder("linux-x64",dest)
+          tool = Path(sys.argv[1])/"env/bin/ffmpeg"
+          with zipfile.ZipFile(next(dest.glob("*.whl"))) as archive:
+              tool.write_bytes(archive.read("imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2"))
+          verify(tool,FILES["env/bin/ffmpeg"])
+          tool.chmod(0o755)
+          PY
       - name: Use the archived recorder and FFmpeg for live X11 window movement
         if: matrix.package && contains(matrix.x11, 'origin-x-')
         run: |

@@ -44,7 +44,20 @@ public partial class SaveWindow
         def change(stream,mask):
             command=stream.readline().strip()
             if command=="move":
-                root.geometry("384x224+1060+106")
+                # Tk uses a second, outer XID around its own content window.
+                # Only move this process's verified 384x224 top-level wrapper.
+                import re
+                tree=subprocess.check_output(["/usr/bin/xwininfo","-id",xid,"-tree"],text=True)
+                desktop=int(re.search(r"Root window id: (0x[0-9a-fA-F]+)",tree).group(1),16)
+                parent=int(re.search(r"Parent window id: (0x[0-9a-fA-F]+)",tree).group(1),16)
+                outer=xid if parent==desktop else str(parent)
+                assert int(outer)!=desktop
+                def geometry():
+                    info=subprocess.check_output(["/usr/bin/xdotool","getwindowgeometry","--shell",outer],text=True)
+                    return dict(line.split("=",1) for line in info.splitlines() if "=" in line)
+                g=geometry()
+                assert [g[k] for k in ("X","Y","WIDTH","HEIGHT")]==["72","76","384","224"],g
+                subprocess.run(["/usr/bin/xdotool","windowmove",outer,"1060","106"],check=True,timeout=3)
                 for x,y,r,b,c in [(32,32,140,92,"#ed4435"),(140,32,352,92,"#27c668"),
                                   (32,92,140,192,"#2766de"),(140,92,352,192,"#f5c628")]:
                     canvas.create_rectangle(x,y,r,b,fill=c,outline="")
@@ -63,7 +76,7 @@ public partial class SaveWindow
                 root.update_idletasks()
                 root.winfo_pointerxy()
                 if command=="move" and (root.winfo_rootx(),root.winfo_rooty(),root.winfo_width(),root.winfo_height())!=(1060,106,384,224):
-                    print("unexpected geometry "+root.winfo_geometry())
+                    print("unexpected geometry "+root.winfo_geometry()+" "+str(geometry()))
                 else:
                     print(command)
             root.after(80,acknowledge)
