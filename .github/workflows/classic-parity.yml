@@ -23,18 +23,9 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-15
+            runner: macos-26
             package: false
             mac: 'owner-center owner-edge plain-key plain-click'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'plain-key plain-click'
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: false
-            x11: 'plain-key plain-click'
-            wayland: 'plain-key plain-click'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
