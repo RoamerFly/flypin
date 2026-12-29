@@ -44,7 +44,11 @@ internal sealed partial class RegionPicker
         {
             case RegionAction.Undo: ink?.Undo(); RefreshInk(); return true;
             case RegionAction.Annotate: ShowInkMenu(); return true;
-            case RegionAction.Refresh: frameControls?.Begin(); frameControls?.Finish(); return true;
+            case RegionAction.Refresh:
+                if (!Enabled(kind)) return false;
+                frameControls!.Begin();
+                frameControls.Finish();
+                return true;
             case RegionAction.Cancel: cancelSelection?.Invoke(); return true;
         }
         if (ink is { DrawingPath: true }) ink.FinishPath();
@@ -122,7 +126,7 @@ internal sealed partial class RegionPicker
     private bool Enabled(RegionAction action) => action switch
     {
         RegionAction.Undo => ink?.CanUndo == true,
-        RegionAction.Refresh => frameControls != null,
+        RegionAction.Refresh => !Browsing && depth == 0 && frameControls != null,
         RegionAction.Scroll or RegionAction.ScrollHorizontal or RegionAction.Record => CanStartMedia,
         _ => true
     };
@@ -158,10 +162,11 @@ internal sealed partial class RegionPicker
         button.Opacity = 1; // This template animates its inset, not the glyph.
         var fill = new Border { UseLayoutRounding=false, CornerRadius=new(9), IsHitTestVisible=false };
         float amount = 0;
+        bool over = false, down = false;
         DispatcherTimer? timer = null;
         void Paint()
         {
-            fill.Margin = button.IsPressed ? new(1.5,2.5,1.5,1.5) : new(1.5,1.5,1.5,2.5);
+            fill.Margin = down ? new(1.5,2.5,1.5,1.5) : new(1.5,1.5,1.5,2.5);
             fill.Background = IconTint(Dark,button.Background != Brushes.Transparent,amount);
         }
         void Transition()
@@ -169,7 +174,7 @@ internal sealed partial class RegionPicker
             if (!DesktopTheme.Animations || !button.IsEffectivelyEnabled)
             {
                 timer?.Stop();
-                amount = button.IsEffectivelyEnabled && button.IsPointerOver ? 1 : 0;
+                amount = button.IsEffectivelyEnabled && over ? 1 : 0;
                 Paint();
                 return;
             }
@@ -178,7 +183,7 @@ internal sealed partial class RegionPicker
                 timer = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(16) };
                 timer.Tick += (_,_) =>
                 {
-                    float target = button.IsPressed ? .5f : button.IsPointerOver ? 1 : 0;
+                    float target = down ? .5f : over ? 1 : 0;
                     amount += (target-amount)*.25f;
                     if (Math.Abs(target-amount) < .015f)
                     {
@@ -191,13 +196,25 @@ internal sealed partial class RegionPicker
             Paint();
             timer.Start();
         }
+        // SoftButton resets both flags on leave, even if the button still
+        // owns pointer capture. The inset moves with the press, not the glyph.
+        button.PointerEntered += (_,_) => { over = true; Transition(); };
+        button.PointerExited += (_,_) => { over = down = false; Transition(); };
         button.PropertyChanged += (_,args) =>
         {
             if (args.Property == Button.BackgroundProperty) Paint();
-            else if (args.Property == Button.IsPointerOverProperty || args.Property == Button.IsPressedProperty ||
-                     args.Property == Button.IsEffectivelyEnabledProperty) Transition();
+            else if (args.Property == Button.IsPressedProperty)
+            {
+                down = button.IsEffectivelyEnabled && button.IsPressed;
+                Transition();
+            }
+            else if (args.Property == Button.IsEffectivelyEnabledProperty)
+            {
+                if (!button.IsEffectivelyEnabled) over = down = false;
+                Transition();
+            }
         };
-        button.DetachedFromVisualTree += (_,_) => { timer?.Stop(); amount = 0; };
+        button.DetachedFromVisualTree += (_,_) => { timer?.Stop(); over = down = false; amount = 0; Paint(); };
         button.Template = new FuncControlTemplate<Button>((owner,_) =>
         {
             var content = new ContentPresenter { Name="PART_ContentPresenter",

@@ -20,6 +20,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)QuestionBoundaryCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingShortcutCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)InterruptedAnswerCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScrollOwnerCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ToolbarStatesCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinBusyCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PreferenceLayoutCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionLayoutCase.cs" />

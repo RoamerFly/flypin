@@ -56,6 +56,8 @@ internal sealed class ClassicDesktopCheck : Application
                     "question-boundary" => host.CheckQuestionBoundary(app),
                     "recording-shortcut" => host.CheckRecordingShortcut(app),
                     "interrupted-answer" => host.CheckInterruptedAnswer(app),
+                    "scroll-owner" => host.CheckScrollOwner(app),
+                    "toolbar-states" => RegionPicker.CheckToolbarStates(app),
                     "pin-busy" => host.CheckPinBusy(app),
                     "preference-layout" => host.CheckPreferenceLayout(app),
                     "question-layout" => host.CheckQuestionLayout(app),

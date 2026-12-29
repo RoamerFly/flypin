@@ -15,7 +15,9 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
     raise RuntimeError("Dedicated CI Xvfb desktop required")
 
 binary = Path(sys.argv[1]).resolve(strict=True)
-out = Path("artifacts/parity/x11/tray-host").resolve()
+scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
+assert scenario in ("tray-host", "fullscreen", "maximized")
+out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
 os.environ.update({k: str(out / "profile" / k) for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
 Path(os.environ["HOME"]).mkdir(parents=True)
@@ -135,6 +137,59 @@ def cursor_pixels():
         x11.XCloseDisplay(display)
 
 
+def source_focus(mode):
+    # Inspect only events sent to this empty fixture on the isolated virtual desktop.
+    full = mode == "fullscreen"
+    flags = "fullscreen" if full else "maximized_vert,maximized_horz"
+    sp.run(["wmctrl","-i","-r",hex(int(origin)),"-b","add,"+flags], check=True, timeout=4)
+    def state():
+        return sp.check_output(["xprop","-id",origin,"_NET_WM_STATE"], timeout=3, text=True)
+    wait(lambda: all(("_NET_WM_STATE_"+x.upper()) in state() for x in flags.split(",")), "origin "+mode)
+    settle(.35)
+    assert ("_NET_WM_STATE_FULLSCREEN" in state()) == full
+    events = []
+    window.bind("<Button-5>", lambda e: events.append("wheel"))
+    window.bind("<KeyPress-F6>", lambda e: events.append("F6"))
+    window.bind("<KeyPress-Escape>", lambda e: events.append("Escape"))
+    def sample(mark):
+        active = xd("getactivewindow")
+        with (out/"focus.txt").open("a") as evidence:
+            print(mark, "active", active, "origin", origin, "selector", selector(), "fixture", events, file=evidence)
+        return active
+    for i in (1, 2):
+        assert sample("before") == origin
+        xd("key","F1")
+        wait(selector, f"{mode} F1 {i}", 14)
+        settle(.42)
+        xid = str(int(selector().split()[0], 16))
+        drag(250,170,1090,500)
+        active = sample("after drag")
+        assert selector(), f"{mode}: no selection after drag"
+        if i == 1:
+            screenshot = out/"drag.png"
+            sp.run(["scrot",str(screenshot)],check=True,timeout=4)
+            with Image.open(screenshot) as frame:
+                # Distinguish a visible floating toolbar from one buried below the origin.
+                light = sum(min(rgb)>185 for rgb in frame.convert("RGB").crop((426,517,1082,540)).getdata())
+                assert light > 5000, ("toolbar not visible",light,active,origin,xid)
+            assert active == (origin if full else xid), ("drag focus",active,origin,xid)
+            xd("mousemove",540,365,"click",5,"key","F6")
+            settle(.2)
+            sample("during")
+            assert events == (["F6"] if full else []), ("input owner",events)
+        if full: xd("mousemove",480,345,"click",3)
+        else: xd("key","Escape")
+        wait(lambda: not selector(),f"cancel {mode} {i}")
+        wait(lambda: xd("getactivewindow")==origin, f"restore {mode} {i}")
+        settle(.18)
+        assert "Escape" not in events
+        assert ("_NET_WM_STATE_FULLSCREEN" in state()) == full
+    xd("mousemove",550,370,"click",5)
+    wait(lambda:"wheel" in events,"wheel back at origin")
+    sample("closed")
+    print(f"::notice title=x11 focus {mode}::PASS two global F1 selections, toolbar pixels, F6, wheel, "
+          + ("right click" if full else "Escape") + ", original focus")
+    (out/"checks.txt").write_text(mode+" source focus, cancel, repeat and wheel\nPASS\n")
 assert call(dbus, dbus_path, dbus, "RequestName", V("(su)", (watcher, 4))) == (1,)
 bus.register_object("/StatusNotifierWatcher", node.interfaces[0], receive, prop)
 window = tk.Tk()
@@ -160,6 +215,10 @@ try:
             assert values["Status"] == "Active"
             menu = values["Menu"]
             menu_interface = "com.canonical.dbusmenu"
+            if scenario != "tray-host":
+                stage = scenario
+                source_focus(scenario)
+                sys.exit(0)
             stage = "tray primary action"
             call(uid,path,item,"Activate",V("(ii)",(80,80)))
             wait(selector,stage,15)

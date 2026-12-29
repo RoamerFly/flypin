@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using SkiaSharp;
@@ -6,6 +7,43 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    // LongWindow.cs:601 supplied the scroll bar as the modal owner. Size on
+    // that display before mapping, then account for the actual native frame.
+    private void PositionScrollSave(Window owner)
+    {
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        var screen=(DesktopCapture.UsesPortal ? null : owner.Screens.ScreenFromWindow(owner)) ??
+            owner.Screens.Primary;
+        if (screen==null) return;
+        var area=screen.WorkingArea.Intersect(screen.Bounds);
+        if (area.Width<=0 || area.Height<=0) area=screen.Bounds;
+        if (area.Width<=0 || area.Height<=0) return;
+        double scale=OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
+        FitImageSave(new Size(area.Width/scale,area.Height/scale));
+        // Wayland places transient surfaces. Never push a global position there.
+        if (DesktopCapture.UsesPortal) return;
+        Opened+=(_,_)=>Dispatcher.UIThread.Post(()=>
+        {
+            if (!IsVisible || !owner.IsVisible || WindowState!=WindowState.Normal) return;
+            var frame=FrameSize ?? ClientSize;
+            double borderX=Math.Max(0,frame.Width-ClientSize.Width);
+            double borderY=Math.Max(0,frame.Height-ClientSize.Height);
+            double maxWidth=Math.Max(1,Math.Floor(area.Width/scale-borderX));
+            double maxHeight=Math.Max(1,Math.Floor(area.Height/scale-borderY));
+            if (Width>maxWidth) { MinWidth=Math.Min(MinWidth,maxWidth); Width=maxWidth; }
+            if (Height>maxHeight) { MinHeight=Math.Min(MinHeight,maxHeight); Height=maxHeight; }
+            var parent=owner.FrameSize ?? owner.ClientSize;
+            int Axis(int start,int length,int origin,double parentSize,double childSize)
+            {
+                int span=(int)Math.Ceiling(childSize*scale);
+                int centered=origin+(int)Math.Round((parentSize*scale-span)/2);
+                return Math.Clamp(centered,start,start+Math.Max(0,length-span));
+            }
+            Position=new PixelPoint(Axis(area.X,area.Width,owner.Position.X,parent.Width,Width+borderX),
+                Axis(area.Y,area.Height,owner.Position.Y,parent.Height,Height+borderY));
+        },DispatcherPriority.Loaded);
+    }
+
     internal async Task<bool> EditScrollCopy(Window owner, SKBitmap pixels, bool horizontal,
         CancellationToken cancel, ArchiveTicket? archive)
     {
@@ -26,8 +64,7 @@ public partial class SaveWindow
 
             var editor = new SaveWindow
             {
-                pinExport = true, Topmost = owner.Topmost,
-                Title = "FlyPin · 长截图另存为", WindowStartupLocation = WindowStartupLocation.CenterScreen
+                pinExport = true, Topmost = owner.Topmost
             };
             pinEditor = child = editor;
             editor.EditorHeading.Text = "长截图另存为";
@@ -41,6 +78,7 @@ public partial class SaveWindow
             copy = null; // Owned by editor, including after crop or rotation.
             editor.ConfigureImageSave();
             editor.Title = "FlyPin · 长截图另存为";
+            editor.PositionScrollSave(owner);
             editor.currentArchive = archive;
 
             void CancelEditor()

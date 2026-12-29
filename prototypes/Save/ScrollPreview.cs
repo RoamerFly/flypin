@@ -132,7 +132,7 @@ public partial class SaveWindow
         }
         bool busy = false, closeRequested = false;
         Task pending = Task.CompletedTask;
-        async Task Output(ScrollAction action, string? extension)
+        async Task Output(ScrollAction action, string? extension, Control? restoreFocus)
         {
             try
             {
@@ -191,7 +191,12 @@ public partial class SaveWindow
             finally
             {
                 busy = false;
-                if (!token.IsCancellationRequested) actions.IsEnabled = true;
+                if (!token.IsCancellationRequested)
+                {
+                    actions.IsEnabled = true;
+                    if (!closeRequested && dialog.IsVisible && restoreFocus is { IsEffectivelyEnabled:true })
+                        restoreFocus.Focus();
+                }
                 if (closeRequested) Dispatcher.UIThread.Post(() => { if (dialog.IsVisible) dialog.Close(); });
             }
         }
@@ -201,8 +206,12 @@ public partial class SaveWindow
             if (busy || !pending.IsCompleted || token.IsCancellationRequested ||
                 !dialog.IsVisible || !dialog.IsEnabled || editor == null && action != ScrollAction.Copy) return;
             busy = true;
+            // Disabling the command row clears the focus target. Preserve it
+            // for the modal image editor without activating a passive owner.
+            var restoreFocus = action==ScrollAction.Save && extension==null
+                ? dialog.FocusManager?.GetFocusedElement() as Control : null;
             actions.IsEnabled = false;
-            pending = Output(action, extension);
+            pending = Output(action, extension,restoreFocus);
         }
         copy.Click += (_, _) => Start(ScrollAction.Copy);
         recognize.Click += (_, _) => Start(ScrollAction.Ocr);
