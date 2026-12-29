@@ -176,7 +176,7 @@ internal sealed partial class RegionPicker : Decorator
         return new Rect(area.X+monitor.X*sx,area.Y+monitor.Y*sy,monitor.Width*sx,monitor.Height*sy);
     }
     private string? mediaPrompt;
-    private bool CanStartMedia => !Browsing && primary != RegionAction.Ask && depth == 0 && !custom && !confirmPortal &&
+    private bool CanStartMedia => !Browsing && depth == 0 && !custom && !confirmPortal &&
         mode == CaptureShapeMode.Rectangle && shape == null &&
         (!combinedDisplay || recalled is PixelRect box && monitorAreas.Any(m => m.Intersect(box) == box));
     private (PixelPoint Origin, PixelRect Box, int Horizontal, int Vertical)? moving;
@@ -496,7 +496,7 @@ internal sealed partial class RegionPicker : Decorator
         if (recalled is PixelRect box && ink is { Active: true })
         {
             if (ink.DrawingPath) ink.PreviewNode(InkPoint(box));
-            else ink.Move(InkPoint(box));
+            else ink.Move(InkPoint(box),e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             InvalidateVisual();
             return;
         }
@@ -550,7 +550,7 @@ internal sealed partial class RegionPicker : Decorator
         if (ink is { Active: true, DrawingPath: false } && recalled is PixelRect selected &&
             e.InitialPressMouseButton == MouseButton.Left)
         {
-            ink.End(InkPoint(selected));
+            ink.End(InkPoint(selected),e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             e.Pointer.Capture(null);
             RefreshInk();
             e.Handled = true;

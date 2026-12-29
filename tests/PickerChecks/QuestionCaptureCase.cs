@@ -189,6 +189,17 @@ internal sealed partial class RegionPicker
         var box=new PixelRect(240,220,520,240);
         Check(primary==RegionAction.Ask && recalled==box && Child is { IsVisible:true } &&
             toolButtons.ContainsKey(RegionAction.Ask),"F01-26 ordinary release offers Ask as default");
+        if (route is "long-key" or "long-click" or "record-key" or "record-click")
+        {
+            bool record=route.StartsWith("record-",StringComparison.Ordinal);
+            var button=toolButtons[record?RegionAction.Record:RegionAction.Scroll];
+            if (!button.IsVisible || !button.IsEffectivelyEnabled || TopLevel.GetTopLevel(button)!=host)
+                throw new IOException("Missing media command in regular toolbar: "+route);
+            if (route.EndsWith("-key",StringComparison.Ordinal))
+                RaiseEvent(new KeyEventArgs { RoutedEvent=KeyDownEvent,Key=record?Key.G:Key.L });
+            else button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            return [];
+        }
         if (route=="cancel")
         {
             RaiseEvent(new KeyEventArgs { RoutedEvent=KeyDownEvent,Key=Key.Escape });

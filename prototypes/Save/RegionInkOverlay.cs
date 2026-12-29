@@ -162,7 +162,8 @@ internal sealed partial class RegionPicker
                 (mask == null || mask.FillContains(new Point(bounds.X+(sample.X-box.X)*bounds.Width/box.Width,
                     bounds.Y+(sample.Y-box.Y)*bounds.Height/box.Height)));
             if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift),
-                ink.Tool == PinTool.Select ? 1 : bounds.Width/box.Width, ink.Tool == PinTool.Erase ? Inside : null))
+                ink.Tool == PinTool.Select ? 1 : bounds.Width/box.Width, ink.Tool == PinTool.Erase ? Inside : null,
+                pixelEndpoints:true))
             {
                 RefreshInk();
                 e.Handled = true;
@@ -330,13 +331,14 @@ internal sealed partial class RegionPicker
             if (guide != null)
                 RegionInk.DrawGuide(dc,guide,p=>new Point(bounds.X+(p.X-box.X)*bounds.Width/box.Width,
                     bounds.Y+(p.Y-box.Y)*bounds.Height/box.Height),2*bounds.Width/box.Width);
-            if (!snapshot && ink.Selected >= 0 && ink.Selected < marks.Length)
+            int selectionIndex = ink.PreviewSelection;
+            if (!snapshot && selectionIndex >= 0 && selectionIndex < marks.Length)
             {
-                var points = marks[ink.Selected].SelectionPoints();
+                var points = marks[selectionIndex].SelectionPoints();
                 Point Map(float x, float y) => new(bounds.X + (x-box.X)*bounds.Width/box.Width, bounds.Y + (y-box.Y)*bounds.Height/box.Height);
                 var selection = new Rect(Map(points.Min(p => p.X),points.Min(p => p.Y)),
                     Map(points.Max(p => p.X),points.Max(p => p.Y))).Inflate(4);
-                if (marks[ink.Selected].HasNodes)
+                if (marks[selectionIndex].HasNodes)
                     RegionInk.DrawHandles(dc,points.Select(p=>Map(p.X,p.Y)).ToArray(),bounds.Width/box.Width);
                 else dc.DrawRectangle(null,new Pen(InkAccent,1,DashStyle.Dash),selection);
             }

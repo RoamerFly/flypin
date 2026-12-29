@@ -98,7 +98,7 @@ public partial class SaveWindow
                 Check(horizontalWheel.Calls.Count==1 && horizontalWheel.Calls[0]==(true,1),
                     "F06-07 horizontal auto right after manual left");
                 using var pristine = Page(true,0,184);
-                Check(misses==3 && state.Text?.Contains("重叠不足")==true && Same(horizontal,pristine),
+                Check(misses==3 && Avalonia.Automation.AutomationProperties.GetHelpText(state)?.Contains("重叠不足")==true && Same(horizontal,pristine),
                     "F06-09 third mismatch stops auto without changing pixels or sending a second wheel");
                 Press(toolbar,Key.Escape);
                 using var dismissed = await attempt.WaitAsync(token);
@@ -189,6 +189,7 @@ public partial class SaveWindow
         T Find<T>(string name) where T:Control => bar.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
         var toggle = Find<CheckBox>("auto");
         var status = Find<TextBlock>("dimensions");
+        string? Feedback() => Avalonia.Automation.AutomationProperties.GetHelpText(status);
         try
         {
             if (!DesktopCapture.UsesPortal)
@@ -197,10 +198,10 @@ public partial class SaveWindow
                 Press(Find<Button>("done"),Key.A);
                 await Wait(()=>wheel.Calls.Count>=3 && toggle.IsChecked!=true,"idle stop");
                 Check(wheel.Calls.Count==3 && wheel.Calls.All(step=>step==(false,-1)) && slowFrames>=5 &&
-                    status.Text?.Contains("连续未变")==true,
+                    Feedback()?.Contains("连续未变")==true,
                     "F06-07/09 A follows manual reverse, two repaint retries without extra wheel, three unchanged stop");
                 covered=true;
-                await Wait(()=>status.Text?.Contains("遮挡")==true,"visibility guard");
+                await Wait(()=>Feedback()?.Contains("遮挡")==true,"visibility guard");
                 Press(bar,Key.A);
                 await Wait(()=>toggle.IsChecked!=true,"covered auto");
                 Check(session.Length==184 && session.Position==0 && wheel.Calls.Count==3,
@@ -211,7 +212,7 @@ public partial class SaveWindow
                 using var retained = Page(false,0,184);
                 Check(Same(session,retained),"F06-09 source returns, good pixels and position preserved");
                 atLimit=true;
-                await Wait(()=>status.Text?.Contains("上限")==true,"size cap");
+                await Wait(()=>Feedback()?.Contains("上限")==true,"size cap");
                 Press(bar,Key.E);
                 using var result = await capture.WaitAsync(token);
                 Check(result != null && result.GetPixelSpan().SequenceEqual(retained.GetPixelSpan()),

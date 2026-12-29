@@ -72,20 +72,20 @@ internal static class ScrollToolbar
         var position = !DesktopCapture.UsesPortal && placementTarget is PixelRect mapped
             ? Placement(area,mapped,scale,stripWidth,stripHeight) : null;
         bool manual = cast == null && (DesktopCapture.UsesPortal || !position.HasValue || desktop != area.Size);
-        var status = new TextBlock { Name = "dimensions", Width = 104, FontSize = 12,
+        var status = new TextBlock { Name = "dimensions", Width = 98, FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
         string Dimensions() => session.Horizontal ? $"{session.Length} × {session.Cross}" : $"{session.Cross} × {session.Length}";
         status.Text = Dimensions();
         var axis = new ComboBox { Name = "direction", ItemsSource = new[] { "垂直", "水平" },
-            SelectedIndex = horizontal ? 1 : 0, Width = 90, Height = 34, IsEnabled = !session.HasScrolled };
+            SelectedIndex = horizontal ? 1 : 0, Width = 96, Height = 34, IsEnabled = !session.HasScrolled };
         Avalonia.Automation.AutomationProperties.SetName(axis,"拼接方向");
         using var pointer = new ScrollPointer(horizontal);
         var trim = new MenuItem { Header = "反向滚动时裁去末端", ToggleType = MenuItemToggleType.CheckBox, IsChecked = settings.LongTrimReverse };
         var include = new MenuItem { Header = "长图保留一个鼠标指针", IsVisible = !DesktopCapture.UsesPortal, ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = !DesktopCapture.UsesPortal && settings.LongIncludeCursor };
         include.Click += (_,_) => pointer.Clear();
-        var auto = new CheckBox { Name = "auto", Content = "自动", Width = 64, Height = 34, MinHeight = 24,
+        var auto = new CheckBox { Name = "auto", Content = "自动", Width = 67, Height = 34, MinHeight = 24,
             IsEnabled = !DesktopCapture.UsesPortal || cast?.CanScroll == true };
         Avalonia.Automation.AutomationProperties.SetName(auto, "自动滚动");
         void UpdateAutoTip()
@@ -98,7 +98,7 @@ internal static class ScrollToolbar
         }
         UpdateAutoTip();
         var editor = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
-        var grip = new TextBlock { Text = "⠿", Width = 18, TextAlignment = TextAlignment.Center,
+        var grip = new TextBlock { Text = "⠿", Width = 17, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Stretch,Padding = new Thickness(0,7) };
         ToolTip.SetTip(grip,"拖动工具栏");
         string Hint(string name,string key) => settings.LongShortcuts ? name+"（"+key+"）" : name;
@@ -129,11 +129,12 @@ internal static class ScrollToolbar
         // outlive its parent when acquiring a frame or showing a modal.
         Grid? portalDock = DesktopCapture.UsesPortal ?
             new Grid { RowDefinitions=new RowDefinitions("Auto,Auto"), Children = { grid } } : null;
+        using var feedback = new ScrollFeedback((Control?)portalDock ?? grid,status);
         var bar = new Window {
             Title = "FlyPin 滚动截图", Width = Math.Min((int)(area.Width/scale),stripWidth+(manual ? 74 : 0)),
             Height = manual ? 60 : stripHeight, CanResize = false,
             WindowDecorations = WindowDecorations.None, Topmost = true, ShowActivated = false,
-            ShowInTaskbar = false, Content = (Control?)portalDock ?? grid, WindowStartupLocation = WindowStartupLocation.Manual
+            ShowInTaskbar = false, Content = feedback, WindowStartupLocation = WindowStartupLocation.Manual
         };
         if (portalDock != null)
         {
@@ -159,12 +160,8 @@ internal static class ScrollToolbar
         TaskCompletionSource? resumeAction = null;
         ScrollDriver? driver = null;
         int direction = 1, missed = 0;
-        void Message(string text)
-        {
-            status.Text = text.StartsWith("已拼接") || text.StartsWith("已继续") ? Dimensions() : text;
-            ToolTip.SetTip(status, text);
-            Avalonia.Automation.AutomationProperties.SetHelpText(status,text);
-        }
+        void Message(string text) => feedback.Report(bar,Dimensions(),text,area,
+            cast==null ? placementTarget : null, reviewing || text=="滚动后点下一帧");
         void RememberPointer(SKBitmap frame, int prepended)
         {
             if (include.IsChecked != true) return;
@@ -246,7 +243,7 @@ internal static class ScrollToolbar
             bar.Title = "FlyPin · 长截图已停止";
             Message((revoked.IsCancellationRequested ? "共享已结束" : "取帧已停止") +
                 $" · 已保留 {session.Length} px，可保存或完成");
-            if (!string.IsNullOrWhiteSpace(detail)) ToolTip.SetTip(status, status.Text + "\n" + detail);
+            if (!string.IsNullOrWhiteSpace(detail)) ToolTip.SetTip(status, Avalonia.Automation.AutomationProperties.GetHelpText(status) + "\n" + detail);
         }
         axis.SelectionChanged += (_,_) => {
             if (axis.IsEnabled && axis.SelectedIndex != (horizontal ? 1 : 0)) RequestAction(ScrollAction.ChangeAxis);
@@ -303,7 +300,7 @@ internal static class ScrollToolbar
             panels.Start();
             bar.Show();
             panels.Update(session,true);
-            if (manual) status.Text = "滚动后点下一帧";
+            if (manual) Message("滚动后点下一帧");
             if (!revoked.IsCancellationRequested) await Task.Delay(450, token);
             while (!token.IsCancellationRequested)
             {
@@ -484,7 +481,7 @@ internal static class ScrollToolbar
                     if (frame == null)
                     {
                         if (pulse != null && pulse == driver && pulse.Observe(0) is string idle) StopAuto(idle);
-                        if (manual) status.Text = "已取消，可重试";
+                        if (manual) Message("已取消，可重试");
                         else await Task.Delay(220,capture.Token);
                         continue;
                     }

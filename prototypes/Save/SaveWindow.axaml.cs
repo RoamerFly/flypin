@@ -607,7 +607,10 @@ public partial class SaveWindow : Window
             }
             var displays = DesktopCapture.Displays(Screens,false).Areas;
             var target = ResolveRecordingAnchor(anchor, displays);
-            await Capture(fixture:target.Display, select:size => target.Region(size), record:true);
+            // The monitor projection can lose the original desktop coordinates and
+            // window identity. Keep both until the user confirms recording options.
+            await Capture(fixture:target.Display, select:size => target.Region(size), record:true,
+                recordingAnchor:anchor);
         }
         catch (OperationCanceledException) { Report("录屏选区已取消。"); }
         catch (Exception ex) { Report(ex.Message); }
@@ -655,7 +658,7 @@ public partial class SaveWindow : Window
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
         TimeSpan? limit = null, bool? horizontal = null, bool record = false, Action<SKBitmap>? attachment = null,
         CancellationToken cancel = default, ReviewCapture? review = null, bool delayed = false, bool copyOnly = false,
-        Action<RegionAction>? completed = null)
+        Action<RegionAction>? completed = null, ReviewAnchor? recordingAnchor = null)
     {
         if (capturing || closed) return;
         selectionOcr?.Cancel();
@@ -764,8 +767,11 @@ public partial class SaveWindow : Window
                 if (region is PixelRect mediaBox && selectedAction is RegionAction media &&
                     RegionToolbarSettings.RequiresMedia(media))
                 {
-                    if (shape != null || layers?.Selected != null || cast != null ||
-                        attachment != null || review != null || record || horizontal != null)
+                    // In 1.0.1 Ask changes the Enter action only. An explicit
+                    // long capture or recording uses the normal media flow,
+                    // never the attachment callback or the chat transport.
+                    if (!ordinary || shape != null || layers?.Selected != null || cast != null ||
+                        review != null || record || horizontal != null)
                         throw new IOException("请在单个屏幕的首层截图中选择矩形选区。");
                     var firstFrame = refreshedFrame ?? frame;
                     if (combined)
@@ -781,6 +787,7 @@ public partial class SaveWindow : Window
                             new RegionSpace(monitor,monitor.Size,displays,ReviewAnchor.CurrentBackend), selection.Token);
                     }
                     else await CaptureMediaSelection(media, firstFrame, area, mediaBox, display, displays, space, selection.Token);
+                    if (!closed && !selection.IsCancellationRequested) completed?.Invoke(media);
                     return;
                 }
                 pendingSelection = null;
@@ -797,7 +804,7 @@ public partial class SaveWindow : Window
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
-                            historyPage: layers?.HistoryPage, snapWindow:snapWindow);
+                            historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor);
                         if (!closed && !selection.IsCancellationRequested && selectedAction is { } chosen)
                             completed?.Invoke(chosen);
                     }
@@ -852,7 +859,8 @@ public partial class SaveWindow : Window
     private async Task UseSelection(SKBitmap frame, PixelRect area, PixelRect r, bool? horizontal, bool record, WindowCast? cast, bool windowsPattern = false,
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
-        RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null)
+        RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null,
+        ReviewAnchor? recordingAnchor = null)
     {
         if (record)
         {
@@ -861,7 +869,7 @@ public partial class SaveWindow : Window
             string? encoder = null;
             var path = await RecordingToolbar.Run(this, area, r,
                 Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder, cast, frame, windowsPattern,
-                label => encoder = label);
+                label => encoder = label, recordingAnchor);
             if (path == null) Report("已取消录屏。");
             else RecordingSaved(path, encoder);
             return;

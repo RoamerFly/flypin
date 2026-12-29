@@ -17,6 +17,7 @@ internal sealed class RegionInk(PixelSize size)
     private int pointLimit;
     private PinTool tool = PinTool.Select;
     private bool duplicate, constrain;
+    private PixelSize moveBounds;
     private int node = -1;
     private ClassicAppearance defaults = DesktopTheme.Appearance;
     private uint color = DesktopTheme.InkColor;
@@ -51,6 +52,9 @@ internal sealed class RegionInk(PixelSize size)
     internal PixelSize Size { get; } = size;
     internal PinMark[] Marks { get; private set; } = [];
     internal PinMark[] Preview => draft ?? Marks;
+    // Canvas.PaintSelection follows the preview when Alt creates a copy.
+    internal int PreviewSelection => Tool == PinTool.Select && duplicate && Preview.Length > Marks.Length
+        ? Preview.Length - 1 : Selected;
     internal int Selected { get; private set; } = -1;
     internal bool Active => draft != null;
     // Workbench.cs PaintGesture: a thin teal guide during drag, then
@@ -281,7 +285,7 @@ internal sealed class RegionInk(PixelSize size)
     }
 
     internal bool Begin(MarkPoint point, bool copy = false, bool axis = false,
-        double viewScale = 1, Func<MarkPoint,bool>? contains = null)
+        double viewScale = 1, Func<MarkPoint,bool>? contains = null, bool pixelEndpoints = false)
     {
         if (Active || Tool is PinTool.Text or PinTool.Watermark || IsPathTool) return false;
         RefreshDefaults();
@@ -309,6 +313,16 @@ internal sealed class RegionInk(PixelSize size)
             Selected = node>=0 ? previousSelection : Hit(start,tolerance);
             if (Selected < 0) return false;
             var mark = Marks[Selected];
+            moveBounds = Size;
+            if (pixelEndpoints)
+            {
+                // 1.0.1 Mark.Shifted clamps the entire stroke to the last
+                // pixel. Also accept earlier layers drawn across [0, Size].
+                var points = mark.Points;
+                moveBounds = new PixelSize(
+                    points.Max(p=>p.X)-points.Min(p=>p.X) > Size.Width-1 ? Size.Width : Size.Width-1,
+                    points.Max(p=>p.Y)-points.Min(p=>p.Y) > Size.Height-1 ? Size.Height : Size.Height-1);
+            }
             color = mark.Color;
             width = mark.Width;
             if (mark.Label != null) textSize = mark.Label.EffectiveSize;
@@ -348,11 +362,15 @@ internal sealed class RegionInk(PixelSize size)
         sweep.Cursor = new Point(point.X,point.Y);
     }
 
-    internal bool Move(MarkPoint point)
+    internal bool Move(MarkPoint point, bool? axis = null)
     {
         if (!Active) return false;
         var p = Erasing != null ? point : Clamp(point);
-        if (p == last) return false;
+        // Alt is latched on press. Shift is sampled again on every move and
+        // release, including when only the modifier changed at the last point.
+        bool nextAxis = Tool == PinTool.Select ? axis ?? constrain : constrain;
+        if (p == last && nextAxis == constrain) return false;
+        constrain = nextAxis;
         var previous = draft;
         if (Tool == PinTool.Erase) { EraseTo(p); last = p; return true; }
         else if (Tool == PinTool.Select)
@@ -365,9 +383,10 @@ internal sealed class RegionInk(PixelSize size)
                 if (Math.Abs(dx) >= Math.Abs(dy)) dy = 0;
                 else dx = 0;
             }
-            var moved = mark.Move(dx, dy, Size, node);
-            if (moved == mark) draft = Marks;
-            else if (duplicate) draft = [..Marks,moved];
+            var moved = p == start ? mark : mark.Move(dx, dy, moveBounds, node);
+            if (duplicate && p != start)
+                draft = [..Marks,moved == mark ? mark with { Points = mark.Points.ToArray() } : moved];
+            else if (moved == mark) draft = Marks;
             else { draft = Marks.ToArray(); draft[Selected] = moved; }
         }
         else if (Tool != PinTool.Number)
@@ -399,17 +418,18 @@ internal sealed class RegionInk(PixelSize size)
         return draft != previous;
     }
 
-    internal bool End(MarkPoint point)
+    internal bool End(MarkPoint point, bool? axis = null)
     {
         if (!Active) return false;
-        Move(point);
+        Move(point,axis);
         var next = Preview;
         if (Erasing is { Hits.Count: > 0 } sweep)
             next = Marks.Where((_,i) => !sweep.Hits.Contains(i)).ToArray();
         if (Tool is PinTool.Pen or PinTool.Highlight && stroke.Count == 1)
             next = [.. Marks, new PinMark(Tool, color, width, [start, start])];
+        int selection = PreviewSelection;
         ResetGesture();
-        return Commit(next, Tool == PinTool.Select && duplicate && next.Length > Marks.Length ? next.Length - 1 : Selected);
+        return Commit(next,selection);
     }
 
     private void ResetGesture()

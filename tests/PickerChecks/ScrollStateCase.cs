@@ -127,6 +127,7 @@ public partial class SaveWindow
             var axis=Find<ComboBox>("direction");
             var ready=Find<Button>("done");
             var state=Find<TextBlock>("dimensions");
+            string? Feedback() => Avalonia.Automation.AutomationProperties.GetHelpText(state);
             static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void Invoke(string name)=>Click(Find<Button>(name));
             void KeyPress(Key key)=>bar.RaiseEvent(new KeyEventArgs { RoutedEvent=InputElement.KeyDownEvent, Key=key });
@@ -139,7 +140,7 @@ public partial class SaveWindow
                     await Task.Delay(16,token);
                 }
                 Step((ok()?"ready ":"timeout ")+what);
-                if (!ok()) throw new IOException($"{id} {what}, reads {reads}, state {state.Text}, windows "+
+                if (!ok()) throw new IOException($"{id} {what}, reads {reads}, state {Feedback()}, windows "+
                     string.Join(",",app.Windows.Where(w=>w.IsVisible).Select(w=>w.Title)));
             }
             async Task<Button> Prepare(string name)
@@ -229,7 +230,7 @@ public partial class SaveWindow
                     await Wait(()=>ready.IsEnabled && copies==1,"copy retry retains original 241 rows");
                     Check(bar.IsVisible && !operation.IsCompleted,"F06-13/14 copy failure keeps exact old stitch available");
                     await Restart(true,"fresh");
-                    Check(axis.IsEnabled && state.Text=="已从当前画面重新开始","F06-13 successful fresh frame unlocks direction");
+                    Check(axis.IsEnabled && Feedback()=="已从当前画面重新开始","F06-13 successful fresh frame unlocks direction");
                     KeyPress(Key.E);
                     using var result=await operation.WaitAsync(token);
                     using var fresh=ScrollPattern(false,0,161,96,8000);
@@ -276,7 +277,7 @@ public partial class SaveWindow
                     }
                     await CheckView(80,"start");
                     mode="mismatch";
-                    await Wait(()=>state.Text?.Contains("重新读取")==true,"mismatch");
+                    await Wait(()=>Feedback()?.Contains("重新读取")==true,"mismatch");
                     Invoke("toggleLongPreview");
                     await Wait(()=>ready.IsEnabled && Mini()==null,"hide dock");
                     Invoke("toggleLongPreview");
@@ -334,7 +335,7 @@ public partial class SaveWindow
                         await VerifyDock(true,"initial");
                         mode="mismatch";
                         Next();
-                        await Wait(()=>reads==1 && state.Text?.Contains("重新读取")==true,"Wayland mismatch");
+                        await Wait(()=>reads==1 && Feedback()?.Contains("重新读取")==true,"Wayland mismatch");
                         await VerifyDock(false,"mismatch");
                         Invoke("toggleLongPreview");
                         await Wait(()=>ready.IsEnabled && !dock.IsVisible,"hide Wayland view");
@@ -372,7 +373,7 @@ public partial class SaveWindow
                         scrollPinFixture=img=>throw new IOException(SameScrollPixels(img,expected)?"模拟贴出失败":"交付图像已改变");
                         Click(button);
                         await Returned(button,"pin failure");
-                        Check(state.Text=="模拟贴出失败" && pins.Count==0,"F06-14 failed pin creates no window");
+                        Check(Feedback()=="模拟贴出失败" && pins.Count==0,"F06-14 failed pin creates no window");
                         scrollPinFixture=null;
                     }
                     var e=new KeyEventArgs { RoutedEvent=InputElement.KeyDownEvent, Key=Key.T,
@@ -429,18 +430,18 @@ public partial class SaveWindow
                     scrollFileFixture=_=>Path.Combine(Root,"invalid.txt");
                     Click(pdfButton);
                     await Returned(pdfButton,"rejected PDF extension");
-                    Check(state.Text?.Contains(".pdf")==true && !File.Exists(Path.Combine(Root,"invalid.txt")),
+                    Check(Feedback()?.Contains(".pdf")==true && !File.Exists(Path.Combine(Root,"invalid.txt")),
                         "F06-14 bad PDF path reported without writing");
                     var ocr=await Prepare("ocrLong");
                     scrollRecognitionFixture=(owner,pixels)=>throw new IOException(
                         owner==bar && SameScrollPixels(pixels,expected)?"模拟识字失败":"识字输入已改变");
                     Click(ocr);
                     await Returned(ocr,"OCR failure");
-                    Check(state.Text=="模拟识字失败","F06-14 recognition error shown in controller");
+                    Check(Feedback()=="模拟识字失败","F06-14 recognition error shown in controller");
                     scrollRecognitionFixture=(_,_)=>Task.FromResult(false);
                     Click(ocr);
                     await Returned(ocr,"OCR cancelled");
-                    Check(state.Text?.Contains("取消")==true,"F06-14 cancelled recognition kept controls available");
+                    Check(Feedback()?.Contains("取消")==true,"F06-14 cancelled recognition kept controls available");
                     await FinishAfterReturn();
                 }
                 else if (id is "output" or "copy-only")
@@ -448,7 +449,7 @@ public partial class SaveWindow
                     if (id=="output")
                     {
                         Invoke("splitPdf");
-                        await Wait(()=>ready.IsEnabled && state.Text?.Contains("取消")==true,"cancel PDF");
+                        await Wait(()=>ready.IsEnabled && Feedback()?.Contains("取消")==true,"cancel PDF");
                         Click(Find<Button>("saveLong"));
                         await Wait(()=>pinEditor is { IsVisible:true },"save");
                         Click(pinEditor!.CancelExport);
@@ -466,7 +467,7 @@ public partial class SaveWindow
                     }
                     Invoke("copyLong");
                     await Wait(()=>operation.IsCompleted || ready.IsEnabled,"copy completion");
-                    if (!operation.IsCompleted && copies==0) throw new IOException("Copy rejected: "+state.Text);
+                    if (!operation.IsCompleted && copies==0) throw new IOException("Copy rejected: "+Feedback());
                     using var result=await operation.WaitAsync(token);
                     Check(copies==1 && !bar.IsVisible && result==null && scrollController==null,
                         "F06-14 one complete PNG to isolated receiver ends capture");

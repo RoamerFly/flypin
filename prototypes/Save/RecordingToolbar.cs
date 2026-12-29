@@ -16,31 +16,54 @@ internal static class RecordingToolbar
 
     internal static bool Available => RecordingAvailability.Inspect(AppContext.BaseDirectory).CanRecord;
 
+    private const int barWidth = 446, barHeight = 192;
+
+    internal static (PixelRect Target, PixelRect? Actual, PixelPoint? Placement) Layout(
+        PixelRect area, PixelSize preview, PixelRect region, double scale)
+    {
+        var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
+        var actual = area.Size == preview ? target : CastMonitor.Map(area,preview,region);
+        return (target,actual,actual.HasValue
+            ? ScrollToolbar.Placement(area,actual.Value,scale,barWidth,barHeight) : null);
+    }
+
+    internal static ProcessStartInfo RecordingCommand(string session, PixelRect target, PixelRect region, bool shared)
+    {
+        // macOS expects pixels relative to the monitor; portal workers receive
+        // an already cropped stream. Windows and X11 use desktop coordinates.
+        var box = shared ? new PixelRect(region.Size) : OperatingSystem.IsMacOS() ? region : target;
+        return new ProcessStartInfo(Backend)
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            ArgumentList = { session, "False", "--region", box.X.ToString(), box.Y.ToString(),
+                box.Width.ToString(), box.Height.ToString() }
+        };
+    }
+
     internal static async Task<string?> Run(SaveWindow owner, PixelRect area, PixelRect region, double scale, string folder,
-        IRecordingCast? cast, SkiaSharp.SKBitmap frame, bool windowsPattern, Action<string>? encoderSelected = null)
+        IRecordingCast? cast, SkiaSharp.SKBitmap frame, bool windowsPattern, Action<string>? encoderSelected = null,
+        ReviewAnchor? recordingAnchor = null)
     {
         var availability = await RecordingAvailability.InspectForRecordingAsync(AppContext.BaseDirectory);
         if (availability.Missing is string missing)
             throw new IOException($"录屏组件缺失或不可用 {missing}，请检查与修复组件。");
-        if (!availability.CanRecord || DesktopCapture.UsesPortal != (cast != null) || region.Width < 2 || region.Height < 2)
+        if (!availability.CanRecord || DesktopCapture.UsesPortal != (cast != null) || region.Width < 2 || region.Height < 2 ||
+            (recordingAnchor != null && cast != null))
             throw new IOException("请重新选择录屏区域。");
-        var target = new PixelRect(area.X + region.X, area.Y + region.Y, region.Width, region.Height);
+        var original = region;
         var previewSize = new PixelSize(frame.Width, frame.Height);
 #if FLYPIN_DIAGNOSTICS
         bool fixture = RecordingHost.Fixture && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
 #else
         bool fixture = false;
 #endif
-        const int barWidth = 446, barHeight = 192;
-        var actual = area.Size == previewSize ? target : CastMonitor.Map(area,previewSize,region);
-        var placement = cast == null && actual.HasValue
-            ? ScrollToolbar.Placement(area,actual.Value,scale,barWidth,barHeight) : null;
+        var (target,actual,placement) = Layout(area,previewSize,region,scale);
+        if (cast != null) placement = null;
         if (cast?.Monitor?.Match(owner.Screens.All.Select(s => (s.Bounds,s.Scaling))) is { } screen &&
             CastMonitor.Map(screen.Area,previewSize,region) is PixelRect mapped)
             placement = ScrollToolbar.Placement(screen.Area,mapped,screen.Scale,barWidth,barHeight);
         bool monitor = cast?.HideRecordingControls == true;
         bool compact = monitor || cast == null && placement == null;
-        var position = placement ?? area.Position;
         IDisposable? pauseKey = null;
         bool hasAudio = cast != null ? RecordingHost.PortalAudio :
             !RecordingHost.Fixture ? OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || RecordingHost.LocalAudio :
@@ -74,6 +97,14 @@ internal static class RecordingToolbar
         }
         var settings = await Configure(notice);
         if (settings == null) return null;
+        if (recordingAnchor != null)
+        {
+            region = await owner.RecordingRegion(recordingAnchor,area,previewSize,original,null);
+            (target,actual,placement) = Layout(area,previewSize,region,scale);
+            if (!actual.HasValue) throw new IOException("无法确认原截图的位置，请重新框选录屏区域。");
+            compact = placement == null;
+        }
+        var position = placement ?? area.Position;
         int source = settings.Source;
         var selectedAudio = settings.Audio;
         string? camera = settings.Camera;
@@ -169,8 +200,10 @@ internal static class RecordingToolbar
         await using var feedLifetime = cast == null ? null : new WindowRecording(cast, frame, region, Failed,
             () => Dispatcher.UIThread.Post(() => resizeCallback?.Invoke()));
         feed = feedLifetime;
+        var reference = recordingAnchor?.ActiveWindow == null ? null : owner.RecordingReference(recordingAnchor);
         using var ink = new RecordingInkController(owner, session, clock, feed, monitor,
-            windowsPattern || RecordingHost.Fixture, target, region, frame);
+            windowsPattern || RecordingHost.Fixture, target, reference == null ? region : new PixelRect(region.Size),
+            reference ?? frame);
         RecordingInlineInk? inline = null;
         void AttachInline()
         {
@@ -295,12 +328,7 @@ internal static class RecordingToolbar
             }
             if (child == null)
             {
-                var info = new ProcessStartInfo(Backend)
-                {
-                    UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
-                    ArgumentList = { session, "False", "--region", target.X.ToString(), target.Y.ToString(),
-                        target.Width.ToString(), target.Height.ToString() }
-                };
+                var info = RecordingCommand(session,target,region,feed != null);
                 if (camera != null)
                 {
                     info.ArgumentList.Insert(2, "--pip");
@@ -329,8 +357,6 @@ internal static class RecordingToolbar
                 }
                 else if (OperatingSystem.IsMacOS())
                 {
-                    info.ArgumentList[^4] = region.X.ToString();
-                    info.ArgumentList[^3] = region.Y.ToString();
                     int index = 2;
                     info.ArgumentList.Insert(index++, "--mac");
                     foreach (int number in new[] { area.X, area.Y, area.Width, area.Height, previewSize.Width, previewSize.Height })
@@ -338,7 +364,6 @@ internal static class RecordingToolbar
                 }
                 else if (feed != null)
                 {
-                    info.ArgumentList[^4] = info.ArgumentList[^3] = "0";
                     info.ArgumentList.Insert(2, "--portal-window");
                     info.ArgumentList.Insert(3, feed.Address);
                 }
@@ -347,6 +372,11 @@ internal static class RecordingToolbar
                 sound.IsVisible = hasAudio && source > 0;
                 sound.Content = source >= 2 ? "关闭麦克风" : labels[source];
                 ToolTip.SetTip(sound, labels[source]);
+                if (recordingAnchor != null)
+                {
+                    await owner.RecordingRegion(recordingAnchor,area,previewSize,original,region);
+                    if (completed.Task.IsCompleted) return;
+                }
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
                 if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
                 if (info.RedirectStandardError)
@@ -424,6 +454,11 @@ internal static class RecordingToolbar
             {
                 try { await feed.PrepareClip(); }
                 catch (IOException error) { Failed(error.Message); return; }
+                if (completed.Task.IsCompleted) return;
+            }
+            if (recordingAnchor != null)
+            {
+                await owner.RecordingRegion(recordingAnchor,area,previewSize,original,region);
                 if (completed.Task.IsCompleted) return;
             }
             await Expect("RECORDING", "start");

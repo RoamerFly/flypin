@@ -65,6 +65,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)SaveLayoutCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SaveCropCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SaveRetryCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)QuestionMediaCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)InkMoveCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScrollFeedbackCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ExplicitSaveCase.cs" />

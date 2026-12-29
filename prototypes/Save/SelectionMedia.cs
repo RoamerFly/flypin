@@ -92,6 +92,10 @@ public partial class SaveWindow
             catch (Exception) { Report("长截图设置无法读取，使用默认方向。"); }
         }
         var route = MediaRoute.Resolve(action, DesktopCapture.UsesPortal, WindowSharing.IsChecked == true);
+#if CLASSIC_NATIVE
+        // Stop a recording route before the directory picker, portal or devices.
+        if (route.Record && testMediaSelection != null) { testMediaSelection(action,region); return; }
+#endif
         if (route.Record && !await PrepareRecordingFolder(cancel)) return;
         cancel.ThrowIfCancellationRequested();
         if (closed) return;

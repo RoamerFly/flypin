@@ -288,6 +288,8 @@ public partial class QuestionWindow : Window
             if (!added)
                 Status.Text = completed switch
                 {
+                    RegionAction.Scroll or RegionAction.ScrollHorizontal or RegionAction.Record =>
+                        "已返回问答，草稿已保留。",
                     RegionAction.Copy => "已复制截图，草稿已保留。",
                     not null => "已处理截图，草稿已保留。",
                     null when DesktopCapture.UsesPortal => "未添加截图，草稿已保留。按 F1 重试。",

@@ -134,6 +134,7 @@ public partial class SaveWindow
             var auto=Find<CheckBox>("auto");
             var done=Find<Button>("done");
             var status=Find<TextBlock>("dimensions");
+            string? Feedback() => Avalonia.Automation.AutomationProperties.GetHelpText(status);
             var menu=bar.GetVisualDescendants().OfType<StackPanel>().Single(p=>p.ContextMenu!=null &&
                 p.Children.Contains(done)).ContextMenu!;
             var trim=menu.ItemsSource!.OfType<MenuItem>().Single(i=>i.Header as string=="反向滚动时裁去末端");
@@ -148,7 +149,7 @@ public partial class SaveWindow
             async Task Wait(Func<bool> condition,string label)
             {
                 for(int n=0;n<260 && !condition();n++) await Task.Delay(20,token);
-                if (!condition()) throw new IOException($"{id} {label}: {status.Text}, {session.Position}/{session.Length}, "+
+                if (!condition()) throw new IOException($"{id} {label}: {Feedback()}, {session.Position}/{session.Length}, "+
                     $"reads={reads} steps={directions.Count} samples={samples} visible={bar.IsVisible} enabled={done.IsEnabled}");
             }
             void Next()
@@ -195,7 +196,7 @@ public partial class SaveWindow
                 {
                     origin=40;
                     Next();
-                    await Wait(()=>bar.IsVisible && status.Text?.Contains("遮挡")==true,"late obstruction");
+                    await Wait(()=>bar.IsVisible && Feedback()?.Contains("遮挡")==true,"late obstruction");
                     using(var retained=session.Finish())
                         Check(reads==1 && SameScrollPixels(retained,first),"F06-09 late centre obstruction rejects a matching but contaminated frame");
                     phase=1;
@@ -211,17 +212,17 @@ public partial class SaveWindow
                 }
                 else if (automatic)
                 {
-                    await Wait(()=>status.Text?.Contains("重新读取")==true,"pending repaint");
+                    await Wait(()=>Feedback()?.Contains("重新读取")==true,"pending repaint");
                     mode="recover";
                     Press(done,Key.A);
                     await Wait(()=>directions.Count>0 && auto.IsChecked==false,"three sent events after recovery");
-                    Check(directions.Count==3 && status.Text?.Contains("连续未变")==true,
+                    Check(directions.Count==3 && Feedback()?.Contains("连续未变")==true,
                         "F06-07 "+id+" recovery before the first wheel event never counts as an idle step");
                     mode="rollback";
                     Press(done,Key.A);
                     await Wait(()=>directions.Count>3 && auto.IsChecked==false,"transient reversal");
                     Check(directions.Count==7 && directions.All(d=>d==(across,1)) &&
-                        session.Position==40 && session.Length==241 && status.Text?.Contains("连续未变")==true,
+                        session.Position==40 && session.Length==241 && Feedback()?.Contains("连续未变")==true,
                         "F06-07 "+id+" within-range rollback keeps wheel direction until three stationary frames");
                     Press(done,Key.A);
                     Press(done,Key.A);
@@ -231,7 +232,7 @@ public partial class SaveWindow
                     mode="trim";
                     Press(done,Key.A);
                     await Wait(()=>directions.Count>7 && auto.IsChecked==false,"stop after shortening");
-                    Check(directions.Count==8 && status.Text?.Contains("裁去")==true && session.Length==181 &&
+                    Check(directions.Count==8 && Feedback()?.Contains("裁去")==true && session.Length==181 &&
                         session.Position==20,"F06-07 "+id+" actual shortening immediately stops auto");
                     Click(done);
                     using var result=await operation.WaitAsync(token);
@@ -245,7 +246,7 @@ public partial class SaveWindow
                     {
                         mode="fresh";
                         Click(Find<Button>("restart"));
-                        await Wait(()=>done.IsEnabled && reads==1 && status.Text=="已从当前画面重新开始","restart stamp");
+                        await Wait(()=>done.IsEnabled && reads==1 && Feedback()=="已从当前画面重新开始","restart stamp");
                     }
                     else
                     {
@@ -256,7 +257,7 @@ public partial class SaveWindow
                         if (!portal)
                         {
                             mode="lost";
-                            await Wait(()=>status.Text?.Contains("重新读取")==true,"unmatched pointer");
+                            await Wait(()=>Feedback()?.Contains("重新读取")==true,"unmatched pointer");
                         }
                         mode="outside";
                         await Move(-40,0,281);
@@ -335,7 +336,7 @@ public partial class SaveWindow
                     {
                         Check(Press(done,Key.C,ctrl),"F06-12 focused Ctrl/Cmd+C");
                         await Wait(()=>operation.IsCompleted || done.IsEnabled,"copy completion");
-                        if (!operation.IsCompleted && copies==0) throw new IOException("Copy rejected: "+status.Text);
+                        if (!operation.IsCompleted && copies==0) throw new IOException("Copy rejected: "+Feedback());
                         using var result=await operation.WaitAsync(token);
                         Check(copies==1 && result==null && !bar.IsVisible && !IsVisible,
                             "F06-12 focused copy exactly once without waking the workbench");

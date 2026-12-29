@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.43'
+  FLYPIN_VERSION: '0.0.44'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -24,8 +24,17 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-15
-            package: false
-            mac: 'owner-center owner-edge states-day states-night states-history states-nested states-masked'
+            package: true
+            mac: 'ask-long-key ask-long-click ask-record-key ask-record-click move-overlap move-axis move-duplicate move-boundary feedback-warning feedback-recover origin-move origin-stale origin-start'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: true
+            mac: 'ask-long-key ask-long-click ask-record-key ask-record-click move-overlap move-axis move-duplicate move-boundary feedback-warning feedback-recover origin-move origin-stale origin-start'
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: true
+            x11: 'ask-long-key ask-long-click ask-record-key ask-record-click move-overlap move-axis move-duplicate move-boundary feedback-warning feedback-recover origin-move origin-stale origin-start'
+            wayland: 'ask-long-key ask-long-click ask-record-key ask-record-click move-overlap move-axis move-duplicate move-boundary feedback-warning feedback-recover'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
