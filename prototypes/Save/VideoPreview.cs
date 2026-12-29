@@ -132,7 +132,8 @@ internal sealed record VideoPreview(double DurationSeconds, Bitmap Bitmap, doubl
     }
 
     internal static async Task<VideoPreview> ReadAsync(string path, double seconds, CancellationToken token,
-        double? knownDurationSeconds = null, bool sessionClip = false, string? layer = null)
+        double? knownDurationSeconds = null, bool sessionClip = false, string? layer = null,
+        string? sessionFilters = null)
     {
         token.ThrowIfCancellationRequested();
         if (!double.IsFinite(seconds) || seconds < 0)
@@ -169,11 +170,19 @@ internal sealed record VideoPreview(double DurationSeconds, Bitmap Bitmap, doubl
         start.ArgumentList.Add(path);
         string filter = trim + $"scale={Width}:{Height}:force_original_aspect_ratio=decrease:force_divisible_by=2," +
             $"pad={Width}:{Height}:(ow-iw)/2:(oh-ih)/2,setsar=1";
-        if (sessionClip && layer != null)
+        if (sessionClip && (layer != null || sessionFilters != null))
         {
-            foreach (var arg in new[] { "-protocol_whitelist", "file", "-f", "png_pipe", "-max_pixels", "33554432",
-                "-i", layer, "-filter_complex", "[0:v]setpts=PTS-STARTPTS[base];[base][1:v]overlay," + filter + "[v]",
-                "-map", "[v]" }) start.ArgumentList.Add(arg);
+            string source = "[0:v]";
+            if (layer != null)
+            {
+                foreach (var arg in new[] { "-protocol_whitelist", "file", "-f", "png_pipe", "-max_pixels", "33554432",
+                    "-i", layer }) start.ArgumentList.Add(arg);
+                source += "setpts=PTS-STARTPTS[raw];[raw][1:v]overlay,";
+            }
+            // Compose ink and export effects before scaling or padding, in
+            // the same source coordinates as the finished recording.
+            foreach (var arg in new[] { "-filter_complex", source + sessionFilters + filter + "[v]", "-map", "[v]" })
+                start.ArgumentList.Add(arg);
         }
         else foreach (var arg in new[] { "-map", "0:V:0", "-vf", filter }) start.ArgumentList.Add(arg);
         foreach (var arg in new[] {

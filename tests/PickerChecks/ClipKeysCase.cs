@@ -25,7 +25,7 @@ public partial class SaveWindow
             registered.Count!=0 || tray!=null || source!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Expected an isolated clip editor");
-        string[] all=["keys","entry","trim","accent"];
+        string[] all=["keys","entry","trim","accent","overlay"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_CLIP_KEYS")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
             throw new ArgumentException("Unknown or repeated clip branch");
@@ -95,6 +95,14 @@ public partial class SaveWindow
                             proof.FrameRate is >=17.99 and <=18.01 && Math.Abs(proof.DurationSeconds-24d/18)<.012,
                             $"F09-20 trimmed MP4 decoded frames {string.Join(",",ids)} at {proof.FrameRate}fps for {proof.DurationSeconds}s");
                 }
+            }
+            if (routes.Contains("overlay"))
+            {
+                var editing=EditStoppedRecording(draft);
+                var editor=await Opened(editing);
+                try { await editor.CheckClipOverlay(token); }
+                finally { editor.CloseClipFixture(); }
+                await editing.WaitAsync(token);
             }
             if (routes.Contains("accent"))
             {

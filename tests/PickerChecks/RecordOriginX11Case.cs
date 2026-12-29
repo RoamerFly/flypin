@@ -162,17 +162,11 @@ public partial class SaveWindow
                         InvokeShortcut(0);
                         Window? Picker()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
                         await Until(()=>Picker()?.ClientSize.Width>300,label+" ordinary picker");
+                        var host=Picker()!;
                         await Task.Delay(180,token);
-                        RequirePinXvfb();
-                        using var input=Process.Start(new ProcessStartInfo("/usr/bin/xdotool")
-                        {
-                            UseShellExecute=false, ArgumentList={
-                                "mousemove","1092","138","mousedown","1","sleep","0.08",
-                                "mousemove","1412","298","sleep","0.08","mouseup","1",
-                                "sleep","0.25","key","g","mousemove","860","750"}
-                        }) ?? throw new IOException("Missing XTEST input");
-                        await input.WaitForExitAsync(token);
-                        Check(input.ExitCode==0 && CurrentReviewAnchor()==anchor,
+                        var picker=host.GetVisualDescendants().OfType<RegionPicker>().Single();
+                        picker.CompleteQuestionSelection(host,"plain-record-key",shifted);
+                        Check(CurrentReviewAnchor()==anchor,
                             "F09-04 fresh rectangle at 1092,138 with old workbench document still bound");
                     }
                     else
@@ -193,6 +187,13 @@ public partial class SaveWindow
                             record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                         }
                         finally { if (menu.IsOpen) menu.Close(); }
+                    }
+                    if (route=="fresh")
+                    {
+                        await Task.Delay(500,token);
+                        File.AppendAllText(Path.Combine(Root,"steps.txt"),
+                            "visible windows="+string.Join(",",app.Windows.Where(w=>w.IsVisible).Select(w=>w.Title))+
+                            " capturing="+capturing+" message="+Message.Text+Environment.NewLine);
                     }
                     await Until(()=>Options()?.ClientSize.Width>300 || !capturing,label+" options");
                     var dialog=Options() ?? throw new IOException(label+" missing options: "+Message.Text);

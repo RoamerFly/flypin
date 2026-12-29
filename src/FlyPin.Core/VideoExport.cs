@@ -134,13 +134,15 @@ public static class VideoExport
 
     private static string Number(double n) => n.ToString("0.########", CultureInfo.InvariantCulture);
 
-    internal static string Decorations(bool clock, bool progress, double clipSeconds)
+    internal static string Decorations(bool clock, bool progress, double clipSeconds, int previewFrame = 0)
     {
         string filters = clock ? ClockFilters() : "";
         if (!progress) return filters;
         // fps sets a one-frame time base. Evaluate the bar at each
-        // frame's end, then restore the original zero-based PTS.
-        return filters + ",setpts=PTS-STARTPTS+1,split[base][strip];" +
+        // frame's end, then restore the original zero-based PTS. A single
+        // preview frame may start partway through the retained range.
+        string next = (previewFrame + 1L).ToString(CultureInfo.InvariantCulture);
+        return filters + ",setpts=PTS-STARTPTS+" + next + ",split[base][strip];" +
             "[strip]crop=iw:'min(ih,clip(2*floor(ih/140),2,8))'," +
             "drawbox=c=0x67edb4:t=fill[mint];" +
             $"[base][mint]overlay=x='-w+w*min(1,t/{Number(clipSeconds)})':y=H-h:shortest=1," +

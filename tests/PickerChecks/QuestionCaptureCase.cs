@@ -166,7 +166,7 @@ public partial class QuestionWindow
 
 internal sealed partial class RegionPicker
 {
-    internal SKColor[] CompleteQuestionSelection(Window host,string route)
+    internal SKColor[] CompleteQuestionSelection(Window host,string route,PixelRect? target=null)
     {
         var root=this.GetPresentationSource()?.RootVisual ?? throw new IOException("No selector root");
         using var pointer=new Pointer(597,PointerType.Mouse,true);
@@ -184,9 +184,9 @@ internal sealed partial class RegionPicker
             RaiseEvent(new PointerReleasedEventArgs(this,pointer,root,b,3,
                 new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
         }
-        Drag(240,220,760,460);
+        var box=target ?? new PixelRect(240,220,520,240);
+        Drag(box.X,box.Y,box.Right,box.Bottom);
         host.UpdateLayout();
-        var box=new PixelRect(240,220,520,240);
         bool plainRecord=route is "plain-record-key" or "plain-record-click";
         bool plain=plainRecord || route is "plain-key" or "plain-click";
         if (plain)
@@ -201,7 +201,7 @@ internal sealed partial class RegionPicker
             var dispatch=regionAction ?? throw new IOException("No ordinary selection dispatcher");
             regionAction=action=>{
                 Check(action==expected && recalled==box,
-                    label+" dispatches "+(plainRecord?"recording":"long capture")+" at 240,220 520x240");
+                    label+" dispatches "+(plainRecord?"recording":"long capture")+" at "+box);
                 dispatch(action);
             };
         }

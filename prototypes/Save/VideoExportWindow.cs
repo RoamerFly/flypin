@@ -167,9 +167,19 @@ public partial class SaveWindow
                 catch (Exception error) { feedback.Text = error.Message; }
             };
             retry.Click += (_, _) => RequestFrame(false);
-            start.TextChanging += (_, _) => UpdateRange();
-            end.TextChanging += (_, _) => UpdateRange();
-            speed.SelectionChanged += (_, _) => UpdateRange();
+            void ChangeRange()
+            {
+                UpdateRange();
+                if (draft != null && (clock.IsChecked == true || progress.IsChecked == true)) RequestFrame(true);
+            }
+            start.TextChanging += (_, _) => ChangeRange();
+            end.TextChanging += (_, _) => ChangeRange();
+            speed.SelectionChanged += (_, _) => ChangeRange();
+            if (draft != null)
+            {
+                clock.IsCheckedChanged += (_, _) => RequestFrame(true);
+                progress.IsCheckedChanged += (_, _) => RequestFrame(true);
+            }
             startHere.Click += (_, _) => cursor.SetEdge(true);
             endHere.Click += (_, _) => cursor.SetEdge(false);
             reset.Click += (_, _) =>
@@ -469,7 +479,21 @@ public partial class SaveWindow
         {
             seek?.Cancel();
             UpdatePosition();
-            pending = ReadFrame(path, cursor.Value, debounce);
+            RecordingDraft.PreviewEffects? effects = null;
+            if (draft != null && (clock.IsChecked == true || progress.IsChecked == true))
+            {
+                double to = draft.Duration;
+                if (TrySeconds(start.Text, out double from) &&
+                    (string.IsNullOrWhiteSpace(end.Text) || TrySeconds(end.Text, out to)) &&
+                    from < draft.Duration && to > from && to <= draft.Duration + .0005)
+                {
+                    int first = (int)Math.Round(from * RecordingExport.Fps);
+                    int after = Math.Min(draft.Frames, (int)Math.Round(to * RecordingExport.Fps));
+                    if (after > first)
+                        effects = new(clock.IsChecked == true, progress.IsChecked == true, first, after, SelectedSpeed);
+                }
+            }
+            pending = ReadFrame(path, cursor.Value, debounce, effects);
         }
 
         private void SetTiming(double total, double? fps, VideoFrameTimes? frames)
@@ -485,19 +509,19 @@ public partial class SaveWindow
             UpdateRange();
         }
 
-        private async Task ReadFrame(string file, double at, bool debounce)
+        private async Task ReadFrame(string file, double at, bool debounce, RecordingDraft.PreviewEffects? effects)
         {
             using var request = seek = new CancellationTokenSource();
             try
             {
                 frameStatus.Text = "正在读取预览…";
-                if (debounce) await Task.Delay(220, request.Token);
+                if (debounce) await Task.Delay(effects.HasValue ? 90 : 220, request.Token);
                 await previewSlot.WaitAsync(request.Token);
                 try
                 {
                     // Avoid skipping the chosen frame after rounding to microseconds.
                     double position = Math.Max(0, at - .000001);
-                    var frame = draft != null ? await draft.Preview(at, request.Token)
+                    var frame = draft != null ? await draft.Preview(at, request.Token,effects)
                         : await VideoPreview.ReadAsync(file, position, request.Token, duration > 0 ? duration : null);
                     if (request.IsCancellationRequested) { frame.Bitmap.Dispose(); return; }
                     preview.Source = frame.Bitmap;

@@ -79,8 +79,11 @@
     <Compile Include="$(MSBuildThisFileDirectory)ScrollPlacementCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)FlatOutputCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinListCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ClipOverlayCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ClipKeysCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TableEditsCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinCardCopyCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)BarcodeRoutesCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />

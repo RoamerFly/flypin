@@ -120,6 +120,8 @@ internal sealed class ClassicDesktopCheck : Application
                     "pin-list" => host.CheckPinList(app),
                     "clip-keys" => host.CheckClipKeys(app),
                     "table-edits" => host.CheckTableEdits(app),
+                    "pin-card-copy" => host.CheckPinCardCopy(app),
+                    "barcode-routes" => host.CheckBarcodeRoutes(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),

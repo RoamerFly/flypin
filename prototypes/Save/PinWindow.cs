@@ -510,7 +510,13 @@ internal sealed partial class PinWindow : Window
 
     private async void Copy()
     {
-        if (original != null) { CopyText(original); return; }
+        if (original != null)
+        {
+            // 1.0.1 trims a recognized color before copying, but retains all
+            // whitespace and line endings on an ordinary text card.
+            CopyText(PinColor.TryParse(original,out _) ? original.Trim() : original);
+            return;
+        }
         try { await CopyBitmap(); report("已复制贴图。"); }
         catch (Exception error) { report(error.Message); }
     }

@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.47'
+  FLYPIN_VERSION: '0.0.48'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -22,10 +22,19 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: osx-arm64
+            runner: macos-15
+            package: true
+            mac: 'card-copy-text card-copy-color code-workbench code-pin clip-overlay'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: true
+            mac: 'card-copy-text card-copy-color code-workbench code-pin clip-overlay'
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: false
-            x11: 'origin-x-fresh'
+            package: true
+            x11: 'origin-x-fresh card-copy-text card-copy-color code-workbench code-pin clip-overlay'
+            wayland: 'card-copy-text card-copy-color code-workbench code-pin clip-overlay'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -119,6 +128,7 @@ jobs:
           fi
           test -x "$here/env/bin/ffmpeg"
       - name: Check sharing ends and unsaved lesson in a disposable browser
+        timeout-minutes: 4
         if: always() && !cancelled() && (matrix.lesson || matrix.lesson_wayland)
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

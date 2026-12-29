@@ -58,7 +58,9 @@ internal sealed class RecordingDraft
             throw new IOException("录屏临时目录不可用。");
     }
 
-    internal Task<VideoPreview> Preview(double at, CancellationToken token)
+    internal readonly record struct PreviewEffects(bool Clock, bool Progress, int First, int After, double Speed);
+
+    internal Task<VideoPreview> Preview(double at, CancellationToken token, PreviewEffects? effects = null)
     {
         int frame = Math.Clamp((int)Math.Round(at * RecordingExport.Fps), 0, Frames - 1);
         var clip = clips.Last(c => c.Start <= frame);
@@ -68,7 +70,20 @@ internal sealed class RecordingDraft
             throw new IOException("预览片段或标注不可读。");
         // Matroska timestamps are rounded to the nearest millisecond.
         double seek = Math.Max(0, (frame - clip.Start) / (double)RecordingExport.Fps - .001);
-        return VideoPreview.ReadAsync(clip.Path, seek, token, Duration, sessionClip: true, layer);
+        string? filters = null;
+        if (effects is { } paint)
+        {
+            // The source seek is clip-local. Timer and progress use the
+            // absolute source frame relative to the first retained frame,
+            // even after seeking over a pause or outside the retained range.
+            int elapsed = Math.Max(0, frame - paint.First);
+            double rate = RecordingExport.Fps * paint.Speed;
+            var decorations = VideoExport.Decorations(paint.Clock, paint.Progress,
+                (paint.After - paint.First) / rate, elapsed);
+            filters = FormattableString.Invariant($"settb=expr=1/{rate},setpts=N+{elapsed}") +
+                decorations + ",setpts=PTS-STARTPTS,";
+        }
+        return VideoPreview.ReadAsync(clip.Path, seek, token, Duration, sessionClip: true, layer, filters);
     }
 
     internal async Task Export(string ffmpeg, string output, double start, double? end, double speed,
