@@ -8,7 +8,7 @@ import sys
 import time
 import tkinter as tk
 from gi.repository import Gio, GLib
-from PIL import Image
+from PIL import Image, ImageChops
 
 if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
         and os.getenv("FLYPIN_XVFB") == "1" and os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")):
@@ -16,11 +16,16 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
-assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save")
+picker_scenarios = ("tray-escape", "color-copy", "cursor-125", "cursor-200",
+                    "frozen-pointer", "refresh-source", "alt-guides")
+assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save", *picker_scenarios)
 out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
 os.environ.update({k: str(out / "profile" / k) for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
 Path(os.environ["HOME"]).mkdir(parents=True)
+if scenario.startswith("cursor-"):
+    scale = int(scenario.split("-")[1])/100
+    os.environ["AVALONIA_SCREEN_SCALE_FACTORS"] = str(scale)
 
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 watcher = "org.kde.StatusNotifierWatcher"
@@ -307,6 +312,241 @@ def classic_save():
     print("::notice title=x11 classic-save::PASS production F1, real drag, five inert shortcuts, arrow, Ctrl+S and saved PNG")
 
 
+def log_step(*values):
+    with (out/"checks.txt").open("a", encoding="utf-8") as evidence:
+        print(*values, file=evidence)
+    print(*values, flush=True)
+
+
+def screenshot(name):
+    path = out/(name+".png")
+    sp.run(["scrot", str(path)], check=True, timeout=5)
+    with Image.open(path) as im:
+        return im.convert("RGB")
+
+
+def start_picker(tray=False):
+    wait(lambda: xd("getactivewindow") == origin, "focus at start")
+    if tray:
+        call(uid, path, item, "Activate", V("(ii)", (80, 80)))
+    else:
+        xd("key", "F1")
+    wait(selector, "tray activation" if tray else "global F1", 15)
+    xid = str(int(selector().split()[0], 16))
+    wait(lambda: xd("getactivewindow") == xid, "picker focus")
+    settle(.42)
+    return xid
+
+
+def finish_picker():
+    wait(lambda: not selector(), "picker closed")
+    wait(lambda: xd("getactivewindow") == origin, "original window active")
+    assert not visible_window("保存图片")
+    settle(.15)
+
+
+def tray_escape():
+    events = []
+    window.bind("<KeyPress-Escape>", lambda e: events.append("Escape"))
+    window.bind("<KeyPress-F6>", lambda e: events.append("F6"))
+    xid = start_picker(tray=True)
+    drag(250, 170, 1090, 500)
+    settle(.3)
+    selected = screenshot("tray-drag")
+    light = sum(min(px) > 185 for px in selected.crop((426,517,1082,540)).getdata())
+    assert light > 5000 and xd("getactivewindow") == xid, ("no toolbar or focus", light)
+    assert selected.getpixel((670,325)) == background and selected.getpixel((1150,325)) != background
+    xd("key", "Escape")
+    finish_picker()
+    xd("key", "F6")
+    wait(lambda: events, "next key at source")
+    assert events == ["F6"], events
+    clip = sp.run(["xclip", "-selection", "clipboard", "-o", "-t", "TARGETS"],
+                  capture_output=True, timeout=3)
+    assert not clip.stdout, "Escape updated clipboard"
+    log_step("F10-05 StatusNotifierItem.Activate, toolbar pixels", light,
+             "one Escape, origin", origin, "received only F6, no clipboard output")
+
+
+def copy_color(key, expected):
+    xd("key", key)
+    finish_picker()
+    actual = sp.check_output(["xclip", "-selection", "clipboard", "-o", "-t", "UTF8_STRING"], timeout=3)
+    assert actual == expected.encode("ascii"), (key, actual, expected)
+    return expected
+
+
+def color_copy():
+    for key, text in (("c", "#384A62"), ("shift+c", "rgb(56, 74, 98)")):
+        start_picker()
+        xd("mousemove", 460, 360, "sleep", ".1", "mousemove", 650, 420)
+        settle(.25)
+        screenshot(key)
+        log_step("F01-13", key, "at 650 420", copy_color(key, text), "closed, restored", origin)
+
+
+def cursor_steps():
+    # Distinguish every neighbour from the origin and any off-by-one result.
+    x, y = 660, 460
+    dots = tk.PhotoImage(width=13, height=13)
+    for i in range(13):
+        for j in range(13):
+            dots.put(f"#{17*i:02x}{19*j:02x}e3", (i,j))
+    tk.Label(window, image=dots, bd=0, highlightthickness=0, padx=0, pady=0).place(
+        x=x-6-window.winfo_rootx(), y=y-6-window.winfo_rooty())
+    settle(.2)
+    source = screenshot("source")
+    assert source.getpixel((x,y)) == (102,114,227)
+    for key, dx, dy in (("w",0,-1), ("a",-1,0), ("s",0,1), ("d",1,0)):
+        start_picker()
+        xd("mousemove", x-35, y-20, "sleep", ".1", "mousemove", x, y)
+        settle(.16)
+        xd("key", key)
+        settle(.2)
+        px, py = x+dx, y+dy
+        location = dict(line.split("=") for line in xd("getmouselocation","--shell").splitlines())
+        actual = int(location["X"]), int(location["Y"])
+        log_step("F01-14", scale, key, "X pointer", actual, "expected", (px,py))
+        assert actual == (px,py)
+        # The lens is 113 DIPs across. Check the live rendering so a scale
+        # override silently ignored by the backend cannot count as a pass.
+        before = screenshot(key+"-off")
+        xd("key", "m")
+        settle(.2)
+        lens = screenshot(key+"-on")
+        box = (px+6, py-270, px+290, py-4)
+        rect = ImageChops.difference(before.crop(box), lens.crop(box)).getbbox()
+        assert rect and all(abs(n-113*scale) <= 4 for n in (rect[2]-rect[0],rect[3]-rect[1])), (scale, rect)
+        color = source.getpixel(actual)
+        assert lens.getpixel((px+round(74*scale), py-round(65*scale))) == color, (key, color)
+        text = copy_color("c", "#%02X%02X%02X" % color)
+        log_step("F01-14", scale, key, "magnifier", rect, "pixel and clipboard", text)
+
+
+def frozen_pointer():
+    window.configure(cursor="crosshair")
+    xd("mousemove", 570, 300)
+    settle(.3)
+    samples = cursor_pixels()
+    changed = {p:rgb for p,rgb in samples.items() if rgb != background}
+    assert len(changed) > 8
+    start_picker()
+    drag(250, 170, 1090, 500)
+    xd("mousemove", 920, 355)
+    settle(.3)
+    off = screenshot("before-toggle")
+    assert all(off.getpixel(p) == background for p in changed)
+    xd("key", "grave")
+    settle(.3)
+    on = screenshot("with-original")
+    xd("key", "Return")
+    finish_picker()
+    result = clipboard((840,330))
+    result.save(out/"confirmed.png")
+    for (x,y), rgb in changed.items():
+        assert on.getpixel((x,y)) == result.getpixel((x-250,y-170)) == rgb, (x, y, rgb)
+    outside = result.copy()
+    outside.paste(background, (570-250-32,300-170-32,570-250+33,300-170+33))
+    assert outside.getcolors(2) == [(840*330,background)], "unexpected pixels away from the original pointer"
+    log_step("F01-17",len(changed),"original crosshair pixels at (570,300) in preview and PNG,",
+             "no pointer at (920,355) or elsewhere")
+
+
+def alt_guides():
+    xid = start_picker()
+    for phase in ("before", "after"):
+        if phase == "after":
+            drag(250,170,1090,500)
+        xd("mousemove", 850, 404)
+        settle(.45)
+        base = screenshot(phase+"-base")
+        # A strip through the pointer, away from the hint, key panel and lens.
+        band = (410,402,780,407)
+        def changes(frame, box=band):
+            return sum(a != b for a,b in zip(base.crop(box).getdata(),frame.crop(box).getdata()))
+        for mode in ("release","switch"):
+            xd("keydown", "Alt_L")
+            try:
+                settle(.2)
+                held = screenshot(phase+"-"+mode+"-held")
+                count = changes(held)
+                assert count > 100 and changes(held,(866,281,983,399)) > 100, (phase,mode,count)
+                if phase == "after":
+                    assert changes(held,(668,200,673,310)) > 25, "missing center"
+                    assert changes(held,(1088,540,1093,770)) > 25, "missing extended edge"
+                if mode == "switch":
+                    xd("windowactivate", origin)
+                    wait(lambda: xd("getactivewindow") == origin, "switch while Alt down")
+                    settle(.25)
+                    away = screenshot(phase+"-away")
+                    assert selector() and changes(away) == 0, ("stale guide on deactivation",phase)
+            finally:
+                xd("keyup", "Alt_L")
+            if mode == "switch":
+                xd("windowactivate", xid)
+                wait(lambda: xd("getactivewindow") == xid, "return to picker")
+            settle(.25)
+            cleared = screenshot(phase+"-"+mode+"-cleared")
+            assert changes(cleared) == 0 and changes(cleared,(866,281,983,399)) == 0, (phase,mode)
+            log_step("F01-15",phase,mode,"crosshair pixels",count,"cleared")
+    xd("key","ctrl+c")
+    finish_picker()
+    image = clipboard((840,330))
+    image.save(out/"confirmed.png")
+    assert image.getcolors(2) == [(840*330,background)]
+    log_step("F01-15 all 277200 exported pixels clean")
+
+
+def refresh_source():
+    # Scroll a real backing canvas while the picker owns focus.
+    canvas = tk.Canvas(window, bd=0, highlightthickness=0, scrollregion=(0,0,1400,1720))
+    canvas.pack(fill="both", expand=True)
+    canvas.create_rectangle(0,0,1400,860,fill="#384a62",outline="")
+    canvas.create_rectangle(0,860,1400,1720,fill="#2abd74",outline="")
+    settle(.3)
+    start_picker()
+    drag(250,170,1090,500)
+    xd("mousemove",479,531,"click",1)
+    settle(.2)
+    drag(860,325,480,325)
+    xd("mousemove",1200,700)
+    settle(.3)
+    previous = screenshot("annotated")
+    ink = previous.getpixel((670,325))
+    assert ink != background and previous.getpixel((325,230)) == background
+    new = (42,189,116)
+    for cancel in (True,False):
+        canvas.yview_moveto(0)
+        settle(.1)
+        xd("keydown", "F5")
+        try:
+            settle(.22)
+            canvas.yview_moveto(.5)
+            settle(.3)
+            step = "cancel" if cancel else "refresh"
+            live = screenshot(step+"-live")
+            assert live.getpixel((325,230)) == new and live.getpixel((670,325)) == new, (
+                "underlay not visible during F5",live.getpixel((325,230)),live.getpixel((670,325)))
+            if cancel:
+                xd("key", "Escape")
+                settle(.15)
+        finally:
+            xd("keyup", "F5")
+        settle(.9)
+        assert selector()
+        frozen = screenshot(step+"-frozen")
+        expected = background if cancel else new
+        assert frozen.getpixel((325,230)) == expected and frozen.getpixel((670,325)) == ink, (
+            step, frozen.getpixel((325,230)), frozen.getpixel((670,325)), expected, ink)
+        log_step("F01-18", step, "backing pixels",expected,"arrow",ink)
+    xd("key","ctrl+c")
+    finish_picker()
+    image = clipboard((840,330))
+    image.save(out/"confirmed.png")
+    assert image.getpixel((75,60)) == new and image.getpixel((420,155)) == ink
+    log_step("F01-18 copied 840x330 refreshed frame with original annotation")
+
+
 assert call(dbus, dbus_path, dbus, "RequestName", V("(su)", (watcher, 4))) == (1,)
 bus.register_object("/StatusNotifierWatcher", node.interfaces[0], receive, prop)
 window = tk.Tk()
@@ -318,7 +558,12 @@ origin = xd("search", "--onlyvisible", "--name", "^FlyPin isolated tray origin$"
 xd("windowactivate", origin)
 background = (56,74,98)
 stage = "startup"
+compositor = None
 try:
+    if scenario == "refresh-source":
+        compositor = sp.Popen(["xcompmgr","-n"])
+        time.sleep(.35)
+        assert compositor.poll() is None
     with sp.Popen([str(binary)], cwd=binary.parent) as proc:
         try:
             wait(lambda: registered and call(dbus, dbus_path, dbus, "NameHasOwner",
@@ -332,6 +577,17 @@ try:
             assert values["Status"] == "Active"
             menu = values["Menu"]
             menu_interface = "com.canonical.dbusmenu"
+            if scenario in picker_scenarios:
+                stage = scenario
+                test = {"tray-escape":tray_escape, "color-copy":color_copy,
+                        "cursor-125":cursor_steps, "cursor-200":cursor_steps,
+                        "frozen-pointer":frozen_pointer, "alt-guides":alt_guides,
+                        "refresh-source":refresh_source}[scenario]
+                test()
+                log_step("PASS")
+                summary = (out/"checks.txt").read_text(encoding="utf-8").splitlines()
+                print(f"::notice title=x11 {scenario}::" + "%0A".join(summary))
+                sys.exit(0)
             if scenario == "classic-save":
                 stage = scenario
                 classic_save()
@@ -404,4 +660,7 @@ except Exception as error:
     print(f"::error title=x11 tray {stage}::{str(error)[:380]}")
     raise
 finally:
+    if compositor and compositor.poll() is None:
+        compositor.terminate()
+        compositor.wait(timeout=4)
     window.destroy()

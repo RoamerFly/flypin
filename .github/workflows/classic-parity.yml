@@ -56,27 +56,54 @@ jobs:
           name: classic-input-win-x64
           path: ${{ runner.temp }}/flypin-input-proof/checks.txt
           retention-days: 7
+  windows-clipboard:
+    if: contains(github.event.head_commit.message, '[windows-pins]')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Resolve file lists, images and text from a separate clipboard owner
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==11.3.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false -p:FlyPinCase=PinClipboardWinCase "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/DesktopCase.targets" --artifacts-path "$env:RUNNER_TEMP/pin-build" -o "$env:RUNNER_TEMP/flypin-pin-publish"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I -B -X utf8 tests/PickerChecks/windows_pin_clipboard.py
+          $code=$LASTEXITCODE
+          $log="$env:RUNNER_TEMP/flypin-pin-proof/checks.txt"
+          if (Test-Path -LiteralPath $log) {
+            Write-Host ("::notice title=Windows pins::" + ((Get-Content -LiteralPath $log) -join '%0A'))
+          }
+          exit $code
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-clipboard-win-x64
+          path: ${{ runner.temp }}/flypin-pin-proof/checks.txt
+          retention-days: 7
   native:
-    if: contains(github.event.head_commit.message, '[build-classic]')
+    if: contains(github.event.head_commit.message, '[x11-input]')
     strategy:
       fail-fast: false
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-arm64
-            runner: macos-26
-            package: false
-            mac: 'pin-square'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'pin-square'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            focus: 'classic-save'
-            x11: 'pin-square'
-            wayland: 'pin-square'
+            focus: 'tray-escape color-copy cursor-125 cursor-200 frozen-pointer alt-guides refresh-source'
+            x11: 'edges-glow'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -119,7 +146,7 @@ jobs:
           if [[ "${{ matrix.package }}" != "true" ]]; then
             sudo apt-get -o Acquire::Retries=3 update -qq
           fi
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xclip xauth x11-utils xvfb weston dbus-daemon scrot wmctrl python3-gi python3-tk python3-pil fonts-noto-cjk
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xclip xauth x11-utils xvfb weston dbus-daemon scrot wmctrl python3-gi python3-tk python3-pil fonts-noto-cjk xcompmgr
       - name: Build isolated interaction target
         if: always() && !cancelled() && (matrix.x11 || matrix.wayland || matrix.mac)
         run: |
@@ -258,8 +285,10 @@ jobs:
       - name: Check X11 focus with an external application
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.focus
         env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FOCUS_CASES: ${{ matrix.focus }}
         run: |
+          mkdir -p artifacts/parity
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
           export FLYPIN_XVFB=1 XDG_SESSION_TYPE=x11
           binary="$PWD/artifacts/focus/bin/FlyPin.Save/release"
@@ -273,7 +302,7 @@ jobs:
               openbox > artifacts/parity/focus-openbox-"$scenario".log 2>&1 &
               for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
               timeout 60s /usr/bin/python3 -Bu tests/PickerChecks/x11_tray_flow.py "$TRAY_PROGRAM" "$scenario"
-            ' || failed=1
+            ' || { echo "::error title=x11 $scenario::Scenario failed or timed out"; failed=1; }
           done
           exit "$failed"
       - name: Check outstanding X11 interactions
@@ -283,6 +312,12 @@ jobs:
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' bash -euc '
             openbox > artifacts/parity/openbox.log 2>&1 &
             for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
+            if [[ " $X11_CASES " == *" edges-glow "* ]]; then
+              xcompmgr -n > artifacts/parity/xcompmgr.log 2>&1 &
+              compositor=$!
+              sleep .4
+              kill -0 "$compositor"
+            fi
             python3 tests/PickerChecks/classic_native.py x11 $X11_CASES
           '
       - name: Check Wayland window layout in Weston
