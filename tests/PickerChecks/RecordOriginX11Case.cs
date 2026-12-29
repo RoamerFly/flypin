@@ -62,9 +62,12 @@ public partial class SaveWindow
                                   (32,92,140,192,"#2766de"),(140,92,352,192,"#f5c628")]:
                     canvas.create_rectangle(x,y,r,b,fill=c,outline="")
                 root.lift()
-            elif command=="new-region":
+            elif command in ("new-region","managed-region"):
                 panel=tk.Toplevel(root)
-                panel.overrideredirect(True)
+                # Bare X clients above the window manager are suitable for
+                # pixel fixtures only. Test input over a regular application.
+                panel.overrideredirect(command=="new-region")
+                panel.title("FlyPin X11 region input sample")
                 panel.geometry("384x224+1060+106")
                 drawing=tk.Canvas(panel,bg="#184460",bd=0,highlightthickness=0)
                 drawing.pack(fill="both",expand=True)
@@ -156,8 +159,9 @@ public partial class SaveWindow
                     await pendingPreview.WaitAsync(token);
                     if (route is "fresh" or "native")
                     {
-                        await client.StandardInput.WriteLineAsync("new-region");
-                        if (await client.StandardOutput.ReadLineAsync(token)!="new-region")
+                        string sample=route=="native"?"managed-region":"new-region";
+                        await client.StandardInput.WriteLineAsync(sample);
+                        if (await client.StandardOutput.ReadLineAsync(token)!=sample)
                             throw new IOException("Missing second window");
                         InvokeShortcut(0);
                         Window? Picker()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
@@ -184,8 +188,21 @@ public partial class SaveWindow
                                     $"{picker.RecordInputState()} windows={visible} message={Message.Text}");
                             }
                             await Observe(()=>host.IsActive && picker.Bounds.Width>0,"picker");
-                            await Send("mousemove","1092","138","sleep","0.12","mousedown","1","sleep","0.12",
+                            await Send("mousemove","1092","138","sleep","0.12");
+                            using var position=Process.Start(new ProcessStartInfo("/usr/bin/xdotool") {
+                                RedirectStandardOutput=true, UseShellExecute=false,
+                                ArgumentList={"getmouselocation","--shell"}
+                            }) ?? throw new IOException("No pointer target");
+                            string targetInfo=await position.StandardOutput.ReadToEndAsync(token);
+                            await position.WaitForExitAsync(token);
+                            int down=0,up=0;
+                            picker.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent,(_,_)=>++down,RoutingStrategies.Tunnel,true);
+                            picker.AddHandler(Avalonia.Input.InputElement.PointerReleasedEvent,(_,_)=>++up,RoutingStrategies.Tunnel,true);
+                            await Send("mousedown","1","sleep","0.12",
                                 "mousemove","1412","298","sleep","0.12","mouseup","1");
+                            await Task.Delay(180,token);
+                            Check(down==1 && up==1,$"F09-04 pointer down={down} up={up} selector={host.TryGetPlatformHandle()?.Handle} "+
+                                targetInfo.ReplaceLineEndings(" ")+" "+picker.RecordInputState());
                             await Observe(()=>picker.RecordInputBox(shifted),"toolbar");
                             await Send("key","g");
                             await Observe(()=>Options()?.ClientSize.Width>300,"G");
