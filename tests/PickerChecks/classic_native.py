@@ -130,6 +130,8 @@ groups_43 = {
     **{"states-" + case: ("toolbar-states", case) for case in ("day","night","history","nested","masked")},
 }
 groups_44 = {
+    "plain-key": ("question-media","plain-key"),
+    "plain-click": ("question-media","plain-click"),
     **{"ask-" + case: ("question-media", case) for case in ("long-key","long-click","record-key","record-click")},
     **{"move-" + case: ("ink-move", case) for case in ("overlap","axis","duplicate","boundary")},
     **{"origin-" + case: ("recording-anchor", case) for case in ("move","stale","start")},

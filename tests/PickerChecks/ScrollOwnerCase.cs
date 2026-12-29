@@ -24,7 +24,8 @@ public partial class SaveWindow
         private const string Obj="/usr/lib/libobjc.A.dylib", X="libX11.so.6";
         [DllImport(Obj)] private static extern nint sel_registerName(string name);
         [DllImport(Obj,EntryPoint="objc_msgSend")] private static extern nint WindowOf(nint view,nint selector);
-        [DllImport(Obj,EntryPoint="objc_msgSend")] private static extern void Close(nint window,nint selector,nint sender);
+        [DllImport(Obj,EntryPoint="objc_msgSend")] private static extern void QueueOnMain(
+            nint window,nint selector,nint action,nint sender,byte wait);
         [DllImport(X)] private static extern nint XOpenDisplay(nint name);
         [DllImport(X)] private static extern int XCloseDisplay(nint display);
         [DllImport(X)] private static extern nint XInternAtom(nint display,string name,int onlyIfExists);
@@ -63,7 +64,11 @@ public partial class SaveWindow
                 if (handle.HandleDescriptor=="NSView") id=WindowOf(id,sel_registerName("window"));
                 else if (handle.HandleDescriptor!="NSWindow") throw new IOException("Not an NSWindow");
                 if (id==0) throw new IOException("Unmapped modal");
-                Close(id,sel_registerName("performClose:"),0);
+                // As with SC_CLOSE and WM_DELETE_WINDOW, dispatch after this
+                // test's callback has unwound. AppKit retains the target until
+                // it has processed the original title-bar action.
+                QueueOnMain(id,sel_registerName("performSelectorOnMainThread:withObject:waitUntilDone:"),
+                    sel_registerName("performClose:"),0,0);
                 return "NSWindow performClose:";
             }
             if (handle.HandleDescriptor!="XID" || IntPtr.Size!=8) throw new IOException("Not an X11 test window");
@@ -180,13 +185,25 @@ public partial class SaveWindow
                 }
                 else Check(child.ClientSize.Width*scale<=area.Width+1 && child.ClientSize.Height*scale<=area.Height+1,
                     "F03-02 Wayland client fits available area, absolute frame positioning is compositor-controlled");
+                void Mark(string step)=>File.AppendAllText(Path.Combine(Root,"steps.txt"),
+                    $"{DateTime.UtcNow:HH:mm:ss.fff} {id} {step}\n");
+                child.Closing+=(_,_)=>Mark("Closing");
+                child.Closed+=(_,_)=>Mark("Closed");
+                Mark("edit name and flip");
                 child.Stem.Text="discard-this-name";
                 child.Flip(true);
                 await child.pendingPreview.WaitAsync(token);
                 if (!child.flipX || child.Stem.Text!="discard-this-name") throw new IOException("Child edit was not staged");
+                Mark("edit preview ready");
+                if (OperatingSystem.IsMacOS())
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
+                        ()=>Mark("UI idle"), Avalonia.Threading.DispatcherPriority.Background);
+                Mark("request close "+child.TryGetPlatformHandle()?.HandleDescriptor);
                 var command=ScrollOwnerNative.RequestClose(parent,child);
+                Mark("queued "+command);
                 await Wait(()=>!child.IsVisible && pinEditor==null && parent.IsEnabled && save.IsEffectivelyEnabled &&
                     parent.IsActive && save.IsKeyboardFocusWithin,"owner focus after "+command);
+                Mark("focus restored, check strip");
                 Check(child.closed && child.exportedPath==null && !preparingPin && source==null &&
                     Stem.Text==editorDraft && Folder.Text==destination && ReferenceEquals(initial,image.Source) &&
                     strip.GetPixelSpan().SequenceEqual(original) && parent.GetVisualDescendants().OfType<TextBlock>()

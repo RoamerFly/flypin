@@ -187,9 +187,24 @@ internal sealed partial class RegionPicker
         Drag(240,220,760,460);
         host.UpdateLayout();
         var box=new PixelRect(240,220,520,240);
-        Check(primary==RegionAction.Ask && recalled==box && Child is { IsVisible:true } &&
+        bool plain=route is "plain-key" or "plain-click";
+        if (plain)
+        {
+            Check(primary==RegionAction.Copy && depth==0 && !Browsing && shape==null &&
+                host.IsVisible && recalled==box && Child is { IsVisible:true } && OpenMenu==null &&
+                toolButtons.TryGetValue(RegionAction.Scroll,out var scroll) && scroll.IsEffectivelyVisible &&
+                scroll.Bounds.Width>0 && scroll.IsEffectivelyEnabled && TopLevel.GetTopLevel(scroll)==host,
+                "F06-01 "+route+" F1 release shows long capture on the first-level rectangular selection");
+            var dispatch=regionAction ?? throw new IOException("No ordinary selection dispatcher");
+            regionAction=action=>{
+                Check(action==RegionAction.Scroll && recalled==box,
+                    "F06-01 "+route+" dispatches long capture at 240,220 520x240");
+                dispatch(action);
+            };
+        }
+        else Check(primary==RegionAction.Ask && recalled==box && Child is { IsVisible:true } &&
             toolButtons.ContainsKey(RegionAction.Ask),"F01-26 ordinary release offers Ask as default");
-        if (route is "long-key" or "long-click" or "record-key" or "record-click")
+        if (plain || route is "long-key" or "long-click" or "record-key" or "record-click")
         {
             bool record=route.StartsWith("record-",StringComparison.Ordinal);
             var button=toolButtons[record?RegionAction.Record:RegionAction.Scroll];
