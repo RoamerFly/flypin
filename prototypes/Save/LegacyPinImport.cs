@@ -33,6 +33,9 @@ internal sealed partial class PinWindow
         catch (DirectoryNotFoundException) { return; }
         if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             throw new IOException("旧贴图会话不能是目录或链接。");
+        // 1.0.1 saved the entire session under one preference. Its open
+        // records are automatic, not individually pinned across restarts.
+        if (!session.AllowSession()) return;
         using var input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         using var zip = new ZipArchive(input, ZipArchiveMode.Read);
         var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
@@ -69,7 +72,6 @@ internal sealed partial class PinWindow
                 throw new InvalidDataException("旧贴图记录结构异常。");
             bool Flag(string name, bool fallback = false) => (bool?)record.Element(name) ?? fallback;
             bool closed = Flag("Closed");
-            if (closed && !session.AllowSession()) continue;
             var photo = Read($"{number}.png", 144*1024*1024);
             var gif = entries.ContainsKey($"{number}.gif") ? Read($"{number}.gif", 32*1024*1024) : null;
             var id = closed ? Guid.Empty : LegacyPinId(number, record, photo, gif);
@@ -151,7 +153,7 @@ internal sealed partial class PinWindow
                 CleanTitle((string?)record.Element("Title")), NormalOpacity((double?)record.Element("Opacity") ?? 1),
                 Flag("Locked"), Flag("Shadow", true), Flag("Through"), Flag("TopMost", true));
             if (closed) layout = layout with { GroupHidden = false, Scale = Math.Min(8, scale),
-                Effects = extension is ".text" or ".files" ? default : transform };
+                Effects = extension == ".files" ? default : transform };
             var metadata = JsonSerializer.SerializeToUtf8Bytes(layout);
             if (metadata.Length > 4096) throw new InvalidDataException("旧贴图布局过大。");
             cancel.ThrowIfCancellationRequested();
@@ -163,7 +165,7 @@ internal sealed partial class PinWindow
                 session.Prepend(item);
                 continue;
             }
-            session.StageOpen(id, false, extension, content, metadata, ink);
+            session.StageOpen(id, true, extension, content, metadata, ink);
         }
     }
 

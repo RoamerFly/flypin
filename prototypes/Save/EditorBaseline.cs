@@ -134,7 +134,9 @@ public partial class SaveWindow
             if (source != previous || closed || capturing) return;
             var anchor = samePlace ? CurrentReviewAnchor() ??
                 ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas) : null;
-            var shot = new ReviewCapture(seed,anchor);
+            var shot = new ReviewCapture(seed,anchor) {
+                Relocation = samePlace ? null : RetakePlacement.Create(seed.Size,CurrentReviewAnchor())
+            };
             await Capture(review:shot);
             if (source != previous || closed) return;
             if (shot.Png == null) { Report("已取消复拍。"); return; }

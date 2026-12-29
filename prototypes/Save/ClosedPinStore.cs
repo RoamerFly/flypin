@@ -13,7 +13,8 @@ internal static class ClosedPinStore
     // 1.0.1 always retained the newest image. A single PNG can exceed the
     // shared 64 MiB quota. Bound that exception like the legacy importer.
     private const long SingleImageBytes = 144L << 20;
-    private static long Capacity(int count) => count == 1 ? SingleImageBytes : MaxBytes;
+    private static long ContentLimit(int count) => count == 1 ? SingleImageBytes : MaxBytes;
+    private static long Capacity(int count) => ContentLimit(count) + Header + count * (Overhead + BodyHeader + MaxPlacement);
     private const int MaxPlacement = 4096, MaxInk = 8 << 20, MaxGif = 32 << 20;
     private const int MaxText = 12000, MaxFiles = 4096, MaxPaths = 4 << 20;
     private const int Header = 8 + sizeof(int), BodyHeader = 1 + 3 * sizeof(int);
@@ -24,12 +25,14 @@ internal static class ClosedPinStore
     private static readonly ConditionalWeakTable<Item, byte[]> Validated = new();
     private enum Kind : byte { Png, Gif, Text, Files }
 
-    // Lengths include all framing, path prefixes, and per-record checksums.
+    // The legacy 64 MiB threshold applies to the content. JSON placement
+    // and binary framing are bounded separately; do not evict a picture just
+    // because the new format stores checksums or a longer title.
     // No JSON parsing, image decoding or byte-array copies while trimming.
     internal static bool Fits(IReadOnlyList<Item> records)
     {
         if (records.Count > MaxRecords) return false;
-        long total = Header;
+        long total = 0;
         foreach (var item in records)
         {
             if (item == null || item.Placement is not { Length: > 0 and <= MaxPlacement } ||
@@ -41,8 +44,8 @@ internal static class ClosedPinStore
             if (item.Files is { } paths && (paths.Length is 0 or > MaxFiles ||
                 paths.Any(s => s is not { Length: > 0 and <= 32767 }) ||
                 paths.Sum(s => 2L * s.Length + 4) > MaxPaths)) return false;
-            total += Overhead + BodyHeader + item.Bytes + 4L * (item.Files?.Length ?? 0);
-            if (total > Capacity(records.Count)) return false;
+            total += item.Bytes - item.Placement.Length + 4L * (item.Files?.Length ?? 0);
+            if (total > ContentLimit(records.Count)) return false;
         }
         return true;
     }
@@ -97,7 +100,7 @@ internal static class ClosedPinStore
                 if (!Fits([item])) throw Invalid();
                 Validate(item, ReferenceEquals(item, source) ? hash : SHA256.HashData(Encode(item)));
             }
-            if (file.Position != info.Length || file.ReadByte() != -1) throw Invalid();
+            if (file.Position != info.Length || file.ReadByte() != -1 || !Fits(result)) throw Invalid();
             return result;
         }
     }

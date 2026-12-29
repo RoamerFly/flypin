@@ -14,6 +14,7 @@ internal sealed partial class OcrWindow : Window
 {
 #if CLASSIC_NATIVE
     internal static Func<SKImage,int,CancellationToken,Task<string>>? pinReadFixture { get; set; }
+    internal static OcrTextTransfer? previewTransferFixture { get; set; }
 #endif
     private readonly SKImage image;
     private readonly TextBox editor = new() {
@@ -45,7 +46,7 @@ internal sealed partial class OcrWindow : Window
         Title = fromSelection ? "识别文字" : "图片转文字";
         Topmost = fromSelection;
         Width = fromSelection ? 572 : 610;
-        Height = fromSelection ? 315 : 430;
+        Height = fromSelection ? 315 + PreviewBand : 430;
         MinWidth = 380;
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -105,13 +106,17 @@ internal sealed partial class OcrWindow : Window
         var body = new Grid { Children = { editor } };
         Grid.SetRow(body, 1);
         Grid.SetRow(actions, 2);
-        var header = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { status, extra } };
-        Grid.SetColumn(extra, 1);
         status.VerticalAlignment = VerticalAlignment.Center;
-        root.Children.Add(header);
         root.Children.Add(body);
         root.Children.Add(actions);
-        Content = root;
+        if (fromSelection) Content = ProofreadLayout(root, actions, extra);
+        else
+        {
+            var header = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { status, extra } };
+            Grid.SetColumn(extra, 1);
+            root.Children.Add(header);
+            Content = root;
+        }
         Opened += (_, _) => CompareSource(body);
         if (recovered == null) Opened += (_, _) => Reading = Recognize();
         else
@@ -190,7 +195,7 @@ internal sealed partial class OcrWindow : Window
         {
             await (TextTransfer ?? OcrTextTransfer.For(this)).Copy(text, lifetime.Token);
             if (closed) return false;
-            status.Text = "已复制文字。";
+            status.Text = selectionPreview ? "已复制识别文字" : "已复制文字。";
             return true;
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
@@ -219,7 +224,8 @@ internal sealed partial class OcrWindow : Window
     private async Task Recognize()
     {
         retryOcr.IsVisible = repairOcr.IsVisible = false;
-        status.Text = "正在本机识别中英文…";
+        status.Text = selectionPreview ? "正在识别文字…" : "正在本机识别中英文…";
+        if (selectionPreview) editor.PlaceholderText = "正在本机识别…";
         table.IsEnabled = left.IsEnabled = rotate.IsEnabled = copy.IsEnabled = exportText.IsEnabled = format.IsEnabled = false;
         editor.IsReadOnly = true;
         try
@@ -234,7 +240,9 @@ internal sealed partial class OcrWindow : Window
             });
             if (closed) return;
             SetScanned(text);
-            status.Text = text.Length == 0 ? "未识别到文字，可旋转图片后重试。" : $"已离线识别 {text.Length} 个字符，可直接修改。";
+            status.Text = selectionPreview
+                ? string.IsNullOrWhiteSpace(text) ? "未识别到文字，可调整方向再识别" : "识别文字 · 可编辑"
+                : text.Length == 0 ? "未识别到文字，可旋转图片后重试。" : $"已离线识别 {text.Length} 个字符，可直接修改。";
             if (!selectionPreview && (copyLong || autoCopy.IsChecked == true) && !string.IsNullOrWhiteSpace(text) &&
                 await CopyText(text) && copyLong && !closed) Close();
         }
@@ -244,6 +252,7 @@ internal sealed partial class OcrWindow : Window
         {
             if (!closed)
             {
+                if (selectionPreview) editor.PlaceholderText = null;
                 editor.IsReadOnly = false;
                 table.IsEnabled = left.IsEnabled = rotate.IsEnabled = true;
                 RefreshTextActions();

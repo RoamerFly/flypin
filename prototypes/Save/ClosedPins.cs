@@ -19,7 +19,9 @@ internal sealed partial class PinWindow
     private ReopenData SnapshotForReopen(Avalonia.PixelPoint position)
     {
         var layout = CurrentLayout(position) with { GroupHidden = false };
-        return new(animation?.Bytes ?? (bitmap != null ? Png(source:true) : null),animation != null,original,paths,
+        // A transformed text/color card also has a rendered bitmap. The text
+        // remains its sole source, with the transform stored in the layout.
+        return new(animation?.Bytes ?? (bitmap != null && original == null ? Png(source:true) : null),animation != null,original,paths,
             JsonSerializer.SerializeToUtf8Bytes(layout),
             marks.Length == 0 ? null : JsonSerializer.SerializeToUtf8Bytes(new InkData(marks,inkHidden)));
     }
@@ -61,11 +63,16 @@ public partial class SaveWindow
     private void RememberClosedPins(IEnumerable<PinWindow> targets)
     {
         if (closed || batchingCloses) return;
+        RememberClosedRecords(targets.Select(pin => (pin.CloseRecord(), pin.IsTemporary)));
+    }
+
+    private void RememberClosedRecords(IEnumerable<(PinWindow.ReopenData? Record, bool Temporary)> records)
+    {
         var next = closedPins.ToList();
         var temporary = sessionOnly.ToHashSet();
-        foreach (var pin in targets)
+        foreach (var (record, transient) in records)
         {
-            if (pin.CloseRecord() is not { } record) continue;
+            if (record == null) continue;
             if (!ClosedPinStore.Fits([record]))
             {
                 Report("这张贴图超过最近关闭记录限制，未加入恢复队列。");
@@ -73,7 +80,7 @@ public partial class SaveWindow
             }
             PinWindow.ValidateReopenData(record);
             next.Add(record);
-            if (pin.IsTemporary || !pinSession.RestoreSession) temporary.Add(record);
+            if (transient || !pinSession.RestoreSession) temporary.Add(record);
             while (!ClosedPinStore.Fits(next))
             {
                 temporary.Remove(next[0]);

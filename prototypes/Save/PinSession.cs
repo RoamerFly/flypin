@@ -14,6 +14,13 @@ internal sealed partial class PinWindow
     internal bool IsTemporary => ephemeral;
     internal bool HasStoredCopy => persisted;
 
+    internal void SavePendingLayout()
+    {
+        if (!persisted || exiting || !debounce.IsEnabled) return;
+        debounce.Stop();
+        SaveLayout();
+    }
+
     internal void CancelReopen()
     {
         // Only a newly created automatic copy belongs to this failed restore.
@@ -145,6 +152,12 @@ public partial class SaveWindow
             }
         }
         RestorePins();
+        // The short per-pin debounce handles a normal drag. Continuous
+        // movement must not postpone the session checkpoint indefinitely.
+        var checkpoint = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        checkpoint.Tick += (_,_) => { foreach (var pin in pins) pin.SavePendingLayout(); };
+        Closed += (_,_) => checkpoint.Stop();
+        checkpoint.Start();
     }
 
     private void ApplyPinSessionSettings(PinSessionSettings value)

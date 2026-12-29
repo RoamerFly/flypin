@@ -146,15 +146,23 @@ internal sealed partial class RegionPicker
             var initialSize=host.ClientSize;
             if (DesktopCapture.UsesPortal)
             {
-                bool Fullscreen()
+                // A Wayland presentation root can wrap the actual Window.
+                // Check the native fullscreen layout, then the owning TopLevel.
+                string Layout()=>$"{name} size={initialSize}->{host.ClientSize}, picker={picker.Bounds}, "+
+                    $"content={picker.ContentRect()}, scale={host.RenderScaling}, state={host.WindowState}, "+
+                    $"root={picker.GetPresentationSource()?.RootVisual?.GetType().Name}, "+
+                    $"owner={TopLevel.GetTopLevel(picker)==host}, visible={host.IsVisible}, "+
+                    $"screens={string.Join("/",host.Screens.All.Select(s=>s.Bounds))}";
+                try
                 {
-                    var size=PixelSize.FromSize(host.ClientSize,host.RenderScaling);
-                    return host.WindowState==WindowState.FullScreen && picker.GetPresentationSource()?.RootVisual==host &&
+                    await InkUndoCase.Until(()=>host.WindowState==WindowState.FullScreen &&
                         picker.Bounds.Size==host.ClientSize && host.Screens.All.Any(screen=>
-                            Math.Abs(screen.Bounds.Width-size.Width)<=1 && Math.Abs(screen.Bounds.Height-size.Height)<=1);
+                            Math.Abs(screen.Bounds.Width-host.ClientSize.Width*host.RenderScaling)<=1 &&
+                            Math.Abs(screen.Bounds.Height-host.ClientSize.Height*host.RenderScaling)<=1),
+                        "fullscreen picker not mapped",token);
                 }
-                await InkUndoCase.Until(Fullscreen,$"fullscreen picker not mapped, initial={initialSize}, "+
-                    $"screens={string.Join("/",host.Screens.All.Select(s=>s.Bounds))}",token);
+                catch (IOException error) { throw new IOException(error.Message+" / "+Layout(),error); }
+                Check(host.IsVisible && TopLevel.GetTopLevel(picker)==host && picker.GetPresentationSource()!=null,Layout());
             }
             host.UpdateLayout();
             Point Map(MarkPoint p)

@@ -33,18 +33,11 @@ internal sealed partial class RegionPicker
     {
         if (reviewingText || selectionToken.IsCancellationRequested) return;
         reviewingText = true;
+        ClearCaption();
         try
         {
             using var snapshot = ReadSelection(selected);
-            var result = await SaveWindow.PreviewSelectionText(owner,snapshot,selectionToken);
-            if (selectionToken.IsCancellationRequested || !owner.IsVisible || owner.Content != surface) return;
-            if (result == true) owner.Close();
-            else if (result == null)
-            {
-                regionAction!(RegionAction.Ocr);
-                confirm(selected);
-            }
-            else if (!passive) Focus();
+            await SaveWindow.PreviewSelectionText(owner,snapshot,selectionToken);
         }
         catch (OperationCanceledException) when (selectionToken.IsCancellationRequested) { }
         catch (Exception error)
@@ -52,6 +45,11 @@ internal sealed partial class RegionPicker
             layerWarning = "无法识别选区。" + error.Message;
             InvalidateVisual();
         }
-        finally { reviewingText = false; }
+        finally
+        {
+            reviewingText = false;
+            if (!selectionToken.IsCancellationRequested && owner.IsVisible && owner.Content==surface && !passive)
+                Focus();
+        }
     }
 }

@@ -1,9 +1,12 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using FlyPin.Core;
 using SkiaSharp;
@@ -17,31 +20,35 @@ public partial class SaveWindow
         get
         {
             try { return !OcrCopyPreference.Read(Portable.Data); }
-            catch (Exception) { return false; } // The direct route reports the read error and still opens a review.
+            // Only an explicit readable opt-in can end the selection.
+            catch (Exception) { return true; }
         }
     }
 
-    internal static async Task<bool?> PreviewSelectionText(Window owner, SKBitmap pixels, CancellationToken token)
+    // SelectionToolbar.Complete chooses the direct path before entering this
+    // modal. A failed preview must not re-dispatch the selection as direct OCR.
+    internal static async Task PreviewSelectionText(Window owner, SKBitmap pixels, CancellationToken token)
     {
-        if (token.IsCancellationRequested || !owner.IsVisible) return false;
-        if (!ShouldPreviewSelectionText) return null;
+        if (token.IsCancellationRequested || !owner.IsVisible) return;
         SKImage? image = null;
         bool shown = false;
         try
         {
             image = SKImage.FromBitmap(pixels) ?? throw new IOException("无法读取截图。");
             var host = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
-            var dialog = new OcrWindow(image, 0, fromSelection: true) { Archive = host?.NewArchiveTicket() };
+            var dialog = new OcrWindow(image, 0, fromSelection: true) {
+                Archive = host?.NewArchiveTicket(),
+#if CLASSIC_NATIVE
+                TextTransfer = OcrWindow.previewTransferFixture,
+#endif
+            };
             dialog.Opened += (_, _) => shown = true;
             using var registration = token.Register(() => Dispatcher.UIThread.Post(() =>
             {
                 if (dialog.IsVisible) dialog.Close();
             }));
             await dialog.ShowDialog(owner);
-            // 1.0.1 keeps the selection alive even after the user copies text.
-            return false;
         }
-        catch (Exception) { return shown || token.IsCancellationRequested ? false : null; }
         finally { if (!shown) image?.Dispose(); }
     }
 
@@ -85,6 +92,75 @@ public partial class SaveWindow
 
 internal sealed partial class OcrWindow
 {
+    // CaptureTools.cs creates 572x315. AuroraWindow.OnLoad then adds its
+    // Font.Height + 25 header, leaving the original editing area intact.
+    private const int PreviewBand = 41;
+
+    private Grid ProofreadLayout(Grid root, WrapPanel actions, WrapPanel recovery)
+    {
+        Name = "captureOcrPreview";
+        ClassicCaptureFields.Apply(this);
+        this.Bind(Window.BackgroundProperty,this.GetResourceObservable("FlyPinPanel"));
+        status.Name = "ocrBanner";
+        status.Text = Title;
+        status.FontWeight = FontWeight.Bold;
+        status.Margin = new Thickness(16,0);
+        status.TextWrapping = TextWrapping.NoWrap;
+        status.TextTrimming = TextTrimming.CharacterEllipsis;
+        status.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != TextBlock.TextProperty) return;
+            Title = status.Text ?? "识别文字";
+            ToolTip.SetTip(status, status.Text);
+        };
+        var band = new Grid { Height = PreviewBand, Children = { new AuroraSky(), status } };
+        root.RowSpacing = 0;
+        root.Children.Add(recovery);
+        editor.Name = "ocrText";
+        editor.FontSize = 12;
+        editor.Padding = new Thickness(8,6);
+        editor.CornerRadius = new CornerRadius(8);
+        editor.Bind(TextBox.BackgroundProperty,editor.GetResourceObservable("FlyPinField"));
+        editor.Bind(TextBox.ForegroundProperty,editor.GetResourceObservable("FlyPinLight"));
+        editor.Bind(TextBox.BorderBrushProperty,editor.GetResourceObservable("FlyPinEdge"));
+        // The Fluent accent class otherwise restores the OS blue treatment
+        // over the 1.0.1 SoftButton's mint background.
+        copy.Classes.Remove("accent");
+        copy.CornerRadius = new CornerRadius(11);
+        copy.Bind(Button.BackgroundProperty,copy.GetResourceObservable("FlyPinMint"));
+        copy.Bind(Button.BorderBrushProperty,copy.GetResourceObservable("FlyPinMint"));
+        copy.Bind(Button.ForegroundProperty,copy.GetResourceObservable("FlyPinAccentText"));
+        void PreviewColors()
+        {
+            if (Application.Current is not { } app) return;
+            if (app.TryGetResource("FlyPinMint", ActualThemeVariant, out var mint) && mint is IBrush brush)
+            {
+                Resources["TextControlBorderBrushFocused"] = brush;
+                copy.Resources["ButtonBackgroundPointerOver"] = brush;
+                copy.Resources["ButtonBorderBrushPointerOver"] = brush;
+            }
+            if (app.TryGetResource("FlyPinAccentText", ActualThemeVariant, out var text) && text is IBrush ink)
+                copy.Resources["ButtonForegroundPointerOver"] = ink;
+        }
+        PreviewColors();
+        ActualThemeVariantChanged += (_,_) => PreviewColors();
+        ScrollViewer.SetVerticalScrollBarVisibility(editor,ScrollBarVisibility.Auto);
+        actions.Name = "ocrBar";
+        actions.Margin = new Thickness(5,0);
+        foreach (var item in actions.Children) item.Margin = new Thickness(3,8,3,7);
+        copy.Name = "copyOcr";
+        autoCopy.Name = "ocrDirectNext";
+        autoCopy.Width = 152;
+        format.Name = "ocrFormat";
+        AutomationProperties.SetName(format, "排版");
+        format.CornerRadius = new CornerRadius(10);
+        format.Bind(ComboBox.BackgroundProperty,format.GetResourceObservable("FlyPinField"));
+        format.Bind(ComboBox.BorderBrushProperty,format.GetResourceObservable("FlyPinEdge"));
+        Opened += (_,_) => editor.Focus();
+        Grid.SetRow(root,1);
+        return new Grid { RowDefinitions = new("Auto,*"), Children = { band,root } };
+    }
+
     private readonly Button left = new() { Content = "左转 90° 重识" };
     private readonly ComboBox format = new() { ItemsSource = new[] { "保留换行", "合并成段" }, Width = 118,
         SelectedIndex = 0, VerticalAlignment = VerticalAlignment.Center };

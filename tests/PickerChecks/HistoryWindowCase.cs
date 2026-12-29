@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Media.Imaging;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using SkiaSharp;
@@ -17,7 +18,7 @@ public partial class SaveWindow
         string[] all=["open-enter","open-double","range","trash","pdf","png"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_HISTORY_WINDOW")?.Split(',') ?? all;
         string data=Path.Combine(Root,"env","data");
-        if (cases.Length==0 || cases.Except(all).Any() || Portable.Data!=data ||
+        if (cases.Length==0 || cases.Except(all.Append("appearance").Append("selection-fill")).Any() || Portable.Data!=data ||
             Directory.EnumerateFileSystemEntries(data).Any()) throw new IOException("Use a fresh history profile");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var token=limit.Token;
@@ -64,7 +65,7 @@ public partial class SaveWindow
                 search.Text="批量";
                 await Wait(()=>list.ItemCount==3 && list.SelectedIndex==0,"filter");
             }
-            await Wait(()=>list.ContainerFromIndex(0)!=null && Has(name=="open-double"?"·　复拍":"·　批量 2"),"preview");
+            await Wait(()=>list.ContainerFromIndex(0)!=null && Has(name=="open-double"?"2020-04-24  10:35:12　·":"2020-04-23  10:35:12　·"),"preview");
             var selected=(LegacyReview)list.SelectedItem!;
             using var pointer=new Pointer(666,PointerType.Mouse,true);
             void Row(int index,KeyModifiers mods=0,bool twice=false)
@@ -83,6 +84,60 @@ public partial class SaveWindow
             {
                 list.UnselectAll();
                 for(int i=2;i>=0;i--) list.SelectedItems!.Add(list.Items[i]);
+            }
+            if (name is "appearance" or "selection-fill")
+            {
+                var row=(ListBoxItem)list.ContainerFromIndex(0)!;
+                var image=dialog.GetVisualDescendants().OfType<Image>().Single(x=>x.Name=="preview");
+                var buttons=new[]{"删除…","重命名","导出 PDF…","导出 PNG…","打开截图"}.Select(s=>Action(dialog,s)).ToArray();
+                var title=row.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(x=>x.Classes.Contains("recordTitle"));
+                await Wait(()=>row.GetVisualDescendants().OfType<Image>().Any(x=>x.Source!=null),"thumbnail");
+                var theme=DesktopTheme.Index;
+                try
+                {
+                    foreach (var (w,h,scale,night) in new[]{(822,497,1d,false),(640,390,1.5,false),(640,390,2d,true)})
+                    {
+                        DesktopTheme.Apply(Application.Current!,night?FlyPin.Core.ThemePreference.DarkIndex:FlyPin.Core.ThemePreference.LightIndex);
+                        dialog.Width=w;
+                        dialog.Height=h;
+                        await Wait(()=>Math.Abs(dialog.ClientSize.Width-w)<2 && Math.Abs(dialog.ClientSize.Height-h)<2,"history client size");
+                        await Task.Delay(100,token);
+                        dialog.UpdateLayout();
+                        Point At(Visual visual)=>visual.TranslatePoint(default,dialog)!.Value;
+                        if (name=="appearance") Check(Math.Abs(row.Bounds.Height-56)<1 && Math.Abs(list.Bounds.Width-(w-28)*.35+6)<=2 &&
+                            At(image).X>=At(list).X+list.Bounds.Width && image.Source!=null &&
+                            buttons.All(b=>b.IsEffectivelyEnabled && Math.Abs(b.Bounds.Width-104)<=1/dialog.RenderScaling &&
+                                Math.Abs(b.Bounds.Height-34)<=1/dialog.RenderScaling &&
+                                At(b).X>0 && At(b).X+104<=w && At(b).Y+34<=h) &&
+                            buttons.Zip(buttons.Skip(1)).All(p=>Math.Abs(At(p.Second).X-At(p.First).X-110)<=1),
+                            $"F05-07 size={w}x{h}, scale={dialog.RenderScaling}, list={list.Bounds} row={row.Bounds} buttons={buttons[0].Bounds} actions={At(buttons[0])} to {At(buttons[4])}");
+                        using var target=new RenderTargetBitmap(PixelSize.FromSize(dialog.ClientSize,scale),new Vector(96*scale,96*scale));
+                        target.Render(dialog);
+                        var outputPath=Path.Combine(Root,$"history-{w}-{(int)(scale*100)}.png");
+                        await using (var stream=File.Create(outputPath)) target.Save(stream,new PngBitmapEncoderOptions());
+                        using var pic=SKBitmap.Decode(outputPath);
+                        SKColor Pixel(Visual v,double x,double y)=>pic.GetPixel((int)((At(v).X+x)*scale),(int)((At(v).Y+y)*scale));
+                        SKColor fill=night ? new(0xff224e48) : new(0xffc5dcd3);
+                        var panel=night ? new SKColor(0xff102e30) : new SKColor(0xffeaf4ef);
+                        var accent=night ? new SKColor(0xff7ceec0) : new SKColor(0xff14684f);
+                        var marker=Pixel(image,image.Bounds.Width*32/120,image.Bounds.Height*.5);
+                        var selectedFill=Pixel(row,6,28);
+                        var selectedText=title?.Foreground as Avalonia.Media.ISolidColorBrush;
+                        // The Fluent presenter may cover the middle of the row while
+                        // leaving the outer 6 pixels of the custom background visible.
+                        var center=Pixel(row,row.Bounds.Width*.55,28);
+                        Check(center==fill && Pixel(row,1,1)==panel && selectedFill==fill && Pixel(row,6,58+20)==panel &&
+                            selectedText?.Color.ToUInt32()==(uint)accent && Pixel(buttons[^1],10,16)==accent &&
+                            marker==SKColors.Black && Pixel(row,25,28)==SKColors.Black,
+                            $"F05-07 render {scale}x night={night} background={Pixel(row,1,1)} selection={selectedFill} center={center} "+
+                            $"title={selectedText?.Color} primary={Pixel(buttons[^1],10,16)} ink={marker} thumb={Pixel(row,25,28)}");
+                    }
+                    if (name=="selection-fill") { dialog.Close(); continue; }
+                    Row(1,OperatingSystem.IsMacOS()?KeyModifiers.Meta:KeyModifiers.Control);
+                    Check(!buttons[^1].IsEnabled && !buttons[1].IsEnabled && buttons[0].IsEnabled &&
+                        buttons[2].IsEnabled && buttons[3].IsEnabled,"F05-07 selected row input through new template");
+                }
+                finally { DesktopTheme.Apply(Application.Current!,theme); }
             }
             if (name.StartsWith("open-"))
             {
@@ -169,7 +224,7 @@ public partial class SaveWindow
                 await Wait(()=>Has("无法预览。"),"broken preview");
                 Check(!Action(dialog,"打开截图").IsEnabled,"F05-07 invalid preview disables Open");
                 list.SelectedIndex=0;
-                await Wait(()=>Has("·　批量 2") && Action(dialog,"打开截图").IsEnabled,"preview recovery");
+                await Wait(()=>Has("2020-04-23  10:35:12　·") && Action(dialog,"打开截图").IsEnabled,"preview recovery");
             }
             testHistoryPicker=null;
             dialog.Close();

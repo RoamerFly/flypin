@@ -145,14 +145,14 @@ public partial class SaveWindow
         string trash = home + "-trash";
         var bin = new Button { Content = "回收站" };
         var move = new Button { Name = "delete", Content = "删除…", IsEnabled = false };
-        var rename = new Button { Content = "重命名", IsEnabled = false };
+        var rename = new Button { Name = "rename", Content = "重命名", IsEnabled = false };
         ToolTip.SetTip(rename, "F2 重命名选中的本机记录，保留原图和复拍内容。");
-        var pdf = new Button { Content = "导出 PDF…", IsEnabled = false };
-        var export = new Button { Content = "导出 PNG…", IsEnabled = false };
+        var pdf = new Button { Name = "exportPdf", Content = "导出 PDF…", IsEnabled = false };
+        var export = new Button { Name = "export", Content = "导出 PNG…", IsEnabled = false };
         var list = new ListBox { Name = "records", SelectionMode = SelectionMode.Multiple,
             BorderThickness = new Thickness(0) };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
-        var message = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var message = new TextBlock { Name = "detail", TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         message.PropertyChanged += (_,e) => { if (e.Property == TextBlock.TextProperty) ToolTip.SetTip(message,message.Text); };
         var location = new TextBlock { TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
         list.Bind(BackgroundProperty,list.GetResourceObservable("FlyPinPanel"));
@@ -171,7 +171,7 @@ public partial class SaveWindow
         Grid.SetColumn(search,1);
         var panel = new Grid { Margin = new Thickness(17,0,17,10), RowDefinitions = new("56,*,35,40,Auto"),
             ColumnDefinitions = new("35*,65*"), ColumnSpacing = 8 };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             Children = { move,rename,pdf,export,open } };
         actions.Margin = new Thickness(0,0,4,0);
@@ -202,7 +202,7 @@ public partial class SaveWindow
         var tools = new MenuItem { Header = "更多操作 / 回收站", InputGesture = new KeyGesture(Key.M,KeyModifiers.Alt) };
         tools.Click += (_,_) => ToggleTools();
         list.ContextMenu = new ContextMenu { Items = { tools } };
-        var summary = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var summary = new TextBlock { Name = "count", Margin = new Thickness(3,0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var images = new PinHistoryPreview(list,message);
         bool exporting = false;
         window.Closing += (_, e) => { if (exporting && !closed && !e.IsProgrammatic) e.Cancel = true; };

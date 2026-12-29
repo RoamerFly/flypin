@@ -12,6 +12,7 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
     // a native handle or restores authorization from a previous process.
     internal LivePinTarget? ActiveWindow { get; init; }
     internal bool NeedsWindow { get; init; }
+    internal RetakeWindow? SavedWindow { get; init; }
 
     internal static string CurrentBackend => DesktopCapture.UsesPortal ? "portal" :
         OperatingSystem.IsMacOS() ? "mac" : OperatingSystem.IsWindows() ? "win" : "x11";
@@ -32,6 +33,7 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
             Region(Frame);
             return new PixelRect(Frame);
         }
+        if (displays.Length == 0) throw new IOException(Moved);
         if (displays.Contains(Display)) return Display;
         if (!OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal &&
             DesktopCapture.Combined(displays) == Display && Frame == Display.Size)
@@ -60,6 +62,8 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
             ActiveWindow != null || NeedsWindow ? "bound-" + Backend : Backend;
         var anchor = new XElement("Anchor", new XElement("CaptureSource", source), Box("Display", Display),
             Box("Frame", new PixelRect(Frame)), Box("Selection", Selection));
+        if (ActiveWindow != null || NeedsWindow)
+            (ActiveWindow?.Geometry ?? SavedWindow)?.Write(anchor.Element("Selection")!);
         if (Shape != null) anchor.Add(new XElement("Shape", Shape));
         else if (Frame == Display.Size && Backend is not ("portal" or "window") && ActiveWindow == null && !NeedsWindow)
             anchor.Add(Box("Area", new PixelRect(Display.X + Selection.X, Display.Y + Selection.Y,
@@ -85,13 +89,23 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
             string? shape = node.Element("Shape")?.Value;
             if (shape != null) CaptureShape.Decode(shape);
             return new(Box("Display"), Box("Frame").Size, Box("Selection"), shaped || bound ? backend[6..] : backend, shape)
-                { NeedsWindow = bound };
+                { NeedsWindow = bound, SavedWindow = bound ? RetakeWindow.Read(node.Element("Selection")!) : null };
         }
         if (node.Element("Shape") != null) throw new IOException(missing);
         // A legacy live window handle cannot be treated as a fixed desktop region.
-        if ((long?)node.Element("Handle") is not (null or 0) || DesktopCapture.UsesPortal || OperatingSystem.IsMacOS())
-            throw new IOException(missing);
+        if (DesktopCapture.UsesPortal || OperatingSystem.IsMacOS()) throw new IOException(missing);
         var area = Box("Area");
+        if ((long?)node.Element("Handle") is not (null or 0))
+        {
+            // A legacy handle is never reused. Only the relative geometry is
+            // useful when the user explicitly clicks a matching window.
+            var window = Box("Window");
+            if (area.Width < 1 || area.Height < 1 || !window.Contains(area)) throw new IOException(missing);
+            return new(window,window.Size,new(area.X-window.X,area.Y-window.Y,area.Width,area.Height),"win") {
+                NeedsWindow = true,
+                SavedWindow = new(window.Size,new(area.X-window.X,area.Y-window.Y),(uint?)node.Element("Dpi") ?? 0)
+            };
+        }
         foreach (var display in displays)
         {
             long x = (long)area.X - display.X, y = (long)area.Y - display.Y;
@@ -108,6 +122,7 @@ internal sealed record ReviewSeed(XElement Info, byte[] Baseline, PixelSize Size
 internal sealed partial class ReviewCapture(ReviewSeed? seed, ReviewAnchor? fixedArea)
 {
     internal ReviewAnchor? Fixed { get; private set; } = fixedArea;
+    internal RetakePlacement? Relocation { get; init; }
     internal ReviewAnchor? Anchor { get; private set; }
     internal byte[]? Png { get; private set; }
     internal DateTime Taken { get; private set; }
@@ -118,6 +133,9 @@ internal sealed partial class ReviewCapture(ReviewSeed? seed, ReviewAnchor? fixe
     {
         if (!window && seed != null && region.Size != seed.Size)
             throw new IOException($"请重新框选 {seed.Size.Width} × {seed.Size.Height} px 的区域，复拍尺寸需与基准一致。");
+        if (Relocation?.Window is { } expected && (liveTarget?.Selected != region ||
+            liveTarget.Geometry is not { } current || expected != current))
+            throw new IOException("窗口尺寸或缩放已变化，请重新定位复拍。");
         Taken = DateTime.Now;
         Anchor = new(window ? display : ReviewAnchor.ImageArea(display,frame), frame, region,
             window ? "window" : ReviewAnchor.CurrentBackend, shape?.Encode())

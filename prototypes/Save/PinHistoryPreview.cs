@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Controls.Presenters;
+using Avalonia.Styling;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -41,6 +44,37 @@ internal sealed class PinHistoryPreview : IDisposable
     internal PinHistoryPreview(ListBox list, TextBlock detail)
     {
         this.detail = detail;
+        // HistoryWindow.DrawRow uses a 56px row with an inset selection,
+        // independent of the platform's default ListBoxItem padding.
+        var template = new FuncControlTemplate<ListBoxItem>((box, _) =>
+        {
+            var fill = new Border { CornerRadius = new(9), Margin = new Thickness(3,2) };
+            fill.Bind(Border.BackgroundProperty,fill.GetResourceObservable("FlyPinHistorySelection"));
+            fill.Bind(Visual.IsVisibleProperty,box.GetObservable(ListBoxItem.IsSelectedProperty));
+            var content = new ContentPresenter { Name = "PART_ContentPresenter",
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
+                // Suppress the default selected/hover rectangle painted on
+                // PART_ContentPresenter over the rounded history selection.
+                Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0), Margin = new Thickness(9,0,7,0) };
+            content.Bind(ContentPresenter.ContentProperty,box.GetObservable(ContentControl.ContentProperty));
+            content.Bind(ContentPresenter.ContentTemplateProperty,box.GetObservable(ContentControl.ContentTemplateProperty));
+            var surface = new Grid { Children = { fill,content } };
+            surface.Bind(Grid.BackgroundProperty,surface.GetResourceObservable("FlyPinPanel"));
+            return surface;
+        });
+        list.Styles.Add(new Style(x=>x.OfType<ListBoxItem>()) { Setters =
+        {
+            new Setter(ListBoxItem.TemplateProperty,template),
+            new Setter(Layoutable.HeightProperty,56d),
+            new Setter(Layoutable.MarginProperty,new Thickness(0)),
+            new Setter(ListBoxItem.PaddingProperty,new Thickness(0))
+        }});
+        list.Styles.Add(new Style(x=>x.OfType<ListBoxItem>().Class(":selected").Descendant()
+            .OfType<TextBlock>().Class("recordTitle")) { Setters =
+        {
+            new Setter(TextBlock.ForegroundProperty,new DynamicResourceExtension("FlyPinMint"))
+        }});
         // During filtering and virtualization Avalonia clears the existing
         // container before assigning its next data item.
         list.ItemTemplate = new FuncDataTemplate<LegacyReview>((item,_) => item == null ? null : Row(item));
@@ -53,9 +87,10 @@ internal sealed class PinHistoryPreview : IDisposable
         string stamp = item.Captured == default ? "" : item.Captured.ToString("yyyy-MM-dd  HH:mm:ss");
         bool named = Path.GetFileName(item.Path).Contains("--") && item.Label != "自动截图";
         var label = new TextBlock { Text = named || stamp == "" ? item.Label : stamp[12..],
-            TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.Medium };
+            TextTrimming = TextTrimming.CharacterEllipsis, Classes = { "recordTitle" } };
         var date = new TextBlock { Text = named || stamp == "" ? stamp : stamp[..10], FontSize = 12,
-            Opacity = .74, TextTrimming = TextTrimming.CharacterEllipsis };
+            TextTrimming = TextTrimming.CharacterEllipsis };
+        date.Bind(TextBlock.ForegroundProperty,date.GetResourceObservable("FlyPinMuted"));
         var lines = new StackPanel { Children = { label,date }, VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
         Grid.SetColumn(lines,1);
         var thumb = new Image { Width = 60, Height = 42, Stretch = Stretch.Uniform };
@@ -113,8 +148,7 @@ internal sealed class PinHistoryPreview : IDisposable
                 var (next, size) = await item.HistoryImage(1920,1200,load.Token);
                 if (load.IsCancellationRequested) { next.Dispose(); return; }
                 view.Source = current = next;
-                detail.Text = $"{item.Captured:yyyy-MM-dd  HH:mm:ss}　·　{size.Width} × {size.Height} px" +
-                    (item.Note.Length == 0 ? "" : "　·　" + item.Note.ReplaceLineEndings(" "));
+                detail.Text = $"{item.Captured:yyyy-MM-dd  HH:mm:ss}　·　{size.Width} × {size.Height} px";
             }
             finally { reads.Release(); }
         }

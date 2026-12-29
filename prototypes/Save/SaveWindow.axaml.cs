@@ -744,7 +744,7 @@ public partial class SaveWindow : Window
                     refreshed: ordinary && cast == null && !DesktopCapture.UsesPortal ?
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
-                        ? value => snapWindow = value : null)
+                        ? value => snapWindow = value : null, relocation: review?.Relocation)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");

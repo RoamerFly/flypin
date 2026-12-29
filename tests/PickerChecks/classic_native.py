@@ -24,7 +24,20 @@ groups_35 = {
     "arrow-left": ("ink-shapes", "arrow"),
     "shape-board": ("ink-shapes", "board,prefs"),
 }
-if not set(suites) <= {*groups_35,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+groups_36 = {
+    "retake-slot": ("baseline-route", "slot"),
+    "retake-screen": ("baseline-route", "relocate"),
+    "retake-limits": ("baseline-route", "blocked,window"),
+    "ocr-edit": ("proofread-route", "shortcut,toolbar"),
+    "ocr-options": ("proofread-route", "direct,cancel,corrupt"),
+    "ocr-palette": ("proofread-route", "palette"),
+    "history-appearance": ("history-window", "appearance"),
+    "session-edit": ("pin-session-route", "close,discard,text"),
+    "session-limits": ("pin-session-route", "count,global,bytes"),
+    "session-reopen": ("pin-session-route", "legacy"),
+}
+subsets = {**groups_35, **groups_36}
+if not set(suites) <= {"pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display
@@ -36,8 +49,8 @@ failed = []
 for case in suites:
     directory = root / case
     env = dict(os.environ, FLYPIN_CHECK_INCREMENT=case)
-    if case in groups_35:
-        increment, subset = groups_35[case]
+    if case in subsets:
+        increment, subset = subsets[case]
         env["FLYPIN_CHECK_INCREMENT"] = increment
         env["FLYPIN_" + increment.upper().replace("-", "_")] = subset
     if case in ("scroll-control","scroll-view","scroll-output","scroll-return","portal-preview"):

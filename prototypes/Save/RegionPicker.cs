@@ -71,6 +71,7 @@ internal sealed partial class RegionPicker : Decorator
     {
         cursor = point;
         hasPointer = true;
+        if (relocation != null) { PreviewRetake(); return; }
         if (CanSnap && targets is { } scene && ContentRect().Contains(point))
             _ = scene.LoadControls(Pixel(point),() => {
                 if (scene == targets && CanSnap && hasPointer && anchor == null && recalled == null && IsVisible)
@@ -244,9 +245,10 @@ internal sealed partial class RegionPicker : Decorator
             if (regionAction != null && !toolbarOnRelease) hint += " · 微调时显示操作栏";
             DrawDraft(context, area);
         }
-        if (CanSnap && recalled == null && anchor == null)
+        if ((CanSnap || relocation != null) && recalled == null && anchor == null)
         {
-            hint += "\n单击吸附 · F2 切换 · " + targets!.Mode;
+            if (relocation == null) hint += "\n单击吸附 · F2 切换 · " + targets!.Mode;
+            else hint = relocation.Hint + switches;
             if (hover is PixelRect target)
             {
                 double sx = area.Width / selectionSize.Width, sy = area.Height / selectionSize.Height;
@@ -257,7 +259,8 @@ internal sealed partial class RegionPicker : Decorator
                 hint += $" · {target.Width} × {target.Height} px";
             }
         }
-        if (passive && regionAction == null) hint = "全屏中键盘留在原窗口，拖动框选，右键取消。";
+        if (passive && regionAction == null) hint = relocation == null
+            ? "全屏中键盘留在原窗口，拖动框选，右键取消。" : relocation.Hint.Replace("Esc","右键");
         if (notice != null) hint = notice;
         if (recalled is PixelRect selected)
         {
@@ -285,7 +288,7 @@ internal sealed partial class RegionPicker : Decorator
                 hint = $"{pixels.Width} × {pixels.Height} px";
             }
         }
-        if (!snapshot && Interactive && !confirmPortal)
+        if (!snapshot && Interactive && !confirmPortal && relocation == null)
         {
             DrawGuides(context, area);
             if (guideWarning) hint += "\n部分截图设置读取失败。请在设置中重新保存。";
@@ -412,6 +415,13 @@ internal sealed partial class RegionPicker : Decorator
         targets?.CancelControls();
         layerWarning = null;
         if (!ContentRect().Contains(cursor)) return;
+        if (relocation != null)
+        {
+            PreviewRetake();
+            draftPointer = e.Pointer;
+            e.Pointer.Capture(this);
+            return;
+        }
         if (custom && recalled is PixelRect current)
         {
             var at = Pixel(cursor);
@@ -457,7 +467,7 @@ internal sealed partial class RegionPicker : Decorator
         base.OnPointerEntered(e);
         TrackPointer(e);
         TrackGrip();
-        if (anchor == null && CanSnap && recalled == null) Hover(cursor);
+        if (anchor == null && (CanSnap || relocation != null) && recalled == null) Hover(cursor);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -481,7 +491,7 @@ internal sealed partial class RegionPicker : Decorator
             InvalidateVisual();
             return;
         }
-        if (anchor == null && CanSnap && recalled == null) { Hover(cursor); return; }
+        if (anchor == null && (CanSnap || relocation != null) && recalled == null) { Hover(cursor); return; }
         if (anchor == null && (mode != CaptureShapeMode.Polygon || vertices.Count == 0)) return;
         if (mode == CaptureShapeMode.Freehand) Append(cursor);
         InvalidateVisual();
@@ -512,6 +522,11 @@ internal sealed partial class RegionPicker : Decorator
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         TrackPointer(e);
+        if (relocation != null)
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left && draftPointer == e.Pointer) ChooseRetake();
+            return;
+        }
         if (e.InitialPressMouseButton == MouseButton.Middle)
         {
             if (CanChooseAction && recalled is PixelRect area && InSelection(SelectionBounds(area)) &&
@@ -610,7 +625,7 @@ internal sealed partial class RegionPicker : Decorator
         PixelRect? initial = null, bool lockRatio = false, Layers? layers = null, Action? quickSave = null,
         ReviewAnchor? confirmation = null, Action<RegionAction>? action = null, string? mediaPrompt = null,
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
-        Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null)
+        Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null)
     {
         if (mediaPrompt != null && initial == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -633,9 +648,9 @@ internal sealed partial class RegionPicker : Decorator
                 RegionToolbarSettings.Defaults),
             action != null && confirmation == null && mediaPrompt == null &&
                 Read(_ => RegionReleasePreference.ShowToolbar(), true)), revoked);
-        var targets = desktop is PixelRect source
+        var targets = desktop is PixelRect source && relocation is not { Window: null }
             ? await Task.Run(() => SnapTargets.Read(source,new(frame.Width,frame.Height),revoked,
-                settings.CaptureDetectElements), revoked) : null;
+                relocation != null || settings.CaptureDetectElements), revoked) : null;
         revoked.ThrowIfCancellationRequested();
         // The current display is only the launch monitor. A combined frame is
         // already in virtual-desktop pixels, including negative screen origins.
@@ -671,7 +686,7 @@ internal sealed partial class RegionPicker : Decorator
             targets = targets, snapPixels = pixels, regionAction = action, guides = settings,
             guideWarning = unavailable, mouseSettings = mouse, toolbar = buttons, toolbarOnRelease = showToolbar,
             physicalBounds = desktop, origin = desktop?.Position ?? default, primary = primary, layerKeyLabel = layers?.Label, selectionToken = revoked,
-            combinedDisplay = combined, mediaPrompt = mediaPrompt };
+            combinedDisplay = combined, mediaPrompt = mediaPrompt, relocation = relocation };
         if (combined)
             picker.monitorAreas = DesktopCapture.Displays(host.Screens,false).Areas.Select(m =>
                 new PixelRect(m.X-origin.X,m.Y-origin.Y,m.Width,m.Height)).ToArray();
@@ -798,6 +813,12 @@ internal sealed partial class RegionPicker : Decorator
         };
         host.KeyDown += async (_, e) => {
             if (picker.textEntry != null || picker.reviewingText) return;
+            if (relocation != null)
+            {
+                e.Handled = true;
+                if (e.Key == Key.Escape) CancelSelection();
+                return;
+            }
             if (picker.OpenMenu is { } openMenu)
             {
                 if (e.Key == Key.Escape) { e.Handled = true; openMenu.Hide(); }

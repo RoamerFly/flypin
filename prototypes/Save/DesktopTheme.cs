@@ -72,6 +72,7 @@ internal static class DesktopTheme
         Pair("FlyPinPanel",        "#EAF4EF", "#102E30");
         Pair("FlyPinLight",        "#152F2A", "#EFFAF2");
         Pair("FlyPinMint",         "#14684F", "#7CEEC0");
+        Pair("FlyPinHistorySelection", "#C5DCD3", "#224E48");
         Pair("FlyPinField",        "#FFFFFF", "#123436");
         Pair("FlyPinEdge",         "#9AB9AE", "#39635F");
         Pair("FlyPinMuted",        "#506B62", "#9DB9B2");

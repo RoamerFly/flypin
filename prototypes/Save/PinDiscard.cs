@@ -101,10 +101,18 @@ internal sealed partial class PinWindow
             layout.PausedFrame is int index && (!record.Gif || index < 0))
             throw new InvalidDataException("贴图选中项或动图帧号超出范围。");
         if (layout.Effects is not { Rotation: >= 0 and <= 3, Brightness: >= -10 and <= 10 } ||
-            record.Pixels == null && layout.Effects != default ||
+            record.Pixels == null && record.Text == null && layout.Effects != default ||
             record.Ink != null && (ink == null || record.Pixels == null || record.Gif))
             throw new InvalidDataException("贴图效果、标注与内容不匹配。");
 
+        // Card dimensions depend on the fonts available when reopened.
+        // Display checks the crop against the newly rendered text bitmap.
+        if (record.Text != null)
+        {
+            if (layout.Effects.Crop is { } textCrop && !textCrop.Fits(new PixelSize(32768,32768)))
+                throw new InvalidDataException("贴图裁剪区域超出范围。");
+            return;
+        }
         // Only consult image metadata when a layout field needs bounds. Marks
         // refer to the original bitmap, while crop coordinates follow rotation.
         if (layout.Effects.Crop == null && ink == null && layout.PausedFrame == null) return;

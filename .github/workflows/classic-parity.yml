@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.35'
+  FLYPIN_VERSION: '0.0.36'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export'
+            mac: 'retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export'
+            mac: 'retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export'
-            wayland: 'ink-path ink-text ink-badge pin-menu-list pin-menu-tools history-page-edit history-page-use history-quota history-open history-range history-export arrow-left shape-board'
+            x11: 'retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
+            wayland: 'arrow-left retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
