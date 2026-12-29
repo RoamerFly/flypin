@@ -135,6 +135,17 @@ public partial class SaveWindow
 
 internal sealed partial class BarcodeWindow
 {
+    private bool WorkbenchFooterAligned()
+    {
+        // At 125% the 10 DIP inset is a half pixel. Check the inset and the
+        // button's own grid edge separately so nested rounding cannot add up.
+        if (copy.Parent is not Grid body || body.Margin != new Thickness(10) ||
+            body.TranslatePoint(default,this) is not { } origin) return false;
+        bool SameEdge(double a,double b) => Math.Abs(a-b)*RenderScaling <= 1.01;
+        return SameEdge(origin.Y+body.Bounds.Height,ClientSize.Height-10) &&
+            SameEdge(copy.Bounds.Bottom,body.Bounds.Height);
+    }
+
     internal async Task CheckBarcodeLook(bool pin,CancellationToken token)
     {
         await InkUndoCase.Until(()=>reading.IsCompleted && copy.IsEffectivelyVisible &&
@@ -148,7 +159,7 @@ internal sealed partial class BarcodeWindow
         if (!pin)
         {
             Evidence.Check(Primary(copy) && CloseTo(mode.Bounds.Height,34) && CloseTo(status.Bounds.Height,25) &&
-                CloseTo(PositionOf(copy).Y+copy.Bounds.Height,ClientSize.Height-10),
+                WorkbenchFooterAligned(),
                 $"F07-18 themed footer {copy.Background}, mode {mode.Bounds.Size}, format {status.Bounds.Size}, {ClientSize}");
             await Evidence.Snap(this,"look-workbench");
             return;
@@ -198,8 +209,8 @@ internal sealed partial class BarcodeWindow
                 status.Text == (found ? "QR_CODE" : "未识别到匹配的二维码或条码") &&
                 !prompt.IsVisible && !dismiss.IsVisible && copy.IsEffectivelyVisible && (string?)copy.Content == "复制内容" &&
                 Math.Abs(copy.Bounds.Height-38) < 1.1 && Math.Abs(copy.Bounds.Width-ClientSize.Width+20) < 1.1 &&
-                Math.Abs(point.Y+copy.Bounds.Height-ClientSize.Height+10) < 1.1,
-                $"F07-18 {action} workbench format, text and bottom button {copy.Bounds.Size} at {point} in {ClientSize}, window {Width}x{Height}, {Title}, {status.Text}");
+                WorkbenchFooterAligned(),
+                $"F07-18 {action} workbench format, text and bottom button {copy.Bounds.Size} at {point} in {ClientSize}, body {(copy.Parent as Grid)?.Bounds}, local {copy.Bounds}, mode {mode.TranslatePoint(default,this)}, scale {RenderScaling}, window {Width}x{Height}, {Title}, {status.Text}");
             if (!found) return;
             await Evidence.Snap(this,"barcode-workbench");
             copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
