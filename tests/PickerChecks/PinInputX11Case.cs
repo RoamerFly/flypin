@@ -81,38 +81,62 @@ public partial class SaveWindow
             receiver.Show();
             await Wait(() => receiver.IsActive && cells.Children.All(b => b.Bounds.Width >= 320),"receiver layout");
             var at = cells.Children.Select(Middle).ToArray();
+            var pair = new PinWindow[2];
             for (int i = 0; i < 2; i++)
             {
                 using var pixels = new SKBitmap(250,160,SKColorType.Bgra8888,SKAlphaType.Premul);
                 pixels.Erase(i == 0 ? SKColors.Teal : SKColors.Coral);
                 PinSelection(pixels,new PixelRect(at[i].X-125,at[i].Y-80,250,160),[],null);
                 int slot = i;
-                var pin = pins[i];
+                var pin = pair[i] = pins.Single(p => i == 0 || p != pair[0]);
                 pin.ApplyPreferences(pinSession with { PinOpacity = i == 0 ? 74 : 35 });
+                // Ordinary left presses on an unlocked pin start a native WM
+                // drag. Use the real lock command to isolate click routing from
+                // Openbox's pending move when the pointer travels to the peer.
+                InkUndoCase.KeyPress(pin,Key.L);
                 pin.AddHandler(InputElement.PointerPressedEvent,(_,e) =>
                 {
                     if (e.GetCurrentPoint(pin).Properties.IsLeftButtonPressed) over[slot]++;
                 },RoutingStrategies.Tunnel);
             }
-            var first = pins[0];
-            var second = pins[1];
-            bool Above(int i) => pins[i].IsVisible && Area(pins[i]).Contains(at[i]) &&
-                !Area(pins[1-i]).Contains(at[i]) && Area(cells.Children[i]).Contains(at[i]) &&
-                DesktopCapture.FixtureAbove(pins[i],receiver,at[i]);
+            var first = pair[0];
+            var second = pair[1];
+            // FixtureAbove uses _NET_CLIENT_LIST_STACKING, independent of
+            // ShapeInput. A lowered window must never count as pass-through.
+            bool Stacked(int i) => DesktopCapture.FixtureAbove(pair[i],receiver,at[i]);
+            bool Above(int i) => pair[i].IsVisible && Area(pair[i]).Contains(at[i]) &&
+                !Area(pair[1-i]).Contains(at[i]) && Area(cells.Children[i]).Contains(at[i]) && Stacked(i);
             await Wait(() => Above(0) && Above(1),"two pins stacked above separate buttons");
+            await Task.Delay(130,token);
             var positions = (first.Position,second.Position);
             bool Stationary() => positions == (first.Position,second.Position);
             string Counts() => $"pin={over[0]},{over[1]} receiver={under[0]},{under[1]}";
+            string Details(int i) => $"{Counts()} original={positions} now=({first.Position};{second.Position}) "+
+                $"target={at[i]} client={Area(pair[i])} peer={Area(pair[1-i])} button={Area(cells.Children[i])} "+
+                $"visible={pair[i].IsVisible} topmost={pair[i].Topmost} stacked={Stacked(i)} "+
+                $"input={pair[i].IsHitTestVisible} listIndex={pins.IndexOf(pair[i])}";
+            async Task CheckPlacement(int i,string phase)
+            {
+                // Openbox announces activation and restacking separately. Wait
+                // only for geometry and stack data, never repeat the click.
+                for (int n=0; n<20 && (!Stationary() || !Above(i)); n++) await Task.Delay(25,token);
+                if (Stationary() && Above(i)) return;
+                var error = $"F04-15 {phase} placement: "+Details(i);
+                Trace(error);
+                throw new IOException(error);
+            }
             async Task Hit(int i,bool pass,string step)
             {
-                if (!Stationary() || !Above(i)) throw new IOException("Fixture moved before "+step);
+                await CheckPlacement(i,"before "+step);
                 int total = over.Sum()+under.Sum();
                 var expected = pass ? under : over;
                 int next = expected[i]+1;
-                Trace($"{step} at {at[i]} before {Counts()}");
+                Trace($"{step} before {Details(i)}");
                 await Pointer(at[i],true);
-                await Wait(() => over.Sum()+under.Sum() > total,"No X11 click delivered: "+step+" "+Counts());
-                Check(expected[i] == next && over.Sum()+under.Sum() == total+1 && Stationary() && Above(i),
+                Trace($"{step} after {Details(i)}");
+                await Wait(() => over.Sum()+under.Sum() > total,"No X11 click delivered: "+step+" "+Details(i));
+                await CheckPlacement(i,"after "+step);
+                Check(expected[i] == next && over.Sum()+under.Sum() == total+1,
                     $"F04-15 XTEST {step} at {at[i]} {Counts()}");
             }
             await Hit(0,false,"left initially");
@@ -131,9 +155,15 @@ public partial class SaveWindow
             Button? Exit() => Bar(first)?.GetVisualDescendants().OfType<Button>()
                 .SingleOrDefault(b => b.Content as string == "退出鼠标穿透");
             await Wait(() => Exit() is { Bounds.Width: > 0 } && Bar(second) == null,"natural X11 edge hover");
-            var done = Exit()!;
+            // Leave the pointer at the edge until the timer has placed the
+            // mapped bar. Then verify hover on its button before pressing it.
+            await Task.Delay(160,token);
+            var done = Exit() ?? throw new IOException("Exit bar did not remain at hovered edge: "+Details(0));
             var target = Middle(done);
-            Trace($"hover bar {Bar(first)!.Position} exit button {target}");
+            Trace($"hover bar {Area(Bar(first)!)} exit button {Area(done)} target {target}");
+            await Pointer(target,false);
+            await Wait(() => Bar(first)?.IsPointerOver == true && done.IsPointerOver && Area(done).Contains(target),
+                "X11 pointer did not reach exit button at "+target);
             await Pointer(target,true);
             await Wait(() => first.IsHitTestVisible && Bar(first) == null,"physical click on edge exit");
             Check(first.Opacity == .74 && second.Opacity == .35 && !second.IsHitTestVisible && Stationary(),
