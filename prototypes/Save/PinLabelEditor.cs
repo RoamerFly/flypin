@@ -36,40 +36,57 @@ internal sealed partial class PinWindow
         else EditLabel(mark,-1);
     }
 
+    private static Window EditLabelPrompt(PinMark mark)
+    {
+        var dialog=new Window {
+            Title=mark.Tool==PinTool.Watermark ? "编辑水印" : "编辑文字",
+            Width=410, Height=220, MinWidth=300, MinHeight=190, Topmost=true,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner
+        };
+        var input=new TextBox { AcceptsReturn=true,MaxLength=2048, TextWrapping=TextWrapping.NoWrap,
+            Text=mark.Label!.Text, FontSize=17 };
+        SaveWindow.ConfigureEditor(input);
+        var ok=new Button { Content="确定" };
+        var cancel=new Button { Content="取消" };
+        input.TextChanged+=(_,_)=>ok.IsEnabled=!string.IsNullOrWhiteSpace(input.Text);
+        ok.Click+=(_,_)=>dialog.Close(input.Text);
+        cancel.Click+=(_,_)=>dialog.Close();
+        dialog.AddHandler(KeyDownEvent,(_,e)=>{
+            if (SaveWindow.IsCompositionKey(e)) return;
+            if (e.Key==Key.Escape) { e.Handled=true; dialog.Close(); }
+            else if (e.Key==Key.Enter && (e.KeyModifiers & (KeyModifiers.Control|KeyModifiers.Meta))!=0 && ok.IsEnabled)
+                { e.Handled=true; dialog.Close(input.Text); }
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        var actions=new StackPanel { Orientation=Orientation.Horizontal,Spacing=10,
+            HorizontalAlignment=HorizontalAlignment.Right,Children={
+                new TextBlock { Text="Ctrl + Enter 确定",VerticalAlignment=VerticalAlignment.Center },cancel,ok } };
+        var layout=new Grid { RowDefinitions=new RowDefinitions("*,Auto"),Margin=new Thickness(15),RowSpacing=12 };
+        Grid.SetRow(actions,1);
+        layout.Children.Add(input);
+        layout.Children.Add(actions);
+        dialog.Content=layout;
+        dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
+        return dialog;
+    }
+
     private async void EditLabel(PinMark mark,int index)
     {
         var before=marks;
         try
         {
-            var dialog=new Window {
-                Title=mark.Tool==PinTool.Watermark ? "编辑水印" : "编辑文字",
-                Width=410, Height=220, MinWidth=300, MinHeight=190, Topmost=true,
-                WindowStartupLocation=WindowStartupLocation.CenterOwner
-            };
-            var input=new TextBox { AcceptsReturn=true,MaxLength=2048, TextWrapping=TextWrapping.NoWrap,
-                Text=index<0 ? "" : mark.Label!.Text, FontSize=17 };
-            var ok=new Button { Content="确定", IsEnabled=index>=0 };
-            var cancel=new Button { Content="取消" };
-            input.TextChanged+=(_,_)=>ok.IsEnabled=!string.IsNullOrWhiteSpace(input.Text);
-            ok.Click+=(_,_)=>dialog.Close(input.Text);
-            cancel.Click+=(_,_)=>dialog.Close();
-            dialog.AddHandler(KeyDownEvent,(_,e)=>{
-                if (e.Key==Key.Escape) { e.Handled=true; dialog.Close(); }
-                else if (e.Key==Key.Enter && (e.KeyModifiers & (KeyModifiers.Control|KeyModifiers.Meta))!=0 && ok.IsEnabled)
-                    { e.Handled=true; dialog.Close(input.Text); }
-            },Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            var actions=new StackPanel { Orientation=Orientation.Horizontal,Spacing=10,
-                HorizontalAlignment=HorizontalAlignment.Right,Children={
-                    new TextBlock { Text="Ctrl + Enter 确定",VerticalAlignment=VerticalAlignment.Center },cancel,ok } };
-            var layout=new Grid { RowDefinitions=new RowDefinitions("*,Auto"),Margin=new Thickness(15),RowSpacing=12 };
-            Grid.SetRow(actions,1);
-            layout.Children.Add(input);
-            layout.Children.Add(actions);
-            dialog.Content=layout;
-            dialog.Opened+=(_,_)=>{ input.Focus(); input.SelectAll(); };
             if (!editingForSave) palette!.IsOpen=false;
             var host = editingForSave ? Owner as SaveWindow : SessionOwner;
-            string? text = host != null ? await host.ShowCapturableDialog<string?>(dialog, this) : await dialog.ShowDialog<string?>(this);
+            Task<T> ShowLabel<T>(Window dialog) => host != null
+                ? host.ShowCapturableDialog<T>(dialog,this) : dialog.ShowDialog<T>(this);
+            string? text;
+            if (index<0)
+            {
+                var input=new TextBox();
+                var dialog=SaveWindow.AnnotationPrompt(input,mark.Tool==PinTool.Watermark);
+                dialog.Topmost=Topmost;
+                text=await ShowLabel<bool>(dialog) ? input.Text : null;
+            }
+            else text=await ShowLabel<string?>(EditLabelPrompt(mark));
             if (!IsVisible || marks!=before) return;
             if (!editingForSave) palette!.IsOpen=true;
             Activate();

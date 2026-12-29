@@ -115,9 +115,10 @@ public partial class SaveWindow
         ClassicCaptureFields.Apply(window);
         var search = new TextBox { Name = "search", MaxLength = 128, Height = 32, CornerRadius = new(9),
             Padding = new Thickness(9,3), VerticalContentAlignment = VerticalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(search,"搜索日期、时间或名称");
         search.Bind(BackgroundProperty,search.GetResourceObservable("FlyPinField"));
         search.Bind(BorderBrushProperty,search.GetResourceObservable("FlyPinEdge"));
-        ToolTip.SetTip(search, "支持日期、时间、名称或备注。按 Ctrl+F 重新搜索。");
+        ToolTip.SetTip(search, $"支持日期、时间、名称或备注。按 {DesktopKeys.Label}+F 重新搜索。");
         ConfigureEditor(search);
         string home = Path.Combine(Portable.Data, "history");
         var browse = new Button { Content = "选择历史目录" };
@@ -337,6 +338,9 @@ public partial class SaveWindow
         rename.Click += async (_, _) => await RenameSelected();
         window.AddHandler(InputElement.KeyDownEvent, async (_, e) =>
         {
+            // The window sees tunneled keys before the search box. Keep the
+            // first Enter/Escape with the user's pending composition.
+            if (IsCompositionKey(e)) return;
             if (e.Key == Key.M && e.KeyModifiers == KeyModifiers.Alt)
             { e.Handled = true; ToggleTools(); return; }
             if (e.Key == Key.Escape)

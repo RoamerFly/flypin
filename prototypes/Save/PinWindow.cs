@@ -70,7 +70,7 @@ internal sealed partial class PinWindow : Window
         Background = Brushes.Transparent;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         WindowStartupLocation = WindowStartupLocation.Manual;
-        var copy = new MenuItem { Header = "复制当前图像", InputGesture = new KeyGesture(Key.C, KeyModifiers.Control) };
+        var copy = new MenuItem { Header = "复制当前图像", InputGesture = new KeyGesture(Key.C, DesktopKeys.Primary) };
         copy.Click += (_, _) => Copy();
         pass.Click += (_, _) => PassThrough();
         close.Click += (_, _) => Close();
@@ -79,7 +79,7 @@ internal sealed partial class PinWindow : Window
         var menu = new List<MenuItem>();
         var more = new MenuItem { Header = "更多操作" };
         var recognize = new MenuItem { Header = "文字", InputGesture = new KeyGesture(Key.C, KeyModifiers.Shift) };
-        var translate = new MenuItem { Header = "翻译", InputGesture = new KeyGesture(Key.Q, KeyModifiers.Control) };
+        var translate = new MenuItem { Header = "翻译", InputGesture = new KeyGesture(Key.Q, DesktopKeys.Primary) };
         Control body;
         if (text != null)
         {
@@ -126,7 +126,7 @@ internal sealed partial class PinWindow : Window
             };
             read.Items.Add(barcode);
             menu.AddRange([read,translate,translationTarget]);
-            stopLive.Click+=(_,_)=>StopLive();
+            stopLive.Click+=(_,_)=>FreezeLive();
             focusSource.Click+=(_,_)=>FocusSource();
             menu.Add(stopLive);
             if (animation != null) SetUpPlayback(menu);
@@ -198,7 +198,8 @@ internal sealed partial class PinWindow : Window
         if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
             AddHandler(KeyDownEvent, (_,e) =>
             {
-                if (bitmap == null || paths != null || editingForSave || Editing || cropping != null ||
+                if (bitmap == null || paths != null || editingForSave || pen != null || cropping != null ||
+                    e.Source is TextBox or NumericUpDown or ComboBox ||
                     view.ContextMenu?.IsOpen == true || e.KeyModifiers != KeyModifiers.None ||
                     e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down)) return;
                 e.Handled = AppearanceKey(e);
@@ -224,7 +225,7 @@ internal sealed partial class PinWindow : Window
                 e.Handled=true;
                 ManageGroups?.Invoke();
             }
-            else if (IsLive && e.Key==Key.F) { StopLive(); e.Handled=true; }
+            else if (IsLive && e.Key==Key.F) { FreezeLive(); e.Handled=true; }
             else if (paths == null && (original == null || e.Key!=Key.E) && e.Key is Key.S or Key.O or Key.E &&
                 e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt))
             {
@@ -333,10 +334,12 @@ internal sealed partial class PinWindow : Window
         var area = screen.WorkingArea.Intersect(bounds);
         if (area.Width <= 0 || area.Height <= 0) area = bounds;
         double fit = Math.Min(area.Width / (double)SnapshotSize.Width, area.Height / (double)SnapshotSize.Height);
+        if (OperatingSystem.IsMacOS()) fit *= screen.Scaling;
         ResizeTo(documentZoom is double scale ? Math.Min(scale,fit/screen.Scaling) : Math.Min(1, fit * .85) / screen.Scaling);
         documentZoom = null;
-        int dx = Math.Max(0, (int)(area.Width - Width * screen.Scaling));
-        int dy = Math.Max(0, (int)(area.Height - Height * screen.Scaling));
+        double desktopScale = MacPointer.DesktopScale(screen.Scaling);
+        int dx = Math.Max(0, (int)(area.Width - Width * desktopScale));
+        int dy = Math.Max(0, (int)(area.Height - Height * desktopScale));
         Position = new PixelPoint(area.X + Math.Min(dx, dx/2 + 24*(index % 6)),
                                   area.Y + Math.Min(dy, dy/2 + 24*(index % 6)));
     }
@@ -344,9 +347,10 @@ internal sealed partial class PinWindow : Window
     private bool Reachable(PixelRect area, PixelPoint point)
     {
         // Only the image, not its translucent surround, can be dragged.
-        int inset = InsetPixels(RenderScaling);
-        var size = new PixelSize(Math.Max(1,(int)Math.Round(Width*RenderScaling)-2*inset),
-            Math.Max(1,(int)Math.Round(Height*RenderScaling)-2*inset));
+        double desktopScale = MacPointer.DesktopScale(RenderScaling);
+        int inset = InsetPixels(desktopScale);
+        var size = new PixelSize(Math.Max(1,(int)Math.Round(Width*desktopScale)-2*inset),
+            Math.Max(1,(int)Math.Round(Height*desktopScale)-2*inset));
         var visible = area.Intersect(new PixelRect(new PixelPoint(point.X+inset,point.Y+inset),size));
         return visible.Width >= Math.Min(16, size.Width) && visible.Height >= Math.Min(16, size.Height);
     }
@@ -414,7 +418,18 @@ internal sealed partial class PinWindow : Window
                 report("贴图位置记录损坏，已在主屏恢复图片。");
             }
         }
-        if (!GroupHidden) Show();
+        if (OperatingSystem.IsMacOS())
+        {
+            UpdateMacPinSpaces();
+            Opened += (_,_) => UpdateMacPinSpaces();
+        }
+        if (!GroupHidden)
+        {
+            bool passive = OperatingSystem.IsMacOS() && ShowActivated && ForegroundFullscreen.KeepFocus();
+            if (passive) ShowActivated = false;
+            try { Show(); }
+            finally { if (passive) ShowActivated = true; }
+        }
         if (initialSelection is { } selectedBounds)
         {
             PositionSelection(selectedBounds, RenderScaling);
@@ -473,7 +488,7 @@ internal sealed partial class PinWindow : Window
         throughPreference = true;
         SaveLayout();
         StartExitBar();
-        report(DesktopCapture.UsesPortal ? "已开启鼠标穿透。可从托盘菜单或工作台的贴图组（Ctrl+G）退出。" :
+        report(DesktopCapture.UsesPortal ? "已开启鼠标穿透。可从贴图边缘按钮、托盘菜单或工作台的贴图组（Ctrl+G）退出。" :
             "已开启鼠标穿透。使用贴图边缘按钮或托盘菜单退出。");
     }
 
@@ -764,7 +779,20 @@ public partial class SaveWindow
     private async Task PasteFromClipboard(string? testDirectory = null)
     {
         var clipboard = Clipboard ?? throw new IOException("无法连接剪贴板。");
-        var items = (await clipboard.TryGetFilesAsync())?.ToArray();
+        // Read all advertised formats from one transfer. A new copy in another
+        // application must not mix its text with the previous item's file list.
+        using var transfer = await clipboard.TryGetDataAsync();
+        if (transfer == null)
+        {
+            if (!closed) Report("请先复制图片、文字或文件。");
+            return;
+        }
+        await PasteFromTransfer(transfer,testDirectory);
+    }
+
+    private async Task PasteFromTransfer(IAsyncDataTransfer transfer,string? testDirectory = null)
+    {
+        var items = (await transfer.TryGetFilesAsync())?.ToArray();
         string[]? paths = null;
         if (items is { Length: > 0 })
         {
@@ -775,8 +803,8 @@ public partial class SaveWindow
             }
             finally { foreach (var item in items) item.Dispose(); }
         }
-        await PastePinContent(paths,async ()=>await clipboard.TryGetBitmapAsync(),
-            async ()=>await clipboard.TryGetTextAsync(),testDirectory);
+        await PastePinContent(paths,async ()=>await transfer.TryGetBitmapAsync(),
+            async ()=>await transfer.TryGetTextAsync(),testDirectory);
     }
 
     // Read lower-priority clipboard formats lazily. File managers often
@@ -805,7 +833,7 @@ public partial class SaveWindow
             if (closed) return;
             if (string.IsNullOrEmpty(text)) { Report("请先复制图片、文字或文件。"); return; }
             AddPin(new PinWindow(text, Report));
-            Report("已贴出剪贴板内容。按 Ctrl+C 可复制原文，右键可复制图像。");
+            Report($"已贴出剪贴板内容。按 {DesktopKeys.Label}+C 可复制原文，右键可复制图像。");
             return;
         }
         try
@@ -850,8 +878,9 @@ public partial class SaveWindow
             if (screen == null) return;
             var area = screen.WorkingArea;
             int dx = (added % 8) * 28;
-            int maxX = Math.Max(area.X,area.Right-(int)Math.Ceiling(pin.Width*screen.Scaling));
-            int maxY = Math.Max(area.Y,area.Bottom-(int)Math.Ceiling(pin.Height*screen.Scaling));
+            double desktopScale = MacPointer.DesktopScale(screen.Scaling);
+            int maxX = Math.Max(area.X,area.Right-(int)Math.Ceiling(pin.Width*desktopScale));
+            int maxY = Math.Max(area.Y,area.Bottom-(int)Math.Ceiling(pin.Height*desktopScale));
             pin.Position = new PixelPoint(Math.Clamp(anchor.Value.X+dx,area.X,maxX),Math.Clamp(anchor.Value.Y+dx,area.Y,maxY));
         }
         foreach (var path in paths)

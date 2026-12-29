@@ -6,6 +6,9 @@ using System.Xml;
 using System.Xml.Linq;
 using FlyPin.Core;
 using Microsoft.Win32;
+#if CLASSIC_NATIVE
+using Registry = FlyPin.Desktop.RegistrationFixture;
+#endif
 
 namespace FlyPin.Desktop;
 
@@ -19,7 +22,7 @@ internal static class FileManagerIntegration
         try
         {
             if (OperatingSystem.IsMacOS())
-                return MacDeclaresImages() ? (true, MacNotice) : (false, "请使用支持图片打开方式的 FlyPin.app。");
+                return MacDeclaresTypes() ? (true, MacNotice) : (false, "请使用支持图片打开方式的 FlyPin.app。");
             // This is an optional image-only pin command. A distribution's
             // general handler also opens videos and documents; leave it intact.
             bool registered = Registration(null);
@@ -34,10 +37,32 @@ internal static class FileManagerIntegration
 
     internal static void Set(bool enabled) => Registration(enabled);
 
+    internal static (bool Enabled, string? Unavailable) ReadDocuments()
+    {
+        if (OperatingSystem.IsMacOS())
+            return (MacDeclaresTypes(documents:true), "由 Finder 根据应用包管理，可从“打开方式”选择 FlyPin。");
+        if (OperatingSystem.IsLinux() && LoginStartup.Executable is "/opt/flypin/FlyPin.Save" or "/usr/bin/flypin")
+        {
+            const string desktop = "/usr/share/applications/flypin.desktop";
+            bool registered = File.Exists(desktop) && File.ReadLines(desktop).Any(line =>
+                line.StartsWith("MimeType=",StringComparison.Ordinal) &&
+                new[] { "application/x-flypin", "video/mp4", "video/webm" }.All(line[9..].Split(';').Contains));
+            return (registered, "由系统安装包管理截图记录和视频的打开方式。");
+        }
+        return (Documents(null),null);
+    }
+
     internal static bool Documents(bool? enabled)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            var launcher = LoginStartup.Executable;
+            if (launcher == null || Path.GetFileName(launcher) == "dotnet")
+                throw new IOException("请使用安装版或便携版设置打开方式。");
+            return Linux(launcher,enabled,documents:true);
+        }
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        string exe = Environment.ProcessPath ?? throw new IOException("无法确定 FlyPin 程序路径。");
+        string exe = LoginStartup.Executable ?? throw new IOException("无法确定 FlyPin 程序路径。");
         if (Path.GetFileName(exe).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
             throw new IOException("请使用安装版或便携版设置打开方式。");
         const string path = @"Software\Classes";
@@ -45,19 +70,26 @@ internal static class FileManagerIntegration
             Registry.CurrentUser.OpenSubKey(path, writable: enabled == false);
         if (classes == null) return false;
         bool registered = WindowsDocumentRegistration.Apply(classes, exe, enabled);
-        if (enabled != null) SHChangeNotify(0x08000000, 0, 0, 0);
+        if (enabled != null) NotifyChanges();
         return registered;
     }
 
     private static bool Registration(bool? enabled)
     {
         if (OperatingSystem.IsMacOS()) throw new NotSupportedException(MacNotice);
-        string exe = Environment.ProcessPath ?? throw new IOException("无法确定 FlyPin 程序路径。");
+        string exe = LoginStartup.Executable ?? throw new IOException("无法确定 FlyPin 程序路径。");
         if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             throw new IOException("请使用 FlyPin 应用设置文件管理器入口。");
         if (OperatingSystem.IsWindows()) return Windows(exe, enabled);
         if (OperatingSystem.IsLinux()) return Linux(exe, enabled);
         throw new NotSupportedException("当前系统暂不支持文件管理器入口。");
+    }
+
+    private static void NotifyChanges()
+    {
+#if !CLASSIC_NATIVE
+        SHChangeNotify(0x08000000, 0, 0, 0); // SHCNE_ASSOCCHANGED
+#endif
     }
 
     [DllImport("shell32.dll")]
@@ -69,12 +101,29 @@ internal static class FileManagerIntegration
         string expected = FileAction.Windows(exe, pin: true);
         string icon = $"\"{exe}\",0";
         const string key = FileAction.WindowsKey;
+        static bool Match(RegistryKey root, string name, string value) =>
+            string.Equals(root.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
+                value, StringComparison.OrdinalIgnoreCase) && root.GetValueKind(name) == RegistryValueKind.String;
+
+        // 1.0.1 registered one verb per extension without an Owner value.
+        // Check every field before removing any of them, even on a mixed upgrade.
+        var previous = new List<string>();
+        foreach (string extension in new[] { ".jpg", ".jpeg", ".bmp", ".png", ".gif", ".tif", ".tiff", ".ico" })
+        {
+            string path = @"Software\Classes\SystemFileAssociations\" + extension + @"\shell\FlyPin.PinImage";
+            using var verb = Registry.CurrentUser.OpenSubKey(path);
+            if (verb == null) continue;
+            using var command = verb.OpenSubKey("command");
+            if (verb.ValueCount != 3 || verb.SubKeyCount != 1 ||
+                !Match(verb, "", FileAction.WindowsLabel) || !Match(verb, "Icon", icon) ||
+                !Match(verb, "MultiSelectModel", "Single") || command == null ||
+                command.ValueCount != 1 || command.SubKeyCount != 0 || !Match(command, "", expected))
+                throw new IOException(Conflict);
+            previous.Add(path);
+        }
         using var existing = Registry.CurrentUser.OpenSubKey(key, writable: enabled == false);
         if (existing != null)
         {
-            static bool Match(RegistryKey root, string name, string value) =>
-                string.Equals(root.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
-                    value, StringComparison.OrdinalIgnoreCase) && root.GetValueKind(name) == RegistryValueKind.String;
             using (var command = existing.OpenSubKey("command"))
             {
                 if (existing.ValueCount != 4 || existing.SubKeyCount != 1 ||
@@ -85,9 +134,21 @@ internal static class FileManagerIntegration
                       Match(existing, "", FileAction.PreviousWindowsLabel) && Match(command, "", FileAction.Windows(exe))))
                     throw new IOException(Conflict);
             }
+        }
+        if (existing != null || previous.Count > 0)
+        {
             if (enabled != false) return true;
-            existing.DeleteSubKey("command");
-            Registry.CurrentUser.DeleteSubKey(key);
+            foreach (string path in previous)
+            {
+                using (var owned = Registry.CurrentUser.OpenSubKey(path, writable: true))
+                    owned?.DeleteSubKey("command");
+                Registry.CurrentUser.DeleteSubKey(path);
+            }
+            if (existing != null)
+            {
+                existing.DeleteSubKey("command");
+                Registry.CurrentUser.DeleteSubKey(key);
+            }
         }
         else
         {
@@ -113,12 +174,12 @@ internal static class FileManagerIntegration
                 throw;
             }
         }
-        SHChangeNotify(0x08000000, 0, 0, 0); // SHCNE_ASSOCCHANGED
+        NotifyChanges();
         return enabled == true;
     }
 
     [SupportedOSPlatform("linux")]
-    private static bool Linux(string exe, bool? enabled)
+    private static bool Linux(string exe, bool? enabled, bool documents = false)
     {
         string? mount = Environment.GetEnvironmentVariable("APPDIR");
         if (!string.IsNullOrEmpty(mount) && Path.IsPathFullyQualified(mount) &&
@@ -142,20 +203,66 @@ internal static class FileManagerIntegration
             data = Path.Combine(home, ".local", "share");
         }
         string folder = Path.Combine(data, "applications");
-        var entry = new FileInfo(Path.Combine(folder, FileAction.DesktopName));
-        byte[] contents = Encoding.UTF8.GetBytes(FileAction.Linux(exe, pin: true));
+        if (documents) return LinuxDocuments(exe,data,folder,enabled);
+        bool result = SetLinuxEntry(Path.Combine(folder, FileAction.DesktopName), enabled,
+            FileAction.Linux(exe, pin:true), FileAction.Linux(exe,legacy:true), FileAction.Linux(exe));
+        if (enabled != null) RefreshLinux("/usr/bin/update-desktop-database",folder);
+        return result;
+    }
+
+    // The image pin command and the document viewer are separate choices.
+    // Only register the .flypin suffix, never a handler for arbitrary ZIPs.
+    [SupportedOSPlatform("linux")]
+    private static bool LinuxDocuments(string exe,string data,string folder,bool? enabled)
+    {
+        var command = FileAction.LinuxDocuments(exe);
+        var entry = Path.Combine(folder,FileAction.DocumentsName);
+        var mime = Path.Combine(data,"mime");
+        var description = Path.Combine(mime,"packages","app.flypin.desktop.open-document.xml");
+        const string definition = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+              <mime-type type="application/x-flypin">
+                <comment>FlyPin screenshot</comment>
+                <comment xml:lang="zh_CN">FlyPin 截图记录</comment>
+                <sub-class-of type="application/zip"/>
+                <glob pattern="*.flypin"/>
+              </mime-type>
+            </mime-info>
+            """;
+        bool registered = SetLinuxEntry(entry,null,command);
+        bool declared = SetLinuxEntry(description,null,definition);
+        if (enabled == null) return registered;
+        if (enabled == registered && registered == declared) return registered;
+        if (!registered && !enabled.Value) return false;
+        SetLinuxEntry(description,enabled,definition);
+        try { SetLinuxEntry(entry,enabled,command); }
+        catch
+        {
+            if (declared != enabled) SetLinuxEntry(description,declared,definition);
+            throw;
+        }
+        // GIO may rely on these caches. Leave mimeapps.list and defaults alone.
+        RefreshLinux("/usr/bin/update-mime-database",mime);
+        RefreshLinux("/usr/bin/update-desktop-database",folder);
+        return enabled.Value;
+    }
+
+    [SupportedOSPlatform("linux")]
+    private static bool SetLinuxEntry(string path,bool? enabled,string text,params string[] older)
+    {
+        var entry = new FileInfo(path);
+        string folder = entry.DirectoryName!;
+        byte[] contents = Encoding.UTF8.GetBytes(text);
         if (entry.LinkTarget != null || Directory.Exists(entry.FullName)) throw new IOException(Conflict);
         if (entry.Exists)
         {
-            // Recognize the old single-file command for this binary only.
-            // An edited entry or a different installation still owns its file.
-            var legacy = Encoding.UTF8.GetBytes(FileAction.Linux(exe, legacy: true));
-            var previous = Encoding.UTF8.GetBytes(FileAction.Linux(exe));
-            if (entry.Length != contents.Length && entry.Length != legacy.Length && entry.Length != previous.Length)
-                throw new IOException(Conflict);
-            var current = File.ReadAllBytes(entry.FullName).AsSpan();
-            if (!current.SequenceEqual(contents) && !current.SequenceEqual(legacy) && !current.SequenceEqual(previous))
-                throw new IOException(Conflict);
+            // Accept older commands only for this exact executable. Never
+            // replace an edited entry or another installation's command.
+            var accepted = older.Prepend(text).Select(t => Encoding.UTF8.GetBytes(t)).ToArray();
+            if (!accepted.Any(bytes => bytes.Length == entry.Length)) throw new IOException(Conflict);
+            var current = File.ReadAllBytes(entry.FullName);
+            if (!accepted.Any(bytes => current.AsSpan().SequenceEqual(bytes))) throw new IOException(Conflict);
             if (enabled != false) return true;
             entry.Delete();
         }
@@ -176,8 +283,11 @@ internal static class FileManagerIntegration
             }
             catch { File.Delete(temporary); throw; }
         }
-        // GIO may rely on mimeinfo.cache. Do not modify mimeapps.list or a default application.
-        const string update = "/usr/bin/update-desktop-database";
+        return enabled == true;
+    }
+
+    private static void RefreshLinux(string update,string folder)
+    {
         if (File.Exists(update))
         {
             try
@@ -188,10 +298,9 @@ internal static class FileManagerIntegration
             }
             catch (System.ComponentModel.Win32Exception) { } // Desktop may also refresh on its next login.
         }
-        return enabled == true;
     }
 
-    private static bool MacDeclaresImages()
+    private static bool MacDeclaresTypes(bool documents = false)
     {
         var contents = new DirectoryInfo(AppContext.BaseDirectory).Parent;
         if (contents?.Name != "Contents" || contents.Parent?.Extension != ".app") return false;
@@ -201,6 +310,9 @@ internal static class FileManagerIntegration
         var dict = XElement.Load(reader).Element("dict");
         var types = dict?.Elements("key").FirstOrDefault(k => k.Value == "CFBundleDocumentTypes")?
             .ElementsAfterSelf().FirstOrDefault();
-        return types?.Name == "array" && types.Descendants("string").Any(s => s.Value is "public.png" or "public.image" or "png");
+        if (types?.Name != "array") return false;
+        var declarations = types.Descendants("string").Select(element => element.Value).ToHashSet();
+        return documents ? declarations.IsSupersetOf(["app.flypin.desktop.document","public.mpeg-4","org.webmproject.webm"])
+            : declarations.Overlaps(["public.png","public.image","png"]);
     }
 }

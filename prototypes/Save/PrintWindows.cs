@@ -6,7 +6,7 @@ namespace FlyPin.Desktop;
 
 // Keep the Windows print dialog on the owning STA, then spool the selected
 // page range off the UI thread. The printer driver handles copies and collation.
-internal static class PrintWindows
+internal static partial class PrintWindows
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct Dialog
@@ -49,6 +49,9 @@ internal static class PrintWindows
         public int Compression, Bytes, X, Y, Used, Important;
     }
 
+#if !CLASSIC_NATIVE
+    // The isolated desktop test build supplies in-memory implementations
+    // at this boundary. It cannot ask the system for a printer or a queue.
     [DllImport("comdlg32.dll", ExactSpelling = true)] private static extern bool PrintDlgW(ref Dialog dialog);
     [DllImport("comdlg32.dll", ExactSpelling = true)] private static extern int PrintDlgExW(ref ExtendedDialog dialog);
     [DllImport("comdlg32.dll")] private static extern int CommDlgExtendedError();
@@ -65,6 +68,7 @@ internal static class PrintWindows
     [DllImport("gdi32.dll")] private static extern int StretchDIBits(nint dc,
         int x, int y, int width, int height, int sx, int sy, int sw, int sh,
         nint pixels, ref Dib dib, int usage, int operation);
+#endif
 
     private static void Paper(nint mode, bool landscape, PrintLayout? layout)
     {
@@ -108,6 +112,7 @@ internal static class PrintWindows
             int status = PrintDlgExW(ref sheet);
             // A driver may replace the DEVMODE and DEVNAMES handles even when
             // the user only applied settings. Release the final handles once.
+            dialog.Flags = sheet.Flags;
             dialog.Mode = sheet.Mode;
             dialog.Names = sheet.Names;
             dialog.DC = sheet.DC;
@@ -121,18 +126,23 @@ internal static class PrintWindows
     internal static async Task<bool> Send(nint owner, SKBitmap image, PrintLayout? layout, CancellationToken token)
     {
         const uint defaults = 0x400, returnDC = 0x100, noSelection = 4, driverCopies = 0x40000,
-            hidePrintToFile = 0x100000, pageNumbers = 2;
+            hidePrintToFile = 0x100000, printToFile = 0x20, pageNumbers = 2;
         int pageCount = layout?.Pages.Count ?? 1;
         var dialog = new Dialog { Size = Marshal.SizeOf<Dialog>(), Owner = owner, Flags = defaults };
         try
         {
+            token.ThrowIfCancellationRequested();
             // With no default printer, still allow choosing one interactively.
             if (PrintDlgW(ref dialog) && dialog.Mode != 0) Paper(dialog.Mode, PrintOutput.Landscape(image, layout), layout);
             dialog.Flags = returnDC | noSelection | driverCopies | hidePrintToFile;
             if (pageCount == 1) dialog.Flags |= 8; // PD_NOPAGENUMS
             dialog.From = dialog.Min = dialog.Copies = 1;
             dialog.To = dialog.Max = (ushort)pageCount;
-            if (!SelectPrinter(ref dialog, layout == null)) return false;
+            token.ThrowIfCancellationRequested();
+            // Match AllowPrintToFile=false even if a driver returns the flag
+            // despite the hidden checkbox. PDF export has its own save path.
+            if (!SelectPrinter(ref dialog, layout == null) || (dialog.Flags & printToFile) != 0) return false;
+            token.ThrowIfCancellationRequested();
             int first = (dialog.Flags & pageNumbers) == 0 ? 1 : dialog.From;
             int last = (dialog.Flags & pageNumbers) == 0 ? pageCount : dialog.To;
             if (first < 1 || last > pageCount || first > last || dialog.DC == 0)

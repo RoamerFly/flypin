@@ -89,6 +89,8 @@ internal sealed class FullscreenFocus : IDisposable
             if (Passive && window.IsVisible && window.Topmost)
                 SetWindowPos(info.Handle,-1,0,0,0,0,0x0013); // no activation, no move or resize
         }
+        else if (OperatingSystem.IsMacOS())
+            MacPointer.PrepareOverlay(window, picker: blockText == null);
         else if (OperatingSystem.IsLinux() && info.HandleDescriptor == "XID" && !DesktopCapture.UsesPortal)
             X11Fullscreen.SetInputHint((uint)info.Handle,!Passive);
     }

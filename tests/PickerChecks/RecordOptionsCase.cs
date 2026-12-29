@@ -188,7 +188,7 @@ public partial class SaveWindow
         static bool Near(double actual,double expected)=>Math.Abs(actual-expected)<=1.5;
         void Bounds(Control node,int x,int y,int width,int height)
         {
-            var top=node.TranslatePoint(default,dialog) ?? throw new IOException("Detached "+node.Name);
+            var top=node.TranslatePoint(default,Field<Border>("recordingBody")) ?? throw new IOException("Detached "+node.Name);
             Check(node.IsEffectivelyVisible && Near(top.X,x) && Near(top.Y,y) && Near(node.Bounds.Width,width) &&
                 Near(node.Bounds.Height,height),label+" "+node.Name+" "+new Rect(top,node.Bounds.Size));
         }
@@ -203,7 +203,8 @@ public partial class SaveWindow
         var start=Field<Button>("start");
         var cancel=Field<Button>("cancel");
         Check(dialog.Title=="录制选项" && !dialog.CanResize && !dialog.CanMinimize && !dialog.CanMaximize &&
-            Near(dialog.ClientSize.Width,455) && Near(dialog.ClientSize.Height,365),label+" fixed "+dialog.ClientSize);
+            Near(dialog.ClientSize.Width,455) && Near(dialog.ClientSize.Height,406) &&
+            RecordingHeaderMatches(dialog,"录制选项",455,365),label+" fixed body with 41px banner "+dialog.ClientSize);
         Bounds(system,79,12,62,32);
         Bounds(mic,79,55,62,32);
         Bounds(output,147,10,286,34);

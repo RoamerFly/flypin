@@ -66,7 +66,7 @@ internal static partial class DesktopCapture
             throw new IOException("图片超出可编辑范围。");
     }
 
-    private static async Task<SKBitmap?> Mac(PixelRect region, bool fixture, CancellationToken token)
+    private static async Task<SKBitmap?> MacDisplay(PixelRect region, bool fixture, CancellationToken token)
     {
         var folder = Directory.CreateTempSubdirectory("flypin-");
         var path = Path.Combine(folder.FullName, "screen.png");

@@ -226,6 +226,8 @@ internal static class PrintOutput
     {
         token.ThrowIfCancellationRequested();
 #if CLASSIC_NATIVE
+        if (OperatingSystem.IsWindows() && PrintWindows.TestReceiver != null)
+            return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);
         return Task.FromResult(SaveWindow.TestPrintConfirmation?.Invoke(owner,image,plan) ?? false);
 #else
         if (OperatingSystem.IsWindows())

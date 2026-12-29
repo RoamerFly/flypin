@@ -134,7 +134,7 @@ public partial class SaveWindow
         private Grid RecordingLayout()
         {
             Title = "剪辑录屏";
-            Width = 680; Height = 500;
+            Width = 680; Height = 500 + RecordingOptions.BannerHeight;
             MinWidth = 565; MinHeight = 438;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ClassicCaptureFields.Apply(this);
@@ -190,7 +190,8 @@ public partial class SaveWindow
             var footer = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8, Children = { dismiss, feedback, export } };
             Grid.SetColumn(feedback, 1);
             Grid.SetColumn(export, 2);
-            Content = new Grid { RowDefinitions = new("*,45"), Margin = new(12), Children = { tools, footer } };
+            Content = RecordingOptions.WithBanner("剪辑录屏",
+                new Grid { RowDefinitions = new("*,45"), Margin = new(12), Children = { tools, footer } });
             Grid.SetRow(footer, 1);
             return tools;
         }

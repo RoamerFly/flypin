@@ -93,6 +93,7 @@ public partial class QuestionWindow
     private async void EditInstructions(object? sender, RoutedEventArgs e)
     {
         if (configuring || selecting || closed || editor == null) return;
+        if (FullscreenFront()) { Status.Text = "请退出全屏后再编辑统一要求。"; return; }
         configuring = true;
         try
         {

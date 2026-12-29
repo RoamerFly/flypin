@@ -90,16 +90,28 @@ public partial class SaveWindow
             ActivateEditor(true,horizontal);
             return;
         }
+        bool tucked = false;
+        void Failed(string message)
+        {
+            if (closed) return;
+            if (tucked && !IsVisible) { Show(); Activate(); }
+            Report(message);
+        }
         try
         {
+            // StartLongCapture in 1.0.1 leaves the workbench in the tray
+            // after Esc. A failed rebind must still show its recovery hint.
+            bool useTray = workbench && IsVisible && await CanReturnToTray();
+            if (closed || capturing || !IsEnabled || scrollController != null || CurrentReviewAnchor() != anchor) return;
             var displays = DesktopCapture.Displays(Screens,false).Areas;
             var resolved = ResolveScrollAnchor(anchor,displays,horizontal);
+            if (useTray) { Hide(); tucked = true; }
             // The ordinary retake path validates the active window both
             // before and after grabbing a fresh desktop frame.
             await Capture(fixture:resolved.Display,review:new ReviewCapture(null,resolved),horizontal:horizontal);
         }
-        catch (OperationCanceledException) { if (!closed) Report("已取消长截图。"); }
-        catch (Exception error) { if (!closed) Report("无法沿用原选区。" + error.Message); }
+        catch (OperationCanceledException) { Failed("已取消长截图。"); }
+        catch (Exception error) { Failed("无法沿用原选区。" + error.Message); }
     }
 
     private static ReviewAnchor ResolveScrollAnchor(ReviewAnchor anchor,PixelRect[] displays,bool horizontal)
@@ -113,6 +125,19 @@ public partial class SaveWindow
         if (displays.Contains(display)) return anchor;
         // A combined desktop may contain gaps. A window binding also carries
         // coordinates in its original frame, so never silently drop it here.
+        if (OperatingSystem.IsMacOS())
+        {
+            if (anchor.ActiveWindow == null)
+                foreach (var monitor in displays)
+                {
+                    var pixels = MacPointer.DisplayPixels(display,anchor.Frame,monitor);
+                    if (pixels.Intersect(selection) != selection) continue;
+                    return new ReviewAnchor(monitor,pixels.Size,
+                        new PixelRect(selection.X-pixels.X,selection.Y-pixels.Y,selection.Width,selection.Height),
+                        anchor.Backend);
+                }
+            throw new IOException("请在单个屏幕上重新框选长截图区域。");
+        }
         var box = SelectionBounds(display,anchor.Frame,selection);
         var single = displays.FirstOrDefault(d => d.Intersect(box) == box);
         if (single.Width <= 0 || anchor.ActiveWindow != null)
@@ -195,7 +220,7 @@ public partial class SaveWindow
                 OcrWindow dialog;
                 try
                 {
-                    dialog = new OcrWindow(image, 0) {
+                    dialog = new OcrWindow(image, 0, workbenchReview:true) {
                         Archive = archive, Topmost = owner.Topmost,
 #if CLASSIC_NATIVE
                         TextTransfer = OcrWindow.previewTransferFixture,

@@ -6,6 +6,13 @@ namespace FlyPin.Desktop;
 
 internal static partial class DesktopCapture
 {
+    // Keep an explicit provider refusal distinct from an empty tree, a
+    // disappearing window or a timed-out query. The other provider may work.
+    private const int ControlAccessDenied=unchecked((int)0x80070005);
+    internal const int RestrictedControlsExit=6;
+    private static bool ControlReadDenied(Exception error)=>
+        error is UnauthorizedAccessException or COMException { HResult:ControlAccessDenied };
+
     // UIAutomationCore.dll type library. Only the methods needed to cache
     // control types and physical bounds are projected. No text/value requests.
     [ComImport, Guid("30CBE57D-D9D0-452A-AB13-7AC5AC4825EE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -55,13 +62,23 @@ internal static partial class DesktopCapture
             IsWindowVisible(handle) && !IsIconic(handle);
         if (!Valid()) return 3;
         // A slow MSAA bridge must not hold up an otherwise useful UIA result.
-        var legacy = Task.Run(() => LegacyControlBoxes(handle));
+        var legacy = Task.Run(() => {
+            bool refused=false;
+            var boxes=LegacyControlBoxes(handle,()=>refused=true);
+            return (boxes,refused);
+        });
         var result = new HashSet<PixelRect>();
-        try { CollectAutomation(handle,result); }
+        bool denied=false;
+        try { CollectAutomation(handle,result,()=>denied=true); }
+        catch (Exception error) when (ControlReadDenied(error)) { denied=true; }
         catch (Exception error) when (error is COMException or InvalidCastException or ArgumentException) { }
         try
         {
-            if (legacy.Wait(160)) result.UnionWith(legacy.Result);
+            if (legacy.Wait(160))
+            {
+                result.UnionWith(legacy.Result.boxes);
+                denied |= legacy.Result.refused;
+            }
         }
         catch (AggregateException) { }
         if (!Valid()) return 3;
@@ -73,11 +90,13 @@ internal static partial class DesktopCapture
             output.Write(box.Width);
             output.Write(box.Height);
         }
-        return 0;
+        // The selector clips to the capture area and discards whole-window
+        // boxes. Only it knows whether a useful fallback control survived.
+        return denied ? RestrictedControlsExit : 0;
     }
 
     [SupportedOSPlatform("windows")]
-    private static void CollectAutomation(nint handle,HashSet<PixelRect> result)
+    private static void CollectAutomation(nint handle,HashSet<PixelRect> result,Action denied)
     {
         var type = Type.GetTypeFromCLSID(new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E"),true)!;
         var api = (IAutomation)Activator.CreateInstance(type)!;
@@ -101,6 +120,7 @@ internal static partial class DesktopCapture
                 if ((long)r.Right-r.Left is < 4 or > 65536 || (long)r.Bottom-r.Top is < 4 or > 65536) continue;
                 result.Add(new PixelRect(r.Left,r.Top,r.Right-r.Left,r.Bottom-r.Top));
             }
+            catch (Exception error) when (ControlReadDenied(error)) { denied(); }
             catch (COMException) { } // A single invalidated element should not discard siblings.
         }
     }

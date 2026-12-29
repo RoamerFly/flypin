@@ -22,9 +22,13 @@ internal sealed partial class RegionPicker
         private Bitmap? latest;
         private SKBitmap? clean, stamped;
         private ScrollPointer? pointer;
-        private bool live, capturing, disposed;
+        private bool live, disposed;
+        private CancellationTokenSource? capture;
+#if CLASSIC_NATIVE
+        internal Func<CancellationToken, Task<SKBitmap?>>? ReadTestFrame { get; set; }
+#endif
         private int generation;
-        internal bool Busy => live || capturing;
+        internal bool Busy => live || capture != null;
         internal bool IncludesCursor { get; private set; }
 
         internal FrameRefresh(Window host, RegionPicker parent, PixelRect? area,
@@ -126,7 +130,10 @@ internal sealed partial class RegionPicker
         {
             generation++;
             live = false;
+            var pending = capture;
+            capture = null;
             host.Opacity = 1;
+            pending?.Cancel();
         }
 
         internal async void Finish()
@@ -134,14 +141,20 @@ internal sealed partial class RegionPicker
             if (!live || disposed || area is not PixelRect desktop || refreshed == null) return;
             int current = generation;
             live = false;
-            capturing = true;
+            using var pending = capture = CancellationTokenSource.CreateLinkedTokenSource(revoked);
+            var token = pending.Token;
             SKBitmap? pixels = null;
             ScrollPointer? sample = null;
             try
             {
-                await Task.Delay(100,revoked);
+                await Task.Delay(100,token);
                 if (disposed || generation != current || !host.IsVisible) return;
-                using var next = await DesktopCapture.Grab(desktop,false,revoked);
+#if CLASSIC_NATIVE
+                using var next = ReadTestFrame != null ? await ReadTestFrame(token) :
+                    await DesktopCapture.Grab(desktop,false,token);
+#else
+                using var next = await DesktopCapture.Grab(desktop,false,token);
+#endif
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
                 if (next == null || next.Width != parent.selectionSize.Width || next.Height != parent.selectionSize.Height)
                     throw new IOException("画面尺寸发生变化，请重新截图。");
@@ -150,7 +163,7 @@ internal sealed partial class RegionPicker
                 var handle = host.TryGetPlatformHandle()?.Handle ?? 0;
                 if (OperatingSystem.IsMacOS()) handle = MacPointer.SnapWindowNumber(handle);
                 var controls = parent.targets?.Elements ?? parent.guides.CaptureDetectElements;
-                var targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,revoked,controls,handle),revoked);
+                var targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,token,controls,handle),token);
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
                 Show(pixels,sample,IncludesCursor);
                 parent.targets?.CancelControls();
@@ -163,14 +176,16 @@ internal sealed partial class RegionPicker
                 pixels = null;
                 sample = null;
             }
-            catch (OperationCanceledException) when (revoked.IsCancellationRequested) { }
+            catch (Exception) when (disposed || token.IsCancellationRequested || generation != current) { }
             catch (Exception ex) { parent.layerWarning = "刷新失败，保留原画面。" + ex.Message; }
             finally
             {
                 sample?.Dispose();
                 pixels?.Dispose();
-                capturing = false;
-                if (!disposed && host.IsVisible)
+                // Esc permits a new refresh immediately. A late response from
+                // the cancelled read must not reveal the new live view.
+                if (capture == pending) capture = null;
+                if (!disposed && current == generation && host.IsVisible)
                 {
                     host.Opacity = 1;
                     if (parent.CanSnap && parent.hasPointer && parent.recalled == null) parent.Hover(parent.cursor);
@@ -182,6 +197,7 @@ internal sealed partial class RegionPicker
         public void Dispose()
         {
             disposed = true;
+            capture?.Cancel();
             latest?.Dispose();
             clean?.Dispose();
             stamped?.Dispose();

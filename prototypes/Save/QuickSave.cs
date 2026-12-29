@@ -13,6 +13,9 @@ public partial class SaveWindow
 {
     private bool quickBusy;
     private string? quickLocation;
+#if CLASSIC_NATIVE
+    private Action<System.Diagnostics.ProcessStartInfo>? testQuickRevealRequest;
+#endif
 
     private void LocateQuick(object? sender, Avalonia.Input.PointerPressedEventArgs e)
     {
@@ -57,8 +60,9 @@ public partial class SaveWindow
             if (OperatingSystem.IsWindows())
             {
                 info.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
-                info.ArgumentList.Add("/select,");
-                info.ArgumentList.Add(path);
+                // Keep the file attached to /select, as in Tray.cs. Explorer's
+                // parser must see one switch even for spaces and commas.
+                info.Arguments = "/select,\"" + path + "\"";
             }
             else if (OperatingSystem.IsMacOS())
             {
@@ -72,23 +76,44 @@ public partial class SaveWindow
                 info.FileName = "xdg-open";
                 info.ArgumentList.Add(Path.GetDirectoryName(path)!);
             }
+#if CLASSIC_NATIVE
+            if (testQuickRevealRequest != null) { testQuickRevealRequest(info); return; }
+#endif
             using var process = System.Diagnostics.Process.Start(info);
         }
         catch (Exception error) { Report(error.Message); }
     }
     private Window? quickNotice;
+    private WindowsTrayNotice? quickBalloon;
+    private long quickNoticeSerial;
 
     // A hidden resident window has no visible status bar. Never activate the
     // editor just to acknowledge a completed save, including from a pin.
     private void QuickSaved(string path, bool notify)
     {
         if (closed) return;
-        quickNotice?.Close();
-        Report("已保存   " + Path.GetFileName(path) + (notify ? " · 点击定位" : ""));
+        long serial = ++quickNoticeSerial;
+        // An older balloon and its queued clicks have the same tray ID.
+        // Until its final callback arrives every replacement must stay inline.
+        bool replacing = quickBalloon?.Pending == true;
+        if (replacing) quickBalloon!.Withdraw();
+        else quickBalloon = null;
+        var previous = quickNotice;
+        quickNotice = null;
+        previous?.Close();
+        Report("已保存：" + path);
         if (!notify) return;
         quickLocation = path;
         ToolTip.SetTip(Message, path);
         const string title = "截图已保存，点击定位文件";
+        if (!replacing)
+        {
+            quickBalloon = WindowsTrayNotice.Show(tray,title,path,() =>
+            {
+                if (!closed && quickNoticeSerial == serial && File.Exists(path)) RevealQuickFile(path);
+            });
+            if (quickBalloon != null) return;
+        }
         var popup = new Window
         {
             Title = title, Width = 350, Height = 88, ShowInTaskbar = false,
@@ -97,15 +122,21 @@ public partial class SaveWindow
         };
         var name = ClassicText(path);
         name.FontSize = 12;
-        name.MaxLines = 2;
-        name.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis;
         var heading = ClassicText(title);
         heading.FontWeight = Avalonia.Media.FontWeight.SemiBold;
-        var locate = ClassicButton(title, () => { popup.Close(); RevealQuickFile(path); });
+        var locate = ClassicButton(title, () => {
+            // A queued click from an expired or replaced notice must not
+            // reveal a different capture, or release the active notice.
+            if (closed || quickNotice != popup || !popup.IsVisible) return;
+            popup.Close();
+            if (File.Exists(path)) RevealQuickFile(path);
+        });
         locate.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         locate.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch;
-        locate.Content = new StackPanel { Spacing = 5, Children = { heading, name } };
+        var body = new StackPanel { Spacing = 5, Children = { heading, name } };
+        locate.Content = body;
         Avalonia.Automation.AutomationProperties.SetName(locate, title);
+        Avalonia.Automation.AutomationProperties.SetHelpText(locate, path);
         ToolTip.SetTip(locate, path);
         popup.Content = locate;
         void OnOwnerClosed(object? sender, EventArgs args) => popup.Close();
@@ -120,10 +151,18 @@ public partial class SaveWindow
         quickNotice = popup;
         try
         {
-            if (!DesktopCapture.UsesPortal && (Screens.Primary ?? Screens.All.FirstOrDefault()) is { } screen)
+            var screen = Screens.Primary ?? Screens.All.FirstOrDefault();
+            var scale = OperatingSystem.IsMacOS() ? 1 : screen?.Scaling ?? 1;
+            if (screen != null) popup.Width = Math.Min(popup.Width,Math.Max(150,screen.WorkingArea.Width/scale-28));
+            // Reserve the button's inset and measure the wrapped full path.
+            // Keep a short notice compact and the entire surface clickable.
+            body.MaxWidth = popup.Width-32;
+            body.Measure(new Avalonia.Size(body.MaxWidth,double.PositiveInfinity));
+            popup.Height = Math.Max(88,Math.Ceiling(body.DesiredSize.Height)+20);
+            if (screen != null) popup.Height = Math.Min(popup.Height,Math.Max(88,screen.WorkingArea.Height/scale-28));
+            if (!DesktopCapture.UsesPortal && screen != null)
             {
                 var area = screen.WorkingArea;
-                var scale = OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
                 popup.Position = new Avalonia.PixelPoint(
                     Math.Max(area.X, area.Right - (int)Math.Ceiling((popup.Width + 14) * scale)),
                     Math.Max(area.Y, area.Bottom - (int)Math.Ceiling((popup.Height + 14) * scale)));
@@ -177,6 +216,15 @@ public partial class SaveWindow
             finally { File.Delete(temp); }
         }
 
+        // Only an explicitly changed destination can acquire portable semantics.
+        // Loading an older absolute path or editing its template must not migrate it.
+        internal string EditedFolder(string path)
+        {
+            if (path == Folder || !Path.IsPathFullyQualified(path)) return path;
+            string stored = StoredPlace(OperatingSystem.IsWindows() ? path.Replace('/','\\') : path);
+            return Path.IsPathFullyQualified(stored) ? path : stored;
+        }
+
         internal string DirectoryPath()
         {
             if (string.IsNullOrWhiteSpace(Folder))
@@ -187,7 +235,9 @@ public partial class SaveWindow
             }
             if (!OperatingSystem.IsWindows() && (Regex.IsMatch(Folder,@"^[a-zA-Z]:") || Folder.StartsWith('\\')))
                 throw new IOException("请将 Windows 保存路径更改为本机目录。");
-            return Path.GetFullPath(OperatingSystem.IsWindows() ? Folder : Folder.Replace('\\','/'),AppContext.BaseDirectory);
+            string path = Path.IsPathRooted(Folder) ? Folder : ResolvePlace(Folder);
+            if (!OperatingSystem.IsWindows() && !Path.IsPathRooted(path)) path = path.Replace('\\','/');
+            return Path.GetFullPath(path,AppContext.BaseDirectory);
         }
 
         internal string Name(int width,int height,DateTime now)
@@ -297,7 +347,7 @@ public partial class SaveWindow
                     saved = true;
                     // A failed notification must never cause a second file write.
                     try { QuickSaved(path, options.Notify); }
-                    catch (Exception) { if (!closed) Report("已保存   " + path); }
+                    catch (Exception) { if (!closed) Report("已保存：" + path); }
                     return true;
                 }
                 catch (Exception error) when (!saved)

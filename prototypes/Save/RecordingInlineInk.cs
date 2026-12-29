@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -17,6 +19,29 @@ internal sealed partial class RecordingInkBoard
     internal bool CanUndo => undo.Count > 0;
     internal bool CanRedo => redo.Count > 0;
 
+    [DllImport("user32", EntryPoint = "GetWindowLongW")]
+    private static extern int InkStyle(nint window, int index);
+    [DllImport("user32", EntryPoint = "SetWindowLongW")]
+    private static extern int SetInkStyle(nint window, int index, int style);
+    [DllImport("user32")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    private void KeepControllerAccessible(Window controller)
+    {
+        // A full-screen stroke must not activate the surface or put it in
+        // front of the recording controls, even where the windows overlap.
+        if (!OperatingSystem.IsWindows()) return;
+        var surface = TryGetPlatformHandle()?.Handle ?? 0;
+        var bar = controller.TryGetPlatformHandle()?.Handle ?? 0;
+        const int extended = -20, noActivate = 0x08000000;
+        if (surface == 0 || bar == 0) throw new IOException("录制标注窗口尚未就绪。");
+        int style = InkStyle(surface, extended);
+        if ((style & noActivate) == 0) SetInkStyle(surface, extended, style | noActivate);
+        if ((InkStyle(surface, extended) & noActivate) == 0 ||
+            !SetWindowPos(surface, bar, overlay.X, overlay.Y, overlay.Width, overlay.Height, 0x0010))
+            throw new IOException("无法将标注层放置到录制区域。");
+    }
+
     private void SetupOverlay(PixelRect rect, double scale)
     {
         overlay = rect;
@@ -32,12 +57,12 @@ internal sealed partial class RecordingInkBoard
         Background = Brushes.Transparent;
         Position = rect.Position;
         Content = new Viewbox { Stretch = Stretch.Fill, Child = board };
-        board.Background = Brush.Parse("#01000000");
+        board.Background = Brushes.Transparent;
         Closing += (_,e) => { if (drawing) { e.Cancel = true; ReturnToDesktop?.Invoke(); } };
     }
 
     internal Action? ReturnToDesktop;
-    internal void SelectInline(PinTool? next, uint argb, int width)
+    internal void SelectInline(Window controller, PinTool? next, uint argb, int width)
     {
         CancelStroke();
         drawing = next != null;
@@ -49,25 +74,40 @@ internal sealed partial class RecordingInkBoard
             PinTool.Arrow => DesktopTheme.ArrowWidth,
             _ => DesktopTheme.BoxWidth
         };
-        if (!drawing && !HasMarks) { Hide(); return; }
+        // Alpha 1 keeps blank parts of a layered window hit-testable while
+        // drawing. Restore true transparency when operating the desktop.
+        board.Background = drawing ? Brush.Parse("#01000000") : Brushes.Transparent;
+        if (!drawing && !HasMarks && live?.Visible != true) { Hide(); return; }
+        ShowInline(controller);
+    }
+
+    private void ShowInline(Window controller)
+    {
+        IsHitTestVisible = drawing;
+        bool opening = !IsVisible;
         if (!IsVisible)
         {
+            if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);
             Show();
             Position = overlay.Position;
+            if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);
             if (ActualTransparencyLevel == WindowTransparencyLevel.None)
             {
                 Hide();
                 throw new IOException("系统不支持透明绘制层，已改用标注面板。");
             }
         }
-        IsHitTestVisible = drawing;
-        try { PinInput.SetPassThrough(this, !drawing); }
+        try
+        {
+            PinInput.SetPassThrough(this, !drawing);
+            if (opening) KeepControllerAccessible(controller);
+        }
         catch { Hide(); throw; }
     }
 
     internal void InlineHistory(bool redo) => History(redo);
     internal void InlineClear() { CancelStroke(); if (HasMarks) Commit([]); }
-    internal void ReleaseOverlay() { drawing = false; Close(); }
+    internal void ReleaseOverlay() { ClearLiveCues(); drawing = false; Close(); }
 }
 
 internal sealed class RecordingInlineInk : IDisposable
@@ -75,6 +115,8 @@ internal sealed class RecordingInlineInk : IDisposable
     private readonly RecordingInkBoard overlay;
     private readonly List<Button> tools = [];
     private readonly Button undo, redo, clear, color, width;
+    private readonly Border swatch = new() { Width = 14, Height = 14, CornerRadius = new(7),
+        BorderThickness = new(1), BorderBrush = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
     private static readonly PinTool?[] Modes = [null,PinTool.Pen,PinTool.Arrow,PinTool.Box,PinTool.Ellipse,PinTool.Number];
     private readonly uint[] colors = [DesktopTheme.InkColor,0xff7ceec0,0xffffd700,0xffffffff,0xff00bfff];
     private readonly int[] widths = [0,3,6,12];
@@ -82,7 +124,7 @@ internal sealed class RecordingInlineInk : IDisposable
     private readonly Window bar;
     private readonly Action<string> failed;
     private bool blocked;
-    internal StackPanel Panel { get; } = new() { Spacing = 4 };
+    internal Canvas Panel { get; } = new() { Height = 70, Name = "recordingInkTools" };
     internal bool Active => selected != 0;
 
     internal RecordingInlineInk(Window bar, PixelRect target, PixelSize pixels, double scale,
@@ -95,28 +137,33 @@ internal sealed class RecordingInlineInk : IDisposable
         overlay.ReturnToDesktop = () => Choose(0);
         overlay.KeyDown += Keys;
         bar.KeyDown += Keys;
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-        var settings = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-        Panel.Children.Add(row);
-        Panel.Children.Add(settings);
-        Button Add(StackPanel parent, string name, int pixels, Action action)
+        // Anchor each original button independently. Rounding preceding widths at
+        // fractional DPI otherwise moves the last button several pixels to the right.
+        Button Add(int x, int y, string id, string name, int pixels, Action action)
         {
             var button = new Button { Content = name, Width = pixels, Height = 33, Padding = new(3,0),
-                HorizontalContentAlignment = HorizontalAlignment.Center };
-            parent.Children.Add(button);
+                HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetAutomationId(button,id);
+            AutomationProperties.SetName(button,name);
+            Canvas.SetLeft(button,x);
+            Canvas.SetTop(button,y);
+            Panel.Children.Add(button);
             button.Click += (_,_) => action();
             return button;
         }
         foreach (var label in new[] { "操作桌面","画笔","箭头","矩形","椭圆","序号" })
         {
             int index = tools.Count;
-            tools.Add(Add(row,label,index == 0 ? 94 : 61,() => Choose(index)));
+            string id = "ink-" + Modes[index]?.ToString().ToLowerInvariant();
+            tools.Add(Add(index == 0 ? 0 : 97 + (index-1)*64,0,id,label,index == 0 ? 94 : 61,() => Choose(index)));
         }
-        color = Add(settings,"换色",82,() => { shade = (shade+1)%colors.Length; Refresh(); });
-        width = Add(settings,"默认粗细",92,() => { line = (line+1)%widths.Length; Refresh(); });
-        undo = Add(settings,"撤销",70,() => overlay.InlineHistory(false));
-        redo = Add(settings,"重做",70,() => overlay.InlineHistory(true));
-        clear = Add(settings,"清空",76,overlay.InlineClear);
+        color = Add(0,37,"inkColor","换色",82,() => { shade = (shade+1)%colors.Length; Refresh(); });
+        color.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { swatch, new TextBlock { Text = "换色", VerticalAlignment = VerticalAlignment.Center } } };
+        width = Add(85,37,"inkWidth","默认粗细",92,() => { line = (line+1)%widths.Length; Refresh(); });
+        undo = Add(181,37,"inkUndo","撤销",70,() => overlay.InlineHistory(false));
+        redo = Add(254,37,"inkRedo","重做",70,() => overlay.InlineHistory(true));
+        clear = Add(327,37,"inkClear","清空",76,overlay.InlineClear);
         overlay.Changed += Refresh;
         Refresh();
     }
@@ -130,15 +177,23 @@ internal sealed class RecordingInlineInk : IDisposable
     private void Refresh()
     {
         for (int i = 0; i < tools.Count; i++) tools[i].Classes.Set("accent", selected == i);
-        color.BorderThickness = new(0,0,0,3);
-        color.BorderBrush = new SolidColorBrush(Color.FromUInt32(colors[shade]));
-        width.Content = line == 0 ? "默认粗细" : $"{widths[line]} px";
+        swatch.Background = new SolidColorBrush(Color.FromUInt32(colors[shade]));
+        string label = line == 0 ? "默认粗细" : $"{widths[line]} px";
+        width.Content = label;
+        AutomationProperties.SetName(width,label);
         undo.IsEnabled = overlay.CanUndo;
         redo.IsEnabled = overlay.CanRedo;
         clear.IsEnabled = overlay.HasMarks;
         if (blocked) return;
-        try { overlay.SelectInline(Modes[selected],colors[shade],widths[line]); }
-        catch (Exception e) { selected = 0; overlay.Hide(); failed(e.Message); }
+        try { overlay.SelectInline(bar,Modes[selected],colors[shade],widths[line]); }
+        catch (Exception e)
+        {
+            tools[selected].Classes.Remove("accent");
+            selected = 0;
+            tools[0].Classes.Add("accent");
+            overlay.Hide();
+            failed(e.Message);
+        }
     }
 
     private void Keys(object? sender, KeyEventArgs e)
@@ -151,12 +206,15 @@ internal sealed class RecordingInlineInk : IDisposable
         e.Handled = true;
     }
 
+    internal bool ShowLiveCue(PixelPoint? point, bool right, string? command) =>
+        !blocked && overlay.ShowLiveCue(bar,point,right,command);
+
     internal void Suspend(bool value)
     {
         blocked = value;
         Panel.IsEnabled = !value;
         if (!value) Refresh();
-        else overlay.Hide();
+        else { overlay.ClearLiveCues(); overlay.Hide(); }
     }
 
     public void Dispose()

@@ -1,0 +1,24 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.DesktopCase</StartupObject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Include="$(MSBuildThisFileDirectory)DesktopCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)$(FlyPinCase).cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'DesktopWorkflowCase'"
+             Include="$(MSBuildThisFileDirectory)ChatWorkflowCase.cs;$(MSBuildThisFileDirectory)InkWorkflowCase.cs;$(MSBuildThisFileDirectory)VideoWorkflowCase.cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'DesktopActionsCase'"
+             Include="$(MSBuildThisFileDirectory)DelayedErrorCase.cs;$(MSBuildThisFileDirectory)SavePlacesCase.cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'RecoveryBatchCase'"
+             Include="$(MSBuildThisFileDirectory)SettingsRecoveryCase.cs;$(MSBuildThisFileDirectory)PinRecoveryCase.cs;$(MSBuildThisFileDirectory)HistoryRecoveryCase.cs;$(MSBuildThisFileDirectory)LongRecoveryCase.cs;$(MSBuildThisFileDirectory)DesktopPinRecoveryCase.cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'FilePinEntryCase'"
+             Include="$(MSBuildThisFileDirectory)SettingsRecoveryCase.cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'DeviceBatchCase'"
+             Include="$(MSBuildThisFileDirectory)DesktopLibrariesCase.cs;$(MSBuildThisFileDirectory)SaveErrorCaptureCase.cs;$(MSBuildThisFileDirectory)RecordingAudioCase.cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'DeliveryParityCase'"
+             Include="$(MSBuildThisFileDirectory)SaveParityCase.cs;$(MSBuildThisFileDirectory)PinJoinParityCase.cs;$(MSBuildThisFileDirectory)LanguageOverlayChecks.cs;$(MSBuildThisFileDirectory)OfflinePackageCase.cs" />
+    <Compile Condition="'$(FlyPinCase)' == 'PrecisionBatchCase'"
+             Include="$(MSBuildThisFileDirectory)DocumentsCase.cs;$(MSBuildThisFileDirectory)TableCorrectionCase.cs;$(MSBuildThisFileDirectory)ChatInterruptionCase.cs;$(MSBuildThisFileDirectory)VideoPrecisionCase.cs" />
+  </ItemGroup>
+</Project>

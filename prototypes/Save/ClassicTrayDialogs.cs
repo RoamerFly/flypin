@@ -47,7 +47,12 @@ public partial class SaveWindow
         if (closed || !owner.IsVisible) return;
 
         // 1.0.1 AboutLink uses a single-button JadeDialog owned by Settings.
-        var dialog = new Window { Title = "FlyPin 设置", Width = 410, ShowInTaskbar = false,
+        await ShowClassicMessage(owner,"FlyPin 设置",message);
+    }
+
+    internal async Task ShowClassicMessage(Window owner, string title, string message)
+    {
+        var dialog = new Window { Title = title, Width = 410, ShowInTaskbar = false,
             CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         ClassicCaptureFields.Apply(dialog);
         var text = ClassicText(message);

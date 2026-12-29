@@ -1,5 +1,7 @@
 using SkiaSharp;
 using Tmds.DBus.Protocol;
+using System.Runtime.CompilerServices;
+using Avalonia.Controls;
 
 namespace FlyPin.Desktop;
 
@@ -9,6 +11,29 @@ internal static class ScreenshotPortal
     private const string Root = "/org/freedesktop/portal/desktop";
     private const string Request = "org.freedesktop.portal.Request";
     private record Reply(uint Status, string? Image);
+    private static readonly ConditionalWeakTable<SKBitmap,object> grants = new();
+
+    // The interactive portal gives us only an image, never the screen-space
+    // rectangle. Offer a selection in image coordinates only when it clearly
+    // fits inside every output, including its scaled logical extent. A complete
+    // output at another resolution keeps the normal drag-first workflow.
+    internal static bool CanStage(SKBitmap frame, Screens screens)
+    {
+        if (!grants.TryGetValue(frame,out _) || frame.Width < 2 || frame.Height < 2) return false;
+        var outputs = screens.All;
+        if (outputs.Count == 0) return false;
+        foreach (var output in outputs)
+        {
+            var area = output.Bounds;
+            var scale = Math.Max(1,output.Scaling);
+            if (!double.IsFinite(scale) || frame.Width >= area.Width / scale - 1 ||
+                frame.Height >= area.Height / scale - 1) return false;
+            // Avoid misclassifying a resampled full display as a crop.
+            if (Math.Abs((long)frame.Width * area.Height - (long)frame.Height * area.Width)
+                <= 2L * (area.Width + area.Height)) return false;
+        }
+        return true;
+    }
 
     private static MessageBuffer Begin(DBusConnection connection, string token)
     {
@@ -74,6 +99,8 @@ internal static class ScreenshotPortal
         if (reply.Status != 0 || !Uri.TryCreate(reply.Image, UriKind.Absolute, out var image)
             || !image.IsFile || !string.IsNullOrEmpty(image.Host))
             throw new IOException("桌面未返回可用的截图，请检查系统授权。");
-        return DesktopCapture.ReadImage(image.LocalPath);
+        var bitmap = DesktopCapture.ReadImage(image.LocalPath);
+        grants.Add(bitmap,new object());
+        return bitmap;
     }
 }

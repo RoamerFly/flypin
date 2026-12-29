@@ -127,11 +127,52 @@ internal sealed class RecordingDraft
         finally { File.Delete(file); File.Delete(list); }
     }
 
+    internal async Task<string?> FinishEditing(SaveWindow owner, RecordingCueTrack timeline, Func<Task> quitWorker,
+        IReadOnlyList<FileInfo>? repaired = null)
+    {
+        // The dialog only returns null after an explicit discard. Keep the
+        // worker's lease while editing, and leave the source recoverable if
+        // the chosen output volume disappears while the worker is stopping.
+        string? output = await owner.EditStoppedRecording(this);
+        await quitWorker();
+        if (output != null) VerifyOutput(output);
+        Cleanup(session,timeline,repaired);
+        return output;
+    }
+
+    internal static void VerifyOutput(string output)
+    {
+        if (!Usable(new FileInfo(output)))
+            throw new IOException("导出文件不可用，原始片段已保留。");
+    }
+
     // Only remove data produced by this one live session after successful
     // export or an explicit discard. A failed export remains recoverable.
-    internal static void Cleanup(string directory, RecordingCueTrack timeline)
+    internal static void Cleanup(string directory, RecordingCueTrack timeline, IReadOnlyList<FileInfo>? repaired = null)
     {
         if (!Directory.Exists(directory) || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return;
+        // An in-place repair creates a sealed clip beside the original. Only
+        // remove this session's known, unchanged fragments on commit/discard.
+        // A pending fragment needs both the earlier clips and the session
+        // metadata. Check the whole set before deleting even one file.
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        if (repaired != null)
+        {
+            foreach (var original in repaired)
+            {
+                var check = new FileInfo(original.FullName);
+                if (!string.Equals(check.DirectoryName,Path.GetFullPath(directory),StringComparison.Ordinal) ||
+                    !Regex.IsMatch(check.Name,@"^pending-[0-9]{6}-[0-9a-f]{32}\.part\.mkv\z") ||
+                    !Usable(check) || check.Length != original.Length ||
+                    check.CreationTimeUtc != original.CreationTimeUtc ||
+                    check.LastWriteTimeUtc != original.LastWriteTimeUtc || !known.Add(check.Name)) return;
+            }
+        }
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            if (entry.EndsWith(".part.mkv",StringComparison.OrdinalIgnoreCase) &&
+                !known.Contains(Path.GetFileName(entry))) return;
+        if (repaired != null)
+            foreach (var original in repaired) original.Delete();
         timeline.RemoveWrittenFiles();
         foreach (var path in Directory.EnumerateFiles(directory))
             if (Path.GetFileName(path) is "session.lock" or "session.ffconcat" or "size.txt" or "format.txt" ||

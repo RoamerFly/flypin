@@ -57,7 +57,7 @@ internal sealed partial class PinWindow
         {
             var before = CurrentArea();
             var origin = Position;
-            var scale = zoom*RenderScaling;
+            var scale = zoom*MacPointer.DesktopScale(RenderScaling);
             SetEffects(effects with { Crop = region });
             if (anchor)
             {
@@ -91,8 +91,11 @@ internal sealed partial class PinWindow
         if (area.Width<=0 || area.Height<=0) return;
         var full = effects.Oriented(bitmap!.PixelSize);
         var c = drag.Initial;
-        int dx = (int)Math.Round((point.X-drag.Start.X)*c.Width/area.Width);
-        int dy = (int)Math.Round((point.Y-drag.Start.Y)*c.Height/area.Height);
+        // As in 1.0.1 only moving a complete source pixel pans the crop.
+        // Snap only floating-point noise at integral boundaries after a DPI
+        // conversion (e.g. 19.999999999999996); leave subpixel motion intact.
+        int dx = (int)Math.Round((point.X-drag.Start.X)*c.Width/area.Width,8);
+        int dy = (int)Math.Round((point.Y-drag.Start.Y)*c.Height/area.Height,8);
         ChangeCrop(c with { X = Math.Clamp(c.X-dx,0,full.Width-c.Width),
                             Y = Math.Clamp(c.Y-dy,0,full.Height-c.Height) },false);
     }

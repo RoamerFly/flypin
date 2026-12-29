@@ -32,6 +32,9 @@ internal sealed record RegionSpace(PixelRect Area, PixelSize Frame, PixelRect[] 
         long x = (long)r.X - (Absolute ? Area.X : 0), y = (long)r.Y - (Absolute ? Area.Y : 0);
         if (x < 0 || y < 0 || x + r.Width > Frame.Width || y + r.Height > Frame.Height) return null;
         if (Absolute && !Displays.Any(d => d.Contains(r)) && !Covered(r)) return null;
+        if (Backend == "mac" && Displays.Length > 1 && !Displays.Contains(Area) &&
+            !r.Box().CoveredBy(Displays.Select(m => MacPointer.DisplayPixels(Area,Frame,m).Box()).ToArray()))
+            return null;
         return new PixelRect((int)x, (int)y, r.Width, r.Height);
     }
 

@@ -26,6 +26,8 @@ internal static class DesktopSpeech
     private static IOException MissingVoice(string locale) =>
         new($"本机尚未安装“{CultureInfo.GetCultureInfo(locale).DisplayName}”语音，请在系统语言设置中安装对应语音。");
 
+    internal sealed class WindowsSpeechError(string message) : IOException(message) { }
+
     internal static int WindowsVoice(string locale, IReadOnlyList<string> voices)
     {
         int lcid = CultureInfo.GetCultureInfo(locale).LCID, fallback = -1;
@@ -34,9 +36,11 @@ internal static class DesktopSpeech
         {
             if (!int.TryParse(id, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int value)) continue;
             if (value == lcid) return i;
-            if ((value & 1023) == (lcid & 1023) && fallback < 0) fallback = i;
+            // 1.0.1 keeps the last same-language candidate until an exact match.
+            if ((value & 1023) == (lcid & 1023)) fallback = i;
         }
-        return fallback >= 0 ? fallback : throw MissingVoice(locale);
+        return fallback >= 0 ? fallback : throw new WindowsSpeechError(
+            $"Windows 还没有“{CultureInfo.GetCultureInfo(locale).DisplayName}”语音。请在系统语言设置中安装对应语音。");
     }
 
     internal static async Task ReadAsync(string text, int? language, CancellationToken token)
@@ -68,14 +72,26 @@ internal static class DesktopSpeech
     private static Task SpeakWindowsAsync(string text, string? locale, CancellationToken token) =>
         Task.Run(() => SpeakWindows(text, locale, token), token);
 
+#if CLASSIC_NATIVE
+    internal sealed record WindowsSpeechFixture(Func<string,bool> Allow, Func<object,IDisposable> BindOutput,
+        Action<string> Selected, Action<bool> Started, Action<bool> Purged);
+    internal static WindowsSpeechFixture? SpeechFixture { get; set; }
+#endif
+
     [SupportedOSPlatform("windows")]
     private static void SpeakWindows(string text, string? locale, CancellationToken token)
     {
         const int asynchronous = 1, purge = 2, plainText = 16;
+#if CLASSIC_NATIVE
+        var test = SpeechFixture ?? throw new IOException("A private SAPI file output is required");
+        if (locale == null) throw new IOException("No default voice permitted in a private check");
+        IDisposable? output = null;
+#endif
         try
         {
             var type = Type.GetTypeFromProgID("SAPI.SpVoice", throwOnError: true)!;
             dynamic voice = Activator.CreateInstance(type)!;
+            bool started = false;
             try
             {
                 if (locale != null)
@@ -87,18 +103,40 @@ internal static class DesktopSpeech
                         for (int i = 0; i < codes.Length; i++)
                         {
                             dynamic candidate = voices.Item(i);
-                            try { codes[i] = (string)candidate.GetAttribute("Language") ?? ""; }
+                            try
+                            {
+#if CLASSIC_NATIVE
+                                if (!test.Allow((string)candidate.Id)) { codes[i] = ""; continue; }
+#endif
+                                codes[i] = (string)candidate.GetAttribute("Language") ?? "";
+                            }
                             catch (COMException) { codes[i] = ""; }
                             finally { Marshal.FinalReleaseComObject((object)candidate); }
                         }
-                        object selected = voices.Item(WindowsVoice(locale, codes));
-                        try { voice.Voice = selected; }
+                        int index = WindowsVoice(locale, codes);
+                        object selected = voices.Item(index);
+                        try
+                        {
+#if CLASSIC_NATIVE
+                            if (!test.Allow((string)((dynamic)selected).Id)) throw new IOException("Unexpected SAPI voice");
+                            test.Selected(codes[index]);
+#endif
+                            voice.Voice = selected;
+                        }
                         finally { Marshal.FinalReleaseComObject(selected); }
                     }
                     finally { Marshal.FinalReleaseComObject((object)voices); }
                 }
                 token.ThrowIfCancellationRequested();
+#if CLASSIC_NATIVE
+                output = test.BindOutput((object)voice) ?? throw new IOException("No SAPI file stream");
+                token.ThrowIfCancellationRequested();
+#endif
                 voice.Speak(text, asynchronous | plainText);
+                started = true;
+#if CLASSIC_NATIVE
+                test.Started(!(bool)voice.WaitUntilDone(0));
+#endif
                 while (!(bool)voice.WaitUntilDone(80)) token.ThrowIfCancellationRequested();
                 token.ThrowIfCancellationRequested();
             }
@@ -106,7 +144,15 @@ internal static class DesktopSpeech
             {
                 try
                 {
-                    if (token.IsCancellationRequested) voice.Speak("", asynchronous | purge | plainText);
+                    // Never submit a purge for a rejected voice or a cancelled
+                    // setup that has not submitted any speech.
+                    if (started && token.IsCancellationRequested)
+                    {
+                        voice.Speak("", asynchronous | purge | plainText);
+#if CLASSIC_NATIVE
+                        test.Purged((bool)voice.WaitUntilDone(1500));
+#endif
+                    }
                 }
                 finally { Marshal.FinalReleaseComObject((object)voice); }
             }
@@ -114,8 +160,11 @@ internal static class DesktopSpeech
         catch (Exception ex) when (ex is not (OperationCanceledException or IOException))
         {
             token.ThrowIfCancellationRequested();
-            throw new IOException("无法使用 Windows 朗读，请检查系统语音包和音频输出。");
+            throw new WindowsSpeechError("无法使用 Windows 朗读，请检查系统语音包和音频输出。");
         }
+#if CLASSIC_NATIVE
+        finally { output?.Dispose(); }
+#endif
     }
 
     internal static string MacVoice(string listing, string locale)

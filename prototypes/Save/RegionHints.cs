@@ -137,7 +137,8 @@ internal sealed partial class RegionPicker
                     Add("M","切换放大镜");
                     if (snapPixels != null) Add("C","复制 HEX 色值");
                     if (switches.Length != 0) Add("Ctrl+Tab","切换屏幕");
-                    if (switches.Contains("Ctrl+Shift+A")) Add("Ctrl+Shift+A",combinedDisplay ? "返回单屏" : "全部屏幕");
+                    var allKey = OperatingSystem.IsMacOS() ? "Cmd+Shift+A" : "Ctrl+Shift+A";
+                    if (switches.Contains(allKey)) Add(allKey,combinedDisplay ? "返回单屏" : "全部屏幕");
                 }
                 else if (inkMode)
                 {

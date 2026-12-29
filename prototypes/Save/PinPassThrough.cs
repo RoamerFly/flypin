@@ -34,6 +34,7 @@ internal sealed partial class PinWindow
 
     private void StopExitBar()
     {
+        if (portalExit != null) StopPortalExit();
         exitHover?.Stop();
         exitHover = null;
         dragOffset = null;
@@ -45,10 +46,7 @@ internal sealed partial class PinWindow
     private void StartExitBar()
     {
         StopExitBar();
-        // Wayland does not expose the global pointer, nor can a client reliably
-        // position a second surface above this one. The tray and pin group
-        // window offer the same per-pin action without following the pointer.
-        if (DesktopCapture.UsesPortal) return;
+        if (DesktopCapture.UsesPortal) { StartPortalExit(); return; }
         exitHover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(130) };
         exitHover.Tick += (_,_) =>
         {
@@ -73,8 +71,18 @@ internal sealed partial class PinWindow
             exitBar?.Hide();
             return;
         }
-        bool hit = cursor is { } p && new PixelRect(Position,PixelSize.FromSize(ClientSize,RenderScaling)).Contains(p);
-        if (!hit && dragOffset == null && exitBar?.IsPointerOver != true) { exitBar?.Hide(); return; }
+        var scale = MacPointer.DesktopScale(RenderScaling);
+        var size = PixelSize.FromSize(ClientSize,scale);
+        // PinGlow in 1.0.1 is outside the pin, so moving past the picture
+        // into the transparent surround must not bring up a recovery bar.
+        int inset = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? InsetPixels(scale) : 0;
+        bool hit = cursor is { } p && new PixelRect(Position.X+inset, Position.Y+inset,
+            Math.Max(0,size.Width-2*inset), Math.Max(0,size.Height-2*inset)).Contains(p);
+        bool overBar = OperatingSystem.IsWindows()
+            ? cursor is { } at && exitBar is { IsVisible:true } bar &&
+                new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling)).Contains(at)
+            : exitBar?.IsPointerOver == true;
+        if (!hit && dragOffset == null && !overBar) { exitBar?.Hide(); return; }
         if (exitBar == null) CreateExitBar();
         PlaceExitBar();
         if (!exitBar!.IsVisible) exitBar.Show(this);
@@ -84,11 +92,18 @@ internal sealed partial class PinWindow
     {
         if (exitBar == null || (Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen) return;
         var area = screen.WorkingArea;
-        int width = (int)Math.Round(exitBar.Width * screen.Scaling);
-        int height = (int)Math.Round(exitBar.Height * screen.Scaling);
-        int inset = (int)Math.Round(ShadowPadding*RenderScaling);
+        if (OperatingSystem.IsWindows())
+        {
+            exitBar.MinWidth = exitBar.Width = 156 / screen.Scaling;
+            exitBar.MinHeight = exitBar.Height = 34 / screen.Scaling;
+        }
+        double scale = MacPointer.DesktopScale(screen.Scaling);
+        int width = (int)Math.Round(exitBar.Width * scale);
+        int height = (int)Math.Round(exitBar.Height * scale);
+        double desktopScale = MacPointer.DesktopScale(RenderScaling);
+        int inset = (int)Math.Round(ShadowPadding*desktopScale);
         int y = Position.Y + inset - height;
-        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * RenderScaling) - inset;
+        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * desktopScale) - inset;
         exitBar.Position = new PixelPoint(Math.Clamp(Position.X + inset, area.X, Math.Max(area.X,area.Right-width)),
             Math.Clamp(y, area.Y, Math.Max(area.Y,area.Bottom-height)));
     }
@@ -105,7 +120,23 @@ internal sealed partial class PinWindow
         DockPanel.SetDock(grip,Dock.Left);
         exitBar = new Window { Title = "退出鼠标穿透", WindowDecorations = WindowDecorations.None,
             Width = 156, Height = 34, ShowInTaskbar = false, ShowActivated = false, CanResize = false,
-            Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Content = panel };
+            Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual };
+        if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(exitBar);
+        if (OperatingSystem.IsWindows())
+        {
+            // Pin.RecoveryBar used a fixed 156 x 34 physical client area and
+            // WS_EX_NOACTIVATE, including when the user clicked its handle.
+            panel.Width = 156;
+            panel.Height = 34;
+            exitBar.Content = new Viewbox { Child = panel, Stretch = Stretch.Fill };
+            // A captionless Avalonia Window still has WS_OVERLAPPED and
+            // SetWindowPlacement can enlarge it to the system caption height.
+            // Use a non-activating WS_POPUP before its first native resize.
+            const uint popup = 0x80000000u, noActivate = 0x08000000u;
+            Win32Properties.AddWindowStylesCallback(exitBar,static (style,extended) => (style | popup,extended | noActivate));
+            exitBar.CanMinimize = exitBar.CanMaximize = false;
+        }
+        else exitBar.Content = panel;
         done.Click += (_,_) => ExitPassThrough();
         grip.PointerPressed += (_,e) =>
         {
@@ -116,7 +147,7 @@ internal sealed partial class PinWindow
         };
         grip.PointerMoved += (_,e) =>
         {
-            if (dragOffset is not { } offset || e.Pointer.Captured != grip) return;
+            if (locked || dragOffset is not { } offset || e.Pointer.Captured != grip) return;
             var at = grip.PointToScreen(e.GetPosition(grip));
             Position = new PixelPoint(at.X-offset.X,at.Y-offset.Y);
             PlaceExitBar();
@@ -124,6 +155,7 @@ internal sealed partial class PinWindow
         grip.PointerReleased += (_,e) => { dragOffset = null; e.Pointer.Capture(null); };
         grip.PointerCaptureLost += (_,_) => dragOffset = null;
     }
+
 }
 
 public partial class SaveWindow

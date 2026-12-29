@@ -56,6 +56,7 @@ internal sealed partial class OcrWindow : Window
         var root = new Grid { Margin = new Thickness(10), RowDefinitions = new("Auto,*,Auto"), RowSpacing = 8 };
         var actions = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = fromSelection ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         var tools = new Button { Content = "翻译与提取", HotKey = new KeyGesture(Key.L, KeyModifiers.Control) };
+        DesktopKeys.AddMacCommand(this, tools, Key.L);
         tools.Click += (_, _) => OpenLanguageTools();
         var speak = new Button { Content = "朗读" };
         SpeechButton.Bind(speak, () => string.IsNullOrEmpty(editor.SelectedText) ? Result : editor.SelectedText, status, this);
@@ -65,7 +66,13 @@ internal sealed partial class OcrWindow : Window
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
                 { MainWindow: SaveWindow main }) return;
             repairOcr.IsEnabled = false;
-            try { await main.ShowRuntimeRepair(this); }
+            try
+            {
+                string next = retryOcr.Content as string ?? "原方向重试";
+                if (await main.RepairToContinue(this, next, lifetime.Token) && !closed &&
+                    Reading.IsCompleted && retryOcr.IsVisible && retryOcr.IsEnabled)
+                    Reading = retryTable ? RecognizeTable() : Recognize();
+            }
             catch (Exception ex) { if (!closed) status.Text = ex.Message; }
             finally { repairOcr.IsEnabled = true; }
         };

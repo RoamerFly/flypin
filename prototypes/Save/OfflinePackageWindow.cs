@@ -48,6 +48,7 @@ public partial class SaveWindow
         dialog.Content = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 14,
             Margin = new(20), Children = { new ScrollViewer { Content = body }, buttons } };
         OfflinePackage? package = null;
+        UpdatePreview? preview = null;
         string? inbox = null, resultFolder = null;
         CancellationTokenSource? running = null;
         bool done = false;
@@ -55,6 +56,7 @@ public partial class SaveWindow
         void Reset()
         {
             package = null;
+            preview = null;
             inbox = resultFolder = null;
             verify.IsVisible = notes.IsVisible = locate.IsVisible = false;
             summary.Text = status.Text = notes.Text = "";
@@ -90,12 +92,13 @@ public partial class SaveWindow
                 var format = installation.UpdateFormats[formats.SelectedIndex];
                 var review = await Task.Run(() => OfflinePackage.Read(path, format), stop.Token);
                 stop.Token.ThrowIfCancellationRequested();
+                preview = FlyPin.Desktop.UpdatePreview.Create(review.Catalog, review.Item, AppContext.BaseDirectory);
                 package = review;
                 summary.Text = $"清单签名有效　版本 {review.Catalog.Version}　{review.Item.Length / 1048576.0:0.##} MiB\n{review.Item.Asset}";
                 notes.Text = review.Catalog.Notes;
                 notes.IsVisible = true;
                 if (review.Item.Action == UpdateAction.Current) { status.Text = review.Instructions; return; }
-                if (PortableLaunch.Managed && review.Item.Action == UpdateAction.Stage && installation.Folder != null)
+                if (PortableLaunch.Managed && preview.Action == UpdateAction.Stage && installation.Folder != null)
                     inbox = Path.Combine(installation.Folder, "incoming");
                 verify.Content = inbox == null ? "核对文件" : "核对并导入";
                 verify.IsVisible = true;
@@ -109,7 +112,7 @@ public partial class SaveWindow
         };
         verify.Click += async (_, _) =>
         {
-            if (running != null || package == null) return;
+            if (running != null || package == null || preview == null) return;
             var review = package;
             using var stop = running = new CancellationTokenSource();
             progress.IsIndeterminate = false;
@@ -125,7 +128,8 @@ public partial class SaveWindow
                 resultFolder = inbox ?? Path.GetDirectoryName(review.Source);
                 verify.IsVisible = false;
                 locate.IsVisible = true;
-                if (inbox == null) status.Text = "文件与签名清单一致。" + review.Instructions;
+                if (inbox == null) status.Text = "文件与签名清单一致。" +
+                    (preview.Action == UpdateAction.FullMigration ? preview.Instructions : package.Instructions);
                 else
                 {
                     status.Text = "已导入。关闭设置后，在主窗口确认更新，或按 Ctrl+Shift+U 手动检查。";

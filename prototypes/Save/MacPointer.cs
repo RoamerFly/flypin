@@ -46,6 +46,11 @@ internal static partial class MacPointer
             CFRelease(evt);
             cursor = new PixelPoint((int)Math.Floor(mouse.X),(int)Math.Floor(mouse.Y));
         }
+        return ActiveDisplays();
+    }
+
+    internal static PixelRect[] ActiveDisplays()
+    {
         uint[] ids = new uint[64];
         if (CGGetActiveDisplayList((uint)ids.Length,ids,out uint count)!=0) return [];
         return ids.Take((int)count).Select(CGDisplayBounds).Select(b =>
@@ -56,13 +61,13 @@ internal static partial class MacPointer
     {
         // Avalonia constrains the initial content size to the work area. Place
         // this borderless picker in screen points after AppKit orders it in.
-        var handle = host.TryGetPlatformHandle();
-        if (handle?.HandleDescriptor != "NSWindow") return;
+        var window = NativeWindow(host);
+        if (window == 0) return;
         var frame = new Bounds {
             Origin = new Pair { X = area.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - area.Bottom },
             Size = new Pair { X = area.Width, Y = area.Height }
         };
-        SetFrame(handle.Handle, sel_registerName("setFrame:display:"), frame, 1);
+        SetFrame(window, sel_registerName("setFrame:display:"), frame, 1);
     }
 
     internal static bool ReceiverAt(nint number, int x, int y)

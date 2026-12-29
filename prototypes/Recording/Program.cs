@@ -66,11 +66,14 @@ static async Task ForwardFrames(Process input, Process output, MacFrameAudio? so
 
 bool windows = args.Length is 8 or 9 or 12 or 13 && args[2] == "--windows" && args[^5] == "--region";
 #if FLYPIN_DIAGNOSTICS
-bool pattern = args.Length is 9 or 12 or 13 && args[2] == "--windows-pattern";
+bool pattern = args.Length is 8 or 9 or 12 or 13 && args[2] == "--windows-pattern";
 windows |= pattern && args[^5] == "--region";
 #endif
 #if WINDOWS_AUDIO
 WindowsAudio? windowsAudio = null;
+// Align once, then continue the sample stream across pauses. A fresh half
+// frame of silence on every resume creates an audible break at each cut.
+WindowsAudio.Tail? windowsRemainder = null;
 #else
 if (windows && args.Length is 9 or 13) return 2;
 #endif
@@ -136,6 +139,12 @@ bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
 bool mic = mix || (args.Length == 3 && args[2] == "--mic");
 bool restoring = args.Length == 3 && args[2] == "--restore";
 if ((windows && corner >= 0 && device == null) || (restoring && corner >= 0)) return 2;
+async Task<bool> SelectedDevicesPresent()
+{
+    try { return selection.Matches(await ListAudioDevices()); }
+    catch (Exception) { return false; }
+}
+
 if (selectedAudio)
 {
     // Reject wrong-direction IDs and disappeared devices before opening a
@@ -145,10 +154,7 @@ if (selectedAudio)
 #endif
     if (restoring || (!windows && !mac && !desktop && window == null) ||
         selection != selection.ForMode(monitor && !mac, mic)) return 2;
-    bool present;
-    try { present = selection.Matches(await ListAudioDevices()); }
-    catch (Exception) { present = false; }
-    if (!present)
+    if (!await SelectedDevicesPresent())
     {
         Console.WriteLine("NO_AUDIO_DEVICE");
         return 3;
@@ -257,6 +263,13 @@ try
         if (restoring && !export && command is not ("recover" or "recover-copy" or "quit")) return 2;
         if (command == "start" && capture == null)
         {
+            // At pause the capture streams are closed. Confirm any explicit
+            // route again before opening a new fragment after a hot-unplug.
+            if (!windows && selectedAudio && store.Count > 0 && !await SelectedDevicesPresent())
+            {
+                Console.WriteLine("NO_AUDIO_DEVICE");
+                return 3;
+            }
             if (mic && mac)
             {
                 try
@@ -280,7 +293,7 @@ try
                     return 3;
                 }
             }
-            if (mic && !windows && !mac && microphoneName == null)
+            if (mic && !windows && !mac && (microphoneName == null || selection.Mic == null))
             {
                 try
                 {
@@ -323,8 +336,10 @@ try
                 else if (pattern)
                 {
                     info.ArgumentList.Clear();
+                    // Pace the synthetic source before demuxer buffering. A burst
+                    // at the start of each segment puts video ahead of the live tones.
                     Add("-n", "-v", "error", "-nostats", "-progress", "pipe:1", "-stats_period", "0.1",
-                        "-re", "-f", "lavfi", "-i", $"color=green:s={size}:r={RecordingExport.Fps}");
+                        "-f", "lavfi", "-i", $"color=green:s={size}:r={RecordingExport.Fps},realtime");
                 }
                 else
 #endif
@@ -348,7 +363,16 @@ try
                 syntheticAudio = pattern || (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
                     Environment.GetEnvironmentVariable("FLYPIN_WINDOWS_TONES") == "1");
 #endif
-                try { windowsAudio = new WindowsAudio(monitor, mic, muted, syntheticAudio, selection.Output, selection.Mic); }
+                try
+                {
+                    // Null applies the initial half-frame lead-in. A restarted
+                    // worker lost its in-memory tail, but the sealed timeline
+                    // already includes that lead-in. Resume without adding it twice.
+                    if (store.Frames > 0) windowsRemainder ??= new WindowsAudio.Tail([],null);
+                    windowsAudio = new WindowsAudio(monitor, mic, muted, syntheticAudio, selection.Output, selection.Mic,
+                        windowsRemainder);
+                    windowsRemainder = null;
+                }
                 catch (Exception e)
                 {
                     Console.Error.WriteLine(e.GetType().Name);
@@ -447,7 +471,7 @@ try
             // Apply only to live capture, never on repair, concatenation or export.
             string center = $"adelay={48000 / (2 * RecordingExport.Fps)}S:all=1";
             if (mac && audio) Add("-map", "1:a:0");
-            else if (windows && audio) Add("-map", "1:a:0", "-af", center);
+            else if (windows && audio) Add("-map", "1:a:0", "-shortest");
             // The monitor PCM queue already contributes two 20 ms blocks.
             // Apply the additional half-frame delay only to the microphone.
             else if (mix)
@@ -482,16 +506,33 @@ try
                     return 3;
                 }
                 if (line == null) throw new IOException("No captured frames");
-                if (line.StartsWith("frame=")) break;
+                if (line.StartsWith("frame="))
+                {
+                    latestFrame = int.Parse(line[6..]);
+                    break;
+                }
             }
             // Drain -progress throughout recording. A full stdout pipe stalls
             // the encoder before it can flush the last second at pause.
-            latestFrame = 0;
             recordingTime.Restart();
             progress = Drain(capture);
             Console.WriteLine("RECORDING");
         }
 #if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS
+        // End only our synthetic FFmpeg input, without issuing the normal
+        // pause command. Exercise the real unexpected progress EOF path.
+        else if (pattern && capture != null && command == "test-end-encoder" &&
+            Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW") == null)
+        {
+            // End the synthetic PCM input outside the pause path. The real
+            // encoder drains its buffered frames and exits on -shortest.
+            // Sending q instead can drop all but its first buffered frame.
+            if (windowsAudio == null) return 2;
+            var generator = windowsAudio;
+            windowsAudio = null;
+            await generator.DisposeAsync();
+            Console.WriteLine("ENDING");
+        }
         else if (pattern && windowsAudio != null && command is
             "test-output-A" or "test-output-B" or "test-output-off" or "test-mic-A" or "test-mic-B" or "test-mic-off")
         {
@@ -506,6 +547,9 @@ try
             microphone?.SetMuted(muted);
 #if WINDOWS_AUDIO
             windowsAudio?.SetMuted(muted);
+            // Do not replay a queued portion of the previous microphone mix
+            // after changing its state while paused.
+            if (muted) windowsRemainder = windowsRemainder?.Muted();
 #endif
             Console.WriteLine(muted ? "MUTED" : "UNMUTED");
         }
@@ -513,11 +557,27 @@ try
         {
             recordingTime.Stop();
             int minimum = (int)(recordingTime.Elapsed.TotalSeconds * RecordingExport.Fps) - 2;
-            // A lagging encoder may still have screens in its input queue.
-            // Let it catch up before 'q' discards them. Never silently seal a short recording.
-            for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)
-                await Task.Delay(20);
             bool endedEarly = capture.HasExited;
+            bool drainPcm = false;
+#if WINDOWS_AUDIO
+            // Stop accepting audio immediately. Closing this pipe, rather than
+            // sending 'q', drains queued packets and lets -shortest end video
+            // without padding the cut with unrecorded sound.
+            WindowsAudio? finishedAudio = windowsAudio;
+            if (finishedAudio != null)
+            {
+                windowsAudio = null;
+                await finishedAudio.DisposeAsync();
+                drainPcm = true;
+            }
+#endif
+            if (!drainPcm)
+            {
+                // Allow a lagging encoder to catch up before 'q' discards frames.
+                for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)
+                    await Task.Delay(20);
+                endedEarly |= capture.HasExited;
+            }
             if (screen != null)
             {
                 if (screen.HasExited) endedEarly = true;
@@ -537,7 +597,7 @@ try
                 if (macMic != null) await macMic.DisposeAsync();
                 macMic = null;
             }
-            else if (!endedEarly)
+            else if (!endedEarly && !drainPcm)
             {
                 try
                 {
@@ -547,14 +607,6 @@ try
                 catch (IOException) { endedEarly = true; }
             }
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
-#if WINDOWS_AUDIO
-            if (windowsAudio != null)
-            {
-                var finished = windowsAudio;
-                windowsAudio = null;
-                await finished.DisposeAsync();
-            }
-#endif
             if (systemSound != null)
             {
                 await systemSound.DisposeAsync();
@@ -567,12 +619,15 @@ try
             }
             if (camera != null) { await camera.DisposeAsync(); camera = null; }
             await progress!;
-            if (endedEarly || capture.ExitCode != 0 || latestFrame < minimum)
+            if (endedEarly || capture.ExitCode != 0 || latestFrame <= 0 || latestFrame < minimum)
             {
                 Console.WriteLine($"INTERRUPTED {latestFrame} {minimum} {capture.ExitCode}");
                 return 4; // Reopen the session to recover the untouched fragment.
             }
             await store.SealAsync(latestFrame);
+#if WINDOWS_AUDIO
+            if (finishedAudio != null) windowsRemainder = finishedAudio.Remainder(latestFrame);
+#endif
             capture.Dispose();
             capture = null;
             Console.WriteLine($"PAUSED {store.Count} {store.Frames}");

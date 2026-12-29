@@ -117,6 +117,9 @@ public partial class SaveWindow
 
     private void RemoveTray()
     {
+        ++quickNoticeSerial;
+        quickBalloon?.Dispose();
+        quickBalloon = null;
         scrollController?.DetachMenu();
         refreshTrayPassThrough = null;
         refreshTrayPins = null;

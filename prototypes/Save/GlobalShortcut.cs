@@ -26,11 +26,21 @@ internal abstract class GlobalShortcut : IDisposable
         var (win,mac,x) = binding.Codes;
         uint m = binding.Mods;
         if (OperatingSystem.IsWindows()) return new WindowsShortcut(owner,pressed,win,m);
+        if (OperatingSystem.IsMacOS() ? mac == ShortcutBinding.NoMacKey : x == 0)
+            throw new PlatformNotSupportedException($"当前桌面不支持 {binding}，请更换快捷键。");
         if (OperatingSystem.IsMacOS())
             return new MacShortcut(pressed,mac,((m & 1) << 11) | ((m & 2) << 11) | ((m & 4) << 7) | ((m & 8) << 5));
         if (DesktopCapture.UsesPortal) throw new PlatformNotSupportedException();
         return new XShortcut(pressed,x,(ushort)(((m & 1) << 3) | ((m & 2) << 1) | ((m & 4) >> 2) | ((m & 8) << 3)));
     }
+
+    internal static GlobalShortcut WindowsSelectionCommand(Window picker, Avalonia.Input.Key key, Action action)
+        => new WindowsShortcut(picker,action,key switch
+        {
+            Avalonia.Input.Key.Escape => 0x1b,
+            Avalonia.Input.Key.Enter => 0x0d,
+            _ => throw new ArgumentOutOfRangeException(nameof(key))
+        });
 
     internal static GlobalShortcut RegisterRecordingPause(Window toolbar, Action pressed)
     {
@@ -66,7 +76,8 @@ internal abstract class GlobalShortcut : IDisposable
             pressed = callback;
             handle = window.TryGetPlatformHandle()?.Handle ?? 0;
             if (handle == 0 || !RegisterHotKey(handle, Id, 0x4000 | modifiers, key)) throw Conflict();
-            Win32Properties.AddWndProcHookCallback(owner, OnMessage);
+            try { Win32Properties.AddWndProcHookCallback(owner, OnMessage); }
+            catch { UnregisterHotKey(handle, Id); throw; }
         }
 
         private nint OnMessage(nint hwnd, uint message, nint wParam, nint lParam, ref bool handled)
@@ -85,6 +96,14 @@ internal abstract class GlobalShortcut : IDisposable
             Win32Properties.RemoveWndProcHookCallback(owner, OnMessage);
         }
     }
+
+    internal static GlobalShortcut MacSelectionCommand(Avalonia.Input.Key key, Action action)
+        => new MacShortcut(action,key switch
+        {
+            Avalonia.Input.Key.Escape => 0x35,
+            Avalonia.Input.Key.Enter => 0x24,
+            _ => throw new ArgumentOutOfRangeException(nameof(key))
+        });
 
     private sealed class MacShortcut : GlobalShortcut
     {

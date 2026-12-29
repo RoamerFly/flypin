@@ -18,10 +18,12 @@ internal sealed class ProfileRecoveryWindow : Window
     private readonly Button copy = new() { Content = "复制详情" };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private CancellationTokenSource? operation;
+    internal Func<Window, CancellationToken, Task<bool>> CaptureRegion { get; init; } = SaveWindow.CopyDialogRegion;
 
     internal ProfileRecoveryWindow(string message, string backup)
     {
         Title = Caption;
+        ClassicCaptureFields.Apply(this);
         Width = 548;
         Height = 326;
         MinWidth = 430;
@@ -36,6 +38,8 @@ internal sealed class ProfileRecoveryWindow : Window
             FontWeight = FontWeight.SemiBold, FontSize = 17, TextWrapping = TextWrapping.Wrap };
         var error = new TextBox { IsReadOnly = true, AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, Text = details };
+        SaveWindow.ConfigureEditor(error);
+        ScrollViewer.SetVerticalScrollBarVisibility(error, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         Grid.SetRow(error, 1);
         Grid.SetRow(status, 2);
         Grid.SetRow(buttons, 3);
@@ -70,7 +74,7 @@ internal sealed class ProfileRecoveryWindow : Window
         {
             if (image)
             {
-                if (!await SaveWindow.CopyDialogRegion(this, cancel.Token)) return;
+                if (!await CaptureRegion(this, cancel.Token)) return;
             }
             else
             {

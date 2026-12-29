@@ -59,9 +59,9 @@ internal static partial class DesktopCapture
         {
             if (queryPointer && GetCursorPos(out var p)) cursor = new PixelPoint(p.X,p.Y);
         }
-        else if (OperatingSystem.IsMacOS() && queryPointer)
+        else if (OperatingSystem.IsMacOS())
         {
-            var native = MacPointer.Displays(out cursor);
+            var native = queryPointer ? MacPointer.Displays(out cursor) : MacPointer.ActiveDisplays();
             if (native.Length>0) areas = native;
         }
         else if (OperatingSystem.IsLinux())

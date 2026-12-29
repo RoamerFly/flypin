@@ -34,7 +34,7 @@ public partial class SaveWindow
         var cancel = new Button { Content = "取消", IsCancel = true };
         var save = new Button { Content = "保存设置", IsDefault = true };
         save.Classes.Add("accent");
-        QuickOptions Options() => new((folder.Text ?? "").Trim(),template.Text ?? "",
+        QuickOptions Options() => new(value.EditedFolder((folder.Text ?? "").Trim()),template.Text ?? "",
             overwrite.IsChecked == true,notify.IsChecked == true);
         void Refresh()
         {
@@ -131,7 +131,7 @@ public partial class SaveWindow
         dialog.Closing += (_,args) => args.Cancel = busy;
         dialog.KeyDown += (_,args) => {
             if (args.Key == Key.F1) { args.Handled = true; Snapshot(); }
-            if (args.Key == Key.E && args.KeyModifiers == KeyModifiers.Control) { args.Handled = true; Edit(); }
+            if (args.Key == Key.E && DesktopKeys.Command(args)) { args.Handled = true; Edit(); }
         };
         CaptureDialog = Snapshot;
         try { return await ShowResultDialog<bool>(dialog, owner); }

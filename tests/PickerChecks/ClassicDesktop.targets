@@ -6,6 +6,10 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)ClassicDesktopCheck.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PickerDetailCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinEditorKeysCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecognitionLayoutCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PreferenceColorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionKeysCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TiffCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RegionRecallCase.cs" />
@@ -73,6 +77,15 @@
     <Compile Include="$(MSBuildThisFileDirectory)RecordDestinationCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinRestoreCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinInputX11Case.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordLossCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordRoutesCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordControlsWinCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)ManualAudioWinCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)EncoderExitWinCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)DisplayLossWinCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)LiveCueWinCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordCuePaintWinCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordPausesCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordPathWorkerCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordOriginX11Case.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScrollInputX11Case.cs" />
@@ -107,6 +120,69 @@
     <Compile Include="$(MSBuildThisFileDirectory)InkControlsCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinEdgesCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LookHelpCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)DeviceChoiceCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RepairReturnCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordPensCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RepairLinkCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordCleanupCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsUpdateCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MosaicParityCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ProfileFaultCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ProfileReturnCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ProfileMoveCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)HostProfileCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsRefreshCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TrayFocusCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsReleaseCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ToolbarMatrixCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)AltSwitchCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TranslateDragCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)AskPasteCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TranslateProfilesCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TrayHotkeysCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinPlacementCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)AskFocusRouteCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)AskRememberCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TrayResidenceCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinThroughCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsRegistrationCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScrollReuseCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LocalOfferCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsForwardCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ComponentDegradeCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsBindingsCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordSnapCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)DelayedRouteCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WinSnapLatencyCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScrollControlsWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LiveWindowPinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinNudgeWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScrollAutoWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)FeedbackWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)QuickFeedbackWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TextCompositionWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)FrozenPointerWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LessonLaunchWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)QuestionRulesWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowPrefWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PickerFocusWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PrintWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)BalloonWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)VoiceWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)BrowserSnapWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ThemeFlowWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScrollPointerWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PinTransferWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SnapDeniedWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)StartupSourceWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)QuestionFocusWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ImeSessionWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)F2BoundaryWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)DuplicateHandoffWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)OcrWorkspaceWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)QuickMoveWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LegacyKeysWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsAliasCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingAnchorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)QuestionCaptureCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SelectionExitCase.cs" />

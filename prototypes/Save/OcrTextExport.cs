@@ -21,7 +21,8 @@ internal sealed partial class OcrWindow
     private Button TextExportButton()
     {
         exportText.Click += async (_, _) => await ExportText();
-        ToolTip.SetTip(exportText, "导出校对后的全部文字    Ctrl+S");
+        DesktopKeys.AddMacCommand(this, exportText, Key.S);
+        ToolTip.SetTip(exportText, $"导出校对后的全部文字    {DesktopKeys.Label}+S");
         return exportText;
     }
 

@@ -12,6 +12,7 @@ public partial class SaveWindow
     private Func<Window,ShortcutBinding,Action,GlobalShortcut> bindShortcut = GlobalShortcut.Bind;
 #if CLASSIC_NATIVE
     private Func<int,bool>? interceptShortcut { get; set; }
+    private Func<nint>? testFullscreenWindow;
 #endif
     private readonly Dictionary<ShortcutBinding,GlobalShortcut> registered = new();
     private GlobalShortcut? shortcut => registered.GetValueOrDefault(new("F1",0));
@@ -97,9 +98,19 @@ public partial class SaveWindow
         };
     }
 
-    private bool ShouldPause => PauseFullscreen.IsChecked == true && (OperatingSystem.IsLinux()
-        ? (x11Fullscreen ??= new X11Fullscreen()).IsActive()
-        : ForegroundFullscreen.IsActive());
+    private bool ShouldPause
+    {
+        get
+        {
+            if (PauseFullscreen.IsChecked != true) return false;
+#if CLASSIC_NATIVE
+            if (OperatingSystem.IsWindows() && testFullscreenWindow != null)
+                return ForegroundFullscreen.IsExternalFullscreen(testFullscreenWindow(),false);
+#endif
+            return OperatingSystem.IsLinux() ? (x11Fullscreen ??= new X11Fullscreen()).IsActive()
+                : ForegroundFullscreen.IsActive();
+        }
+    }
 
     private void ReleaseBindings(bool keepRecordingPause = false)
     {
@@ -200,6 +211,15 @@ public partial class SaveWindow
     private void ApplyBindings(string[] values)
     {
         var next = ShortcutProfile.Parse(values);
+        if (waylandShortcutsReady)
+        {
+            // Only write local commands here. A new portal session must wait
+            // until the user confirms and every other preference has committed.
+            ShortcutProfile.Write(Portable.Data,values);
+            bindings = next;
+            shortcutProfileRead = true;
+            return;
+        }
         // Editing preferences while shortcuts are off must not grab other apps' keys.
         if (GlobalF1.IsChecked != true || ShouldPause)
         {
@@ -214,7 +234,7 @@ public partial class SaveWindow
         {
             foreach (var key in next.Keys)
             {
-                if (registered.ContainsKey(key)) continue;
+                if (registered.ContainsKey(key) || !key.HasNativeCode && bindings.ContainsKey(key)) continue;
                 try { staged.Add(key,RegisterBinding(key)); }
                 catch (Exception error) { throw new IOException($"{key} 已被占用或当前桌面不支持，请更换快捷键。",error); }
             }
@@ -267,14 +287,19 @@ public partial class SaveWindow
             x11Fullscreen = null;
         }
         bool conflict = SyncBindings(enabled, shortcutsPaused, retryNow, RegisterBinding);
-        if (watch || conflict)
+        var missing = conflict ? bindings.Keys.Except(registered.Keys).ToArray() : [];
+        var unsupported = missing.Where(key => !key.HasNativeCode).ToArray();
+        var occupied = missing.Except(unsupported).ToArray();
+        if (watch || occupied.Length != 0)
         {
             if (!fullscreenTimer.IsEnabled) fullscreenTimer.Start();
         }
         else fullscreenTimer.Stop();
         string label = bindings.Count == 1 && bindings.GetValueOrDefault(new("F1",0),-1) == 0 ? "全局 F1" : "全局快捷键";
         GlobalF1.Content = label + (shortcutsPaused ? " · 暂停" : conflict ? " · 冲突" : "");
-        string? error = conflict ? string.Join("、",bindings.Keys.Except(registered.Keys)) + " 已被占用，将自动重试。" : null;
+        string? error = conflict ?
+            (unsupported.Length == 0 ? "" : string.Join("、",unsupported) + " 在当前系统上不可用，请更换按键。") +
+            (occupied.Length == 0 ? "" : string.Join("、",occupied) + " 已被占用，将自动重试。") : null;
         if (shortcutError != error)
         {
             if (error != null || Message.Text == shortcutError) Report(error ?? "");
@@ -282,7 +307,7 @@ public partial class SaveWindow
         }
         RefreshTrayShortcuts();
         if (workbench) RefreshWorkbenchKeys(shortcutsPaused);
-        ToolTip.SetTip(GlobalF1,(error ?? (shortcutsPaused ? "退出全屏后自动恢复。" : "")) + "右键可设置或重新注册快捷键。Ctrl+, 打开设置。");
+        ToolTip.SetTip(GlobalF1,(error ?? (shortcutsPaused ? "退出全屏后自动恢复。" : "")) + $"右键可设置或重新注册快捷键。{DesktopKeys.Label}+, 打开设置。");
         return !conflict || registered.Count > 0;
     }
 
@@ -299,7 +324,7 @@ public partial class SaveWindow
         {
             foreach (var key in bindings.Keys)
             {
-                if (registered.ContainsKey(key)) continue;
+                if (registered.ContainsKey(key) || !key.HasNativeCode) continue;
                 try { registered.Add(key, register(key)); }
                 catch (Exception) { /* Retain unrelated keys and retry missing bindings only. */ }
             }

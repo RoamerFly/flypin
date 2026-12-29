@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Styling;
 using Avalonia.Threading;
 
 namespace FlyPin.Desktop;
@@ -16,7 +18,7 @@ internal static class RecordingToolbar
 
     internal static bool Available => RecordingAvailability.Inspect(AppContext.BaseDirectory).CanRecord;
 
-    private const int barWidth = 446, barHeight = 192;
+    private const int barWidth = RecordingControlsWin.Width, barHeight = RecordingControlsWin.Height;
 
     internal static (PixelRect Target, PixelRect? Actual, PixelPoint? Placement) Layout(
         PixelRect area, PixelSize preview, PixelRect region, double scale)
@@ -40,9 +42,36 @@ internal static class RecordingToolbar
         };
     }
 
+    private static void StyleController(Window bar)
+    {
+        ClassicCaptureFields.Apply(bar);
+        // Compact AuroraWindow draws the sky behind the controls, without
+        // adding another title row. Preserve the measured 446 × 192 body.
+        var content = (Control)bar.Content!;
+        bar.Content = null;
+        bar.Content = new Grid { Children = { new AuroraSky(),content } };
+        bar.Styles.Add(new Style(s=>s.OfType<Button>()) { Setters = {
+            new Setter(Button.CornerRadiusProperty,new CornerRadius(10)),
+            new Setter(Button.MinHeightProperty,0d),
+            new Setter(Button.VerticalContentAlignmentProperty,VerticalAlignment.Center),
+            new Setter(Button.BackgroundProperty,new DynamicResourceExtension("FlyPinPanel")),
+            new Setter(Button.ForegroundProperty,new DynamicResourceExtension("FlyPinLight")),
+            new Setter(Button.BorderBrushProperty,new DynamicResourceExtension("FlyPinEdge"))
+        } });
+        bar.Styles.Add(new Style(s=>s.OfType<Button>().Class("accent")) { Setters = {
+            new Setter(Button.BackgroundProperty,new DynamicResourceExtension("FlyPinMint")),
+            new Setter(Button.ForegroundProperty,new DynamicResourceExtension("FlyPinAccentText")),
+            new Setter(Button.BorderBrushProperty,new DynamicResourceExtension("FlyPinMint"))
+        } });
+        bar.Styles.Add(new Style(s=>s.OfType<Button>().Class("audioWarning")) { Setters = {
+            new Setter(Button.BackgroundProperty,new DynamicResourceExtension("FlyPinErrorSurface")),
+            new Setter(Button.ForegroundProperty,new DynamicResourceExtension("FlyPinErrorInk"))
+        } });
+    }
+
     internal static async Task<string?> Run(SaveWindow owner, PixelRect area, PixelRect region, double scale, string folder,
         IRecordingCast? cast, SkiaSharp.SKBitmap frame, bool windowsPattern, Action<string>? encoderSelected = null,
-        ReviewAnchor? recordingAnchor = null)
+        ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null)
     {
         var portal = DesktopCapture.UsesPortal;
 #if CLASSIC_NATIVE
@@ -56,8 +85,10 @@ internal static class RecordingToolbar
         if (availability.Missing is string missing)
             throw new IOException($"录屏组件缺失或不可用 {missing}，请检查与修复组件。");
         if (!availability.CanRecord || portal != (cast != null) || region.Width < 2 || region.Height < 2 ||
-            (recordingAnchor != null && cast != null))
+            (recordingAnchor != null && cast != null) ||
+            (currentRecording != null && (cast != null || recordingAnchor != null)))
             throw new IOException("请重新选择录屏区域。");
+        var initialLayout = cast == null && !portal ? RecordingControlsWin.LayoutOf(owner) : null;
         var original = region;
         var previewSize = new PixelSize(frame.Width, frame.Height);
 #if FLYPIN_DIAGNOSTICS
@@ -65,7 +96,12 @@ internal static class RecordingToolbar
 #else
         bool fixture = false;
 #endif
+        // Mac window coordinates are points. Keep the unscaled region in
+        // captured pixels for the worker and timeline, including Retina.
+        if (OperatingSystem.IsMacOS()) scale = 1;
         var (target,actual,placement) = Layout(area,previewSize,region,scale);
+        var windowsControls = cast == null ? RecordingControlsWin.Locate(owner,actual,windowsPattern) : null;
+        if (windowsControls != null) placement = windowsControls.Placement;
         if (cast != null) placement = null;
         if (cast?.Monitor?.Match(owner.Screens.All.Select(s => (s.Bounds,s.Scaling))) is { } screen &&
             CastMonitor.Map(screen.Area,previewSize,region) is PixelRect mapped)
@@ -92,39 +128,79 @@ internal static class RecordingToolbar
         if (issue != null && issue.Tool != "pacat") hasAudio = false;
         bool audioMissing = OperatingSystem.IsWindows() && availability.Audio != null;
         bool micMissing = OperatingSystem.IsMacOS() && availability.Audio != null;
-        string[] labels = audioMissing ? ["不录声音"] : issue?.Tool == "pacat" || micMissing ? ["不录声音", "系统声音"] :
-            ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
+        // The component repair dialog can enable more sources while the options are open.
+        string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
         string[] modes = ["", "--monitor", "--mic", "--mix"];
+        string? compactNotice = !compact ? null : monitor ? "录制时隐藏工具栏，重新打开 FlyPin 或用截图快捷键暂停。" :
+            "录制时隐藏工具栏，按 F8 暂停并调出控制条。";
         string? notice = issue?.Notice ?? (!hasAudio && OperatingSystem.IsLinux() ? "仅录画面 · 音频服务不可用" :
-            audioMissing ? "录音组件缺失或损坏 · 可修复或静音录制" : micMissing ? "麦克风组件不可用 · 仍可录系统声" :
-            compact ? monitor ? "录制时隐藏工具栏，重新打开 FlyPin 或用截图快捷键暂停。" : "录制时隐藏工具栏，按 F8 暂停并调出控制条。" : null);
+            audioMissing ? "录音组件缺失或损坏 · 可修复或静音录制" : micMissing ? "麦克风组件不可用 · 仍可录系统声" : compactNotice);
         bool canSample = cast == null && !windowsPattern && !RecordingHost.Fixture &&
             (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || RecordingHost.LocalX11);
         async Task<RecordingOptions?> Configure(string? message)
         {
-            var devices = hasAudio && !audioMissing && !windowsPattern && !fixture && !RecordingHost.Fixture
-                ? await RecordingAudioPicker.Query() : [];
+            RecordingAudioDevice[] devices = [];
+            string? queryProblem = null;
+            if (hasAudio && !audioMissing && !windowsPattern && !fixture && !RecordingHost.Fixture)
+            {
+                try { devices = await RecordingAudioPicker.Query(); }
+                catch (IOException error) { queryProblem = error.Message; }
+            }
             var dialog = new RecordingOptions(availability,region,folder,windowsPattern,fixture,canSample,
                 hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices);
+            if (OperatingSystem.IsLinux() && !windowsPattern && !fixture && !RecordingHost.Fixture)
+                dialog.EnableAudioRefresh(async () =>
+                {
+                    // Match initial eligibility. Never probe an unapproved or
+                    // remote Pulse server from the refresh button.
+                    bool local = cast != null ? RecordingHost.PortalAudio : RecordingHost.LocalAudio;
+                    issue = local ? await Task.Run(() => RecordingHost.CheckAudioTools(true)) :
+                        new RecordingHost.AudioIssue(null,false);
+                    hasAudio = issue == null || issue.Tool == "pacat";
+                    return issue;
+                },compactNotice);
+            if (queryProblem != null) dialog.ReportAudioQueryFailure(queryProblem);
             using var cancel = cast?.Revoked.Register(() => Dispatcher.UIThread.Post(() => {
                 if (dialog.IsVisible) dialog.Close(false);
             }));
             if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
-            return await owner.ShowCapturableDialog<bool>(dialog,owner,null,cast?.Revoked ?? default) ? dialog : null;
+            if (!await owner.ShowCapturableDialog<bool>(dialog,owner,null,cast?.Revoked ?? default)) return null;
+            availability = dialog.Availability;
+            audioMissing = OperatingSystem.IsWindows() && availability.Audio != null;
+            micMissing = OperatingSystem.IsMacOS() && availability.Audio != null;
+            return dialog;
         }
         var settings = await Configure(notice);
         if (settings == null) return null;
-#if CLASSIC_NATIVE
-        if (optionsOnly) throw new IOException("The isolated options test must never start a worker.");
-#endif
-        if (recordingAnchor != null)
+        bool bound = recordingAnchor != null || currentRecording != null;
+        Task<PixelRect> ResolveBoundRegion(PixelRect? confirmed) => currentRecording != null
+            ? currentRecording.Resolve(owner,area,previewSize,original,confirmed)
+            : owner.RecordingRegion(recordingAnchor!,area,previewSize,original,confirmed);
+        if (bound)
         {
-            region = await owner.RecordingRegion(recordingAnchor,area,previewSize,original,null);
+            region = await ResolveBoundRegion(null);
             (target,actual,placement) = Layout(area,previewSize,region,scale);
             if (!actual.HasValue) throw new IOException("无法确认原截图的位置，请重新框选录屏区域。");
+            windowsControls = RecordingControlsWin.Locate(owner,actual,windowsPattern);
+            if (windowsControls != null) placement = windowsControls.Placement;
             compact = placement == null;
         }
-        var position = placement ?? area.Position;
+        // A moved window's new position in the old desktop preview could
+        // contain unrelated pixels. Keep the original crop for the ink board.
+        var previewCrop = currentRecording != null ? original : region;
+#if CLASSIC_NATIVE
+        if (optionsOnly)
+        {
+            if (currentRecording == null || owner.TestRecordSnap is not { } inspect)
+                throw new IOException("The isolated options test must never start a worker.");
+            await inspect(target, previewCrop, frame);
+            await ResolveBoundRegion(region);
+            return null;
+        }
+#endif
+        bool SameLayout() => initialLayout == null || initialLayout.SequenceEqual(RecordingControlsWin.LayoutOf(owner));
+        if (!SameLayout()) throw new IOException("屏幕布局已变化，请重新选择录屏区域。");
+        var position = placement ?? windowsControls?.Position ?? area.Position;
         int source = settings.Source;
         var selectedAudio = settings.Audio;
         string? camera = settings.Camera;
@@ -135,6 +211,15 @@ internal static class RecordingToolbar
         var sound = new Button { Width = 138, IsVisible = false, Height = 30, Padding = new(3,0), FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center };
         bool muted = false, micLost = false, outputLost = false, routing = false;
+        // Only a definitive disconnect in the current segment counts.
+        // Ordinary recordings pause for recovery. Quick MP4 seals the readable
+        // track immediately. Retries and default-device changes do neither.
+        object? audioSegment = null;
+        bool layoutLost = false, layoutInterrupted = false, startingSegment = false;
+        bool lossPending = false, pausedForInput = false, encoderLost = false;
+        var repaired = new List<FileInfo>();
+        const string encoderNotice = "编码器中断 · 重连后点继续，也可停止并剪辑";
+        const string audioNotice = "音频设备中断 · 重连后点继续，也可停止并剪辑";
         void UpdateAudio()
         {
             bool withMic = source >= 2;
@@ -144,45 +229,53 @@ internal static class RecordingToolbar
                 : outputLost
                 ? micLost ? "双路断开" : !withMic ? "系统声断开" : muted ? "系统声断开·开麦" : "系统声断开·关麦"
                 : micLost ? "麦克风断开" : withMic ? action : labels[source];
-            sound.Background = Brush.Parse(muted || micLost || outputLost || routing ? "#FFDDD2" : "#EDF3F2");
+            sound.Classes.Set("audioWarning", muted || micLost || outputLost || routing);
             var details = new List<string>();
             if (routing) details.Add("暂时无法确认播放设备，正在重试。请检查系统声音。");
-            if (outputLost) details.Add(selectedAudio.Output == null ? "系统声音断开，正在重试默认播放设备。"
+            if (outputLost) details.Add(selectedAudio.Output == null && !pausedForInput ? "系统声音断开，正在重试默认播放设备。"
                 : "系统声音断开，请检查所选播放设备的连接。");
-            if (micLost) details.Add(OperatingSystem.IsMacOS()
+            if (micLost) details.Add(OperatingSystem.IsMacOS() || pausedForInput
                 ? "检查麦克风连接，暂停后继续录制可重试。"
                 : "麦克风断开，正在重试原设备。请检查连接和权限。");
             if (withMic) details.Add("点击" + action + "。");
             ToolTip.SetTip(sound, details.Count > 0 ? string.Join("\n", details) : labels[source]);
         }
-        var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var status = new TextBlock { Name = "recordingStatus", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var cameraWarning = new TextBlock { Text = "摄像头不可用", VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
         ToolTip.SetTip(cameraWarning, "检查权限和连接，暂停后继续录制可重试。");
         var close = new Button { Content = "×", Width = 30, Height = 28, Padding = new(0) };
         ToolTip.SetTip(close,"放弃本次录制");
         var grip = new Border { Background = Brushes.Transparent, Child = status };
-        var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 5, Height = 29,
+        var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 5, Height = 28,
             Children = { grip,cameraWarning,close } };
         Grid.SetColumn(cameraWarning,1);
         Grid.SetColumn(close,2);
-        static Button ActionButton(string title, int width) => new() { Content = title, Height = 34, Width = width, Padding = new(4,0),
+        static Button ActionButton(string title, int width, string? name = null) => new() { Name = name, Content = title, Height = 34, Width = width, Padding = new(4,0),
             HorizontalContentAlignment = HorizontalAlignment.Center };
-        var toggle = ActionButton("暂停",80);
-        var retake = ActionButton("重录",76);
-        var finish = ActionButton("停止并剪辑",138);
+        var toggle = ActionButton("暂停",80,"pause");
+        var retake = ActionButton("重录",76,"restart");
+        var finish = ActionButton("停止并剪辑",138,fastPath != null ? "save" : "stop");
         finish.Classes.Add("accent");
         var draw = ActionButton("标注",83);
         ToolTip.SetTip(draw,"画面参考、点击圈和按键提示");
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { toggle,retake,finish,draw } };
-        var tools = new Border { Height = 70 };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Children = { toggle,retake,finish,draw } };
+        var tools = new Border { Margin = new(0,4,0,0), Height = 75 };
         var tips = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 5, Children = { tips,sound } };
         Grid.SetColumn(sound,1);
-        var content = new StackPanel { Margin = new(12,5), Spacing = 5, Children = { header,panel,tools,footer } };
+        var content = new StackPanel { Margin = new(3,0), Children = { header,panel,tools,footer } };
         var bar = new Window { Title = "FlyPin · 录屏", Width = barWidth, Height = barHeight,
             WindowDecorations = WindowDecorations.None, CanResize = false, Topmost = true, Content = content };
+        // Client coordinates of the two 1.0.1 action rows and ink tools.
+        retake.Margin = new(2,0,0,0);
+        draw.Margin = new(4,0,0,0);
+        footer.Margin = new(4,5,4,0);
+        bar.CanMinimize = bar.CanMaximize = false;
+        windowsControls?.Attach(bar,content);
+        StyleController(bar);
         if (cast == null || placement.HasValue) bar.Position = position;
-        ScrollToolbar.EnableMove(bar,grip);
+        if (windowsControls != null) windowsControls.MoveBy(bar,grip);
+        else ScrollToolbar.EnableMove(bar,grip);
         void Hint(string message)
         {
             tips.Text = message;
@@ -195,11 +288,14 @@ internal static class RecordingToolbar
             toggle.IsVisible = !fast || compact;
             retake.IsVisible = !fast;
             finish.Content = fast ? "停止并保存" : "停止并剪辑";
+            finish.Width = fast ? 150 : 138;
+            finish.Margin = new(fast ? (compact ? 72 : 152) : 4,0,0,0);
             Hint(fast ? "快速 MP4 · " + Path.GetFileName(fastPath) : compact ? monitor ? "重新打开 FlyPin 可暂停" : "按 F8 可暂停" : "按 Esc 返回操作桌面");
         }
         SetMode();
         var clock = new RecordingClock(TimeProvider.System);
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(
+            fastPath != null ? 200 : 180) };
         var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         string NewSession() => RecordingRecovery.SessionForOutput(fastPath);
         string session = NewSession();
@@ -222,7 +318,7 @@ internal static class RecordingToolbar
         feed = feedLifetime;
         var reference = recordingAnchor?.ActiveWindow == null ? null : owner.RecordingReference(recordingAnchor);
         using var ink = new RecordingInkController(owner, session, clock, feed, monitor,
-            windowsPattern || RecordingHost.Fixture, target, reference == null ? region : new PixelRect(region.Size),
+            windowsPattern || RecordingHost.Fixture, target, reference == null ? previewCrop : new PixelRect(region.Size),
             reference ?? frame);
         RecordingInlineInk? inline = null;
         void AttachInline()
@@ -243,12 +339,30 @@ internal static class RecordingToolbar
                         ink.Timeline.Publish(clock.Frame,pixels);
                 },
                 message => { Hint(message); draw.Content = "标注"; });
+            if (windowsControls != null) inline.Panel.VerticalAlignment = VerticalAlignment.Top;
             tools.Child = inline.Panel;
         }
         AttachInline();
+        RecordingInkBoard? compactPrompts = null;
+        void PresentCue(PixelPoint? point, bool right, string? command)
+        {
+            if (!recording || busy || layoutLost || completed.Task.IsCompleted) return;
+            if (cast == null && !DesktopCapture.UsesPortal && !RecordingHost.Fixture &&
+                !windowsPattern && actual is { } bounds)
+            {
+                bool shown = inline != null
+                    ? inline.ShowLiveCue(point,right,command)
+                    : (compactPrompts ??= new RecordingInkBoard(region.Width,region.Height,_=>{},bounds,scale))
+                        .ShowLiveCue(bar,point,right,command);
+                // A local desktop capture already contains the live surface.
+                // Shared streams and unavailable overlays use the timeline.
+                if (shown && !DesktopWindowPrivacy.State().Enabled) return;
+            }
+            ink.Timeline.Insert(clock.Frame,point,right,command);
+        }
         using var sampler = new DesktopCapture.RecordingClicks(area, region, previewSize,
-            (point, right) => ink.Timeline.Insert(clock.Frame, point, right, null),
-            label => ink.Timeline.Insert(clock.Frame, null, false, label),
+            (point, right) => PresentCue(point,right,null),
+            label => PresentCue(null,false,label),
             message => { showClicks = false; Hint(message); });
         resizeCallback = StopForResize;
         frame.Dispose();
@@ -260,28 +374,88 @@ internal static class RecordingToolbar
             if (recording) Handle(false);
             else Failed("共享画面尺寸已改变，请重新选择录制区域。");
         }
+        void LayoutChanged(object? sender, EventArgs args) => OnLayout(!SameLayout());
+        void OnLayout(bool lost)
+        {
+            if (completed.Task.IsCompleted || sealedRecording || windowsControls == null) return;
+            bool previous = layoutLost;
+            layoutLost = lost;
+            toggle.IsEnabled = retake.IsEnabled = draw.IsEnabled = !lost;
+            if (startingSegment)
+            {
+                // The worker may already be capturing before its acknowledgement.
+                // Latch even a transient disconnect. Do not move the bar yet.
+                layoutInterrupted |= lost;
+                return;
+            }
+            if (lost && recording)
+            {
+                layoutInterrupted = true;
+                if (!busy) Handle(false);
+                return;
+            }
+            if (!recording && (lost || previous))
+            {
+                windowsControls.RecoverPosition(bar,lost);
+                if (!busy) inline?.Suspend(lost);
+                if (clock.SealedCount > 0) Display();
+            }
+        }
         void Display()
         {
-            status.Text = (recording ? "录制中   " : "已暂停   ") + clock.Display() + $"     {region.Width} × {region.Height}";
+            status.Text = !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
+                !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
+                !recording && layoutInterrupted ? "屏幕布局已恢复 · 点继续录制，或停止并剪辑" :
+                !recording && pausedForInput ? (child == null ? "所选音源不可用 · 重连后点继续，也可停止并剪辑" : audioNotice) :
+                (recording ? "录制中   " : "已暂停   ") + clock.Display() + $"     {region.Width} × {region.Height}";
         }
         timer.Tick += (_, _) =>
         {
             if (!busy && child?.HasExited == true)
-                completed.TrySetException(new IOException($"录制中断，已保留工作目录 {session}"));
+            {
+                if (recording && child.ExitCode == 4) Handle(false);
+                else completed.TrySetException(new IOException($"录制中断，已保留工作目录 {session}"));
+            }
             else Display();
         };
 
+        // An endpoint can disappear after the user presses Pause, when the
+        // capture routes no longer exist to send a disconnect event. A stopped
+        // clock has positive frames only after the worker confirmed PAUSED.
+        bool CanRetryAudio() => fastPath == null && source > 0 && !recording &&
+            clock.SealedCount > 0 && clock.Frame > 0;
+
         async Task<string> Expect(string state, string? command = null)
         {
-            if (command != null) await child!.StandardInput.WriteLineAsync(command);
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+            // A pattern worker re-creates both generators on every start.
+            // Exit that worker as a failed WindowsAudio constructor would.
+            bool refuse = windowsPattern && command == "start" && CanRetryAudio() && RefusePatternResume?.Invoke() == true;
+            if (refuse) command = "quit";
+#endif
+            if (command != null)
+            {
+                try { await child!.StandardInput.WriteLineAsync(command); }
+                catch (IOException) when (command == "pause" && child!.HasExited)
+                {
+                    // EOF may have won the race with Pause. Require the
+                    // worker’s explicit interruption report below.
+                }
+            }
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+            if (windowsPattern && command == "start") PatternLayoutRace?.Invoke("starting");
+#endif
             string? reply;
             // Routing notifications may precede the acknowledgement of a command.
             do
             {
                 var response = child!.StandardOutput.ReadLineAsync();
-                reply = command is "export" or "export-ink" or "export-fast" or "export-ink-fast" or "pause" ? await response :
+                reply = command is "export" or "export-ink" or "export-fast" or "export-ink-fast" or "pause" or "recover" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(command == "start" && OperatingSystem.IsMacOS() && source >= 2 ? 65 : 15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (state == "PAUSED" &&
+                (reply == "INTERRUPTED" || reply?.StartsWith("INTERRUPTED ",StringComparison.Ordinal) == true))
+                return "INTERRUPTED";
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);
             if (reply == "NO_MAC_MEDIA")
@@ -289,6 +463,17 @@ internal static class RecordingToolbar
             if (reply == "NO_MAC_SCREEN")
                 throw new IOException("无法录制选中的显示器。请检查屏幕录制权限和显示器布局。");
             if (state == "READY" && reply == "NO_AUDIO_DEVICE") return reply;
+            if (state == "READY" && CanRetryAudio() && reply is ("NO_AUDIO_SERVICE" or
+                "MISSING_AUDIO pactl" or "MISSING_AUDIO pacat" or "BROKEN_AUDIO pactl" or "BROKEN_AUDIO pacat"))
+                return "NO_AUDIO_DEVICE";
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+            if (refuse && reply == null) reply = "NO_WINDOWS_AUDIO";
+#endif
+            // Only errors reported before opening the new clip can be
+            // retried here. A started encoder requires the recovery protocol.
+            if (state == "RECORDING" && CanRetryAudio() &&
+                reply is ("NO_WINDOWS_AUDIO" or "NO_AUDIO_DEVICE" or "NO_MONITOR" or "NO_MICROPHONE"))
+                return "NO_INPUT";
             if (reply == "NO_WINDOWS_AUDIO")
                 throw new IOException("无法打开所选音源。请检查播放设备和麦克风权限，或选择不录声音。");
             if (reply == "NO_AUDIO_SERVICE")
@@ -310,8 +495,71 @@ internal static class RecordingToolbar
             return reply;
         }
 
+        // The worker exits on an unavailable input when starting a
+        // new segment. Its previous clips are already sealed. Keep the same
+        // session, clock and selections for another retry or Stop and edit.
+        async Task AudioStillMissing()
+        {
+            pausedForInput = true;
+            encoderLost = false;
+            Volatile.Write(ref audioSegment,null);
+            await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            child.Dispose();
+            child = null;
+            windowsJob?.Dispose();
+            windowsJob = null;
+            pauseRequested = false;
+            pauseKey?.Dispose();
+            pauseKey = null;
+            if (compact) { owner.PauseSharedScreen = null; bar.Show(); bar.Activate(); }
+            Display();
+            UpdateAudio();
+            if (!micLost && !outputLost)
+            {
+                sound.Content = "音源不可用";
+                sound.Classes.Set("audioWarning",true);
+                ToolTip.SetTip(sound,status.Text);
+            }
+        }
+
+        async Task<bool> RecheckBound()
+        {
+            if (!bound) return true;
+            try
+            {
+                await ResolveBoundRegion(region);
+                return !completed.Task.IsCompleted;
+            }
+            catch (IOException error) when (!OperatingSystem.IsWindows() && fastPath == null &&
+                !recording && clock.SealedCount > 0)
+            {
+                // Keep the worker, sealed clips and confirmed crop. Retrying
+                // must not record another window that moved into this area.
+                if (compact)
+                {
+                    owner.PauseSharedScreen = null;
+                    pauseRequested = false;
+                    pauseKey?.Dispose();
+                    pauseKey = null;
+                    bar.Show();
+                    bar.Activate();
+                }
+                toggle.Content = "继续";
+                status.Text = "原窗口已变化 · 恢复后点继续，或停止并剪辑";
+                Hint(error.Message);
+                return false;
+            }
+        }
+
         async Task Start()
         {
+            if (layoutLost || !SameLayout())
+            {
+                if (clock.SealedCount == 0) throw new IOException("屏幕布局已变化，请重新选择录屏区域。");
+                OnLayout(true);
+                return;
+            }
+            layoutInterrupted = false;
             if (compact)
             {
                 if (monitor)
@@ -334,7 +582,7 @@ internal static class RecordingToolbar
                     owner.PauseSharedScreen = null;
                     pauseKey?.Dispose();
                     pauseKey = null;
-                    if (child == null)
+                    if (child == null && !pausedForInput)
                     {
                         status.Text = monitor ? $"{region.Width} × {region.Height}" : "F8 暂停";
                         toggle.Content = "开始录制";
@@ -346,6 +594,7 @@ internal static class RecordingToolbar
                     return;
                 }
             }
+            if (encoderLost && child != null) await QuitWorker();
             if (child == null)
             {
                 var info = RecordingCommand(session,target,region,feed != null);
@@ -392,11 +641,8 @@ internal static class RecordingToolbar
                 sound.IsVisible = hasAudio && source > 0;
                 sound.Content = source >= 2 ? "关闭麦克风" : labels[source];
                 ToolTip.SetTip(sound, labels[source]);
-                if (recordingAnchor != null)
-                {
-                    await owner.RecordingRegion(recordingAnchor,area,previewSize,original,region);
-                    if (completed.Task.IsCompleted) return;
-                }
+                if (!await RecheckBound()) return;
+                windowsControls?.CheckBeforeRecording(bar);
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
                 if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
                 if (info.RedirectStandardError)
@@ -414,8 +660,11 @@ internal static class RecordingToolbar
                             Console.Error.WriteLine(e.Data);
                         if (e.Data is "MONITOR_RETRY" or "MONITOR_DISCONNECTED" or "MONITOR_CONNECTED" or "MONITOR_CHANGED"
                             or "MIC_RETRY" or "MIC_DISCONNECTED" or "MIC_CONNECTED")
+                        {
+                            var segment = Volatile.Read(ref audioSegment);
                             Dispatcher.UIThread.Post(() => {
-                                if (!ReferenceEquals(sender, child)) return;
+                                if (!ReferenceEquals(sender, child) || !ReferenceEquals(segment,audioSegment) ||
+                                    sealedRecording || completed.Task.IsCompleted) return;
                                 if (e.Data.StartsWith("MONITOR_", StringComparison.Ordinal))
                                 {
                                     routing = e.Data == "MONITOR_RETRY";
@@ -423,7 +672,18 @@ internal static class RecordingToolbar
                                 }
                                 else micLost = e.Data is "MIC_DISCONNECTED" or "MIC_RETRY";
                                 UpdateAudio();
+                                // Pulse can re-route a default stream by itself. An
+                                // explicit device may never silently switch routes.
+                                if (segment != null && (e.Data == "MIC_DISCONNECTED" && (source & 2) != 0 &&
+                                        (!OperatingSystem.IsLinux() || selectedAudio.Mic != null) ||
+                                    e.Data == "MONITOR_DISCONNECTED" && (source & 1) != 0 &&
+                                        (!OperatingSystem.IsLinux() || selectedAudio.Output != null)))
+                                {
+                                    lossPending = true;
+                                    if (recording && !busy) Handle(false);
+                                }
                             });
+                        }
                         if (e.Data is "CAMERA_LOST" or "CAMERA_CONNECTED")
                             Dispatcher.UIThread.Post(() => {
                                 if (!ReferenceEquals(sender, child)) return;
@@ -434,8 +694,10 @@ internal static class RecordingToolbar
                     child.BeginErrorReadLine();
                 }
                 child.StandardInput.AutoFlush = true;
-                if (await Expect("READY") == "NO_AUDIO_DEVICE")
+                var welcome = await Expect("READY");
+                if (welcome == "NO_AUDIO_DEVICE")
                 {
+                    if (pausedForInput || CanRetryAudio()) { await AudioStillMissing(); return; }
                     // The recorder checks explicit IDs before creating a session.
                     // Keep the original capture area and let the user choose again.
                     await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
@@ -466,9 +728,15 @@ internal static class RecordingToolbar
                     await Start();
                     return;
                 }
+                if (pausedForInput)
+                {
+                    if (welcome != $"READY {clock.SealedCount} {clock.SealedFrames} 0")
+                        throw new IOException("已录片段发生变化，无法继续录制。");
+                    if (muted) await Expect("MUTED","mute");
+                }
                 ink.Timeline.Attach();
             }
-            if ((OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && hasAudio)
+            if (!pausedForInput && hasAudio)
             {
                 micLost = outputLost = false;
                 UpdateAudio();
@@ -480,25 +748,96 @@ internal static class RecordingToolbar
                 catch (IOException error) { Failed(error.Message); return; }
                 if (completed.Task.IsCompleted) return;
             }
-            if (recordingAnchor != null)
+            if (!await RecheckBound()) return;
+            // Worker startup and anchor validation are asynchronous. Never
+            // start a new segment on stale coordinates after either wait.
+            if (layoutLost || !SameLayout())
             {
-                await owner.RecordingRegion(recordingAnchor,area,previewSize,original,region);
-                if (completed.Task.IsCompleted) return;
+                if (clock.SealedCount == 0) throw new IOException("屏幕布局已变化，请重新选择录屏区域。");
+                if (compact)
+                {
+                    owner.PauseSharedScreen = null;
+                    pauseKey?.Dispose();
+                    pauseKey = null;
+                    bar.Show();
+                }
+                OnLayout(true);
+                return;
             }
-            await Expect("RECORDING", "start");
+            windowsControls?.CheckBeforeRecording(bar);
+            if (source != 0)
+                Volatile.Write(ref audioSegment,new object());
+            startingSegment = true;
+            string reply;
+            try { reply = await Expect("RECORDING", "start"); }
+            finally { startingSegment = false; }
+            if (reply == "NO_INPUT")
+            {
+                await AudioStillMissing();
+                if (layoutLost) OnLayout(true);
+                return;
+            }
+            if (pausedForInput)
+            {
+                pausedForInput = encoderLost = false;
+                if (!lossPending) { micLost = outputLost = false; UpdateAudio(); }
+            }
             clock.Start();
             recording = true;
+            layoutInterrupted |= layoutLost;
             retake.IsVisible = fastPath == null;
             toggle.Content = "暂停";
             Display();
             timer.Start();
         }
 
+        // Exit 4 means the encoder ended ahead of the pause protocol. Ask
+        // the offline worker to inspect and rebuild just the current slot.
+        // It acquires session.lock before inspection, keeps that lease through
+        // editing/export and never opens the microphone or camera.
+        async Task RepairEncoderExit()
+        {
+            status.Text = "编码器中断，正在恢复录制片段…";
+            await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (child.ExitCode != 4) throw new IOException("无法确认录制中断状态。");
+            child.Dispose();
+            child = null;
+            windowsJob?.Dispose();
+            windowsJob = null;
+            var root = new DirectoryInfo(session);
+            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("无法访问原录制目录。");
+            var info = RecordingCommand(session,target,region,true);
+            info.ArgumentList.Insert(2,"--restore");
+            info.Environment.Remove("FLYPIN_RESTORE_CAPABILITY");
+            child = Process.Start(info) ?? throw new IOException("无法启动录屏恢复组件。");
+            if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
+            var ready = await Expect("READY");
+            string slot = FormattableString.Invariant($"pending-{clock.SealedCount:D6}-");
+            var files = root.GetFiles(slot+"*.part.mkv");
+            if (ready != $"READY {clock.SealedCount} {clock.SealedFrames} 1" || files.Length != 1 ||
+                files[0].Attributes.HasFlag(FileAttributes.ReparsePoint) || files[0].Length == 0)
+                throw new IOException("无法唯一确认中断的片段。");
+            var result = await Expect("RECOVERED","recover");
+            // Use the actual repaired frame count. The last progress message
+            // can predate a complete cluster and must not be used for timing.
+            clock.Pause("PAUSED"+result["RECOVERED".Length..]);
+            repaired.Add(files[0]);
+        }
         async Task Pause()
         {
+            Volatile.Write(ref audioSegment,null);
+            pausedForInput = lossPending && fastPath == null;
+            lossPending = false;
             timer.Stop();
-            status.Text = "正在保存片段…";
-            clock.Pause(await Expect("PAUSED", "pause"));
+            status.Text = "正在处理录制片段…";
+            var reply = await Expect("PAUSED", child!.HasExited ? null : "pause");
+            if (reply == "INTERRUPTED")
+            {
+                await RepairEncoderExit();
+                encoderLost = pausedForInput = true;
+            }
+            else clock.Pause(reply);
             recording = false;
             ink.Timeline.Pause(clock.Frame);
             if (compact)
@@ -510,7 +849,9 @@ internal static class RecordingToolbar
                 bar.Show();
                 bar.Activate();
             }
+            if (layoutLost) windowsControls?.RecoverPosition(bar,true);
             toggle.Content = "继续";
+            if (pausedForInput) UpdateAudio();
             Display();
         }
 
@@ -528,13 +869,14 @@ internal static class RecordingToolbar
 
         async Task ConfirmChange(bool discard)
         {
-            if (child == null)
+            if (child == null && !pausedForInput)
             {
                 if (discard) completed.TrySetResult(null);
                 return;
             }
             if (resized) return;
             bool resume = recording;
+            bool saveOnCancel = recording && lossPending && fastPath != null;
             if (recording) await Pause();
             string question = discard
                 ? fastPath != null ? "放弃本次快速录制？" : "放弃本次录制及所有片段？"
@@ -543,16 +885,34 @@ internal static class RecordingToolbar
             if (completed.Task.IsCompleted || resized) return;
             if (!accepted)
             {
-                if (resume) await Start();
+                // Cancel keeps this take. A failed quick capture has no
+                // resume button, so finish the recovered take as usual.
+                if (saveOnCancel || ((encoderLost || layoutInterrupted) && fastPath != null)) await FinishAndReport(true);
+                else if (resume && !pausedForInput && !layoutInterrupted && !layoutLost) await Start();
                 return;
             }
+            if (!discard && (layoutLost || !SameLayout())) { OnLayout(true); return; }
             await QuitWorker();
-            RecordingDraft.Cleanup(session,ink.Timeline);
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+            if (windowsPattern && !discard) PatternLayoutRace?.Invoke("retake");
+#endif
+            if (!discard && (layoutLost || !SameLayout()))
+            {
+                // A layout event during worker shutdown must not destroy
+                // the take before a replacement can even be started.
+                pausedForInput = layoutInterrupted = true;
+                encoderLost = false;
+                OnLayout(true);
+                return;
+            }
+            RecordingDraft.Cleanup(session,ink.Timeline,repaired);
+            repaired.Clear();
             if (discard) { completed.TrySetResult(null); return; }
             session = NewSession();
             clock.Reset();
             ink.Retake(session);
             muted = micLost = outputLost = routing = pauseRequested = false;
+            lossPending = pausedForInput = encoderLost = false;
             cameraWarning.IsVisible = false;
             AttachInline();
             SetMode();
@@ -581,23 +941,39 @@ internal static class RecordingToolbar
                 path = fastPath;
                 await QuitWorker();
                 await Task.Run(() => File.Move(Path.Combine(session,"output.mp4"),path,overwrite:false));
+                RecordingDraft.VerifyOutput(path);
             }
             else
             {
                 var draft = new RecordingDraft(session,region.Size,clock.Frame,source > 0,ink.Timeline.HasInk,folder);
                 bar.Hide();
-                path = await owner.EditStoppedRecording(draft);
-                await QuitWorker();
+                return await draft.FinishEditing(owner,ink.Timeline,QuitWorker,repaired);
             }
-            RecordingDraft.Cleanup(session,ink.Timeline);
+            RecordingDraft.Cleanup(session,ink.Timeline,repaired);
             return path;
+        }
+
+        async Task FinishAndReport(bool interrupted)
+        {
+            var saved = await Finish();
+            if (interrupted && saved != null)
+            {
+                // The file has already been published. A closing owner must
+                // not turn a successful recovery into a failed export.
+                string message = layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"
+                    : "录制设备或编码器中断。已保存仍可读取的画面和声音。";
+                try { await owner.ShowClassicMessage(bar,"快速 MP4",message); }
+                catch (InvalidOperationException) { owner.Report(message); }
+            }
+            completed.TrySetResult(saved);
         }
 
         async void Handle(bool done, bool changeMic = false, bool drawAfterPause = false, bool restart = false, bool discard = false)
         {
-            if (busy || completed.Task.IsCompleted) return;
+            if (busy || completed.Task.IsCompleted || layoutLost && clock.SealedCount > 0 && !recording && !done && !discard) return;
             busy = true;
             sampler.Stop();
+            compactPrompts?.ClearLiveCues();
             content.IsEnabled = false;
             ink.Transition(true, recording);
             inline?.Suspend(true);
@@ -606,17 +982,19 @@ internal static class RecordingToolbar
                 if (restart || discard) { await ConfirmChange(discard); return; }
                 if (changeMic)
                 {
-                    if (child == null || source < 2) return;
+                    if (child == null || source < 2 || encoderLost) return;
                     await Expect(muted ? "UNMUTED" : "MUTED", muted ? "unmute" : "mute");
                     muted = !muted;
                     UpdateAudio();
                     return;
                 }
+                bool interrupted = recording && lossPending && fastPath != null;
                 if (recording) await Pause();
                 else if (!done) { status.Text = "准备录制…"; await Start(); }
-                if (!done) return;
-                if (child == null) { completed.TrySetResult(null); return; }
-                completed.TrySetResult(await Finish());
+                interrupted |= !recording && (encoderLost || layoutInterrupted) && fastPath != null;
+                if (!done && !interrupted) return;
+                if (child == null && !pausedForInput) { completed.TrySetResult(null); return; }
+                await FinishAndReport(interrupted);
             }
             catch (Exception ex) { Failed(ex.Message); }
             finally
@@ -624,13 +1002,13 @@ internal static class RecordingToolbar
                 busy = false;
                 ink.Transition(false, recording);
                 content.IsEnabled = true;
-                if (!completed.Task.IsCompleted) inline?.Suspend(false);
-                if (recording && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
-                sound.IsEnabled = source >= 2;
+                if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost);
+                if (recording && !layoutInterrupted && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
+                sound.IsEnabled = source >= 2 && child != null && !encoderLost;
                 if (resized && !completed.Task.IsCompleted)
                     Dispatcher.UIThread.Post(StopForResize);
-                else if (recording && pauseRequested && !completed.Task.IsCompleted)
-                    Dispatcher.UIThread.Post(() => Handle(false));
+                else if (recording && (pauseRequested || lossPending || layoutInterrupted) && !completed.Task.IsCompleted)
+                    Dispatcher.UIThread.Post(() => { if (recording && (pauseRequested || lossPending || layoutInterrupted)) Handle(false); });
                 else if (drawAfterPause && !recording && !completed.Task.IsCompleted) OpenBoard();
             }
         }
@@ -662,17 +1040,48 @@ internal static class RecordingToolbar
         };
         try
         {
+            if (windowsControls != null) owner.Screens.Changed += LayoutChanged;
             status.Text = "准备录制…";
             bar.Show();
-            if (OperatingSystem.IsWindows()) bar.Position = position;
+            if (windowsControls != null) bar.Position = position;
             // Pattern fixtures can prepare a cue at frame zero just as the
             // prior toolbar did. No input devices are opened in this mode.
             if (windowsPattern && settings.PreparePattern != null) await settings.PreparePattern();
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+            if (windowsPattern) PatternDisplayLost = OnLayout;
+            if (windowsPattern) EndPatternEncoder = async discardAtExit =>
+            {
+                if (!recording || busy || child == null) throw new IOException("Pattern worker is not recording");
+                busy = true;
+                try
+                {
+                    await Expect("ENDING","test-end-encoder");
+                    if (discardAtExit) await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                finally { busy = false; }
+                if (discardAtExit) Handle(false, discard:true);
+            };
+            if (windowsPattern) DropPatternInput = async microphone =>
+            {
+                if (!recording || busy || child == null) throw new IOException("Pattern worker is not recording");
+                busy = true;
+                try { await Expect("ROUTE", microphone ? "test-mic-off" : "test-output-off"); }
+                finally
+                {
+                    busy = false;
+                    if (recording && lossPending) Handle(false);
+                }
+            };
+#endif
             Handle(false);
             return await completed.Task;
         }
         finally
         {
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+            if (windowsPattern) { DropPatternInput = null; EndPatternEncoder = null; PatternDisplayLost = null; PatternLayoutRace = null; }
+#endif
+            if (windowsControls != null) owner.Screens.Changed -= LayoutChanged;
             sampler.Stop();
             timer.Stop();
             owner.PauseSharedScreen = null;
@@ -687,8 +1096,17 @@ internal static class RecordingToolbar
                 }
                 child.Dispose();
             }
+            compactPrompts?.ReleaseOverlay();
             inline?.Dispose();
             bar.Close();
         }
     }
+
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+    internal static Action<string>? PatternLayoutRace { get; set; }
+    internal static Action<bool>? PatternDisplayLost { get; private set; }
+    internal static Func<bool,Task>? EndPatternEncoder { get; private set; }
+    internal static Func<bool,Task>? DropPatternInput { get; private set; }
+    internal static Func<bool>? RefusePatternResume { get; set; }
+#endif
 }

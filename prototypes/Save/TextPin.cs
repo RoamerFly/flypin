@@ -65,7 +65,7 @@ internal sealed partial class PinWindow
                 string label = i == 0 ? "原始值" : PinColor.Names[i-1];
                 string output = outputs[i];
                 var item = new MenuItem { Header = label + "　" + output };
-                if (i == 0) item.InputGesture = new KeyGesture(Key.C,KeyModifiers.Control);
+                if (i == 0) item.InputGesture = new KeyGesture(Key.C,DesktopKeys.Primary);
                 item.Click += (_,_) => CopyText(output);
                 group.Items.Add(item);
                 // The card has the original value plus four rows. The menu
@@ -82,7 +82,7 @@ internal sealed partial class PinWindow
             }
             return CardSurface(panel);
         }
-        var copy = new MenuItem { Header = "复制原文", InputGesture = new KeyGesture(Key.C,KeyModifiers.Control) };
+        var copy = new MenuItem { Header = "复制原文", InputGesture = new KeyGesture(Key.C,DesktopKeys.Primary) };
         copy.Click += (_,_) => CopyText(value);
         menu.Add(copy);
         var text = CardLabel(value,17);

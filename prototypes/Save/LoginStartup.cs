@@ -1,6 +1,9 @@
 using System.Text;
 using FlyPin.Core;
 using Microsoft.Win32;
+#if CLASSIC_NATIVE
+using Registry = FlyPin.Desktop.RegistrationFixture;
+#endif
 
 namespace FlyPin.Desktop;
 
@@ -21,9 +24,17 @@ internal static class LoginStartup
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
+    internal static string? Executable =>
+#if CLASSIC_NATIVE
+        RegistrationFixture.Executable ??
+#endif
+        Environment.ProcessPath;
+
+    internal static bool IsTrayLaunch(string[] args) => OperatingSystem.IsWindows() && args is ["--tray"];
+
     private static string Launcher()
     {
-        string path = Environment.ProcessPath ?? throw new IOException("无法读取程序路径。");
+        string path = Executable ?? throw new IOException("无法读取程序路径。");
         var bin = new DirectoryInfo(AppContext.BaseDirectory);
         if (PortableLaunch.Managed)
         {
@@ -88,9 +99,17 @@ internal static class LoginStartup
                 Registry.CurrentUser.OpenSubKey(RunKey, writable: requested.HasValue);
             if (key == null) return false;
             bool present = key.GetValueNames().Contains(Name, StringComparer.OrdinalIgnoreCase);
-            if (present && (key.GetValueKind(Name) != RegistryValueKind.String ||
-                !string.Equals(key.GetValue(Name) as string, expected, StringComparison.OrdinalIgnoreCase)))
-                throw new IOException(Conflict);
+            if (present)
+            {
+                // An in-place upgrade from 1.0.1 may still have the explicit
+                // tray switch. Never take ownership of another copy's command.
+                string? actual = key.GetValue(Name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                bool oldTray = !PortableLaunch.Managed &&
+                    string.Equals(actual, expected + " --tray", StringComparison.OrdinalIgnoreCase);
+                if (key.GetValueKind(Name) != RegistryValueKind.String ||
+                    !oldTray && !string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException(Conflict);
+            }
             if (requested == true && !present) key.SetValue(Name, expected, RegistryValueKind.String);
             if (requested == false && present) key.DeleteValue(Name);
             return requested ?? present;

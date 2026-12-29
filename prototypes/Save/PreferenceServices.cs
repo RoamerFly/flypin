@@ -24,6 +24,7 @@ public partial class SaveWindow
             {
                 if ((index == 1) == draft.Translation.Custom) return;
                 var offset = view.Body.Offset;
+                draft.RememberTranslation = null;
                 draft.Translation = draft.Translation with { Custom = index == 1 };
                 Display(page);
                 view.Body.Offset = offset;
@@ -55,15 +56,60 @@ public partial class SaveWindow
             }
             Select("默认目标语言", LanguageService.Names, draft.Translation.Language,
                 i => draft.Translation = draft.Translation with { Language = i });
-            ActionRow("验证只发送内置测试图", draft.Translation.Custom ? "验证翻译连接" : "验证有道连接", async () =>
+            var verify = new Button { Content="验证" };
+            Row(draft.Translation.Custom ? "验证翻译连接" : "验证有道连接",verify);
+            verify.Click += async (_,_) =>
             {
+                if (!verify.IsEnabled) return;
+                var service=draft.Translation;
+                verify.IsEnabled=false;
+                verify.Content="正在验证…";
                 using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                using var image = LanguageService.Sample();
-                Feedback("正在验证翻译服务…");
-                _ = await draft.Translation.Translate(image, cancel.Token);
-                Feedback("验证通过。");
-            });
-            Info("配置后，点击选区翻译会将截图发送至所选服务。连接和密钥只在本次运行中使用，导出不含密钥。");
+                void Stop(object? sender,Avalonia.VisualTreeAttachmentEventArgs args)=>cancel.Cancel();
+                verify.DetachedFromVisualTree+=Stop;
+                try
+                {
+                    using var image = LanguageService.Sample();
+                    Feedback("正在验证翻译服务…");
+                    await service.Translate(image,cancel.Token);
+                    if (!view.IsVisible || !verify.IsEffectivelyVisible) return;
+                    bool unchanged=service==draft.Translation;
+                    verify.Content=unchanged ? "验证通过" : "重新验证";
+                    Feedback(unchanged ? "验证通过。" : "连接已变化，请重新验证。");
+                }
+                catch (Exception error)
+                {
+                    if (!view.IsVisible || !verify.IsEffectivelyVisible) return;
+                    verify.Content="重新验证";
+                    Feedback(error is IOException or InvalidDataException or ArgumentException or InvalidOperationException
+                        ? error.Message : "验证失败，请检查翻译服务后重试。");
+                }
+                finally { verify.DetachedFromVisualTree-=Stop; verify.IsEnabled=true; }
+            };
+            var remember=new CheckBox { Content="在本机记住当前翻译连接", IsChecked=draft.RememberTranslation==true };
+            var forget=new CheckBox { Content="删除本机保存的当前翻译连接",IsChecked=draft.RememberTranslation==false };
+            remember.Click+=(_,_)=>{ forget.IsChecked=false; draft.RememberTranslation=remember.IsChecked==true ? true : null; };
+            forget.Click+=(_,_)=>{ remember.IsChecked=false; draft.RememberTranslation=forget.IsChecked==true ? false : null; };
+            view.Rows.Children.Add(remember);
+            if (File.Exists(Path.Combine(Data,QuestionVault.TranslationRef(draft.Translation.Custom))))
+            {
+                ActionRow("读取当前服务的本机连接","载入翻译连接",async () =>
+                {
+                    var current=draft.Translation;
+                    string profile=Data;
+                    var loaded=await Task.Run(()=>QuestionVault.ReadTranslation(profile,current));
+                    if (!ReferenceEquals(current,draft.Translation) || profile!=Data || page!="视觉识别") return;
+                    if (ReferenceEquals(loaded,current)) throw new IOException("本机没有保存该翻译连接。");
+                    var offset=view.Body.Offset;
+                    draft.Translation=loaded;
+                    draft.RememberTranslation=null;
+                    Display(page);
+                    view.Body.Offset=offset;
+                    Feedback("已载入翻译连接。点击应用设置后使用。");
+                });
+                view.Rows.Children.Add(forget);
+            }
+            Info("验证只发送内置测试图。默认仅本次使用。勾选记住后请先应用设置，再切换服务。连接由系统凭据库保护，下次主动翻译时载入。导出不含密钥。");
         }
     }
 }

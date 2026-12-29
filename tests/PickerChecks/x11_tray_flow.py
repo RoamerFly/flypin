@@ -16,7 +16,7 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
-assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys")
+assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save")
 out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
 os.environ.update({k: str(out / "profile" / k) for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
@@ -252,6 +252,55 @@ def source_focus(mode):
     print(f"::notice title=x11 focus {mode}::PASS two global F1 selections, toolbar pixels, F6, wheel, "
           + ("right click" if full else "Escape") + ", original focus")
     (out/"checks.txt").write_text(mode+" source focus, cancel, repeat and wheel\nPASS\n")
+def classic_save():
+    # Use the production executable, physical X events and a private HOME.
+    # Verify the file itself. A save window opening is not sufficient.
+    def saving():
+        result = sp.run(["xdotool","search","--onlyvisible","--name","^保存图片$"],
+                        text=True, capture_output=True, timeout=4)
+        return result.stdout.strip()
+    def screen(name):
+        sp.run(["scrot",str(out/name)],check=True,timeout=5)
+
+    xd("key","F1")
+    wait(selector,"global F1",15)
+    settle(.5)
+    drag(250,170,1090,500)
+    settle(.35)
+    selected = selector()
+    assert selected and not saving(), "release must not open save"
+    for key in ("p","o","t","q","shift+l"):
+        xd("key",key)
+        settle(.12)
+        assert selector()==selected and not saving(), ("unexpected selection command",key)
+    xd("mousemove",479,531,"click","1")
+    settle(.18)
+    drag(860,325,480,325)
+    xd("mousemove",1200,700)
+    settle(.4)
+    screen("annotate.png")
+    sample = Image.open(out/"annotate.png").convert("RGB").getpixel((670,325))
+    assert sample!=background, ("arrow missing",sample)
+    xd("key","ctrl+s")
+    wait(saving,"explicit save",12)
+    wait(lambda: not selector(), "selection closed on Save")
+    settle(.7)
+    screen("save.png")
+    xd("key","ctrl+a","type","--delay","32","FlyPinProof")
+    settle(.3)
+    xd("key","Return")
+    home=Path(os.environ["HOME"])
+    wait(lambda: any(home.rglob("FlyPinProof.png")), "exported PNG",12)
+    wait(lambda: not saving(),"save window closed")
+    file,=home.rglob("FlyPinProof.png")
+    with Image.open(file) as result:
+        png=result.convert("RGB")
+        assert png.size==(840,330) and png.getpixel((50,50))==background
+        assert png.getpixel((420,155))==sample, ("export differs from ink",sample,png.getpixel((420,155)))
+    (out/"checks.txt").write_text("F01-04 F01-21 F02 F03 F10-05 F1, actual pointer selection, ignored keys, arrow and explicit Ctrl+S file pixels\nPASS\n")
+    print("::notice title=x11 classic-save::PASS production F1, real drag, five inert shortcuts, arrow, Ctrl+S and saved PNG")
+
+
 assert call(dbus, dbus_path, dbus, "RequestName", V("(su)", (watcher, 4))) == (1,)
 bus.register_object("/StatusNotifierWatcher", node.interfaces[0], receive, prop)
 window = tk.Tk()
@@ -277,6 +326,10 @@ try:
             assert values["Status"] == "Active"
             menu = values["Menu"]
             menu_interface = "com.canonical.dbusmenu"
+            if scenario == "classic-save":
+                stage = scenario
+                classic_save()
+                sys.exit(0)
             if scenario != "tray-host":
                 stage = scenario
                 source_focus(scenario)

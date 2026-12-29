@@ -18,12 +18,14 @@ public partial class SaveWindow
 {
 #if CLASSIC_NATIVE
     internal bool TestRecordDialog { get; set; }
+    private Action<SKBitmap,PixelRect,PixelRect>? testRepairSelection;
 #endif
     // An old image export folder is only a suggestion. Recording options
     // must be reachable even if a previous drive has been disconnected.
-    private bool CanOpenRecording()
+    private async Task<bool> CanOpenRecording(CancellationToken cancel = default)
     {
         if (closed) return false;
+        cancel.ThrowIfCancellationRequested();
         var availability = UpdateRecordingAvailability();
         if (!availability.Included)
         {
@@ -33,7 +35,20 @@ public partial class SaveWindow
         if (availability.Missing is string file)
         {
             Report(RecordingRepairHint(file));
-            return false;
+            // Keep the caller's frame and selection alive. The only affirmative
+            // route returns to the options flow, never straight to a worker.
+            if (!await RepairToContinue(this, "继续设置录屏", cancel))
+            {
+                if (!closed) Report("已取消录屏。");
+                return false;
+            }
+            cancel.ThrowIfCancellationRequested();
+            availability = UpdateRecordingAvailability();
+            if (availability.Missing is string remaining)
+            {
+                Report(RecordingRepairHint(remaining));
+                return false;
+            }
         }
         if (!availability.CanRecord)
         {
@@ -46,7 +61,8 @@ public partial class SaveWindow
     }
 
     private async Task CaptureMediaSelection(RegionAction action, SKBitmap frame, PixelRect area,
-        PixelRect region, PixelRect display, PixelRect[] displays, RegionSpace? space, CancellationToken cancel)
+        PixelRect region, PixelRect display, PixelRect[] displays, RegionSpace? space, CancellationToken cancel,
+        WindowsRecordingSelection? currentRecording = null)
     {
         if (action == RegionAction.Scroll)
         {
@@ -64,7 +80,7 @@ public partial class SaveWindow
         // A synthetic frame supplied by the isolated options test is local.
         if (route.Record && TestRecordDialog) route = route with { Shared = false };
 #endif
-        if (route.Record && !CanOpenRecording()) return;
+        if (route.Record && !await CanOpenRecording(cancel)) return;
         cancel.ThrowIfCancellationRequested();
         if (closed) return;
         if (!route.Shared)
@@ -75,7 +91,7 @@ public partial class SaveWindow
                 throw new IOException("显示器布局已变化，请重新选择选区。");
             pendingSelection = null;
             await UseSelection(frame, area, region, route.Horizontal, route.Record, null,
-                space: route.Record ? null : space);
+                space: route.Record ? null : space, currentRecording:currentRecording);
             return;
         }
 

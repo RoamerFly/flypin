@@ -73,8 +73,13 @@
       <Button Grid.Column="1" x:Name="Latest" Width="95" Click="LatestPage" IsVisible="False">最新回答</Button>
     </Grid>
     <Grid x:Name="AttachmentRow" Grid.Row="5" Margin="3" ColumnDefinitions="*,64" ColumnSpacing="5"
-          Background="Transparent" ToolTip.Tip="右键添加原图或粘贴图片，Ctrl+Shift+V 粘贴图片">
-      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          Background="Transparent" ToolTip.Tip="右键添加原图，Ctrl+V 或 Shift+Insert 粘贴图片">
+      <Grid x:Name="CapturePreview" Grid.ColumnSpan="2" IsVisible="False" ColumnDefinitions="64,*" ColumnSpacing="8">
+        <Image x:Name="LastImage" Stretch="Uniform" AutomationProperties.Name="最近截图"/>
+        <TextBlock x:Name="CaptureCaption" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding #CaptureCaption.Text}"/>
+      </Grid>
+      <ScrollViewer x:Name="DraftPictures" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
         <StackPanel Orientation="Horizontal" Spacing="6" x:Name="Attachments"/>
       </ScrollViewer>
       <Button Grid.Column="1" x:Name="RemovePasted" Width="62" Height="38" IsEnabled="False"

@@ -60,9 +60,9 @@ public partial class SaveWindow
                     await Snap(view,"settings-system");
                     var update=toggles[3];
                     var card=update.GetVisualAncestors().OfType<Border>().First(c=>c.Classes.Contains("card"));
-                    const string notice="当前启动方式不支持自动检查更新。";
-                    Verify(!update.IsEnabled && AutomationProperties.GetHelpText(update)==notice &&
-                        Equals(ToolTip.GetTip(card),notice),"standalone update reason remains accessible on the card");
+                    Verify(update.IsEffectivelyEnabled && update.IsChecked == true &&
+                        string.IsNullOrEmpty(AutomationProperties.GetHelpText(update)) && ToolTip.GetTip(card)==null,
+                        "standalone signed inbox check is available and enabled by default");
                     double step=Box(Part(toggles[4],"Rail")).Top-Box(Part(update,"Rail")).Top;
                     Verify(Math.Abs(step-66)<=1.6,"no extra row before file integration, interval "+step);
                     return;

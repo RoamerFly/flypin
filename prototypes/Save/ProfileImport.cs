@@ -90,8 +90,7 @@ public partial class SaveWindow
         finally { File.Delete(target + ".import.lock"); }
     }
 
-    private static async Task<string> StageProfile(ProfileTransfer.Draft draft, string input, string data,
-        bool settings, bool records, bool pins, CancellationToken token)
+    private static string ProfileSource(string input, string data)
     {
         if (!Path.IsPathFullyQualified(input)) throw new IOException("请填写来源 FlyPin 的完整目录。");
         string source = Path.GetFullPath(input);
@@ -103,10 +102,26 @@ public partial class SaveWindow
         }
         if (!Directory.Exists(source) || new DirectoryInfo(source).LinkTarget != null)
             throw new IOException("请选择来源安装目录或其中的 env/data 目录。");
-        string relative = Path.GetRelativePath(source, data);
-        if (relative == "." || !Path.IsPathRooted(relative) && relative != ".." &&
-            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        static bool ContainsDirectory(string root, string folder)
+        {
+            string relative = Path.GetRelativePath(root, folder);
+            return !Path.IsPathRooted(relative) && relative != ".." &&
+                !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        }
+        // The source must not include the live profile, or reside inside it
+        // (including the pending import and rollback directories).
+        if (ContainsDirectory(source, data) || ContainsDirectory(data, source))
             throw new IOException("请选择与现用目录分开的来源资料副本。");
+        return source;
+    }
+
+    private static Task<string> StageProfile(ProfileTransfer.Draft draft, string input, string data,
+        bool settings, bool records, bool pins, CancellationToken token) =>
+        StageProfileSource(draft, ProfileSource(input,data), data, settings, records, pins, token);
+
+    private static async Task<string> StageProfileSource(ProfileTransfer.Draft draft, string source, string data,
+        bool settings, bool records, bool pins, CancellationToken token)
+    {
         string staging = draft.Staging;
         string session = "";
         IReadOnlyDictionary<string, byte[]>? preferences = null;
@@ -195,7 +210,7 @@ public partial class SaveWindow
         void Refresh()
         {
             bool pending = transfer.Pending;
-            options.IsEnabled = !pending && draft == null && !undoing;
+            options.IsEnabled = checking == null && !pending && draft == null && !undoing;
             action.Content = pending ? "取消待办" : undoing ? "确认撤销" : draft == null ? "检查副本" : "确认导入";
             undo.IsVisible = !pending && !undoing && draft == null && transfer.CanUndo;
             cancel.Content = checking != null ? "停止" : draft != null || undoing ? "返回" : "关闭";
@@ -227,6 +242,7 @@ public partial class SaveWindow
             note.Text = "";
             Refresh();
         }
+        DesktopKeys.AddMacCommand(dialog, action, Avalonia.Input.Key.Enter);
         cancel.Click += (_, _) => Back();
         dialog.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Escape) { e.Handled = true; Back(); } };
         dialog.Closing += (_, e) => { if (checking != null) { checking.Cancel(); e.Cancel = true; } };
@@ -253,12 +269,16 @@ public partial class SaveWindow
                         throw new IOException("请至少选择一类资料。");
                     string input = path.Text?.Trim() ?? "", data = Portable.Data;
                     bool prefs = settings.IsChecked == true, records = history.IsChecked == true, includePins = pins.IsChecked == true;
-                    draft = transfer.Begin();
                     using var cts = checking = new CancellationTokenSource();
                     action.IsEnabled = undo.IsEnabled = false;
                     Refresh();
                     note.Text = records ? "正在校验截图历史、独立基准、图片像素和标注…" : "正在校验所选资料…";
-                    note.Text = await Task.Run(() => StageProfile(draft, input, data, prefs, records, includePins, cts.Token), cts.Token);
+                    // Validate before Begin creates a staging directory. A rejected
+                    // parent source must remain completely untouched.
+                    var source = await Task.Run(() => ProfileSource(input, data), cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
+                    draft = transfer.Begin();
+                    note.Text = await Task.Run(() => StageProfileSource(draft, source, data, prefs, records, includePins, cts.Token), cts.Token);
                     cts.Token.ThrowIfCancellationRequested();
                     if (draft.Count == 0)
                     {

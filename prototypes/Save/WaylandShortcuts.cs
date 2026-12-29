@@ -17,14 +17,54 @@ public partial class SaveWindow
     private string portalNotice = "由桌面环境分配按键。若系统不支持，可使用下方命令自行设置。";
     private event Action? PortalKeysChanged;
     private bool requestKeysAtStartup;
+    private bool waylandShortcutsReady, changingPortalKeys;
+    private bool PortalKeysActive => portalKeys != null && grantedKeys is { Count: > 0 };
+    private bool PortalKeysBusy => changingPortalKeys || bindingKeys != null;
     private int portalGeneration;
 
     private void SetupWaylandShortcuts()
     {
+        waylandShortcutsReady = true;
+        ReadShortcutProfile();
         requestKeysAtStartup = ReadSwitch(PortalStartup, "启动时申请系统快捷键");
         Closed += async (_, _) => await ReleasePortalKeys();
         if (requestKeysAtStartup)
             Dispatcher.UIThread.Post(async () => { if (!closed) await RequestPortalKeys(this); });
+    }
+
+    // The same session belongs to both the tray and the settings panel.
+    // An explicit retry binds a new session, with the latest saved hints.
+    // Toggling this session must not opt the user into startup prompts.
+    private async Task ChangeTrayPortalKeys(bool retry, Window? owner = null)
+    {
+        if (!waylandShortcutsReady || closed) return;
+        if (bindingKeys != null)
+        {
+            if (!retry) bindingKeys.Cancel();
+            return;
+        }
+        if (changingPortalKeys) return;
+        await SetPortalKeys(owner ?? this,retry || !PortalKeysActive);
+        if (!closed) TrayMessage(grantedKeys is { Count: > 0 } accepted
+            ? $"系统已启用 {accepted.Count} 个全局快捷键。" : portalNotice);
+    }
+
+    private async Task SetPortalKeys(Window owner,bool enable)
+    {
+        if (!waylandShortcutsReady || closed || PortalKeysBusy) return;
+        changingPortalKeys = true;
+        try
+        {
+            PortalKeysChanged?.Invoke();
+            if (portalKeys != null) await ReleasePortalKeys();
+            if (closed) return;
+            if (enable) await RequestPortalKeys(owner);
+        }
+        finally
+        {
+            changingPortalKeys = false;
+            if (!closed) PortalKeysChanged?.Invoke();
+        }
     }
 
     private async Task RequestPortalKeys(Window owner)
@@ -40,11 +80,22 @@ public partial class SaveWindow
         bool Current() => !closed && generation == portalGeneration;
         try
         {
-            var commands = WaylandShortcutIds.Select((id, i) => (id, label: ShortcutProfile.Labels[i]))
-                .ToDictionary(p => p.id, p => p.label, StringComparer.Ordinal);
+            // Blank fields in the 1.0.1 preferences explicitly unbind an
+            // action. Never ask the portal to allocate it a replacement.
+            var commands = bindings.Values.Order().ToDictionary(i => WaylandShortcutIds[i],
+                i => ShortcutProfile.Labels[i], StringComparer.Ordinal);
+            if (commands.Count == 0)
+            {
+                portalNotice = "尚未设置快捷键。请先在“快捷键与动作”中填写并保存。";
+                return;
+            }
+            var preferred = new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach (var (binding,index) in bindings)
+                if (ShortcutPortal.PreferredTrigger(binding) is { } trigger)
+                    preferred[WaylandShortcutIds[index]] = trigger;
             var session = await ShortcutPortal.Bind(owner, commands,
                 id => Dispatcher.UIThread.Post(() => {
-                    if (!Current() || portalKeys == null || grantedKeys?.ContainsKey(id) != true) return;
+                    if (!Current() || portalKeys == null || grantedKeys?.ContainsKey(id) != true || EditingShortcut) return;
                     int action = Array.IndexOf(WaylandShortcutIds, id);
                     if (action < 0) return;
                     if (PauseSharedScreen is { } pause) pause();
@@ -57,7 +108,7 @@ public partial class SaveWindow
                 }),
                 () => Dispatcher.UIThread.Post(async () => {
                     if (Current()) await ReleasePortalKeys("桌面已结束快捷键会话。可重新申请或使用命令。");
-                }), cancel.Token);
+                }), cancel.Token, preferred);
 
             if (!Current() || cancel.IsCancellationRequested || session.Bound.Count == 0)
             {
@@ -70,11 +121,11 @@ public partial class SaveWindow
         }
         catch (OperationCanceledException)
         {
-            if (Current()) portalNotice = "已取消或超时。可重新申请或使用下方命令。";
+            if (Current()) portalNotice = "已取消或超时。可在「系统快捷键」中重新申请或使用命令。";
         }
         catch (Exception error)
         {
-            if (Current()) portalNotice = "未能启用系统快捷键。可改用下方命令。" + error.Message;
+            if (Current()) portalNotice = "未能启用系统快捷键。可改用「系统快捷键」中的命令。" + error.Message;
         }
         finally
         {
@@ -114,6 +165,7 @@ public partial class SaveWindow
         var toggle = new Button { MinWidth = 108 };
         void Refresh()
         {
+            toggle.IsEnabled = !changingPortalKeys || bindingKeys != null;
             toggle.Content = bindingKeys != null ? "取消申请" : portalKeys == null ? "向系统申请" : "停用本次会话";
             status.Text = grantedKeys == null ? portalNotice : grantedKeys.Count == 0
                 ? "系统已移除所有按键。停用本次会话后可重新申请。"

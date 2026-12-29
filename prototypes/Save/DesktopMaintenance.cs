@@ -93,16 +93,22 @@ public partial class SaveWindow
             {
                 if (request.Pin)
                 {
+                    bool desktopPin = OperatingSystem.IsWindows() && workbench;
                     try
                     {
                         if (pastingPins || PinInputBusy) throw new IOException("请完成当前操作后再贴图。");
                         pastingPins = true;
-                        try { await PinBatch(request.Paths, request.Paths.Length); }
+                        try { await PinBatch(request.Paths, request.Paths.Length, handoff: desktopPin); }
                         finally { pastingPins = false; }
                     }
                     catch (Exception error)
                     {
                         if (closed) return;
+                        if (desktopPin)
+                        {
+                            await ShowDesktopNotice(error.Message, "FlyPin 图片贴图");
+                            continue;
+                        }
                         if (!IsVisible) Show();
                         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
                         Activate();

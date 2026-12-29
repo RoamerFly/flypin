@@ -28,15 +28,22 @@ internal sealed class LinkedPackage
         transport = handler;
     }
 
-    internal static async Task<LinkedPackage> CheckAsync(string address, string format, CancellationToken cancel)
+    internal static Task<LinkedPackage> CheckAsync(string address, string format, CancellationToken cancel) =>
+        CheckAsync(address, [format], cancel);
+
+    internal static async Task<LinkedPackage> CheckAsync(string address, string[] formats, CancellationToken cancel)
     {
         using var key = OfflinePackage.Trust();
         var version = typeof(LinkedPackage).Assembly.GetName().Version!;
-        return await CheckAsync(address, RuntimeInformation.RuntimeIdentifier, format,
+        return await CheckAsync(address, RuntimeInformation.RuntimeIdentifier, formats,
             new Version(version.Major, version.Minor, version.Build), key, null, cancel).ConfigureAwait(false);
     }
 
-    internal static async Task<LinkedPackage> CheckAsync(string address, string rid, string format, Version installed,
+    internal static Task<LinkedPackage> CheckAsync(string address, string rid, string format, Version installed,
+        RSA key, HttpMessageHandler? handler, CancellationToken cancel) =>
+        CheckAsync(address, rid, [format], installed, key, handler, cancel);
+
+    internal static async Task<LinkedPackage> CheckAsync(string address, string rid, string[] formats, Version installed,
         RSA key, HttpMessageHandler? handler, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
@@ -51,7 +58,7 @@ internal sealed class LinkedPackage
             : await ComponentDownload.FetchCatalogAsync(uri, PackageCatalog.CatalogLimit, handler, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         var catalog = PackageCatalog.Read(bytes, key);
-        var item = catalog.Select(rid, format, installed, desktop: rid == "win-x64");
+        var item = catalog.SelectPreferred(rid, formats, installed);
         return new LinkedPackage(uri, bytes, catalog, item, key, handler);
     }
 

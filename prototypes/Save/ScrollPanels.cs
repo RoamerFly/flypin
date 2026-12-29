@@ -13,7 +13,7 @@ namespace FlyPin.Desktop;
 // Keep a real hole in the desktop. An uncomposited X11 window can otherwise
 // turn transparent pixels into an opaque black rectangle over the source.
 internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? target, double scale,
-    Grid? portalDock = null, PixelRect region = default, PixelSize desktop = default) : IDisposable
+    Grid? portalDock = null, PixelRect region = default, PixelSize desktop = default, Button? previewButton = null) : IDisposable
 {
     private readonly List<Window> shades = [];
     private readonly ThumbnailView view = new();
@@ -31,17 +31,34 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
     private PixelSize size;
     private PixelRect work;
 
-    internal static Button Icon(string id,string name,string tip,string path,bool primary = false)
+    internal static Button Icon(string id,string name,string tip,RegionAction glyph,bool primary = false) =>
+        Icon(id,name,tip,() => RegionPicker.CenterGlyph(glyph,Brushes.Transparent),primary);
+
+    internal static Button Icon(string id,string name,string tip,string path) =>
+        Icon(id,name,tip,() => new Shape { Data = StreamGeometry.Parse(path), Width = 22, Height = 22,
+            StrokeThickness = 1.5, StrokeJoin = PenLineJoin.Round, StrokeLineCap = PenLineCap.Round },false);
+
+    private static Button Icon(string id,string name,string tip,Func<Shape> glyph,bool primary)
     {
         var button = new Button { Name = id, Content = name, Width = 36, Height = 34, MinWidth = 0, MinHeight = 0,
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             BorderThickness = new(0), CornerRadius = new(9), Padding = new(0) };
-        button.Bind(Button.BackgroundProperty,button.GetResourceObservable(primary ? "FlyPinMint" : "FlyPinPanel"));
-        button.Bind(Button.ForegroundProperty,button.GetResourceObservable(primary ? "FlyPinAccentText" : "FlyPinLight"));
+        bool Dark() => button.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+        bool Selected() => primary || button.Classes.Contains("preview-open");
+        void Paint()
+        {
+            button.Background = RegionPicker.IconTint(Dark(),Selected(),0);
+            button.Foreground = Brush.Parse(!button.IsEffectivelyEnabled ? Dark() ? "#9DB9B2" : "#506B62" :
+                Selected() ? Dark() ? "#7CEEC0" : "#14684F" : Dark() ? "#EFFAF2" : "#152F2A");
+        }
+        RegionPicker.StyleCenterGlyph(button,Dark);
+        button.ActualThemeVariantChanged += (_,_) => Paint();
+        button.PropertyChanged += (_,e) => { if (e.Property == Button.IsEffectivelyEnabledProperty) Paint(); };
+        button.Classes.CollectionChanged += (_,_) => Paint();
+        Paint();
         button.ContentTemplate = new FuncDataTemplate<string>((_,_) =>
         {
-            var icon = new Shape { Data = StreamGeometry.Parse(path), Width = 22, Height = 22, StrokeThickness = 1.5,
-                StrokeJoin = PenLineJoin.Round,StrokeLineCap = PenLineCap.Round };
+            var icon = glyph();
             icon.Bind(Shape.StrokeProperty,button.GetObservable(Button.ForegroundProperty));
             return icon;
         });
@@ -82,9 +99,10 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             shades.Add(panel);
             panel.Background = Brush.Parse("#081317");
             panel.Opacity = .47;
+            if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(panel,picker:true);
             panel.Show();
             PinInput.SetPassThrough(panel,true);
-            var actual = new PixelRect(panel.Position,PixelSize.FromSize(panel.ClientSize,panel.RenderScaling));
+            var actual = new PixelRect(panel.Position,PixelSize.FromSize(panel.ClientSize,MacPointer.DesktopScale(panel.RenderScaling)));
             if (actual.Intersects(box)) throw new IOException("遮罩与选区重叠。");
         }
         try
@@ -104,14 +122,29 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         shades.Clear();
     }
 
-    private PixelRect ToolbarBounds => new(toolbar.Position,PixelSize.FromSize(new Size(toolbar.Width,toolbar.Height),toolbar.RenderScaling));
+    private PixelRect ToolbarBounds => new(toolbar.Position,PixelSize.FromSize(new Size(toolbar.Width,toolbar.Height),
+        MacPointer.DesktopScale(toolbar.RenderScaling)));
     internal bool OverlapsSelection => target is { } box && ToolbarBounds.Intersects(box);
     internal bool CanShowLive => !ended && (target.HasValue || anchored != null);
     internal bool PreviewOverlapsSelection => target is { } box && preview is { IsVisible:true } &&
-        new PixelRect(preview.Position,PixelSize.FromSize(preview.ClientSize,preview.RenderScaling)).Intersects(box);
-    private void Moved(object? sender,PixelPointEventArgs args) => Reposition();
+        new PixelRect(preview.Position,PixelSize.FromSize(preview.ClientSize,MacPointer.DesktopScale(preview.RenderScaling))).Intersects(box);
+    // Even a brief drag across the document can spoil an asynchronous read.
+    // Reject that frame even when the toolbar has already moved clear again.
+    internal int CoverageVersion { get; private set; }
+    private void Moved(object? sender,PixelPointEventArgs args)
+    {
+        if (toolbar.IsVisible && OverlapsSelection) ++CoverageVersion;
+        Reposition();
+    }
 
     private bool Reposition()
+    {
+        bool visible = PositionPreview();
+        if (!suspended) previewButton?.Classes.Set("preview-open",visible);
+        return visible;
+    }
+
+    private bool PositionPreview()
     {
         if (ended || suspended || !enabled || size.Width <= 0 || size.Height <= 0) return false;
         if (anchored != null)
@@ -132,21 +165,18 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         if (target is not { } box) return false;
         int gap = (int)Math.Ceiling(10*scale);
         int w = size.Width, h = size.Height;
-        PixelPoint[] candidates = [new(box.Right+gap,box.Bottom-h),new(box.X-w-gap,box.Bottom-h),
-            new(box.Right-w,box.Bottom+gap),new(box.Right-w,box.Y-h-gap),
-            new(work.X+gap,work.Y+gap),new(work.Right-w-gap,work.Y+gap),
-            new(work.X+gap,work.Bottom-h-gap),new(work.Right-w-gap,work.Bottom-h-gap)];
-        bool Show(PixelRect bounds,bool allowOverlap)
+        bool Show(PixelRect bounds,bool allowOverlap,double dpi)
         {
             if (preview == null)
             {
-                preview = Passive("长图预览",bounds,scale);
+                preview = Passive("长图预览",bounds,dpi);
+                if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(preview,picker:true);
                 preview.Content = view;
                 preview.Bind(Window.BackgroundProperty,preview.GetResourceObservable("FlyPinNight"));
             }
-            preview.Width = w / scale;
-            preview.Height = h / scale;
             preview.Position = bounds.Position;
+            preview.Width = w / dpi;
+            preview.Height = h / dpi;
             if (!preview.IsVisible)
             {
                 preview.Show();
@@ -156,20 +186,37 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             preview.Hide();
             return false;
         }
-        if (work.Width >= w && work.Height >= h)
+        PixelRect Fit(PixelRect area,int x,int y) => new(Math.Clamp(x,area.X,area.Right-w),
+            Math.Clamp(y,area.Y,area.Bottom-h),w,h);
+        bool Dock(PixelRect area,double dpi)
         {
-            PixelRect? fallback=null;
+            if (area.Width < w || area.Height < h) return false;
+            PixelPoint[] candidates = [new(box.Right+gap,box.Bottom-h),new(box.X-w-gap,box.Bottom-h),
+                new(box.Right-w,box.Bottom+gap),new(box.Right-w,box.Y-h-gap),
+                new(area.X+gap,area.Y+gap),new(area.Right-w-gap,area.Y+gap),
+                new(area.X+gap,area.Bottom-h-gap),new(area.Right-w-gap,area.Bottom-h-gap)];
             foreach (var point in candidates)
             {
-                var bounds = new PixelRect(Math.Clamp(point.X,work.X,work.Right-w),
-                    Math.Clamp(point.Y,work.Y,work.Bottom-h),w,h);
-                if (bounds.Intersects(ToolbarBounds)) continue;
-                if (!bounds.Intersects(box) && Show(bounds,false)) return true;
-                fallback ??= bounds;
+                var bounds = Fit(area,point.X,point.Y);
+                if (!bounds.Intersects(ToolbarBounds) && !bounds.Intersects(box) && Show(bounds,false,dpi))
+                    return true;
             }
-            // As in 1.0.1, reserve an overlapping corner only when explicitly
-            // requested. The controller hides this window for every frame.
-            if (expanded && fallback is { } corner) return Show(corner,true);
+            return false;
+        }
+        if (Dock(work,scale)) return true;
+        // LongCaptureLayout.Preview checks all connected monitors before
+        // offering an overlapping preview on an explicit user request.
+        foreach (var other in toolbar.Screens.All)
+            if (!other.Bounds.Intersects(screen) && Dock(other.WorkingArea,MacPointer.DesktopScale(other.Scaling))) return true;
+        if (expanded && work.Width >= w && work.Height >= h)
+        {
+            PixelRect[] corners = [Fit(work,work.Right-w-gap,work.Y+gap),Fit(work,work.X+gap,work.Y+gap),
+                Fit(work,work.Right-w-gap,work.Bottom-h-gap),Fit(work,work.X+gap,work.Bottom-h-gap)];
+            var corner = corners.MinBy(bounds => {
+                var overlap = bounds.Intersect(ToolbarBounds);
+                return (long)overlap.Width*overlap.Height;
+            });
+            return Show(corner,true,scale);
         }
         preview?.Hide();
         return false;
@@ -178,8 +225,14 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
     internal bool Toggle(ScrollSession session,bool aligned)
     {
         if (!CanShowLive) return false;
-        if (anchored?.IsVisible==true) { enabled=false; SetDock(false); return true; }
-        if (preview?.IsVisible == true) { enabled = false; preview.Hide(); return true; }
+        if (anchored?.IsVisible==true || preview?.IsVisible==true)
+        {
+            enabled=false;
+            SetDock(false);
+            preview?.Hide();
+            previewButton?.Classes.Set("preview-open",false);
+            return true;
+        }
         enabled = expanded = true;
         Update(session,aligned);
         return preview?.IsVisible == true || anchored?.IsVisible == true;
@@ -191,15 +244,27 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         var box=target ?? region;
         try
         {
-            int maxW = (int)((session.Horizontal ? 340 : 188)*scale);
-            int maxH = session.Horizontal ? (int)(176*scale) : Math.Clamp(box.Height,(int)(120*scale),(int)(470*scale));
-            using var mini = session.Thumbnail(maxW,maxH);
             int pad = (int)Math.Ceiling(4*scale);
+            int maxW = (int)((session.Horizontal ? 336 : 196)*scale);
+            int maxH = session.Horizontal ? (int)(172*scale)
+                : Math.Max((int)(120*scale),box.Bottom-work.Y-(int)Math.Ceiling(10*scale));
+            if (anchored != null)
+            {
+                // An attached preview must leave room for its own controls.
+                maxW = Math.Min(maxW,(int)(toolbar.Width*scale)-pad);
+                maxH = Math.Min(maxH,Math.Min((int)(470*scale),screen.Height-(int)((stripHeight+8)*scale)-pad));
+            }
+            else
+            {
+                maxW = Math.Min(maxW,work.Width-pad);
+                maxH = Math.Min(maxH,work.Height-pad);
+            }
+            using var mini = session.Thumbnail(Math.Max(1,maxW),Math.Max(1,maxH));
             size = new PixelSize(Math.Max(24,mini.Width+pad),Math.Max(24,mini.Height+pad));
             view.Refresh(mini,session,aligned);
             Reposition();
         }
-        catch (Exception) { enabled = false; preview?.Hide(); SetDock(false); }
+        catch (Exception) { enabled = false; preview?.Hide(); SetDock(false); previewButton?.Classes.Set("preview-open",false); }
     }
 
     internal void Suspend()
@@ -218,6 +283,7 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
     {
         if (ended) return;
         ended = true;
+        previewButton?.Classes.Set("preview-open",false);
         toolbar.PositionChanged -= Moved;
         ClearShades();
         preview?.Close();
@@ -251,12 +317,17 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         public override void Render(DrawingContext context)
         {
             if (image == null || Bounds.Width <= 4 || Bounds.Height <= 4) return;
-            var area = new Rect(2,2,Bounds.Width-4,Bounds.Height-4);
+            // The panel has a minimum hit-independent extent. A very long
+            // image can be only one pixel wide; preserve its aspect ratio.
+            var extent = image.PixelSize;
+            double fit = Math.Min((Bounds.Width-4)/extent.Width,(Bounds.Height-4)/extent.Height);
+            double width = extent.Width*fit, height = extent.Height*fit;
+            var area = new Rect((Bounds.Width-width)/2,2,width,height);
             context.DrawImage(image,area);
             context.DrawRectangle(null,new Pen(Brushes.DodgerBlue,2),area.Inflate(1));
             if (!aligned) return;
-            var current = horizontal ? new Rect(2+area.Width*offset,2,area.Width*span,area.Height) :
-                new Rect(2,2+area.Height*offset,area.Width,area.Height*span);
+            var current = horizontal ? new Rect(area.X+area.Width*offset,area.Y,area.Width*span,area.Height) :
+                new Rect(area.X,area.Y+area.Height*offset,area.Width,area.Height*span);
             context.DrawRectangle(null,new Pen(Brush.Parse("#41D57F"),2),current);
         }
         public void Dispose() { image?.Dispose(); image = null; }

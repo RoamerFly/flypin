@@ -20,7 +20,7 @@ public partial class QuestionWindow : Window
 
     private readonly MenuItem Add = new() { Header = "添加原图" };
     private readonly MenuItem PasteImage = new() { Header = "粘贴图片",
-        InputGesture = new KeyGesture(Key.V,KeyModifiers.Control | KeyModifiers.Shift) };
+        InputGesture = new KeyGesture(Key.V,DesktopKeys.Primary | KeyModifiers.Shift) };
 
     public QuestionWindow()
     {
@@ -61,9 +61,22 @@ public partial class QuestionWindow : Window
         editor = owner;
         SaveWindow.ConfigureEditor(Draft);
         AddImageCommands();
+        Draft.PastingFromClipboard += (_, e) =>
+        {
+            // The classic PasteBox also accepts an image from the normal
+            // context-menu Paste command. Preserve a supplied primary selection.
+            e.Handled = true;
+            PasteIntoQuestion(PasteRoute.Draft,(e as PastingFromClipboardEventArgs)?.Clipboard);
+        };
         SaveWindow.ConfigureEditor(SharedRules);
         PositionChat();
         foreground = new FullscreenFocus(this,SetPassive,BlockEditorActivation);
+        if (OperatingSystem.IsMacOS())
+            AddHandler(InputElement.PointerPressedEvent, (_,e) =>
+            {
+                if (foreground.Passive && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed &&
+                    BlockEditorActivation()) e.Handled = true;
+            }, RoutingStrategies.Tunnel);
         ToolTip.SetTip(Connect,"设置模型连接，连接后问答截图会自动发送。");
         LoadInstructions();
         SharedRules.Text = instructions;
@@ -82,7 +95,7 @@ public partial class QuestionWindow : Window
         }
         if (selection == null) AddCurrent(null, new RoutedEventArgs());
         else AttachSelection(selection);
-        Opened += (_, _) => { FocusDraft(); DrainCaptures(); };
+        Opened += async (_, _) => { FocusDraft(); await RestoreRememberedQuestion(); DrainCaptures(); };
         bool leaving = false, askingToClose = false;
         Closing += async (_, e) =>
         {
@@ -113,12 +126,16 @@ public partial class QuestionWindow : Window
         };
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (SaveWindow.IsCompositionKey(e)) return;
             if (Draft.IsFocused && IsSendKey(e.Key, e.KeyModifiers))
             {
                 e.Handled = true;
-                if (running != null || queue.Count > 0 &&
-                    (pending.Count != 0 || !string.IsNullOrWhiteSpace(Draft.Text))) QueueDraft(null, new RoutedEventArgs());
-                else Submit(null, new RoutedEventArgs());
+                // ScreenshotChat.Submit ignores Enter during a reply. Repeated
+                // keystrokes must neither stop it nor queue the next draft.
+                if (running != null || selecting || configuring || closed) return;
+                bool draft = pending.Count != 0 || !string.IsNullOrWhiteSpace(Draft.Text);
+                if (queue.Count > 0 && draft) QueueDraft(null, new RoutedEventArgs());
+                else if (queue.Count > 0 || draft) Submit(null, new RoutedEventArgs());
             }
             else if (e.Key == Key.V && (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) ||
                 OperatingSystem.IsMacOS() && e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Shift)))
@@ -126,10 +143,10 @@ public partial class QuestionWindow : Window
                 e.Handled = true;
                 if (PasteImage.IsEnabled) PasteAttachment(PasteImage,e);
             }
-            else if (Draft.IsFocused && IsPasteKey(e.Key, e.KeyModifiers))
+            else if (!SharedRules.IsKeyboardFocusWithin && IsPasteKey(e.Key, e.KeyModifiers))
             {
                 e.Handled = true;
-                PasteAttachment(null, new RoutedEventArgs());
+                PasteIntoQuestion(Draft.IsKeyboardFocusWithin ? PasteRoute.Draft : PasteRoute.Window);
             }
             else if (e.Key == Key.F1) { e.Handled = true; CaptureNext(); }
         }, RoutingStrategies.Tunnel);
@@ -141,8 +158,24 @@ public partial class QuestionWindow : Window
         key == Key.Insert && modifiers == KeyModifiers.Shift ||
         key == Key.V && (modifiers == KeyModifiers.Control || OperatingSystem.IsMacOS() && modifiers == KeyModifiers.Meta);
 
+    private int pictureSequence;
+
+    private void SetCapturePreview(Bitmap? image, string? caption = null)
+    {
+        // The attachment row is also the last-shot indicator. It has a
+        // separate bitmap because a completed turn releases its images.
+        var old = LastImage.Source as Bitmap;
+        LastImage.Source = image;
+        old?.Dispose();
+        CaptureCaption.Text = caption;
+        CapturePreview.IsVisible = image != null;
+        DraftPictures.IsVisible = RemovePasted.IsVisible = image == null;
+    }
+
     private void ClearImages()
     {
+        SetCapturePreview(null);
+        pictureSequence = 0;
         Attachments.Children.Clear();
         foreach (var image in pending) image.Preview.Dispose();
         pending.Clear();
@@ -163,23 +196,60 @@ public partial class QuestionWindow : Window
         catch (Exception) { Status.Text = "图片处理失败，请缩小选区再试。"; }
     }
 
-    private async void PasteAttachment(object? sender, RoutedEventArgs e)
+    private enum PasteRoute { Draft, Window, Picture, Append }
+    private static readonly object PastedPicture = new();
+#if CLASSIC_NATIVE
+    private (Func<Task<string?>> Text, Func<Task<Bitmap?>> Image)? pasteFixture;
+#endif
+
+    private void PasteAttachment(object? sender, RoutedEventArgs e) => PasteIntoQuestion(PasteRoute.Picture);
+
+    private async void PasteIntoQuestion(PasteRoute route, IClipboard? source = null)
     {
-        if (selecting || configuring) return;
+        if (selecting || configuring || closed) return;
         selecting = true;
         RefreshActions();
+        bool focus = Draft.IsFocused;
+        async Task<string?> ReadText()
+        {
+#if CLASSIC_NATIVE
+            if (pasteFixture is { } fixture) return await fixture.Text();
+#endif
+            return await (source ?? Clipboard ?? throw new IOException("剪贴板不可用。")).TryGetTextAsync();
+        }
+        async Task<Bitmap?> ReadImage()
+        {
+#if CLASSIC_NATIVE
+            if (pasteFixture is { } fixture) return await fixture.Image();
+#endif
+            return await (source ?? Clipboard ?? throw new IOException("剪贴板不可用。")).TryGetBitmapAsync();
+        }
         try
         {
-            var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
-            using var bitmap = await clipboard.TryGetBitmapAsync();
+            // The passive Paste button appends text even when the clipboard
+            // includes both formats. The focused composer tries pictures first.
+            if (route == PasteRoute.Append)
+            {
+                var append = await ReadText();
+                if (closed) return;
+                if (!string.IsNullOrEmpty(append))
+                {
+                    Draft.SelectionStart = Draft.SelectionEnd = Draft.CaretIndex = Draft.Text?.Length ?? 0;
+                    Draft.SelectedText = append;
+                    return;
+                }
+            }
+            using var bitmap = await ReadImage();
             if (closed) return;
             if (bitmap == null)
             {
-                if (sender == null && await clipboard.TryGetTextAsync() is { Length: > 0 } text)
+                if (route == PasteRoute.Draft)
                 {
-                    if (!closed) Draft.SelectedText = text;
+                    var text = await ReadText();
+                    if (!closed && !string.IsNullOrEmpty(text)) Draft.SelectedText = text;
                 }
-                else Status.Text = "剪贴板中没有可用图片。";
+                else if (route == PasteRoute.Append) Status.Text = "剪贴板没有文字或图片";
+                else if (route == PasteRoute.Picture) Status.Text = "剪贴板中没有可用图片。";
                 return;
             }
             DesktopCapture.CheckImageSize(bitmap.PixelSize.Width, bitmap.PixelSize.Height);
@@ -187,7 +257,7 @@ public partial class QuestionWindow : Window
             bitmap.Save(buffer, new PngBitmapEncoderOptions());
             buffer.Position = 0;
             using var image = SKBitmap.Decode(buffer) ?? throw new IOException("无法读取图片。");
-            Attach(image);
+            focus = Attach(image, pasted: true);
         }
         catch (IOException error) { if (!closed) Status.Text = error.Message; }
         catch (Exception) { if (!closed) Status.Text = "无法粘贴该图片，请重新复制。"; }
@@ -197,7 +267,7 @@ public partial class QuestionWindow : Window
             if (!closed)
             {
                 RefreshActions();
-                FocusDraft();
+                if (focus) FocusDraft();
             }
         }
     }
@@ -216,9 +286,13 @@ public partial class QuestionWindow : Window
         DrainCaptures();
     }
 
-    private bool Attach(SKBitmap source, bool capture = false)
+    private bool Attach(SKBitmap source, bool capture = false, bool pasted = false)
     {
-        if (closed || !FitsDraft(0, true, capture)) return false;
+        // The original composer has one replaceable pasted picture. Explicit
+        // attachments and queued screenshots keep their own lifetimes.
+        var previous = pasted ? Attachments.Children.OfType<Button>().FirstOrDefault(b => b.Tag == PastedPicture) : null;
+        int replace = previous == null ? -1 : Attachments.Children.IndexOf(previous);
+        if (closed || !FitsDraft(0, true, capture, replace)) return false;
         ChatImage image;
         try { image = ChatImage.Encode(source); }
         catch (OutOfMemoryException)
@@ -226,7 +300,7 @@ public partial class QuestionWindow : Window
             Status.Text = "可用内存不足，请缩小选区或减少待发图片后重试。";
             return false;
         }
-        if (!FitsDraft(image.EncodedLength, true, capture)) return false;
+        if (!FitsDraft(image.EncodedLength, true, capture, replace)) return false;
         using var thumbnail = HistoryThumbnail(source);
         using var stream = thumbnail.AsStream();
         var preview = new Bitmap(stream);
@@ -250,6 +324,15 @@ public partial class QuestionWindow : Window
             Status.Text = $"待发图片 {pending.Count} 张。";
             FocusDraft();
         };
+        if (pasted) button.Tag = PastedPicture;
+        if (replace >= 0)
+        {
+            var prior = pending[replace];
+            pending.RemoveAt(replace);
+            Attachments.Children.RemoveAt(replace);
+            prior.Preview.Dispose();
+        }
+        if (!capture) SetCapturePreview(null);
         pending.Add(entry);
         Attachments.Children.Add(button);
         if (IsVisible) Status.Text = $"待发图片 {pending.Count} 张，点击缩略图可移除。";
@@ -265,12 +348,13 @@ public partial class QuestionWindow : Window
         if (editor == null || closed || selecting || configuring) return;
         using var request = new CancellationTokenSource();
         captureRequest = request;
-        selecting = true;
-        RefreshActions();
-        // The classic F1 selector freezes the screen with the visible chat
-        // still in place. Only a submitted question brings the chat forward.
+        // Remember focus before disabling the controls. Cancelling F1 from
+        // the rules field must not move the insertion point into the draft.
         bool keepVisible = asQuestion && IsVisible;
         bool wasActive = IsActive;
+        var previous = keepVisible && wasActive ? FocusManager?.GetFocusedElement() : null;
+        selecting = true;
+        RefreshActions();
         if (!keepVisible) Hide();
         bool added = false;
         RegionAction? completed = null;
@@ -317,7 +401,11 @@ public partial class QuestionWindow : Window
                 if (!keepVisible || added || wasActive)
                 {
                     RestoreForeground();
-                    FocusDraft();
+                    if (ShowActivated && !added && completed == null && previous != null)
+                    {
+                        if (!previous.Focus()) FocusDraft();
+                    }
+                    else FocusDraft();
                 }
                 if (asQuestion && added) DrainCaptures();
             }
@@ -334,7 +422,9 @@ public partial class QuestionWindow : Window
 
     // 1.0.1 crops only the thumbnail of an extreme strip. The complete
     // attachment has already been encoded independently by ChatImage.
-    internal static SKData HistoryThumbnail(SKBitmap source)
+    internal static SKData HistoryThumbnail(SKBitmap source) => QuestionThumbnail(source,256);
+
+    private static SKData QuestionThumbnail(SKBitmap source,int limit)
     {
         int w=source.Width, h=source.Height;
         using var crop=new SKBitmap();
@@ -345,7 +435,7 @@ public partial class QuestionWindow : Window
             if (!source.ExtractSubset(crop,new SKRectI(0,0,w,h))) throw new IOException("无法生成缩略图。");
             source=crop;
         }
-        double scale=Math.Min(1,256d/Math.Max(w,h));
+        double scale=Math.Min(1,(double)limit/Math.Max(w,h));
         return ChatImage.EncodePng(source,Math.Max(1,(int)Math.Round(w*scale)),Math.Max(1,(int)Math.Round(h*scale)));
     }
 
@@ -377,7 +467,7 @@ public partial class QuestionWindow : Window
         return true;
     }
 
-    private void PasteFollowup(object? sender, RoutedEventArgs e) => PasteAttachment(null, e);
+    private void PasteFollowup(object? sender, RoutedEventArgs e) => PasteIntoQuestion(PasteRoute.Append);
 
     internal static PixelRect? ChatPlacement(PixelRect current, int captionHeight, bool visible,
         IEnumerable<PixelRect> workspaces, PixelRect target)
@@ -397,7 +487,7 @@ public partial class QuestionWindow : Window
             DesktopCapture.Displays(Screens, out var pointer);
             var screen = (pointer is { } p ? Screens.ScreenFromPoint(p) : null) ?? Screens.Primary;
             if (screen == null) { WindowStartupLocation = WindowStartupLocation.CenterScreen; return; }
-            var scale=screen.Scaling;
+            var scale=MacPointer.DesktopScale(screen.Scaling);
             var current=new PixelRect(Position.X,Position.Y,(int)Math.Round(Width*scale),(int)Math.Round(Height*scale));
             if (ChatPlacement(current,(int)Math.Round(24*scale),IsVisible,Screens.All.Select(s=>s.WorkingArea),
                 screen.WorkingArea) is not { } place) return;

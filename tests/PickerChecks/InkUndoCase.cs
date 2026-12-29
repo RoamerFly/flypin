@@ -221,8 +221,7 @@ internal sealed partial class PinWindow
         BeginAnnotation();
         await InkUndoCase.Until(()=>Editing && PictureBounds().Width>100,"pin editor",token);
         var canvas=(Grid)preview!.Parent!;
-        await InkUndoCase.Exercise(name,canvas,OnPin,tool=>InkUndoCase.KeyPress(canvas,
-            tool switch { PinTool.Select=>Key.D7, PinTool.Erase=>Key.D8, _=>Key.D3 }),
+        await InkUndoCase.Exercise(name,canvas,OnPin,ClickPinTool,
             ()=>marks,()=>eraser,()=>eraser?.Layers==marks,()=>redo.Count>0,()=>activeMark,
             ()=>Editing && IsVisible,token);
     }

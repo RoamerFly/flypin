@@ -164,30 +164,33 @@ internal sealed partial class PinWindow
         menu.AddRange([rename,lockItem]);
     }
 
-    // The image view, file card and text card all start moves from their own headers.
-    private new void BeginMoveDrag(PointerPressedEventArgs e)
+    // Return false when the image view should track the captured pointer itself.
+    private bool TryWindowMove(PointerPressedEventArgs e)
     {
-        if (locked || e.Handled) return;
+        if (locked || e.Handled) return true;
         if (e.ClickCount == 2)
         {
             e.Handled = true;
             // The image host handles Shift + double-click for thumbnails.
             // On a card or live frame the same chord must never close the pin.
             if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift) && doubleClickCloses) Close();
-            return;
+            return true;
         }
         requestedPosition = null;
 #if CLASSIC_NATIVE
-        if (TestMoveRequest != null) { TestMoveRequest(e); return; }
+        if (TestMoveRequest != null) { TestMoveRequest(e); return true; }
 #endif
+        if (OperatingSystem.IsWindows() && e.Pointer.Type == PointerType.Mouse &&
+            bitmap != null && original == null && paths == null && animation == null &&
+            !IsLive && !editingForSave && WindowState == WindowState.Normal) return false;
         base.BeginMoveDrag(e);
+        return true;
     }
 
     private bool AppearanceKey(KeyEventArgs e)
     {
         if (e.KeyModifiers != KeyModifiers.None) return false;
         if (e.Key == Key.Y) { ToggleShadow(); return true; }
-        if (Editing) return false;
         switch (e.Key)
         {
             case Key.F2: RenamePin(); return true;
@@ -238,6 +241,7 @@ internal sealed partial class PinWindow
     private void ToggleTop()
     {
         Topmost = !Topmost;
+        if (OperatingSystem.IsMacOS()) UpdateMacPinSpaces();
         topItem.IsChecked = Topmost;
         SaveLayout();
     }
@@ -259,13 +263,14 @@ internal sealed partial class PinWindow
 
     private void ToggleShadow()
     {
-        int old = InsetPixels(RenderScaling);
+        var scale = MacPointer.DesktopScale(RenderScaling);
+        int old = InsetPixels(scale);
         shadowEnabled = !shadowEnabled;
         RefreshAppearance();
         ResizeTo(zoom);
         if (!DesktopCapture.UsesPortal)
         {
-            int delta = old - InsetPixels(RenderScaling);
+            int delta = old - InsetPixels(scale);
             Position = new PixelPoint(Position.X + delta, Position.Y + delta);
         }
         SaveLayout();

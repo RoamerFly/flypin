@@ -121,8 +121,14 @@ internal static class ScrollToolbar
             var inset = screen.WorkingArea.Intersect(area);
             if (inset.Width > 0 && inset.Height > 0) work = inset;
         }
+        // A native Retina screenshot has backing pixels, but the window,
+        // working area and CastMonitor.Map result all use desktop points.
+        // Only that exact mapping can keep the live 1.0.1 scroll workflow.
+        bool retina = OperatingSystem.IsMacOS() && cast == null && scale > 1 &&
+            desktop.Width == Math.Round(area.Width*scale) && desktop.Height == Math.Round(area.Height*scale);
+        double units = MacPointer.DesktopScale(scale);
         var (stripWidth,stripHeight,position,manual) = CaptureLayout(work,DesktopCapture.UsesPortal ? null : placementTarget,
-            scale,cast != null,desktop != area.Size);
+            units,cast != null,desktop != area.Size && !retina);
         var status = new TextBlock { Name = "dimensions", Width = 98, FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
@@ -131,7 +137,7 @@ internal static class ScrollToolbar
         var axis = new ComboBox { Name = "direction", ItemsSource = new[] { "垂直", "水平" },
             SelectedIndex = horizontal ? 1 : 0, Width = 96, Height = 34, IsEnabled = !session.HasScrolled };
         Avalonia.Automation.AutomationProperties.SetName(axis,"拼接方向");
-        using var pointer = new ScrollPointer(horizontal);
+        using var pointer = new ScrollPointer(horizontal, finalCanvas:true);
         var trim = new MenuItem { Header = "反向滚动时裁去末端", ToggleType = MenuItemToggleType.CheckBox, IsChecked = settings.LongTrimReverse };
         var include = new MenuItem { Header = "长图保留一个鼠标指针", IsVisible = !DesktopCapture.UsesPortal, ToggleType = MenuItemToggleType.CheckBox,
             IsChecked = !DesktopCapture.UsesPortal && settings.LongIncludeCursor };
@@ -151,18 +157,20 @@ internal static class ScrollToolbar
         var grip = new TextBlock { Text = "⠿", Width = 17, TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Stretch,Padding = new Thickness(0,7) };
         ToolTip.SetTip(grip,"拖动工具栏");
+        Avalonia.Automation.AutomationProperties.SetName(grip,"拖动工具栏");
         string Hint(string name,string key) => settings.LongShortcuts ? name+"（"+key+"）" : name;
         string ctrl = OperatingSystem.IsMacOS() ? "Cmd+" : "Ctrl+";
-        var restart = ScrollPanels.Icon("restart","重新开始",Hint("重新开始","L"),"M7 2 A10 10 0 1 0 15 2 M2 2 H7 V7");
+        var restart = ScrollPanels.Icon("restart","重新开始",Hint("重新开始","L"),RegionAction.Refresh);
         var preview = ScrollPanels.Icon("toggleLongPreview","预览","拼接预览","M2 2 H20 V20 H2 Z M6 8 H16 M6 12 H16 M6 16 H12");
         var pdf = ScrollPanels.Icon("splitPdf","分片 PDF","分片 PDF","M4 1 H14 L19 6 V21 H4 Z M14 1 V6 H19 M7 10 H16 M7 14 H16 M7 18 H13");
-        var quick = ScrollPanels.Icon("quickLong","快速保存",Hint("快速保存",ctrl+"Shift+S"),"M3 3 H16 L19 6 V19 H3 Z M7 3 V9 H14 V3 M7 19 V13 H15 V19");
-        var ocr = ScrollPanels.Icon("ocrLong","识字",Hint("识字","Shift+C"),"M3 7 V3 H7 M15 3 H19 V7 M19 15 V19 H15 M7 19 H3 V15 M7 16 L11 6 L15 16 M8 13 H14");
-        var pin = ScrollPanels.Icon("pinLong","贴图",Hint("贴图",ctrl+"T"),"M2 10 H8 L10 7 H16 L20 5 V17 L16 15 H10 L8 12 H2 M8 6 V16");
-        var save = ScrollPanels.Icon("saveLong","保存",Hint("保存",ctrl+"S"),"M11 1 V18 M5 12 L11 18 L17 12");
-        var done = ScrollPanels.Icon("done","完成",Hint("送到工作台","E"),"M11 6 H2 V18 H18 V11 M13 10 L21 2 M15 2 H21 V8");
-        var copy = ScrollPanels.Icon("copyLong","复制",Hint("复制",ctrl+"C"),"M2 16 V1 H11 L16 6 M7 6 H15 L20 11 V21 H7 Z M15 6 V11 H20",true);
-        var cancel = ScrollPanels.Icon("closeLong","取消","结束（Esc）","M3 3 L19 19 M3 19 L19 3");
+        var quick = ScrollPanels.Icon("quickLong","快速保存",Hint("快速保存",ctrl+"Shift+S"),RegionAction.QuickSave);
+        var ocr = ScrollPanels.Icon("ocrLong","识字",Hint("识字","Shift+C"),RegionAction.Ocr);
+        var pin = ScrollPanels.Icon("pinLong","贴图",Hint("贴图",ctrl+"T"),RegionAction.Pin);
+        var save = ScrollPanels.Icon("saveLong","保存",Hint("保存",ctrl+"S"),RegionAction.Save);
+        // LongWindow uses the E70F pen glyph for the workbench command.
+        var done = ScrollPanels.Icon("done","完成",Hint("送到工作台","E"),RegionAction.Pen);
+        var copy = ScrollPanels.Icon("copyLong","复制",Hint("复制",ctrl+"C"),RegionAction.Copy,true);
+        var cancel = ScrollPanels.Icon("closeLong","取消","结束（Esc）",RegionAction.Cancel);
         var next = new Button { Width = 70, Content = "下一帧", Padding = new Thickness(6,3), IsVisible = manual };
         var outputs = new[] { pdf,quick,ocr,pin,save,copy };
         foreach (var item in outputs) item.IsEnabled = editor != null;
@@ -200,8 +208,9 @@ internal static class ScrollToolbar
             bar.Position = position;
         }
         EnableMove(bar,grip);
+        if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(bar,picker:true);
         using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
-            scale,portalDock,region,desktop);
+            units,portalDock,region,desktop,preview);
         // Sharing ends independently of the document. It must cancel the wheel
         // and any pending read, but never an active save or the user's decision.
         using var stop = new CancellationTokenSource();
@@ -421,12 +430,13 @@ internal static class ScrollToolbar
                             }
                             HideOverlays();
                             await Task.Delay(350, capture.Token);
-                            if (Occluded()) continue;
+                            if (bar.IsVisible && panels.OverlapsSelection || panels.PreviewOverlapsSelection || Occluded()) continue;
                             using var request = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
                             request.CancelAfter(TimeSpan.FromSeconds(90));
+                            int beforeRead = panels.CoverageVersion;
                             using var fresh = await read(request.Token);
                             request.Token.ThrowIfCancellationRequested();
-                            if (Occluded()) continue;
+                            if (beforeRead != panels.CoverageVersion || Occluded()) continue;
                             if (fresh == null) Message("未获得新画面，已保留原拼接");
                             else if (fresh.Width!=region.Width || fresh.Height!=region.Height)
                                 Message("选区大小已变化，已保留原拼接");
@@ -526,9 +536,11 @@ internal static class ScrollToolbar
                     bool cut = trim.IsChecked == true;
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(90));
+                    if (bar.IsVisible && panels.OverlapsSelection || panels.PreviewOverlapsSelection) continue;
+                    int version = panels.CoverageVersion;
                     using var frame = await read(timeout.Token);
                     capture.Token.ThrowIfCancellationRequested();
-                    if (Occluded()) { await Task.Delay(220,token); continue; }
+                    if (version != panels.CoverageVersion || Occluded()) { await Task.Delay(220,token); continue; }
                     if (frame == null)
                     {
                         if (pulse != null && pulse == driver && pulse.Observe(0) is string idle) StopAuto(idle);

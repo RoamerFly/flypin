@@ -2,8 +2,10 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace FlyPin.Desktop;
 
@@ -19,8 +21,42 @@ internal sealed class DesktopActivation : IDisposable
     private Task? listener;
     internal bool IsOwner { get; }
 
+    [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+        nint security, FileMode disposition, uint flags, nint template);
+    [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder buffer,
+        uint capacity, uint flags);
+
+    private static string WindowsDirectoryScope(string scope)
+    {
+        // Both AppContext.BaseDirectory and the managed host normally use
+        // the on-disk spelling plus one trailing separator. Keep that address
+        // compatible with running builds. Do not fold distinct case-sensitive
+        // directories, profile identifiers or links into a shared owner.
+        string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scope));
+        const uint directoryHandle = 0x02000000; // FILE_FLAG_BACKUP_SEMANTICS
+        using var directory = CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete,
+            0, FileMode.Open, directoryHandle, 0);
+        if (!directory.IsInvalid)
+        {
+            var buffer = new StringBuilder(path.Length + 16);
+            uint count = GetFinalPathNameByHandleW(directory, buffer, (uint)buffer.Capacity, 0);
+            if (count > 0 && count < buffer.Capacity)
+            {
+                var actual = buffer.ToString();
+                if (actual.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) actual = @"\\" + actual[8..];
+                else if (actual.StartsWith(@"\\?\", StringComparison.Ordinal)) actual = actual[4..];
+                if (string.Equals(actual, path, StringComparison.OrdinalIgnoreCase)) path = actual;
+            }
+        }
+        return Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+    }
+
     private static string Address(string scope)
     {
+        if (OperatingSystem.IsWindows() && Path.IsPathFullyQualified(scope))
+            scope = WindowsDirectoryScope(scope);
         var session = OperatingSystem.IsWindows() ? Process.GetCurrentProcess().SessionId.ToString()
             : Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") ?? Environment.GetEnvironmentVariable("DISPLAY");
         var key = Encoding.UTF8.GetBytes($"{Environment.UserName}\n{session}\n{scope}");

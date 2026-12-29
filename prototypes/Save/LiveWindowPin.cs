@@ -13,6 +13,7 @@ internal sealed partial class PinWindow
     private readonly MenuItem focusSource=new() { Header="切回源窗口",IsVisible=false };
     private DesktopCapture.WinSource? sourceWindow;
     private CancellationTokenSource? live;
+    private TaskCompletionSource? freezeFrame;
 
     private void FocusSource()
     {
@@ -24,11 +25,22 @@ internal sealed partial class PinWindow
         });
     }
 
+    // An explicit Windows freeze samples the client at click time, as in
+    // 1.0.1. Wake the existing reader rather than racing it on the same pipe.
+    // Closing or hiding a pin always goes straight to StopLive instead.
+    private void FreezeLive()
+    {
+        if (live==null) return;
+        if (freezeFrame==null) { StopLive(); return; }
+        if (freezeFrame.TrySetResult()) live.CancelAfter(TimeSpan.FromMilliseconds(750));
+    }
+
     private void StopLive(bool enableRecovery = true)
     {
         if (live==null) return;
         live.Cancel();
         live=null;
+        freezeFrame=null;
         sourceWindow=null;
         focusSource.IsVisible=false;
         stopLive.IsVisible=false;
@@ -72,6 +84,8 @@ internal sealed partial class PinWindow
         waitingForLive=false;
         editInk!.IsVisible=hideInk!.IsVisible=false;
         sourceWindow=(cast as LocalWindowCast)?.Source;
+        var freeze=freezeFrame=sourceWindow==null ? null :
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         focusSource.IsVisible=sourceWindow!=null;
         stopLive.IsVisible=true;
         Title+=" · 实时";
@@ -81,12 +95,19 @@ internal sealed partial class PinWindow
         {
             while (!lifetime.IsCancellationRequested)
             {
-                await Task.Delay(80,lifetime.Token);
+                var pause=Task.Delay(80,lifetime.Token);
+                if (freeze==null) await pause;
+                else await Task.WhenAny(pause,freeze.Task);
+                lifetime.Token.ThrowIfCancellationRequested();
+                bool final=freeze?.Task.IsCompleted==true;
+                if (final && (cast.Revoked.IsCancellationRequested || !MatchesLiveSource))
+                    throw new IOException("窗口已关闭、隐藏、最小化或尺寸发生变化。请还原窗口后重新选择。");
                 using var frame=await cast.Read(false,lifetime.Token);
                 if (lifetime.IsCancellationRequested) break;
                 if (frame==null)
                 {
                     if (cast is LocalWindowCast) LiveDuplicates++;
+                    if (final) break;
                     continue;
                 }
                 if (frame.Width!=initial.Width || frame.Height!=initial.Height)
@@ -95,9 +116,13 @@ internal sealed partial class PinWindow
                 try { ReplaceFrame(pixels,0,effects.Render(pixels)); }
                 catch { pixels.Dispose(); throw; }
                 LiveReplacements++;
+                if (final) break;
             }
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            if (live==lifetime && freeze?.Task.IsCompleted==true) error="读取窗口画面超时。";
+        }
         catch (Exception ex) { error=ex.Message; }
         finally
         {

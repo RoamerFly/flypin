@@ -146,6 +146,74 @@ public partial class SaveWindow
         return Available(home) ? home : "";
     }
 
+    // JadeSelect.ProcessCmdKey takes precedence over the dialog's default
+    // button. Browsing the open list must not resize or re-encode the image
+    // until the user commits an option.
+    private static void ConfigureSaveChoice(ComboBox choice)
+    {
+        choice.Height=36;
+        choice.CornerRadius=new(12);
+        choice.Cursor=new Cursor(StandardCursorType.Hand);
+        Avalonia.Automation.AutomationProperties.SetHelpText(choice,
+            "空格或 Alt+下箭头展开；上下选择，Enter 确认，Esc 取消。");
+        void Paint()
+        {
+            bool dark=choice.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark;
+            var mint=Color.Parse(dark?"#7CEEC0":"#14684F");
+            var field=Color.Parse(dark?"#123436":"#FFFFFF");
+            byte Mix(byte a,byte b)=>(byte)(a+(b-a)*.17);
+            var top=choice.IsPointerOver ? Color.FromRgb(Mix(field.R,mint.R),Mix(field.G,mint.G),Mix(field.B,mint.B)) : field;
+            choice.BorderBrush=choice.IsDropDownOpen || choice.IsKeyboardFocusWithin
+                ? new SolidColorBrush(mint) : Brush.Parse(dark?"#39635F":"#9AB9AE");
+            choice.Background=new LinearGradientBrush
+            {
+                StartPoint=new RelativePoint(0,0,RelativeUnit.Relative),
+                EndPoint=new RelativePoint(0,1,RelativeUnit.Relative),
+                GradientStops=[new GradientStop(top,0),new GradientStop(Color.Parse(dark?"#102E30":"#EAF4EF"),1)]
+            };
+        }
+        choice.ActualThemeVariantChanged+=(_,_)=>Paint();
+        choice.GotFocus+=(_,_)=>Paint();
+        choice.LostFocus+=(_,_)=>Paint();
+        choice.PointerEntered+=(_,_)=>Paint();
+        choice.PointerExited+=(_,_)=>Paint();
+        int preview=-1;
+        choice.DropDownOpened+=(_,_)=>{ preview=choice.SelectedIndex; Paint(); };
+        choice.DropDownClosed+=(_,_)=>{ preview=-1; Paint(); };
+        Paint();
+        choice.AddHandler(InputElement.KeyDownEvent,(_,e)=>
+        {
+            if (e.Handled || IsCompositionKey(e) || choice.ItemCount==0 || !choice.IsEffectivelyEnabled) return;
+            bool plain=e.KeyModifiers==KeyModifiers.None;
+            if (!choice.IsDropDownOpen && (plain && e.Key is Key.Enter or Key.F4 or Key.Space ||
+                e.Key==Key.Down && e.KeyModifiers==KeyModifiers.Alt))
+            {
+                preview=choice.SelectedIndex;
+                choice.IsDropDownOpen=true;
+            }
+            else if (plain && e.Key is Key.Up or Key.Down)
+            {
+                int from=choice.IsDropDownOpen && preview>=0 ? preview : choice.SelectedIndex;
+                int next=Math.Clamp(from+(e.Key==Key.Down?1:-1),0,choice.ItemCount-1);
+                if (choice.IsDropDownOpen)
+                {
+                    preview=next;
+                    choice.ScrollIntoView(next);
+                    choice.ContainerFromIndex(next)?.Focus(NavigationMethod.Directional);
+                }
+                else choice.SelectedIndex=next;
+            }
+            else if (plain && choice.IsDropDownOpen && e.Key is Key.Enter or Key.Space or Key.Escape)
+            {
+                if (e.Key!=Key.Escape && preview>=0 && preview<choice.ItemCount) choice.SelectedIndex=preview;
+                choice.IsDropDownOpen=false;
+                choice.Focus();
+            }
+            else return;
+            e.Handled=true;
+        },RoutingStrategies.Tunnel);
+    }
+
     private void ConfigureImageSave()
     {
         classicImageSave = true;
@@ -180,6 +248,8 @@ public partial class SaveWindow
         // same smaller viewport so the drawn rectangle keeps its pixel mapping.
         if (PreviewArea.Parent is Panel parent) parent.Children.Remove(PreviewArea);
         PreviewArea.Margin = new(0);
+        PreviewArea.Focusable = true;
+        PreviewArea.AddHandler(PointerPressedEvent,(_,_)=>PreviewArea.Focus(),RoutingStrategies.Tunnel);
         Grid.SetRow(PreviewArea,0);
         var view = Place(left,new Border { Margin=new(3), Padding=new(10), Child=PreviewArea });
         view.Bind(BackgroundProperty,view.GetResourceObservable("FlyPinField"));
@@ -218,11 +288,15 @@ public partial class SaveWindow
         StyleSaveInput(Folder); StyleSaveInput(Stem);
         void StyleSaveInput(TextBox field)
         {
-            field.CornerRadius=new(10);
+            field.CornerRadius=new(8);
             field.SelectionBrush=Brush.Parse("#0078D7");
             field.SelectionForegroundBrush=Brushes.White;
-            void FocusEdge() => field.BorderBrush=field.IsKeyboardFocusWithin ? Brush.Parse("#14684F") :
-                field.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark ? Brush.Parse("#39635F") : Brush.Parse("#9AB9AE");
+            void FocusEdge()
+            {
+                bool dark=field.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark;
+                field.BorderBrush=field.IsKeyboardFocusWithin ? Brush.Parse(dark?"#7CEEC0":"#14684F") :
+                    Brush.Parse(dark?"#39635F":"#9AB9AE");
+            }
             field.GotFocus+=(_,_)=>FocusEdge();
             field.LostFocus+=(_,_)=>FocusEdge();
             field.ActualThemeVariantChanged+=(_,_)=>FocusEdge();
@@ -254,13 +328,8 @@ public partial class SaveWindow
         dimensions.Margin=new(0,3);
         Place(dimensions, SaveStepper(PixelsWide));
         Place(dimensions, SaveStepper(PixelsHigh), 1);
-        foreach (var combo in new[] { Format,Units })
-        {
-            combo.Height=36;
-            combo.CornerRadius=new(11);
-            combo.Bind(BorderBrushProperty,combo.GetResourceObservable("FlyPinEdge"));
-            combo.Bind(BackgroundProperty,combo.GetResourceObservable("FlyPinNight"));
-        }
+        ConfigureSaveChoice(Format);
+        ConfigureSaveChoice(Units);
         Units.Margin = new(0);
         Place(dimensions, Units, 2);
         // Retain the actual checkbox for Space, Tab, automation and binding.
@@ -378,8 +447,10 @@ public partial class SaveWindow
         Opened += (_, _) => { UpdateSaveInfo(); Stem.Focus(); Stem.SelectAll(); };
         AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
-            if (e.Handled || CropLayer.IsVisible || savingImage || Format.IsDropDownOpen || Units.IsDropDownOpen) return;
+            if (e.Handled || CropLayer.IsVisible || savingImage || Format.IsDropDownOpen || Units.IsDropDownOpen ||
+                IsCompositionKey(e)) return;
             bool enter = e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None;
+            if (enter && (Format.IsKeyboardFocusWithin || Units.IsKeyboardFocusWithin || e.Source is ComboBox)) return;
             bool shortcut = e.Key == Key.S && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta;
             if (!shortcut && (!enter || e.Source is Button)) return;
             e.Handled = true;

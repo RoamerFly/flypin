@@ -31,6 +31,31 @@ internal sealed record QuestionModel(string Name, string? Endpoint, params strin
 
 public partial class QuestionWindow
 {
+    private async Task RestoreRememberedQuestion()
+    {
+        string profile=Portable.Data;
+        if (closed || connection!=null || configuring || !QuestionVault.HasApproval(profile)) return;
+        configuring=true;
+        Connect.IsEnabled=false;
+        Status.Text="正在载入已保存的问答连接…";
+        try
+        {
+            var saved=await Task.Run(()=>QuestionVault.Restore(profile));
+            if (closed || !IsVisible || Portable.Data!=profile || connection!=null) return;
+            if (saved==null) throw new IOException();
+            connection=saved;
+            Destination.Text=saved.Model+" · "+saved.Address.Host;
+            ToolTip.SetTip(Destination,saved.Address.GetLeftPart(UriPartial.Authority));
+            Status.Text="问答截图将发送至 "+saved.Address.Host+"。";
+            allowCaptureSend=queue.Count>0 && queue.All(item=>item.Capture);
+        }
+        catch (Exception)
+        {
+            if (!closed) Status.Text="未能恢复问答连接，请检查模型设置。尚未发送。";
+        }
+        finally { configuring=false; if (!closed) RefreshActions(); }
+    }
+
     private async void Configure(object? sender, RoutedEventArgs e)
     {
         if (configuring || selecting || running != null) return;
@@ -49,7 +74,7 @@ public partial class QuestionWindow
             var forget = new Button { Content = "删除本机副本" };
             var credentials = new WrapPanel { Children = { store, load, forget } };
             foreach (var item in credentials.Children) item.Margin = new Thickness(0, 0, 8, 0);
-            ToolTip.SetTip(store, "默认仅本次窗口使用。勾选并应用后保存地址、模型和密钥，下次可手动载入。");
+            ToolTip.SetTip(store, "默认仅本次窗口使用。勾选并应用后保存地址、模型和密钥，下次主动打开问答时恢复连接。");
             var apply = new Button { Content = "使用此连接", Classes = { "accent" } };
             var cancel = new Button { Content = "取消", IsCancel = true };
             var disclosure = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = connection == null
@@ -101,7 +126,7 @@ public partial class QuestionWindow
                 if (accessing || !await Confirm(dialog, "删除本机副本", "从系统凭据库删除这个资料目录的问答连接？当前窗口中的连接将保留。", "删除")) return;
                 await WithVault(async () =>
                 {
-                    await Task.Run(() => QuestionVault.Forget(Portable.Data));
+                    await Task.Run(() => QuestionVault.Remember(Portable.Data,null));
                     store.IsChecked = false;
                     hint.Text = "已删除本机凭据库中的连接。";
                 });
@@ -119,9 +144,18 @@ public partial class QuestionWindow
                         if (!await Confirm(dialog, "切换模型", $"切换到 {next.Model}（{next.Address.Host}）会清空对话和未完成回答。{detail}", "切换")) return;
                         if (closed || !dialog.IsVisible) return;
                     }
-                    if (store.IsChecked == true && !await WithVault(() =>
-                            Task.Run(() => QuestionVault.Save(Portable.Data, next)))) return;
-                    RememberModel(remember.IsChecked == true ? next.Model : "");
+                    string modelChoice=remember.IsChecked==true ? next.Model : "";
+                    if (store.IsChecked==true)
+                    {
+                        string profile=Portable.Data;
+                        if (!await WithVault(async () =>
+                        {
+                            if (modelChoice!=saved) RememberModel(modelChoice);
+                            try { await Task.Run(()=>QuestionVault.Remember(profile,next)); }
+                            catch { if (modelChoice!=saved) RememberModel(saved); throw; }
+                        })) return;
+                    }
+                    else if (modelChoice!=saved) RememberModel(modelChoice);
                     if (next != connection)
                     {
                         retryHead = false;

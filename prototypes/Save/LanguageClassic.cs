@@ -85,7 +85,16 @@ internal sealed partial class LanguageWindow
             if (active != null) { active.Cancel(); return; }
             if (!LanguageService.Current.Ready)
             {
-                if (editor != null && await editor.ConfigureTranslation(this)) language.SelectedIndex = LanguageService.Current.Language;
+                submit.IsEnabled=false;
+                try
+                {
+                    var selected=await LanguageService.ForRequest();
+                    if (closed) return;
+                    if (!selected.Ready && editor != null && await editor.ConfigureTranslation(this))
+                        language.SelectedIndex = LanguageService.Current.Language;
+                }
+                catch (Exception error) { if (!closed) feedback.Text=error.Message; return; }
+                finally { if (!closed) submit.IsEnabled=true; }
                 if (closed || !LanguageService.Current.Ready) return;
             }
             stopSpeech?.Invoke();

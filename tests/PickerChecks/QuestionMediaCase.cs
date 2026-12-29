@@ -22,9 +22,18 @@ public partial class SaveWindow
             throw new IOException("Detached question media profile required");
         string[] all=["long-key","long-click","record-key","record-click"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_QUESTION_MEDIA")?.Split(',') ?? all;
-        if (routes.Length==0 || routes.Except([..all,"plain-key","plain-click"]).Any() ||
+        if (routes.Length==0 || routes.Except([..all,"plain-key","plain-click","legacy-horizontal"]).Any() ||
             routes.Distinct().Count()!=routes.Length)
             throw new IOException("Unknown media route");
+        bool legacy=routes.Contains("legacy-horizontal");
+        if (legacy)
+        {
+            if (routes.Length!=1) throw new IOException("Requires fresh preferences");
+            ProfileTestDesktop.Require();
+            File.WriteAllText(Path.Combine(Portable.Data,"settings.xml"),
+                "<Preferences><LongHorizontal>true</LongHorizontal><LongIncludeCursor>false</LongIncludeCursor></Preferences>");
+            routes=["plain-key"];
+        }
         int frames=0,copies=0;
         var recorder=new List<(RegionAction,PixelRect)>();
         using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -55,7 +64,7 @@ public partial class SaveWindow
             // Exercise it before any question window or attachment exists.
             foreach (var route in routes.Where(r=>r is "plain-key" or "plain-click"))
             {
-                string label="F06-01 "+route;
+                string label=legacy ? "F01-29 legacy horizontal" : "F06-01 "+route;
                 int calls=frames;
                 InvokeShortcut(0); // same handler as F1, no native registration
                 await Until(()=>Find("选择截图区域")?.ClientSize.Width>300,label+" ordinary F1 picker");
@@ -65,6 +74,12 @@ public partial class SaveWindow
                 picker.CompleteQuestionSelection(host,route);
                 await Until(()=>Find("FlyPin 滚动截图")?.ClientSize.Width>100,label+" long toolbar");
                 var bar=Find("FlyPin 滚动截图")!;
+                if (legacy)
+                {
+                    var axis=bar.GetVisualDescendants().OfType<ComboBox>().Single(t=>t.Name=="direction");
+                    Check(axis.IsVisible && axis.SelectedIndex==1 && (string?)axis.SelectedItem=="水平",
+                        label+" old LongHorizontal=true, first L opens with 水平 selected");
+                }
                 var dimensions=bar.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="dimensions");
                 Check(!host.IsVisible && !IsVisible && questions==null && scrollController!=null &&
                     dimensions.Text=="520 × 240" && frames==calls+1 && recorder.Count==0,

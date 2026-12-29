@@ -55,6 +55,22 @@ public static partial class RuntimeRepair
         }
     }
 
+    // The updater can decide whether to offer a full Windows package before
+    // starting a transfer. Full inventory verification still precedes repair.
+    internal static bool WindowsRuntimeMissing(string root)
+    {
+        foreach (string name in DesktopComponents("win-x64").Prepend("env/runtime-manifest.json"))
+        {
+            try
+            {
+                var file = new FileInfo(Path.Combine(root, name));
+                if (!file.Exists || file.Length == 0 || file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+        }
+        return false;
+    }
     private static void IncludeDependencies(string root, string prefix, string name, string rid,
         HashSet<string> required, CancellationToken token)
     {

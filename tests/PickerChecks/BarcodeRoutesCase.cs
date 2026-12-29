@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using SkiaSharp;
 using ZXing;
 using Evidence = FlyPin.Desktop.ClassicDesktopCheck;
@@ -189,7 +190,10 @@ internal sealed partial class BarcodeWindow
         {
             var point = copy.TranslatePoint(new Point(),this)!.Value;
             Evidence.Check(Title == "条码内容" && Math.Abs(ClientSize.Width-460)*RenderScaling<=1 &&
-                Math.Abs(ClientSize.Height-250)*RenderScaling<=1 &&
+                Math.Abs(ClientSize.Height-291)*RenderScaling<=1 &&
+                this.GetVisualDescendants().OfType<AuroraSky>().Any(s=>s.IsEffectivelyVisible && Math.Abs(s.Bounds.Height-41)*RenderScaling<1.1) &&
+                this.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text=="条码内容" && t.IsEffectivelyVisible && t.Bounds.Height>0) &&
+                mode.TranslatePoint(default,this) is { Y:>49 and <53 } &&
                 mode.IsEffectivelyVisible && text.IsEffectivelyVisible && status.IsEffectivelyVisible &&
                 status.Text == (found ? "QR_CODE" : "未识别到匹配的二维码或条码") &&
                 !prompt.IsVisible && !dismiss.IsVisible && copy.IsEffectivelyVisible && (string?)copy.Content == "复制内容" &&

@@ -20,21 +20,27 @@ internal static class RecordingAudioPicker
         try
         {
             using var process = Process.Start(info);
-            if (process == null) return [];
+            if (process == null) throw new IOException("录音设备查询未启动。");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             try
             {
                 var read = process.StandardOutput.ReadToEndAsync(timeout.Token);
                 await process.WaitForExitAsync(timeout.Token);
                 var json = await read;
-                if (process.ExitCode != 0) return [];
-                return JsonSerializer.Deserialize<RecordingAudioDevice[]>(json)?
-                    .Where(d => d is { Valid: true }).DistinctBy(d => (d.System, d.Id)).ToArray() ?? [];
+                if (process.ExitCode != 0) throw new IOException("录音设备查询失败。");
+                var found = JsonSerializer.Deserialize<RecordingAudioDevice[]>(json)
+                    ?? throw new IOException("未收到录音设备列表。");
+                return found.Where(d => d is { Valid: true }).DistinctBy(d => (d.System, d.Id)).ToArray();
             }
             finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
         }
         catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or
-            OperationCanceledException or InvalidOperationException or JsonException) { return []; }
+            OperationCanceledException or InvalidOperationException or JsonException)
+        {
+            // An unavailable scanner is not evidence that every named endpoint
+            // was disconnected. Keep the last successful list until a retry.
+            throw new IOException("未能读取录音设备，请刷新设备或选择默认设备。",error);
+        }
     }
 
     internal sealed class Choices

@@ -194,6 +194,9 @@ public partial class SaveWindow
 
     private void ResetWorkbenchLayout()
     {
+        // SetSource enters a new document here. A reopened review replaces
+        // this value with its persisted capture time before it is displayed.
+        if (source != null) baselineTime = DateTime.Now;
         activeTool = PinTool.Select;
         PreviewArea.Cursor = Cursor.Default;
         IndicateBoardTool(null);

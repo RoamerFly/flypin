@@ -1,0 +1,175 @@
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+using System.Buffers.Binary;
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using SkiaSharp;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    internal async Task CheckManualAudioWin(IClassicDesktopStyleApplicationLifetime app)
+    {
+        ProfileTestDesktop.Require();
+        string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
+        if (route is not ("resume" or "edit") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+            canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
+            Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
+            Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
+            Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW")!=null ||
+            !File.Exists(Path.Combine(AppContext.BaseDirectory,"pattern-test-only")) ||
+            !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
+            throw new IOException("Requires resume or edit on an isolated Windows diagnostics pattern worker");
+        bool resume=route=="resume";
+        string tag="F09-15 manual pause "+route;
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token=limit.Token;
+        string target=Directory.CreateDirectory(Path.Combine(Root,"manual-"+route)).FullName;
+        string movie=Path.Combine(target,"after-retry.mp4");
+        Folder.Text=target;
+        using var frame=new SKBitmap(1280,720);
+        frame.Erase(SKColors.Teal);
+        var running=UseSelection(frame,new PixelRect(0,0,1280,720),new PixelRect(40,40,320,160),
+            null,true,null,windowsPattern:true);
+        var options=await ChooseRecordingFixture(app,running,3,0,0,token);
+        if (options.Source!=3 || options.Camera!=null || options.Clicks || options.SupportsCommands ||
+            Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW")!=null)
+            throw new IOException("No camera, screen, cues or device access permitted");
+        options.GetVisualDescendants().OfType<CheckBox>().Single(b=>b.Name=="quick").IsChecked=false;
+        static void Press(Button button)
+        {
+            if (!button.IsEffectivelyEnabled || !button.IsEffectivelyVisible)
+                throw new IOException("Inactive command "+button.Content);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin · 录屏");
+        Button? Find(string name)=>Bar()?.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b=>b.IsEffectivelyEnabled && b.IsEffectivelyVisible && b.Content as string==name);
+        string? Status()=>Bar()?.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus").Text;
+        async Task Wait(Func<bool> ready,string reason)
+        {
+            for(int i=0;i<175 && !ready() && !running.IsCompleted;i++) await Task.Delay(30,token);
+            if (running.IsCompleted) await running;
+            if (!ready()) throw new IOException(tag+" "+reason+" "+Message.Text+" "+Status());
+        }
+        bool Live()=>Find("暂停")!=null && Status()?.StartsWith("录制中")==true;
+        Press(options.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="start"));
+        await Wait(()=>Live() && RecordingToolbar.DropPatternInput!=null,"start pattern");
+        var original=Bar()!;
+        await Task.Delay(1250,token);
+        Press(Find("暂停")!);
+        await Wait(()=>Find("继续")!=null && Status()?.StartsWith("已暂停")==true,"manual pause");
+        string session=Directory.GetDirectories(Path.Combine(Root,"env","temp"),".FlyPin-*").Single();
+        string[] Clips()=>Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
+        static int Count(string clip)=>int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
+        string firstClip=Clips().Single();
+        int first=Count(firstClip);
+        var before=await File.ReadAllBytesAsync(firstClip,token);
+        if (first<6) throw new IOException("Insufficient recorded frames");
+        if (resume)
+        {
+            Press(Find("关闭麦克风")!);
+            await Wait(()=>Find("开启麦克风")!=null,"mute while paused");
+        }
+        // The route disappears while neither the capture nor its device watcher
+        // exists. The test-only start failure closes the worker; never send the
+        // in-flight disconnect command already exercised by RecordLossCase.
+        int starts=0;
+        RecordingToolbar.RefusePatternResume=()=>++starts==1 || !resume;
+        try
+        {
+            for (int attempt=1;attempt<=(resume?1:2);attempt++)
+            {
+                Press(Find("继续")!);
+                await Wait(()=>starts==attempt && Status()?.StartsWith("所选音源不可用")==true &&
+                    Find("继续")!=null && Find("停止并剪辑")!=null,"retry "+attempt);
+                Check(Bar()==original && Status()!.Contains("重连后点继续，也可停止并剪辑") &&
+                    Find("暂停")==null && !app.Windows.OfType<RecordingOptions>().Any(w=>w.IsVisible) &&
+                    Clips().SequenceEqual([firstClip]) && File.ReadAllBytes(firstClip).SequenceEqual(before) &&
+                    !Directory.EnumerateFiles(session,"*.part.mkv").Any() && !File.Exists(movie),
+                    $"{tag} unavailable attempt {attempt}, same controller, {first} sealed frames unchanged, retry and edit enabled");
+            }
+            if (resume)
+            {
+                Press(Find("继续")!);
+                await Wait(()=>Live() && Find("开启麦克风")!=null,"restore paused mute after worker restart");
+                Check(Bar()==original && starts==2 && Directory.Exists(session),
+                    tag+" reconnected to original session, muted mic preserved");
+                await Task.Delay(1250,token);
+            }
+            Press(Find("停止并剪辑")!);
+            VideoExportDialog? Editor()=>app.Windows.OfType<VideoExportDialog>().SingleOrDefault(w=>w.IsVisible);
+            await Wait(()=>Editor()!=null,"stop to edit");
+            var editor=Editor()!;
+            await editor.ClipReady(token);
+            var clips=Clips();
+            int total=clips.Sum(Count);
+            Check(starts==2 && clips.Length==(resume?2:1) && clips[0]==firstClip &&
+                File.ReadAllBytes(firstClip).SequenceEqual(before) && !File.Exists(movie),
+                $"{tag} original clip in editor, {total} total frames across {clips.Length} clips");
+            await editor.Export(movie).WaitAsync(token);
+            await running.WaitAsync(token);
+            Check(lastRecording==movie && editor.LastExport==movie && File.Exists(movie) &&
+                !Directory.Exists(session) && RecordingToolbar.DropPatternInput==null,tag+" exported and closed");
+            if (resume) await CheckManualResumeTones(movie,first,total,token);
+            else await CheckLossMedia(movie,tag,first,total,token);
+        }
+        finally { RecordingToolbar.RefusePatternResume=null; }
+    }
+
+    private static async Task CheckManualResumeTones(string movie,int first,int total,CancellationToken token)
+    {
+        string pcm=movie+".pcm";
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"))
+        {
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,
+            ArgumentList={"-nostdin","-n","-v","error","-protocol_whitelist","file","-i",movie,
+                "-map","0:a:0","-vn","-ac","1","-ar","48000","-f","s16le",pcm}
+        };
+        info.Environment.Remove("FFREPORT");
+        if (!await FlyPin.Core.VideoExport.Encode(info,token)) throw new IOException("Cannot decode resumed mixer");
+        byte[] audio=await File.ReadAllBytesAsync(pcm,token);
+        File.Delete(pcm);
+        if (total-first<6 || Math.Abs(audio.Length/96000d-total/12d)>.05)
+            throw new IOException("Resumed audio does not match both segments");
+        int quiet=0,longest=0;
+        for (int offset=-4800;offset<4800;offset+=240)
+        {
+            int peak=0;
+            for (int j=0;j<240;j++)
+            {
+                int pos=2*(first*4000+offset+j);
+                int sample=BinaryPrimitives.ReadInt16LittleEndian(audio.AsSpan(pos,2));
+                peak=Math.Max(peak,Math.Abs(sample));
+            }
+            quiet=peak<400 ? quiet+5 : 0;
+            longest=Math.Max(quiet,longest);
+        }
+        Check(longest<=10,$"F09-15 restart cut {first} +/-100 ms, 5 ms blocks, longest quiet span {longest} ms");
+        int Amplitude(int start,int length,int hz)
+        {
+            double re=0,im=0;
+            for(int i=0;i<length;i++)
+            {
+                int value=BinaryPrimitives.ReadInt16LittleEndian(audio.AsSpan((start+i)*2,2));
+                double phase=Math.Tau*hz*i/48000d;
+                re+=value*Math.Cos(phase);
+                im+=value*Math.Sin(phase);
+            }
+            return (int)(2*Math.Sqrt(re*re+im*im)/length);
+        }
+        int sys=Amplitude(first*4000+200,3600,800),mic=Amplitude(first*4000+200,3600,1200);
+        Check(sys>5000 && mic<300,$"F09-15 resumed first frame 800/1200 Hz {sys}/{mic}");
+        int Tone(int frame,int hz)=>Amplitude(frame*4000-2400,4800,hz);
+        int a=first/2,b=(first+total)/2;
+        int system1=Tone(a,800),mic1=Tone(a,1200),system2=Tone(b,800),mic2=Tone(b,1200);
+        Check(system1>1000 && mic1>1000 && system2>1000 && mic2<300,
+            $"F09-15 manual resume 800/1200 Hz before {system1}/{mic1}, after {system2}/{mic2}");
+    }
+}
+#endif

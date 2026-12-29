@@ -97,8 +97,8 @@ public partial class SaveWindow
             {
                 var draftInput = question.FindControl<TextBox>("Draft")!;
                 var names = draftInput.ContextMenu!.Items.OfType<MenuItem>().Select(m => m.Header as string).ToArray();
-                Check(names.Contains("撤销") && names.Contains("重做") && names.Contains("删除") &&
-                    names.Contains("全选") && names.Contains("添加原图"), "F10-26 question draft keeps rich editing and image actions");
+                Check(names.SequenceEqual(["撤销","剪切","复制","粘贴","删除","全选","添加原图","粘贴图片"]),
+                    "F10-26 question draft keeps plain-text editing and image actions");
             }
             finally { question.Close(); }
         }
@@ -131,7 +131,8 @@ public partial class SaveWindow
             await Task.Delay(100);
             string[] shortMenu = ["撤销", "剪切", "复制", "粘贴", "删除", "全选"];
             if (inspectHeaders) Check(Headers(Stem).SequenceEqual(shortMenu) && Headers(Folder).SequenceEqual(shortMenu) &&
-                Headers(readOnly).Contains("重做") && workbenchNote?.ContextMenu != null,
+                Headers(readOnly).SequenceEqual(shortMenu) && workbenchNote?.ContextMenu != null &&
+                Headers(workbenchNote).SequenceEqual(shortMenu),
                 "F10-26 filename, path, workbench note and multiline menu roles");
             async Task<Dictionary<string, MenuItem>> Open(TextBox input)
             {
@@ -143,7 +144,7 @@ public partial class SaveWindow
             }
             var output = await Open(readOnly);
             Check(output["复制"].IsEnabled && output["全选"].IsEnabled &&
-                new[] { "剪切", "删除", "撤销", "重做", "粘贴" }.All(s => !output[s].IsEnabled),
+                new[] { "剪切", "删除", "撤销", "粘贴" }.All(s => !output[s].IsEnabled),
                 "F10-26 read-only result enables only copy and select all: " + string.Join("/",output.Where(p => p.Value.IsEnabled).Select(p => p.Key)));
             readOnly.ContextMenu!.Close();
             var masked = await Open(hidden);

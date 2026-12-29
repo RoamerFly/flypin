@@ -82,7 +82,7 @@ public partial class SaveWindow
             return;
         }
         await Find("暂停");
-        if (Toolbar() is not { } bar || Math.Abs(bar.Width-446)>1 || Math.Abs(bar.Height-192)>1) throw new IOException("Wrong toolbar dimensions");
+        if (Toolbar() is not { } bar || PixelSize.FromSize(bar.ClientSize,bar.RenderScaling) != new PixelSize(446,192)) throw new IOException("Wrong physical toolbar dimensions");
         Passed("446x192 controls");
         async Task Finish()
         {

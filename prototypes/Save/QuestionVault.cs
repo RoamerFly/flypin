@@ -6,41 +6,43 @@ using System.Text.Json;
 
 namespace FlyPin.Desktop;
 
-// Never read credentials during startup or when a profile is imported. Loading
-// a connection only fills the form. Applying the connection is a separate step.
-internal static class QuestionVault
+// The manual load command only fills the form. Only a new explicit opt-in
+// permits restoration on a subsequent user-initiated question.
+internal static partial class QuestionVault
 {
     private const int Limit = 16 * 1024;
     private const string Unavailable = "无法使用系统凭据库。请检查访问权限，或取消勾选后仅在本次会话中使用。";
-    private static string Scope(string directory)
+    private static string Scope(string directory, string category = "Question")
     {
         string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         if (OperatingSystem.IsWindows()) path = path.ToUpperInvariant();
-        return "FlyPin/Question/" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
+        return "FlyPin/" + category + "/" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)));
     }
 
-    internal static void Save(string directory, ChatConnection value, Action<string, byte[]>? write = null)
+    internal static void Save(string directory, ChatConnection value, Action<string, byte[]>? write = null, string? approval = null)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(new { address = value.Address.AbsoluteUri,
-            model = value.Model, token = value.Token });
+            model = value.Model, token = value.Token, approval });
         try
         {
             if (data.Length > Limit) throw new IOException("连接信息超过凭据库限制，请缩短后重试。");
             if (write != null) write(Scope(directory), data);
-            else Access(Scope(directory), data, false);
+            else QuestionAccess(Scope(directory), data, false);
         }
         finally { CryptographicOperations.ZeroMemory(data); }
     }
 
-    internal static ChatConnection Load(string directory, Func<string, byte[]?>? read = null)
+    internal static ChatConnection Load(string directory, Func<string, byte[]?>? read = null, string? approval = null)
     {
-        var data = read != null ? read(Scope(directory)) : Access(Scope(directory), null, false);
+        var data = read != null ? read(Scope(directory)) : QuestionAccess(Scope(directory), null, false);
         if (data == null) throw new IOException("本机尚未保存此资料目录的问答连接。");
         try
         {
             if (data.Length is 0 or > Limit) throw new InvalidDataException();
             using var doc = JsonDocument.Parse(data);
             var obj = doc.RootElement;
+            if (approval != null && obj.GetProperty("approval").GetString() != approval)
+                throw new InvalidDataException();
             return ChatConnection.Create(obj.GetProperty("address").GetString()!, obj.GetProperty("model").GetString()!,
                 obj.GetProperty("token").GetString()!);
         }
@@ -51,7 +53,62 @@ internal static class QuestionVault
     internal static void Forget(string directory, Action<string>? delete = null)
     {
         if (delete != null) delete(Scope(directory));
-        else Access(Scope(directory), null, true);
+        else QuestionAccess(Scope(directory), null, true);
+    }
+
+#if CLASSIC_NATIVE
+    internal static Func<string,byte[]?,bool,byte[]?>? QuestionStoreForTest;
+#endif
+    private static byte[]? QuestionAccess(string account,byte[]? value,bool remove)
+    {
+#if CLASSIC_NATIVE
+        var store=QuestionStoreForTest ?? throw new IOException("需要隔离的问答凭据替身。");
+        return store(account,value,remove);
+#else
+        return Access(account,value,remove);
+#endif
+    }
+
+    private const string ApprovalFile="question-remembered.ref";
+    internal static bool HasApproval(string directory) => File.Exists(Path.Combine(directory,ApprovalFile));
+
+    private static string? Approval(string directory)
+    {
+        var file=new FileInfo(Path.Combine(directory,ApprovalFile));
+        if (file.LinkTarget!=null || file.Exists && (file.Length!=32 || file.Attributes.HasFlag(FileAttributes.ReparsePoint)))
+            throw new IOException("问答连接记录不可用，请手动载入。");
+        if (!file.Exists) return null;
+        var id=File.ReadAllText(file.FullName);
+        if (!Guid.TryParseExact(id,"N",out _)) throw new IOException("请重新保存问答连接。");
+        return id;
+    }
+
+    internal static ChatConnection? Restore(string directory) =>
+        Approval(directory) is { } id ? Load(directory,approval:id) : null;
+
+    internal static void Remember(string directory,ChatConnection? next)
+    {
+        var path=Path.Combine(directory,ApprovalFile);
+        void Reference(string? id)
+        {
+            if (id==null) { File.Delete(path); return; }
+            Directory.CreateDirectory(directory);
+            string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try { File.WriteAllText(tmp,id); File.Move(tmp,path,true); }
+            finally { File.Delete(tmp); }
+        }
+        if (next==null)
+        {
+            // Revoke first, including when the local reference is damaged.
+            Forget(directory);
+            File.Delete(path);
+            return;
+        }
+        string? before=Approval(directory);
+        string id=Guid.NewGuid().ToString("N");
+        Reference(id);
+        try { Save(directory,next,approval:id); }
+        catch { Reference(before); throw; }
     }
 
     private static byte[]? Access(string account, byte[]? value, bool remove)

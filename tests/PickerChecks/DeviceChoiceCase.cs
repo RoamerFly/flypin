@@ -1,0 +1,367 @@
+#if CLASSIC_NATIVE
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    // Stop at the result of the real options dialog. Both enumerators are
+    // in-memory, no capture/recorder, device helper or repair job is started.
+    internal async Task CheckDeviceChoice(IClassicDesktopStyleApplicationLifetime app)
+    {
+        if (app.MainWindow!=this || registered.Count!=0 || tray!=null || canReactivate || IsVisible ||
+            Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data"))
+            throw new IOException("Device choices require the detached test profile");
+        string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
+            : ["menu","reload","pending","missing"];
+        var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
+        if (list.Except(all).Any() || list.Distinct().Count()!=list.Length)
+            throw new ArgumentException("Unknown or duplicate device-choice case");
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
+        Task Wait(Func<bool> ready,string stage)=>InkUndoCase.Until(ready,stage,stop.Token);
+
+        foreach (string route in list)
+        {
+            if (route=="repaired")
+            {
+                await CheckRepairedDevices(app,stop.Token);
+                continue;
+            }
+            const string longName="USB Microphone - Recording Interface 0123456789 - 录制麦克风";
+            const string audioRetry="录音设备读取失败，请刷新。", videoRetry="摄像头读取失败，请重试。";
+            RecordingAudioDevice[] devices=[
+                new("out-a","扬声器",true),new("out-b","扬声器",true),
+                new("mic-a",longName,false),new("mic-b",longName,false)
+            ];
+            var cameras=new Dictionary<string,string> { ["cam-a"]="视频设备", ["cam-b"]="视频设备" };
+            var delayed=new TaskCompletionSource<Dictionary<string,string>>();
+            int audioReads=0, videoReads=0;
+            bool audioFailed=false, videoFailed=false;
+            Task<RecordingAudioDevice[]> ReadAudio()
+            {
+                audioReads++;
+                return audioFailed ? Task.FromException<RecordingAudioDevice[]>(new IOException(audioRetry))
+                    : Task.FromResult(devices);
+            }
+            Task<Dictionary<string,string>> ReadVideo()
+            {
+                videoReads++;
+                if (route=="pending") return delayed.Task;
+                return videoFailed ? Task.FromException<Dictionary<string,string>>(new IOException(videoRetry))
+                    : Task.FromResult(new Dictionary<string,string>(cameras));
+            }
+
+            var options=new RecordingOptions(new(true,null,null,null,route=="missing"?"camera-module":null,null),
+                new(20,30,640,360),Root,false,true,false,true,true,null,devices,ReadAudio,ReadVideo);
+            var modal=ShowCapturableDialog<bool>(options,this);
+            try
+            {
+                await Wait(()=>options.IsVisible && options.ClientSize.Width>320,route+" dialog");
+                options.UpdateLayout();
+                T Field<T>(string name) where T:Control =>
+                    options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+                void Click(string name)
+                {
+                    var button=Field<Button>(name);
+                    if (!button.IsEffectivelyVisible || !button.IsEffectivelyEnabled)
+                        throw new IOException(route+" button unavailable "+name);
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                var speaker=Field<CheckBox>("systemAudio");
+                var mic=Field<CheckBox>("microphone");
+                var output=Field<ComboBox>("systemAudioDevice");
+                var input=Field<ComboBox>("microphoneDevice");
+                var camera=Field<ComboBox>("cameraDevice");
+                var corner=Field<ComboBox>("cameraCorner");
+                var notice=Field<TextBlock>("deviceNotice");
+                var start=Field<Button>("start");
+                var refresh=Field<Button>("refreshDevices");
+                var load=Field<Button>("loadCameras");
+                bool shared=OperatingSystem.IsMacOS();
+                string? expectedOutput=shared?null:"out-b";
+                void Press(ComboBox box,Key key,KeyModifiers modifiers=0)
+                {
+                    var args=new KeyEventArgs { RoutedEvent=InputElement.KeyDownEvent, Key=key, KeyModifiers=modifiers };
+                    box.RaiseEvent(args);
+                    if (!args.Handled || !options.IsVisible || modal.IsCompleted)
+                        throw new IOException($"{box.Name} did not consume {modifiers} {key} inside the dialog");
+                }
+                async Task Open(ComboBox box,Key key,KeyModifiers modifiers=0)
+                {
+                    box.Focus();
+                    Press(box,key,modifiers);
+                    await Wait(()=>box.IsDropDownOpen && box.ContainerFromIndex(box.SelectedIndex) is
+                        { IsEffectivelyVisible:true,Bounds.Width:>0 },$"{box.Name} popup {key}");
+                }
+                async Task Close(ComboBox box,Key key,int selected)
+                {
+                    Press(box,key);
+                    await Wait(()=>!box.IsDropDownOpen && box.SelectedIndex==selected,
+                        $"{box.Name} close expected index {selected}, got {box.SelectedIndex}");
+                }
+                async Task LoadVideo()
+                {
+                    Click("loadCameras");
+                    await Wait(()=>camera.IsDropDownOpen && camera.ContainerFromIndex(2)?.IsEffectivelyVisible==true,
+                        "automatically open camera choices");
+                    Press(camera,Key.Down);
+                    Press(camera,Key.Down);
+                    await Close(camera,Key.Enter,2);
+                    if (options.Camera!="cam-b" || !corner.IsEnabled)
+                        throw new IOException("Second camera not linked to its position picker");
+                }
+                switch (route)
+                {
+                    case "menu":
+                    {
+                        speaker.IsChecked=mic.IsChecked=true;
+                        Press(input,Key.Up);
+                        await Open(input,Key.F4);
+                        Press(input,Key.Down);
+                        await Close(input,Key.Escape,0);
+                        await Open(input,Key.Space);
+                        Press(input,Key.Down);
+                        await Close(input,Key.Enter,1);
+                        Press(input,Key.Down);
+                        Press(input,Key.Down);
+                        await Open(input,Key.Down,KeyModifiers.Alt);
+                        var chosen=input.ContainerFromIndex(2)!;
+                        Check(input.SelectedIndex==2 && input.CornerRadius.TopLeft==12 &&
+                            chosen.GetVisualDescendants().OfType<TextBlock>().Any(t=>
+                                t.Text==longName+" (2)" && t.TextTrimming==TextTrimming.CharacterEllipsis) &&
+                            chosen.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(t=>t.IsVisible) &&
+                            AutomationProperties.GetHelpText(input)?.Contains("Esc")==true,
+                            "F09-07 menu clamps closed arrows, F4 and Esc revert, Space and Enter commit, Alt+Down shows checked long duplicate");
+                        await Close(input,Key.Escape,2);
+                        if (!shared)
+                        {
+                            await Open(output,Key.Enter);
+                            Press(output,Key.Down); Press(output,Key.Down);
+                            await Close(output,Key.Enter,2);
+                        }
+                        await LoadVideo();
+                        string[] labels=["画中画 · 右下角","画中画 · 左下角","画中画 · 右上角","画中画 · 左上角"];
+                        foreach (int pos in new[]{1,2,3,0})
+                        {
+                            await Open(corner,Key.Enter);
+                            int previous=options.Corner;
+                            for (int j=0;j<Math.Abs(pos-previous);j++)
+                                Press(corner,previous<pos?Key.Down:Key.Up);
+                            await Close(corner,Key.Enter,pos);
+                            if (corner.SelectedItem as string!=labels[pos] || options.Corner!=pos || options.Camera!="cam-b")
+                                throw new IOException("Wrong corner label or source "+pos);
+                        }
+                        await Snap(options,"device-choice-menu");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Audio==new RecordingAudioSelection(expectedOutput,"mic-b") &&
+                            options.Source==3 && options.Camera=="cam-b" && videoReads==2 && audioReads==1,
+                            "F09-06/07/08 keyboard choice commits the named audio routes and camera after visiting all four corners");
+                        break;
+                    }
+                    case "reload":
+                    {
+                        speaker.IsChecked=mic.IsChecked=true;
+                        input.SelectedIndex=2;
+                        if (!shared) output.SelectedIndex=2;
+                        await LoadVideo();
+                        corner.SelectedIndex=2;
+                        audioFailed=true;
+                        cameras.Remove("cam-b");
+                        Click("refreshDevices");
+                        Check(audioReads==1 && videoReads==2 && input.SelectedIndex==2 && (shared || output.SelectedIndex==2) &&
+                            !start.IsEnabled && !corner.IsEnabled && notice.Text!.Contains("摄像头已断开") && notice.Text.Contains(audioRetry),
+                            "F09-07/08 failed audio scan keeps named endpoints and still detects a lost camera");
+                        cameras=new() { ["cam-b"]="恢复相机", ["cam-a"]="视频设备" };
+                        Click("refreshDevices");
+                        Check(options.Camera=="cam-b" && camera.SelectedIndex==1 && options.Corner==2 && notice.Text==audioRetry,
+                            "F09-08 reordered camera reconnect restores ID and corner despite audio failure");
+                        Click("start");
+                        Check(options.IsVisible && !modal.IsCompleted && notice.Text==audioRetry && videoReads==3,
+                            "F09-07 start rechecks explicit IDs and rejects a failed probe without accepting defaults");
+                        audioFailed=false;
+                        videoFailed=true;
+                        devices=[new("mic-b","A input",false),new("mic-a","B input",false),
+                            new("out-b","A output",true),new("out-a","B output",true)];
+                        Click("refreshDevices");
+                        Check(input.SelectedIndex==1 && (shared || output.SelectedIndex==1) &&
+                            options.Camera=="cam-b" && notice.Text==videoRetry,
+                            "F09-07/08 audio names and order change independently of a camera scan error");
+                        videoFailed=false;
+                        Click("refreshDevices");
+                        if (!start.IsEnabled || notice.Text?.Contains("同时勾选")!=true)
+                            throw new IOException("Successful retry did not clear scan warnings");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Camera=="cam-b" && options.Corner==2 &&
+                            options.Audio==new RecordingAudioSelection(expectedOutput,"mic-b"),
+                            "F09-07/08 retry clears transient warnings and commits exactly the original IDs");
+                        break;
+                    }
+                    case "pending":
+                    {
+                        Click("loadCameras");
+                        mic.IsChecked=true;
+                        await options.LoadCameras().WaitAsync(stop.Token);
+                        Check(videoReads==1 && audioReads==0 && load.Content as string=="正在读取设备…" &&
+                            !start.IsEnabled && !refresh.IsEnabled && !input.IsEnabled && !load.IsEnabled,
+                            "F09-08 toggling audio or repeating a pending camera read cannot start a second scan or accept");
+                        Click("cancel");
+                        bool accepted=await modal.WaitAsync(stop.Token);
+                        delayed.SetResult(cameras);
+                        await Dispatcher.UIThread.InvokeAsync(()=>{},DispatcherPriority.Background);
+                        Check(!accepted && !options.IsVisible && !camera.IsDropDownOpen && !camera.IsVisible &&
+                            options.Camera==null && videoReads==1 && !app.Windows.Any(w=>w.IsVisible),
+                            "F09-08 cancel during enumeration ignores late camera results without reopening the popup");
+                        break;
+                    }
+                    case "missing":
+                    {
+                        Click("loadCameras");
+                        var repair=Field<Button>("repairDevices");
+                        Check(videoReads==0 && repair.IsEffectivelyVisible && repair.IsEffectivelyEnabled &&
+                            load.Content as string=="重新读取摄像头" && load.IsEnabled && !camera.IsVisible &&
+                            notice.Text?.Contains("画中画组件不可用")==true && start.IsEnabled,
+                            "F09-08 missing camera component offers repair without opening a scanner or blocking screen-only recording");
+                        Click("cancel");
+                        if (await modal.WaitAsync(stop.Token)) throw new IOException("Missing-component cancellation accepted");
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                if (options.IsVisible) options.Close(false);
+                delayed.TrySetResult(new());
+            }
+        }
+    }
+
+    private async Task CheckRepairedDevices(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
+    {
+        if (!OperatingSystem.IsWindows() || !workbench || PortableLaunch.Managed || repairFixtureRoot!=null ||
+            repairZipPicker!=null || capturing || source!=null || TestRecordDialog)
+            throw new IOException("Requires an isolated Windows repair profile");
+        const string missing="env/recorder/NAudio.Wasapi.dll";
+        var fixture=new RepairSample("device-choice",missing);
+        var before=await RecordingAvailability.InspectForRecordingAsync(fixture.Root,token);
+        if (before.Missing!=null || before.Audio!=missing || !fixture.Matches(missing))
+            throw new IOException("Expected only the missing optional Wasapi component");
+
+        int audioReads=0, cameraReads=0, picks=0, starts=0;
+        Task<RecordingAudioDevice[]> Audio()
+        {
+            ++audioReads;
+            if (!fixture.Matches()) throw new IOException("Audio queried before repair");
+            return Task.FromResult<RecordingAudioDevice[]>([new("headphones","耳机",true),
+                new("studio","录音麦克风",false)]);
+        }
+        Task<Dictionary<string,string>> Video()
+        {
+            ++cameraReads;
+            return Task.FromResult(cameraReads==1 ?
+                new Dictionary<string,string> { ["cam-a"]="同名相机", ["cam-b"]="同名相机" } :
+                new Dictionary<string,string> { ["cam-b"]="保留的相机", ["cam-a"]="另一相机" });
+        }
+        var options=new RecordingOptions(before,new PixelRect(10,20,320,160),Root,false,true,false,
+            false,false,"录音组件缺失或损坏 · 可修复或静音录制",[],Audio,Video);
+        options.ChooseQuickPath=()=>{ starts++; return Task.FromResult<string?>(null); };
+        Task Wait(Func<bool> ready,string label)=>InkUndoCase.Until(ready,"recording repair "+label,token);
+        Window? Dialog()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin 组件检查与修复");
+        static Button? Action(Window win,string text)=>win.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b=>b.Content as string==text && b.IsEffectivelyEnabled && b.IsEffectivelyVisible);
+        static void Click(Button button)
+        {
+            if (!button.IsEffectivelyVisible || !button.IsEffectivelyEnabled) throw new IOException("Inactive "+button.Content);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        T Field<T>(string name) where T:Control =>
+            options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+        const string select="选择离线 ZIP 修复";
+        repairFixtureRoot=fixture.Root;
+        repairZipPicker=picker=>
+        {
+            if (picker.FileTypeFilter?.Single().Patterns?.Single()!="*.zip" || ++picks!=1)
+                throw new IOException("Unexpected repair source");
+            return fixture.Package("matched");
+        };
+        try
+        {
+            var modal=ShowCapturableDialog<bool>(options,this);
+            await Wait(()=>options.IsVisible && options.ClientSize.Width>300,"options");
+            options.UpdateLayout();
+            var repair=Field<Button>("repairDevices");
+            var speaker=Field<CheckBox>("systemAudio");
+            var microphone=Field<CheckBox>("microphone");
+            var quick=Field<CheckBox>("quick");
+            var camera=Field<ComboBox>("cameraDevice");
+            var corner=Field<ComboBox>("cameraCorner");
+            var output=Field<ComboBox>("systemAudioDevice");
+            var input=Field<ComboBox>("microphoneDevice");
+            var start=Field<Button>("start");
+            if (speaker.IsEnabled || microphone.IsEnabled || !repair.IsVisible)
+                throw new IOException("Broken audio was available before repair");
+            quick.IsChecked=true;
+            Click(Field<Button>("loadCameras"));
+            await Wait(()=>camera.IsDropDownOpen && camera.ItemCount==3,"initial cameras");
+            camera.IsDropDownOpen=false;
+            camera.SelectedIndex=2;
+            corner.SelectedIndex=3;
+            if (options.Camera!="cam-b") throw new IOException("Wrong initial camera");
+
+            async Task<Window> OpenRepair()
+            {
+                Click(repair);
+                await Wait(()=>Dialog() is { } w && Action(w,select)!=null,"offline repair ready");
+                var repairWindow=Dialog()!;
+                if (repairWindow.Owner!=options || start.IsEnabled || repair.IsEnabled)
+                    throw new IOException("Repair ownership or duplicate start");
+                return repairWindow;
+            }
+            var inspect=await OpenRepair();
+            Click(Action(inspect,"关闭")!);
+            await Wait(()=>Dialog()==null && repair.IsEffectivelyEnabled,"unchanged inspection");
+            Check(!speaker.IsEnabled && !microphone.IsEnabled && audioReads==0 && cameraReads==1 &&
+                options.Camera=="cam-b" && options.Corner==3 && options.FastPath==null && starts==0 && picks==0,
+                "F09-06/08 closing inspection without repair leaves optional audio disabled and draft unchanged");
+
+            var changed=await OpenRepair();
+            Click(Action(changed,select)!);
+            await Wait(()=>Action(changed,"关闭")!=null && changed.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t=>t.Text=="组件修复已完成"),"restore temporary Wasapi file");
+            Click(Action(changed,"关闭")!);
+            await Wait(()=>Dialog()==null && !repair.IsVisible && start.IsEffectivelyEnabled && audioReads==1 &&
+                cameraReads==2,"refresh original options");
+            Check(app.Windows.OfType<RecordingOptions>().Single(w=>w.IsVisible)==options && options.Availability.Audio==null &&
+                fixture.Matches() && picks==1 && speaker.IsEnabled && microphone.IsEnabled && options.Source==0 &&
+                output.ItemCount==2 && input.ItemCount==2 && Field<TextBlock>("deviceNotice").Text!.Contains("同时勾选") &&
+                options.Camera=="cam-b" && camera.SelectedIndex==1 && corner.IsEnabled && options.Corner==3 &&
+                quick.IsChecked==true && !modal.IsCompleted && starts==0,
+                "F09-06/07/08 verified ZIP returns to same options, enables audio, keeps quick MP4 and camera by ID after reorder, no auto-start");
+            speaker.IsChecked=microphone.IsChecked=true;
+            output.SelectedIndex=input.SelectedIndex=1;
+            Check(output.IsEnabled && input.IsEnabled && options.Source==3 &&
+                output.SelectedItem?.ToString()=="耳机" && input.SelectedItem?.ToString()=="录音麦克风",
+                "F09-06 repaired options can select both named sources immediately");
+            await Snap(options,"device-choice-repaired");
+            Click(Field<Button>("cancel"));
+            if (await modal.WaitAsync(token) || starts!=0 || !fixture.Matches())
+                throw new IOException("Repaired dialog began recording or altered the profile");
+        }
+        finally
+        {
+            Dialog()?.Close(false);
+            if (options.IsVisible) options.Close(false);
+            repairZipPicker=null;
+            repairFixtureRoot=null;
+        }
+    }
+}
+#endif

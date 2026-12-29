@@ -6,6 +6,14 @@ namespace FlyPin.Desktop;
 
 internal static partial class OfflineOcr
 {
+    // Keep OCR scratch files out of saved history and signed app bundles.
+    // Managed installations retain their existing per-profile directory.
+    internal static string TemporaryRoot(bool create = false) => !PortableLaunch.Managed
+        ? Portable.Workspace("temp", create) : Path.Combine(Portable.Data, "temp");
+#if CLASSIC_NATIVE
+    internal static Action<ProcessStartInfo>? InspectWorkspaceStart { get; set; }
+#endif
+
     private static async Task<string> ReadPart(SKImage image, int rotation, CancellationToken cancel, double scale, string? mode = null, Action<TableLayout>? table = null)
     {
         var env = Path.Combine(AppContext.BaseDirectory, "env");
@@ -18,7 +26,8 @@ internal static partial class OfflineOcr
             if (!File.Exists(path))
                 throw new IOException($"缺少文字识别组件 {Path.GetRelativePath(env, path)}，请修复安装或重新完整解压。");
 
-        string folder = Path.Combine(Portable.Data, "temp", "ocr-" + Guid.NewGuid().ToString("N"));
+        string temp = TemporaryRoot(create: true);
+        string folder = Path.Combine(temp, "ocr-" + Guid.NewGuid().ToString("N"));
         string input = Path.Combine(folder, "input.png"), original = Path.Combine(folder, "original.png");
         string cells = Path.Combine(folder, "cells.json");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -46,7 +55,8 @@ internal static partial class OfflineOcr
             using var file = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             png.SaveTo(file);
         }
-        Directory.CreateDirectory(folder);
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
+        else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {
             await Task.Run(() => {
@@ -60,6 +70,12 @@ internal static partial class OfflineOcr
             };
             start.Environment.Remove("NODE_OPTIONS");
             start.Environment.Remove("NODE_PATH");
+            if (!PortableLaunch.Managed || !OperatingSystem.IsWindows())
+            {
+                start.Environment["TEMP"] = temp;
+                start.Environment["TMP"] = temp;
+                if (!OperatingSystem.IsWindows()) start.Environment["TMPDIR"] = folder;
+            }
             start.ArgumentList.Add(worker);
             start.ArgumentList.Add(input);
             if (table != null) start.ArgumentList.Add(cells);
@@ -69,6 +85,9 @@ internal static partial class OfflineOcr
                 start.ArgumentList.Add(scale > 1 ? original : "");
                 if (mode != null) start.ArgumentList.Add(mode);
             }
+#if CLASSIC_NATIVE
+            InspectWorkspaceStart?.Invoke(start);
+#endif
             token.ThrowIfCancellationRequested();
             using var child = Process.Start(start) ?? throw new IOException("无法启动离线文字识别。");
             var output = child.StandardOutput.ReadToEndAsync();

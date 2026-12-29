@@ -12,7 +12,7 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-// Test-only entry point. Only x11-flow registers its hotkey in a dedicated CI Xvfb session.
+// Test-only entry point. Native shortcut cases require a private desktop and reserved test chords.
 // Run on an isolated native desktop with a fresh directory, no real documents.
 internal sealed class ClassicDesktopCheck : Application
 {
@@ -20,6 +20,11 @@ internal sealed class ClassicDesktopCheck : Application
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--live-window-worker"]) return SaveWindow.RunPrivateLiveWindowWorker();
+        if (args is ["--live-pin-fixture"]) return SaveWindow.RunPrivateLivePinFixture();
+        if (args is ["--snap-controls"] && Environment.GetEnvironmentVariable("FLYPIN_SNAP_DENIED_WIN")=="denied")
+            return SaveWindow.RunSnapDeniedWorker();
+        if (args is ["--snap-controls"]) return SaveWindow.RunWinSnapLatencyWorker();
         if (args is ["--snap-boxes"]) return SaveWindow.RunRecordOriginX11Probe();
         Root = Path.GetFullPath(args.Single());
         if (Directory.Exists(Root)) return 2;
@@ -47,6 +52,10 @@ internal sealed class ClassicDesktopCheck : Application
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
                 var suite = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") switch
                 {
+                    "picker-detail" => host.CheckPickerDetail(app),
+                    "pin-editor-keys" => host.CheckPinEditorKeys(app),
+                    "recognition-layout" => host.CheckRecognitionLayout(app),
+                    "preference-color" => host.CheckPreferenceColor(app, timeout.Token),
                     "pin-detail" => host.VerifyPinInteraction(Root),
                     "region-tools" => host.VerifyRegionTools(Root),
                     "settings-detail" => host.VerifySettingsInteraction(Root),
@@ -112,6 +121,15 @@ internal sealed class ClassicDesktopCheck : Application
                     "pin-restore" => host.CheckPinRestore(app),
                     "pin-input-x11" => host.CheckPinInputX11(app),
 #if FLYPIN_DIAGNOSTICS
+                    "record-loss" => host.CheckRecordLoss(app),
+                    "record-routes" => host.CheckRecordRoutes(app),
+                    "record-controls-win" => host.CheckRecordControlsWin(app),
+                    "manual-audio-win" => host.CheckManualAudioWin(app),
+                    "encoder-exit-win" => host.CheckEncoderExitWin(app),
+                    "display-loss-win" => host.CheckDisplayLossWin(app),
+                    "live-cue-win" => host.CheckLiveCueWin(app),
+                    "record-cue-paint-win" => host.CheckRecordCuePaintWin(app),
+                    "record-pauses" => host.CheckRecordPauses(app),
                     "record-path-worker" => host.CheckRecordPathWorker(app),
 #endif
                     "record-origin-x11" => host.CheckRecordOriginX11(app),
@@ -146,6 +164,69 @@ internal sealed class ClassicDesktopCheck : Application
                     "ink-controls" => host.CheckInkControls(app),
                     "pin-edges" => host.CheckPinEdges(app),
                     "look-help" => host.CheckLookHelp(app),
+                    "device-choice" => host.CheckDeviceChoice(app),
+                    "repair-return" => host.CheckRepairReturn(app),
+                    "record-pens" => host.CheckRecordPens(app),
+                    "repair-link" => host.CheckRepairLink(app),
+                    "record-cleanup" => host.CheckRecordCleanup(app),
+                    "windows-update" => host.CheckWindowsUpdate(app),
+                    "mosaic-parity" => host.CheckMosaicParity(app),
+                    "profile-fault" => host.CheckProfileFault(app),
+                    "profile-return" => host.CheckProfileReturn(app),
+                    "profile-move" => host.CheckProfileMove(app),
+                    "host-profile" => host.CheckHostProfile(app),
+                    "windows-refresh" => RegionPicker.CheckWindowsRefresh(app),
+                    "tray-focus" => host.CheckTrayFocus(app),
+                    "windows-release" => host.CheckWindowsRelease(app),
+                    "toolbar-matrix" => RegionPicker.CheckToolbarMatrix(app),
+                    "alt-switch" => host.CheckAltSwitch(app),
+                    "translate-drag" => host.CheckTranslateDrag(app),
+                    "ask-paste" => host.CheckAskPaste(app),
+                    "translate-profiles" => host.CheckTranslateProfiles(app),
+                    "tray-hotkeys" => host.CheckTrayHotkeys(app),
+                    "pin-placement" => host.CheckPinPlacement(app),
+                    "ask-focus-route" => host.CheckAskFocusRoute(app),
+                    "ask-remember" => host.CheckAskRemember(app),
+                    "tray-residence" => host.CheckTrayResidence(app),
+                    "pin-through" => host.CheckPinThrough(app),
+                    "windows-registration" => host.CheckWindowsRegistration(app),
+                    "scroll-reuse" => host.CheckScrollReuse(app),
+                    "local-offer" => host.CheckLocalOfferCase(app),
+                    "windows-forward" => host.CheckWindowsForward(app),
+                    "component-degrade" => host.CheckComponentDegrade(app),
+                    "windows-bindings" => host.CheckWindowsBindings(app),
+                    "record-snap" => host.CheckRecordSnap(app),
+                    "delayed-route" => host.CheckDelayedRoute(app),
+                    "win-snap-latency" => host.CheckWinSnapLatency(app),
+                    "scroll-controls-win" => host.CheckScrollControlsWin(app),
+                    "live-window-pin" => host.CheckLiveWindowPin(app),
+                    "pin-nudge-win" => host.CheckPinNudgeWin(app),
+                    "scroll-auto-win" => host.CheckScrollAutoWin(app),
+                    "feedback-win" => host.CheckFeedbackWin(app),
+                    "quick-feedback-win" => host.CheckQuickFeedbackWin(app),
+                    "text-composition-win" => host.CheckTextCompositionWin(app),
+                    "frozen-pointer-win" => host.CheckFrozenPointerWin(app),
+                    "lesson-launch-win" => host.CheckLessonLaunchWin(app),
+                    "question-rules-win" => host.CheckQuestionRulesWin(app),
+                    "window-pref-win" => host.CheckWindowPrefWin(app),
+                    "picker-focus-win" => host.CheckPickerFocusWin(app),
+                    "print-win" => host.CheckPrintWin(app),
+                    "balloon-win" => host.CheckBalloonWin(app),
+                    "voice-win" => host.CheckVoiceWin(app),
+                    "browser-snap-win" => host.CheckBrowserSnapWin(app),
+                    "theme-flow-win" => host.CheckThemeFlowWin(app),
+                    "scroll-pointer-win" => host.CheckScrollPointerWin(app),
+                    "pin-transfer-win" => host.CheckPinTransferWin(app),
+                    "snap-denied-win" => host.CheckSnapDeniedWin(app),
+                    "startup-source-win" => host.CheckStartupSourceWin(app),
+                    "question-focus-win" => host.CheckQuestionFocusWin(app),
+                    "ime-session-win" => host.CheckImeSessionWin(app),
+                    "f2-boundary-win" => host.CheckF2BoundaryWin(app),
+                    "duplicate-handoff-win" => host.CheckDuplicateHandoffWin(app),
+                    "ocr-workspace-win" => host.CheckOcrWorkspaceWin(app),
+                    "quick-move-win" => host.CheckQuickMoveWin(app),
+                    "legacy-keys-win" => host.CheckLegacyKeysWin(app),
+                    "windows-alias" => host.CheckWindowsAlias(app),
                     "recording-anchor" => host.CheckRecordingAnchor(app),
                     "question-capture" => host.CheckQuestionCapture(app),
                     "selection-exit" => RegionPicker.CheckSelectionExit(app),

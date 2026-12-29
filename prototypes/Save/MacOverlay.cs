@@ -1,0 +1,81 @@
+using Avalonia.Controls;
+using System.Runtime.InteropServices;
+
+namespace FlyPin.Desktop;
+
+internal static partial class MacPointer
+{
+    // On macOS CGDisplayBounds, NSWindow positions and Avalonia screen
+    // rectangles use points. RenderScaling still applies to the bitmap.
+    internal static double DesktopScale(double scaling) => OperatingSystem.IsMacOS() ? 1 : scaling;
+
+    private static nint NativeWindow(Window host)
+    {
+        var handle = host.TryGetPlatformHandle();
+        return handle?.HandleDescriptor switch
+        {
+            "NSWindow" => handle.Handle,
+            "NSView" => Send(handle.Handle, sel_registerName("window")),
+            _ => 0
+        };
+    }
+
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern void SetWindowInteger(nint window, nint selector, nint value);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern void OrderFront(nint window, nint selector);
+    [DllImport(CG)] private static extern int CGWindowLevelForKey(int key);
+
+    private const int JoinAll = 1, MoveToActive = 2, Primary = 1 << 7, Auxiliary = 1 << 8, None = 1 << 9;
+    private const int SpaceMask = JoinAll | MoveToActive | Primary | Auxiliary | None;
+
+    internal static nint? PrepareOverlay(Window host, bool picker = false)
+    {
+        var window = NativeWindow(host);
+        if (window == 0) return null;
+        // Use a normal auxiliary window on the active Space. A picker holds
+        // a frozen screen and must not follow the user to other Spaces.
+        // Persistent pins and chat stay available when the source changes.
+        var behavior = Send(window, sel_registerName("collectionBehavior"));
+        var next = (behavior & ~SpaceMask) | Auxiliary | (picker ? MoveToActive : JoinAll);
+        if (next != behavior)
+            SetWindowInteger(window, sel_registerName("setCollectionBehavior:"), next);
+        if (picker)
+        {
+            // Cover the menu bar without entering AppKit's fullscreen mode.
+            int level = CGWindowLevelForKey(8 /* kCGMainMenuWindowLevelKey */) + 1;
+            if (Send(window, sel_registerName("level")) < level)
+                SetWindowInteger(window, sel_registerName("setLevel:"), level);
+        }
+        if (!host.ShowActivated && host.IsVisible && host.Topmost)
+            OrderFront(window, sel_registerName("orderFrontRegardless"));
+        return behavior & SpaceMask;
+    }
+
+    internal static void RestoreSpaces(Window host, nint original)
+    {
+        var window = NativeWindow(host);
+        if (window == 0) return;
+        var behavior = Send(window, sel_registerName("collectionBehavior"));
+        SetWindowInteger(window, sel_registerName("setCollectionBehavior:"), (behavior & ~SpaceMask) | original);
+    }
+}
+
+internal sealed partial class PinWindow
+{
+    private nint? originalSpaces;
+
+    private void UpdateMacPinSpaces()
+    {
+        if (Topmost)
+        {
+            var original = MacPointer.PrepareOverlay(this);
+            originalSpaces ??= original;
+        }
+        else if (originalSpaces is { } previous)
+        {
+            MacPointer.RestoreSpaces(this, previous);
+            originalSpaces = null;
+        }
+    }
+}

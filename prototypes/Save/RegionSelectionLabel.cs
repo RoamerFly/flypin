@@ -16,7 +16,15 @@ internal sealed partial class RegionPicker
 
     private DimensionLabel SelectionLabel(PixelRect selection, Rect bounds, double scale)
     {
-        string value = $"{origin.X+selection.X}, {origin.Y+selection.Y}   ·   {selection.Width} × {selection.Height} px";
+        int x0 = selection.X, y0 = selection.Y;
+        if (OperatingSystem.IsMacOS() && !Browsing && physicalBounds is { } desktop)
+        {
+            // The location is in the same desktop points as custom capture.
+            // The dimensions remain the exact source pixels being copied.
+            x0 = (int)Math.Floor((double)x0*desktop.Width/selectionSize.Width);
+            y0 = (int)Math.Floor((double)y0*desktop.Height/selectionSize.Height);
+        }
+        string value = $"{origin.X+x0}, {origin.Y+y0}   ·   {selection.Width} × {selection.Height} px";
         var text = new FormattedText(value,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,
             DimensionFace,12,InkForeground);
         // TextRenderer.MeasureText includes space for overhanging glyphs.

@@ -200,10 +200,47 @@ internal sealed class WindowsAudio : IAsyncDisposable
     private readonly NamedPipeServerStream pipe;
     private readonly Route? system, mic;
     private readonly Task pump, watcher;
+    // FFmpeg stops on a whole video frame. Retain only the already-mixed
+    // fraction that won't fit in that frame, never samples from the pause.
+    private const int FrameBytes = 2 * 48000 / RecordingExport.Fps;
+    internal readonly record struct Tail(byte[] Mix, byte[]? Monitor)
+    {
+        // A mute request must exclude the preceding microphone samples,
+        // while loopback keeps playing at its original gain.
+        internal Tail Muted() => new(Monitor ?? [], Monitor);
+    }
+
+    private readonly byte[] tail = new byte[FrameBytes];
+    private readonly byte[]? monitorTail;
+    private long submitted;
+
+    private void Remember(byte[] packet, byte[]? monitor)
+    {
+        int offset = (int)(submitted % FrameBytes);
+        int first = Math.Min(FrameBytes - offset, packet.Length);
+        void Copy(byte[] source, byte[] buffer)
+        {
+            source.AsSpan(0, first).CopyTo(buffer.AsSpan(offset));
+            source.AsSpan(first).CopyTo(buffer);
+        }
+        Copy(packet, tail);
+        if (monitorTail != null) Copy(monitor ?? packet, monitorTail);
+        submitted += packet.Length;
+    }
+
+    // Only the caller that has joined the pipe pump may take its final samples.
+    internal Tail Remainder(int frames)
+    {
+        long length = submitted - (long)frames * FrameBytes;
+        if (length is <= 0 or >= FrameBytes) return new([], null);
+        // The last sealed frame ends exactly at the ring's index zero.
+        return new(tail[..(int)length], monitorTail?[..(int)length]);
+    }
+
     internal string PathName { get; }
 
     internal WindowsAudio(bool loopback, bool microphone, bool silence, bool synthetic,
-        string? selectedOutput = null, string? selectedMic = null)
+        string? selectedOutput, string? selectedMic, Tail? prefix)
     {
         string name = "FlyPin-" + Guid.NewGuid().ToString("N");
         PathName = @"\\.\pipe\" + name;
@@ -213,14 +250,15 @@ internal sealed class WindowsAudio : IAsyncDisposable
         {
             if (loopback) system = new Route(true, synthetic, false, selectedOutput);
             if (microphone) mic = new Route(false, synthetic, silence, selectedMic);
-            pump = Feed(stop.Token);
+            if (loopback && microphone) monitorTail = new byte[FrameBytes];
+            pump = Feed(prefix ?? new Tail(new byte[FrameBytes / 2], null), stop.Token);
             watcher = Watch(stop.Token);
         }
         catch
         {
-            system?.Dispose();
-            mic?.Dispose();
             pipe.Dispose();
+            Release(system);
+            Release(mic);
             stop.Dispose();
             throw;
         }
@@ -240,7 +278,17 @@ internal sealed class WindowsAudio : IAsyncDisposable
         }
     }
 
-    private async Task Feed(CancellationToken token)
+    private static void Encode(float[] mix, byte[] pcm)
+    {
+        for (int i = 0; i < Block; i++)
+        {
+            short sample = (short)(Math.Clamp(mix[i], -1, 1) * short.MaxValue);
+            pcm[i*2] = (byte)sample;
+            pcm[i*2+1] = (byte)(sample >> 8);
+        }
+    }
+
+    private async Task Feed(Tail prefix, CancellationToken token)
     {
         await pipe.WaitForConnectionAsync(token);
         system?.Reset();
@@ -250,6 +298,12 @@ internal sealed class WindowsAudio : IAsyncDisposable
         float gain = system != null && mic != null ? 0.5f : 1;
         long sent = 0;
         var clock = Stopwatch.StartNew();
+        var monitor = monitorTail == null ? null : new byte[pcm.Length];
+        if (prefix.Mix.Length > 0)
+        {
+            await pipe.WriteAsync(prefix.Mix, token);
+            Remember(prefix.Mix, prefix.Monitor);
+        }
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
         while (await timer.WaitForNextTickAsync(token))
         {
@@ -258,15 +312,12 @@ internal sealed class WindowsAudio : IAsyncDisposable
             {
                 Array.Clear(mix);
                 system?.Add(mix, gain);
+                if (monitor != null) Encode(mix, monitor);
                 // The input rejects muted packets and resets interpolation on each transition.
                 mic?.Add(mix, gain);
-                for (int i = 0; i < Block; i++)
-                {
-                    short sample = (short)(Math.Clamp(mix[i], -1, 1) * short.MaxValue);
-                    pcm[i*2] = (byte)sample;
-                    pcm[i*2+1] = (byte)(sample >> 8);
-                }
+                Encode(mix, pcm);
                 await pipe.WriteAsync(pcm, token);
+                Remember(pcm, monitor);
                 sent++;
             }
         }
@@ -275,16 +326,29 @@ internal sealed class WindowsAudio : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         stop.Cancel();
-        try { await Task.WhenAll(pump, watcher); }
+        try { await pump; }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (IOException) when (!pipe.IsConnected) { }
         finally
         {
+            // Signal EOF to FFmpeg before waiting on any endpoint driver.
             pipe.Dispose();
-            system?.Dispose();
-            mic?.Dispose();
-            stop.Dispose();
+            try { await watcher; }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            finally
+            {
+                Release(system);
+                Release(mic);
+                stop.Dispose();
+            }
         }
+    }
+
+    private static void Release(Route? route)
+    {
+        try { route?.Dispose(); }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or
+            InvalidOperationException or NAudio.MmException) { Console.Error.WriteLine("AUDIO_RELEASE_FAILED"); }
     }
 }
 #endif

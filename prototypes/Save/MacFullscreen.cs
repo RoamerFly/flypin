@@ -23,8 +23,17 @@ internal static partial class MacPointer
         internal static readonly nint Frame = Key("kCGWindowBounds");
     }
 
-    internal static bool ForegroundCoversDisplay(Avalonia.PixelRect? recording = null)
+    internal readonly record struct FullscreenSource(int Process, int Window);
+
+    internal static FullscreenSource? FullscreenTarget() =>
+        ForegroundCoversDisplay(null, out var source) && source.Window > 0 ? source : null;
+
+    internal static bool ForegroundCoversDisplay(Avalonia.PixelRect? recording = null) =>
+        ForegroundCoversDisplay(recording, out _);
+
+    private static bool ForegroundCoversDisplay(Avalonia.PixelRect? recording, out FullscreenSource source)
     {
+        source = default;
         var workspace = Send(objc_getClass("NSWorkspace"), sel_registerName("sharedWorkspace"));
         var app = Send(workspace, sel_registerName("frontmostApplication"));
         int pid = GetInteger(app, sel_registerName("processIdentifier"));
@@ -56,7 +65,12 @@ internal static partial class MacPointer
                     var screen = CGDisplayBounds(displays[j]);
                     if (rect.Origin.X <= screen.Origin.X && rect.Origin.Y <= screen.Origin.Y &&
                         rect.Origin.X + rect.Size.X >= screen.Origin.X + screen.Size.X &&
-                        rect.Origin.Y + rect.Size.Y >= screen.Origin.Y + screen.Size.Y) return true;
+                        rect.Origin.Y + rect.Size.Y >= screen.Origin.Y + screen.Size.Y)
+                    {
+                        if (WindowKeys.Number != 0)
+                            source = new(pid, GetInteger(CFDictionaryGetValue(window, WindowKeys.Number), intValue));
+                        return true;
+                    }
                 }
                 return false;
             }

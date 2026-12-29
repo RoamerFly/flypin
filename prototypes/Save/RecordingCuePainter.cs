@@ -5,7 +5,7 @@ namespace FlyPin.Desktop;
 
 internal static class RecordingCuePainter
 {
-    private static readonly SKColor Mint = new(103, 237, 180);
+    private static readonly SKColor OverlayMint = new(124, 238, 192);
 
     internal static byte[] Paint(int width, int height, byte[]? ink, PixelPoint? click,
         bool secondary, string? shortcut)
@@ -24,26 +24,64 @@ internal static class RecordingCuePainter
 
         using (var canvas = new SKCanvas(surface))
         {
-            if (!string.IsNullOrWhiteSpace(shortcut)) Keycap(canvas, width, height, shortcut.Trim());
-            if (click is { } at && (uint)at.X < (uint)width && (uint)at.Y < (uint)height)
-            {
-                float edge = Math.Min(width, height);
-                float radius = Math.Min(edge / 6, Math.Clamp(edge / 50, 15, 28));
-                float stroke = Math.Max(1, radius / 5);
-                using var ring = new SKPaint
-                {
-                    IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = stroke * 1.65f,
-                    Color = new SKColor(4, 18, 22, 155)
-                };
-                canvas.DrawCircle(at.X + .5f, at.Y + .5f, radius, ring);
-                ring.Color = secondary ? new SKColor(255, 210, 64) : Mint;
-                ring.StrokeWidth = stroke;
-                canvas.DrawCircle(at.X + .5f, at.Y + .5f, radius, ring);
-            }
+            ClassicCues(canvas,width,height,click,secondary,shortcut);
         }
         using var png = surface.Encode(SKEncodedImageFormat.Png, 100)
             ?? throw new IOException("无法生成录屏演示提示图层。");
         return png.ToArray();
+    }
+
+    // 1.0.1 RecordingCues.Paint draws directly into the recording bitmap.
+    // All dimensions are physical pixels, independent of the display scale.
+    private static void ClassicCues(SKCanvas canvas,int width,int height,PixelPoint? click,
+        bool secondary,string? shortcut)
+    {
+        if (click is { } at && (uint)at.X < (uint)width && (uint)at.Y < (uint)height)
+        {
+            using var ring=new SKPaint {
+                Color=secondary ? SKColors.Gold : OverlayMint, Style=SKPaintStyle.Stroke,
+                StrokeWidth=3, IsAntialias=true
+            };
+            canvas.DrawCircle(at.X+.5f,at.Y+.5f,15,ring);
+        }
+        if (width<54 || height<42 || string.IsNullOrWhiteSpace(shortcut)) return;
+        var label=shortcut.Trim();
+        foreach (char c in label)
+            if (c!=' ' && Glyph(c)==null) return;
+
+        // The WinForms surface inherited its default 8.25 pt UI font.
+        // Reserve the GDI+ MeasureString overhang on both ends.
+        using var face=SKTypeface.FromFamilyName("Microsoft Sans Serif");
+        using var font=new SKFont(face ?? SKTypeface.Default,11) {
+            Edging=SKFontEdging.Antialias,LinearMetrics=true,Subpixel=true
+        };
+        if (!OperatingSystem.IsWindows() && !font.ContainsGlyphs(label))
+        {
+            Keycap(canvas,width,height,label);
+            return;
+        }
+        using var paint=new SKPaint { IsAntialias=true,Color=new SKColor(9,42,41,232) };
+        float overhang=font.Size/3;
+        float textWidth=font.MeasureText(label,paint);
+        int w=Math.Min(width-16,(int)Math.Ceiling(textWidth+overhang)+24);
+        var cap=SKRect.Create((width-w)/2,height-39,w,29);
+        canvas.DrawRoundRect(cap,10,10,paint);
+        paint.Style=SKPaintStyle.Stroke;
+        paint.StrokeWidth=1;
+        paint.Color=OverlayMint;
+        canvas.DrawRoundRect(cap,10,10,paint);
+        paint.Style=SKPaintStyle.Fill;
+        paint.Color=SKColors.White;
+        if (textWidth+overhang>w)
+        {
+            float room=w-overhang-font.MeasureText("…",paint);
+            int length=label.Length;
+            while (length>0 && font.MeasureText(label.AsSpan(0,length),paint)>room) length--;
+            label=label[..length]+"…";
+        }
+        var metrics=font.Metrics;
+        canvas.DrawText(label,cap.MidX,cap.MidY-(metrics.Ascent+metrics.Descent)/2,
+            SKTextAlign.Center,font,paint);
     }
 
     private static void Keycap(SKCanvas canvas, int width, int height, string label)
@@ -65,7 +103,7 @@ internal static class RecordingCuePainter
         canvas.DrawRoundRect(cap, 4, 4, paint);
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = .5f;
-        paint.Color = Mint;
+        paint.Color = OverlayMint;
         canvas.DrawRoundRect(cap, 4, 4, paint);
 
         paint.Color = SKColors.White;

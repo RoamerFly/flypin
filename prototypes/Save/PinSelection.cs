@@ -29,7 +29,7 @@ internal sealed partial class PinWindow
     private PixelRect? initialSelection;
     private (double Zoom, double Opacity)? originalView;
     private sealed record ResizeGrip(IPointer Pointer, PixelPoint Down, PixelPoint Origin,
-        double Width, double Height, int X, int Y, double Zoom);
+        double Width, double Height, int X, int Y, double PhysicalZoom);
     private ResizeGrip? resizing;
     private StandardCursorType? lastGrip;
 
@@ -55,6 +55,7 @@ internal sealed partial class PinWindow
     {
         // Width/Height are DIPs, Position is a desktop coordinate. The border
         // and glow must sit outside the selection, even on a second monitor.
+        scale = MacPointer.DesktopScale(scale);
         int inset = InsetPixels(scale);
         zoom = bounds.Width / (SnapshotSize.Width * scale);
         Width = (bounds.Width + inset * 2) / scale;
@@ -98,7 +99,7 @@ internal sealed partial class PinWindow
         ResizeTo(Math.Clamp(zoom * RenderScaling + stepSize * e.Delta.Y, .1, 8) / RenderScaling);
         if (locked || DesktopCapture.UsesPortal) return;
         int Shift(double at, double before, double after) => (int)Math.Round(
-            (after - before) * RenderScaling * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
+            (after - before) * MacPointer.DesktopScale(RenderScaling) * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
         Position = new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y, h, Height));
     }
 
@@ -124,8 +125,9 @@ internal sealed partial class PinWindow
         PixelPoint GripPosition(Point at)
         {
             var origin = this.PointToScreen(default);
-            return new PixelPoint(origin.X + (int)Math.Round(at.X*RenderScaling),
-                origin.Y + (int)Math.Round(at.Y*RenderScaling));
+            var scale = MacPointer.DesktopScale(RenderScaling);
+            return new PixelPoint(origin.X + (int)Math.Round(at.X*scale),
+                origin.Y + (int)Math.Round(at.Y*scale));
         }
         view.PointerWheelChanged += (_, e) => Wheel(e);
         view.PointerPressed += (_, e) =>
@@ -133,8 +135,12 @@ internal sealed partial class PinWindow
             if (locked || Editing || e.Handled || !e.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
             var at = e.GetPosition(this);
             var edge = Edge(at, e.KeyModifiers);
-            if (e.ClickCount == 2 || edge == default) { BeginMoveDrag(e); return; }
-            resizing = new(e.Pointer, GripPosition(at), Position, Width, Height, edge.X, edge.Y, zoom);
+            if ((e.ClickCount == 2 || edge == default) && TryWindowMove(e)) return;
+            // 1.0.1 starts each resize at the actual client width. The last
+            // requested zoom can differ by a fraction of a pixel after layout.
+            int pixels = Math.Max(1,(int)Math.Round(ClientSize.Width * RenderScaling) - 2 * InsetPixels(RenderScaling));
+            resizing = new(e.Pointer, GripPosition(at), Position, Width, Height, edge.X, edge.Y,
+                pixels / (double)SnapshotSize.Width);
             e.Pointer.Capture(view);
             e.Handled = true;
         };
@@ -156,12 +162,22 @@ internal sealed partial class PinWindow
             }
             if (grip.Pointer != e.Pointer || locked) return;
             var p = GripPosition(at);
+            // 1.0.1 Pin.OnMouseMove keeps the grabbed pixel under the cursor.
+            // The centre of a still image moves without entering Win32's
+            // modal move loop, snapping to a screen edge or changing its zoom.
+            if (grip.X == 0 && grip.Y == 0)
+            {
+                Position = new PixelPoint(grip.Origin.X + p.X - grip.Down.X, grip.Origin.Y + p.Y - grip.Down.Y);
+                e.Handled = true;
+                return;
+            }
             double w = grip.X == 0 ? 0 : SnapshotSize.Width, h = grip.Y == 0 ? 0 : SnapshotSize.Height;
             double delta = ((p.X-grip.Down.X)*grip.X*w + (p.Y-grip.Down.Y)*grip.Y*h) / (w*w+h*h);
-            ResizeTo(Math.Clamp(grip.Zoom * RenderScaling + delta, .1, 8) / RenderScaling);
+            if (OperatingSystem.IsMacOS()) delta *= RenderScaling;
+            ResizeTo(Math.Clamp(grip.PhysicalZoom + delta, .1, 8) / RenderScaling);
             // 1.0.1 anchors the opposite edge and uses integer division to
             // centre the other axis. An odd pixel stays on the trailing side.
-            int Offset(double diff, int sign) => (int)Math.Round(diff * RenderScaling) * (1 - sign) / 2;
+            int Offset(double diff, int sign) => (int)Math.Round(diff * MacPointer.DesktopScale(RenderScaling)) * (1 - sign) / 2;
             if (!DesktopCapture.UsesPortal)
                 Position = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));

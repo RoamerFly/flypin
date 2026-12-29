@@ -264,7 +264,9 @@ internal sealed partial class OcrWindow
         else
         {
             Check(IsVisible && !copyLong && board.Sets==0 && Result.ReplaceLineEndings("\n")==text &&
-                Math.Abs(Width-790)<1 && Math.Abs(Height-430)<1 && preview.Source==comparison && preview.Source!=null &&
+                Math.Abs(Width-790)<1 && Math.Abs(Height-471)<1 && preview.Source==comparison && preview.Source!=null &&
+                this.GetVisualDescendants().OfType<AuroraSky>().Any(s=>s.IsEffectivelyVisible && Math.Abs(s.Bounds.Height-41)<1.6) &&
+                status.IsEffectivelyVisible && status.Text=="图片转文字 · 可编辑" &&
                 Grid.GetColumn(preview)==0 && Grid.GetColumn(editor)==1 &&
                 panel.ColumnDefinitions[0].Width.Value==42 && panel.ColumnDefinitions[1].Width.Value==58 &&
                 preview.Bounds.Width>0 && editor.Bounds.Width>0 && !editor.IsReadOnly,

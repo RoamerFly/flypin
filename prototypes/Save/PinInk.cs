@@ -158,8 +158,8 @@ internal sealed partial class PinWindow
         if (palette==null || animation!=null || IsLive) return false;
         bool command = (e.KeyModifiers & (KeyModifiers.Control|KeyModifiers.Meta))!=0;
         if (!editingForSave && e.KeyModifiers==KeyModifiers.None && e.Key==Key.Y) return false;
-        if (!editingForSave && e.Key==Key.Space && !command) EditInk(!Editing);
-        else if (!editingForSave && e.Key==Key.H && !command) HideInk();
+        if (!editingForSave && e.Key==Key.Space && e.KeyModifiers==KeyModifiers.None) EditInk(!Editing);
+        else if (!editingForSave && e.Key==Key.H && e.KeyModifiers==KeyModifiers.None) HideInk();
         else if (!Editing) return false;
         else if (HandleNodeKey(e,command)) return true;
         else if (e.Key==Key.Escape)
@@ -181,7 +181,13 @@ internal sealed partial class PinWindow
         else if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta && e.Key is Key.Z or Key.Y)
             History(e.Key==Key.Y);
         else if (pen!=null) return true;
-        else if (!editingForSave && e.Key==Key.V && e.KeyModifiers==KeyModifiers.None) return false;
+        // The floating annotation palette in 1.0.1 consumes drawing commands,
+        // not the underlying pin's transforms and window shortcuts. The
+        // standalone save editor has no pin underneath and keeps its tool keys.
+        else if (!editingForSave && e.KeyModifiers==KeyModifiers.None && e.Key is
+            (>= Key.D0 and <= Key.D8) or (>= Key.NumPad0 and <= Key.NumPad8) or
+            Key.V or Key.T or Key.L or Key.R or Key.F2 or Key.Left or Key.Right or Key.Up or Key.Down)
+            return false;
         else if (e.KeyModifiers==KeyModifiers.None && e.Key is Key.Delete or Key.Back) RemoveActive();
         else if (e.KeyModifiers==KeyModifiers.None && e.Key>=Key.D1 && e.Key<=Key.D8)
         {

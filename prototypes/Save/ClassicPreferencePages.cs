@@ -17,6 +17,28 @@ public partial class SaveWindow
         private string page = Sections[0];
         private bool busy;
         private string? pendingColor;
+        private ToggleButton? globalSwitch, fullscreenSwitch;
+
+        private void ApplyTrayShortcut(bool pause)
+        {
+            if (busy || !view.IsVisible || !view.IsEnabled || HasCaptureChild(view)) return;
+            if (host.waylandShortcutsReady)
+            {
+                if (!pause) _ = host.ChangeTrayPortalKeys(false,view);
+                return;
+            }
+            host.ToggleTrayShortcuts(pause);
+            if (pause)
+            {
+                original.Pause = draft.Pause = host.PauseFullscreen.IsChecked == true;
+                if (fullscreenSwitch != null) fullscreenSwitch.IsChecked = draft.Pause;
+            }
+            else
+            {
+                original.Global = draft.Global = host.GlobalF1.IsChecked == true;
+                if (globalSwitch != null) globalSwitch.IsChecked = draft.Global;
+            }
+        }
 
         internal void Open(string? initial = null)
         {
@@ -39,9 +61,20 @@ public partial class SaveWindow
             }
             view.Opened += (_, _) =>
             {
+                host.editTrayShortcut = ApplyTrayShortcut;
+                if (host.waylandShortcutsReady)
+                {
+                    host.PortalKeysChanged += RefreshPortalSwitch;
+                    RefreshPortalSwitch();
+                }
                 var selected = view.Navigation.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Content,page));
                 selected?.Focus();
                 selected?.BringIntoView();
+            };
+            view.Closed += (_, _) =>
+            {
+                if (host.editTrayShortcut == ApplyTrayShortcut) host.editTrayShortcut = null;
+                host.PortalKeysChanged -= RefreshPortalSwitch;
             };
             view.DismissButton.Click += (_, _) => view.Close(false);
             view.Closing += (_, e) => { if (busy) e.Cancel = true; };
@@ -59,6 +92,7 @@ public partial class SaveWindow
                     Model = original.VisionAddress.Length == 0 ? "" : original.Model,
                     Instructions = "回答我截图中的问题，给出答案和简要理由。"
                 };
+                if (host.waylandShortcutsReady) draft.Global = original.Global;
                 loadedFromXml = false;
                 pendingColor = null;
                 Display(page);
@@ -102,10 +136,35 @@ public partial class SaveWindow
                 if (draft.Archive.Enabled && draft.Archive.KeepDays > 0 && original.Archive != draft.Archive &&
                     !await host.ConfirmPreference(view, "自动清理", "自动留存将清理超过 " + draft.Archive.KeepDays +
                         " 天的留存文件。请核对目录。\n" + draft.Archive.Output().DirectoryPath(), "应用")) return;
+                bool changeGrant = host.waylandShortcutsReady && (original.Global != draft.Global ||
+                    draft.Global && !original.Keys.SequenceEqual(draft.Keys));
+                bool enable = draft.Global;
+                if (changeGrant)
+                {
+                    if (host.PortalKeysBusy) throw new InvalidOperationException("请先完成或取消当前的系统快捷键申请。");
+                    if (enable && !await host.ConfirmPreference(view,"申请系统快捷键",
+                        (host.PortalKeysActive ? "将结束原快捷键会话，重新申请。取消系统授权后原按键将停用。\n" : "") +
+                        "保存设置后，FlyPin 会请桌面系统为本次运行分配全局快捷键。具体按键以系统授权为准，不会更改启动时申请的设置。",
+                        "保存并申请")) return;
+                }
                 if (host.closed || !view.IsVisible) return;
                 var content = (Control)view.Content!;
                 content.IsEnabled = false;
-                try { await Commit(); done = true; }
+                try
+                {
+                    await Commit();
+                    if (changeGrant && !host.closed && view.IsVisible)
+                    {
+                        await host.SetPortalKeys(view,enable);
+                        RefreshPortalSwitch();
+                        if (host.PortalKeysActive != enable)
+                        {
+                            Feedback("其他设置已保存。" + host.portalNotice);
+                            return;
+                        }
+                    }
+                    done = true;
+                }
                 finally { content.IsEnabled = true; }
             });
             if (done) view.Close(true);
@@ -117,6 +176,7 @@ public partial class SaveWindow
             view.Heading.Text = section;
             foreach (Button button in view.Navigation.Children)
                 button.Classes.Set("selected", Equals(button.Content, section));
+            globalSwitch = fullscreenSwitch = null;
             view.Rows.Children.Clear();
             view.Body.Offset = default;
             Feedback("");
@@ -136,18 +196,19 @@ public partial class SaveWindow
                             return Task.CompletedTask;
                         });
                     Switch("启动时检查更新", draft.Updates, b => draft.Updates = b,
-                        PortableLaunch.Managed ? null : "当前启动方式不支持自动检查更新。", compactReason:true);
+                        StartupOffersAvailable ? null : "当前启动方式不支持自动检查更新。", compactReason:true);
                     Switch(OperatingSystem.IsWindows() ? "在资源管理器右键菜单中显示 FlyPin" :
                         OperatingSystem.IsLinux() ? "图片打开方式中显示「FlyPin · 置顶图片」" : "图片打开方式中显示 FlyPin",
                         draft.FileMenu, b => draft.FileMenu = b, unavailable["menu"]);
-                    if (OperatingSystem.IsWindows()) Switch("在截图记录和视频的打开方式中显示 FlyPin",
-                        draft.Documents, b => draft.Documents = b, unavailable["documents"]);
-                    Switch("用普通打开方式打开图片时也直接贴图", draft.OpenPins, b => draft.OpenPins = b);
                     Group("全局快捷键");
                     ShortcutSwitches();
                     Group("剪贴板");
                     Select("复制图文反馈时", ["图片和文字", "仅图片", "仅文字"], draft.Look.FeedbackFormat,
                         i => draft.Look = draft.Look with { FeedbackFormat = i });
+                    Group("打开方式");
+                    Switch("在截图记录和视频的打开方式中显示 FlyPin",
+                        draft.Documents, b => draft.Documents = b, unavailable["documents"]);
+                    Switch("用普通打开方式打开图片时也直接贴图", draft.OpenPins, b => draft.OpenPins = b);
                     break;
                 case "外观":
                     Select("界面主题", ["跟随系统", "浅色", "深色"], draft.Theme, i => draft.Theme = i);
@@ -167,7 +228,9 @@ public partial class SaveWindow
                     foreach (int i in new[] { 0, 2, 5, 1, 3, 4 })
                         Field(i == 3 ? "恢复上次贴图" : ShortcutProfile.Labels[i], draft.Keys[i],
                             v => draft.Keys[i] = v.Trim(), 64).Classes.Add("shortcut");
-                    Info("输入 F1、Ctrl+2 等组合，留空可解除绑定。");
+                    Info(host.waylandShortcutsReady
+                        ? "组合键用于窗口内操作，也作为系统申请时的建议。留空可解除窗口内绑定，系统按键请在授权时选择。"
+                        : "输入 F1、Ctrl+2 等组合，留空可解除绑定。");
                     ActionRow("在系统中绑定截图、贴图等操作", DesktopCapture.UsesPortal ? "系统快捷键" : "快捷键命令",
                         () => host.ShowShortcutCommands(view));
                     break;
@@ -178,7 +241,7 @@ public partial class SaveWindow
                     Info($"{mod}+Z   撤销标注　{mod}+Y   重做　{mod}+Shift+Z   清空标注\nDelete   删除选中标注　Esc   取消选择或正在绘制的折线");
                     Info($"{mod}+P   打印　{mod}+Shift+P   打印预览 / 分页 PDF");
                     Group("截图选区");
-                    Info("按住 Alt 显示辅助线，F2 临时切换控件或整窗吸附。\nShift+C 识字，T 翻译，Q 加入问答。\nL 长截图，Shift+L 横向拼接，G 打开录屏选项。");
+                    Info($"按住 Alt 显示辅助线，F2 临时切换控件或整窗吸附。\nShift+C 识字，{mod}+T 贴图，{mod}+P 打印。\nL 长截图，G 打开录屏选项。");
                     break;
                 case "鼠标":
                     Group("截图选区");
@@ -262,11 +325,30 @@ public partial class SaveWindow
             Display(page);
         }
 
+        private void RefreshPortalSwitch()
+        {
+            if (globalSwitch != null) globalSwitch.IsEnabled = !host.PortalKeysBusy;
+            // Rebase only actual grant changes, never discard an uncommitted
+            // choice because the compositor updated a shortcut description.
+            if (host.PortalKeysBusy || original.Global == host.PortalKeysActive) return;
+            original.Global = draft.Global = host.PortalKeysActive;
+            if (globalSwitch != null) globalSwitch.IsChecked = draft.Global;
+        }
+
         private void ShortcutSwitches()
         {
+            if (host.waylandShortcutsReady)
+            {
+                globalSwitch = Switch("启用全局快捷键",draft.Global,b => draft.Global = b);
+                globalSwitch.IsEnabled = !host.PortalKeysBusy;
+                Info("仅限本次运行。应用设置后向系统申请或停用快捷键，启动时是否申请可在「系统快捷键」中设置。");
+                fullscreenSwitch = Switch(page == "快捷键与动作" ? "全屏应用前台时暂停快捷键" : "全屏应用前台时暂停",
+                    false,_ => { },"Wayland 不提供其他应用的全屏状态，可在托盘中手动停用快捷键。");
+                return;
+            }
             string? reason = host.GlobalF1.IsVisible ? null : "当前桌面请通过系统快捷键绑定命令。";
-            Switch("启用全局快捷键", draft.Global, b => draft.Global = b, reason);
-            Switch(page == "快捷键与动作" ? "全屏应用前台时暂停快捷键" : "全屏应用前台时暂停", draft.Pause, b => draft.Pause = b, reason);
+            globalSwitch = Switch("启用全局快捷键", draft.Global, b => draft.Global = b, reason);
+            fullscreenSwitch = Switch(page == "快捷键与动作" ? "全屏应用前台时暂停快捷键" : "全屏应用前台时暂停", draft.Pause, b => draft.Pause = b, reason);
         }
 
         private void CapturePage()
@@ -278,18 +360,17 @@ public partial class SaveWindow
                 await host.ConfigureRegionToolbar(view, draft.Toolbar, next => draft.Toolbar = next);
                 Display(page);
             });
-            Switch("松开鼠标后显示选区工具栏", draft.ToolbarOnRelease, b => draft.ToolbarOnRelease = b);
-            Info("默认松开鼠标后保留选区与工具栏，可原位标注和编辑。选择保存时再打开保存窗口。");
             Switch("优先吸附到控件（F2 临时切换）", draft.Guides.CaptureDetectElements, b => draft.Guides = draft.Guides with { CaptureDetectElements = b });
-            Switch("在截图中显示鼠标指针", draft.Toolbar.IncludeCursor, b => draft.Toolbar = draft.Toolbar with { IncludeCursor = b });
+            Switch("截图默认包含鼠标指针", draft.Toolbar.IncludeCursor, b => draft.Toolbar = draft.Toolbar with { IncludeCursor = b });
             Switch("多层截图包含鼠标指针", draft.Guides.NestedCaptureCursor, b => draft.Guides = draft.Guides with { NestedCaptureCursor = b });
             Switch("识字后直接复制", draft.OcrCopy, b => draft.OcrCopy = b);
             Number("历史截图数量（0 关闭）", draft.History, 0, 99999, n => draft.History = n);
             Number("历史选区数量（0 关闭）", draft.Regions, 0, 99999, n => draft.Regions = n);
-            Info("降低上限后，较早的记录可能在后续清理时移除。");
             DecimalRow("默认延时（秒）", draft.Plan.Seconds, 0, 60, n => draft.Plan = draft.Plan with { Seconds = n });
+            Info("托盘的「自定义 / 延时截图」可临时调整倒计时，并选择固定尺寸。");
+            Info("降低上限后，较早的记录可能在后续清理时移除。");
             Group("选区辅助线");
-            Select("显示方式", ["按住 Alt 显示", "始终显示", "关闭"], draft.Guides.GuideMode, i => draft.Guides = draft.Guides with { GuideMode = i });
+            Select("显示辅助线", ["按住 Alt 显示", "始终显示", "关闭"], draft.Guides.GuideMode, i => draft.Guides = draft.Guides with { GuideMode = i });
             Switch("光标十字线", draft.Guides.GuideCursor, b => draft.Guides = draft.Guides with { GuideCursor = b });
             Switch("选区中心线", draft.Guides.GuideCenter, b => draft.Guides = draft.Guides with { GuideCenter = b });
             Switch("选区边缘延长线", draft.Guides.GuideEdges, b => draft.Guides = draft.Guides with { GuideEdges = b });
@@ -297,10 +378,13 @@ public partial class SaveWindow
             Switch("光标放大镜", draft.Guides.GuideMagnifier, b => draft.Guides = draft.Guides with { GuideMagnifier = b });
             Number("放大倍数", draft.Guides.MagnifierZoom, 1, 100, n => draft.Guides = draft.Guides with { MagnifierZoom = n });
             Group("长截图");
-            Select("默认方向", ["纵向", "横向"], draft.Scroll.LongHorizontal ? 1 : 0, i => draft.Scroll = draft.Scroll with { LongHorizontal = i == 1 });
+            Select("默认拼接方向", ["垂直", "水平"], draft.Scroll.LongHorizontal ? 1 : 0, i => draft.Scroll = draft.Scroll with { LongHorizontal = i == 1 });
             Switch("反向滚动时裁去末端", draft.Scroll.LongTrimReverse, b => draft.Scroll = draft.Scroll with { LongTrimReverse = b });
             Switch("长图保留一个鼠标指针", draft.Scroll.LongIncludeCursor, b => draft.Scroll = draft.Scroll with { LongIncludeCursor = b });
             Switch("长截图控制窗启用快捷键", draft.Scroll.LongShortcuts, b => draft.Scroll = draft.Scroll with { LongShortcuts = b });
+            Group("框选完成后");
+            Switch("松开鼠标后显示选区工具栏", draft.ToolbarOnRelease, b => draft.ToolbarOnRelease = b);
+            Info("默认松开鼠标后保留选区与工具栏，可原位标注和编辑。选择保存时再打开保存窗口。");
         }
 
         private void AnnotationPage()
@@ -328,7 +412,21 @@ public partial class SaveWindow
                     Feedback("请输入六位颜色，如 #D84A2F。");
                 }
             };
-            Row("标注颜色", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { swatch, field } });
+            var choose = ClassicButton("", () => _ = Run(async () =>
+            {
+                var picked = await host.PickAnnotationColor(view, Color.FromUInt32(unchecked((uint)draft.Look.InkArgb)));
+                if (picked is not { } color || !view.IsVisible) return;
+                draft.Look = draft.Look with { InkArgb = unchecked((int)color.ToUInt32()) };
+                pendingColor = null;
+                field.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+                swatch.Background = new SolidColorBrush(color);
+            }));
+            choose.Name = "pickAnnotationColor";
+            choose.Content = swatch;
+            choose.Padding = new(3);
+            AutomationProperties.SetName(choose,"选择标注颜色");
+            ToolTip.SetTip(choose,"选择标注颜色");
+            Row("标注颜色", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, field } });
             Number("箭头线宽（像素）", draft.Look.ArrowWidth, 1, 48, n => draft.Look = draft.Look with { ArrowWidth = n });
             Number("矩形线宽（像素）", draft.Look.BoxWidth, 1, 48, n => draft.Look = draft.Look with { BoxWidth = n });
             Number("画笔宽度（像素）", draft.Look.PenWidth, 1, 128, n => draft.Look = draft.Look with { PenWidth = n });
@@ -348,9 +446,10 @@ public partial class SaveWindow
                 catch (Exception ex) { preview.Text = ex.Message; }
             }
             Field("输出目录（留空使用桌面）", draft.Quick.Folder,
-                s => { draft.Quick = draft.Quick with { Folder = s.Trim() }; Refresh(); }, 4096);
+                s => { draft.Quick = draft.Quick with { Folder = draft.Quick.EditedFolder(s.Trim()) }; Refresh(); }, 4096);
             Field("文件名模板", draft.Quick.Template, s => { draft.Quick = draft.Quick with { Template = s }; Refresh(); }, 512);
-            ActionRow("选择快速保存目录", "浏览文件夹…", () => ChooseFolder(path => draft.Quick = draft.Quick with { Folder = path }));
+            ActionRow("选择快速保存目录", "浏览文件夹…", () => ChooseFolder(path =>
+                draft.Quick = draft.Quick with { Folder = draft.Quick.EditedFolder(path) }));
             view.Rows.Children.Add(preview);
             Refresh();
             Info("文件名支持日期时间、%width%、%height% 和 %uuid%。相对目录从程序所在位置计算。");
@@ -421,15 +520,18 @@ public partial class SaveWindow
             view.Rows.Children.Add(card);
             return card;
         }
-        private void Switch(string title, bool enabled, Action<bool> set, string? unavailable = null, bool compactReason = false)
+        private ToggleButton Switch(string title, bool enabled, Action<bool> set, string? unavailable = null, bool compactReason = false)
         {
             var toggle = new ToggleButton { Classes = { "switch" }, IsChecked = enabled, IsEnabled = unavailable == null };
             toggle.Click += (_, _) => set(toggle.IsChecked == true);
             var card = Row(title, toggle);
-            if (unavailable == null) return;
-            AutomationProperties.SetHelpText(toggle, unavailable);
-            if (compactReason) ToolTip.SetTip(card, unavailable);
-            else Info(unavailable);
+            if (unavailable != null)
+            {
+                AutomationProperties.SetHelpText(toggle, unavailable);
+                if (compactReason) ToolTip.SetTip(card, unavailable);
+                else Info(unavailable);
+            }
+            return toggle;
         }
         private void Select(string title, string[] values, int index, Action<int> set)
         {

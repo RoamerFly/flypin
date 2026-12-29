@@ -1,7 +1,9 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using FlyPin.Updates;
 
 namespace FlyPin.Desktop;
 
@@ -9,6 +11,7 @@ public partial class SaveWindow
 {
     private bool updateCheck;
     private string offeredVersion="";
+    private UpdatePreview? linkedNotice;
     private bool reviewedUpdate;
 
     private int offerGeneration;
@@ -20,13 +23,15 @@ public partial class SaveWindow
         Report(notice);
     }
 
-    private async void CheckClassicUpdate()
+    private void CheckClassicUpdate() => CheckClassicUpdate(null);
+
+    private async void CheckClassicUpdate(UpdatePreview? startupOffer)
     {
         if (closed || updateCheck || capturing || savingImage || pinExport || quickBusy ||
             !IsEnabled || HasCaptureChild(this)) return;
         try
         {
-            if (await ShowClassicUpdate(this) is string version)
+            if (await ShowClassicUpdate(this, startupOffer) is string version)
                 CheckPortableUpdate(false, version);
         }
         catch (Exception error) { if (!closed) ReportUpdateFailure(error.Message); }
@@ -102,6 +107,7 @@ public partial class SaveWindow
         };
         if (!await ShowSettingsDialog(dialog, owner) || closed) return;
         offerGeneration++;
+        linkedNotice = null;
         UpdateNotice.IsVisible=false;
         if (enabled.IsChecked==true)
         {
@@ -110,15 +116,56 @@ public partial class SaveWindow
         }
     }
 
+    private static bool StartupOffersAvailable => PortableLaunch.Managed || OperatingSystem.IsWindows() ||
+        OperatingSystem.IsMacOS() || OperatingSystem.IsLinux();
+
+    // Only a catalog specified when building this application can be polled.
+    // A link pasted for a manual check is never saved or reused at startup.
+    private static string StartupCatalogAddress => typeof(SaveWindow).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .FirstOrDefault(item => item.Key == "FlyPinStartupCatalog")?.Value?.Trim() ?? "";
+
     internal async void CheckLocalOffer()
     {
-        if (!PortableLaunch.Managed) return;
-        await ScheduleLocalOffer(Task.Delay, skipped => PortableLaunch.OfferAsync(Portable.Data, skipped), CheckClassicUpdate);
+        if (PortableLaunch.Managed)
+            await ScheduleLocalOffer(Task.Delay, skipped => PortableLaunch.OfferAsync(Portable.Data, skipped), CheckClassicUpdate);
+        else if (StartupOffersAvailable)
+            await ScheduleOrdinaryOffer(Task.Delay, StartupCatalogAddress);
+    }
+
+    private void ShowUpdateNotice(string label, string version, UpdatePreview? linked)
+    {
+        // ConfigureWorkbench replaced the XAML root. Move the existing commands
+        // into an auto-sized row outside the document-only status bar.
+        if (workbench && UpdateNotice.Parent != workbenchRoot)
+        {
+            int row = workbenchRoot.RowDefinitions.Count;
+            workbenchRoot.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Place(workbenchRoot, UpdateNotice, row: row, span: 2);
+        }
+        linkedNotice = linked;
+        offeredVersion = version;
+        UpdateLabel.Text = label + version;
+        UpdateNotice.IsVisible = true;
+    }
+
+    private Task ScheduleOrdinaryOffer(Func<TimeSpan, Task> delay, string catalogAddress = "")
+    {
+        UpdatePreview? candidate = null;
+        bool linked = catalogAddress.Length != 0;
+        return ScheduleLocalOffer(delay, async _ =>
+        {
+            candidate = linked
+                ? await ReadLinkedOffer(catalogAddress, null, CancellationToken.None)
+                : await ReadOrdinaryOffer(null, CancellationToken.None);
+            return candidate is { Action: not (UpdateAction.Current or UpdateAction.Skip) } ? candidate.Version : "";
+        }, () => CheckClassicUpdate(candidate), () => linked ? candidate : null);
     }
 
     // The classic startup timer waits for an idle desktop before consulting the
     // inbox. If a capture starts during that check, re-read the offer after 15s.
-    private async Task ScheduleLocalOffer(Func<TimeSpan,Task> delay, Func<string,Task<string>> read, Action show)
+    private async Task ScheduleLocalOffer(Func<TimeSpan,Task> delay, Func<string,Task<string>> read, Action show,
+        Func<UpdatePreview?>? linkedPreview = null)
     {
         int generation = ++offerGeneration;
         bool Current() => !closed && !reviewedUpdate && generation == offerGeneration && StartupEnabled();
@@ -140,9 +187,8 @@ public partial class SaveWindow
                     interval = TimeSpan.FromSeconds(15);
                     continue;
                 }
-                offeredVersion = version;
-                UpdateLabel.Text = "发现本地更新 " + version;
-                UpdateNotice.IsVisible = true;
+                var preview = linkedPreview?.Invoke();
+                ShowUpdateNotice(preview == null ? "发现本地更新 " : "发现新版本 ", version, preview);
                 show();
                 return;
             }
@@ -160,11 +206,18 @@ public partial class SaveWindow
     private void SaveSkip(string version)
     {
         PortableLaunch.Skip(Portable.Data,version);
+        linkedNotice = null;
         UpdateNotice.IsVisible=false;
         Report("已跳过 "+version+"。仍可从托盘手动检查更新。");
     }
 
-    private void ReviewOffer(object? sender,Avalonia.Interactivity.RoutedEventArgs args) => CheckClassicUpdate();
+    private void ReviewOffer(object? sender,Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        // Reuse the signed catalog the user actually saw. Local candidates must
+        // instead be checked again because the files may have been replaced.
+        if (!UpdateNotice.IsVisible) return;
+        CheckClassicUpdate(linkedNotice?.Version == offeredVersion ? linkedNotice : null);
+    }
 
     private bool CanRestart()
     {

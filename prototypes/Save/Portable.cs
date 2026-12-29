@@ -23,7 +23,7 @@ internal static class Portable
         var folder = new DirectoryInfo(Path.Combine(root.FullName,child));
         if (root.LinkTarget!=null || root.Exists && root.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
             folder.LinkTarget!=null || folder.Exists && folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            throw new IOException("录屏工作目录不能是链接。请选择完整的可写目录。");
+            throw new IOException("工作目录不能是链接。请选择完整的可写目录。");
         if (create && !folder.Exists)
         {
             if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder.FullName);

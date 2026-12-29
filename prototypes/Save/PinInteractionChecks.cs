@@ -367,15 +367,15 @@ internal sealed partial class PinWindow
                 ComboBox Choice(string title) => controls.OfType<ComboBox>().Single(c=>c.Name==title);
                 NumericUpDown SizeField(string title) => controls.OfType<NumericUpDown>()
                     .Single(c=>AutomationProperties.GetName(c)==title);
-                Press(Key.D3);
+                ClickPinTool(PinTool.Arrow);
                 SizeField("线宽").Value=17;
                 Choice("箭头样式").SelectedIndex=2;
-                Press(Key.D4);
+                ClickPinTool(PinTool.Pen);
                 SizeField("线宽").Value=11;
-                Press(Key.D3);
+                ClickPinTool(PinTool.Arrow);
                 check(thickness==17 && arrowStyle==2 && SizeField("线宽").Value==17,"custom arrow style survives pen switch");
                 DragFrom(At(45,45),At(170,45));
-                Press(Key.D7);
+                ClickPinTool(PinTool.Select);
                 DragFrom(At(105,45),At(105,45));
                 SizeField("线宽").Value=13;
                 check(marks.Single().Width==13 && marks.Single().ArrowStyle==2,"selected arrow accepts non-preset width");

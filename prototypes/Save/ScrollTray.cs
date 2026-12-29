@@ -103,7 +103,7 @@ public partial class SaveWindow
             if (bar.WindowState == WindowState.Minimized) bar.WindowState = WindowState.Normal;
             if (!DesktopCapture.UsesPortal)
             {
-                var bounds = new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));
+                var bounds = new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,MacPointer.DesktopScale(bar.RenderScaling)));
                 if (!bar.Screens.All.Any(s=>s.WorkingArea.Contains(bounds)))
                 {
                     var screen = (selection is { } target ? bar.Screens.ScreenFromPoint(target.Position) : null) ??
@@ -112,7 +112,7 @@ public partial class SaveWindow
                     {
                         var work = screen.WorkingArea;
                         bar.Position = selection is { } box
-                            ? ScrollToolbar.CapturePlacement(work,box,screen.Scaling,(int)Math.Ceiling(bar.Width),
+                            ? ScrollToolbar.CapturePlacement(work,box,MacPointer.DesktopScale(screen.Scaling),(int)Math.Ceiling(bar.Width),
                                 (int)Math.Ceiling(bar.Height)).Position : work.Position;
                     }
                 }

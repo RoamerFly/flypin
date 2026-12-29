@@ -8,8 +8,8 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
-// Secrets remain scoped to this process. Neither the XML exporter nor a profile
-// migration may silently authorize uploads to an endpoint from another profile.
+// Secrets stay in memory unless the user explicitly saves one provider in the
+// system vault. Profiles and exported choices never contain a destination.
 internal sealed record LanguageService(bool Custom = false, int Language = 0, string AppId = "",
     string YoudaoKey = "", string Address = "", string Model = "", string Token = "")
 {
@@ -50,6 +50,19 @@ internal sealed record LanguageService(bool Custom = false, int Language = 0, st
     }
 
     internal static LanguageService Current { get; set; } = new();
+    // Called only by an explicit translation action. Starting FlyPin, loading
+    // preferences and opening the workbench never open a credential store.
+    internal static async Task<LanguageService> ForRequest()
+    {
+        var service=Current;
+        if (service.Ready || (service.Custom ? service.Address.Length+service.Model.Length+service.Token.Length
+            : service.AppId.Length+service.YoudaoKey.Length)!=0) return service;
+        string profile=Portable.Data;
+        var stored=await Task.Run(()=>QuestionVault.ReadTranslation(profile,service));
+        if (!ReferenceEquals(Current,service) || profile!=Portable.Data)
+            throw new IOException("翻译设置已变化，请重新选择翻译。");
+        return Current=stored;
+    }
     internal static ChatConnection? Vision { get; set; }
     internal bool Ready => Custom ? Address.Length > 0 && Model.Length > 0 : AppId.Length > 0 && YoudaoKey.Length > 0;
     public override string ToString() => Custom ? "自定义视觉接口" : "有道图片翻译";

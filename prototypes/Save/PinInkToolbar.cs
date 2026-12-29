@@ -142,8 +142,8 @@ internal sealed partial class PinWindow
         Group(PinTool.Mosaic,PinTool.Cover);
         Group(PinTool.Erase);
         row.Children.Add(new Border { Width = 1, Margin = new(3,4), Background = Brush.Parse("#919AB9AE") });
-        var back = Icon("撤销   Ctrl+Z","M3 1 V7 H9 M3 7 C13 -4 26 6 15 16 L9 21",()=>History(false));
-        var forward = Icon("重做   Ctrl+Y","M19 1 V7 H13 M19 7 C9 -4 -4 6 7 16 L13 21",()=>History(true));
+        var back = Icon($"撤销   {DesktopKeys.Label}+Z","M3 1 V7 H9 M3 7 C13 -4 26 6 15 16 L9 21",()=>History(false));
+        var forward = Icon($"重做   {DesktopKeys.Label}+Y","M19 1 V7 H13 M19 7 C9 -4 -4 6 7 16 L13 21",()=>History(true));
         var style = Icon("样式","M11 1 C-2 1 -2 20 9 21 Q13 21 11 17 C9 12 21 18 21 11 Q21 1 11 1 Z M6 9 h1 M10 5 h1 M15 6 h1 M17 10 h1 M5 14 h1",ShowInkStyle);
         var delete = Icon("删除   Delete","M3 5 H19 M8 5 V2 H14 V5 M5 5 L6 20 H16 L17 5 M9 9 V17 M13 9 V17",RemoveActive);
         Icon("完成   空格","M2 11 L8 17 L20 4",()=>EditInk(false)).Background = Brush.Parse("#6049B68D");
@@ -235,7 +235,7 @@ internal sealed partial class PinWindow
             hint.Text = target switch {
                 PinTool.Select => "点击标注修改样式，拖动移动，按住 Alt 拖动复制",
                 PinTool.Spotlight => "拖出高亮区域，其他区域自动变暗",
-                PinTool.Erase => "单击或拖动擦除标注，Ctrl+Z 撤销",
+                PinTool.Erase => $"单击或拖动擦除标注，{DesktopKeys.Label}+Z 撤销",
                 _ => ""
             };
             hint.IsVisible = !string.IsNullOrEmpty(hint.Text);

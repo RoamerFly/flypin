@@ -30,6 +30,12 @@ internal static class ForegroundFullscreen
     [DllImport("user32")] private static extern bool GetWindowRect(nint window, out Rect bounds);
     [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(nint window, int attribute, out Rect rect, int size);
 
+#if CLASSIC_NATIVE
+    // A private, non-input Windows desktop has no OS foreground window.
+    // Substitute only the test process's own source, not its client bounds.
+    internal static Func<nint>? TestForegroundSource;
+#endif
+
     // A maximized window with an auto-hidden taskbar may span the monitor.
     // Keep the original foreground only if the client (without its title bar)
     // covers that display. The pause-hotkey preference uses its own test.
@@ -37,6 +43,14 @@ internal static class ForegroundFullscreen
     {
         try
         {
+#if CLASSIC_NATIVE
+            if (OperatingSystem.IsWindows() && TestForegroundSource is { } current)
+            {
+                nint source = current();
+                return source != 0 && GetWindowThreadProcessId(source,out var pid) != 0 &&
+                    pid == Environment.ProcessId && !IsIconic(source) && CoversMonitor(source,true);
+            }
+#endif
             if (OperatingSystem.IsLinux())
             {
                 if (DesktopCapture.UsesPortal) return false;
@@ -54,7 +68,11 @@ internal static class ForegroundFullscreen
     {
         if (OperatingSystem.IsMacOS()) return MacPointer.ForegroundCoversDisplay();
         if (!OperatingSystem.IsWindows()) return false;
-        var window = GetForegroundWindow();
+        return IsExternalFullscreen(GetForegroundWindow(),requireClient);
+    }
+
+    internal static bool IsExternalFullscreen(nint window, bool requireClient)
+    {
         if (window == 0 || IsIconic(window) || GetWindowThreadProcessId(window, out var pid) == 0 ||
             pid == Environment.ProcessId) return false;
         var name = new StringBuilder(256);

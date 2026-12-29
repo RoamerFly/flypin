@@ -53,7 +53,7 @@ internal sealed partial class BarcodeWindow : Window
         DesktopTheme.StyleDialog(this);
         Title = "条码内容";
         Width = 460;
-        Height = 250;
+        Height = 250 + 41;
         MinWidth = 340;
         MinHeight = 250;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -71,7 +71,9 @@ internal sealed partial class BarcodeWindow : Window
             root.Children.Add(status);
             root.Children.Add(text);
             root.Children.Add(copy);
-            Content = root;
+            Grid.SetRow(root,1);
+            Content = new Grid { RowDefinitions = new("41,*"),
+                Children = { SaveWindow.ClassicTitleStrip("条码内容"),root } };
         }
         ButtonColors(copy,true);
         Opened += (_, _) => {

@@ -13,7 +13,8 @@ namespace FlyPin.Desktop;
 internal static class SpeechButton
 {
     internal static Action Bind(Button button, Func<string> read, TextBlock status, Window owner,
-        Func<int?>? language = null, Func<string, int?, CancellationToken, Task>? speak = null)
+        Func<int?>? language = null, Func<string, int?, CancellationToken, Task>? speak = null,
+        Func<string, Task>? windowsError = null)
     {
         CancellationTokenSource? active = null;
         owner.Closed += (_, _) => active?.Cancel();
@@ -23,11 +24,22 @@ internal static class SpeechButton
             string text = read();
             if (string.IsNullOrWhiteSpace(text)) { status.Text = "请先输入或选中要朗读的文字。"; return; }
             using var stop = active = new CancellationTokenSource();
+            string? alert = null;
             button.Content = "停止朗读";
             try { await (speak ?? DesktopSpeech.ReadAsync)(text, language?.Invoke(), stop.Token); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            catch (Exception error) { status.Text = error.Message; }
+            catch (Exception error)
+            {
+                if (stop.IsCancellationRequested) return;
+                status.Text = error.Message;
+                if (error is DesktopSpeech.WindowsSpeechError) alert = error.Message;
+            }
             finally { active = null; button.Content = "朗读"; }
+            if (alert != null && windowsError != null && owner.IsVisible)
+            {
+                try { await windowsError(alert); }
+                catch (Exception) { /* Keep the visible inline feedback if the dialog cannot open. */ }
+            }
         };
         return () => active?.Cancel();
     }
@@ -139,7 +151,8 @@ internal sealed partial class LanguageWindow : Window
 
     private void BindReading(Button read) => stopSpeech = SpeechButton.Bind(read,
         () => string.IsNullOrEmpty(result.SelectedText) ? result.Text ?? "" : result.SelectedText,
-        feedback, this, () => spokenLanguage, (text, target, cancel) => Speaker(text, target, cancel));
+        feedback, this, () => spokenLanguage, (text, target, cancel) => Speaker(text, target, cancel),
+        editor == null ? null : message => editor.ShowClassicMessage(this,"Windows 朗读",message));
 
     internal LanguageWindow(string text, Func<SKBitmap> snapshot, SaveWindow? editor,
         SaveWindow.ArchiveTicket? archive = null, LanguageTask? initialMode = null)
@@ -180,6 +193,7 @@ internal sealed partial class LanguageWindow : Window
         Content = new Grid { Margin = new Thickness(18), RowDefinitions = new("Auto,*,Auto,Auto"),
             RowSpacing = 10, Children = { settings, content, feedback, actions } };
         submit.Classes.Add("accent");
+        DesktopKeys.AddMacCommand(this, submit, Key.Enter);
         submit.Click += async (_, _) => await Submit();
         dismiss.Click += (_, _) => Close();
         mode.SelectionChanged += (_, _) => UpdateMode();

@@ -8,6 +8,18 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private static bool RecordingHeaderMatches(Window window,string title,int width,int height)
+    {
+        window.UpdateLayout();
+        var borders = window.GetVisualDescendants().OfType<Border>().ToArray();
+        var banner = borders.SingleOrDefault(b=>b.Name=="recordingBanner");
+        var body = borders.SingleOrDefault(b=>b.Name=="recordingBody");
+        return banner is { IsEffectivelyVisible:true } && body is { IsEffectivelyVisible:true } &&
+            banner.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==title && t.IsEffectivelyVisible && t.Bounds.Height>0) &&
+            Math.Abs(banner.Bounds.Width-width)<1.6 && Math.Abs(banner.Bounds.Height-41)<1.6 &&
+            Math.Abs(body.Bounds.Top-41)<1.6 && Math.Abs(body.Bounds.Height-height)<1.6;
+    }
+
     private static async Task<RecordingOptions> ChooseRecordingFixture(IClassicDesktopStyleApplicationLifetime desktop,
         Task running, int mode, int camera, int corner, CancellationToken token)
     {
@@ -16,7 +28,7 @@ public partial class SaveWindow
             await Task.Delay(50,token);
             var options = desktop.Windows.OfType<RecordingOptions>().SingleOrDefault(w => w.IsVisible);
             if (options == null) continue;
-            if (Math.Abs(options.Width-455)>1 || Math.Abs(options.Height-365)>1 || options.Source != 0 || options.Camera != null)
+            if (Math.Abs(options.Width-455)>1 || Math.Abs(options.Height-406)>1 || !RecordingHeaderMatches(options,"录制选项",455,365) || options.Source != 0 || options.Camera != null)
                 throw new IOException($"Unexpected recording option dimensions {options.Width} {options.Height} or defaults {options.Source} {options.Camera}");
             T Field<T>(string id) where T : Control => options.GetVisualDescendants().OfType<T>().Single(x => x.Name == id);
             var system = Field<CheckBox>("systemAudio");
@@ -53,7 +65,7 @@ public partial class SaveWindow
             var edit = desktop.Windows.OfType<VideoExportDialog>().SingleOrDefault(w => w.IsVisible);
             if (edit == null) continue;
             if (Directory.GetFiles(folder,"FlyPin_*.mp4").Any() || edit.Title != "剪辑录屏" ||
-                Math.Abs(edit.Width-680)>1 || Math.Abs(edit.Height-500)>1)
+                Math.Abs(edit.Width-680)>1 || Math.Abs(edit.Height-541)>1 || !RecordingHeaderMatches(edit,"剪辑录屏",680,500))
                 throw new IOException("Stop must open classic editor before publishing a movie");
             var actions = edit.GetVisualDescendants().OfType<Button>().ToArray();
             var speed = edit.GetVisualDescendants().OfType<ComboBox>().Single();

@@ -1,0 +1,100 @@
+using Avalonia;
+using Avalonia.Threading;
+using SkiaSharp;
+using System.Runtime.InteropServices;
+
+namespace FlyPin.Desktop;
+
+internal static partial class MacPointer
+{
+    [DllImport(CG)] private static extern nint CGDisplayCopyDisplayMode(uint display);
+    [DllImport(CG)] private static extern nuint CGDisplayModeGetPixelWidth(nint mode);
+    [DllImport(CG)] private static extern nuint CGDisplayModeGetPixelHeight(nint mode);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern byte SeparateSpaces(nint instance, nint selector);
+
+    // One borderless picker can span screens only in a shared Space. A
+    // single, unscaled image also requires the same backing ratio on every
+    // display. Never infer that ratio from the primary screen alone.
+    internal static PixelSize? CombinedFrame(PixelRect[] displays)
+    {
+        if (!OperatingSystem.IsMacOS() || displays.Length < 2 || !Dispatcher.UIThread.CheckAccess()) return null;
+        try
+        {
+            var screens = objc_getClass("NSScreen");
+            var selector = sel_registerName("screensHaveSeparateSpaces");
+            if (screens == 0 || Responds(screens, sel_registerName("respondsToSelector:"), selector) == 0 ||
+                SeparateSpaces(screens, selector) != 0) return null;
+            var ids = new uint[64];
+            if (CGGetActiveDisplayList((uint)ids.Length, ids, out var count) != 0 || count != displays.Length) return null;
+            int scale = 0;
+            var seen = new List<PixelRect>();
+            foreach (var id in ids.Take((int)count))
+            {
+                var b = CGDisplayBounds(id);
+                var rect = new PixelRect((int)b.Origin.X,(int)b.Origin.Y,(int)b.Size.X,(int)b.Size.Y);
+                if (!displays.Contains(rect) || rect.Width < 1 || rect.Height < 1 ||
+                    seen.Any(d => d.X < rect.Right && rect.X < d.Right && d.Y < rect.Bottom && rect.Y < d.Bottom))
+                    return null;
+                seen.Add(rect);
+                var mode = CGDisplayCopyDisplayMode(id);
+                if (mode == 0) return null;
+                try
+                {
+                    int width = checked((int)CGDisplayModeGetPixelWidth(mode));
+                    int height = checked((int)CGDisplayModeGetPixelHeight(mode));
+                    if (scale == 0) scale = width / rect.Width;
+                    if (scale is not (1 or 2) || width != rect.Width * scale || height != rect.Height * scale)
+                        return null;
+                }
+                finally { CFRelease(mode); }
+            }
+            var area = DesktopCapture.Combined(displays);
+            var frame = new PixelSize(checked(area.Width * scale),checked(area.Height * scale));
+            DesktopCapture.CheckImageSize(frame.Width,frame.Height);
+            return frame;
+        }
+        catch (Exception e) when (e is IOException or OverflowException or ArgumentException or
+            DllNotFoundException or EntryPointNotFoundException) { return null; }
+    }
+
+    // The same transform drives the bitmap copy, monitor-local toolbar,
+    // original-window review and the media handoff, including negative origins.
+    internal static PixelRect DisplayPixels(PixelRect area, PixelSize frame, PixelRect monitor) =>
+        area.TransformTo(frame).Drag(monitor.X,monitor.Y,monitor.Right,monitor.Bottom).Rect();
+}
+
+internal static partial class DesktopCapture
+{
+    private static async Task<SKBitmap?> Mac(PixelRect region, bool fixture, CancellationToken token)
+    {
+        if (fixture) return await MacDisplay(region,true,token);
+        var displays = MacPointer.ActiveDisplays();
+        if (displays.Length < 2 || displays.Contains(region) || region != Combined(displays))
+            return await MacDisplay(region,false,token);
+
+        const string changed = "屏幕布局或缩放已变化，请切回单屏重新截图。";
+        var size = MacPointer.CombinedFrame(displays) ?? throw new IOException(changed);
+        var output = new SKBitmap(size.Width,size.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+        try
+        {
+            using var canvas = new SKCanvas(output);
+            canvas.Clear(SKColors.Transparent);
+            foreach (var display in displays)
+            {
+                token.ThrowIfCancellationRequested();
+                // A single -m command returns only the main screen. Request
+                // each original, then place it at an integer pixel offset.
+                using var image = await MacDisplay(display,false,token);
+                var dest = MacPointer.DisplayPixels(region,size,display);
+                if (image == null || image.Width != dest.Width || image.Height != dest.Height)
+                    throw new IOException(changed);
+                canvas.DrawBitmap(image,dest.X,dest.Y);
+            }
+            token.ThrowIfCancellationRequested();
+            if (MacPointer.CombinedFrame(displays) != size) throw new IOException(changed);
+            return output;
+        }
+        catch { output.Dispose(); throw; }
+    }
+}

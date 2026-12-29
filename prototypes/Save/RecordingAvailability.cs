@@ -89,11 +89,26 @@ public partial class SaveWindow
 
     private void RefreshRecordingAvailability() => UpdateRecordingAvailability();
 
+    // The workbench notification only checks file presence. Returning to
+    // recording options must also verify the optional audio dependencies.
+    internal Task<RecordingAvailability> CheckRecordingRepairAsync()
+    {
+#if CLASSIC_NATIVE
+        string root = repairFixtureRoot ?? throw new IOException("Missing isolated recording component profile.");
+#else
+        string root = AppContext.BaseDirectory;
+#endif
+        return RecordingAvailability.InspectForRecordingAsync(root);
+    }
+
     private RecordingAvailability UpdateRecordingAvailability()
     {
-        var availability = RecordingAvailability.Inspect(AppContext.BaseDirectory);
 #if CLASSIC_NATIVE
-        if (TestRecordDialog) availability = new(true,null,null,null,null,null);
+        var availability = repairFixtureRoot != null ? RecordingAvailability.Inspect(repairFixtureRoot) :
+            TestRecordDialog ? new RecordingAvailability(true,null,null,null,null,null) :
+            RecordingAvailability.Inspect(AppContext.BaseDirectory);
+#else
+        var availability = RecordingAvailability.Inspect(AppContext.BaseDirectory);
 #endif
         Record.IsVisible = Recover.IsVisible = availability.Included;
         if (Bounds.Width > 0) ArrangeRecordingActions(Bounds.Width);

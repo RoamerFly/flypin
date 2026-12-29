@@ -55,7 +55,9 @@ public partial class SaveWindow
         baselineStored = false;
         storedNote = "";
         workbenchAfter = null;
-        baselineTime = repeatedAt = null;
+        repeatedAt = null;
+        // Removing the saved slot keeps the current screenshot and its date.
+        if (closed || !workbench) baselineTime = null;
         CloseComparison();
     }
 
@@ -81,7 +83,7 @@ public partial class SaveWindow
         if (baselineStored) storedNote = item.Note;
         workbenchAfter = after;
         repeatedAt = (DateTime?)seed.Info.Element("Repeated");
-        baselineTime = (DateTime?)seed.Info.Element("Captured");
+        baselineTime = (DateTime?)seed.Info.Element("Captured") ?? baselineTime;
         ActivateEditor(false);
         Report(baselineStored ? "已打开本机保存的基准。" : "已打开截图。");
         if (after != null) await ShowComparison(seed.Baseline,after,marks,stop);

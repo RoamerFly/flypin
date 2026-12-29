@@ -82,7 +82,7 @@ public partial class SaveWindow
             editor.GlobalF1.IsVisible = editor.PauseFullscreen.IsVisible = false;
             editor.CancelExport.IsVisible = true;
             editor.Save.ContextMenu = null;
-            ToolTip.SetTip(editor.Save, "Ctrl+S 保存，Esc 取消");
+            ToolTip.SetTip(editor.Save, $"{DesktopKeys.Label}+S 保存，Esc 取消");
             editor.SetSource(copy, horizontal);
             copy = null; // Owned by editor, including after crop or rotation.
             editor.ConfigureImageSave();

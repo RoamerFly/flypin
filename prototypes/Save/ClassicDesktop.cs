@@ -192,7 +192,9 @@ public partial class SaveWindow
         Add("网页录课…", () => OpenLessonRecorder(this,new RoutedEventArgs()));
         Add("录制 MP4 / GIF / WebP", () => RecordRegion(this,new RoutedEventArgs()));
         Add("实时窗口贴图", StartLive);
-        if (menu.Items[4] is MenuItem live) live.IsEnabled = LocalWindowCast.Supported;
+        if (menu.Items[4] is MenuItem live)
+            live.IsEnabled = LocalWindowCast.Supported && (!OperatingSystem.IsWindows() ||
+                CurrentReviewAnchor() is { Shape: null, ActiveWindow: not null });
         menu.Items.Add(new Separator());
         var recover = new MenuItem { Header="恢复录屏…", InputGesture = new KeyGesture(Key.E,
             KeyModifiers.Shift | (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) };
@@ -223,6 +225,21 @@ public partial class SaveWindow
         var screen = anchor.Resolve(displays);
         anchor.Region(anchor.Frame);
         if (displays.Contains(screen)) return anchor;
+        if (OperatingSystem.IsMacOS())
+        {
+            // A combined Retina image can contain an odd pixel crop that
+            // cannot round-trip through desktop points. Only project its
+            // origin. Keep the live target on the original desktop anchor.
+            foreach (var display in displays)
+            {
+                var pixels = MacPointer.DisplayPixels(screen,anchor.Frame,display);
+                var crop = anchor.Selection;
+                if (pixels.Intersect(crop) != crop) continue;
+                return new ReviewAnchor(display,pixels.Size,
+                    new PixelRect(crop.X-pixels.X,crop.Y-pixels.Y,crop.Width,crop.Height),anchor.Backend);
+            }
+            throw new IOException("请在单个屏幕上重新框选录屏区域。");
+        }
         var box = SelectionBounds(screen,anchor.Frame,anchor.Selection);
         var monitor = displays.FirstOrDefault(d => d.Contains(box));
         if (monitor.Width <= 0) throw new IOException("请在单个屏幕上重新框选录屏区域。");
@@ -230,20 +247,31 @@ public partial class SaveWindow
             new PixelRect(box.X-monitor.X,box.Y-monitor.Y,box.Width,box.Height),anchor.Backend);
     }
 
-    private bool launchNotice;
+    private (Window Dialog, TaskCompletionSource Closed)? launchNotice;
+
+    // 1.0.1 displayed this notice in the second process. It must not block
+    // a later file handoff or turn --capture-custom into a dialog snapshot.
+    private Task DismissLaunchNotice()
+    {
+        if (launchNotice is not { } notice ||
+            settingsCaptures.LastOrDefault().Dialog != notice.Dialog) return Task.CompletedTask;
+        // ShowCapturableDialog can defer closing during an F1 selection.
+        // Wait until its own snapshot callback has been removed.
+        if (notice.Dialog.IsVisible) notice.Dialog.Close();
+        return notice.Closed.Task;
+    }
+
     private async void RepeatLaunch()
     {
-        if (closed || capturing || launchNotice) return;
+        if (closed || capturing || launchNotice != null) return;
         if (CaptureDialog != null) { settingsCaptures.LastOrDefault().Dialog?.Activate(); return; }
-        if (tray == null || (OperatingSystem.IsLinux() && !await HasLinuxTrayHost()))
+        if (!await CanReturnToTray())
         {
             if (!closed && !capturing) ActivateEditor(false);
             return;
         }
-        if (closed || capturing || launchNotice) return;
-        launchNotice = true;
-        try { await ShowDesktopNotice("FlyPin 已在运行，可单击托盘图标截图。","FlyPin"); }
-        finally { launchNotice = false; }
+        if (closed || capturing || launchNotice != null) return;
+        await ShowDesktopNotice("FlyPin 已在运行，可单击托盘图标截图。","FlyPin", repeat:true);
     }
 
     internal async void CheckDesktopAccess()
@@ -254,7 +282,7 @@ public partial class SaveWindow
 
     internal async void ShowDesktopError(string message) => await ShowDesktopNotice(message,"截图");
 
-    private async Task ShowDesktopNotice(string message, string title)
+    private async Task ShowDesktopNotice(string message, string title, bool repeat = false)
     {
         if (closed) return;
         Report(message);
@@ -266,7 +294,16 @@ public partial class SaveWindow
         dialog.Content = new StackPanel { Margin = new Thickness(18), Spacing = 18,
             Children = { ClassicText(message), ok } };
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
+        if (repeat) launchNotice = (dialog, new(TaskCreationOptions.RunContinuationsAsynchronously));
         try { await ShowSettingsDialog(dialog, this); }
         catch (Exception error) { if (!closed) Report(error.Message); }
+        finally
+        {
+            if (repeat && launchNotice is { } notice)
+            {
+                launchNotice = null;
+                notice.Closed.TrySetResult();
+            }
+        }
     }
 }

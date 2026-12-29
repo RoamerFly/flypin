@@ -92,6 +92,10 @@ public partial class SaveWindow
         catch(Exception error) { if(!closed) await ShowDesktopNotice(error.Message,"贴图组"); }
     }
 
+    // These two choices take effect at once. If Preferences is open, only
+    // its corresponding switch should be rebased; keep every other draft.
+    private Action<bool>? editTrayShortcut;
+
     private void ToggleTrayShortcuts(bool pause)
     {
         if (!GlobalF1.IsVisible) return;
@@ -170,10 +174,34 @@ public partial class SaveWindow
         KeyItem(4, "关闭全部贴图", CloseAllPins);
         var toggle = Add("隐藏全部贴图", () => ShowPinSet(null));
         Split();
-        var disable = Add("禁用全局快捷键", () => ToggleTrayShortcuts(false));
-        var pause = Add("全屏时暂停快捷键", () => ToggleTrayShortcuts(true));
-        disable.ToggleType = pause.ToggleType = MenuItemToggleType.CheckBox;
-        var retry = Add(RetryShortcutLabel, () => TrayMessage(RetryShortcuts()));
+        NativeMenuItem ShortcutSwitch(string caption, bool fullscreen)
+        {
+            var item = new NativeMenuItem(caption) { ToggleType = MenuItemToggleType.CheckBox };
+            item.Click += (_, _) =>
+            {
+                if (waylandShortcutsReady && !fullscreen && editTrayShortcut == null)
+                    DispatchTray(() => _ = ChangeTrayPortalKeys(false));
+                else if (editTrayShortcut == null)
+                    DispatchTray(() => ToggleTrayShortcuts(fullscreen));
+                else
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!closed && !trayExitPending && !capturing &&
+                            (GlobalF1.IsVisible || waylandShortcutsReady && !fullscreen))
+                            editTrayShortcut?.Invoke(fullscreen);
+                        RefreshTrayShortcuts();
+                    });
+            };
+            menu.Items.Add(item);
+            return item;
+        }
+        var disable = ShortcutSwitch("禁用全局快捷键", false);
+        var pause = ShortcutSwitch("全屏时暂停快捷键", true);
+        var retry = Add(RetryShortcutLabel, () =>
+        {
+            if (waylandShortcutsReady) _ = ChangeTrayPortalKeys(true);
+            else TrayMessage(RetryShortcuts());
+        });
         var interact = Add("退出全部贴图的鼠标穿透", () =>
         {
             foreach (var pin in pins.ToArray()) pin.ExitPassThrough();
@@ -226,6 +254,12 @@ public partial class SaveWindow
             disable.IsChecked = grantedKeys == null ? GlobalF1.IsChecked != true : grantedKeys.Count == 0;
             pause.IsChecked = PauseFullscreen.IsChecked == true;
             disable.IsEnabled = pause.IsEnabled = retry.IsEnabled = GlobalF1.IsVisible;
+            if (waylandShortcutsReady)
+            {
+                disable.IsChecked = grantedKeys is not { Count: > 0 };
+                disable.IsEnabled = !changingPortalKeys || bindingKeys != null;
+                retry.IsEnabled = !changingPortalKeys && bindingKeys == null;
+            }
         }
         // Some native menu exporters cache the menu until a property changes.
         // Refresh on successful edits too, not just the next NeedsUpdate event.

@@ -51,11 +51,12 @@ public partial class QuestionWindow
     private static int PromptCost(string? text, bool capture = false) => string.IsNullOrWhiteSpace(text)
         ? Math.Max(text?.Length ?? 0, DefaultPrompt(capture).Length) : text.Length;
 
-    private bool FitsDraft(int extra, bool adding, bool capture = false)
+    private bool FitsDraft(int extra, bool adding, bool capture = false, int replace = -1)
     {
         long draft = pending.Sum(i => i.Data.EncodedLength) + (long)PromptCost(Draft.Text) + instructions.Length;
+        if (replace >= 0) draft -= pending[replace].Data.EncodedLength;
         long cost = capture ? extra + (long)PromptCost("", true) + instructions.Length : draft + extra;
-        if (adding && pending.Count + queue.Sum(t => t.Images.Length) >= MaxPendingImages)
+        if (adding && replace < 0 && pending.Count + queue.Sum(t => t.Images.Length) >= MaxPendingImages)
             Status.Text = "待发图片已达 128 张，请移除图片或等待队列发送。";
         else if (cost > ContextCharacters)
             Status.Text = "单条问题过大，请减少文字或分次发送图片。";
@@ -123,6 +124,22 @@ public partial class QuestionWindow
         Attachments.Children.Remove(button);
         allowCaptureSend |= queue.Count == 0 && connection != null;
         queue.Enqueue(new Turn("", [attachment], [button], instructions, Capture: true));
+        pictureSequence++;
+        if (pending.Count == 0)
+        {
+            try
+            {
+                using var data = QuestionThumbnail(image,110);
+                using var stream = data.AsStream();
+                string slices = attachment.Data.Tiles.Count > 1 ? $" · {attachment.Data.Tiles.Count} 段" : "";
+                SetCapturePreview(new Bitmap(stream),$"截图 {pictureSequence} · {image.Width} × {image.Height}{slices}");
+            }
+            catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException or OutOfMemoryException)
+            {
+                // The actual turn is intact even if the optional preview fails.
+                SetCapturePreview(null);
+            }
+        }
         RefreshActions();
         if (connection == null)
             Status.Text = $"待发送 {queue.Count} 条 · 请设置模型连接，连接后自动发送";
@@ -157,6 +174,7 @@ public partial class QuestionWindow
         // Detach the actual controls so a failed request can return to the editor
         // without copying large bitmaps or losing the attachment removal handlers.
         queue.Enqueue(new Turn(Draft.Text ?? "", pending.ToArray(), Attachments.Children.ToArray(), instructions));
+        if (pending.Count > 0) pictureSequence++;
         Attachments.Children.Clear();
         pending.Clear();
         Draft.Clear();

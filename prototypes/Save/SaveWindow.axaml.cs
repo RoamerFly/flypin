@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Interactivity;
 using Avalonia.Input.Platform;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using SkiaSharp;
 using System.Diagnostics;
 
@@ -19,8 +21,18 @@ public partial class SaveWindow : Window
     private bool? scrollAxis;
     private bool adjusting;
 
+    internal static bool IsCompositionKey(Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key is not (Avalonia.Input.Key.Enter or Avalonia.Input.Key.Escape) ||
+            e.Source is not Visual source) return false;
+        var input=source as TextBox ?? source.FindAncestorOfType<TextBox>();
+        return input!=null && (WindowsImeSession.Active(input) || input.GetVisualDescendants().OfType<TextPresenter>()
+            .Any(p=>!string.IsNullOrEmpty(p.PreeditText)));
+    }
+
     internal static void ConfigureEditor(TextBox field)
     {
+        WindowsImeSession.Watch(field);
         // Some Wayland keyboards also deliver Escape as an ASCII text event.
         // Leave KeyDown and IME composition cancellation to the focused control.
         field.AddHandler(Avalonia.Input.InputElement.TextInputEvent, (_, e) =>
@@ -31,12 +43,23 @@ public partial class SaveWindow : Window
         // With a selection, End can collapse to its start before an IME commit.
         field.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
         {
+            // The IME receives native messages first. A routed key that reaches
+            // an empty presenter must not insert a newline or close the dialog.
+            if (e.Key is Avalonia.Input.Key.Enter or Avalonia.Input.Key.Escape &&
+                WindowsImeSession.Active(field)) { e.Handled = true; return; }
             if (field.AcceptsReturn || e.Key != Avalonia.Input.Key.End || e.KeyModifiers != Avalonia.Input.KeyModifiers.None ||
                 field.SelectionStart == field.SelectionEnd) return;
             int end = field.Text?.Length ?? 0;
             field.SelectionStart = field.SelectionEnd = field.CaretIndex = end;
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
+
+        // Let the focused IME and TextBox see Enter first. While a candidate
+        // is still pending, don't bubble that key up to a default button.
+        field.KeyDown += (_, e) =>
+        {
+            if (IsCompositionKey(e)) e.Handled = true;
+        };
 
         ConfigureTextMenu(field);
     }
@@ -135,6 +158,7 @@ public partial class SaveWindow : Window
             foreach (var pin in pins.ToArray()) pin.ExitSession();
         };
         AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) => {
+            if (IsCompositionKey(e)) return;
             if (e.Key == Avalonia.Input.Key.F1 && TryCopySaveFailure())
             {
                 e.Handled = true;
@@ -159,6 +183,9 @@ public partial class SaveWindow : Window
                 e.Handled = true;
                 return;
             }
+            // Workbench.ProcessCmdKey leaves editing commands with the note.
+            // In particular, Ctrl+S / Ctrl+P must not export or print a sheet.
+            if (workbench && workbenchNote?.IsKeyboardFocusWithin == true && e.Key != Avalonia.Input.Key.F1) return;
             if (HandleInkShortcut(e) || HandleOutputShortcut(e)) return;
             if (pinExport)
             {
@@ -195,8 +222,7 @@ public partial class SaveWindow : Window
                 ChooseRecording(this, e);
                 return;
             }
-            if (e.Key == Avalonia.Input.Key.I &&
-                e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Alt))
+            if (e.Key == Avalonia.Input.Key.I && DesktopKeys.Command(e, Avalonia.Input.KeyModifiers.Alt))
             {
                 e.Handled = true;
                 OpenProfileImport();
@@ -210,15 +236,14 @@ public partial class SaveWindow : Window
                 else PrintImage(this, e);
                 return;
             }
-            if (PortableLaunch.Managed && e.Key == Avalonia.Input.Key.U &&
-                e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Alt))
+            if (PortableLaunch.Managed && e.Key == Avalonia.Input.Key.U && DesktopKeys.Command(e, Avalonia.Input.KeyModifiers.Alt))
             {
                 e.Handled = true;
                 ShowUpdateSettings();
                 return;
             }
             if (PortableLaunch.Managed && (e.Key == Avalonia.Input.Key.U || e.Key == Avalonia.Input.Key.B) &&
-                e.KeyModifiers == (Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Shift))
+                DesktopKeys.Command(e, Avalonia.Input.KeyModifiers.Shift))
             {
                 e.Handled = true;
                 CheckPortableUpdate(e.Key == Avalonia.Input.Key.B);
@@ -230,8 +255,7 @@ public partial class SaveWindow : Window
                 QuickEditor(this,e);
                 return;
             }
-            if (LocalWindowCast.Supported && e.Key==Avalonia.Input.Key.L &&
-                e.KeyModifiers==(Avalonia.Input.KeyModifiers.Control|Avalonia.Input.KeyModifiers.Shift))
+            if (LocalWindowCast.Supported && e.Key==Avalonia.Input.Key.L && DesktopKeys.Command(e, Avalonia.Input.KeyModifiers.Shift))
             {
                 e.Handled=true;
                 StartLive();
@@ -249,10 +273,12 @@ public partial class SaveWindow : Window
                 ShowGroups();
                 return;
             }
-            if (e.Key == Avalonia.Input.Key.OemComma && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control && GlobalF1.IsVisible)
+            if (e.Key == Avalonia.Input.Key.OemComma && DesktopKeys.Command(e) &&
+                (GlobalF1.IsVisible || waylandShortcutsReady))
             {
                 e.Handled = true;
-                EditBindings(this,e);
+                if (waylandShortcutsReady) ShowPreferences();
+                else EditBindings(this,e);
                 return;
             }
             if (TryLocalShortcut(e)) e.Handled = true;
@@ -462,12 +488,19 @@ public partial class SaveWindow : Window
 
     internal void ListenForActivation(DesktopActivation channel)
     {
-        channel.Listen(action => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+        channel.Listen(action => Avalonia.Threading.Dispatcher.UIThread.Post(async () => {
             if (action == DesktopAction.UnsupportedDocument) RejectDocuments();
             else if (PauseSharedScreen is { } pause) pause();
             else if (action == DesktopAction.Open) RepeatLaunch();
-            else ActivateDesktop(action);
-        }), (files, pin) => Avalonia.Threading.Dispatcher.UIThread.Post(() => OpenDocuments(files, pin)));
+            else
+            {
+                if (action == DesktopAction.Custom) await DismissLaunchNotice();
+                ActivateDesktop(action);
+            }
+        }), (files, pin) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => {
+            await DismissLaunchNotice();
+            OpenDocuments(files, pin);
+        }));
         canReactivate = true;
         if (DesktopCapture.UsesPortal)
         {
@@ -600,7 +633,11 @@ public partial class SaveWindow : Window
         if (capturing || closed) return;
         try
         {
-            if (!CanOpenRecording()) return;
+            var original = source;
+            var location = CurrentReviewAnchor();
+            if (!await CanOpenRecording() || closed || capturing) return;
+            if (original != source || location != CurrentReviewAnchor())
+                throw new IOException("修复期间原截图或位置已变化，请重新选择录屏区域。");
             if (!workbench || DesktopCapture.UsesPortal || CurrentReviewAnchor() is not { Shape: null } anchor)
             {
                 await Capture(record: true);
@@ -667,16 +704,35 @@ public partial class SaveWindow : Window
         pendingSelection = selection;
         bool restore = IsVisible;
         var previousFocus = restore ? FocusManager?.GetFocusedElement() : null;
+        bool workbenchCapture = workbench && !pinExport && !record && horizontal == null &&
+            review == null && fixture == null && select == null;
+        // Workbench.NoOverlay(keepChat:true) hid the board even when F1
+        // came from the page behind both FlyPin windows. Keep that page
+        // as the passive command owner and the return target on cancellation.
+        bool questionCapture = restore && workbenchCapture &&
+            !delayed && !copyOnly && attachment != null && questions is { IsVisible: true };
+        bool keepSource = questionCapture && !IsActive;
+        var sourceFocus = (!restore || keepSource) && workbenchCapture && !delayed &&
+            (attachment == null || questions is { IsVisible: true })
+            ? WindowsSelectionFocus.Remember() : null;
         SKBitmap? refreshedFrame = null;
         SelectionDelivery? delivery = null;
         capturing = true;
         try
         {
             DelayedCapture.Request? request = null;
+            bool trayCapture = restore && workbenchCapture && (attachment == null || questionCapture);
             if (delayed)
             {
                 request = await DelayedCapture.Choose(this, selection.Token);
                 if (request == null || closed) return;
+                // In 1.0.1 cancelling setup keeps the workbench open. Once
+                // setup is accepted NoOverlay hides it even if the timer stops.
+                if (trayCapture)
+                {
+                    restore = !await CanReturnToTray();
+                    trayCapture = false;
+                }
                 Hide();
                 if (!await DelayedCapture.Wait(request.Plan.Seconds, selection.Token) || closed) return;
             }
@@ -684,16 +740,14 @@ public partial class SaveWindow : Window
             var plan = request?.Plan is { Placement: > 0 } custom ? custom : null;
             var sourceArea = plan?.Source(displays,current,ReviewAnchor.CurrentBackend);
             bool multiple = displays.Length > 1 && fixture == null && select == null;
-            bool allowCombined = multiple && !OperatingSystem.IsMacOS() && !record && horizontal == null;
-            bool combined = allowCombined && !DesktopCapture.UsesPortal && review == null && attachment == null &&
+            bool allowCombined = multiple && !record && horizontal == null &&
+                (!OperatingSystem.IsMacOS() || MacPointer.CombinedFrame(displays) != null);
+            bool combined = allowCombined && !OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal && review == null && attachment == null &&
                 (sourceArea == null || !displays.Contains(sourceArea.Value));
             // Workbench.NoOverlay in 1.0.1 leaves the draft in the tray.
             // An explicit Edit action reopens it. Keep the fallback window
             // available where the desktop has no working tray.
-            if (restore && workbench && !pinExport && !record && horizontal == null &&
-                review == null && attachment == null && fixture == null && select == null &&
-                await CanReturnToTray())
-                restore = false;
+            if (trayCapture && await CanReturnToTray()) restore = false;
             if (closed || selection.IsCancellationRequested) return;
             if (IsVisible) Hide();
             while (!closed)
@@ -748,7 +802,8 @@ public partial class SaveWindow : Window
                     refreshed: ordinary && cast == null && !DesktopCapture.UsesPortal ?
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
-                        ? value => snapWindow = value : null, relocation: review?.Relocation)
+                        ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
+                    isRecording: () => selectedAction == RegionAction.Record)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
@@ -765,6 +820,8 @@ public partial class SaveWindow : Window
                     }
                     continue;
                 }
+                if (!exitAfterSelection && !quick && selectedAction is null or RegionAction.Copy)
+                    sourceFocus?.Restore();
                 if (region is PixelRect mediaBox && selectedAction is RegionAction media &&
                     RegionToolbarSettings.RequiresMedia(media))
                 {
@@ -775,19 +832,25 @@ public partial class SaveWindow : Window
                         review != null || record || horizontal != null)
                         throw new IOException("请在单个屏幕的首层截图中选择矩形选区。");
                     var firstFrame = refreshedFrame ?? frame;
+                    var currentRecording = !DesktopCapture.UsesPortal && media == RegionAction.Record && snapWindow != null
+                        ? new WindowsRecordingSelection(new ReviewAnchor(area,size,mediaBox,ReviewAnchor.CurrentBackend) { ActiveWindow = snapWindow },displays)
+                        : null;
                     if (combined)
                     {
-                        var actual = new PixelRect(area.X + mediaBox.X, area.Y + mediaBox.Y, mediaBox.Width, mediaBox.Height);
-                        var monitor = displays.FirstOrDefault(m => m.Intersect(actual) == actual);
+                        PixelRect Pixels(PixelRect m) => OperatingSystem.IsMacOS()
+                            ? MacPointer.DisplayPixels(area,size,m)
+                            : new PixelRect(m.X-area.X,m.Y-area.Y,m.Width,m.Height);
+                        var monitor = displays.FirstOrDefault(m => Pixels(m).Intersect(mediaBox) == mediaBox);
                         if (monitor.Width == 0) throw new IOException("长截图和录屏的选区需要位于同一屏幕。");
-                        var local = new PixelRect(actual.X - monitor.X, actual.Y - monitor.Y, actual.Width, actual.Height);
+                        var sourcePixels = Pixels(monitor);
+                        var local = new PixelRect(mediaBox.X - sourcePixels.X, mediaBox.Y - sourcePixels.Y, mediaBox.Width, mediaBox.Height);
                         using var screenFrame = new SKBitmap();
-                        if (!firstFrame.ExtractSubset(screenFrame, SKRectI.Create(monitor.X-area.X,monitor.Y-area.Y,
-                            monitor.Width,monitor.Height))) throw new IOException("无法读取选区所在屏幕。");
+                        if (!firstFrame.ExtractSubset(screenFrame, SKRectI.Create(sourcePixels.X,sourcePixels.Y,
+                            sourcePixels.Width,sourcePixels.Height))) throw new IOException("无法读取选区所在屏幕。");
                         await CaptureMediaSelection(media, screenFrame, monitor, local, monitor, displays,
-                            new RegionSpace(monitor,monitor.Size,displays,ReviewAnchor.CurrentBackend), selection.Token);
+                            new RegionSpace(monitor,sourcePixels.Size,displays,ReviewAnchor.CurrentBackend), selection.Token,currentRecording);
                     }
-                    else await CaptureMediaSelection(media, firstFrame, area, mediaBox, display, displays, space, selection.Token);
+                    else await CaptureMediaSelection(media, firstFrame, area, mediaBox, display, displays, space, selection.Token,currentRecording);
                     if (!closed && !selection.IsCancellationRequested) completed?.Invoke(media);
                     return;
                 }
@@ -838,7 +901,9 @@ public partial class SaveWindow : Window
                 {
                     if (restore && !IsVisible)
                     {
-                        bool passive = ForegroundFullscreen.KeepFocus();
+                        // Without a usable tray, keep the board reachable
+                        // without activating it above the page or the chat.
+                        bool passive = keepSource || ForegroundFullscreen.KeepFocus();
                         ShowActivated = !passive;
                         try
                         {
@@ -861,15 +926,18 @@ public partial class SaveWindow : Window
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
         RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null,
-        ReviewAnchor? recordingAnchor = null)
+        ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null)
     {
         if (record)
         {
+#if CLASSIC_NATIVE
+            testRepairSelection?.Invoke(frame, area, r);
+#endif
             string folder = CurrentFolder;
             string? encoder = null;
             var path = await RecordingToolbar.Run(this, area, r,
                 Screens.ScreenFromPoint(area.Position)?.Scaling ?? 1, folder, cast, frame, windowsPattern,
-                label => encoder = label, recordingAnchor);
+                label => encoder = label, recordingAnchor, currentRecording);
             if (path == null) Report("已取消录屏。");
             else RecordingSaved(path, encoder);
             return;

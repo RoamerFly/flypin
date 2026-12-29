@@ -57,7 +57,7 @@ public partial class SaveWindow
     internal async Task TranslatePin(PinWindow pin, byte[] png, ArchiveTicket? ticket, int? language)
     {
         using var pixels = SKBitmap.Decode(png) ?? throw new IOException("无法读取贴图快照。");
-        var rect = new PixelRect(pin.Position, PixelSize.FromSize(pin.Bounds.Size, pin.RenderScaling));
+        var rect = new PixelRect(pin.Position, PixelSize.FromSize(pin.Bounds.Size, MacPointer.DesktopScale(pin.RenderScaling)));
         await TranslateSelection(pixels, ticket, rect, pin, language);
     }
 
@@ -66,7 +66,8 @@ public partial class SaveWindow
     private async Task TranslateSelection(SKBitmap image, ArchiveTicket? ticket, PixelRect selection,
         Window? owner = null, int? language = null)
     {
-        var service = LanguageService.Current;
+        var service = await LanguageService.ForRequest();
+        if (closed || owner is { IsVisible:false }) return;
         if (!service.Ready)
         {
             if (!await ConfigureTranslation(owner ?? this) || closed) return;
@@ -76,7 +77,7 @@ public partial class SaveWindow
         if (language.HasValue) service = service with { Language = language.Value };
         var screen = Screens.ScreenFromPoint(selection.Position) ?? Screens.Primary ?? Screens.All.First();
         var work = screen.WorkingArea;
-        double scale = screen.Scaling;
+        double scale = MacPointer.DesktopScale(screen.Scaling);
         using var request = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var stop = new Button { Content = "×", Width = 38, HorizontalContentAlignment = HorizontalAlignment.Center };
         AutomationProperties.SetName(stop, "取消翻译");
@@ -98,6 +99,7 @@ public partial class SaveWindow
         progress.KeyDown += (_, e) => { if (e.Key == Key.Escape) progress.Close(); };
         bool dismissed = false;
         progress.Closed += (_, _) => { dismissed = true; request.Cancel(); };
+        if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(progress);
         progress.Show();
         try
         {
@@ -112,7 +114,7 @@ public partial class SaveWindow
             progress.Hide();
             AddPin(pin);
             ticket?.Save(ArchiveTrigger.Translate, image);
-            Report("译文已置顶。按 Ctrl+C 复制译文，Esc 关闭。");
+            Report($"译文已置顶。按 {DesktopKeys.Label}+C 复制译文，Esc 关闭。");
         }
         catch (OperationCanceledException) { if (!closed && progress.IsVisible) Report("翻译请求超时。"); }
         catch (Exception e)

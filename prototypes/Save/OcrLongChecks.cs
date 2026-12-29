@@ -56,7 +56,7 @@ internal static class OcrLongChecks
             throw new IOException("Long recognition ignored cancellation");
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        if (Directory.EnumerateDirectories(Path.Combine(Portable.Data, "temp"), "ocr-*").Any())
+        if (Directory.EnumerateDirectories(OfflineOcr.TemporaryRoot(), "ocr-*").Any())
             throw new IOException("Temporary long OCR files remain");
         File.AppendAllText(Path.Combine(folder, "summary.txt"), "Blank, cancel and cleanup PASS\n");
         if (errors != 0) throw new IOException($"Long OCR mismatch in {errors} cases");

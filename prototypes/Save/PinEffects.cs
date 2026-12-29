@@ -58,6 +58,9 @@ internal sealed partial class PinWindow
         if (next==effects || bitmap==null) return;
         ShowAdjusted(next.Render(bitmap,inkHidden ? null : marks),bitmap);
         effects = next;
+        // The selected mark and unfinished nodes use source coordinates.
+        // Mirroring or rotating a square need not trigger another layout.
+        if (Editing) preview?.InvalidateVisual();
         UpdateCropMenu();
         ((MenuItem)effectsMenu!.Items[4]!).IsChecked = next.Gray;
         ((MenuItem)effectsMenu.Items[5]!).IsChecked = next.Inverse;

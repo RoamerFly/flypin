@@ -36,6 +36,7 @@ internal sealed class WindowsScrollWheel : IScrollWheel
     private readonly (Target Root, Target Child) initial;
     private readonly object gate = new();
     private bool stopped;
+    private volatile bool disposed;
 
     internal WindowsScrollWheel(PixelPoint center)
     {
@@ -90,7 +91,7 @@ internal sealed class WindowsScrollWheel : IScrollWheel
         if (direction is not (1 or -1)) throw new ArgumentOutOfRangeException(nameof(direction));
         lock (gate)
         {
-            if (stopped) throw new IOException("自动滚动已停止，请重新开启。");
+            if (disposed || stopped) throw new IOException("自动滚动已停止，请重新开启。");
             // Keep failures terminal, even if the original window becomes visible again.
             stopped = true;
             if (Resolve() != initial)
@@ -98,6 +99,7 @@ internal sealed class WindowsScrollWheel : IScrollWheel
             int delta = direction * (horizontal ? 120 : -120);
             nuint wheel = unchecked((uint)(delta << 16));
             nint position = (point.X & 0xffff) | (point.Y << 16);
+            if (disposed) throw new ObjectDisposedException(nameof(WindowsScrollWheel));
             if (SendMessageTimeoutW(initial.Child.Window, horizontal ? HorizontalWheel : VerticalWheel,
                     wheel, position, Block | AbortIfHung | ErrorOnExit, 150, out _) == 0)
                 throw new IOException("目标窗口未响应或不允许滚动，请改用手动滚动。");
@@ -105,8 +107,7 @@ internal sealed class WindowsScrollWheel : IScrollWheel
         }
     }
 
-    public void Dispose()
-    {
-        lock (gate) stopped = true;
-    }
+    // Do not join an in-flight SendMessageTimeoutW from the UI thread.
+    // The driver discards the late response when its token is cancelled.
+    public void Dispose() => disposed = true;
 }

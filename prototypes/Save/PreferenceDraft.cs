@@ -17,7 +17,19 @@ public partial class SaveWindow
         internal bool Global = true, Pause, ToolbarOnRelease = true, OcrCopy;
         internal int Theme = ThemePreference.SystemIndex, History = 100, Regions = 100;
         internal string SaveFolder = "", Model = "", Instructions = "";
-        internal LanguageService Translation = new();
+        private LanguageService translation = new();
+        internal LanguageService Translation
+        {
+            get => translation;
+            set
+            {
+                // An imported provider switch bypasses the service picker.
+                // Consent to save or remove one connection never transfers.
+                if (translation.Custom != value.Custom) RememberTranslation = null;
+                translation = value;
+            }
+        }
+        internal bool? RememberTranslation;
         internal string VisionAddress = "", VisionKey = "";
         internal string[] Keys = [.. ShortcutProfile.Defaults];
         internal ClassicAppearance Look = new();
@@ -91,11 +103,11 @@ public partial class SaveWindow
                 Privacy = SystemOption("privacy", DesktopWindowPrivacy.State),
                 Login = SystemOption("login", LoginStartup.Read),
                 FileMenu = SystemOption("menu", FileManagerIntegration.Read),
-                Documents = OperatingSystem.IsWindows() && SystemOption("documents",
-                    () => (FileManagerIntegration.Documents(null), null)),
+                Documents = SystemOption("documents", FileManagerIntegration.ReadDocuments),
                 OpenPins = Read("打开图片", () => OpenAsPins.Read(Data), false),
                 Updates = Read("检查更新", StartupEnabled, true),
-                Global = host.GlobalF1.IsChecked == true, Pause = host.PauseFullscreen.IsChecked == true,
+                Global = host.waylandShortcutsReady ? host.PortalKeysActive : host.GlobalF1.IsChecked == true,
+                Pause = !host.waylandShortcutsReady && host.PauseFullscreen.IsChecked == true,
                 ToolbarOnRelease = RegionReleasePreference.ShowToolbar(),
                 OcrCopy = Read("识字复制", () => OcrCopyPreference.Read(Data), false),
                 Theme = DesktopTheme.Index, Look = DesktopTheme.Appearance,
@@ -185,7 +197,7 @@ public partial class SaveWindow
                 if (old.Archive != next.Archive) Save("capture-archive.json", _ => next.Archive.Store());
                 if (old.Model != next.Model) Save("question-model.txt", p => Replace(p, Encoding.UTF8.GetBytes(next.Model.Trim())));
                 if (old.Instructions != next.Instructions) Save("question-instructions.txt", p => Replace(p, Encoding.UTF8.GetBytes(next.Instructions.Trim())));
-                if (PortableLaunch.Managed && old.Updates != next.Updates)
+                if (StartupOffersAvailable && old.Updates != next.Updates)
                     Save("update-startup.txt", _ => PortableLaunch.SaveStartupCheck(Data, next.Updates));
                 if (old.History != next.History)
                 {
@@ -204,7 +216,26 @@ public partial class SaveWindow
                 if (unavailable.GetValueOrDefault("documents") == null) Change(old.Documents, next.Documents, enabled => FileManagerIntegration.Documents(enabled));
                 if (unavailable.GetValueOrDefault("privacy") == null) Change(old.Privacy, next.Privacy, enabled => DesktopWindowPrivacy.Set(view, enabled));
                 if (!old.Keys.SequenceEqual(next.Keys))
+                {
+                    var previous = host.bindings;
                     Save(ShortcutProfile.FileName, _ => host.ApplyBindings(next.Keys));
+                    if (host.waylandShortcutsReady)
+                        undo.Push(() => { host.bindings = previous; host.RefreshTrayShortcuts(); });
+                }
+                if (next.RememberTranslation is bool remember)
+                {
+                    // Commit the protected record last. On a vault failure
+                    // restore the old reference along with all other settings.
+                    var service=next.Translation;
+                    string profile=Data, id=remember ? Guid.NewGuid().ToString("N") : "";
+                    Save(QuestionVault.TranslationRef(service.Custom),p=>
+                    {
+                        if (remember) Replace(p,Encoding.UTF8.GetBytes(id));
+                        else File.Delete(p);
+                    });
+                    await Task.Run(()=>QuestionVault.SaveTranslation(profile,service,id));
+                    next.RememberTranslation=null;
+                }
             }
             catch (Exception error)
             {

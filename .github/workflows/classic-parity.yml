@@ -8,7 +8,7 @@ concurrency:
   group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.55'
+  FLYPIN_VERSION: '0.0.71'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,18 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'sample-hex sample-rgb sample-nudge sample-guide controls-text controls-mosaic looks-look looks-help edges-glow edges-edge edges-return'
+            mac: 'picker-detail pin-editor-keys recognition-layout preference-color control-update ordinary-inbox ocr-long-editor clip-banner code-workbench'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'sample-hex sample-rgb sample-nudge sample-guide controls-text controls-mosaic looks-look looks-help edges-glow edges-edge edges-return'
+            mac: 'picker-detail pin-editor-keys recognition-layout preference-color control-update ordinary-inbox ocr-long-editor clip-banner code-workbench'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'sample-hex sample-rgb sample-nudge sample-guide controls-text controls-mosaic looks-look looks-help edges-glow edges-edge edges-return'
-            wayland: 'sample-hex sample-rgb sample-nudge sample-guide controls-text controls-mosaic looks-look looks-help edges-glow edges-edge'
+            portal_keys: true
+            focus: 'classic-save'
+            x11: 'picker-detail pin-editor-keys recognition-layout preference-color control-update ordinary-inbox ocr-long-editor clip-banner code-workbench'
+            wayland: 'picker-detail pin-editor-keys recognition-layout preference-color control-update ordinary-inbox ocr-long-editor clip-banner code-workbench'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -204,6 +206,15 @@ jobs:
             python3 -Bu "$test_script" assets/recorder.html "artifacts/parity/$RID/lesson" "$channel" $LESSON_CASES || failed=1
           fi
           exit "$failed"
+      - name: Exercise configured shortcuts against a private desktop bus
+        if: always() && !cancelled() && runner.os == 'Linux' && matrix.portal_keys
+        timeout-minutes: 4
+        run: |
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -r linux-x64 -c Release --self-contained true \
+            --artifacts-path "$PWD/artifacts/portal-key-check" -p:NuGetAudit=false -p:FlyPinCase=PortalShortcutsCase \
+            "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/DesktopCase.targets" \
+            -o "$PWD/artifacts/portal-shortcuts"
+          /usr/bin/python3 -Bu tests/PickerChecks/shortcut_portal.py "$PWD/artifacts/portal-shortcuts/FlyPin.Save" "$PWD/artifacts/parity/portal-shortcuts"
       - name: Check X11 focus with an external application
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.focus
         env:

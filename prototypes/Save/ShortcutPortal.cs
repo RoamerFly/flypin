@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Tmds.DBus.Protocol;
 
@@ -16,6 +17,7 @@ internal sealed class ShortcutPortal : IAsyncDisposable
     private sealed record Reply(uint Status, Dictionary<string, VariantValue> Values);
     private readonly DBusConnection connection;
     private readonly Dictionary<string, string> commands;
+    private readonly IReadOnlyDictionary<string, string> preferred;
     private readonly List<IDisposable> watches = [];
     private readonly CancellationTokenSource closed = new();
     private readonly object gate = new();
@@ -26,20 +28,50 @@ internal sealed class ShortcutPortal : IAsyncDisposable
     private IReadOnlyDictionary<string, string> bound = new Dictionary<string, string>().AsReadOnly();
     internal IReadOnlyDictionary<string, string> Bound { get { lock (gate) return bound; } }
 
-    private ShortcutPortal(IReadOnlyDictionary<string, string> commands, Action ended)
+    // The XDG shortcuts specification uses XKB key names, even on a native
+    // Wayland desktop. This lookup has no connection to a display or seat.
+    [DllImport("libxkbcommon.so.0",EntryPoint="xkb_keysym_get_name")]
+    private static extern int KeyName(uint key,[Out] byte[] name,nuint capacity);
+
+    internal static string? PreferredTrigger(ShortcutBinding binding)
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        try
+        {
+            uint symbol = binding.Codes.X;
+            if (symbol == 0) return null;
+            var buffer = new byte[96];
+            int size = KeyName(symbol,buffer,(nuint)buffer.Length);
+            if (size <= 0 || size >= buffer.Length) return null;
+            string key = System.Text.Encoding.ASCII.GetString(buffer,0,size);
+            if (key.StartsWith("0x",StringComparison.Ordinal) || key == "NoSymbol") return null;
+            return ((binding.Mods & 2) != 0 ? "CTRL+" : "") +
+                ((binding.Mods & 1) != 0 ? "ALT+" : "") +
+                ((binding.Mods & 4) != 0 ? "SHIFT+" : "") +
+                ((binding.Mods & 8) != 0 ? "LOGO+" : "") + key;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or InvalidDataException)
+        {
+            return null; // The user can still assign this action in the system dialog.
+        }
+    }
+
+    private ShortcutPortal(IReadOnlyDictionary<string, string> commands,
+        IReadOnlyDictionary<string, string> preferred, Action ended)
     {
         this.commands = new(commands, StringComparer.Ordinal);
+        this.preferred = preferred;
         this.ended = ended;
         connection = new DBusConnection(DBusAddress.Session ?? throw new IOException("未找到桌面会话。"));
     }
 
     internal static async Task<ShortcutPortal> Bind(Window owner, IReadOnlyDictionary<string, string> commands,
         Action<string> activated, Action<IReadOnlyDictionary<string, string>> changed,
-        Action ended, CancellationToken cancel)
+        Action ended, CancellationToken cancel, IReadOnlyDictionary<string, string> preferred)
     {
         cancel.ThrowIfCancellationRequested();
         if (commands.Count == 0) throw new IOException("请先选择需要绑定的快捷键。");
-        var portal = new ShortcutPortal(commands, ended);
+        var portal = new ShortcutPortal(commands, preferred, ended);
         try
         {
             await portal.Start(owner, activated, changed, cancel);
@@ -136,9 +168,12 @@ internal sealed class ShortcutPortal : IAsyncDisposable
             {
                 writer.WriteStructureStart();
                 writer.WriteString(id);
-                writer.WriteDictionary(new Dictionary<string, VariantValue> {
+                var properties = new Dictionary<string, VariantValue> {
                     ["description"] = VariantValue.String(description)
-                });
+                };
+                if (preferred.TryGetValue(id,out string? trigger))
+                    properties["preferred_trigger"] = VariantValue.String(trigger);
+                writer.WriteDictionary(properties);
             }
             writer.WriteArrayEnd(start);
             writer.WriteString(parent!);

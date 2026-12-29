@@ -54,7 +54,7 @@ public partial class SaveWindow
         finally { pastingPins = false; }
     }
 
-    private async Task PinBatch(string[] paths, int requested, bool notify = false)
+    private async Task PinBatch(string[] paths, int requested, bool notify = false, bool handoff = false)
     {
         // Check the entire selection before opening any windows, both for the
         // picker and for file-manager activation.
@@ -62,9 +62,11 @@ public partial class SaveWindow
         if (closed) return;
         if (PinInputBusy) throw new IOException("当前正在处理其他操作，请稍后再贴图。");
         var unreadable = paths.Except(images,FolderComparer).FirstOrDefault();
-        if (images.Length == 0) throw new IOException("没有可读取的本地图片，请重新选择。" + Path.GetFileName(unreadable));
+        if (images.Length == 0) throw new IOException(handoff && requested == 1 ? "无法打开这张图片。" :
+            "没有可读取的本地图片，请重新选择。" + Path.GetFileName(unreadable));
         var (added,failure) = await ExpandImages(images);
         if (closed || requested == added) return;
+        if (handoff && requested == 1 && added == 0) throw new IOException("无法打开这张图片。");
         string message = $"已置顶 {added} 张图片。";
         if (paths.Length > added)
             message += $"\n有 {paths.Length-added} 个文件无法读取。\n" + (failure ?? Path.GetFileName(unreadable));

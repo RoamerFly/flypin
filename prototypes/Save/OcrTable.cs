@@ -6,6 +6,8 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Styling;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using SkiaSharp;
@@ -64,7 +66,8 @@ internal sealed partial class OcrWindow
 internal sealed partial class OcrTableWindow : Window
 {
     private readonly Dictionary<CellRange, TextBox> fields = new();
-    private readonly Grid grid = new();
+    private readonly Grid grid = new() { Name = "recognizedCells" };
+    private readonly TranslateTransform rowNumbers = new(), columnNames = new(), corner = new();
     private TableResult table;
     private readonly Stack<CellRange> undo = new(), redo = new();
     private readonly Button merge = new() { Content = "合并" };
@@ -103,9 +106,30 @@ internal sealed partial class OcrTableWindow : Window
         MinWidth = 430;
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Avalonia.Automation.AutomationProperties.SetName(grid,"识别到的表格");
+        grid.Bind(Panel.BackgroundProperty,grid.GetResourceObservable("FlyPinNight"));
+        grid.Styles.Add(new Style(s => s.OfType<TextBox>()) { Setters = {
+            new Setter(TextBox.BorderBrushProperty,new DynamicResourceExtension("FlyPinEdge")),
+            new Setter(TextBox.BackgroundProperty,new DynamicResourceExtension("FlyPinField")),
+            new Setter(TextBox.ForegroundProperty,new DynamicResourceExtension("FlyPinLight"))
+        } });
+        grid.Styles.Add(new Style(s => s.OfType<TextBox>().Class("selectedCell")) { Setters = {
+            new Setter(TextBox.BackgroundProperty,new DynamicResourceExtension("FlyPinMint")),
+            new Setter(TextBox.ForegroundProperty,new DynamicResourceExtension("FlyPinNight"))
+        } });
         if (!loadAtOpen) LoadCells(result);
         var panel = new Grid { Margin = new Thickness(10), RowDefinitions = new("*,Auto") };
         var scroll = new ScrollViewer { Content = grid, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
+        scroll.Bind(ScrollViewer.BackgroundProperty,scroll.GetResourceObservable("FlyPinNight"));
+        scroll.ScrollChanged += (_,_) =>
+        {
+            // The scroll presenter measures with infinite width. Give star
+            // columns the visible width and let MinWidth handle wider tables.
+            if (scroll.Viewport.Width > 0 && double.IsFinite(scroll.Viewport.Width))
+                grid.Width = scroll.Viewport.Width;
+            rowNumbers.X = corner.X = scroll.Offset.X;
+            columnNames.Y = corner.Y = scroll.Offset.Y;
+        };
         var actions = new WrapPanel { Name = "ocrBar", Margin = new Thickness(5,0), HorizontalAlignment = HorizontalAlignment.Left };
         var left = new Button { Name = "ocrLeft", Content = "左转 90° 重识", Width = 126, IsVisible = reload != null };
         var right = new Button { Name = "ocrRight", Content = "右转 90° 重识", Width = 126, IsVisible = reload != null };
@@ -124,7 +148,15 @@ internal sealed partial class OcrTableWindow : Window
                 if (!lifetime.IsCancellationRequested) LoadCells(found);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception ex) { retry.IsVisible = true; notice.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                if (lifetime.IsCancellationRequested) return;
+                // A failed turn cannot leave the previous orientation as the
+                // apparent output of the new pass, available for export.
+                ClearCells();
+                retry.IsVisible = true;
+                notice.Text = ex.Message;
+            }
             finally
             {
                 actions.IsEnabled = grid.IsEnabled = true;
@@ -215,21 +247,56 @@ internal sealed partial class OcrTableWindow : Window
     private CellRange CopyArea() => explicitSelection ? selection :
         new CellRange(0, 0, table.Rows[0].Length, table.Rows.Length);
 
-    private void LoadCells(TableResult result)
+    private void ClearCells()
     {
-        if (result.Rows.Length == 0 || result.Rows[0].Length == 0) throw new InvalidDataException("未识别到表格。");
+        explicitSelection = false;
+        selection = anchor = default;
+        selected.Content = "复制表格";
+        merge.IsEnabled = split.IsEnabled = undoLayout.IsEnabled = redoLayout.IsEnabled = false;
+        grid.MinWidth = 0;
         grid.Children.Clear();
         grid.ColumnDefinitions.Clear();
         grid.RowDefinitions.Clear();
         fields.Clear();
         undo.Clear();
         redo.Clear();
+    }
+
+    private void Header(int row, int column, string value)
+    {
+        var label = new TextBlock { Text = value, Padding = new Thickness(5,0),
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var box = new Border { Child = label, BorderThickness = new Thickness(0,0,1,1),
+            ZIndex = row == 0 && column == 0 ? 2 : 1,
+            RenderTransform = row != 0 ? rowNumbers : column != 0 ? columnNames : corner };
+        box.Bind(Border.BackgroundProperty,box.GetResourceObservable("FlyPinPanel"));
+        box.Bind(Border.BorderBrushProperty,box.GetResourceObservable("FlyPinEdge"));
+        label.Bind(TextBlock.ForegroundProperty,label.GetResourceObservable("FlyPinLight"));
+        Grid.SetRow(box,row);
+        Grid.SetColumn(box,column);
+        grid.Children.Add(box);
+    }
+
+    private void LoadCells(TableResult result)
+    {
+        if (result.Rows.Length == 0 || result.Rows[0].Length == 0) throw new InvalidDataException("未识别到表格。");
+        ClearCells();
         table = result;
+        // Headers are view-only. All CellRange coordinates, spans and values
+        // stay zero-based so headers never enter a clipboard or workbook.
+        grid.MinWidth = 52 + 72d * result.Rows[0].Length;
+        grid.ColumnDefinitions.Add(new ColumnDefinition(52,GridUnitType.Pixel));
+        grid.RowDefinitions.Add(new RowDefinition(25,GridUnitType.Pixel));
+        Header(0,0,"");
         for (int x = 0; x < result.Rows[0].Length; x++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition(158, GridUnitType.Pixel));
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition(1,GridUnitType.Star) { MinWidth = 72 });
+            Header(0,x+1,$"列 {x+1}");
+        }
         for (int y = 0; y < result.Rows.Length; y++)
         {
-            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto) { MinHeight = 46 });
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto) { MinHeight = 32, MaxHeight = 360 });
+            Header(y+1,0,(y+1).ToString());
             for (int x = 0; x < result.Rows[y].Length; x++)
             {
                 var range = result.Merges.FirstOrDefault(m => m.Contains(x, y));
@@ -238,9 +305,7 @@ internal sealed partial class OcrTableWindow : Window
                 AddCell(range, result.Rows[y][x]);
             }
         }
-        Select(fields.Keys.First(), false);
-        explicitSelection = false;
-        selected.Content = "复制表格";
+        anchor = selection = fields.Keys.First();
         notice.Text = "表格识别 · 双击编辑，右键编辑多行文字";
     }
 
@@ -284,12 +349,14 @@ internal sealed partial class OcrTableWindow : Window
     {
         var field = new TextBox {
             Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, IsReadOnly = range.Width > 1 || range.Height > 1,
-            MinHeight = 46, Padding = new Thickness(8), CornerRadius = new CornerRadius(0),
+            MinHeight = 32, MaxHeight = 360 * range.Height, Padding = new Thickness(5,3), CornerRadius = new CornerRadius(0),
+            BorderThickness = new Thickness(0,0,1,1),
             VerticalContentAlignment = VerticalAlignment.Center
         };
         fields.Add(range, field);
-        Grid.SetColumn(field, range.X);
-        Grid.SetRow(field, range.Y);
+        Grid.SetColumn(field, range.X + 1);
+        Grid.SetRow(field, range.Y + 1);
+        Avalonia.Automation.AutomationProperties.SetName(field,$"第 {range.Y+1} 行，列 {range.X+1}");
         Grid.SetColumnSpan(field, range.Width);
         Grid.SetRowSpan(field, range.Height);
         CellRange Current() => new(range.X, range.Y, Grid.GetColumnSpan(field), Grid.GetRowSpan(field));
@@ -365,6 +432,7 @@ internal sealed partial class OcrTableWindow : Window
         fields.Remove(before);
         fields.Add(after, field);
         field.IsReadOnly = !splitting;
+        field.MaxHeight = 360 * after.Height;
         Grid.SetColumnSpan(field, after.Width);
         Grid.SetRowSpan(field, after.Height);
         for (int y = area.Top; y < area.Bottom; y++)
@@ -509,10 +577,7 @@ internal sealed partial class OcrTableWindow : Window
                 if (m.IntersectsWith(selection)) selection = CellRange.Union(m, selection);
         } while (selection != prior);
         foreach (var (cell, field) in fields)
-        {
-            field.Foreground = Brushes.Black;
-            field.Background = selection.Contains(cell) ? Brush.Parse("#D5F0E9") : Brushes.White;
-        }
+            field.Classes.Set("selectedCell",selection.Contains(cell));
         UpdateActions();
     }
 

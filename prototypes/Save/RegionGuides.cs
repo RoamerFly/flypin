@@ -6,22 +6,27 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
-    private static readonly Pen GuideLine = new(0xD550F5CDu, 1, DashStyle.Dash);
+    // SelectionGuides uses Aurora.Mint with alpha 213 for the dashed
+    // extensions and the opaque theme colour for the magnifier.
+    private static readonly Pen DayGuide = new(0xD514684Fu, 1, DashStyle.Dash);
+    private static readonly Pen NightGuide = new(0xD57CEEC0u, 1, DashStyle.Dash);
     private static readonly Pen ThirdLine = new(0xDEFFFFFFu, 1, DashStyle.Dash);
     // Dot uses a zero-length stroke with flat caps on Skia. Explicit
     // one-pixel dashes match the visible dotted cross in the old overlay.
     private static readonly Pen CrosshairLine = new(0xEBFFFFFFu, 1, new DashStyle([1d,1d],0));
-    private static readonly Pen LensBorder = new(0xFF50F5CDu, 1);
+    private static readonly Pen DayLens = new(0xFF14684Fu, 1);
+    private static readonly Pen NightLens = new(0xFF7CEEC0u, 1);
 
     private void DrawGuides(DrawingContext context, Rect area)
     {
         bool active = guides.GuideMode == 1 || guides.GuideMode == 0 && showAltGuides;
         if (!active && !magnify) return;
-        if (area.Width <= 0 || area.Height <= 0) return;
+        if (area.Width <= 0 || area.Height <= 0 || !hasPointer || !area.Contains(cursor)) return;
         using var clip = context.PushClip(area);
         if (active && (guides.GuideEdges || guides.GuideCenter || guides.GuideThirds))
         {
             var box = GuideSelection(area);
+            var line = Dark ? NightGuide : DayGuide;
             if (box.Width > 0 && box.Height > 0)
             {
                 if (guides.GuideEdges)
@@ -30,13 +35,13 @@ internal sealed partial class RegionPicker
                     {
                         double x = i == 0 ? box.Left : box.Right;
                         double y = i == 0 ? box.Top : box.Bottom;
-                        context.DrawLine(GuideLine, new(x, area.Top), new(x, box.Top));
-                        context.DrawLine(GuideLine, new(x, box.Bottom), new(x, area.Bottom));
-                        context.DrawLine(GuideLine, new(area.Left, y), new(box.Left, y));
-                        context.DrawLine(GuideLine, new(box.Right, y), new(area.Right, y));
+                        context.DrawLine(line, new(x, area.Top), new(x, box.Top));
+                        context.DrawLine(line, new(x, box.Bottom), new(x, area.Bottom));
+                        context.DrawLine(line, new(area.Left, y), new(box.Left, y));
+                        context.DrawLine(line, new(box.Right, y), new(area.Right, y));
                     }
                 }
-                if (guides.GuideCenter) DrawCross(GuideLine, box.Center);
+                if (guides.GuideCenter) DrawCross(line, box.Center);
                 if (guides.GuideThirds && box.Width >= 3 && box.Height >= 3)
                 {
                     for (int i = 1; i <= 2; i++)
@@ -50,8 +55,7 @@ internal sealed partial class RegionPicker
             }
         }
 
-        if (!hasPointer || !area.Contains(cursor) ||
-            Child is { IsVisible: true } bar && bar.Bounds.Contains(cursor)) return;
+        if (Child is { IsVisible: true } bar && bar.Bounds.Contains(cursor)) return;
         var monitor = MonitorBounds(area,byPointer:true).Intersect(area);
         if (!monitor.Contains(cursor)) return;
         using var clipped = context.PushClip(monitor);
@@ -125,7 +129,8 @@ internal sealed partial class RegionPicker
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None }))
             context.DrawImage(image, source, destination);
         double edge = Math.Max(1, cell - 1);
-        context.DrawRectangle(null, LensBorder, new Rect(cx + .5, cy + .5, edge, edge));
-        context.DrawRectangle(null, LensBorder, new Rect(lens.X + .5, lens.Y + .5, side - 1, side - 1));
+        var border = Dark ? NightLens : DayLens;
+        context.DrawRectangle(null, border, new Rect(cx + .5, cy + .5, edge, edge));
+        context.DrawRectangle(null, border, new Rect(lens.X + .5, lens.Y + .5, side - 1, side - 1));
     }
 }

@@ -34,23 +34,28 @@ internal static class DesktopTheme
     {
         Setters = { new Setter(Visual.OpacityProperty, 0.86d) }
     };
-    // Keep already-open FlyPin menus on the same Aurora palette as the window.
+    // Context menus and the selector's MenuFlyout presenters both derive
+    // from MenuBase. The popup keeps the same palette as its owner.
     private static readonly Styles MenuColors =
     [
-        new Style(x => x.OfType<ContextMenu>()) { Setters =
+        new Style(x => x.Is<MenuBase>()) { Setters =
         {
-            new Setter(ContextMenu.BackgroundProperty, new DynamicResourceExtension("FlyPinPanel")),
-            new Setter(ContextMenu.BorderBrushProperty, new DynamicResourceExtension("FlyPinEdge"))
+            new Setter(MenuBase.BackgroundProperty, new DynamicResourceExtension("FlyPinPanel")),
+            new Setter(MenuBase.BorderBrushProperty, new DynamicResourceExtension("FlyPinEdge"))
         } },
-        new Style(x => x.OfType<ContextMenu>().Descendant().OfType<MenuItem>()) { Setters =
+        new Style(x => x.Is<MenuBase>().Descendant().OfType<Separator>()) { Setters =
+        {
+            new Setter(Separator.BackgroundProperty, new DynamicResourceExtension("FlyPinEdge"))
+        } },
+        new Style(x => x.Is<MenuBase>().Descendant().OfType<MenuItem>()) { Setters =
         {
             new Setter(MenuItem.ForegroundProperty, new DynamicResourceExtension("FlyPinLight"))
         } },
-        new Style(x => x.OfType<ContextMenu>().Descendant().OfType<MenuItem>().Class(":disabled")) { Setters =
+        new Style(x => x.Is<MenuBase>().Descendant().OfType<MenuItem>().Class(":disabled")) { Setters =
         {
             new Setter(MenuItem.ForegroundProperty, new DynamicResourceExtension("FlyPinMuted"))
         } },
-        new Style(x => x.OfType<ContextMenu>().Descendant().OfType<MenuItem>().Class(":pointerover")) { Setters =
+        new Style(x => x.Is<MenuBase>().Descendant().OfType<MenuItem>().Class(":pointerover")) { Setters =
         {
             new Setter(MenuItem.BackgroundProperty, new DynamicResourceExtension("FlyPinMenuHover"))
         } }
@@ -116,6 +121,7 @@ internal static class DesktopTheme
         app.Resources.ThemeDictionaries[ThemeVariant.Light] = light;
         app.Resources.ThemeDictionaries[ThemeVariant.Dark] = dark;
         if (!app.Styles.Contains(MenuColors)) app.Styles.Add(MenuColors);
+        WindowsCaptionTheme.Initialize();
 
         try { appearance = ClassicAppearance.Read(Portable.Data); }
         catch (Exception) { appearance = new(); }

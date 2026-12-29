@@ -67,7 +67,14 @@ internal sealed class ScrollDriver : IDisposable
                 : OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal ? new X11ScrollWheel(point)
                 : throw new IOException("当前桌面不支持主动滚动，请手动滚动。");
         }
-        wheel.Step(horizontal, direction);
+        if (wheel is WindowsScrollWheel windows)
+        {
+            // LongWindow.ScrollOnce runs off the UI thread. A target that has
+            // stopped pumping messages must not stall the pause/close controls.
+            await Task.Run(() => windows.Step(horizontal,direction),token);
+            token.ThrowIfCancellationRequested();
+        }
+        else wheel.Step(horizontal, direction);
         sent = true;
     }
 

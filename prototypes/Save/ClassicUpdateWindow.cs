@@ -13,9 +13,32 @@ namespace FlyPin.Desktop;
 // Version checks, downloads and the final restart are separate user actions.
 // A local catalog has no transfer delegate. The host must revalidate its
 // package and the reviewed version before asking to restart.
+internal enum UpdateOrigin { ManagedInbox, LocalPackage, LinkedCatalog }
+
 internal sealed record UpdatePreview(string Version, string Minimum, string Notes, string Instructions,
     string Asset, long Bytes, UpdateAction Action,
-    Func<string?, string?, IProgress<long>, CancellationToken, Task<string>>? Download);
+    Func<string?, string?, IProgress<long>, CancellationToken, Task<string>>? Download,
+    UpdateOrigin Origin = UpdateOrigin.ManagedInbox, string? Format = null)
+{
+    internal static UpdatePreview Create(PackageCatalog catalog, PackageCatalog.Selection item, string root,
+        Func<string?, string?, IProgress<long>, CancellationToken, Task<string>>? download = null)
+    {
+        var action = item.Action;
+        if (action == UpdateAction.Stage && item.IsDesktop && FlyPin.Core.RuntimeRepair.WindowsRuntimeMissing(root))
+            action = UpdateAction.FullMigration;
+        string instructions = action switch
+        {
+            UpdateAction.FullMigration when item.IsDesktop => item.Format == "zip"
+                ? "请备份 env/data，将完整便携 ZIP 解压到新目录。用新版迁移资料，保留原目录。"
+                : "请备份 env/data，退出 FlyPin 后运行完整安装包。安装时选择原目录，保留用户资料。",
+            UpdateAction.Stage when download == null => "已核对本地签名清单。继续后会核对完整包并再次确认重启。",
+            _ => OfflinePackage.Describe(item)
+        };
+        return new(catalog.Version.ToString(), catalog.MinimumVersion.ToString(), catalog.Notes,
+            instructions, item.Asset, item.Length, action, download,
+            download == null ? UpdateOrigin.ManagedInbox : UpdateOrigin.LinkedCatalog, item.Format);
+    }
+}
 
 internal sealed class ClassicUpdateWindow : Window
 {
@@ -25,13 +48,18 @@ internal sealed class ClassicUpdateWindow : Window
     private readonly ComboBox formats = new() { MinWidth = 88 };
     private readonly ProgressBar progress = new() { Height = 6, IsVisible = false };
     private readonly Button primary = new() { Content = "检查版本", MinWidth = 132, IsDefault = true };
-    private readonly Button close = new() { Content = "关闭", MinWidth = 84 };
-    private readonly Button skip = new() { Content = "跳过此版本", IsVisible = false };
+    private readonly Button close = new() { Content = "关闭", Width = 100 };
+    private readonly Button skip = new() { Content = "跳过此版本", Width = 120, IsVisible = false };
+    private readonly Grid address = new() { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
+#if CLASSIC_NATIVE
+    internal Func<CancellationToken, Task<string?>>? PickDownloadFolder { get; init; }
+#endif
     private readonly Button offline = new() { Content = "离线更新…" };
     private readonly Func<string, string, CancellationToken, Task<UpdatePreview?>> check;
     private readonly Action<string> skipVersion;
     private readonly Action<string> failed;
     private readonly bool fromSettings;
+    private readonly bool ordinaryLocal;
     private readonly string? inbox;
     private readonly string version = typeof(SaveWindow).Assembly.GetName().Version!.ToString(3);
     private readonly string initial;
@@ -45,20 +73,25 @@ internal sealed class ClassicUpdateWindow : Window
 
     internal ClassicUpdateWindow(ComponentInstallation installation, string? managedInbox, bool settings,
         string history, Func<string, string, CancellationToken, Task<UpdatePreview?>> read,
-        Action<string> skipAction, Action<string> failure, Func<Window, Task> showOffline)
+        Action<string> skipAction, Action<string> failure, Func<Window, Task> showOffline,
+        bool ordinaryLocal = false, UpdatePreview? startupOffer = null)
     {
         inbox = managedInbox;
+        this.ordinaryLocal = ordinaryLocal;
         fromSettings = settings;
         check = read;
         skipVersion = skipAction;
         failed = failure;
         Width = 540;
-        Height = 330;
+        Height = 330 + 41;
         Title = "FlyPin 更新";
-        CanResize = ShowInTaskbar = false;
+        CanResize = CanMaximize = CanMinimize = ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        DesktopTheme.StyleDialog(this);
-        initial = installation.Label + "\n" + (inbox == null
+        ClassicCaptureFields.Apply(this);
+        string localFolder = OperatingSystem.IsWindows() ? "程序目录 incoming" : Path.Combine(Portable.Data, "incoming");
+        initial = installation.Label + "\n" + (ordinaryLocal
+            ? $"手动检查默认读取{localFolder} 中的签名清单和完整包。粘贴的清单链接仅用于本次检查。"
+            : inbox == null
             ? "粘贴签名清单链接，点击“检查版本”后读取。也可以使用完整离线包。"
             : "优先检查已导入的本地更新。粘贴签名清单链接后，可手动检查其他版本。")
             + (history.Length == 0 ? "" : "\n\n" + history);
@@ -66,25 +99,48 @@ internal sealed class ClassicUpdateWindow : Window
         AutomationProperties.SetName(notes, "更新内容");
         AutomationProperties.SetName(formats, "更新包格式");
         AutomationProperties.SetName(progress, "下载进度");
-        ScrollViewer.SetVerticalScrollBarVisibility(notes, ScrollBarVisibility.Auto);
         SaveWindow.ConfigureEditor(link);
         SaveWindow.ConfigureEditor(notes);
-        formats.ItemsSource = installation.UpdateFormats;
-        formats.SelectedIndex = 0;
+        // Manual checks reopen independently of a dismissed startup notice.
+        // A ZIP-only Mac catalog must still work with DMG first in the list.
+        string[] choices = ordinaryLocal && installation.UpdateFormats.Length > 1
+            ? ["自动", .. installation.UpdateFormats] : installation.UpdateFormats;
+        formats.ItemsSource = choices;
+        formats.SelectedIndex = Math.Max(0, Array.IndexOf(choices, startupOffer?.Format));
         formats.IsVisible = installation.UpdateFormats.Length > 1;
-        var heading = new TextBlock { Text = "版本更新", FontSize = 18, FontWeight = FontWeight.SemiBold };
-        var address = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { link, formats } };
+        address.Children.Add(link);
+        address.Children.Add(formats);
         Grid.SetColumn(formats, 1);
+        state.VerticalAlignment = VerticalAlignment.Center;
+        state.Margin = new Thickness(3, 0);
+        notes.Margin = new Thickness(3);
+        notes.CornerRadius = link.CornerRadius = new CornerRadius(10);
+        notes.Padding = new Thickness(9, 6);
+        ScrollViewer.SetVerticalScrollBarVisibility(notes, ScrollBarVisibility.Visible);
+        progress.Height = 24;
+        progress.Margin = new Thickness(3, 0);
+        progress.VerticalAlignment = VerticalAlignment.Center;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Spacing = 8, Children = { offline, skip, close, primary } };
-        primary.Classes.Add("accent");
-        var layout = new Grid { Margin = new Thickness(16, 10, 16, 12), RowDefinitions = new("Auto,Auto,Auto,*,Auto,Auto"), RowSpacing = 7 };
-        foreach (var control in new Control[] { heading, address, state, notes, progress, buttons })
+            Spacing = 6, Margin = new Thickness(3, 0), Children = { offline, skip, close, primary } };
+        foreach (var button in new[] { offline, skip, close, primary })
         {
-            Grid.SetRow(control, layout.Children.Count);
-            layout.Children.Add(control);
+            button.Height = 34;
+            button.CornerRadius = new CornerRadius(11);
+            button.VerticalAlignment = button.VerticalContentAlignment = VerticalAlignment.Center;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.Padding = new Thickness(8, 3);
+            button.Bind(Button.BackgroundProperty, button.GetResourceObservable(button == primary ? "FlyPinMint" : "FlyPinPanel"));
+            button.Bind(Button.ForegroundProperty, button.GetResourceObservable(button == primary ? "FlyPinAccentText" : "FlyPinLight"));
+            button.Bind(Button.BorderBrushProperty, button.GetResourceObservable(button == primary ? "FlyPinMint" : "FlyPinEdge"));
         }
-        Content = layout;
+        var body = new Grid { Margin = new Thickness(16, 5, 16, 12), RowDefinitions = new("Auto,48,*,30,42") };
+        foreach (var control in new Control[] { address, state, notes, progress, buttons })
+        {
+            Grid.SetRow(control, body.Children.Count);
+            body.Children.Add(control);
+        }
+        Grid.SetRow(body, 1);
+        Content = new Grid { RowDefinitions = new("41,*"), Children = { SaveWindow.ClassicTitleStrip("版本更新"), body } };
         link.TextChanging += (_, _) => Reset();
         formats.SelectionChanged += (_, _) => Reset();
         primary.Click += async (_, _) => await Next();
@@ -100,6 +156,12 @@ internal sealed class ClassicUpdateWindow : Window
             if (running != null || closed) return;
             try
             {
+                if (offer != null)
+                {
+                    Reset();
+                    link.Focus();
+                    return;
+                }
                 await showOffline(this);
                 if (inbox != null && !closed && string.IsNullOrWhiteSpace(link.Text)) await Check();
             }
@@ -115,7 +177,7 @@ internal sealed class ClassicUpdateWindow : Window
         Closed += (_, _) => { closed = true; running?.Cancel(); };
         Opened += async (_, _) =>
         {
-            if (inbox != null) await Check();
+            if (inbox != null || ordinaryLocal) await Check(startupOffer);
             else link.Focus();
         };
         Reset();
@@ -135,6 +197,9 @@ internal sealed class ClassicUpdateWindow : Window
         if (running != null || closed) return;
         offer = null;
         destination = completed = null;
+        address.IsVisible = true;
+        offline.Content = "离线更新…";
+        progress.IsVisible = false;
         notes.Text = initial;
         state.Text = $"当前版本 {version}";
         primary.Content = "检查版本";
@@ -146,7 +211,7 @@ internal sealed class ClassicUpdateWindow : Window
     {
         bool idle = running == null;
         link.IsEnabled = formats.IsEnabled = offline.IsEnabled = skip.IsEnabled = idle;
-        primary.IsEnabled = idle && (inbox != null || !string.IsNullOrWhiteSpace(link.Text));
+        primary.IsEnabled = idle && (inbox != null || ordinaryLocal || !string.IsNullOrWhiteSpace(link.Text));
         if (idle) { close.Content = "关闭"; close.IsEnabled = true; }
     }
 
@@ -177,7 +242,7 @@ internal sealed class ClassicUpdateWindow : Window
         finally
         {
             running = null;
-            progress.IsVisible = false;
+            progress.IsVisible = completed != null;
             if (!closed)
             {
                 Refresh();
@@ -186,17 +251,20 @@ internal sealed class ClassicUpdateWindow : Window
         }
     }
 
-    private Task Check()
+    private Task Check(UpdatePreview? startupOffer = null)
     {
         if (running != null || closed) return Task.CompletedTask;
         Reset();
         return Run("检查", async token =>
         {
             if (formats.SelectedItem is not string format) throw new IOException("请选择更新包格式。");
-            state.Text = "正在检查更新…";
+            string source = link.Text?.Trim() ?? "";
+            bool local = startupOffer != null ? startupOffer.Origin == UpdateOrigin.LocalPackage :
+                ordinaryLocal && source.Length == 0;
+            state.Text = local ? "正在检查本地更新…" : "正在检查更新…";
             primary.Content = "重新检查";
             progress.IsVisible = progress.IsIndeterminate = true;
-            var result = await check(link.Text?.Trim() ?? "", format, token);
+            var result = startupOffer ?? await check(source, format == "自动" ? "" : format, token);
             token.ThrowIfCancellationRequested();
             if (closed) return;
             if (result == null)
@@ -204,24 +272,39 @@ internal sealed class ClassicUpdateWindow : Window
                 state.Text = "暂未发现可用的本地更新。";
                 return;
             }
-            notes.Text = result.Notes + "\n\n" + result.Asset + "　" + Size(result.Bytes) + "\n" + result.Instructions;
+            // A startup preview has no text in the address field. Its origin
+            // tells us whether the entire local package was verified.
+            local = result.Origin == UpdateOrigin.LocalPackage;
+            string instruction = CanStage(result) && result.Download != null
+                ? "下载并校验完成后，可选择安装并重启。关闭窗口会保留已下载的更新。"
+                : result.Instructions;
+            notes.Text = result.Notes + "\n\n" + result.Asset + "　" + Size(result.Bytes) + "\n" + instruction;
             notes.CaretIndex = 0;
             if (result.Action is UpdateAction.Current or UpdateAction.Skip)
             {
-                state.Text = result.Action == UpdateAction.Current ? $"已是最新版（{version}）。" : $"已跳过版本 {result.Version}。";
+                state.Text = local ? $"本地没有高于当前版本 {version} 的更新。" :
+                    result.Action == UpdateAction.Current ? $"已是最新版（{version}）。" : $"已跳过版本 {result.Version}。";
                 return;
             }
-            state.Text = result.Action == UpdateAction.FullMigration
-                ? $"更新至 {result.Version} 需要至少 {result.Minimum}，请使用完整包迁移。"
+            state.Text = local ? $"当前版本 {version}    ·    本地候选 {result.Version}（完整包已校验）" :
+                result.Action == UpdateAction.FullMigration
+                ? System.Version.TryParse(result.Minimum, out var minimum) && minimum > System.Version.Parse(version)
+                    ? $"更新至 {result.Version} 需要至少 {result.Minimum}，请使用完整包迁移。"
+                    : $"新版 {result.Version} 需要更新运行组件，请下载完整包。"
                 : $"当前版本 {version}    ·    可更新至 {result.Version}";
             offer = result;
-            skip.IsVisible = inbox != null;
-            if (result.Download != null)
+            address.IsVisible = false;
+            offline.Content = "更改来源…";
+            skip.IsVisible = inbox != null || ordinaryLocal;
+            if (local) primary.Content = "重新检查";
+            else if (result.Download != null)
                 primary.Content = result.Action == UpdateAction.FullMigration ? "下载完整包…" : "下载更新";
             else if (CanStage(result)) ShowRestart();
             else
             {
                 offer = null;
+                address.IsVisible = true;
+                offline.Content = "离线更新…";
                 skip.IsVisible = false;
                 primary.Content = "重新检查";
             }
@@ -237,6 +320,9 @@ internal sealed class ClassicUpdateWindow : Window
 
     private async Task<string?> PickFolder(CancellationToken token)
     {
+#if CLASSIC_NATIVE
+        if (PickDownloadFolder != null) return await PickDownloadFolder(token);
+#endif
         const string title = "选择更新包保存目录";
         if (DesktopCapture.UsesPortal)
         {
@@ -253,7 +339,7 @@ internal sealed class ClassicUpdateWindow : Window
     private async Task Next()
     {
         if (running != null || closed) return;
-        if (offer is not { } review) { await Check(); return; }
+        if (offer is not { } review || review.Origin == UpdateOrigin.LocalPackage) { await Check(); return; }
         if (CanStage(review) && (review.Download == null || completed != null))
         {
             AcceptedVersion = review.Version;
@@ -298,12 +384,13 @@ internal sealed class ClassicUpdateWindow : Window
             // DownloadAsync only returns after publishing the verified file.
             // A cancellation racing with that point must not hide the saved path.
             completed = saved;
+            progress.Value = progress.Maximum;
             skip.IsVisible = false;
             if (staged)
             {
                 ImportedVersion = review.Version;
-                state.Text = "更新校验通过，确认安装后将重启 FlyPin。";
-                ShowRestart();
+                state.Text = "更新校验通过。安装后 FlyPin 将重新启动。";
+                primary.Content = fromSettings ? "应用设置并安装" : "安装并重启";
             }
             else
             {

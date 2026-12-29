@@ -42,7 +42,8 @@ internal sealed partial class LanguageWindow
         originalView.Click += (_, _) => ShowPreview(true);
         translatedView.Click += (_, _) => ShowPreview(false);
         expandView.Click += (_, _) => ExpandPreview(result.IsVisible);
-        ToolTip.SetTip(saveOverlay, "按原始分辨率另存译文覆盖图为 PNG    Ctrl+S");
+        DesktopKeys.AddMacCommand(this, saveOverlay, Key.S);
+        ToolTip.SetTip(saveOverlay, $"按原始分辨率另存译文覆盖图为 PNG    {DesktopKeys.Label}+S");
         ToolTip.SetTip(copyImage, "复制译文覆盖图");
         saveOverlay.Click += async (_, _) => await SaveTranslation(PickTranslation);
         return contentArea;

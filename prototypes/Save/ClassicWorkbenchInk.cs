@@ -324,7 +324,7 @@ public partial class SaveWindow
         else
         {
             if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift),
-                BoardScale)) { ClearGesture(); RefreshBoardButtons(); return; }
+                BoardScale, pixelEndpoints:true)) { ClearGesture(); RefreshBoardButtons(); return; }
             if (e.ClickCount == 2 && ink.Selected >= 0 && ink.Marks[ink.Selected].Label is { } label &&
                 ink.Marks[ink.Selected].Tool is PinTool.Text or PinTool.Watermark)
             {
@@ -345,7 +345,7 @@ public partial class SaveWindow
     {
         if (board == null || !board.Active || ToSource(e.GetPosition(PreviewArea),true) is not { } p) return;
         if (board.DrawingPath) board.PreviewNode(p);
-        else if (drawingPointer != e.Pointer || !board.Move(p)) return;
+        else if (drawingPointer != e.Pointer || !board.Move(p,e.KeyModifiers.HasFlag(KeyModifiers.Shift))) return;
         DrawGesture();
         e.Handled = true;
     }
@@ -356,7 +356,7 @@ public partial class SaveWindow
         var pos = ToSource(e.GetPosition(PreviewArea),true);
         drawingPointer = null;
         e.Pointer.Capture(null);
-        if (board != null && pos is MarkPoint point) CommitBoard(board.End(point));
+        if (board != null && pos is MarkPoint point) CommitBoard(board.End(point,e.KeyModifiers.HasFlag(KeyModifiers.Shift)));
         else ClearGesture();
         e.Handled = true;
     }
@@ -421,6 +421,10 @@ public partial class SaveWindow
         {
             if (drawingPointer != e.Pointer) return;
             drawingPointer = null; board?.Cancel(); ClearGesture(); RefreshBoardButtons();
+        };
+        Deactivated += (_,_) =>
+        {
+            if (drawingPointer?.Captured == PreviewArea) drawingPointer.Capture(null);
         };
         AddHandler(KeyDownEvent,BoardKey,RoutingStrategies.Tunnel);
         Button Add(string name, Action action)

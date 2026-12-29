@@ -27,10 +27,13 @@ internal static partial class DesktopCapture
     }
 
     internal static async Task<List<PixelRect>> ReadControls(SnapWindow window,CancellationToken token,
+        int timeoutMs = 900) => (await ProbeControls(window,token,timeoutMs)).Boxes;
+
+    internal static async Task<(List<PixelRect> Boxes,bool Denied)> ProbeControls(SnapWindow window,CancellationToken token,
         int timeoutMs = 900)
     {
         token.ThrowIfCancellationRequested();
-        if (OperatingSystem.IsWindows() && !SameSnapWindow(window)) return [];
+        if (OperatingSystem.IsWindows() && !SameSnapWindow(window)) return ([],false);
         var exe = Environment.ProcessPath ?? throw new IOException();
         var start = new ProcessStartInfo(exe) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
@@ -62,13 +65,15 @@ internal static partial class DesktopCapture
             await worker.StandardOutput.BaseStream.CopyToAsync(data,timeout.Token);
             await worker.WaitForExitAsync(timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
-            if ((OperatingSystem.IsWindows() && !SameSnapWindow(window)) || worker.ExitCode!=0 || data.Length%16!=0 || data.Length>16*SnapBox.Limit) return [];
+            bool denied=OperatingSystem.IsWindows() && worker.ExitCode==RestrictedControlsExit;
+            if ((OperatingSystem.IsWindows() && !SameSnapWindow(window)) || (worker.ExitCode!=0 && !denied) ||
+                data.Length%16!=0 || data.Length>16*SnapBox.Limit) return ([],false);
             data.Position = 0;
             using var reader = new BinaryReader(data);
             var controls = new List<PixelRect>();
             while (data.Position<data.Length)
                 controls.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32()));
-            return controls;
+            return (controls,denied);
         }
         catch (IOException) when (timeout.IsCancellationRequested)
         {

@@ -29,7 +29,11 @@ public partial class SaveWindow
 
     private bool TryCloseToTray(WindowClosingEventArgs e)
     {
-        if (!ShouldHideWorkbench(e.IsProgrammatic, e.CloseReason, tray is { IsVisible: true })) return false;
+        bool hasTray = tray is { IsVisible: true };
+#if CLASSIC_NATIVE
+        hasTray = testCaptureTray ?? hasTray;
+#endif
+        if (!ShouldHideWorkbench(e.IsProgrammatic, e.CloseReason, hasTray)) return false;
 
         e.Cancel = true;
         if (!OperatingSystem.IsLinux()) Hide();

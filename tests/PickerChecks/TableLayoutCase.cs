@@ -62,7 +62,7 @@ public partial class SaveWindow
                     if (actual.Rows[y][x]!=expected[y][x])
                         throw new IOException($"{label} {(char)('A'+x)}{y+1} expected "+
                             JsonSerializer.Serialize(expected[y][x])+" got "+JsonSerializer.Serialize(actual.Rows[y][x]));
-            Check(!Directory.EnumerateFileSystemEntries(Path.Combine(Portable.Data,"temp"),"ocr-*").Any(),
+            Check(!Directory.EnumerateFileSystemEntries(OfflineOcr.TemporaryRoot(),"ocr-*").Any(),
                 label+(part=="merged"
                     ? " 25 positions, six exact spans, three header levels and three literal lines in C4"
                     : " nine positions, NEW YORK in B2, empty B3, 240 in C3 and no merges")+

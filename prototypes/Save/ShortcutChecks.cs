@@ -20,7 +20,8 @@ internal static class ShortcutChecks
             ShortcutBinding.Parse("F8")!.Value.Codes != (0x77u,0x64u,0xffc5u) ||
             ShortcutBinding.Parse("Ctrl+F12")!.Value.Codes != (123u,111u,0xffc9u))
             throw new IOException("Shortcut mapping changed");
-        foreach (var chord in new[] { "Ctrl+","Shift+Shift+F2","Ctrl+1+2","Ctrl+F31","Alt","B" })
+        foreach (var chord in new[] { "Ctrl+","Shift+Shift+F2","Ctrl+1+2","Ctrl+F31","Alt",
+            "Ctrl+ShiftKey" })
         {
             try { ShortcutBinding.Parse(chord); throw new IOException("Accepted invalid shortcut "+chord); }
             catch (InvalidDataException) { }

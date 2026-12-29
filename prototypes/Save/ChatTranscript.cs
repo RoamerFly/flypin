@@ -207,6 +207,7 @@ public sealed class ChatTranscript : ScrollViewer
         }
         var body = new SelectableTextBlock { Text=text, TextWrapping=TextWrapping.Wrap, MinHeight=19,
             Margin=new Thickness(0,0,0,15) };
+        SaveWindow.ConfigureResultMenu(body);
         body.Bind(TextBlock.ForegroundProperty,body.GetResourceObservable("FlyPinLight"));
         Avalonia.Automation.AutomationProperties.SetName(body,caption);
         panel.Children.Add(new ScrollViewer { Content=body, MaxHeight=540,

@@ -8,6 +8,7 @@ public static class FileAction
     public const string WindowsLabel = "用 FlyPin 置顶图片";
     public const string PreviousWindowsLabel = "使用 FlyPin 打开图片";
     public const string DesktopName = "app.flypin.desktop.open-image.desktop";
+    public const string DocumentsName = "app.flypin.desktop.open-document.desktop";
 
     public static string Windows(string path, bool pin = false)
     {
@@ -19,7 +20,7 @@ public static class FileAction
         return "\"" + path + "\"" + (pin ? " --pin-file" : "") + " \"%1\"";
     }
 
-    public static string Linux(string path, bool legacy = false, bool pin = false)
+    private static string LinuxEntry(string path, string title, string options)
     {
         if (string.IsNullOrEmpty(path) || !path.StartsWith('/') || path.Contains('=') || path.Any(char.IsControl))
             throw new IOException("当前程序路径不适用于文件管理器，请使用固定的完整路径。");
@@ -27,10 +28,15 @@ public static class FileAction
         // parser. A literal percent must survive desktop field expansion.
         var quoted = path.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("$", "\\$")
             .Replace("`", "\\`").Replace("%", "%%").Replace("\\", "\\\\");
-        return "[Desktop Entry]\nType=Application\nName=FlyPin" + (pin ? " · 置顶图片" : "") +
-            "\nNoDisplay=true\nTerminal=false\nExec=\"" + quoted + "\"" + (pin ? " --pin-file" : "") +
-            (legacy ? " %f\n" : " %F\n") +
+        return "[Desktop Entry]\nType=Application\nName=FlyPin" + title +
+            "\nNoDisplay=true\nTerminal=false\nExec=\"" + quoted + "\"" + options + "\n";
+    }
+
+    public static string LinuxDocuments(string path) =>
+        LinuxEntry(path, "", " %F") + "MimeType=application/x-flypin;video/mp4;video/webm;\n";
+
+    public static string Linux(string path, bool legacy = false, bool pin = false) =>
+        LinuxEntry(path, pin ? " · 置顶图片" : "", (pin ? " --pin-file" : "") + (legacy ? " %f" : " %F")) +
             "MimeType=image/png;image/jpeg;image/webp;image/bmp;image/gif;image/tiff;" +
             (legacy ? "" : "image/vnd.microsoft.icon;image/x-icon;") + "\n";
-    }
 }

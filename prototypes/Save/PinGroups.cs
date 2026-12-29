@@ -93,7 +93,7 @@ internal sealed partial class PinWindow
             groupsItem.Items.Add(target);
         }
         groupsItem.Items.Add(new Separator());
-        var manage = new MenuItem { Header = "管理贴图组…", InputGesture = new KeyGesture(Key.G,KeyModifiers.Control) };
+        var manage = new MenuItem { Header = "管理贴图组…", InputGesture = new KeyGesture(Key.G,DesktopKeys.Primary) };
         manage.Click += (_,_) => ManageGroups?.Invoke();
         groupsItem.Items.Add(manage);
     }

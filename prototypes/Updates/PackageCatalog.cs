@@ -130,6 +130,16 @@ public sealed class PackageCatalog
     public Selection Select(string rid, string format, Version installed, Version? skipped = null) =>
         Select(rid, format, installed, desktop: false, skipped: skipped);
 
+    // A startup check can accept several formats for the same installation.
+    // Keep the installation's order and still use the normal product checks.
+    internal Selection SelectPreferred(string rid, IReadOnlyList<string> formats, Version installed)
+    {
+        foreach (var format in formats)
+            if (entries.ContainsKey((rid, format)))
+                return Select(rid, format, installed, desktop: rid == "win-x64");
+        throw new InvalidDataException("没有匹配当前架构和安装方式的更新包。");
+    }
+
     public Selection Select(string rid, string format, Version installed, bool desktop, Version? skipped = null)
     {
         if (!entries.TryGetValue((rid, format), out var item))

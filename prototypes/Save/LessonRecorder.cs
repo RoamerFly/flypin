@@ -39,7 +39,8 @@ public partial class SaveWindow
             using var file = await StorageProvider.TryGetFileFromPathAsync(page);
             if (file == null || !await Launcher.LaunchFileAsync(file))
                 throw new IOException("请用 Edge 或 Chrome 打开 " + page);
-            Report("请在浏览器选择要分享的标签页。结束后下载 WebM 文件，按 Ctrl+Shift+J 剪辑或转成 MP4。");
+            var shortcut = OperatingSystem.IsMacOS() ? "⌘+Shift+J" : "Ctrl+Shift+J";
+            Report($"请在浏览器选择要分享的标签页。结束后下载 WebM 文件，按 {shortcut} 剪辑或转成 MP4。");
         }
         catch (Exception error) { Report(error.Message); }
         finally { openingRecorder = false; }

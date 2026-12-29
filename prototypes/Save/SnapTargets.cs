@@ -11,13 +11,15 @@ internal sealed partial class SnapTargets
     private readonly Dictionary<int,List<PixelRect>> controls = [];
     private readonly FlyPin.Core.PixelTransform map;
     private int pendingRoot = -1;
+    private int? timedOutRoot;
+    private int? deniedRoot;
     private CancellationTokenSource? pending;
     internal bool Elements { get; set; }
     internal bool VisualOnly { get; }
     private string? controlNotice;
     internal string Mode => VisualOnly
         ? Elements ? "图像识别：内框" : "图像识别：外框"
-        : Elements ? controlNotice ?? "元素吸附" : "整窗";
+        : Elements ? controlNotice ?? (deniedRoot!=null ? "此窗口限制控件访问，使用窗口和图像边缘" : "元素吸附") : "整窗";
 
     internal SnapTargets(IEnumerable<SnapBox> native, PixelRect area, PixelSize frame, bool elements,
         Dictionary<int,SnapWindow>? windows = null)
@@ -73,6 +75,8 @@ internal sealed partial class SnapTargets
 
     internal void CancelControls()
     {
+        timedOutRoot = null;
+        deniedRoot = null;
         pendingRoot = -1;
         pending?.Cancel();
         pending = null;
@@ -84,6 +88,9 @@ internal sealed partial class SnapTargets
         if (windows.Count == 0 || controlNotice != null ||
             OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("NO_AT_BRIDGE") == "1") return;
         int root = Elements ? Match(point).Client : -1;
+        if (timedOutRoot == root || deniedRoot == root) return;
+        timedOutRoot = null;
+        deniedRoot = null;
         if (pendingRoot == root) return;
         CancelControls();
         if (!windows.TryGetValue(root,out var window) || controls.ContainsKey(root)) return;
@@ -93,10 +100,24 @@ internal sealed partial class SnapTargets
         try
         {
             await Task.Delay(65,token);
-            var result = await Task.Run(() => DesktopCapture.ReadControls(window,token),token);
+            var result = await Task.Run(() => DesktopCapture.ProbeControls(window,token),token);
             if (token.IsCancellationRequested || !Elements) return;
-            CacheControls(root,result);
+            CacheControls(root,result.Boxes);
             if (controls[root].Count>0) refresh();
+            else if (result.Denied)
+            {
+                // Only this hover is restricted. Leaving the window or F2
+                // allows a new query without discarding other windows' data.
+                controls.Remove(root);
+                deniedRoot=root;
+                refresh();
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            // A temporary provider timeout is not an empty control tree.
+            // Retry on re-entry or F2, never repeatedly during the same hover.
+            timedOutRoot = root;
         }
         catch (Exception)
         {

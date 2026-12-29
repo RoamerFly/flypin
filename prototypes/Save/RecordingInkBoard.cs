@@ -348,12 +348,12 @@ internal sealed partial class RecordingInkBoard : Window
     private Point PositionOf(PointerEventArgs e)
     {
         var p = e.GetPosition(board);
-        return new Point(Math.Clamp(p.X, 0, size.Width), Math.Clamp(p.Y, 0, size.Height));
+        return new Point(Math.Clamp(Math.Floor(p.X), 0, size.Width - 1), Math.Clamp(Math.Floor(p.Y), 0, size.Height - 1));
     }
 
     private void Start(object? sender, PointerPressedEventArgs e)
     {
-        if (pointer != null || !e.GetCurrentPoint(board).Properties.IsLeftButtonPressed) return;
+        if (pointer != null || (overlay.Width > 0 && !drawing) || !e.GetCurrentPoint(board).Properties.IsLeftButtonPressed) return;
         if (nextClick is bool secondary)
         {
             e.Handled = true;
@@ -362,15 +362,26 @@ internal sealed partial class RecordingInkBoard : Window
                 secondary, null);
             return;
         }
+        var position = PositionOf(e);
+        if (tool == PinTool.Number)
+        {
+            // Like 1.0.1, the badge belongs to the press location and
+            // time. Holding or moving the pointer must not defer it.
+            var at = new MarkPoint((float)position.X, (float)position.Y);
+            AddStroke([at,at]);
+            e.Handled = true;
+            return;
+        }
         pointer = e.Pointer;
-        points.Add(PositionOf(e));
+        points.Add(position);
         pointer.Capture(board);
+        draft.InvalidateVisual();
         e.Handled = true;
     }
 
     private void Move(object? sender, PointerEventArgs e)
     {
-        if (pointer != e.Pointer || tool == PinTool.Number) return;
+        if (pointer != e.Pointer) return;
         var point = PositionOf(e);
         if (point == points[^1]) return;
         if (points.Count > 1 && (tool != PinTool.Pen || points.Count == 65536)) points[^1] = point;
@@ -398,7 +409,8 @@ internal sealed partial class RecordingInkBoard : Window
         if (tool == PinTool.Number)
         {
             int sequence = marks.Count(m => m.Tool == PinTool.Number) + 1;
-            mark = mark with { Label = new PinLabel(PinLabel.Sequence(sequence, 0), 12 + thickness * 2, 0, 0, 0, 100) };
+            int radius = overlay.Width > 0 ? 14 : 12 + thickness * 2;
+            mark = mark with { Label = new PinLabel(PinLabel.Sequence(sequence, 0), radius, 0, 0, 0, 100) };
         }
         Commit([.. marks, mark]);
     }
@@ -425,30 +437,47 @@ internal sealed partial class RecordingInkBoard : Window
                     radius / 5), at, radius, radius);
             }
             var path = owner.points;
-            if (path.Count < 2) return;
+            if (path.Count == 0) return;
             var brush = new SolidColorBrush(Color.FromUInt32(owner.color));
-            var pen = new Pen(brush, owner.thickness) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            var box = new Rect(path[0], path[^1]).Normalize();
+            if (path.Count == 1)
+            {
+                if (owner.tool == PinTool.Pen)
+                    context.DrawEllipse(brush,null,path[0],owner.thickness / 2d,owner.thickness / 2d);
+                return;
+            }
+            var pen = new Pen(brush, owner.thickness);
+            var half = new Vector(.5,.5);
+            var box = new Rect(path[0] + half, path[^1] + half).Normalize();
             if (owner.tool == PinTool.Box) context.DrawRectangle(null, pen, box);
             else if (owner.tool == PinTool.Ellipse) context.DrawEllipse(null, pen, box.Center, box.Width / 2, box.Height / 2);
+            else if (owner.tool == PinTool.Arrow)
+            {
+                // The live stroke is visible to the desktop recorder too.
+                // Share the exported solid cap and flat shaft geometry.
+                var end = path[^1] + half;
+                if (path[0] == path[^1]) return;
+                var arrow = PinMark.Arrow(path[0] + half,end,owner.thickness,0);
+                if (arrow.Shaft) context.DrawLine(pen,arrow.From,arrow.To);
+                var head = new StreamGeometry();
+                using (var line = head.Open())
+                {
+                    line.BeginFigure(end - arrow.Head + arrow.Side,true);
+                    line.LineTo(end);
+                    line.LineTo(end - arrow.Head - arrow.Side);
+                    line.EndFigure(true);
+                }
+                context.DrawGeometry(brush,null,head);
+            }
             else
             {
+                pen.LineCap = PenLineCap.Round;
+                pen.LineJoin = PenLineJoin.Round;
                 var shape = new StreamGeometry();
                 using (var line = shape.Open())
                 {
                     line.BeginFigure(path[0], false);
                     for (int i = 1; i < path.Count; i++) line.LineTo(path[i]);
                     line.EndFigure(false);
-                    if (owner.tool == PinTool.Arrow)
-                    {
-                        var delta = new Vector(path[^1].X - path[0].X, path[^1].Y - path[0].Y);
-                        var head = delta * Math.Min(.55, 4 * owner.thickness / Math.Max(1, delta.Length));
-                        var side = new Vector(-head.Y, head.X) * .45;
-                        line.BeginFigure(path[^1] - head + side, false);
-                        line.LineTo(path[^1]);
-                        line.LineTo(path[^1] - head - side);
-                        line.EndFigure(false);
-                    }
                 }
                 context.DrawGeometry(null, pen, shape);
             }

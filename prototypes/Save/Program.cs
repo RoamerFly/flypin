@@ -86,6 +86,10 @@ internal class Program : Application
         }
         Startup.Start();
 #endif
+        // 1.0.1 used this exact argument for login. A duplicate login launch
+        // must not surface an existing workbench or open a document.
+        bool trayLogin = LoginStartup.IsTrayLaunch(args);
+        if (trayLogin) args = [];
         var action = Command(args);
         var documents = DesktopActivation.DocumentArguments(args, out bool pin);
 #if FLYPIN_DIAGNOSTICS
@@ -100,6 +104,7 @@ internal class Program : Application
 #endif
         if (channel is { IsOwner: false })
         {
+            if (trayLogin) return 0;
             if (documents != null) return channel.ForwardDocuments(documents, pin).GetAwaiter().GetResult();
             if (action == DesktopAction.Open && args.Length > 0)
             {

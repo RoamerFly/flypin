@@ -9,6 +9,8 @@ internal sealed class RecordingClock(TimeProvider time)
     private long? started;
     private int frames, segments;
 
+    internal int SealedCount => segments;
+    internal int SealedFrames => frames;
     internal void Reset()
     {
         if (started.HasValue) throw new InvalidOperationException("请先暂停录制。");

@@ -20,15 +20,15 @@ internal sealed partial class PinWindow
             var item = new MenuItem { Header = title };
             item.InputGesture = new KeyGesture(mode switch {
                 PinOutput.Original => Key.O, PinOutput.Layers => Key.E, _ => Key.S
-            },mode == PinOutput.View ? KeyModifiers.Control : KeyModifiers.Control|KeyModifiers.Alt);
+            },mode == PinOutput.View ? DesktopKeys.Primary : DesktopKeys.Primary|KeyModifiers.Alt);
             item.Click += (_,_) => ExportPin?.Invoke(this,mode);
             return item;
         }
         menu.Add(Output("当前图像另存为…", PinOutput.View));
-        var quick = new MenuItem { Header = "快速保存", InputGesture = new KeyGesture(Key.S,KeyModifiers.Control|KeyModifiers.Shift) };
+        var quick = new MenuItem { Header = "快速保存", InputGesture = new KeyGesture(Key.S,DesktopKeys.Primary|KeyModifiers.Shift) };
         quick.Click += (_,_) => QuickPin?.Invoke(this);
         more.Items.Add(quick);
-        var print = new MenuItem { Header = "打印…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
+        var print = new MenuItem { Header = "打印…", InputGesture = new KeyGesture(Key.P, DesktopKeys.Primary) };
         print.Click += (_,_) => SessionOwner?.PrintPin(this);
         more.Items.Add(print);
         more.Items.Add(pass);
@@ -182,7 +182,7 @@ public partial class SaveWindow
         GlobalF1.IsVisible = PauseFullscreen.IsVisible = false;
         CancelExport.IsVisible = true;
         Save.ContextMenu = null;
-        ToolTip.SetTip(Save,"Ctrl+S 保存，Esc 取消");
+        ToolTip.SetTip(Save,$"{DesktopKeys.Label}+S 保存，Esc 取消");
         Stem.Text = mode == PinOutput.Layers ? title+"_"+DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") : title;
         if (mode == PinOutput.Layers)
         {

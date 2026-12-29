@@ -49,7 +49,10 @@ internal sealed partial class RegionPicker
         // Portal captures do not authorize desktop pointer movement. Keep an
         // exact source-pixel cursor until the next physical mouse movement.
         var physical = physicalBounds;
-        bool local = physical == null || DesktopCapture.UsesPortal;
+        // A single Retina point may contain several source pixels. Quartz
+        // cannot represent the pixel step with an integer desktop warp.
+        bool local = physical == null || DesktopCapture.UsesPortal ||
+            OperatingSystem.IsMacOS() && physical.Value.Size != selectionSize;
         var size = local ? selectionSize : physical!.Value.Size;
         var point = SamplePoint(area, size);
         var next = NudgePoint(point,size,key);

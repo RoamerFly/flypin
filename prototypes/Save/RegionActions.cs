@@ -87,12 +87,7 @@ internal sealed partial class RegionPicker
             (KeyModifiers.Control, Key.P) => RegionAction.Print,
             (KeyModifiers.Control, Key.T) => RegionAction.Pin,
             (KeyModifiers.Shift, Key.C) => RegionAction.Ocr,
-            (KeyModifiers.None, Key.P) => RegionAction.Pin,
-            (KeyModifiers.None, Key.O) => RegionAction.Ocr,
-            (KeyModifiers.None, Key.T) => RegionAction.Translate,
-            (KeyModifiers.None, Key.Q) => RegionAction.Ask,
             (KeyModifiers.None, Key.L) => RegionAction.Scroll,
-            (KeyModifiers.Shift, Key.L) => RegionAction.ScrollHorizontal,
             (KeyModifiers.None, Key.G) => RegionAction.Record,
             _ => null
         };
@@ -131,13 +126,19 @@ internal sealed partial class RegionPicker
         _ => true
     };
 
+    // CaptureInk.RefreshInkTools counts all four named tools, even if
+    // customized into the More menu or hidden. Ask is primary, not checked.
+    private bool SelectedInkAction(RegionAction kind) => inkMode && ink != null &&
+        (kind == RegionAction.Annotate
+            ? ink.Tool is not (PinTool.Box or PinTool.Arrow or PinTool.Pen or PinTool.Erase)
+            : ActionTool(kind) == ink.Tool);
+
     private void HighlightTools()
     {
         if (moreButton?.Content is Avalonia.Controls.Shapes.Path dots) dots.Stroke = InkForeground;
-        bool direct = inkMode && ink != null && toolButtons.Keys.Any(k => ActionTool(k) == ink.Tool);
         foreach (var (kind,button) in toolButtons)
         {
-            bool selected = kind == RegionAction.Ask || kind == RegionAction.Annotate && inkMode && !direct || (inkMode && ink != null && ActionTool(kind) == ink.Tool);
+            bool selected = kind == RegionAction.Ask || SelectedInkAction(kind);
             button.IsEnabled = Enabled(kind);
             button.Background = IconTint(Dark,selected,0);
             button.Foreground = selected ? InkAccent : InkForeground;
@@ -147,7 +148,7 @@ internal sealed partial class RegionPicker
 
     // SoftButton.CenterGlyph in 1.0.1 paints only the inset rounded tint.
     // Keep the whole 34 px cell clickable, including its transparent padding.
-    private static IBrush IconTint(bool dark, bool selected, float amount)
+    internal static IBrush IconTint(bool dark, bool selected, float amount)
     {
         if (!selected && amount <= .01f) return Brushes.Transparent;
         var tint = Color.Parse(selected ? dark ? "#275951" : "#D0E0DB" : dark ? "#102E30" : "#EAF4EF");
@@ -157,7 +158,9 @@ internal sealed partial class RegionPicker
         return new SolidColorBrush(Color.FromRgb(Mix(tint.R,mint.R),Mix(tint.G,mint.G),Mix(tint.B,mint.B)));
     }
 
-    private void StyleIcon(Button button)
+    private void StyleIcon(Button button) => StyleCenterGlyph(button,() => Dark);
+
+    internal static void StyleCenterGlyph(Button button,Func<bool> dark)
     {
         button.Opacity = 1; // This template animates its inset, not the glyph.
         var fill = new Border { UseLayoutRounding=false, CornerRadius=new(9), IsHitTestVisible=false };
@@ -167,7 +170,7 @@ internal sealed partial class RegionPicker
         void Paint()
         {
             fill.Margin = down ? new(1.5,2.5,1.5,1.5) : new(1.5,1.5,1.5,2.5);
-            fill.Background = IconTint(Dark,button.Background != Brushes.Transparent,amount);
+            fill.Background = IconTint(dark(),button.Background != Brushes.Transparent,amount);
         }
         void Transition()
         {
@@ -221,13 +224,16 @@ internal sealed partial class RegionPicker
                 HorizontalContentAlignment=Avalonia.Layout.HorizontalAlignment.Center,
                 VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Center,
                 Background=Brushes.Transparent, BorderThickness=new(0) };
+            if (owner.ContentTemplate != null) content.ContentTemplate = owner.ContentTemplate;
             content.Bind(ContentPresenter.ContentProperty,owner.GetObservable(ContentControl.ContentProperty));
             Paint();
             return new Grid { Background=Brushes.Transparent,UseLayoutRounding=false,Children={fill,content} };
         });
     }
 
-    private Control ActionIcon(RegionAction? kind)
+    private Control ActionIcon(RegionAction? kind) => CenterGlyph(kind,InkForeground);
+
+    internal static Avalonia.Controls.Shapes.Path CenterGlyph(RegionAction? kind,IBrush foreground)
     {
         string path = kind switch
         {
@@ -264,7 +270,7 @@ internal sealed partial class RegionPicker
         return new Avalonia.Controls.Shapes.Path
         {
             Data = StreamGeometry.Parse(path), Width = 22, Height = 22, Stretch = Stretch.None,
-            Stroke = InkForeground, StrokeThickness = scan ? 1.5 : kind switch {
+            Stroke = foreground, StrokeThickness = scan ? 1.5 : kind switch {
                 null => 2, RegionAction.Pen or RegionAction.Refresh => 1,
                 RegionAction.Annotate or RegionAction.Cancel or RegionAction.Erase => 1.36,
                 RegionAction.Undo or RegionAction.Copy or RegionAction.Pin => 1.27, _ => 1.15 },
@@ -378,22 +384,22 @@ internal sealed partial class RegionPicker
             string keys = kind switch
             {
                 RegionAction.Copy => mod + "+C", RegionAction.Pin => mod + "+T",
-                RegionAction.Ocr => "Shift+C", RegionAction.Translate => "T", RegionAction.Ask => "Q",
+                RegionAction.Ocr => "Shift+C",
                 RegionAction.Undo => mod + "+Z", RegionAction.Save => mod + "+S",
-                RegionAction.Scroll => "L", RegionAction.ScrollHorizontal => "Shift+L", RegionAction.Record => "G",
+                RegionAction.Scroll => "L", RegionAction.Record => "G",
                 RegionAction.Print => mod + "+P", RegionAction.QuickSave => mod + "+Shift+S",
                 RegionAction.Refresh => "F5", RegionAction.Cancel => "Esc", _ => ""
             };
             string hint = ToolbarCaption(kind,label,keys);
             if (entry.Place == RegionButtonPlace.More)
             {
-                var item = new MenuItem { Header = label + "    " + keys };
+                var item = new MenuItem { Header = label };
                 AutomationProperties.SetName(item, label);
                 ToolTip.SetTip(item, hint);
                 menu.Opening += (_, _) =>
                 {
                     item.IsEnabled = Enabled(kind);
-                    bool selected = inkMode && ink != null && ActionTool(kind) == ink.Tool;
+                    bool selected = SelectedInkAction(kind);
                     item.ToggleType = selected ? MenuItemToggleType.CheckBox : MenuItemToggleType.None;
                     item.IsChecked = selected;
                 };
@@ -406,6 +412,14 @@ internal sealed partial class RegionPicker
                 if (kind == RegionAction.Refresh && frameControls != null)
                 {
                     bool holding = false;
+                    // Handle keyboard and accessibility activation too. During a
+                    // pointer gesture only release should freeze the new frame.
+                    button.ClickMode = ClickMode.Press;
+                    button.Click += (_, e) =>
+                    {
+                        e.Handled = true;
+                        if (!holding && !frameControls.Busy) ChooseAction(kind);
+                    };
                     button.AddHandler(PointerPressedEvent, (_, e) =>
                     {
                         if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
@@ -444,11 +458,15 @@ internal sealed partial class RegionPicker
             more.Add(toggle);
         }
         more.Add(new Separator());
-        if (frameControls != null)
+        if ((Browsing ? browser!.Root.frameControls : frameControls) is { } cursorControls)
         {
             var cursorOption = new MenuItem { Header = "在截图中显示鼠标指针", ToggleType = MenuItemToggleType.CheckBox };
-            menu.Opening += (_,_) => cursorOption.IsChecked = frameControls.IncludesCursor;
-            cursorOption.Click += (_,_) => frameControls.ToggleCursor();
+            menu.Opening += (_,_) =>
+            {
+                cursorOption.IsEnabled = !Browsing;
+                cursorOption.IsChecked = cursorControls.IncludesCursor;
+            };
+            cursorOption.Click += (_,_) => { if (!Browsing) cursorControls.ToggleCursor(); };
             more.Add(cursorOption);
         }
         var customize = new MenuItem { Header = "自定义工具栏…" };
@@ -466,6 +484,7 @@ internal sealed partial class RegionPicker
         moreButton = AddButton(null, "更多", "更多");
         menu.Opening += (_, _) => ClearCaption();
         moreButton.Flyout = menu;
+        moreButton.ContextFlyout = menu;
         buttons.AddDividers();
         var bar = new Border { Child = buttons, UseLayoutRounding = false, CornerRadius = new(12),
             Cursor = new Cursor(StandardCursorType.Hand) };

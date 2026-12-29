@@ -11,11 +11,20 @@ internal sealed class ScrollPointer : IDisposable
     private bool horizontal;
     private PixelPoint position;
     private SKBitmap? image;
+    private readonly bool finalCanvas;
+    private nint sourceCursor, ownedCursor;
+    [DllImport("user32")] private static extern nint CopyIcon(nint icon);
+    [DllImport("user32")] private static extern bool DestroyIcon(nint icon);
 
 #if CLASSIC_NATIVE
     internal static Func<PixelRect,(PixelPoint,SKBitmap)?>? SyntheticPointer;
+    internal static Func<PixelRect,(nint Handle,PixelPoint Position)>? SyntheticWinCursor;
 #endif
-    internal ScrollPointer(bool horizontal) => this.horizontal = horizontal;
+    internal ScrollPointer(bool horizontal, bool finalCanvas = false)
+    {
+        this.horizontal = horizontal;
+        this.finalCanvas = finalCanvas;
+    }
 
     internal void Reset(bool across) { Clear(); horizontal = across; }
 
@@ -29,36 +38,83 @@ internal sealed class ScrollPointer : IDisposable
             return;
         }
 #endif
+        if (finalCanvas && OperatingSystem.IsWindows())
+        {
+            // A scroll viewport may cut through the icon or contain transient
+            // pixels. Only retain the hotspot and an owned copy of the cursor.
+            Advance(prepended,documentLength);
+#if CLASSIC_NATIVE
+            var state = SyntheticWinCursor?.Invoke(target) ?? default;
+#else
+            var state = DesktopCapture.VisibleWindowsCursor();
+#endif
+            var at = state.Position;
+            if (state.Handle == 0 || at.X < target.X || at.Y < target.Y || at.X >= target.Right || at.Y >= target.Bottom)
+                return;
+            if (state.Handle != sourceCursor)
+            {
+                var copy = CopyIcon(state.Handle);
+                if (copy == 0) return;
+                Clear();
+                sourceCursor = state.Handle;
+                ownedCursor = copy;
+            }
+            position = new PixelPoint(at.X-target.X,at.Y-target.Y) + Shift(origin);
+            return;
+        }
         var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame, true, !allowPartial)
             : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
         RememberSample(origin,prepended,documentLength,sample);
     }
 
+    private PixelPoint Shift(int n) => horizontal ? new PixelPoint(n, 0) : new PixelPoint(0, n);
+
+    private void Advance(int prepended,int documentLength)
+    {
+        if (image == null && ownedCursor == 0) return;
+        position += Shift(prepended);
+        // Never bring a pointer on a removed row back when the user
+        // scrolls forward again after trimming the trailing edge.
+        if ((horizontal ? position.X : position.Y) >= documentLength) Clear();
+    }
+
     internal void RememberSample(int origin,int prepended,int documentLength,(PixelPoint Position,SKBitmap Image)? sample)
     {
-        PixelPoint Shift(int n) => horizontal ? new PixelPoint(n, 0) : new PixelPoint(0, n);
-        if (image != null)
-        {
-            position += Shift(prepended);
-            // Never bring a pointer on a removed row back when the user
-            // scrolls forward again after trimming the trailing edge.
-            if ((horizontal ? position.X : position.Y) >= documentLength) Clear();
-        }
+        Advance(prepended,documentLength);
         if (sample == null) return;
-        image?.Dispose();
+        Clear();
         (position, image) = sample.Value;
         position += Shift(origin);
     }
 
     internal void Draw(SKBitmap output, bool allowPartial = false)
     {
+        if (ownedCursor != 0)
+        {
+            // Compose XOR and translucent cursors against the final document.
+            // 1.0.1 skips icons that would straddle its outer edge.
+            var bounds = new PixelRect(0,0,output.Width,output.Height);
+            if (DesktopCapture.ComposePointer(bounds,output,ownedCursor,position,false) is { } stamp)
+            {
+                using var pixels = stamp.Item2;
+                using var target = new SKCanvas(output);
+                target.DrawBitmap(pixels,stamp.Item1.X,stamp.Item1.Y);
+            }
+            return;
+        }
         if (image == null || !allowPartial && (position.X < 0 || position.Y < 0 ||
             position.X + image.Width > output.Width || position.Y + image.Height > output.Height)) return;
         using var canvas = new SKCanvas(output);
         canvas.DrawBitmap(image, position.X, position.Y);
     }
 
-    internal void Clear() { image?.Dispose(); image = null; }
+    internal void Clear()
+    {
+        image?.Dispose();
+        image = null;
+        if (ownedCursor != 0) DestroyIcon(ownedCursor);
+        ownedCursor = sourceCursor = 0;
+    }
     public void Dispose() => Clear();
 
     internal static (PixelPoint, SKBitmap)? ReadX11(PixelRect target) => XPointer.Read(target);
@@ -131,14 +187,21 @@ internal static partial class DesktopCapture
         out nint pixels, nint section, uint offset);
     [DllImport("gdi32")] private static extern bool GdiFlush();
 
+    internal static (nint Handle,PixelPoint Position) VisibleWindowsCursor()
+    {
+        var state = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
+        if (!GetCursorInfo(ref state) || (state.Flags & 1) == 0) return default;
+        return (state.Handle,new PixelPoint(state.X,state.Y));
+    }
+
     internal static (PixelPoint, SKBitmap)? WindowsPointer(PixelRect target, SKBitmap frame, bool allowPartial = false,
         bool requireInside = false)
     {
-        var state = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
-        if (!GetCursorInfo(ref state) || (state.Flags & 1) == 0) return null;
-        if (requireInside && (state.X < target.X || state.X >= target.Right || state.Y < target.Y || state.Y >= target.Bottom))
+        var state = VisibleWindowsCursor();
+        var at = state.Position;
+        if (requireInside && (at.X < target.X || at.X >= target.Right || at.Y < target.Y || at.Y >= target.Bottom))
             return null;
-        return ComposePointer(target,frame,state.Handle,new PixelPoint(state.X,state.Y),allowPartial);
+        return ComposePointer(target,frame,state.Handle,at,allowPartial);
     }
 
     internal static (PixelPoint, SKBitmap)? ComposePointer(PixelRect target,SKBitmap frame,

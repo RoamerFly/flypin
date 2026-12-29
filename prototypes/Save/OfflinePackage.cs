@@ -55,12 +55,15 @@ internal sealed class OfflinePackage
             format, new Version(version.Major, version.Minor, version.Build), key);
     }
 
-    internal static OfflinePackage Read(string manifest, string rid, string format, Version installed, RSA key)
+    internal static OfflinePackage Read(string manifest, string rid, string format, Version installed, RSA key) =>
+        Read(manifest, rid, [format], installed, key);
+
+    internal static OfflinePackage Read(string manifest, string rid, string[] formats, Version installed, RSA key)
     {
         if (!Path.IsPathFullyQualified(manifest)) throw new IOException("请选择本地更新清单。");
         byte[] bytes = ReadBytes(manifest);
         var catalog = PackageCatalog.Read(bytes, key);
-        var item = catalog.Select(rid, format, installed, desktop: rid == "win-x64");
+        var item = catalog.SelectPreferred(rid, formats, installed);
         return new OfflinePackage(Path.Combine(Path.GetDirectoryName(manifest)!, item.Asset), bytes, catalog, item);
     }
 

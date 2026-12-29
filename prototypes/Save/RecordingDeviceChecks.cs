@@ -51,7 +51,8 @@ public partial class SaveWindow
                 switch(key)
                 {
                     case "06":
-                        Check(!dialog.CanResize && Math.Abs(dialog.ClientSize.Width-455)<=1 && Math.Abs(dialog.ClientSize.Height-365)<=1 &&
+                        Check(!dialog.CanResize && Math.Abs(dialog.ClientSize.Width-455)<=1 && Math.Abs(dialog.ClientSize.Height-406)<=1 &&
+                            RecordingHeaderMatches(dialog,"录制选项",455,365) &&
                             dialog.GetVisualDescendants().OfType<Border>().Count(x=>x.Name=="Rail" && x.Width==54 && x.Height==27)==2,
                             $"录制选项窗口 {dialog.ClientSize}");
                         Check(dialog.Source==0 && !speakers.IsEnabled && !mics.IsEnabled,"默认静音");

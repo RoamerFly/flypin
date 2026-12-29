@@ -225,8 +225,18 @@ internal static class DelayedCapture
         var content = new Grid { Margin = new(6,0), ColumnDefinitions = new("*,66"), Children = { label,cancel } };
         Grid.SetColumn(cancel,1);
         var clock = new Window { Title = "延时截图", Topmost = true, Width = 225, Height = 54,
-            ShowInTaskbar = false, CanResize = false, CanMinimize = false, CanMaximize = false, Content = content,
+            ShowInTaskbar = false, CanResize = false, CanMinimize = false, CanMaximize = false,
             WindowStartupLocation = WindowStartupLocation.Manual };
+        bool windows = OperatingSystem.IsWindows();
+        // Tray.Countdown uses a 225 x 54 client area with the cancel button
+        // docked against its right edge on every desktop.
+        content.Width = 225;
+        content.Height = cancel.Height = 54;
+        content.Margin = default;
+        clock.Content = new Viewbox { Stretch = Stretch.Fill, Child = content };
+        if (windows)
+            Win32Properties.AddWindowStylesCallback(clock, static (style,extended) => (style,extended | 0x80u));
+        if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(clock);
         if (DesktopCapture.UsesPortal) clock.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         else
         {
@@ -235,12 +245,15 @@ internal static class DelayedCapture
             if (screen != null)
             {
                 var work = screen.WorkingArea.Width > 0 ? screen.WorkingArea : screen.Bounds;
-                double scale = OperatingSystem.IsMacOS() ? 1 : screen.Scaling;
+                double scale = MacPointer.DesktopScale(screen.Scaling);
+                clock.Width = 225 / scale;
+                clock.Height = 54 / scale;
                 void Position()
                 {
                     var size = clock.FrameSize ?? new Size(clock.Width,clock.Height+36);
-                    clock.Position = new PixelPoint(Math.Max(work.X,work.Right-(int)Math.Ceiling((size.Width+18)*scale)),
-                        Math.Max(work.Y,work.Bottom-(int)Math.Ceiling((size.Height+18)*scale)));
+                    int Extent(double dimension) => (int)Math.Round(dimension*scale)+18;
+                    clock.Position = new PixelPoint(Math.Max(work.X,work.Right-Extent(size.Width)),
+                        Math.Max(work.Y,work.Bottom-Extent(size.Height)));
                 }
                 Position();
                 clock.Opened += (_,_) => Position();

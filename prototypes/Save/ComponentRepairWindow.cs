@@ -34,9 +34,20 @@ public partial class SaveWindow
         return string.Join(Environment.NewLine, lines);
     }
 
-    internal async Task ShowRuntimeRepair(Window owner)
+#if CLASSIC_NATIVE
+    private string? repairFixtureRoot;
+    private Func<FilePickerOpenOptions,string?>? repairZipPicker;
+    private HttpMessageHandler? repairLinkTransport;
+#endif
+    internal Task ShowRuntimeRepair(Window owner) => RepairToContinue(owner, null);
+
+    internal async Task<bool> RepairToContinue(Window owner, string? nextAction, CancellationToken cancel = default)
     {
         string root = AppContext.BaseDirectory;
+#if CLASSIC_NATIVE
+        root = repairFixtureRoot ?? root;
+#endif
+        cancel.ThrowIfCancellationRequested();
         var installation = ComponentInstallation.Detect(root);
         var dialog = new Window { Title = "FlyPin 组件检查与修复", Width = 610, Height = 460,
             MinWidth = 390, MinHeight = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -55,12 +66,13 @@ public partial class SaveWindow
         var fromLink = new Button { Content = "从链接修复…" };
         repair.Classes.Add("accent");
         var close = new Button { Content = "关闭", IsCancel = true };
+        var resume = new Button { Content = nextAction, IsVisible = false, Classes = { "accent" } };
         var copy = new Button { Content = "复制检查报告" };
         var location = new Button { Content = "打开程序所在目录" };
         var data = new Button { Content = "打开数据目录" };
         var tools = new WrapPanel { Children = { copy, location, data } };
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { scan, repair, fromLink, close } };
+            Children = { scan, repair, fromLink, close, resume } };
         foreach (var button in tools.Children.Concat(actions.Children)) button.Margin = new(0, 0, 8, 6);
         var body = new ScrollViewer { Content = new StackPanel { Spacing = 12, Margin = new(0, 0, 12, 0),
             Children = { heading, status, progress, details, hint, tools, feedback } } };
@@ -70,6 +82,7 @@ public partial class SaveWindow
         CancellationTokenSource? running = null;
         string[] repairable = [];
         string report = "";
+        bool ready = false;
 
         void Refresh()
         {
@@ -79,6 +92,7 @@ public partial class SaveWindow
             location.IsEnabled = installation.Folder != null;
             repair.IsVisible = fromLink.IsVisible = repairable.Length > 0;
             repair.IsEnabled = fromLink.IsEnabled = !busy;
+            resume.IsVisible = !busy && ready && nextAction != null;
             close.Content = busy ? "停止" : "关闭";
             progress.IsVisible = busy;
         }
@@ -99,27 +113,37 @@ public partial class SaveWindow
         {
             repairable = [];
             RefreshRecordingAvailability();
-            Present("组件修复已完成", owner is OcrWindow ? "返回识别窗口即可用原图重试。" : "录屏和恢复入口已刷新。可以重新打开受影响的功能。");
+            ready = true;
+            Present("组件修复已完成", nextAction != null ? $"点击“{nextAction}”继续原操作，关闭则不继续。" :
+                owner is OcrWindow ? "返回识别窗口即可用原图重试。" : "录屏和恢复入口已刷新。可以重新打开受影响的功能。");
             feedback.Text = result;
             Refresh();
         }
         async Task Run(bool replace)
         {
             if (running != null || replace && repairable.Length == 0) return;
-            using var stop = running = new CancellationTokenSource();
+            using var stop = running = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            ready = false;
             feedback.Text = "";
             Refresh();
             try
             {
                 if (replace)
                 {
-                    var files = await dialog.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
+                    var options = new FilePickerOpenOptions {
                         Title = "选择 " + installation.RepairZip,
                         FileTypeFilter = [new("FlyPin ZIP") { Patterns = ["*.zip"] }]
-                    });
+                    };
+#if CLASSIC_NATIVE
+                    if (repairFixtureRoot == null || repairZipPicker == null)
+                        throw new IOException("Missing isolated ZIP fixture.");
+                    string? path = repairZipPicker(options);
+#else
+                    var files = await dialog.StorageProvider.OpenFilePickerAsync(options);
                     string? path;
                     try { path = files.FirstOrDefault()?.TryGetLocalPath(); }
                     finally { foreach (var item in files) item.Dispose(); }
+#endif
                     if (path == null) return;
                     stop.Token.ThrowIfCancellationRequested();
                     ComponentInstallation.RequireWritable(root, repairable);
@@ -157,6 +181,7 @@ public partial class SaveWindow
                 }
                 if (result.Files.Length == 0)
                 {
+                    ready = true;
                     Present("组件完整。", "已核对程序依赖路径、第三方 DLL 和清单内的组件。此检查不测试摄像头、麦克风和屏幕共享授权。" +
                         (result.Blocked == null ? "" : "\n" + result.Blocked));
                     return;
@@ -186,7 +211,12 @@ public partial class SaveWindow
                 }
                 feedback.Text = error.Message;
             }
-            finally { running = null; Refresh(); }
+            finally
+            {
+                running = null;
+                Refresh();
+                if (cancel.IsCancellationRequested && dialog.IsVisible) dialog.Close(false);
+            }
         }
 
         async Task OpenFolder(string? path)
@@ -220,15 +250,24 @@ public partial class SaveWindow
             if (running != null || repairable.Length == 0 || installation.RepairZip == null) return;
             try
             {
-                var result = await DownloadComponents(dialog, root, installation.RepairZip, repairable);
+                var result = await DownloadComponents(dialog, root, installation.RepairZip, repairable, cancel);
                 if (result != null) Completed(result);
             }
             catch (Exception error) { feedback.Text = error.Message; }
+            finally { if (cancel.IsCancellationRequested && dialog.IsVisible) dialog.Close(false); }
         };
         close.Click += (_, _) => dialog.Close();
+        resume.Click += (_, _) =>
+        {
+            if (running == null && ready && nextAction != null && !cancel.IsCancellationRequested) dialog.Close(true);
+        };
         dialog.Closing += (_, e) => { if (running != null) { e.Cancel = true; running.Cancel(); } };
         Refresh();
-        await ShowSettingsDialog(dialog, owner);
+        using var cancellation = cancel.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (dialog.IsVisible && !HasCaptureChild(dialog)) dialog.Close(false);
+        }));
+        return await ShowCapturableDialog<bool>(dialog, owner, cancel:cancel) && !closed && !cancel.IsCancellationRequested;
     }
 
     // ComponentDownload validates each parent on creation. Recheck before the
@@ -246,8 +285,10 @@ public partial class SaveWindow
             throw new IOException("无法读取修复包，缓存文件不能是链接。");
     }
 
-    private async Task<string?> DownloadComponents(Window owner, string root, string package, string[] damaged)
+    private async Task<string?> DownloadComponents(Window owner, string root, string package, string[] damaged,
+        CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         ComponentInstallation.RequireWritable(root, damaged);
         var link = new TextBox { PlaceholderText = "https://…", MaxLength = 8192 };
         var mode = new ComboBox { ItemsSource = new[] { "使用系统代理", "直接连接", "指定代理" },
@@ -300,6 +341,7 @@ public partial class SaveWindow
         {
             consent.IsChecked = false;
             start.IsEnabled = false;
+            start.Content = "下载并修复";
             try
             {
                 var (source, _) = Addresses();
@@ -327,17 +369,18 @@ public partial class SaveWindow
         dialog.Closing += (_, args) => { if (active != null) { args.Cancel = true; Stop(); } };
         start.Click += async (_, _) =>
         {
-            if (active != null || consent.IsChecked != true || result != null) return;
-            using var request = active = new CancellationTokenSource();
+            if (active != null || consent.IsChecked != true || result != null || cancel.IsCancellationRequested) return;
+            using var request = active = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             fields.IsEnabled = start.IsEnabled = false;
             close.Content = "停止";
             progress.IsVisible = true;
             bool downloading = false;
+            string cache = Path.Combine(root, "env", "temp", "ComponentRepair");
+            string? archive = null;
             try
             {
                 var (source, server) = Addresses();
                 ComponentInstallation.RequireWritable(root, damaged);
-                string cache = Path.Combine(root, "env", "temp", "ComponentRepair");
                 status.Text = "正在连接并检查续传条件…";
                 downloading = true;
                 var bytes = new Progress<long>(received =>
@@ -345,23 +388,20 @@ public partial class SaveWindow
                     if (downloading && active == request && !request.IsCancellationRequested)
                         status.Text = $"已下载 {received / 1048576d:F1} MB";
                 });
-                string archive = await ComponentDownload.FetchAsync(source, cache, server, request.Token, bytes);
+#if CLASSIC_NATIVE
+                if (repairLinkTransport == null || repairFixtureRoot != root)
+                    throw new IOException("Missing isolated component transport.");
+                archive = await ComponentDownload.FetchAsync(source, cache, repairLinkTransport, request.Token, bytes);
+#else
+                archive = await ComponentDownload.FetchAsync(source, cache, server, request.Token, bytes);
+#endif
                 downloading = false;
+                request.Token.ThrowIfCancellationRequested();
                 status.Text = "正在校验完整 ZIP 和本地组件…";
                 CheckComponentZip(cache, archive);
                 ComponentInstallation.RequireWritable(root, damaged);
                 int count = await Task.Run(() => RuntimeRepair.Repair(root, archive, request.Token), request.Token);
-                result = count == 0 ? "组件已经完整。" : $"已修复 {count} 个组件，请重新打开 FlyPin。";
-                try
-                {
-                    CheckComponentZip(cache, archive);
-                    File.Delete(archive);
-                    if (!Directory.EnumerateFileSystemEntries(cache).Any()) Directory.Delete(cache);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    result += "修复缓存未能清理，请检查 env/temp/ComponentRepair。";
-                }
+                result = count == 0 ? "组件已经完整。" : $"已修复 {count} 个组件。";
                 status.Text = result;
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested)
@@ -372,11 +412,27 @@ public partial class SaveWindow
             {
                 // Network errors may contain signed URLs or proxy details.
                 status.Text = downloading && error is not InvalidDataException
-                    ? "无法下载。请检查网络、代理、HTTPS 链接和安装目录的写入权限。" : error.Message;
+                    ? "下载未完成。请检查网络、代理、HTTPS 链接和安装目录的写入权限。若服务器支持续传，可用相同链接继续。" : error.Message;
             }
             finally
             {
                 downloading = false;
+                // Only complete ZIPs reach this point. Interrupted transfers
+                // retain ComponentDownload's validated .part and .etag pair.
+                if (archive != null)
+                {
+                    try
+                    {
+                        CheckComponentZip(cache, archive);
+                        File.Delete(archive);
+                        if (!Directory.EnumerateFileSystemEntries(cache).Any()) Directory.Delete(cache);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        status.Text += "修复缓存未能清理，请检查 env/temp/ComponentRepair。";
+                        if (result != null) result = status.Text;
+                    }
+                }
                 active = null;
                 progress.IsVisible = false;
                 close.Content = "关闭";
@@ -384,10 +440,16 @@ public partial class SaveWindow
                 fields.IsEnabled = result == null;
                 start.IsEnabled = result == null && consent.IsChecked == true;
                 start.IsVisible = result == null;
+                if (result == null) start.Content = "重试下载并修复";
+                if (cancel.IsCancellationRequested && dialog.IsVisible) dialog.Close();
             }
         };
         dialog.Opened += (_, _) => { Changed(); link.Focus(); };
-        try { await ShowSettingsDialog(dialog, owner); }
+        using var cancellation = cancel.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (dialog.IsVisible && active == null) dialog.Close();
+        }));
+        try { await ShowCapturableDialog<bool>(dialog, owner, cancel:cancel); }
         finally { link.Clear(); proxy.Clear(); }
         return result;
     }

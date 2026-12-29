@@ -114,7 +114,7 @@ public partial class SaveWindow
         await Task.Delay(100);
         cancel.Close();
         await cancel.Reading.WaitAsync(TimeSpan.FromSeconds(5));
-        if (Directory.EnumerateDirectories(Path.Combine(Portable.Data, "temp"), "ocr-*").Any())
+        if (Directory.EnumerateDirectories(OfflineOcr.TemporaryRoot(), "ocr-*").Any())
             throw new IOException("Temporary images remained after close");
         string copy = Environment.GetEnvironmentVariable("FLYPIN_TEST_OCR_CLIPBOARD") != "1" ? "clipboard skipped"
             : Environment.GetEnvironmentVariable("FLYPIN_TEST_OCR_NO_SEAT") == "1" ? "unconfirmed clipboard warning" : "clipboard readback";

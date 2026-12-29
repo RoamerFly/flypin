@@ -25,7 +25,7 @@ public partial class SaveWindow
             registered.Count!=0 || tray!=null || source!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Expected an isolated clip editor");
-        string[] all=["keys","entry","trim","accent","overlay"];
+        string[] all=["keys","entry","trim","accent","overlay","banner"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_CLIP_KEYS")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
             throw new ArgumentException("Unknown or repeated clip branch");
@@ -95,6 +95,24 @@ public partial class SaveWindow
                             proof.FrameRate is >=17.99 and <=18.01 && Math.Abs(proof.DurationSeconds-24d/18)<.012,
                             $"F09-20 trimmed MP4 decoded frames {string.Join(",",ids)} at {proof.FrameRate}fps for {proof.DurationSeconds}s");
                 }
+            }
+            if (routes.Contains("banner"))
+            {
+                var editing=EditStoppedRecording(draft);
+                var editor=await Opened(editing);
+                try
+                {
+                    var frame=editor.GetVisualDescendants().OfType<Image>().Single(image=>image.Name=="framePreview");
+                    var output=editor.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="export");
+                    Check(RecordingHeaderMatches(editor,"剪辑录屏",680,500) && editor.Title=="剪辑录屏" &&
+                        Math.Abs(editor.ClientSize.Height-541)<1.6 && frame.Source!=null && frame.IsEffectivelyVisible &&
+                        frame.TranslatePoint(default,editor) is { Y:>41 } && output.IsEffectivelyVisible &&
+                        output.TranslatePoint(default,editor) is { Y:>480 and <510 } && output.IsEffectivelyEnabled,
+                        "F09-19 41px title above 680x500 session editor with live preview and export");
+                    await Snap(editor,"clip-banner");
+                }
+                finally { editor.CloseClipFixture(); }
+                await editing.WaitAsync(token);
             }
             if (routes.Contains("overlay"))
             {
@@ -190,7 +208,8 @@ public partial class SaveWindow
         }
 
         internal bool IsSessionOnly(RecordingDraft session) =>
-            draft==session && Title=="剪辑录屏" && Width==680 && Height==500 && MinWidth==565 && MinHeight==438 &&
+            draft==session && Title=="剪辑录屏" && Width==680 && Height==541 && MinWidth==565 && MinHeight==438 &&
+            RecordingHeaderMatches(this,"剪辑录屏",680,500) &&
             WindowStartupLocation==WindowStartupLocation.CenterScreen && preview.Name=="framePreview" &&
             dismiss.Content as string=="放弃录制" && export.Content as string=="导出文件…" &&
             cursor.Name=="playhead" && AutomationProperties.GetName(cursor)=="预览帧与保留范围" &&

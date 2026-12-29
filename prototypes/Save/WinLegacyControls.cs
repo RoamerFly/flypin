@@ -26,7 +26,7 @@ internal static partial class DesktopCapture
         out int obtained);
 
     [SupportedOSPlatform("windows")]
-    internal static List<PixelRect> LegacyControlBoxes(nint handle)
+    internal static List<PixelRect> LegacyControlBoxes(nint handle,Action? denied=null)
     {
         // Run only in the disposable control worker. Even a single COM call
         // may block indefinitely if the target is unresponsive.
@@ -39,7 +39,9 @@ internal static partial class DesktopCapture
             int count = Math.Min(remaining,root.ChildCount);
             if (count <= 0) return;
             var children = new object[count];
-            if (AccessibleChildren(root,0,count,children,out var obtained) < 0) return;
+            int status=AccessibleChildren(root,0,count,children,out var obtained);
+            if (status==ControlAccessDenied) denied?.Invoke();
+            if (status<0) return;
             for (int i=0;i<Math.Min(obtained,count) && remaining>0 && watch.ElapsedMilliseconds<160;i++)
             {
                 remaining--;
@@ -56,6 +58,7 @@ internal static partial class DesktopCapture
                         result.Add(new PixelRect(x,y,width,height));
                     if (control != null) Walk(control,depth+1);
                 }
+                catch (Exception error) when (ControlReadDenied(error)) { denied?.Invoke(); }
                 catch (Exception error) when (error is COMException or ArgumentException or InvalidCastException) { }
             }
         }
@@ -63,9 +66,11 @@ internal static partial class DesktopCapture
         {
             SetThreadDpiAwarenessContext(-4);
             var iid = typeof(ILegacyAccessible).GUID;
-            if (AccessibleObjectFromWindow(handle,-4,ref iid,out var client)==0 && client != null)
-                Walk(client,0);
+            int status=AccessibleObjectFromWindow(handle,-4,ref iid,out var client);
+            if (status==ControlAccessDenied) denied?.Invoke();
+            if (status==0 && client!=null) Walk(client,0);
         }
+        catch (Exception error) when (ControlReadDenied(error)) { denied?.Invoke(); }
         catch (Exception error) when (error is COMException or ArgumentException or InvalidCastException) { }
         return result;
     }

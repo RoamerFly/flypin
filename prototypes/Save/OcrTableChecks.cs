@@ -134,7 +134,7 @@ public partial class SaveWindow
             await dialog.CheckTable(folder, name);
             dialog.Close();
         }
-        if (Directory.EnumerateDirectories(Path.Combine(Portable.Data, "temp"), "ocr-*").Any())
+        if (Directory.EnumerateDirectories(OfflineOcr.TemporaryRoot(), "ocr-*").Any())
             throw new IOException("Table images not removed");
         File.WriteAllText(Path.Combine(folder, "done.txt"), "PASS edit, merge selection and export");
     }

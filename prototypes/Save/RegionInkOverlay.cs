@@ -327,7 +327,15 @@ internal sealed partial class RegionPicker
             using var clip = dc.PushGeometryClip(outline);
             var guide = ink.ShapeGuide;
             var marks = guide == null ? preview : ink.Marks;
-            if (marks.Length > 0) dc.DrawImage(RenderInk(box, marks), bounds);
+            if (marks.Length > 0)
+            {
+                // A mosaic preview already includes the complete cropped image.
+                // Compositing it over Reveal would show the original through
+                // clear or semitransparent blocks (including polygon edges).
+                if (marks.Any(m => m.Tool == PinTool.Mosaic))
+                    dc.FillRectangle(Browsing ? BarBackground : Brushes.Black, bounds);
+                dc.DrawImage(RenderInk(box, marks), bounds);
+            }
             if (guide != null)
                 RegionInk.DrawGuide(dc,guide,p=>new Point(bounds.X+(p.X-box.X)*bounds.Width/box.Width,
                     bounds.Y+(p.Y-box.Y)*bounds.Height/box.Height),2*bounds.Width/box.Width);

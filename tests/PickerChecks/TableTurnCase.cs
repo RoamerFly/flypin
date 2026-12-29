@@ -60,7 +60,7 @@ public partial class SaveWindow
                 finally { if (window.IsVisible) window.Close(); }
                 await Wait(()=>IsEnabled && !OwnedWindows.Contains(window) && CaptureDialog==null,part+" close table");
                 Check(Unchanged() && testWorkbenchTableRead==null &&
-                    !Directory.EnumerateFileSystemEntries(Path.Combine(Portable.Data,"temp"),"ocr-*").Any(),
+                    !Directory.EnumerateFileSystemEntries(OfflineOcr.TemporaryRoot(),"ocr-*").Any(),
                     "F07-07 "+part+" byte-identical tilted source and orientation after close, no OCR remnants");
             }
         }

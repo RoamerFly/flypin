@@ -92,11 +92,11 @@ internal sealed partial class PinWindow
         var open = Item("打开选中项",() => OpenItem(false));
         var reveal = Item(OperatingSystem.IsWindows() ? "在资源管理器中查看" :
             OperatingSystem.IsMacOS() ? "在访达中查看" : "打开所在目录",() => OpenItem(true));
-        var copy = Item("复制选中文件",() => CopyFiles(false),new(Key.C,KeyModifiers.Control));
+        var copy = Item("复制选中文件",() => CopyFiles(false),new(Key.C,DesktopKeys.Primary));
         Item("复制选中路径",() => CopyPaths(false));
         if (files.Length > 1)
         {
-            Item("复制全部文件",() => CopyFiles(true));
+            Item("复制全部文件",() => CopyFiles(true),new(Key.C,DesktopKeys.Primary|KeyModifiers.Shift));
             Item("复制全部路径",() => CopyPaths(true));
         }
         var previous = Item("上一页",() => { TurnPage(-1); return Task.CompletedTask; },new(Key.PageUp));

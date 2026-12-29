@@ -9,7 +9,13 @@
     <DefineConstants Condition="'$(FlyPinDiagnostics)' == 'true'">$(DefineConstants);FLYPIN_DIAGNOSTICS</DefineConstants>
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Only an explicit MSBuild global property may supply a desktop catalog.
+         Ordinary builds do not inherit an address from the environment. -->
+    <FlyPinStartupCatalog></FlyPinStartupCatalog>
   </PropertyGroup>
+  <ItemGroup Condition="'$(FlyPinStartupCatalog)' != ''">
+    <AssemblyMetadata Include="FlyPinStartupCatalog" Value="$(FlyPinStartupCatalog)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />

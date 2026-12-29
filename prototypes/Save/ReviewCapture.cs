@@ -35,6 +35,12 @@ internal sealed record ReviewAnchor(PixelRect Display, PixelSize Frame, PixelRec
         }
         if (displays.Length == 0) throw new IOException(Moved);
         if (displays.Contains(Display)) return Display;
+        if (Backend == "mac" && MacPointer.CombinedFrame(displays) == Frame &&
+            DesktopCapture.Combined(displays) == Display)
+        {
+            var space = new RegionSpace(Display, Frame, displays, Backend);
+            if (space.Local(space.Entry(Region(Frame))) != null) return Display;
+        }
         if (!OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal &&
             DesktopCapture.Combined(displays) == Display && Frame == Display.Size)
         {

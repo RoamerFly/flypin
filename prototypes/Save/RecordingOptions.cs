@@ -4,6 +4,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Templates;
+using Avalonia.Controls.Primitives;
+using Avalonia.Interactivity;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -23,14 +25,28 @@ internal sealed class RecordingOptions : Window
     private readonly TextBlock hint = new() { Name="deviceNotice",TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button start = new() { Name = "start", Content = "开始录制", IsDefault = true, Width = 144, Height = 36 };
     private readonly Button refresh = new() { Name = "refreshDevices", Content = "刷新设备" };
-    private readonly RecordingAvailability availability;
+    private readonly Button repair = new() { Name="repairDevices",Content="修复组件…" };
+    private RecordingAvailability availability;
+    internal RecordingAvailability Availability => availability;
     private readonly Func<Task<RecordingAudioDevice[]>> audioDevices;
     private readonly Func<Task<Dictionary<string,string>>> cameraDevices;
     private readonly ComboBox output = new() { Name="systemAudioDevice" };
     private readonly ComboBox input = new() { Name="microphoneDevice" };
-    private readonly string normalHint;
+    private const string DefaultHint="同时勾选可混录两路声音，MP4 保留音轨。";
+    private string normalHint;
     private readonly bool cameraAllowed;
-    private bool reading, cameraRequested;
+    private bool reading, cameraRequested, scanning, repairing;
+    private string? audioProblem, cameraProblem;
+    private Func<Task<RecordingHost.AudioIssue?>>? refreshAudio;
+    private string? restoredHint;
+    private RecordingHost.AudioIssue? serviceProblem;
+
+    internal void EnableAudioRefresh(Func<Task<RecordingHost.AudioIssue?>> probe, string? hint)
+    {
+        refreshAudio = probe;
+        restoredHint = hint;
+        UpdateDevices();
+    }
 
     private sealed record Device(string Label,string? Id = null,bool Missing = false)
     {
@@ -48,6 +64,18 @@ internal sealed class RecordingOptions : Window
     internal Func<Task<string?>>? ChooseQuickPath { private get; set; }
     internal Func<Task>? PreparePattern { get; set; }
 
+    // 1.0.1 AuroraWindow.OnLoad adds a Font.Height + 25 band outside
+    // the requested client layout. Keep both recording forms on that grid.
+    internal const int BannerHeight = 41;
+    internal static Grid WithBanner(string title, Control content)
+    {
+        var banner = SaveWindow.ClassicTitleStrip(title);
+        banner.Name = "recordingBanner";
+        var body = new Border { Name = "recordingBody", Child = content };
+        Grid.SetRow(body,1);
+        return new Grid { RowDefinitions = new("Auto,*"), Children = { banner,body } };
+    }
+
     internal RecordingOptions(RecordingAvailability availability, PixelRect region, string folder,
         bool pattern, bool fixture, bool canSample, bool canSystem, bool canMic, string? notice, RecordingAudioDevice[] devices,
         Func<Task<RecordingAudioDevice[]>>? audioQuery = null, Func<Task<Dictionary<string,string>>>? cameraQuery = null)
@@ -55,7 +83,7 @@ internal sealed class RecordingOptions : Window
         this.availability = availability;
         audioDevices = audioQuery ?? (pattern || fixture || RecordingHost.Fixture ? () => Task.FromResult(devices) : RecordingAudioPicker.Query);
         cameraDevices = cameraQuery ?? (fixture ? () => Task.FromResult(new Dictionary<string,string> { ["fixture"]="测试视频" }) : ListCameras);
-        Width = 455; Height = 365; CanResize = CanMaximize = CanMinimize = false;
+        Width = 455; Height = 365 + BannerHeight; CanResize = CanMaximize = CanMinimize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Title = "录制选项";
         ClassicCaptureFields.Apply(this);
@@ -69,7 +97,7 @@ internal sealed class RecordingOptions : Window
             : canSample ? "仅显示选区内的点击。按键提示可在标注面板手动插入。"
             : "此录制源请在标注面板手动插入点击和按键提示。");
 
-        normalHint = notice ?? "同时勾选可混录两路声音，MP4 保留音轨。";
+        normalHint = notice ?? DefaultHint;
         PopulateAudio(devices);
         system.IsCheckedChanged += (_,_) => UpdateDevices();
         mic.IsCheckedChanged += (_,_) => UpdateDevices();
@@ -80,19 +108,17 @@ internal sealed class RecordingOptions : Window
         load.Click += async (_,_) => await LoadCameras();
         refresh.Click += async (_,_) => await RefreshDevices();
         ToolTip.SetTip(refresh,"重新读取录音设备和已打开的摄像头列表");
-        var repair = new Button { Name="repairDevices",Content="修复组件…",
-            IsVisible=availability.Audio!=null || availability.Camera!=null };
         repair.Click += async (_,_) =>
         {
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: SaveWindow owner }) return;
-            try { await owner.ShowRuntimeRepair(this); }
-            catch (Exception error) { Notice(error.Message); }
+            try { await RepairDevices(owner); }
+            catch (Exception error) { if (IsVisible) Notice(error.Message); }
         };
         var cancel = new Button { Name="cancel",Content = "取消", IsCancel = true, Width = 104, Height = 36 };
         cancel.Click += (_,_) => Close(false);
         foreach (var choice in new[] { output,input,camera,corner })
         {
-            choice.CornerRadius=new(8);
+            ConfigureChoice(choice);
             choice.MaxDropDownHeight=280;
             choice.HorizontalAlignment=HorizontalAlignment.Stretch;
             choice.HorizontalContentAlignment=HorizontalAlignment.Stretch;
@@ -161,7 +187,7 @@ internal sealed class RecordingOptions : Window
             Children = { AudioRow("系统声音",system,output),AudioRow("麦克风",mic,input),info,
                 new Grid { Children = { load, camera } },corner,cues,quick,actions } };
         for (int i=0;i<content.Children.Count;i++) Grid.SetRow(content.Children[i],i);
-        Content = content;
+        Content = WithBanner("录制选项",content);
         UpdateDevices();
         start.Click += async (_,_) =>
         {
@@ -188,6 +214,7 @@ internal sealed class RecordingOptions : Window
                 {
                     var current = await audioDevices();
                     if (!IsVisible) return;
+                    audioProblem = null;
                     if (!selected.Matches(current))
                     {
                         PopulateAudio(current);
@@ -199,6 +226,7 @@ internal sealed class RecordingOptions : Window
                 {
                     var connected = await cameraDevices();
                     if (!IsVisible) return;
+                    cameraProblem = null;
                     if (!connected.ContainsKey(id))
                     {
                         PopulateCamera(connected,id);
@@ -212,6 +240,80 @@ internal sealed class RecordingOptions : Window
             catch (Exception e) { Notice(e.Message); }
             finally { reading = false; content.IsEnabled = true; }
         };
+    }
+
+    // JadeSelect in 1.0.1 opens below the field and defers changes in the
+    // open menu until Enter. Enter/Escape must not reach the dialog buttons.
+    private static void ConfigureChoice(ComboBox choice)
+    {
+        choice.CornerRadius=new(12);
+        choice.Cursor=new Cursor(StandardCursorType.Hand);
+        AutomationProperties.SetHelpText(choice,"空格或 Alt+下箭头展开；上下选择，Enter 确认，Esc 取消。");
+        choice.TemplateApplied+=(_,e)=>
+        {
+            if (e.NameScope.Find("PART_Popup") is not Popup popup) return;
+            popup.Placement=PlacementMode.BottomEdgeAlignedLeft;
+            popup.VerticalOffset=3;
+        };
+        TextBlock Label(object? value)
+        {
+            var label=new TextBlock { Text=value?.ToString(), VerticalAlignment=VerticalAlignment.Center,
+                TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap };
+            ToolTip.SetTip(label,label.Text);
+            return label;
+        }
+        choice.SelectionBoxItemTemplate=new FuncDataTemplate<object>((value,_)=>Label(value));
+        choice.ItemTemplate=new FuncDataTemplate<object>((value,_)=>
+        {
+            var tick=new Avalonia.Controls.Shapes.Path { Data=Geometry.Parse("M 0,4 L 3,7 L 10,0"),StrokeThickness=2,
+                VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center };
+            tick.Bind(Avalonia.Controls.Shapes.Shape.StrokeProperty,choice.GetResourceObservable("FlyPinMint"));
+            Grid.SetColumn(tick,1);
+            var row=new Grid { ColumnDefinitions=new("*,22"),Children={Label(value),tick},MinHeight=24 };
+            void UpdateTick(object? sender,SelectionChangedEventArgs args) => tick.IsVisible=Equals(value,choice.SelectedItem);
+            row.AttachedToVisualTree+=(_,_)=>{
+                row.Width=Math.Max(50,choice.Bounds.Width-44);
+                tick.IsVisible=Equals(value,choice.SelectedItem);
+                choice.SelectionChanged+=UpdateTick;
+            };
+            row.DetachedFromVisualTree+=(_,_)=>choice.SelectionChanged-=UpdateTick;
+            return row;
+        });
+        int preview=-1, previous=-1;
+        choice.DropDownOpened+=(_,_)=>previous=preview=choice.SelectedIndex;
+        choice.DropDownClosed+=(_,_)=>previous=preview=-1;
+        choice.AddHandler(KeyDownEvent,(_,e)=>
+        {
+            if (!choice.IsEffectivelyEnabled || choice.ItemCount==0) return;
+            bool plain=e.KeyModifiers==KeyModifiers.None;
+            if (!choice.IsDropDownOpen && (plain && e.Key is Key.Space or Key.F4 or Key.Enter ||
+                e.Key==Key.Down && e.KeyModifiers==KeyModifiers.Alt))
+            {
+                previous=preview=choice.SelectedIndex;
+                choice.IsDropDownOpen=true;
+            }
+            else if (plain && e.Key is Key.Up or Key.Down)
+            {
+                int from=choice.IsDropDownOpen && preview>=0 ? preview : choice.SelectedIndex;
+                int next=Math.Clamp(from+(e.Key==Key.Down?1:-1),0,choice.ItemCount-1);
+                if (!choice.IsDropDownOpen) choice.SelectedIndex=next;
+                else
+                {
+                    preview=next;
+                    choice.ScrollIntoView(next);
+                    choice.ContainerFromIndex(next)?.Focus(NavigationMethod.Directional);
+                }
+            }
+            else if (plain && choice.IsDropDownOpen && e.Key is Key.Enter or Key.Space or Key.Escape)
+            {
+                int index=e.Key==Key.Escape ? previous : preview;
+                if (index>=0 && index<choice.ItemCount) choice.SelectedIndex=index;
+                choice.IsDropDownOpen=false;
+                choice.Focus();
+            }
+            else return;
+            e.Handled=true;
+        },RoutingStrategies.Tunnel);
     }
 
     private static Grid AudioRow(string label, CheckBox toggle, ComboBox devices)
@@ -300,17 +402,87 @@ internal sealed class RecordingOptions : Window
         box.SelectedIndex=index;
     }
 
+    private async Task RepairDevices(SaveWindow owner)
+    {
+        if (repairing || reading || !IsVisible || !repair.IsVisible) return;
+        repairing=true;
+        UpdateDevices();
+        try
+        {
+            await owner.ShowRuntimeRepair(this);
+            if (!IsVisible) return;
+            var checkedComponents=await owner.CheckRecordingRepairAsync();
+            if (!IsVisible || checkedComponents==availability) return;
+            var before=availability;
+            availability=checkedComponents;
+            if (before.Audio!=availability.Audio)
+            {
+                bool ready=availability.Audio==null;
+                if (OperatingSystem.IsWindows()) system.IsEnabled=mic.IsEnabled=ready;
+                else if (OperatingSystem.IsMacOS()) mic.IsEnabled=ready && system.IsEnabled;
+                normalHint=ready ? DefaultHint : OperatingSystem.IsWindows() ?
+                    "录音组件缺失或损坏 · 可修复或静音录制" : "麦克风组件不可用 · 仍可录系统声";
+                audioProblem=null;
+            }
+            if (before.Camera!=availability.Camera) cameraProblem=null;
+        }
+        finally
+        {
+            repairing=false;
+            if (IsVisible) UpdateDevices();
+        }
+        // Refresh on this same window. PopulateAudio and PopulateCamera reselect
+        // by endpoint ID, even when a repaired backend changes enumeration order.
+        // No camera query until the user has explicitly requested its list.
+        if (!IsVisible || availability.Missing!=null) return;
+        await RefreshDevices();
+        if (IsVisible && refresh.IsEnabled) refresh.Focus();
+    }
+
     private void UpdateDevices()
     {
-        output.IsEnabled=(Source&1)!=0 && !OperatingSystem.IsMacOS();
-        input.IsEnabled=(Source&2)!=0;
-        corner.IsEnabled=Camera!=null;
+        bool busy=scanning || repairing;
+        repair.IsVisible=availability.Missing!=null || availability.Audio!=null || availability.Camera!=null;
+        repair.IsEnabled=!busy;
+        // If a selected route disappears, the user can reconnect it or
+        // explicitly turn it off. A refresh must not silently start a mute take.
+        bool noSystem=serviceProblem is { Tool:not "pacat" }, noMic=serviceProblem!=null;
+        if (noMic)
+        {
+            system.IsEnabled=!noSystem || system.IsChecked==true;
+            mic.IsEnabled=mic.IsChecked==true;
+        }
+        bool unavailable=noSystem && system.IsChecked==true || noMic && mic.IsChecked==true;
+        output.IsEnabled=!busy && !noSystem && (Source&1)!=0 && !OperatingSystem.IsMacOS();
+        input.IsEnabled=!busy && !noMic && (Source&2)!=0;
+        corner.IsEnabled=!busy && Camera!=null;
+        if (busy)
+        {
+            start.IsEnabled=refresh.IsEnabled=load.IsEnabled=camera.IsEnabled=false;
+            return;
+        }
+        load.IsEnabled=cameraAllowed;
+        camera.IsEnabled=true;
         bool Missing(ComboBox box) => box.IsEnabled && box.SelectedItem is not Device { Missing:false };
         string? lost=Missing(output) ? "系统声音设备" : Missing(input) ? "麦克风" :
             camera.IsVisible && Missing(camera) ? "摄像头" : null;
-        start.IsEnabled=lost==null;
-        refresh.IsEnabled=system.IsEnabled || mic.IsEnabled || cameraRequested;
-        Notice(lost==null ? normalHint : lost+"已断开，请重新选择或刷新设备。");
+        start.IsEnabled=!unavailable && lost==null && availability.Missing==null && (Camera==null || availability.Camera==null);
+        refresh.IsEnabled=availability.Missing==null && (refreshAudio!=null || system.IsEnabled || mic.IsEnabled || cameraRequested);
+        var warnings=new List<string>();
+        if (availability.Missing!=null) warnings.Add("录屏组件不可用，请修复组件。");
+        if (Camera!=null && availability.Camera!=null && cameraProblem==null) warnings.Add("画中画组件不可用，请修复组件或关闭摄像头。");
+        if (lost!=null) warnings.Add(lost+"已断开，请重新选择或刷新设备。");
+        if (serviceProblem!=null) warnings.Add(serviceProblem.Notice +
+            (unavailable ? "，请刷新设备或关闭不可用的音源。" : "，恢复后请刷新设备。"));
+        if (audioProblem!=null) warnings.Add(audioProblem);
+        if (cameraProblem!=null) warnings.Add(cameraProblem);
+        Notice(warnings.Count==0 ? normalHint : string.Join(" ",warnings));
+    }
+
+    internal void ReportAudioQueryFailure(string message)
+    {
+        audioProblem=message;
+        UpdateDevices();
     }
 
     private void Notice(string value)
@@ -344,25 +516,45 @@ internal sealed class RecordingOptions : Window
 
     private async Task Scan(bool camerasOnly)
     {
-        if (reading || !IsVisible || camerasOnly && (!load.IsVisible || !load.IsEnabled)) return;
-        reading=true;
-        refresh.IsEnabled=start.IsEnabled=load.IsEnabled=false;
-        camera.IsEnabled=false;
+        if (reading || repairing || !IsVisible || camerasOnly && (!load.IsVisible || !load.IsEnabled)) return;
+        reading=scanning=true;
         if (camerasOnly) { cameraRequested=true; load.Content="正在读取设备…"; }
-        string? error=null;
+        UpdateDevices();
         try
         {
-            if (!camerasOnly && (system.IsEnabled || mic.IsEnabled))
+            if (!camerasOnly && refreshAudio!=null)
             {
-                var connected=await audioDevices();
+                var issue=await refreshAudio();
                 if (!IsVisible) return;
-                PopulateAudio(connected);
+                serviceProblem=issue;
+                audioProblem=null;
+                system.IsEnabled=issue==null || issue.Tool=="pacat" || system.IsChecked==true;
+                mic.IsEnabled=issue==null || mic.IsChecked==true;
+                normalHint=restoredHint ?? DefaultHint;
             }
+            if (!camerasOnly && (serviceProblem==null || serviceProblem.Tool=="pacat") && (system.IsEnabled || mic.IsEnabled))
+            {
+                try
+                {
+                    var connected=await audioDevices();
+                    if (!IsVisible) return;
+                    PopulateAudio(connected);
+                    audioProblem=null;
+                }
+                catch (Exception error)
+                {
+                    if (!IsVisible) return;
+                    audioProblem=error.Message;
+                }
+            }
+            // Audio and video are independent. A failed audio query must not
+            // prevent reconnecting a camera or turn all endpoints into defaults.
             if (!cameraRequested) return;
             if (availability.Camera!=null) throw new IOException("画中画组件不可用，请先修复组件。");
             var wanted=(camera.SelectedItem as Device)?.Id;
             var found=await cameraDevices();
             if (!IsVisible) return;
+            cameraProblem=null;
             PopulateCamera(found,wanted);
             if (camerasOnly && camera.IsVisible)
             {
@@ -371,18 +563,16 @@ internal sealed class RecordingOptions : Window
                 camera.IsDropDownOpen=true;
             }
         }
-        catch (Exception e)
+        catch (Exception error)
         {
-            if (load.IsVisible && cameraRequested) load.Content="重新读取摄像头";
-            error=e.Message;
+            if (!IsVisible) return;
+            if (load.IsVisible) load.Content="重新读取摄像头";
+            cameraProblem=error.Message;
         }
         finally
         {
-            reading=false;
-            camera.IsEnabled=true;
-            load.IsEnabled=cameraAllowed;
-            UpdateDevices();
-            if (error!=null) Notice(error);
+            reading=scanning=false;
+            if (IsVisible) UpdateDevices();
         }
     }
 }
