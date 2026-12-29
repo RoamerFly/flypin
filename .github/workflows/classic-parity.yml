@@ -24,18 +24,16 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-15
-            package: false
-            mac: 'owner-caption'
+            package: true
+            components: true
           - rid: osx-x64
             runner: macos-26-intel
-            package: false
-            mac: 'owner-caption'
+            package: true
+            components: true
           - rid: linux-x64
             runner: ubuntu-24.04
-            package: false
-            x11: 'owner-center owner-edge'
-            wayland: 'owner-center'
-            focus: 'fullscreen'
+            package: true
+            components: true
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -62,11 +60,16 @@ jobs:
           else
             bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
           fi
+      - name: Identify damage in an extracted copy and use the packaged OCR engine
+        if: matrix.package && matrix.components
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -Bu tests/PickerChecks/isolated_components.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID"
       - name: Compare the two finished archives with their offline notices
-        if: matrix.package
+        if: matrix.package && matrix.notices
         run: python3 -Bu tests/PickerChecks/verify_archive_notices.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID"
       - name: Prepare isolated X11 keyboard and clipboard
-        if: always() && !cancelled() && runner.os == 'Linux'
+        if: always() && !cancelled() && runner.os == 'Linux' && (matrix.x11 || matrix.wayland || matrix.focus)
         run: |
           # The packaging script refreshes the runner's apt cache. Interaction-only jobs skip it.
           if [[ "${{ matrix.package }}" != "true" ]]; then
@@ -74,7 +77,7 @@ jobs:
           fi
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xclip xauth x11-utils xvfb weston dbus-daemon scrot wmctrl python3-gi python3-tk python3-pil fonts-noto-cjk
       - name: Build isolated interaction target
-        if: always() && !cancelled()
+        if: always() && !cancelled() && (matrix.x11 || matrix.wayland || matrix.mac)
         run: |
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release \
             -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
@@ -196,7 +199,7 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/verify-pixels" python3 -Bu tests/PickerChecks/format_pixels.py "artifacts/parity/$RID/format-files"
           echo "::notice title=$RID decoded::PASS"
       - name: Account for every requested group
-        if: always() && !cancelled()
+        if: always() && !cancelled() && (matrix.x11 || matrix.wayland || matrix.mac)
         run: |
           python3 -B - <<'PY'
           from pathlib import Path
