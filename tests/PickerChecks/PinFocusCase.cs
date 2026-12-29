@@ -1,0 +1,305 @@
+#if CLASSIC_NATIVE
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.VisualTree;
+using SkiaSharp;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+using static FlyPin.Desktop.TextFixtures;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    internal async Task CheckPinFocus(IClassicDesktopStyleApplicationLifetime app)
+    {
+        string[] ordinary=["edge","top"];
+        string[] clipboard=["clip-image","clip-file","clip-multi","clip-folder","clip-text","clip-color"];
+        var requested=Environment.GetEnvironmentVariable("FLYPIN_PIN_FOCUS")?.Split(',') ?? ordinary;
+        string initial=Portable.Data;
+        if (initial!=Path.Combine(Path.GetFullPath(Root),"env","data") || pins.Count!=0 || canReactivate ||
+            tray!=null || Directory.EnumerateFileSystemEntries(initial).Any() ||
+            requested.Except(ordinary.Concat(clipboard)).Any() || requested.Distinct().Count()!=requested.Length)
+            throw new IOException("Requires an isolated empty pin profile and explicit valid cases");
+        // No clipboard cases are included by default. Reject even a mixed
+        // selection on the wrong platform before creating any test windows.
+        if (requested.Intersect(clipboard).Any()) RequirePinXvfb();
+        foreach (string id in requested)
+        {
+            string folder=Directory.CreateDirectory(Path.Combine(Root,id)).FullName;
+            Portable.Data=Directory.CreateDirectory(Path.Combine(folder,"env","data")).FullName;
+            try
+            {
+                var editor=new SaveWindow();
+                try
+                {
+                    if (id=="edge") await editor.CheckDuplicateRelease();
+                    else if (id=="top") await editor.CheckNativePinOrder(app);
+                    else await editor.CheckX11Paste(id,folder);
+                }
+                finally { editor.EndRoute(); }
+            }
+            finally { Portable.Data=initial; }
+        }
+    }
+
+    private async Task CheckDuplicateRelease()
+    {
+        using var raw=new SKBitmap(320,200,SKColorType.Bgra8888,SKAlphaType.Premul);
+        raw.Erase(SKColors.Teal);
+        var mark=new PinMark(PinTool.Cover,0xff00cc22,4,[new(30,30),new(56,62)]);
+        var pin=PinWindow.FromReview(EditorInkRenderer.Png(raw),[mark],Report);
+        AddPin(pin);
+        await UntilText(()=>pin.IsVisible && pin.Bounds.Width>0,"edge pin layout");
+        await pin.CheckOutsideUndo();
+    }
+
+    private async Task CheckNativePinOrder(IClassicDesktopStyleApplicationLifetime app)
+    {
+        EnablePinSession();
+        using var raw=new SKBitmap(340,210,SKColorType.Bgra8888,SKAlphaType.Premul);
+        raw.Erase(SKColors.CadetBlue);
+        var pin=new PinWindow(CopyPreview(raw),Report);
+        AddPin(pin);
+        var other=new Window { Width=244,Height=140,CanResize=false,WindowDecorations=WindowDecorations.None,
+            WindowStartupLocation=WindowStartupLocation.Manual,Title="FlyPin overlap fixture",
+            Content=new Border { Background=Brushes.Firebrick } };
+        async Task Compare(PinWindow current,bool above,string step)
+        {
+            await UntilText(()=>app.Windows.Contains(current) && current.IsVisible && current.Bounds.Width>0,
+                "visible pin "+step);
+            Check(current.StoredTop(above),"F04-05 T, checkmark and persisted TopMost agree "+step);
+            // A synthetic T does not transfer focus. Re-present the ordinary
+            // window so a no-op Activate on the already active fixture cannot
+            // leave the previous ordering in place.
+            if (other.IsVisible) other.Hide();
+            if (!DesktopCapture.UsesPortal)
+            {
+                var middle=current.PointToScreen(new Point(current.Bounds.Width/2,current.Bounds.Height/2));
+                other.Position=new PixelPoint(middle.X-90,middle.Y-55);
+            }
+            other.Show();
+            other.Activate();
+            await UntilText(()=>other.IsVisible && other.Bounds.Width>0,"overlap fixture "+step);
+            await Task.Delay(100);
+            if (DesktopCapture.UsesPortal)
+            {
+                Check(current.IsVisible && other.IsVisible && !other.Topmost,
+                    "F04-05 Wayland client state only, compositor stacking not exposed "+step);
+                return;
+            }
+            bool Ordered()
+            {
+                PixelRect Area(Window w)=>new(w.PointToScreen(default),PixelSize.FromSize(w.Bounds.Size,w.RenderScaling));
+                var common=Area(current).Intersect(Area(other));
+                if (common.Width<25 || common.Height<25) return false;
+                var at=new PixelPoint(common.X+common.Width/2,common.Y+common.Height/2);
+                return DesktopCapture.FixtureAbove(above?current:other,above?other:current,at);
+            }
+            await UntilText(Ordered,"native overlap "+step+" pin="+current.Position+" other="+other.Position);
+            Check(Ordered(),"F04-05 native overlap "+step+" winner="+(above?"pin":"normal window"));
+        }
+        try
+        {
+            await Compare(pin,true,"initial");
+            pin.TransformPress(Key.T);
+            await Compare(pin,false,"first T");
+            pin.TransformPress(Key.T);
+            await Compare(pin,true,"second T");
+            // Rehydrate only from the automatic profile; no close queue and
+            // no final save on exit can repair a missing T-triggered write.
+            pin.ExitSession(false);
+            var restarted=new SaveWindow();
+            try
+            {
+                restarted.EnablePinSession();
+                await Compare(restarted.pins.Single(),true,"session restored");
+            }
+            finally { restarted.EndRoute(); }
+        }
+        finally { other.Close(); }
+    }
+
+    // A Windows private desktop still shares the user's clipboard. Only the
+    // GitHub-hosted Linux job's own local, authenticated Xvfb may run this.
+    internal static void RequirePinXvfb()
+    {
+        static string Env(string key)=>Environment.GetEnvironmentVariable(key) ?? "";
+        string display=Env("DISPLAY"),auth=Env("XAUTHORITY"),workspace=Env("GITHUB_WORKSPACE");
+        if (!OperatingSystem.IsLinux() || Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Env("RUNNER_OS")!="Linux" || Env("FLYPIN_XVFB")!="1" || Env("XDG_SESSION_TYPE")!="x11" ||
+            Env("WAYLAND_DISPLAY")!="" || !Regex.IsMatch(display,@"^:[1-9]\d{1,4}$") ||
+            !Path.IsPathFullyQualified(workspace) || !Path.IsPathFullyQualified(auth) || !File.Exists(auth) ||
+            Path.GetDirectoryName(Root)!=Path.GetFullPath(Path.Combine(workspace,"artifacts","parity","x11")))
+            throw new IOException("Clipboard test is restricted to the GitHub Actions Xvfb job");
+        if (!int.TryParse(File.ReadAllText("/tmp/.X"+display[1..]+"-lock").Trim(),out var pid) || pid<2 ||
+            File.ReadAllText($"/proc/{pid}/comm").Trim()!="Xvfb")
+            throw new IOException("Not an isolated virtual display");
+        var command=File.ReadAllText($"/proc/{pid}/cmdline").Split('\0');
+        if (!command.Contains(display) || !command.Zip(command.Skip(1)).Any(x=>x.First=="-auth" && x.Second==auth) ||
+            !command.Zip(command.Skip(1)).Any(x=>x.First=="-nolisten" && x.Second=="tcp"))
+            throw new IOException("Display does not belong to this authenticated Xvfb session");
+    }
+
+    private async Task CheckX11Paste(string id,string folder)
+    {
+        RequirePinXvfb();
+        Show();
+        await UntilText(()=>IsVisible && Bounds.Width>0,"X11 editor");
+        string image=Path.Combine(folder,"半透明 样图.png"),file=Path.Combine(folder,"说明.txt");
+        using var pixels=new SKBitmap(130,90,SKColorType.Bgra8888,SKAlphaType.Premul);
+        pixels.Erase(SKColors.Teal);
+        pixels.SetPixel(0,0,SKColors.Transparent);
+        pixels.SetPixel(70,55,new SKColor(128,64,32,128));
+        var png=EditorInkRenderer.Png(pixels);
+        string[]? files=id switch
+        {
+            "clip-file"=>[image],
+            "clip-multi"=>[image,file],
+            "clip-folder"=>[Directory.CreateDirectory(Path.Combine(folder,"目录 样例")).FullName],
+            _=>null
+        };
+        if (files?.Contains(image)==true) File.WriteAllBytes(image,png);
+        if (files?.Contains(file)==true) File.WriteAllText(file,"FlyPin");
+        string? words=id switch { "clip-text"=>"FlyPin 清单\n第二行", "clip-color"=>"#147FC2", _=>null };
+        string kind=id switch { "clip-file" or "clip-image"=>"image", "clip-text"=>"text", "clip-color"=>"color", _=>"files" };
+        string target=files!=null ? "text/uri-list" : words!=null ? "UTF8_STRING" : "image/png";
+        byte[] payload=files!=null ? Encoding.UTF8.GetBytes(string.Concat(files.Select(p=>new Uri(p).AbsoluteUri+"\r\n"))) :
+            words!=null ? Encoding.UTF8.GetBytes(words) : png;
+
+        // A separate selection owner forces Avalonia to negotiate the real X11
+        // format. -quiet keeps xclip in the foreground so cleanup owns its PID.
+        var start=new ProcessStartInfo("/usr/bin/xclip") { UseShellExecute=false, RedirectStandardInput=true,
+            RedirectStandardError=true, ArgumentList={"-quiet","-selection","clipboard","-in","-target",target} };
+        if (DesktopCapture.PrivateSelectionOwner()!=0) throw new IOException("Expected an empty private selection");
+        RequirePinXvfb();
+        using var owner=Process.Start(start) ?? throw new IOException("X11 clipboard owner failed");
+        try
+        {
+            await owner.StandardInput.BaseStream.WriteAsync(payload);
+            owner.StandardInput.Close();
+            await UntilText(()=>owner.HasExited || DesktopCapture.PrivateSelectionOwner()!=0,"X11 selection "+id);
+            if (owner.HasExited) throw new IOException("xclip "+await owner.StandardError.ReadToEndAsync());
+            RequirePinXvfb();
+            await PasteFromClipboard(files==null?null:folder);
+            Check(pins.Count==1 && pins[0].IsVisible && pins[0].MatchesPinContent(kind,files,words),
+                "F04-29 external X11 "+target+" "+id+" -> "+kind+" "+Message.Text);
+        }
+        finally
+        {
+            if (!owner.HasExited) owner.Kill();
+            await owner.WaitForExitAsync();
+        }
+    }
+}
+
+internal sealed partial class PinWindow
+{
+    internal bool StoredTop(bool expected) => persisted && automatic && Topmost==expected &&
+        topItem.IsChecked==expected && JsonSerializer.Deserialize<Layout>(File.ReadAllBytes(FileName(".json")))?.TopMost==expected;
+
+    internal async Task CheckOutsideUndo()
+    {
+        TransformPress(Key.Space);
+        await UntilText(()=>Editing && PictureBounds().Width>0,"editing duplicate");
+        ChooseTool(PinTool.Select);
+        var prior=marks.Single();
+        var points=prior.Points.ToArray();
+        var saved=Png();
+        var host=(Grid)((Border)Content!).Child!;
+        var root=host.GetPresentationSource()?.RootVisual ?? throw new IOException("No pin root");
+        Point At(int x,int y)
+        {
+            var area=PictureBounds();
+            return host.TranslatePoint(new Point(area.X+x*area.Width/320,area.Y+y*area.Height/200),root)!.Value;
+        }
+        using var pointer=new Pointer(108,PointerType.Mouse,true);
+        const KeyModifiers keys=KeyModifiers.Alt|KeyModifiers.Shift;
+        var first=At(40,45);
+        var last=At(55,280);
+        host.RaiseEvent(new PointerPressedEventArgs(host,pointer,root,first,1,
+            new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),keys,1));
+        host.RaiseEvent(new PointerEventArgs(PointerMovedEvent,host,pointer,root,last,2,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),keys));
+        host.RaiseEvent(new PointerReleasedEventArgs(host,pointer,root,last,3,
+            new(0,PointerUpdateKind.LeftButtonReleased),keys,MouseButton.Left));
+        Check(marks.Length==2 && marks[0]==prior && marks[0].Points.SequenceEqual(points) &&
+            marks[1].Points[0].X==points[0].X && marks[1].Points[^1].Y is >150 and <=200 && pen==null,
+            "F04-24 constrained duplicate released beyond the lower edge leaves the source unchanged");
+        TransformPress(Key.Z,KeyModifiers.Control);
+        Check(marks.Length==1 && marks[0]==prior && marks[0].Points.SequenceEqual(points) && Png().SequenceEqual(saved),
+            "F04-24 one undo after out-of-bounds release removes only the clipped duplicate");
+    }
+}
+
+internal static partial class DesktopCapture
+{
+    [DllImport(Xlib)] private static extern nint XGetSelectionOwner(nint display,nint selection);
+
+    internal static nint PrivateSelectionOwner()
+    {
+        SaveWindow.RequirePinXvfb();
+        nint display=XOpenDisplay(0);
+        if (display==0) throw new IOException("Private X11 display unavailable");
+        try { return XGetSelectionOwner(display,XInternAtom(display,"CLIPBOARD",0)); }
+        finally { XCloseDisplay(display); }
+    }
+
+    internal static bool FixtureAbove(Window front,Window back,PixelPoint at)
+    {
+        nint a=front.TryGetPlatformHandle()?.Handle ?? 0,b=back.TryGetPlatformHandle()?.Handle ?? 0;
+        if (a==0 || b==0) return false;
+        if (OperatingSystem.IsWindows())
+        {
+            // GW_HWNDPREV traverses towards the front on the same desktop.
+            for (int i=0;i<256 && b!=0;i++)
+                if ((b=GetWindow(b,3))==a) return true;
+            return false;
+        }
+        if (OperatingSystem.IsMacOS())
+            return front.TryGetPlatformHandle()?.HandleDescriptor=="NSWindow" && MacPointer.PinInFront(a,at);
+        SaveWindow.RequirePinXvfb();
+        nint display=XOpenDisplay(0);
+        if (display==0) return false;
+        try
+        {
+            nint atom=XInternAtom(display,"_NET_CLIENT_LIST_STACKING",1);
+            if (atom==0) return false;
+            int status=XGetWindowProperty(display,XDefaultRootWindow(display),atom,0,512,0,0,
+                out _,out int bits,out var count,out _,out var ptr);
+            try
+            {
+                if (status!=0 || bits!=32 || ptr==0 || count>512) return false;
+                int indexA=-1,indexB=-1;
+                for (int i=0;i<(int)count;i++)
+                {
+                    nint window=Marshal.ReadIntPtr(ptr,i*IntPtr.Size);
+                    if (window==a) indexA=i;
+                    if (window==b) indexB=i;
+                }
+                return indexB>=0 && indexA>indexB;
+            }
+            finally { if (ptr!=0) XFree(ptr); }
+        }
+        finally { XCloseDisplay(display); }
+    }
+}
+
+internal static partial class MacPointer
+{
+    internal static bool PinInFront(nint handle,PixelPoint sample)
+    {
+        var number=Send(handle,sel_registerName("windowNumber"));
+        var point=new Pair { X=sample.X,Y=CGDisplayBounds(CGMainDisplayID()).Size.Y-sample.Y };
+        return number>0 && AtPoint(objc_getClass("NSWindow"),
+            sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"),point,0)==number;
+    }
+}
+#endif

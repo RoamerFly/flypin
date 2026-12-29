@@ -942,7 +942,7 @@ public partial class SaveWindow : Window
             {
                 var position = historyPage?.Bounds ?? SelectionBounds(area, new PixelSize(frame.Width, frame.Height), r);
                 var raw = layers.Length == 0 ? null : part.Copy() ?? throw new IOException("无法复制标注原图。");
-                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor, historyPage?.Note));
+                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor, historyPage?.Note, warning));
             }
             catch { captured.Dispose(); throw; }
             if (warning != null) Report(warning);
@@ -1037,6 +1037,7 @@ public partial class SaveWindow : Window
         flipX = flipY = false;
         RefreshViewTools();
         SetSize(source.Width, source.Height);
+        if (workbench) ResetWorkbenchLayout();
     }
 
     private int OriginalWidth => rotation % 2 == 0 ? source!.Width : source!.Height;

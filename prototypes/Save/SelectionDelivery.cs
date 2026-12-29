@@ -11,7 +11,8 @@ public partial class SaveWindow
     // "送到工作台". Both the untouched layer base and the visible result live until
     // the destination has acquired its own pixel reference.
     private sealed record SelectionDelivery(RegionAction Action, SKBitmap Image, SKBitmap? Original,
-        PinMark[] Marks, PixelRect Bounds, ArchiveTicket? Ticket, ReviewAnchor? Anchor, string? Note = null) : IDisposable
+        PinMark[] Marks, PixelRect Bounds, ArchiveTicket? Ticket, ReviewAnchor? Anchor, string? Note = null,
+        string? Warning = null) : IDisposable
     {
         public void Dispose()
         {
@@ -63,6 +64,7 @@ public partial class SaveWindow
         {
             uncropped = HoldPixels(original);
             editorMarks = marks;
+            if (workbench) RefreshBoardButtons();
             RefreshViewTools();
         }
         currentArchive = ticket;
@@ -78,6 +80,7 @@ public partial class SaveWindow
                 if (workbenchNote != null) workbenchNote.Text = item.Note ?? "";
                 item.Ticket?.Save(ArchiveTrigger.Edit, item.Image);
                 ActivateEditor(false);
+                if (workbench) Report("截图已送到工作台。" + item.Warning);
                 break;
             case RegionAction.Pin:
             case RegionAction.Annotate:

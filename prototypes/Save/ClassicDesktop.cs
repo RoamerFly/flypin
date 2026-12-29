@@ -61,17 +61,17 @@ public partial class SaveWindow
     {
         if (workbench) return;
         workbench = true;
+        ClassicCaptureFields.Apply(this);
         // The editing surface never inherits a lossy format from the most recent export.
         Format.SelectedIndex = 0;
         Title = "FlyPin · 截图与复拍";
         MinWidth = 730; MinHeight = 525;
         Width = 1030; Height = 700;
-        var root = new Grid { RowDefinitions = new("62,*,36"), ColumnDefinitions = new("182,*") };
-        var sky = Place(root, new AuroraSky { IsVisible = DesktopTheme.EditorSky }, span: 2);
-        Activated += (_, _) => sky.IsVisible = DesktopTheme.EditorSky;
-        var header = Place(root, new Grid { ColumnDefinitions = new("Auto,*,156,76"), Margin = new(16,0,12,0),
-            ColumnSpacing = 6 }, span: 2);
-        var logo = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        var root = workbenchRoot = new Grid { RowDefinitions = new("62,*,36"), ColumnDefinitions = new("182,*") };
+        Place(root, new AuroraSky(), span: 2);
+        var header = Place(root, new Grid { ColumnDefinitions = new("170,*,156,76") }, span: 2);
+        var logo = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(17,0,0,0),
+            Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
         using (var stream = typeof(SaveWindow).Assembly.GetManifestResourceStream("FlyPin.Tray.png"))
         {
             if (stream != null)
@@ -85,28 +85,34 @@ public partial class SaveWindow
         logo.Children.Add(brand);
         Place(header,logo);
         brand.FontSize = 25; brand.FontWeight = FontWeight.Bold;
-        Place(header, Info, 1);
-        Info.HorizontalAlignment = HorizontalAlignment.Right;
-        Place(header, ClassicButton("打开图片为贴图…", () => OpenImagePins(this, new RoutedEventArgs())), 2);
-        Place(header, ClassicButton("设置", ShowPreferences), 3);
-        var actions = new StackPanel { Spacing = 5, Margin = new Thickness(8,8,12,8) };
-        Place(root, new ScrollViewer { Content = actions, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        workbenchTitle = Place(header, WorkbenchLabel("",40d/3,"FlyPinMuted"),1);
+        workbenchTitle.Margin = new(10,0,20,0);
+        workbenchTitle.TextAlignment = TextAlignment.Right;
+        var pin = Place(header, WorkbenchButton("打开图片为贴图…", () => OpenImagePins(this, new RoutedEventArgs())), 2);
+        var settings = Place(header, WorkbenchButton("设置", ShowPreferences), 3);
+        pin.Height = settings.Height = 62;
+        pin.FontSize = settings.FontSize = 12;
+        // The 1.0.1 left column has exactly eighteen commands. Keep the
+        // extra file/history shortcuts available without appending more rows.
+        pin.ContextMenu = new ContextMenu { Items = {
+            WorkbenchItem("打开图片…", () => ChooseImage(this, new RoutedEventArgs())),
+            WorkbenchItem("截图历史…", ShowReviewHistory),
+            WorkbenchItem("多图拼接…", () => JoinImages(this, new RoutedEventArgs())) } };
+        var actions = new StackPanel { Margin = new Thickness(8,8,0,8) };
+        workbenchActions = Place(root, new ScrollViewer { Content = actions, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, row: 1);
-        void Add(string name, Action click, bool requires = true, bool primary = false)
+        Button Add(string name, Action click, bool primary = false)
         {
-            var button = ClassicButton(name, click, primary);
-            button.Height = 34;
-            if (requires)
-            {
-                button.IsEnabled = source != null;
-                Hint.PropertyChanged += (_, change) =>
-                {
-                    if (change.Property == IsVisibleProperty) button.IsEnabled = !Hint.IsVisible;
-                };
-            }
+            var button = WorkbenchButton(name,click,primary,navigation:true);
+            button.Width = 154;
+            button.Height = 31;
+            button.Margin = new Thickness(0,1,0,2);
+            button.HorizontalAlignment = HorizontalAlignment.Left;
             actions.Children.Add(button);
+            workbenchCommands.Add(name,button);
+            return button;
         }
-        Add("新截图    F1", () => ActivateDesktop(DesktopAction.Capture), false, true);
+        Add("新截图    F1", () => ActivateDesktop(DesktopAction.Capture), true);
         Add("复制截图", () => CopyImageOutput(this, new RoutedEventArgs()));
         Add("置顶贴图", () => PinCurrent(this, new RoutedEventArgs()));
         Add("导出图片…", ExportWorkbench);
@@ -124,38 +130,50 @@ public partial class SaveWindow
         Add("识别二维码 / 条码", () => ReadCode(this, new RoutedEventArgs()));
         var media = actions.Children.Count;
         Add("长截图 / 录屏…", () => ShowMediaMenu(actions.Children[media]));
-        Add("多图拼接…", () => JoinImages(this, new RoutedEventArgs()), false);
+        Add("多图拼接…", () => JoinImages(this, new RoutedEventArgs()));
         var advanced = new MenuItem { Header = "高级拼接 / 分页 PDF…" };
         advanced.Click += AdvancedJoinImages;
         actions.Children[^1].ContextMenu = new ContextMenu { Items = { advanced } };
         Add("保存为基准", () => SaveEditorBaseline(this, new RoutedEventArgs()));
-        Add("打开上次基准", OpenLastBaseline, false);
+        Add("打开上次基准", OpenLastBaseline);
         Add("复拍原位置", RetakeOriginal);
         Add("重新定位复拍", RelocateRetake);
         Add("复制图文反馈", CopyWorkbenchFeedback);
-        Add("对照复拍", ReopenComparison);
-        Add("截图历史…", ShowReviewHistory, false);
-        Add("打开图片…", () => ChooseImage(this, new RoutedEventArgs()), false);
-        var body = Place(root, new Grid { RowDefinitions = new("*,Auto,48,26") }, 1, 1);
+        workbenchCommands["复拍原位置"].ContextMenu = new ContextMenu
+            { Items = { WorkbenchItem("对照复拍", ReopenComparison) } };
+        var body = workbenchBody = Place(root, new Grid { RowDefinitions = new("*,Auto,0,48,26") }, 1, 1);
         body.Bind(Panel.BackgroundProperty, body.GetResourceObservable("FlyPinPanel"));
-        Place(body, PreviewArea);
-        Hint.Text = "按 F1 截图，或打开图片";
-        Hint.DoubleTapped += (_, _) => ChooseImage(this, new RoutedEventArgs());
-        var tools = Place(body, new WrapPanel { Margin = new(5,3) }, row: 1);
-        BindBoard(tools);
-        var noteRow = Place(body, new Grid { ColumnDefinitions = new("45,*"), Margin = new(6,4) }, row: 2);
-        Place(noteRow, ClassicText("备注"));
-        workbenchNote = Place(noteRow, new TextBox { AcceptsReturn = true, MaxLength = 800 }, 1);
+        var stage = Place(body, new Grid { ClipToBounds = true });
+        workbenchSky = Place(stage, new WorkbenchSky());
+        Place(stage, PreviewArea);
+        PreviewArea.Margin = new Thickness(16);
+        workbenchHero = Place(stage, WorkbenchWelcome());
+        workbenchTools = Place(body, new WrapPanel { Margin = new(5,3) }, row: 1);
+        BindBoard(workbenchTools);
+        workbenchMemo = Place(body, new Grid { ColumnDefinitions = new("45,*"), Margin = new(3) }, row: 3);
+        Place(workbenchMemo, WorkbenchLabel("备注",12,"FlyPinLight")).TextAlignment = TextAlignment.Center;
+        workbenchNote = Place(workbenchMemo, new TextBox { AcceptsReturn = true, MaxLength = 800,
+            FontSize = 12, TextWrapping = TextWrapping.Wrap }, 1);
         ConfigureEditor(workbenchNote);
         workbenchNote.LostFocus += async (_,_) =>
         {
             if (baselineStored && (workbenchNote.Text ?? "") != storedNote) await SaveStoredEdits();
         };
-        Place(body, ClassicText("   F1 截图    Ctrl+C 复制    Ctrl+T 贴图    Ctrl+S 导出图片"), row: 3);
+        workbenchKeys = Place(body, WorkbenchLabel("",12,"FlyPinMuted"), row: 4);
+        workbenchKeys.Margin = new(12,0,0,0);
         Place(root, Message, row: 2, span: 2);
-        Message.Margin = new(12,0);
+        Message.Margin = new(12,0,0,0);
         Message.VerticalAlignment = VerticalAlignment.Center;
+        Message.FontSize = 12;
+        Message.Classes.Remove("status");
+        Message.Bind(TextBlock.ForegroundProperty,Message.GetResourceObservable("FlyPinLight"));
+        Message.TextWrapping = TextWrapping.NoWrap;
+        Message.TextTrimming = TextTrimming.CharacterEllipsis;
         Content = root;
+        Activated += (_, _) => workbenchSky.InvalidateVisual();
+        PortalKeysChanged += () => RefreshWorkbenchKeys(false);
+        RefreshWorkbenchKeys(false);
+        ResetWorkbenchLayout();
     }
 
     private void ShowMediaMenu(Control target) => BuildMediaMenu().Open(target);

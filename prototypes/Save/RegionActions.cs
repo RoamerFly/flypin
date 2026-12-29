@@ -1,6 +1,9 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
+using Avalonia.Threading;
 using Avalonia.Input;
 using Avalonia.Media;
 
@@ -126,15 +129,85 @@ internal sealed partial class RegionPicker
 
     private void HighlightTools()
     {
+        if (moreButton?.Content is Avalonia.Controls.Shapes.Path dots) dots.Stroke = InkForeground;
         bool direct = inkMode && ink != null && toolButtons.Keys.Any(k => ActionTool(k) == ink.Tool);
         foreach (var (kind,button) in toolButtons)
         {
             bool selected = kind == RegionAction.Ask || kind == RegionAction.Annotate && inkMode && !direct || (inkMode && ink != null && ActionTool(kind) == ink.Tool);
             button.IsEnabled = Enabled(kind);
-            button.Background = selected ? Brush.Parse(Dark ? "#135044" : "#CEDFD9") : Brushes.Transparent;
+            button.Background = IconTint(Dark,selected,0);
             button.Foreground = selected ? InkAccent : InkForeground;
-            if (button.Content is Avalonia.Controls.Shapes.Path path) path.Stroke = button.IsEnabled ? button.Foreground : Brush.Parse(Dark ? "#A4C2BD" : "#657F76");
+            if (button.Content is Avalonia.Controls.Shapes.Path path) path.Stroke = button.IsEnabled ? button.Foreground : Brush.Parse(Dark ? "#9DB9B2" : "#506B62");
         }
+    }
+
+    // SoftButton.CenterGlyph in 1.0.1 paints only the inset rounded tint.
+    // Keep the whole 34 px cell clickable, including its transparent padding.
+    private static IBrush IconTint(bool dark, bool selected, float amount)
+    {
+        if (!selected && amount <= .01f) return Brushes.Transparent;
+        var tint = Color.Parse(selected ? dark ? "#275951" : "#D0E0DB" : dark ? "#102E30" : "#EAF4EF");
+        if (amount == 0) return new SolidColorBrush(tint);
+        var mint = Color.Parse(dark ? "#7CEEC0" : "#14684F");
+        byte Mix(byte a, byte b) => (byte)(a + (b - a) * (amount * .18f));
+        return new SolidColorBrush(Color.FromRgb(Mix(tint.R,mint.R),Mix(tint.G,mint.G),Mix(tint.B,mint.B)));
+    }
+
+    private void StyleIcon(Button button)
+    {
+        button.Opacity = 1; // This template animates its inset, not the glyph.
+        var fill = new Border { UseLayoutRounding=false, CornerRadius=new(9), IsHitTestVisible=false };
+        float amount = 0;
+        DispatcherTimer? timer = null;
+        void Paint()
+        {
+            fill.Margin = button.IsPressed ? new(1.5,2.5,1.5,1.5) : new(1.5,1.5,1.5,2.5);
+            fill.Background = IconTint(Dark,button.Background != Brushes.Transparent,amount);
+        }
+        void Transition()
+        {
+            if (!DesktopTheme.Animations || !button.IsEffectivelyEnabled)
+            {
+                timer?.Stop();
+                amount = button.IsEffectivelyEnabled && button.IsPointerOver ? 1 : 0;
+                Paint();
+                return;
+            }
+            if (timer == null)
+            {
+                timer = new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(16) };
+                timer.Tick += (_,_) =>
+                {
+                    float target = button.IsPressed ? .5f : button.IsPointerOver ? 1 : 0;
+                    amount += (target-amount)*.25f;
+                    if (Math.Abs(target-amount) < .015f)
+                    {
+                        amount = target;
+                        timer.Stop();
+                    }
+                    Paint();
+                };
+            }
+            Paint();
+            timer.Start();
+        }
+        button.PropertyChanged += (_,args) =>
+        {
+            if (args.Property == Button.BackgroundProperty) Paint();
+            else if (args.Property == Button.IsPointerOverProperty || args.Property == Button.IsPressedProperty ||
+                     args.Property == Button.IsEffectivelyEnabledProperty) Transition();
+        };
+        button.DetachedFromVisualTree += (_,_) => { timer?.Stop(); amount = 0; };
+        button.Template = new FuncControlTemplate<Button>((owner,_) =>
+        {
+            var content = new ContentPresenter { Name="PART_ContentPresenter",
+                HorizontalContentAlignment=Avalonia.Layout.HorizontalAlignment.Center,
+                VerticalContentAlignment=Avalonia.Layout.VerticalAlignment.Center,
+                Background=Brushes.Transparent, BorderThickness=new(0) };
+            content.Bind(ContentPresenter.ContentProperty,owner.GetObservable(ContentControl.ContentProperty));
+            Paint();
+            return new Grid { Background=Brushes.Transparent,UseLayoutRounding=false,Children={fill,content} };
+        });
     }
 
     private Control ActionIcon(RegionAction? kind)
@@ -144,11 +217,11 @@ internal sealed partial class RegionPicker
             RegionAction.Box => "M1 1 H21 V21 H1 Z",
             RegionAction.Arrow => "M2 11 H20 M12 3 L20 11 L12 19",
             RegionAction.Pen => "M1 21 L3 14 L15 2 Q17 0 20 3 Q22 5 20 7 L8 19 Z M3 14 L8 19 M13 4 L18 9",
-            RegionAction.Erase => "M1 13 L13 1 L21 9 L10 20 H8 Z M6 8 L14 16 M10 20 H21",
-            RegionAction.Annotate => "M11 1 C-2 1 -2 20 9 21 Q13 21 11 17 C9 12 21 18 21 11 Q21 1 11 1 Z M6 9 h1 M10 5 h1 M15 6 h1 M17 10 h1 M5 14 h1",
-            RegionAction.Undo => "M3 1 V7 H9 M3 7 C13 -4 26 6 15 16 L9 21",
-            RegionAction.Copy => "M2 16 V1 H11 L16 6 M7 6 H15 L20 11 V21 H7 Z M15 6 V11 H20",
-            RegionAction.Pin => "M2 10 H8 L10 7 H16 L20 5 V17 L16 15 H10 L8 12 H2 M8 6 V16",
+            RegionAction.Erase => "M-0.5 14 L11 1.5 L18.5 9 L9 19 H4 Z M4 9 L11 16.5 M4 19 H15",
+            RegionAction.Annotate => "M2 12 C-1 5 5 0 10 0 C24 0 25 19 11 20.5 Q6 21 9 14 C10 8 5 13 2 12 Z M5 7.8 h0.8 M9 5 h0.8 M14.5 6.4 h0.8 M16 12 h0.8 M12 15.5 h0.8",
+            RegionAction.Undo => "M2.5 1 V5.5 H7 M2.5 5.5 C11 -6 22 5 13.5 13 L6.5 20",
+            RegionAction.Copy => "M6 16 H1.5 V1 H10 L14 5 M6 5 H14 L18 9 V21 H6 Z M14 5 V9 H18",
+            RegionAction.Pin => "M1 10.5 H9 M9 5.5 V15.5 L12 13 H18 L20 14 V6 L18 7.5 H12 L9 5.5",
             // Aurora.SoftButton.DrawTextScan uses an unscaled 18 × 18 frame centered in the button.
             RegionAction.Ocr => "M2 6 V2 H6 M16 2 H20 V6 M20 16 V20 H16 M6 20 H2 V16 M7 16 L11 6 L15 16 M9 12 H13",
             // The classic translation button combines a globe, a Latin A and a character.
@@ -157,21 +230,23 @@ internal sealed partial class RegionPicker
                 "M15 9 V11 M10 14 V11 H20 V14 M12 14 H18 L15 16 V21 H13 M10 17 H20",
             RegionAction.Ask => "M1 2 H21 V16 H8 L3 21 V16 H1 Z",
             RegionAction.QuickSave => "M3 3 H16 L19 6 V19 H3 Z M7 3 V9 H14 V3 M7 19 V13 H15 V19",
-            RegionAction.Save => "M11 1 V16 M5 10 L11 16 L17 10 M5 21 H17",
-            RegionAction.Edit => "M11 6 H2 V18 H18 V11 M13 10 L21 2 M15 2 H21 V8",
+            RegionAction.Save => "M9 1 V16 M3 11 L9 16 L15 11 M4 21 H14",
+            RegionAction.Edit => "M11 6 H0 V16.5 H15 V11 M12 8.5 L18.5 3 M16 3 H18.5 V6",
             RegionAction.Scroll => "M5 8 L11 2 L17 8 M5 14 L11 20 L17 14",
             RegionAction.ScrollHorizontal => "M8 5 L2 11 L8 17 M14 5 L20 11 L14 17",
-            RegionAction.Record => "M1 6 H14 V16 H1 Z M14 9 L21 6 V16 L14 13",
+            RegionAction.Record => "M0 6.5 H14.5 V15 H0 Z M14.5 9 L20 6.5 V15 L14.5 12",
             RegionAction.Refresh => "M7 2 A10 10 0 1 0 15 2 M2 2 H7 V7",
-            RegionAction.Cancel => "M3 3 L19 19 M3 19 L19 3",
+            RegionAction.Cancel => "M2 3.5 L16.5 18 M2 18 L16.5 3.5",
             RegionAction.Print => "M5 7 V2 H17 V7 M5 16 H2 V7 H20 V16 H17 M5 13 H17 V20 H5 Z",
-            _ => "M3 11 h0.5 M11 11 h0.5 M19 11 h0.5"
+            _ => "M0.7 11 h0.5 M9 11 h0.5 M17.3 11 h0.5"
         };
         bool scan = kind == RegionAction.Ocr;
         return new Avalonia.Controls.Shapes.Path
         {
             Data = StreamGeometry.Parse(path), Width = 22, Height = 22, Stretch = Stretch.None,
-            Stroke = InkForeground, StrokeThickness = scan ? 1.5 : kind == null ? 2 : 1.15,
+            Stroke = InkForeground, StrokeThickness = scan ? 1.5 : kind switch {
+                null => 2, RegionAction.Annotate or RegionAction.Cancel or RegionAction.Pen or RegionAction.Erase => 1.36,
+                RegionAction.Refresh or RegionAction.Undo or RegionAction.Copy or RegionAction.Pin => 1.27, _ => 1.15 },
             RenderTransformOrigin = new RelativePoint(.5,.5,RelativeUnit.Relative),
             RenderTransform = scan ? null : new ScaleTransform(.82,.82),
             StrokeLineCap = scan ? PenLineCap.Flat : PenLineCap.Round,
@@ -182,7 +257,7 @@ internal sealed partial class RegionPicker
     // Layout follows SelectionToolbar.PlaceToolbar in the original desktop app.
     // Keep both final actions together. A divider belongs to the following icon
     // and never occupies a slot at the beginning or end of a wrapped row.
-    private sealed class SelectionButtons(bool textMode, IBrush line) : Panel
+    private sealed class SelectionButtons(bool textMode) : Panel
     {
         private readonly List<Border> dividers = new();
 
@@ -191,7 +266,8 @@ internal sealed partial class RegionPicker
             if (textMode) return;
             for (int i=0; i<2; ++i)
             {
-                var divider = new Border { Background = line, IsHitTestVisible = false };
+                var divider = new Border { IsHitTestVisible = false, UseLayoutRounding = false };
+                divider.Bind(Border.BackgroundProperty,divider.GetResourceObservable("FlyPinEdge"));
                 dividers.Add(divider);
                 Children.Add(divider);
             }
@@ -247,7 +323,7 @@ internal sealed partial class RegionPicker
     private Border CreateActionBar()
     {
         toolButtons.Clear();
-        var buttons = new SelectionButtons(toolbar.TextButtons, Brush.Parse(Dark ? "#39635F" : "#9AB9AE"))
+        var buttons = new SelectionButtons(toolbar.TextButtons)
         { UseLayoutRounding = false };
         var more = new List<Control>();
         string mod = OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
@@ -264,12 +340,7 @@ internal sealed partial class RegionPicker
                 BorderThickness = new(0), CornerRadius = new(9), Foreground = InkForeground,
                 Background = Brushes.Transparent
             };
-            if (!toolbar.TextButtons)
-            {
-                button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
-                button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(Dark ? "#1D4039" : "#DAEBE4");
-                button.Resources["ButtonBackgroundPressed"] = Brush.Parse(Dark ? "#265549" : "#C8DED5");
-            }
+            if (!toolbar.TextButtons) StyleIcon(button);
             AutomationProperties.SetName(button, label);
             RegisterCaption(button, hint);
             buttons.Children.Add(button);
@@ -375,8 +446,18 @@ internal sealed partial class RegionPicker
         menu.Opening += (_, _) => ClearCaption();
         moreButton.Flyout = menu;
         buttons.AddDividers();
-        return new Border { Child = buttons, UseLayoutRounding = false, Background = BarBackground, CornerRadius = new(12),
+        var bar = new Border { Child = buttons, UseLayoutRounding = false, CornerRadius = new(12),
             Cursor = new Cursor(StandardCursorType.Hand) };
+        // A recalled selection can create the bar before its owner has a theme.
+        bar.Bind(Border.BackgroundProperty,bar.GetResourceObservable("FlyPinNight"));
+        bar.ActualThemeVariantChanged += (_,_) =>
+        {
+            if (Child != bar) return;
+            HighlightTools();
+            ClearCaption();
+            InvalidateVisual();
+        };
+        return bar;
     }
 
     private void ApplyToolbar(RegionToolbarSettings next)

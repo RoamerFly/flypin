@@ -64,51 +64,117 @@ public partial class SaveWindow
     private PinReviewSplit? comparisonView;
     private SKBitmap? comparedSource;
 
+    // Aurora.cs SplitBar: a 4 px track beginning 64 px from each edge,
+    // a 14 px white thumb, immediate seeking and integer percentage steps.
+    private sealed class DividerTrack(Slider owner) : Control
+    {
+        public override void Render(DrawingContext dc)
+        {
+            double y=Bounds.Height/2, right=Math.Max(11,Bounds.Width-10);
+            double x=10+Math.Truncate((right-10)*owner.Value/100);
+            dc.DrawLine(new Pen(Brush.Parse("#3C6360"),4),new(10,y),new(right,y));
+            dc.DrawLine(new Pen(owner.Foreground,4),new(10,y),new(x,y));
+            dc.DrawEllipse(Brushes.White,null,new Point(x,y),7,7);
+        }
+    }
+
+    private static void StyleDivider(Slider slider)
+    {
+        var track = new DividerTrack(slider) { IsHitTestVisible=false };
+        slider.Cursor = new Cursor(StandardCursorType.Hand);
+        slider.Bind(Slider.ForegroundProperty,slider.GetResourceObservable("FlyPinMint"));
+        slider.Template = new Avalonia.Controls.Templates.FuncControlTemplate<Slider>((_,_) =>
+            new Grid { Background=Brushes.Transparent, Children={track} });
+        slider.ValueChanged += (_,_)=>track.InvalidateVisual();
+        slider.ActualThemeVariantChanged += (_,_)=>track.InvalidateVisual();
+        void Seek(Point p) => slider.Value=Math.Clamp(Math.Truncate((p.X-10)*100/Math.Max(1,slider.Bounds.Width-20)),0,100);
+        slider.AddHandler(PointerPressedEvent,(_,e) =>
+        {
+            if (!e.GetCurrentPoint(slider).Properties.IsLeftButtonPressed) return;
+            slider.Focus();
+            e.Pointer.Capture(slider);
+            Seek(e.GetPosition(slider));
+            e.Handled=true;
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        slider.AddHandler(PointerMovedEvent,(_,e) =>
+        {
+            if (e.Pointer.Captured!=slider) return;
+            Seek(e.GetPosition(slider));
+            e.Handled=true;
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        slider.AddHandler(PointerReleasedEvent,(_,e) =>
+        {
+            if (e.Pointer.Captured!=slider) return;
+            e.Pointer.Capture(null);
+            e.Handled=true;
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        slider.AddHandler(KeyDownEvent,(_,e) =>
+        {
+            if (e.Key is not (Key.Left or Key.Right)) return;
+            slider.Value=Math.Clamp(slider.Value+(e.Key==Key.Left ? -1 : 1),0,100);
+            e.Handled=true;
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
     private void CloseComparison()
     {
         if (comparisonPanel == null) return;
         Preview.PropertyChanged -= CheckComparisonSource;
-        PreviewArea.Children.Remove(comparisonPanel);
+        workbenchBody.Children.Remove(comparisonPanel);
+        if (comparisonView != null) PreviewArea.Children.Remove(comparisonView);
         Preview.IsVisible = true;
         comparisonPanel = null;
         comparisonView?.Dispose();
         comparisonView = null;
         comparedSource = null;
+        if (!closed) RefreshWorkbenchLayout();
     }
 
     private void CheckComparisonSource(object? sender, AvaloniaPropertyChangedEventArgs args)
     {
-        if (args.Property == Image.SourceProperty && source != comparedSource) CloseComparison();
+        if (args.Property == Image.SourceProperty && source != comparedSource && !editingInk) CloseComparison();
     }
 
-    private async Task ShowComparison(byte[] before, byte[] after, PinMark[] marks, CancellationToken stop)
+    private async Task ShowComparison(byte[] before, byte[] after, PinMark[] marks, CancellationToken stop,
+        bool refresh = false, bool reportExclusions = false)
     {
         var previous = source;
+        var current = comparisonView;
+        var repeated = repeatedAt;
         var (tinted,count) = await Task.Run(() =>
         {
-            var diff = new ReviewDiff(before,after,marks,repeatedAt,stop);
+            var diff = new ReviewDiff(before,after,marks,repeated,stop);
             var regions = diff.Regions([],stop);
             return (diff.Highlight(regions),regions.Length);
         },stop);
         stop.ThrowIfCancellationRequested();
-        if (previous != source || closed || workbenchAfter != after) return;
+        if (previous != source || closed || workbenchAfter != after || (refresh && comparisonView != current)) return;
         using var raw = SKBitmap.Decode(tinted) ?? throw new IOException("无法读取复拍图。");
         using var result = EditorInkRenderer.Render(raw,marks);
-        CloseComparison();
         var left = CopyPreview(previous!);
         PinReviewSplit split;
         try { split = new PinReviewSplit(left, CopyPreview(result)); }
         catch { left.Dispose(); throw; }
+        // Edits re-render both sides while retaining the chosen divider.
+        // Replacing a document, on the other hand, always starts at 50%.
+        if (refresh && current != null) split.Fraction = current.Fraction;
+        split.RenderTransform = previewTransform;
+        split.RenderTransformOrigin = Preview.RenderTransformOrigin;
+        split.IsHitTestVisible = !boardToolChosen;
+        CloseComparison();
         comparisonView = split;
         comparedSource = source;
-        var slider = new Slider { Minimum = 0, Maximum = 100, Value = 50, SmallChange = 1, LargeChange = 10 };
-        split.Dragged += value => slider.Value = value * 100;
+        var slider = new Slider { Minimum = 0, Maximum = 100, Value = split.Fraction * 100, SmallChange = 1,
+            LargeChange = 10, TickFrequency = 1, IsSnapToTickEnabled = true };
+        Avalonia.Automation.AutomationProperties.SetName(slider,"前后对照分界");
+        StyleDivider(slider);
+        split.Dragged += value => slider.Value = Math.Round(value * 100);
         slider.ValueChanged += (_,_) => { split.Fraction = slider.Value / 100; split.InvalidateVisual(); };
-        var bar = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto,Auto"), ColumnSpacing = 8, Margin = new(6,3) };
-        Place(bar, ClassicText("基准"));
+        var bar = new Grid { ColumnDefinitions = new("54,*,54") };
+        Place(bar,WorkbenchLabel("基准",12,"FlyPinLight")).Margin = new(12,0,0,0);
         Place(bar,slider,1);
-        Place(bar,ClassicText("复拍"),2);
-        var copy = Place(bar,ClassicButton("复制对照图", () => { }),3);
+        Place(bar,WorkbenchLabel("复拍",12,"FlyPinLight"),2).Margin = new(7,0,0,0);
+        var copy = new MenuItem { Header = "复制对照图" };
         copy.Click += async (_,_) =>
         {
             try
@@ -120,16 +186,14 @@ public partial class SaveWindow
             }
             catch (Exception error) { Report("无法复制对照图。" + error.Message); }
         };
-        Place(bar,ClassicButton("返回原图", CloseComparison),4);
-        var panel = new Grid { RowDefinitions = new("*,Auto") };
-        panel.Bind(Panel.BackgroundProperty,panel.GetResourceObservable("FlyPinPanel"));
-        Place(panel,split);
-        Place(panel,bar,row:1);
-        comparisonPanel = panel;
+        bar.ContextMenu = new ContextMenu { Items = { copy, WorkbenchItem("返回原图", CloseComparison) } };
+        comparisonPanel = Place(workbenchBody,new Grid { Children = { bar } },row:2);
         Preview.IsVisible = false;
-        PreviewArea.Children.Add(panel);
+        PreviewArea.Children.Insert(PreviewArea.Children.IndexOf(Preview)+1,split);
         Preview.PropertyChanged += CheckComparisonSource;
-        Report(count == 0 ? "复拍完成，未检出显著差异。" : $"橙色标出 {count} 处变化，拖动滑杆对照。");
+        RefreshWorkbenchLayout();
+        if (!refresh) Report(count == 0 ? "复拍完成，未检出显著差异。" : "橙色标出变化。拖动滑杆对照，或复制图文反馈。");
+        else if (reportExclusions) Report(count == 0 ? "未检出显著差异。" : $"复拍图有 {count} 处变化。");
     }
 
     private async void ReopenComparison()

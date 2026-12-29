@@ -16,6 +16,7 @@ public partial class SaveWindow
     private RegionInk? board;
     private PinMark[]? appliedMarks;
     private PinTool activeTool = PinTool.Select;
+    private bool boardToolChosen;
     private readonly Dictionary<PinTool,Button> boardButtons = [];
     private Image? gesture;
     private BoardEraser? eraseOverlay;
@@ -151,10 +152,12 @@ public partial class SaveWindow
     {
         ClearGesture();
         if (board is { Selected:>=0 } selection && selection.Marks[selection.Selected].HasNodes) DrawGesture();
+        RefreshBoardButtons();
         if (!changed || board == null || editingInk || closed || source == null) return;
         var model = board;
         bool changedExclusions = workbenchAfter != null && !editorMarks.Where(m => m.Tool == PinTool.Ignore)
             .SequenceEqual(model.Marks.Where(m => m.Tool == PinTool.Ignore));
+        var previousMessage = Message.Text;
         editingInk = true;
         try
         {
@@ -162,15 +165,26 @@ public partial class SaveWindow
             if (board != model) return;
             appliedMarks = editorMarks;
             if (baselineStored) await SaveStoredEdits();
-            if (changedExclusions && board == model && workbenchAfter is { } after)
-                await UpdateIgnoredDifferences(model,after);
+            if (board == model && workbenchAfter is { } after)
+            {
+                if (comparisonView != null)
+                {
+                    var (seed,marks) = await BuildWorkbenchSeed(workbenchNote?.Text ?? "");
+                    if (board == model && workbenchAfter == after && comparisonView != null)
+                        await ShowComparison(seed.Baseline,after,marks,CancellationToken.None,refresh:true,
+                            reportExclusions:changedExclusions);
+                }
+                else if (changedExclusions) await UpdateIgnoredDifferences(model,after);
+            }
+            if (board == model && string.IsNullOrEmpty(Message.Text) && !string.IsNullOrEmpty(previousMessage))
+                Report(previousMessage);
         }
         catch (Exception error)
         {
             if (board == model) board = null;
             if (!closed) Report("无法修改标注。" + error.Message);
         }
-        finally { editingInk = false; }
+        finally { editingInk = false; RefreshBoardButtons(); }
     }
 
     // Recompute only after an exclusion is added, moved, removed or undone.
@@ -213,15 +227,38 @@ public partial class SaveWindow
         if (board?.Active == true) board.Cancel();
         ClearGesture();
         activeTool = tool;
-        if (board != null) board.Tool = tool;
-        foreach (var item in boardButtons)
+        if (board != null)
         {
-            bool active = item.Key == tool;
-            item.Value.BorderThickness = new Thickness(active ? 2 : 1);
-            item.Value.FontWeight = active ? FontWeight.Bold : FontWeight.Normal;
+            if (board.Selected >= 0) board.SelectMark(-1);
+            board.Tool = tool;
         }
-        if (comparisonPanel != null) CloseComparison();
+        IndicateBoardTool(tool);
+        RefreshBoardButtons();
+        PreviewArea.Cursor = tool == PinTool.Select ? Cursor.Default : new Cursor(StandardCursorType.Cross);
+        Report(tool switch
+        {
+            PinTool.Select => "单击选择标注，拖动可移动；选中折线后可拖动节点。",
+            PinTool.Polyline or PinTool.Curve => "单击添加节点，双击、右键或 Enter 完成，Esc 取消。",
+            PinTool.Text => "点击图像输入文字",
+            PinTool.Number => "单击添加序号",
+            PinTool.Ignore => "拖动框选要忽略的动态区域",
+            PinTool.Erase => "单击擦除标注，拖动可擦除多项，按 Esc 取消本次擦除。",
+            PinTool.Spotlight => "拖动框选需要保留亮度的区域。",
+            PinTool.Watermark => "单击图像以放置半透明文字水印。",
+            PinTool.Magnify => "拖动绘制放大框，默认将框中心放大两倍。",
+            _ => "拖动绘制" + boardButtons[tool].Content
+        });
         PreviewArea.Focus();
+    }
+
+    private async void ClearBoardMarks()
+    {
+        if (ActiveBoard() is not { } ink) return;
+        if (ink.Active || ink.DrawingPath) CancelBoardStroke(ink);
+        if (!ink.Clear()) return;
+        await CommitBoardEdits(true);
+        if (!closed && board == ink && editorMarks.Length == 0)
+            Report("标注已清空，按 Ctrl+Z 可恢复。");
     }
 
     private async void OpenBoardText(MarkPoint point, Point position, string? existing = null)
@@ -260,7 +297,7 @@ public partial class SaveWindow
 
     private void BoardDown(object? sender, PointerPressedEventArgs e)
     {
-        if (comparisonPanel != null || drawingPointer != null) return;
+        if (!boardToolChosen || drawingPointer != null) return;
         var pos = e.GetPosition(PreviewArea);
         if (boardText != null) return;
         if (ActiveBoard() is not { } ink || ToSource(pos,false) is not { } p) return;
@@ -281,7 +318,7 @@ public partial class SaveWindow
         else
         {
             if (!ink.Begin(p, e.KeyModifiers.HasFlag(KeyModifiers.Alt), e.KeyModifiers.HasFlag(KeyModifiers.Shift),
-                BoardScale)) { ClearGesture(); return; }
+                BoardScale)) { ClearGesture(); RefreshBoardButtons(); return; }
             if (e.ClickCount == 2 && ink.Selected >= 0 && ink.Marks[ink.Selected].Label is { } label &&
                 ink.Marks[ink.Selected].Tool is PinTool.Text or PinTool.Watermark)
             {
@@ -326,12 +363,13 @@ public partial class SaveWindow
         if (model.Selected >= 0) model.SelectMark(-1);
         pointer?.Capture(null);
         ClearGesture();
+        RefreshBoardButtons();
     }
 
     private void BoardKey(object? sender, KeyEventArgs e)
     {
         if (e.Handled || boardText != null || workbenchNote?.IsKeyboardFocusWithin == true ||
-            comparisonPanel != null || ActiveBoard() is not { } ink) return;
+            comparisonPanel?.IsKeyboardFocusWithin == true || ActiveBoard() is not { } ink) return;
         var mods = e.KeyModifiers;
         if (OperatingSystem.IsMacOS() && mods.HasFlag(KeyModifiers.Meta))
             mods = (mods & ~KeyModifiers.Meta) | KeyModifiers.Control;
@@ -351,7 +389,7 @@ public partial class SaveWindow
         {
             case (KeyModifiers.Control,Key.Z): CommitBoard(ink.Undo()); break;
             case (KeyModifiers.Control,Key.Y): CommitBoard(ink.Redo()); break;
-            case (KeyModifiers.Control | KeyModifiers.Shift,Key.Z): CommitBoard(ink.Clear()); break;
+            case (KeyModifiers.Control | KeyModifiers.Shift,Key.Z): ClearBoardMarks(); break;
             case (KeyModifiers.None,Key.Delete or Key.Back): CommitBoard(ink.Delete()); break;
             case (KeyModifiers.None,Key.Enter) when ink.DrawingPath: CommitBoard(ink.FinishPath()); break;
             case (KeyModifiers.None,Key.Escape):
@@ -376,14 +414,16 @@ public partial class SaveWindow
         PreviewArea.PointerCaptureLost += (_,e) =>
         {
             if (drawingPointer != e.Pointer) return;
-            drawingPointer = null; board?.Cancel(); ClearGesture();
+            drawingPointer = null; board?.Cancel(); ClearGesture(); RefreshBoardButtons();
         };
         AddHandler(KeyDownEvent,BoardKey,RoutingStrategies.Tunnel);
         Button Add(string name, Action action)
         {
-            var b = ClassicButton(name,action);
+            var b = WorkbenchButton(name,action);
             b.Margin = new Thickness(2);
-            b.Padding = new Thickness(9,3);
+            b.Padding = new Thickness(12,0);
+            b.FontSize = 12;
+            b.Height = 30;
             b.Focusable = false;
             tools.Children.Add(b);
             return b;
@@ -395,11 +435,11 @@ public partial class SaveWindow
             ("忽略差异区域",PinTool.Ignore), ("橡皮擦",PinTool.Erase), ("聚光灯",PinTool.Spotlight),
             ("水印",PinTool.Watermark), ("局部放大",PinTool.Magnify) })
             boardButtons.Add(tool,Add(name,()=>SelectBoardTool(tool)));
-        Add("编辑样式", EditBoardStyle);
-        Add("删除选中",()=>CommitBoard(ActiveBoard()?.Delete()==true));
-        Add("撤销标注",()=>CommitBoard(ActiveBoard()?.Undo()==true));
-        Add("重做",()=>CommitBoard(ActiveBoard()?.Redo()==true));
-        Add("清空标注",()=>CommitBoard(ActiveBoard()?.Clear()==true));
-        SelectBoardTool(PinTool.Select);
+        void Command(string name,Action click) => boardCommands.Add(name,Add(name,click));
+        Command("编辑样式", EditBoardStyle);
+        Command("删除选中",()=>CommitBoard(ActiveBoard()?.Delete()==true));
+        Command("撤销标注",()=>CommitBoard(ActiveBoard()?.Undo()==true));
+        Command("重做",()=>CommitBoard(ActiveBoard()?.Redo()==true));
+        Command("清空标注",ClearBoardMarks);
     }
 }

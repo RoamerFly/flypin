@@ -89,14 +89,22 @@ public partial class SaveWindow
 
     private async void OpenLastBaseline()
     {
+        void Failed(string text)
+        {
+            if (closed) return;
+            Report(text);
+            // The welcome screen has no status row. Keep a missing or
+            // damaged saved slot visible, just like the old Run dialog.
+            if (workbench && source == null) ShowDesktopError(text);
+        }
         try
         {
             await baselineWrites;
             if (closed) return;
-            if (!File.Exists(LegacyReview.BaselinePath)) { Report("还没有保存的基准。"); return; }
+            if (!File.Exists(LegacyReview.BaselinePath)) { Failed("还没有保存的基准。"); return; }
             await LoadReviewInWorkbench(LegacyReview.Inspect(LegacyReview.BaselinePath),CancellationToken.None);
         }
-        catch (Exception error) { if (!closed) Report("无法打开本机基准。" + error.Message); }
+        catch (Exception error) { Failed("无法打开本机基准。" + error.Message); }
     }
 
     private async Task<(ReviewSeed Seed,PinMark[] Marks)> BuildWorkbenchSeed(string note)
@@ -195,8 +203,7 @@ public partial class SaveWindow
                 baselineStored = true;
                 storedNote = note;
                 baselineTime = (DateTime?)seed.Info.Element("Captured");
-                Report("基准已保存在本机。下次启动可点击“打开上次基准”。" +
-                    (marks.Length == 0 ? "" : " 已保留可编辑标注及下方原图。"));
+                Report("基准已保存在本机。下次启动可点击「打开上次基准」。");
             }
             finally { FinishArchive(); }
         }

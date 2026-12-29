@@ -50,8 +50,23 @@ groups_37 = {
     "ocr-long-direct": ("ocr-preference", "long-direct"),
     "ocr-long-retry": ("ocr-preference", "long-failure"),
 }
-subsets = {**groups_35, **groups_36, **groups_37}
-if not set(suites) <= {"selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+groups_38 = {
+    "desk-escape": ("workbench-route", "desk-abort,tray-abort"),
+    "desk-print": ("workbench-route", "tray-print,desk-print"),
+    "desk-translate": ("workbench-route", "tray-translate,desk-translate"),
+    "desk-cancel": ("workbench-route", "tray-cancel,desk-cancel"),
+    "desk-send": ("workbench-route", "workbench"),
+    "pin-edge": ("pin-focus", "edge"),
+    "pin-order": ("pin-focus", "top"),
+    "clip-image": ("pin-focus", "clip-image"),
+    "clip-file": ("pin-focus", "clip-file"),
+    "clip-multi": ("pin-focus", "clip-multi"),
+    "clip-folder": ("pin-focus", "clip-folder"),
+    "clip-text": ("pin-focus", "clip-text"),
+    "clip-color": ("pin-focus", "clip-color"),
+}
+subsets = {**groups_35, **groups_36, **groups_37, **groups_38}
+if not set(suites) <= {"toolbar-style","workbench-layout","pin-focus","workbench-route","selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display

@@ -271,6 +271,7 @@ public partial class SaveWindow
             shortcutError = error;
         }
         RefreshTrayShortcuts();
+        if (workbench) RefreshWorkbenchKeys(shortcutsPaused);
         ToolTip.SetTip(GlobalF1,(error ?? (shortcutsPaused ? "退出全屏后自动恢复。" : "")) + "右键可设置或重新注册快捷键。Ctrl+, 打开设置。");
         return !conflict || registered.Count > 0;
     }

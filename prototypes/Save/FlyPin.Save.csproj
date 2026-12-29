@@ -17,6 +17,7 @@
     <PackageReference Include="Avalonia.Wayland" Version="12.2.2" />
     <EmbeddedResource Include="../../assets/recorder.html" LogicalName="FlyPin.Recorder.html" />
     <EmbeddedResource Include="../../assets/aurora-night.jpg" LogicalName="FlyPin.Night.jpg" />
+    <EmbeddedResource Include="../../assets/aurora.jpg" LogicalName="FlyPin.Aurora.jpg" />
     <EmbeddedResource Include="../../assets/flypin.png" LogicalName="FlyPin.Tray.png" />
     <Compile Include="../../TableGrid.cs" />
     <Compile Include="../../CapturePrivacy.cs" />

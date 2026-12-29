@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using SkiaSharp;
 using static FlyPin.Desktop.ClassicDesktopCheck;
@@ -25,9 +26,32 @@ internal sealed partial class RegionPicker
         try
         {
             RegionPicker? Surface()=>host.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
-            await InkUndoCase.Until(()=>Surface()?.Bounds.Width>300 && host.IsActive &&
+            await InkUndoCase.Until(()=>Surface()?.Bounds.Width>300 &&
                 (!DesktopCapture.UsesPortal || host.Screens.All.Any(s=>
-                    Math.Abs(s.Bounds.Width-host.ClientSize.Width*host.RenderScaling)<=1)),"active selector",token);
+                    Math.Abs(s.Bounds.Width-host.ClientSize.Width*host.RenderScaling)<=1 &&
+                    Math.Abs(s.Bounds.Height-host.ClientSize.Height*host.RenderScaling)<=1)),"mapped selector",token);
+            async Task Activate(Window target,string phase)
+            {
+                // Openbox may ignore activation sent before it manages the new
+                // X window. Request it again only after mapping and layout.
+                for (int i=0;i<5 && !target.IsActive;i++)
+                {
+                    await Task.Delay(70,token);
+                    if (!target.IsActive) target.Activate();
+                }
+                if (!target.IsActive && OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
+                    Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true" &&
+                    Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted" &&
+                    Environment.GetEnvironmentVariable("FLYPIN_XVFB")=="1" &&
+                    Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")=="x11" &&
+                    target.TryGetPlatformHandle() is {Handle:var xid} && xid!=0)
+                    await SaveWindow.XInput("windowfocus "+xid,token);
+                await InkUndoCase.Until(()=>target.IsActive,phase,token);
+            }
+            await Activate(host,"active selector");
+            // Drain the compositor's initial enter/configure events before
+            // deriving the hit coordinates for the synthetic pointer.
+            if (OperatingSystem.IsLinux()) await Task.Delay(140,token);
             host.UpdateLayout();
             var p=Surface()!;
             var root=p.GetPresentationSource()?.RootVisual ?? throw new IOException("detached");
@@ -79,6 +103,14 @@ internal sealed partial class RegionPicker
             }
             if (part is "focus" or "both")
             {
+                // A real seat pointer can get a motion event when Weston maps
+                // the other surface. It is not the synthetic pointer holding
+                // the grip. Keep native focus/capture events fully enabled.
+                void ExcludeSeatMotion(object? sender,PointerEventArgs e)
+                {
+                    if (pointer.Captured==p && e.Pointer!=pointer) e.Handled=true;
+                }
+                host.AddHandler(PointerMovedEvent,ExcludeSeatMotion,RoutingStrategies.Tunnel);
                 int y=(top+bottom)/2;
                 Move(left-5,y);
                 Down(left-5,y);
@@ -91,14 +123,24 @@ internal sealed partial class RegionPicker
                 {
                     other.Show(host);
                     other.Activate();
+                    await Activate(other,"focus fixture mapped");
                     await InkUndoCase.Until(()=>!host.IsActive && other.IsActive,"native focus transfer",token);
+                    bool Released()=>pointer.Captured==null && p.moving==null && p.draftPointer==null &&
+                        p.Child?.IsVisible==true;
+                    for (int i=0;i<60 && !Released();i++) await Task.Delay(16,token);
                     Check(pointer.Captured==null && p.moving==null && p.draftPointer==null &&
                         p.Child?.IsVisible==true && adjusted!=box && adjusted==p.recalled && !result.IsCompleted,
-                        "F01-37 deactivation released the grip, kept current bounds and restored actions");
+                        "F01-37 deactivation released the grip, kept current bounds and restored actions"+
+                        $" captured={pointer.Captured!=null} moving={p.moving!=null} draft={p.draftPointer!=null}"+
+                        $" toolbar={p.Child?.IsVisible} adjusted={adjusted} final={p.recalled} done={result.IsCompleted}");
                 }
-                finally { other.Close(); }
+                finally
+                {
+                    host.RemoveHandler(PointerMovedEvent,ExcludeSeatMotion);
+                    other.Close();
+                }
                 host.Activate();
-                await InkUndoCase.Until(()=>host.IsActive,"selector focus",token);
+                await Activate(host,"selector focus");
                 Move(right+5,y);
                 Check(Icon(StandardCursorType.SizeWestEast) && adjusted==p.recalled && !result.IsCompleted,
                     "F01-37 reactivation tracks the opposite edge without resuming a drag");
