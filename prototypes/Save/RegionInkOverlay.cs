@@ -132,8 +132,8 @@ internal sealed partial class RegionPicker
     private bool TryGrip(PointerPressedEventArgs e, PixelRect box, Rect bounds)
     {
         if (ink is { Active: true } ||
-            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || !bounds.Inflate(5).Contains(cursor)) return false;
-        var (x,y) = HitGrip(cursor,bounds);
+            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return false;
+        var (x,y) = HitGrip(cursor,bounds,GripScale);
         if (x == 0 && y == 0) return false;
         moving = (Pixel(cursor), box, x, y);
         UpdateActionBar();
@@ -348,25 +348,6 @@ internal sealed partial class RegionPicker
                 bounds.Y+(p.Y-box.Y)*bounds.Height/box.Height),cursor);
         }
         if (Browsing) return;
-        // Masks clip the picture. The eight handles and their connecting
-        // border always describe the editable bounding box, even for an oval.
-        dc.DrawRectangle(null, new Pen(InkAccent, 2), bounds);
-        foreach (var x in new[] { bounds.Left, bounds.Center.X, bounds.Right })
-            foreach (var y in new[] { bounds.Top, bounds.Center.Y, bounds.Bottom })
-                if (x != bounds.Center.X || y != bounds.Center.Y)
-                    dc.DrawRectangle(InkForeground, new Pen(Brush.Parse(Dark ? "#39635F" : "#9AB9AE"),1),
-                        new Rect(x-3.5,y-3.5,7,7),2,2);
-        DrawBadge(dc,box,bounds);
-    }
-
-    private void DrawBadge(DrawingContext dc, PixelRect box, Rect bounds)
-    {
-        var text = new FormattedText($"{origin.X+box.X}, {origin.Y+box.Y}   ·   {box.Width} × {box.Height} px",
-            System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 14, InkForeground);
-        double height = Math.Ceiling(text.Height);
-        double left = Math.Clamp(bounds.Left, 0, Math.Max(0, Bounds.Width-text.Width-12));
-        double y0 = bounds.Top >= height+6 ? bounds.Top-height-6 : bounds.Top+5;
-        dc.DrawRectangle(BarBackground, null, new Rect(left, y0, text.Width+12, height+4), 6, 6);
-        dc.DrawText(text, new Point(left+6,y0+2));
+        DrawSelectionFrame(dc,box,bounds);
     }
 }

@@ -131,6 +131,10 @@ internal sealed class PinHistoryPreview : IDisposable
         return row;
     }
 
+#if CLASSIC_NATIVE
+    internal static Task? PreviewGate;
+#endif
+
     internal async void Select(LegacyReview? item, Action? onFailure = null)
     {
         pending?.Cancel();
@@ -139,16 +143,23 @@ internal sealed class PinHistoryPreview : IDisposable
         current = null;
         if (item == null || stop.IsCancellationRequested) return;
         using var load = pending = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-        detail.Text = "正在读取预览…";
+        const string previewStatus = "正在读取预览…";
+        detail.Text = previewStatus;
         try
         {
+#if CLASSIC_NATIVE
+            if (PreviewGate is { } gate) await gate.WaitAsync(load.Token);
+#endif
             await reads.WaitAsync(load.Token);
             try
             {
                 var (next, size) = await item.HistoryImage(1920,1200,load.Token);
                 if (load.IsCancellationRequested) { next.Dispose(); return; }
                 view.Source = current = next;
-                detail.Text = $"{item.Captured:yyyy-MM-dd  HH:mm:ss}　·　{size.Width} × {size.Height} px";
+                // Reload starts the next preview before a move/restore reports
+                // its result. Keep a newer action message until the next selection.
+                if (detail.Text == previewStatus)
+                    detail.Text = $"{item.Captured:yyyy-MM-dd  HH:mm:ss}　·　{size.Width} × {size.Height} px";
             }
             finally { reads.Release(); }
         }
@@ -158,7 +169,8 @@ internal sealed class PinHistoryPreview : IDisposable
             if (!load.IsCancellationRequested)
             {
                 onFailure?.Invoke();
-                detail.Text = "无法预览。" + error.Message;
+                if (detail.Text == previewStatus)
+                    detail.Text = "无法预览。" + error.Message;
             }
         }
         finally { if (pending == load) pending = null; }

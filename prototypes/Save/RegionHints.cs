@@ -9,15 +9,32 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class RegionPicker
 {
-    private static (int X, int Y) HitGrip(Point p, Rect bounds)
+    // SelectionToolbar.Hit in 1.0.1 works in screen pixels. When the
+    // bands overlap in a very small selection, left and top win.
+    private static (int X, int Y) HitGrip(Point p, Rect bounds, double scale = 1)
     {
-        if (!bounds.Inflate(5).Contains(p)) return default;
-        static int Side(double n, double low, double high)
-        {
-            double margin = Math.Min(5, (high - low) / 3);
-            return Math.Abs(n - low) <= margin ? -1 : Math.Abs(n - high) <= margin ? 1 : 0;
-        }
-        return (Side(p.X,bounds.Left,bounds.Right), Side(p.Y,bounds.Top,bounds.Bottom));
+        int PixelAt(double n) => (int)Math.Floor(n * scale + 1e-6);
+        int left = PixelAt(bounds.Left), right = PixelAt(bounds.Right);
+        int top = PixelAt(bounds.Top), bottom = PixelAt(bounds.Bottom);
+        int x = PixelAt(p.X), y = PixelAt(p.Y);
+        if (x < left-6 || x >= right+6 || y < top-6 || y >= bottom+6) return default;
+        static int Side(int n, int low, int high) => Math.Abs(n-low) <= 5 ? -1 :
+            Math.Abs(n-high) <= 5 ? 1 : 0;
+        return (Side(x,left,right),Side(y,top,bottom));
+    }
+
+    private double GripScale => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+
+    private void DeactivateGrip()
+    {
+        if (moving == null) return;
+        moving = null;
+        var pointer = draftPointer;
+        draftPointer = null;
+        if (pointer?.Captured == this) pointer.Capture(null);
+        Cursor = GripCursor(StandardCursorType.Cross,GripScale);
+        UpdateActionBar();
+        InvalidateVisual();
     }
 
     private void TrackGrip()
@@ -26,11 +43,11 @@ internal sealed partial class RegionPicker
         if (!Browsing && recalled != null && !confirmPortal && anchor == null && ink?.Active != true)
         {
             var box = GuideSelection(ContentRect());
-            var (x,y) = moving is { } drag ? (drag.Horizontal, drag.Vertical) : HitGrip(cursor,box);
+            var (x,y) = moving is { } drag ? (drag.Horizontal, drag.Vertical) : HitGrip(cursor,box,GripScale);
             if (x != 0 || y != 0)
                 kind = x == 0 ? StandardCursorType.SizeNorthSouth : y == 0 ? StandardCursorType.SizeWestEast :
                     x == y ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner;
-            else if ((moving != null || box.Contains(cursor)) && !inkMode) kind = StandardCursorType.SizeAll;
+            else if ((moving != null || InSelection(box)) && !inkMode) kind = StandardCursorType.SizeAll;
         }
         Cursor = GripCursor(kind,TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
     }

@@ -47,7 +47,8 @@ internal sealed partial record LegacyReview(string Path, string Note, bool Retak
         }
     }
 
-    internal static async Task<bool> Import(string source, string destination, CancellationToken cancel, HashSet<string>? known = null)
+    internal static async Task<bool> Import(string source, string destination, CancellationToken cancel,
+        HashSet<string>? known = null, Func<int,Task>? copyProgress = null)
     {
         Directory.CreateDirectory(destination);
         string temp = System.IO.Path.Combine(destination, $".{Guid.NewGuid():N}.tmp");
@@ -59,11 +60,32 @@ internal sealed partial record LegacyReview(string Path, string Note, bool Retak
             await using (var input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 size = input.Length;
+                if (size == 0) throw new InvalidDataException("记录文件为空。");
                 if (size > MaxArchive) throw new InvalidDataException("记录文件过大。");
                 hash = await SHA256.HashDataAsync(input, cancel);
                 input.Position = 0;
                 await using var output = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                await input.CopyToAsync(output, cancel);
+                if (copyProgress == null) await input.CopyToAsync(output, cancel);
+                else
+                {
+                    // Report only complete blocks actually written to the private
+                    // copy. Validation and atomic publication still follow.
+                    byte[] block = new byte[64 * 1024];
+                    int reported = 0;
+                    int read;
+                    while ((read = await input.ReadAsync(block.AsMemory(), cancel)) > 0)
+                    {
+                        await output.WriteAsync(block.AsMemory(0, read), cancel);
+                        int percent = (int)(output.Position * 100 / size);
+                        if (percent > reported && percent < 100)
+                        {
+                            await copyProgress(percent);
+                            reported = percent;
+                            cancel.ThrowIfCancellationRequested();
+                        }
+                    }
+                }
+                cancel.ThrowIfCancellationRequested();
                 output.Flush(true);
             }
             async Task<bool> Matches(string path)

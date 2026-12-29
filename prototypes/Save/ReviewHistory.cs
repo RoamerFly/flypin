@@ -126,6 +126,9 @@ public partial class SaveWindow
             IsVisible = File.Exists(Path.Combine(Portable.Data, "baseline.flypin")) };
         ToolTip.SetTip(legacy, "只读查看旧版单独保存的基准。点“导入本机”可保留历史副本。");
         var import = new Button { Content = "导入本机", IsEnabled = false };
+        var cancelImport = new Button { Content = "取消导入", IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(cancelImport,"取消导入并保留原文件  Esc");
+        CancellationTokenSource? importing = null;
         var original = new Button { Content = "贴出原图", IsEnabled = false };
         var open = new Button { Name = "open", Content = "打开截图", IsEnabled = false };
         var follow = new Button { Content = "窗口基准" };
@@ -218,6 +221,7 @@ public partial class SaveWindow
         Cell(list,1);
         Cell(images.View,1,1);
         Cell(summary,2);
+        Cell(cancelImport,2);
         Cell(message,2,1);
         Cell(actions,3,0,2);
         Cell(extras,4,0,2);
@@ -335,7 +339,13 @@ public partial class SaveWindow
         {
             if (e.Key == Key.M && e.KeyModifiers == KeyModifiers.Alt)
             { e.Handled = true; ToggleTools(); return; }
-            if (e.Key == Key.Escape) { e.Handled = true; if (!exporting) window.Close(); return; }
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                if (importing != null) CancelImport();
+                else if (!exporting) window.Close();
+                return;
+            }
             if (!actions.IsEnabled) return;
             if (e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
             {
@@ -450,18 +460,50 @@ public partial class SaveWindow
         list.DoubleTapped += async (_, _) => await OpenSelected();
         local.Click += async (_, _) => await Reload(home);
         legacy.Click += async (_, _) => await Reload(Portable.Data, legacySlot: true);
+        void CancelImport()
+        {
+            if (importing == null || importing.IsCancellationRequested) return;
+            cancelImport.IsEnabled = false;
+            message.Text = "正在取消导入…";
+            importing.Cancel();
+        }
+        cancelImport.Click += (_, _) => CancelImport();
         import.Click += async (_, _) => {
-            if (list.SelectedItem is not LegacyReview item) return;
+            if (importing != null || !import.IsEffectivelyEnabled || list.SelectedItem is not LegacyReview item) return;
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            importing = operation;
             actions.IsEnabled = list.IsEnabled = search.IsEnabled = false;
+            summary.IsVisible = false;
+            cancelImport.IsVisible = cancelImport.IsEnabled = true;
+            cancelImport.Focus();
             message.Text = "正在校验并导入，原文件保持不变…";
+            async Task ReportCopy(int percent)
+            {
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (!operation.IsCancellationRequested) message.Text = $"正在复制截图记录… {percent}%";
+                });
+            }
             try
             {
-                bool copied = await Task.Run(() => LegacyReview.Import(item.Path, home, lifetime.Token));
-                message.Text = copied ? "已导入。点击“本机历史”查看。" : "本机已有相同记录，已跳过。";
+                bool copied = await Task.Run(() => LegacyReview.Import(item.Path, home, operation.Token,
+                    copyProgress: ReportCopy));
+                if (!lifetime.IsCancellationRequested)
+                    message.Text = copied ? "已导入。点击“本机历史”查看。" : "本机已有相同记录，已跳过。";
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-            catch (Exception ex) { message.Text = "导入失败。" + ex.Message; }
-            finally { actions.IsEnabled = list.IsEnabled = search.IsEnabled = true; }
+            catch (OperationCanceledException) when (operation.IsCancellationRequested)
+            {
+                if (!lifetime.IsCancellationRequested) message.Text = "已取消导入，原文件保持不变。";
+            }
+            catch (Exception ex) { if (!lifetime.IsCancellationRequested) message.Text = "导入失败。" + ex.Message; }
+            finally
+            {
+                importing = null;
+                cancelImport.IsVisible = false;
+                summary.IsVisible = true;
+                actions.IsEnabled = list.IsEnabled = search.IsEnabled = true;
+                if (!lifetime.IsCancellationRequested) import.Focus();
+            }
         };
         bin.Click += async (_, _) => await Reload(trash);
         move.Click += async (_, _) => {

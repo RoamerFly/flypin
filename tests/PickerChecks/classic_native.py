@@ -36,8 +36,22 @@ groups_36 = {
     "session-limits": ("pin-session-route", "count,global,bytes"),
     "session-reopen": ("pin-session-route", "legacy"),
 }
-subsets = {**groups_35, **groups_36}
-if not set(suites) <= {"pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+groups_37 = {
+    "history-three": ("history-page", "combined"),
+    "history-remove": ("history-window", "trash"),
+    "history-partial": ("history-window", "png"),
+    "history-late": ("history-window", "late"),
+    "import-review": ("history-import", "archive,error"),
+    "import-stop": ("history-import", "cancel"),
+    "grip-boundary": ("grip-band", "band"),
+    "grip-deactivate": ("grip-band", "focus"),
+    "ocr-policy": ("ocr-preference", "restart,legacy"),
+    "ocr-long-editor": ("ocr-preference", "long-review"),
+    "ocr-long-direct": ("ocr-preference", "long-direct"),
+    "ocr-long-retry": ("ocr-preference", "long-failure"),
+}
+subsets = {**groups_35, **groups_36, **groups_37}
+if not set(suites) <= {"selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display

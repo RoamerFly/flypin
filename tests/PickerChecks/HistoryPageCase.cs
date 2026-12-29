@@ -33,7 +33,8 @@ public partial class SaveWindow
             await HistoryCapUI(app,Directory.GetParent(Root)!.FullName,true,token);
             return;
         }
-        if (routes.Length==0 || routes.Except(all).Any()) throw new IOException("Unknown history page case");
+        // The three simultaneous drafts are a separate incremental case.
+        if (routes.Length==0 || routes.Except(all.Append("combined")).Any()) throw new IOException("Unknown history page case");
         async Task Wait(Func<bool> result,string label)
         {
             for(int n=0;n<240 && !result();n++) await Task.Delay(18,token);
@@ -63,7 +64,8 @@ public partial class SaveWindow
                 }
                 using var earlier=Solid(420,228,SKColors.AliceBlue);
                 using var recent=Solid(508,264,SKColors.LemonChiffon);
-                bool two=route is "draft" or "roundtrip";
+                bool output=route is "draft" or "combined";
+                bool two=output || route=="roundtrip";
                 if (two)
                 {
                     await LegacyReview.Archive(Portable.Data,earlier,null,token,note:"较早的一张");
@@ -87,7 +89,7 @@ public partial class SaveWindow
                 await Wait(()=>Picker()?.ClientSize.Width>350,"waiting for history picker");
                 var host=Picker()!;
                 await RegionPicker.ExerciseHistoryPages(host,route,token);
-                if (route=="draft")
+                if (output)
                 {
                     await Wait(()=>!capturing && copies.Count>0,"edited history copy");
                     var created=Files().Single(f=>!originals.ContainsKey(f.Path));
@@ -96,7 +98,14 @@ public partial class SaveWindow
                     using var sent=SKBitmap.Decode(copies.Single());
                     Check(created.Note=="最近的一张" && content.Marks is [{Tool:PinTool.Text,Label.Text:"First draft"}] &&
                         original.Pixels.SequenceEqual(recent.Pixels) && sent.Width==recent.Width && sent.Height==recent.Height &&
-                        !sent.Pixels.SequenceEqual(recent.Pixels),"F05-02 only the selected edited page is archived; raw image, text, note and visible copy");
+                        !sent.Pixels.SequenceEqual(recent.Pixels),(route=="combined"?"F01-31":"F05-02")+
+                        " only the selected edited page is archived; raw image, text, note and visible copy");
+                    if (route=="combined")
+                    {
+                        using var expected=EditorInkRenderer.Render(original,content.Marks);
+                        Check(originals.Count==2 && expected.Pixels.SequenceEqual(sent.Pixels),
+                            "F01-31 emitted pixels contain exactly the selected draft, no desktop arrow or older text");
+                    }
                 }
                 else if (route=="pin")
                 {
@@ -133,10 +142,11 @@ public partial class SaveWindow
                     questions.Close();
                 }
                 await Wait(()=>!capturing && !host.IsVisible,"end history");
-                Check(reads==1 && !IsVisible && source==null && copies.Count==(route=="draft"?1:0) &&
+                Check(reads==1 && !IsVisible && source==null && copies.Count==(output?1:0) &&
                     originals.All(e=>File.ReadAllBytes(e.Key).SequenceEqual(e.Value)) &&
-                    Files().Count==originals.Count+(route=="draft"?1:0),
-                    "F05-01/02 "+route+" retains byte-identical originals, no recapture or duplicate history");
+                    Files().Count==originals.Count+(output?1:0),
+                    (route=="combined"?"F01-31 ":"F05-01/02 ")+route+
+                    " retains byte-identical originals, no recapture or duplicate history");
             }
             finally
             {
@@ -320,15 +330,21 @@ internal sealed partial class RegionPicker
             await Wait(()=>page.textEntry==null && page.ink?.Marks.Length==1,"text committed");
         }
         void Action(RegionPicker page,RegionAction command)=>Click(page.toolButtons[command]);
-        if (route=="roundtrip")
+        bool combined=route=="combined";
+        PinMark[]? desktopDraft=null;
+        var box=new PixelRect(230,195,560,270);
+        if (route=="roundtrip" || combined)
         {
             Drag(root,230,195,790,465);
             host.UpdateLayout();
             Action(root,RegionAction.Arrow);
             Drag(root,300,316,671,316);
-            var marks=root.ink!.Marks;
-            var box=new PixelRect(230,195,560,270);
-            Check(root.recalled==box && marks is [{Tool:PinTool.Arrow}],"F05-01 new selection and arrow");
+            desktopDraft=root.ink!.Marks;
+            Check(root.recalled==box && desktopDraft is [{Tool:PinTool.Arrow}],
+                (combined?"F01-31":"F05-01")+" new selection and arrow");
+        }
+        if (route=="roundtrip")
+        {
             Press(root,Key.OemComma);
             await Page(1);
             Click(Nav("older"));
@@ -338,7 +354,7 @@ internal sealed partial class RegionPicker
             await Page(1);
             Click(Nav("return"));
             await Wait(()=>Current()==root && !root.Browsing && root.Bounds.Width>350,"return to selection");
-            Check(root.image==frame && root.recalled==box && root.ink.Marks==marks && root.inkMode &&
+            Check(root.image==frame && root.recalled==box && root.ink!.Marks==desktopDraft && root.inkMode &&
                 root.ink.Tool==PinTool.Arrow && root.Child?.IsVisible==true,"F05-01 frame, selection, active tool and exact arrow survive return");
             await Snap(host,"selection-after-history");
             host.Close();
@@ -346,25 +362,33 @@ internal sealed partial class RegionPicker
         }
         Press(root,Key.OemComma);
         var recent=await Page(1);
-        if(route=="draft")
+        if(route=="draft" || combined)
         {
+            string id=combined?"F01-31":"F05-02";
             await Write(recent,"First draft");
             Press(recent,Key.OemComma);
             var older=await Page(2);
             await Write(older,"Second draft");
             Click(Nav("newer"));
             recent=await Page(1);
-            Check(recent.ink!.Marks is [{Label.Text:"First draft"}],"F05-02 recent page draft retained");
+            Check(recent.ink!.Marks is [{Label.Text:"First draft"}],id+" recent page draft retained");
             Press(recent,Key.OemPeriod);
-            await Wait(()=>Current()==root && root.recalled==null,"return to unselected frame");
+            if (combined)
+            {
+                await Wait(()=>Current()==root && !root.Browsing && root.Bounds.Width>350,"return to marked frame");
+                Check(root.image==frame && root.recalled==box && root.ink?.Marks==desktopDraft &&
+                    root.inkMode && root.ink?.Tool==PinTool.Arrow && root.Child?.IsVisible==true,
+                    "F01-31 original frame, rectangle and same arrow still present after editing both history pages");
+            }
+            else await Wait(()=>Current()==root && root.recalled==null,"return to unselected frame");
             Press(root,Key.OemComma);
             recent=await Page(1);
             Press(recent,Key.OemComma);
             older=await Page(2);
-            Check(older.ink!.Marks is [{Label.Text:"Second draft"}],"F05-02 earlier draft survives return to current desktop");
+            Check(older.ink!.Marks is [{Label.Text:"Second draft"}],id+" earlier draft survives return to current desktop");
             Press(older,Key.OemPeriod);
             recent=await Page(1);
-            Check(recent.ink!.Marks is [{Label.Text:"First draft"}],"F05-02 no cross-page text leak");
+            Check(recent.ink!.Marks is [{Label.Text:"First draft"}],id+" no cross-page text leak");
             Action(recent,RegionAction.Copy);
         }
         else Action(recent,route switch { "save"=>RegionAction.Save,"pin"=>RegionAction.Pin,"ask"=>RegionAction.Ask,

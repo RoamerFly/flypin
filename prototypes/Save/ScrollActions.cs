@@ -67,6 +67,7 @@ internal static class ScrollActions
         ScrollAction.Copy => "已复制整图",
         ScrollAction.Pin => "已贴出长图",
         ScrollAction.Pdf => "已保存分片 PDF",
+        ScrollAction.Ocr => "识字窗口已关闭，可以继续拼接或保存。",
         ScrollAction.Save or ScrollAction.QuickSave => "已保存长图",
         _ => "已继续拼接"
     };
@@ -192,7 +193,15 @@ public partial class SaveWindow
 #endif
                 var image = SKImage.FromBitmap(pixels) ?? throw new IOException("无法读取长图。");
                 OcrWindow dialog;
-                try { dialog = new OcrWindow(image, 0) { Archive = archive, Topmost = owner.Topmost }; }
+                try
+                {
+                    dialog = new OcrWindow(image, 0) {
+                        Archive = archive, Topmost = owner.Topmost,
+#if CLASSIC_NATIVE
+                        TextTransfer = OcrWindow.previewTransferFixture,
+#endif
+                    };
+                }
                 catch { image.Dispose(); throw; }
                 using (token.Register(() => Dispatcher.UIThread.Post(() => {
                     if (dialog.IsVisible) dialog.Close();

@@ -176,7 +176,9 @@ public partial class SaveWindow
                         ReviewAnchor.Read(stored.Seed.Info,screens).Selection==location &&
                         after.Width==w && after.Height==h && after.GetPixel(0,0)==color &&
                         after.GetPixel(w-1,h-1)==SKColors.Firebrick && workbenchNote.Text=="原有记录",
-                        "F05-19 retake keeps exact bounds, pixels and new anchor "+color);
+                        $"F05-19 expected {location} {color} actual={CurrentReviewAnchor()?.Selection}, "+
+                        $"stored={ReviewAnchor.Read(stored.Seed.Info,screens).Selection} size={after.Width}x{after.Height}, "+
+                        $"corners={after.GetPixel(0,0)}/{after.GetPixel(after.Width-1,after.Height-1)}, note={workbenchNote.Text}");
                 }
                 Verify(SKColors.Red);
                 Click("复拍原位置");
@@ -409,15 +411,26 @@ internal sealed partial class RegionPicker
             picker.RaiseEvent(new KeyEventArgs {RoutedEvent=KeyDownEvent,Key=Key.Escape});
             return;
         }
+        if (DesktopCapture.UsesPortal)
+            await InkUndoCase.Until(()=>host.WindowState==WindowState.FullScreen &&
+                picker.Bounds.Size==host.ClientSize && host.Screens.All.Any(screen=>
+                    Math.Abs(screen.Bounds.Width-host.ClientSize.Width*host.RenderScaling)<=1 &&
+                    Math.Abs(screen.Bounds.Height-host.ClientSize.Height*host.RenderScaling)<=1),
+                "fullscreen relocation surface",CancellationToken.None);
         var target=At(expected.X,expected.Y);
         picker.RaiseEvent(new PointerEventArgs(PointerMovedEvent,picker,pointer,top,target,0,
             new(0,PointerUpdateKind.Other),0));
         Check(picker.relocation?.Hint=="点击新选区左上角   ·   Esc 取消" && picker.hover==expected &&
             picker.recalled==null && picker.regionAction==null,
             "F05-19 pointer previews the original size from its top left");
+        var previewBounds=picker.ContentRect();
         await Snap(host,"retake-position");
-        Press(target);
-        Release(target);
+        // The compositor may update fullscreen geometry between the first
+        // pointer and the rendered preview. Reproject this same source point.
+        var current=At(expected.X,expected.Y);
+        Press(current);
+        Check(picker.hover==expected,$"F05-19 press {picker.hover}, preview {previewBounds}, now {picker.ContentRect()}");
+        Release(current);
     }
 }
 #endif

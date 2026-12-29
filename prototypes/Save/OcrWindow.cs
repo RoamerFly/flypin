@@ -82,7 +82,7 @@ internal sealed partial class OcrWindow : Window
             copy.Content = "复制";
             autoCopy.Content = "下次直接复制文本";
             autoCopy.IsChecked = direct;
-            ToolTip.SetTip(autoCopy, "复制成功后记住选择，仅影响从选区启动的识字。");
+            ToolTip.SetTip(autoCopy, "复制成功后记住选择，适用于选区和长截图识字。");
             format.SelectionChanged += (_, _) => editor.Text = LayoutText(scanned, format.SelectedIndex == 1);
             actions.Children.Add(autoCopy);
             actions.Children.Add(format);
@@ -142,7 +142,11 @@ internal sealed partial class OcrWindow : Window
         copy.Click += async (_, _) =>
         {
             string text = string.IsNullOrEmpty(editor.SelectedText) ? Result : editor.SelectedText;
-            if (!await CopyText(text) || closed || !fromSelection) return;
+            if (!await CopyText(text) || closed) return;
+            // A failed automatic transfer leaves the long-image editor open.
+            // On a successful manual retry, return to the same scroll session.
+            if (copyLong) { Close(); return; }
+            if (!fromSelection) return;
             bool requested = autoCopy.IsChecked == true;
             if (requested == remembered) return;
             try

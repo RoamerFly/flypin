@@ -515,6 +515,7 @@ internal sealed partial class RegionPicker : Decorator
         UpdateActionBar();
         if (anchor != null && mode == CaptureShapeMode.Freehand) vertices.Clear();
         anchor = null;
+        if (hasPointer && recalled != null) TrackGrip();
         InvalidateVisual();
         base.OnPointerCaptureLost(e);
     }
@@ -803,6 +804,7 @@ internal sealed partial class RegionPicker : Decorator
         };
         host.Deactivated += (_, _) =>
         {
+            picker.DeactivateGrip();
             heldCapture = null;
             picker.SetGuideModifier(false);
             if (refresh.Busy) refresh.Cancel();

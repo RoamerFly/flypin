@@ -18,7 +18,7 @@ public partial class SaveWindow
         string[] all=["open-enter","open-double","range","trash","pdf","png"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_HISTORY_WINDOW")?.Split(',') ?? all;
         string data=Path.Combine(Root,"env","data");
-        if (cases.Length==0 || cases.Except(all.Append("appearance").Append("selection-fill")).Any() || Portable.Data!=data ||
+        if (cases.Length==0 || cases.Except(all.Append("appearance").Append("selection-fill").Append("late")).Any() || Portable.Data!=data ||
             Directory.EnumerateFileSystemEntries(data).Any()) throw new IOException("Use a fresh history profile");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var token=limit.Token;
@@ -165,6 +165,30 @@ public partial class SaveWindow
                     "F05-10 Shift range excludes hidden record");
                 await Snap(dialog,"history-range");
             }
+            var shown=dialog.GetVisualDescendants().OfType<Image>().Single(x=>x.Name=="preview");
+            var detail=dialog.GetVisualDescendants().OfType<TextBlock>().Single(x=>x.Name=="detail");
+            if(name=="late")
+            {
+                var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                PinHistoryPreview.PreviewGate=release.Task;
+                try
+                {
+                    list.SelectedIndex=1;
+                    Check(shown.Source==null && detail.Text=="正在读取预览…","pending preview held while starting export");
+                    testHistoryPicker=_=>output;
+                    Click(dialog,"导出 PNG…");
+                    await Wait(()=>list.IsEnabled,"wait for single PNG");
+                    Check(detail.Text=="已导出 1 / 1 张。" && Directory.GetFiles(output,"*.png").Length==1,
+                        "action completes before delayed preview");
+                    release.SetResult();
+                    await Wait(()=>shown.Source!=null,"delayed preview visible");
+                    Check(detail.Text=="已导出 1 / 1 张。","F05-13 late preview updates image without hiding result");
+                    list.SelectedIndex=2;
+                    await Wait(()=>shown.Source!=null,"new selection rendered");
+                    Check(detail.Text?.StartsWith("2020-04-21  10:35:12　·")==true,"next selection clears prior result");
+                }
+                finally { release.TrySetResult(); PinHistoryPreview.PreviewGate=null; }
+            }
             if(name=="trash")
             {
                 var saved=File.ReadAllBytes(selected.Path);
@@ -174,7 +198,8 @@ public partial class SaveWindow
                 Check(Action(prompt,"取消").IsDefault && prompt.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text?.Contains("回收站")==true),
                     "F05-12 default cancel and explicit recoverable destination");
                 Click(prompt,"删除");
-                await Wait(()=>list.IsEnabled && list.ItemCount==2 && Has("已移到回收站 1 条"),"delete");
+                await Wait(()=>list.IsEnabled && list.ItemCount==2 && shown.Source!=null,"delete and load next preview");
+                Check(detail.Text=="已移到回收站 1 条。","F05-12 feedback after reload: "+detail.Text);
                 Check(!File.Exists(selected.Path) && Directory.GetFiles(home+"-trash","*.flypin").Length==1,"F05-12 only selected entry moved");
                 Click(dialog,"更多 ▾");
                 Click(dialog,"回收站");
@@ -210,7 +235,9 @@ public partial class SaveWindow
                 File.WriteAllText(batch[1].Path,"broken test archive");
                 testHistoryPicker=title=>title=="选择 PNG 导出目录"?output:null;
                 Click(dialog,"导出 PNG…");
-                await Wait(()=>list.IsEnabled && Has("已导出 2 / 3 张。"+Path.GetFileName(batch[1].Path)),"partial export");
+                await Wait(()=>list.IsEnabled && shown.Source!=null,"export and reload");
+                Check(detail.Text?.StartsWith("已导出 2 / 3 张。"+Path.GetFileName(batch[1].Path))==true,
+                    "F05-13 summary after preview, files="+Directory.GetFiles(output,"*.png").Length+" "+detail.Text);
                 foreach(int i in new[]{0,2})
                 {
                     using var image=SKBitmap.Decode(Path.Combine(output,Stem(i)+(i==0?"_1":"")+".png"));

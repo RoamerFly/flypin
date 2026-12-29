@@ -5,10 +5,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: flypin-parity-output-${{ github.ref }}
+  group: flypin-parity-output-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 env:
-  FLYPIN_VERSION: '0.0.36'
+  FLYPIN_VERSION: '0.0.37'
   FlyPinDiagnostics: 'false'
   FLYPIN_BUILD_ONLY: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -25,16 +25,16 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: true
-            mac: 'retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
+            mac: 'selection-label grip-boundary grip-deactivate history-three history-late import-review import-stop ocr-policy ocr-long-editor ocr-long-direct ocr-long-retry'
           - rid: osx-x64
             runner: macos-26-intel
             package: true
-            mac: 'retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
+            mac: 'selection-label grip-boundary grip-deactivate history-three history-late import-review import-stop ocr-policy ocr-long-editor ocr-long-direct ocr-long-retry history-remove history-partial'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: true
-            x11: 'retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
-            wayland: 'arrow-left retake-slot retake-screen retake-limits ocr-edit ocr-options ocr-palette history-appearance session-edit session-limits session-reopen'
+            x11: 'selection-label grip-boundary grip-deactivate history-three history-late import-review import-stop ocr-policy ocr-long-editor ocr-long-direct ocr-long-retry'
+            wayland: 'selection-label grip-boundary grip-deactivate history-three history-late import-review import-stop ocr-policy ocr-long-editor ocr-long-direct ocr-long-retry retake-screen'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -165,6 +165,31 @@ jobs:
           fi # Export
           PYTHONPATH="$RUNNER_TEMP/verify-pixels" python3 -Bu tests/PickerChecks/format_pixels.py "artifacts/parity/$RID/format-files"
           echo "::notice title=$RID decoded::PASS"
+      - name: Account for every requested group
+        if: always() && !cancelled()
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import hashlib, os
+          base = Path('artifacts/parity')
+          missing = []
+          for name, key in [(os.environ['RID'],'MAC_CASES'), ('x11','X11_CASES'), ('wayland','WAYLAND_CASES')]:
+              cases = os.environ.get(key, '').split()
+              if not cases:
+                  continue
+              passed = []
+              report = []
+              for item in cases:
+                  log = base/name/item/'checks.txt'
+                  raw = log.read_bytes() if log.is_file() else b''
+                  ok = raw.splitlines()[-1:] == [b'PASS']
+                  (passed if ok else missing).append(item if ok else name+'/'+item)
+                  report.append(f"{item} {len(raw.splitlines())} {hashlib.sha256(raw).hexdigest()} {ok}")
+              (base/(name+'-index.txt')).write_text(chr(10).join(report)+chr(10),encoding='utf-8')
+              print(f"::notice title={name} summary::{len(passed)}/{len(cases)} " + ' '.join(passed))
+          if missing:
+              raise SystemExit('Incomplete: ' + ' '.join(missing))
+          PY
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
