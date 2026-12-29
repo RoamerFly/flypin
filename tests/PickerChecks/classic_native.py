@@ -146,7 +146,7 @@ groups_45 = {
     "pin-input-x11": ("pin-input-x11","underlay"),
 }
 groups_46 = {
-    **{"origin-x-" + case: ("record-origin-x11", case) for case in ("move","closed","covered")},
+    **{"origin-x-" + case: ("record-origin-x11", case) for case in ("move","closed","covered","fresh")},
     "scroll-input-x11": ("scroll-input-x11","wheel"),
     "scroll-placement": ("scroll-placement","edges"),
 }

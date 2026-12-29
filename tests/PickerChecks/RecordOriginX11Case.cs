@@ -62,6 +62,18 @@ public partial class SaveWindow
                                   (32,92,140,192,"#2766de"),(140,92,352,192,"#f5c628")]:
                     canvas.create_rectangle(x,y,r,b,fill=c,outline="")
                 root.lift()
+            elif command=="new-region":
+                panel=tk.Toplevel(root)
+                panel.overrideredirect(True)
+                panel.geometry("384x224+1060+106")
+                drawing=tk.Canvas(panel,bg="#184460",bd=0,highlightthickness=0)
+                drawing.pack(fill="both",expand=True)
+                for x,y,r,b,c in [(32,32,140,92,"#ed4435"),(140,32,352,92,"#27c668"),
+                                  (32,92,140,192,"#2766de"),(140,92,352,192,"#f5c628")]:
+                    drawing.create_rectangle(x,y,r,b,fill=c,outline="")
+                panel.lift()
+            elif command=="fresh":
+                root.withdraw()
             elif command=="covered":
                 cover=tk.Toplevel(root,bg="#da33c4")
                 cover.overrideredirect(True)
@@ -94,7 +106,7 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             Environment.GetEnvironmentVariable(RecordProbeRoot)!=null)
             throw new IOException("A clean isolated X11 workbench and packaged recorder are required");
-        string[] all=["move","closed","covered"];
+        string[] all=["move","closed","covered","fresh"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_ORIGIN_X11")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
             throw new ArgumentException("Unexpected X11 recording route");
@@ -142,22 +154,46 @@ public partial class SaveWindow
                     Report(""); // Do not inherit the previous branch's refusal message.
                     Show();
                     await pendingPreview.WaitAsync(token);
-                    var button=workbenchCommands["长截图 / 录屏…"];
-                    await Until(()=>button.IsEffectivelyVisible && button.Bounds.Width>0,label+" workbench");
-                    button.BringIntoView();
-                    var menu=BuildMediaMenu();
-                    var record=menu.Items.OfType<MenuItem>().Single(m=>m.Header as string=="录制 MP4 / GIF / WebP");
-                    menu.Open(button);
-                    try
+                    if (route=="fresh")
                     {
-                        await Until(()=>record.IsEffectivelyVisible && record.Bounds.Width>0,label+" command");
-                        Check(record.IsEffectivelyEnabled && CurrentReviewAnchor()==anchor &&
-                            target.Window.Handle==(nint)xid && target.Window.Process==client.Id &&
-                            initial.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
-                            $"{label} actual workbench crop {crop} bound to XID {xid} pid {client.Id}");
-                        record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        await client.StandardInput.WriteLineAsync("new-region");
+                        if (await client.StandardOutput.ReadLineAsync(token)!="new-region")
+                            throw new IOException("Missing second window");
+                        InvokeShortcut(0);
+                        Window? Picker()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
+                        await Until(()=>Picker()?.ClientSize.Width>300,label+" ordinary picker");
+                        await Task.Delay(180,token);
+                        RequirePinXvfb();
+                        using var input=Process.Start(new ProcessStartInfo("/usr/bin/xdotool")
+                        {
+                            UseShellExecute=false, ArgumentList={
+                                "mousemove","1092","138","mousedown","1","sleep","0.08",
+                                "mousemove","1412","298","sleep","0.08","mouseup","1",
+                                "sleep","0.25","key","g","mousemove","860","750"}
+                        }) ?? throw new IOException("Missing XTEST input");
+                        await input.WaitForExitAsync(token);
+                        Check(input.ExitCode==0 && CurrentReviewAnchor()==anchor,
+                            "F09-04 fresh rectangle at 1092,138 with old workbench document still bound");
                     }
-                    finally { if (menu.IsOpen) menu.Close(); }
+                    else
+                    {
+                        var button=workbenchCommands["长截图 / 录屏…"];
+                        await Until(()=>button.IsEffectivelyVisible && button.Bounds.Width>0,label+" workbench");
+                        button.BringIntoView();
+                        var menu=BuildMediaMenu();
+                        var record=menu.Items.OfType<MenuItem>().Single(m=>m.Header as string=="录制 MP4 / GIF / WebP");
+                        menu.Open(button);
+                        try
+                        {
+                            await Until(()=>record.IsEffectivelyVisible && record.Bounds.Width>0,label+" command");
+                            Check(record.IsEffectivelyEnabled && CurrentReviewAnchor()==anchor &&
+                                target.Window.Handle==(nint)xid && target.Window.Process==client.Id &&
+                                initial.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
+                                $"{label} actual workbench crop {crop} bound to XID {xid} pid {client.Id}");
+                            record.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        }
+                        finally { if (menu.IsOpen) menu.Close(); }
+                    }
                     await Until(()=>Options()?.ClientSize.Width>300 || !capturing,label+" options");
                     var dialog=Options() ?? throw new IOException(label+" missing options: "+Message.Text);
                     dialog.UpdateLayout();
@@ -183,10 +219,10 @@ public partial class SaveWindow
                         if (acknowledgement!=route) throw new IOException(label+" fixture lost: "+acknowledgement);
                         for (int poll=0;;poll++)
                         {
-                            using var live=await DesktopCapture.Grab(route=="move"?shifted:crop,true,token)
+                            using var live=await DesktopCapture.Grab(route is "move" or "fresh"?shifted:crop,true,token)
                                 ?? throw new IOException(label+" fixture unreadable");
                             var pixel=live.GetPixel(20,20);
-                            bool settled=route=="move" ? pixel==new SKColor(0xed,0x44,0x35) :
+                            bool settled=route is "move" or "fresh" ? pixel==new SKColor(0xed,0x44,0x35) :
                                 live.GetPixel(94,48)==new SKColor(0xda,0x33,0xc4) &&
                                 pixel==new SKColor(0x22,0x66,0xbb);
                             if (settled || poll==30)
@@ -197,6 +233,12 @@ public partial class SaveWindow
                             }
                             await Task.Delay(40,token);
                         }
+                    }
+                    if (route=="fresh")
+                    {
+                        using var old=await DesktopCapture.Grab(crop,true,token);
+                        Check(old!=null && old.GetPixel(20,20)!=initial.GetPixel(20,20),
+                            "F09-04 old source disappeared before confirming the new selection");
                     }
                     int sessions=0;
                     using var watch=new FileSystemWatcher(output,".FlyPin-*") { NotifyFilter=NotifyFilters.DirectoryName };
@@ -213,7 +255,7 @@ public partial class SaveWindow
                     Check(dialog.FastPath==movie && Options()==null && Bar()==null && CurrentReviewAnchor()==anchor &&
                         source==initial && initial.GetPixel(20,20)==new SKColor(0x22,0x66,0xbb),
                         label+" confirmed options, restored original workbench image and window binding");
-                    if (route=="move")
+                    if (route is "move" or "fresh")
                     {
                         Check(lastRecording==movie && File.Exists(movie) && Volatile.Read(ref sessions)==1 &&
                             !Directory.EnumerateDirectories(output).Any(),label+" one finalized movie: "+Message.Text);
