@@ -444,7 +444,23 @@ public partial class SaveWindow
             e.Handled = true;
         },RoutingStrategies.Tunnel);
         if (source != null) { UpdateSaveInfo(); UpdatePreview(); }
-        Opened += (_, _) => { UpdateSaveInfo(); Stem.Focus(); Stem.SelectAll(); };
+        Opened += (_, _) =>
+        {
+            UpdateSaveInfo();
+            Stem.Focus();
+            Stem.SelectAll();
+            // The tray has no mapped owner. On X11 the closing selection can
+            // restore the source application after the modal is first mapped.
+            if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal &&
+                Owner is Window { ShowActivated: false, Opacity: 0 })
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (IsVisible && IsEnabled && !IsActive && !HasCaptureChild(this))
+                        Activate();
+                }, Avalonia.Threading.DispatcherPriority.Background);
+            }
+        };
         AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
             if (e.Handled || CropLayer.IsVisible || savingImage || Format.IsDropDownOpen || Units.IsDropDownOpen ||

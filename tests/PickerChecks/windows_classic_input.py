@@ -1,0 +1,361 @@
+"""Real F1 + selection on a disposable GitHub-hosted Windows runner only.
+
+Publish ordinary win-x64 self-contained FlyPin.Save into RUNNER_TEMP/flypin-input-publish.
+Run with Python 3.12 and Pillow. Upload only flypin-input-proof/checks.txt.
+Never take a screenshot here. Compare only a new image owned by the tested process.
+"""
+import ctypes as c
+from ctypes import wintypes as w
+from hashlib import sha256
+import io
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import threading
+import time
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+require(sys.platform == "win32" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+        and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
+        and os.environ.get("GITHUB_RUN_ID", "").isdigit(), "Only a hosted Windows Actions runner is allowed")
+base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+publish = base / "flypin-input-publish"
+exe = publish / "FlyPin.Save.exe"
+out = base / "flypin-input-proof"
+out.mkdir()
+log = out / "checks.txt"
+start = time.monotonic()
+process = None
+
+
+def note(message):
+    with log.open("a", encoding="utf-8") as f:
+        f.write(f"{time.monotonic()-start:.2f}s {message}\n")
+    print(message, flush=True)
+
+
+def abort():
+    note("FAIL timed out waiting for the disposable desktop or application")
+    if process is not None and process.poll() is None:
+        process.kill()
+    os._exit(2)
+
+
+u, g, k = (c.WinDLL(name, use_last_error=True) for name in ("user32", "gdi32", "kernel32"))
+ptr = c.c_void_p
+for fn in (u.GetThreadDesktop, u.OpenInputDesktop, u.GetProcessWindowStation, u.GetForegroundWindow,
+           u.GetClipboardOwner, u.GetClipboardData, u.GetShellWindow, u.CreateWindowExW,
+           u.WindowFromPoint, u.LoadCursorW, u.BeginPaint, g.CreateSolidBrush, k.GetModuleHandleW, k.GlobalLock):
+    fn.restype = ptr
+k.GlobalSize.restype = c.c_size_t
+u.DefWindowProcW.restype = c.c_ssize_t
+u.WindowFromPoint.argtypes = (w.POINT,)
+u.CreateWindowExW.argtypes = (w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, c.c_int, c.c_int,
+                              c.c_int, c.c_int, ptr, ptr, ptr, ptr)
+callback = c.WINFUNCTYPE(c.c_ssize_t, ptr, w.UINT, w.WPARAM, w.LPARAM)
+enumerator = c.WINFUNCTYPE(w.BOOL, ptr, w.LPARAM)
+picker_title, save_title = "选择截图区域", "保存图片"
+x, y, width, height = 144, 144, 480, 240
+colors = [(38, 93, 152), (204, 84, 48), (65, 167, 119), (227, 184, 61)]
+
+
+def desktop():
+    def name(handle):
+        value, count = c.create_unicode_buffer(128), w.DWORD()
+        require(handle and u.GetUserObjectInformationW(ptr(handle), 2, value, c.sizeof(value), c.byref(count)),
+                "SCREEN UNAVAILABLE: cannot query interactive desktop")
+        return value.value.lower()
+
+    active = u.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS
+    require(active, "SCREEN UNAVAILABLE: runner has no input desktop")
+    try:
+        require(name(active) == name(u.GetThreadDesktop(k.GetCurrentThreadId())) == "default"
+                and name(u.GetProcessWindowStation()) == "winsta0" and u.GetShellWindow(),
+                "SCREEN UNAVAILABLE: need unlocked WinSta0/Default with interactive shell")
+    finally:
+        u.CloseDesktop(ptr(active))
+
+
+def pump():
+    msg = w.MSG()
+    while u.PeekMessageW(c.byref(msg), None, 0, 0, 1):
+        u.TranslateMessage(c.byref(msg))
+        u.DispatchMessageW(c.byref(msg))
+    if process is not None:
+        require(process.poll() is None, "FlyPin unexpectedly exited")
+
+
+def wait(predicate, step, seconds=6):
+    stop = time.monotonic() + seconds
+    while time.monotonic() < stop:
+        pump()
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.025)
+    raise RuntimeError("Timed out: " + step)
+
+
+def settle(seconds, check=None):
+    stop = time.monotonic() + seconds
+    while time.monotonic() < stop:
+        pump()
+        if check:
+            check()
+        time.sleep(.02)
+
+
+def pid(hwnd):
+    value = w.DWORD()
+    if hwnd:
+        u.GetWindowThreadProcessId(ptr(hwnd), c.byref(value))
+    return value.value
+
+
+def visible():
+    items = []
+
+    @enumerator
+    def collect(hwnd, _):
+        if pid(hwnd) == process.pid and u.IsWindowVisible(ptr(hwnd)):
+            box = w.RECT()
+            if u.GetWindowRect(ptr(hwnd), c.byref(box)) and box.right > box.left and box.bottom > box.top:
+                title = c.create_unicode_buffer(120)
+                u.GetWindowTextW(ptr(hwnd), title, len(title))
+                items.append((hwnd, title.value))
+        return True
+
+    require(u.EnumWindows(collect, 0), "Cannot enumerate application windows")
+    return items
+
+
+def stage(target):
+    windows = visible()
+    if target is None:
+        return not windows
+    if len(windows) == 1 and windows[0][1] == target and u.GetForegroundWindow() == windows[0][0]:
+        return windows[0][0]
+    return None
+
+
+def focus(hwnd):
+    desktop()
+    require(u.GetForegroundWindow() == hwnd and pid(hwnd) in (os.getpid(), process.pid),
+            "SCREEN UNAVAILABLE: focus moved outside the expected fixture or FlyPin window")
+
+
+def press(hwnd, key, ctrl=False):
+    focus(hwnd)
+    if ctrl:
+        u.keybd_event(17, 0, 0, 0)
+    try:
+        u.keybd_event(key, 0, 0, 0)
+        u.keybd_event(key, 0, 2, 0)
+    finally:
+        if ctrl:
+            u.keybd_event(17, 0, 2, 0)
+
+
+class WindowClass(c.Structure):
+    _fields_ = [("style", w.UINT), ("procedure", callback), ("class_extra", c.c_int), ("window_extra", c.c_int),
+                ("instance", ptr), ("icon", ptr), ("cursor", ptr), ("brush", ptr),
+                ("menu", w.LPCWSTR), ("name", w.LPCWSTR)]
+
+
+# Two opaque test windows cover the screen. The foreground one is inset to
+# exercise the normal desktop path instead of fullscreen passive commands.
+def windows(sw, sh):
+    brushes = [g.CreateSolidBrush(r | green << 8 | b << 16) for r, green, b in colors]
+    require(all(brushes), "GDI fixture brush allocation")
+    painted = set()
+
+    @callback
+    def draw(hwnd, message, wp, lp):
+        if message == 15:
+            paint = c.create_string_buffer(160)
+            dc = u.BeginPaint(ptr(hwnd), paint)
+            ok = bool(dc)
+            for index, brush in enumerate(brushes):
+                cx, cy = x - 32 + width//2, y - 32 + height//2
+                rect = w.RECT(cx if index & 1 else 0, cy if index & 2 else 0,
+                              sw if index & 1 else cx, sh if index & 2 else cy)
+                ok = ok and bool(u.FillRect(ptr(dc), c.byref(rect), ptr(brush)))
+            u.EndPaint(ptr(hwnd), paint)
+            if ok:
+                painted.add(hwnd)
+            return 0
+        return u.DefWindowProcW(ptr(hwnd), message, w.WPARAM(wp), w.LPARAM(lp))
+
+    cls = WindowClass(0, draw, 0, 0, k.GetModuleHandleW(None), None, u.LoadCursorW(None, 32512),
+                      None, None, "FlyPinSyntheticInput")
+    require(u.RegisterClassW(c.byref(cls)), "Fixture class registration")
+
+    def create(offset):
+        hwnd = u.CreateWindowExW(8, cls.name, "FlyPin synthetic target", 0x80000000,
+                                 offset, offset, sw-2*offset, sh-2*offset, None, None, cls.instance, None)
+        require(hwnd, "SCREEN UNAVAILABLE: fixture creation failed")
+        u.ShowWindow(ptr(hwnd), 5)
+        u.UpdateWindow(ptr(hwnd))
+        return hwnd
+
+    back, origin = create(0), create(32)
+    try:
+        wait(lambda: {back, origin} <= painted, "SCREEN UNAVAILABLE: GDI target was not painted")
+        u.SetForegroundWindow(ptr(origin))
+        require(u.SetCursorPos(x, y) and u.WindowFromPoint(w.POINT(x, y)) == origin,
+                "SCREEN UNAVAILABLE: input does not hit our synthetic target")
+        if u.GetForegroundWindow() != origin:
+            u.mouse_event(2, 0, 0, 0, 0)
+            u.mouse_event(4, 0, 0, 0, 0)
+        wait(lambda: u.GetForegroundWindow() == origin, "SCREEN UNAVAILABLE: fixture cannot take focus")
+        settle(.35)
+        scenarios(origin, back, sw, sh)
+    finally:
+        for hwnd in (origin, back):
+            u.DestroyWindow(ptr(hwnd))
+        u.UnregisterClassW(cls.name, ptr(cls.instance))
+        for brush in brushes:
+            g.DeleteObject(ptr(brush))
+
+
+def image_check(sequence):
+    from PIL import Image, BmpImagePlugin
+
+    def read():
+        if u.GetClipboardSequenceNumber() == sequence or pid(u.GetClipboardOwner()) != process.pid:
+            return None
+        if not u.OpenClipboard(None):
+            return None
+        try:
+            require(pid(u.GetClipboardOwner()) == process.pid, "Clipboard ownership changed")
+            for fmt in (u.RegisterClipboardFormatW("PNG"), 17, 8):  # PNG, CF_DIBV5, CF_DIB
+                if not fmt or not u.IsClipboardFormatAvailable(fmt):
+                    continue
+                data = u.GetClipboardData(fmt)
+                if not data:
+                    continue
+                count = k.GlobalSize(ptr(data))
+                require(0 < count <= width*height*8+65536, "Unexpected clipboard bitmap size")
+                address = k.GlobalLock(ptr(data))
+                require(address, "Cannot lock image")
+                try:
+                    return fmt, c.string_at(address, count)
+                finally:
+                    k.GlobalUnlock(ptr(data))
+        finally:
+            u.CloseClipboard()
+
+    fmt, payload = wait(read, "new FlyPin-owned clipboard bitmap")
+    with io.BytesIO(payload) as data:
+        image = BmpImagePlugin.DibImageFile(data) if fmt in (8, 17) else Image.open(data, formats=["PNG"])
+        require(image.size == (width, height), f"Wrong crop dimensions {image.size}")
+        actual = image.convert("RGB").tobytes()
+    expected = b"".join((bytes(colors[i])*int(width/2) + bytes(colors[i+1])*int(width/2))*int(height/2)
+                        for i in (0, 2))
+    require(actual == expected, "Clipboard pixels do not match all four synthetic quadrants")
+    note(f"PASS Ctrl+C exact RGB {width}x{height} SHA256 {sha256(expected).hexdigest()}")
+
+
+def scenarios(origin, back, sw, sh):
+    for command in ("copy", "save"):
+        focus(origin)
+        require(stage(None), "Unexpected FlyPin window before F1")
+        for px, py in ((0, 0), (sw-1, 0), (0, sh-1), (sw-1, sh-1), (x, y), (x+width, y+height)):
+            require(u.WindowFromPoint(w.POINT(px, py)) in (back, origin),
+                    "SCREEN UNAVAILABLE: synthetic cover obscured")
+        require(u.SetCursorPos(x, y), "Cursor positioning failed")
+        before = u.GetClipboardSequenceNumber()
+        press(origin, 0x70)
+        picker = wait(lambda: stage(picker_title), "F1 did not foreground the sole selection window", 14)
+        settle(.40)
+        focus(picker)
+
+        def move(i):
+            px, py = x+width*i//12, y+height*i//12
+            require(u.WindowFromPoint(w.POINT(px, py)) == picker and u.SetCursorPos(px, py),
+                    "SCREEN UNAVAILABLE: pointer outside FlyPin selection")
+            settle(.035)
+
+        move(0)
+        u.mouse_event(2, 0, 0, 0, 0)
+        try:
+            settle(.08)
+            for i in range(1, 13):
+                focus(picker)
+                move(i)
+        finally:
+            u.mouse_event(4, 0, 0, 0, 0)
+
+        def selected():
+            require(stage(picker_title) == picker and u.GetClipboardSequenceNumber() == before,
+                    "Mouse release left the picker, changed clipboard or opened another window")
+
+        settle(.6, selected)
+        note(f"PASS {command}: F1 and drag release retained only the focused selection")
+        if command == "copy":
+            press(picker, ord("C"), ctrl=True)
+            wait(lambda: stage(None) and u.GetForegroundWindow() == origin, "copy did not restore source focus")
+            image_check(before)
+            note("PASS copied; original foreground restored without an editor")
+        else:
+            # A normal save dialog must be able to appear over the fixture.
+            for hwnd in (back, origin):
+                require(u.SetWindowPos(ptr(hwnd), ptr(-2), 0, 0, 0, 0, 0x13), "Cannot lower synthetic cover")
+            press(picker, ord("S"), ctrl=True)
+            save = wait(lambda: stage(save_title), "Ctrl+S did not open only the save page", 10)
+            settle(.45)
+            require(stage(save_title) == save, "Save page lost focus or opened another window")
+            press(save, 0x1b)
+            wait(lambda: stage(None), "Esc did not close the save page")
+            settle(.45)
+            require(stage(None) and u.GetClipboardSequenceNumber() == before,
+                    "Cancel opened a new window or changed clipboard")
+            note("PASS Ctrl+S only save page; Esc closed it with no extra window or copy")
+
+
+def main():
+    global process
+    require(exe.resolve(strict=True) == exe and not (publish / "env").exists()
+            and all((publish / n).is_file() for n in ("FlyPin.Save.dll", "coreclr.dll", "hostfxr.dll")),
+            "Expected a fresh self-contained win-x64 publish without env or profile")
+    scratch = base / "flypin-input-session"
+    scratch.mkdir()
+    u.SetProcessDpiAwarenessContext(ptr(-4))
+    desktop()
+    sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    require(u.GetSystemMetrics(80) == 1 and sw >= 800 and sh >= 600,
+            "SCREEN UNAVAILABLE: need one interactive monitor at least 800x600")
+    note(f"Hosted WinSta0/Default {sw}x{sh}; no screen images written")
+    env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "SystemDrive", "COMSPEC") if key in os.environ}
+    env.update(TEMP=str(scratch), TMP=str(scratch), USERPROFILE=str(scratch), LOCALAPPDATA=str(scratch),
+               APPDATA=str(scratch), PATH=str(Path(env['SystemRoot'])/'System32'), DOTNET_EnableDiagnostics="0")
+    process = sp.Popen([str(exe)], cwd=publish, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        u.WaitForInputIdle(ptr(int(process._handle)), 10000)
+        settle(2)
+        require(stage(None), "Unexpected startup window instead of resident tray mode")
+        windows(sw, sh)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=4)
+
+
+if __name__ == "__main__":
+    watchdog = threading.Timer(70, abort)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        main()
+        note("PASS")
+    except Exception as error:
+        note("FAIL " + str(error))
+        raise
+    finally:
+        watchdog.cancel()

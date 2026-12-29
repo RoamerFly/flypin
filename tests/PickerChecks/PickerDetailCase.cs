@@ -22,12 +22,23 @@ public partial class SaveWindow
             throw new IOException("Expected isolated empty workbench");
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(26));
         var cases = (Environment.GetEnvironmentVariable("FLYPIN_PICKER_DETAIL") ?? "guides,keys,board,save").Split(',');
-        if (cases.Except(["guides","keys","board","save"]).Any() || cases.Distinct().Count()!=cases.Length)
+        if (cases.Except(["guides","keys","board","save","horizontal","defocus"]).Any() || cases.Distinct().Count()!=cases.Length)
             throw new ArgumentException("Invalid picker detail case");
         foreach (var part in cases)
         {
             if (part == "board") await BoardModifiers(limit.Token);
             else if (part == "save") await SaveChoiceDetail(limit.Token);
+            else if (part is "horizontal" or "defocus")
+            {
+                string desktop=ProfileTestDesktop.Require();
+                Check(true,$"private non-input Windows desktop {desktop}, {part}, synthetic source");
+                await RegionPicker.CheckPrivatePickerDetail(app,part,window=>
+                {
+                    var h=RegionPicker.ReleaseHandle(window);
+                    CaptureFocus.SetActiveWindow(h);
+                    CaptureFocus.SetFocus(h);
+                },limit.Token);
+            }
             else await RegionPicker.CheckPickerDetail(app,part,limit.Token);
         }
     }
@@ -158,6 +169,98 @@ public partial class SaveWindow
 
 internal sealed partial class RegionPicker
 {
+    // The native cases are opt-in and guarded by ProfileTestDesktop.Require.
+    // Never pass a desktop source, shortcut bindings or a live media sink.
+    internal static async Task CheckPrivatePickerDetail(IClassicDesktopStyleApplicationLifetime app,string part,
+        Action<Window> activate,CancellationToken stop)
+    {
+        using var frame=new SKBitmap(1200,780,SKColorType.Bgra8888,SKAlphaType.Premul);
+        frame.Erase(new SKColor(234,242,240));
+        var selection=new PixelRect(112,98,868,372);
+        var calls=new List<RegionAction>();
+        if (part=="horizontal")
+        {
+            var layout=RegionToolbarSettings.Defaults;
+            var items=layout.Items.Select(i=>i.Action==RegionAction.ScrollHorizontal ?
+                i with { Place=RegionButtonPlace.Bar } : i).ToArray();
+            (layout with { Items=items }).Store(Portable.Data);
+        }
+        var result=Select(frame,new PixelRect(0,0,frame.Width,frame.Height),revoked:stop,
+            initial:selection,action:calls.Add);
+        Window? Current()=>app.Windows.SingleOrDefault(w=>w.Title=="选择截图区域" && w.IsVisible);
+        await InkUndoCase.Until(()=>Current()?.ClientSize.Width>200 || result.IsCompleted,"picker window",stop);
+        if (result.IsFaulted) await result;
+        var host=Current() ?? throw new IOException("Missing private picker");
+        Window? other=null;
+        try
+        {
+            var p=host.GetVisualDescendants().OfType<RegionPicker>().Single();
+            activate(host);
+            var kind=part=="horizontal"?RegionAction.ScrollHorizontal:RegionAction.Box;
+            await InkUndoCase.Until(()=>host.IsActive && p.toolButtons.TryGetValue(kind,out var button) &&
+                button.IsEffectivelyVisible && button.IsEffectivelyEnabled && button.Bounds.Width>0,
+                $"visible {kind} on private HWND",stop);
+            var tool=p.toolButtons[kind];
+            int PointAt(Control control,Point point)
+            {
+                var at=control.PointToScreen(point);
+                var origin=host.PointToScreen(default);
+                return (at.X-origin.X)|((at.Y-origin.Y)<<16);
+            }
+            var click=PointAt(tool,new Point(tool.Bounds.Width/2,tool.Bounds.Height/2));
+            Check(p.recalled==selection && tool.Tag is RegionAction shown && shown==kind &&
+                Avalonia.Automation.AutomationProperties.GetName(tool)==RegionToolbarSettings.Label(kind),
+                $"private HWND {ReleaseHandle(host)}, scale {host.RenderScaling}, {kind}, selection {selection}");
+            if (part=="horizontal") await Snap(host,"horizontal-entry");
+            ReleasePost(host,0x200,0,click);
+            await Task.Delay(65,stop);
+            ReleasePost(host,0x201,1,click);
+            ReleasePost(host,0x202,0,click);
+            if (part=="horizontal")
+            {
+                await InkUndoCase.Until(()=>result.IsCompleted,"explicit horizontal command",stop);
+                var accepted=await result;
+                Check(accepted==selection && calls.SequenceEqual([RegionAction.ScrollHorizontal]) &&
+                    MediaRoute.Resolve(calls[0],true,false)==new MediaRoute(true,false,false) && !host.IsVisible,
+                    "F01-29 click on explicit horizontal button dispatched exactly one horizontal route at the original rectangle");
+                return;
+            }
+            await InkUndoCase.Until(()=>p.inkMode && p.ink?.Tool==PinTool.Box,"choose box",stop);
+            var box=p.SelectionBounds(selection);
+            int start=PointAt(p,new Point(box.X+box.Width*.16,box.Y+box.Height*.17));
+            int end=PointAt(p,new Point(box.X+box.Width*.75,box.Y+box.Height*.79));
+            ReleasePost(host,0x200,0,start);
+            ReleasePost(host,0x201,1,start);
+            ReleasePost(host,0x200,1,end);
+            await InkUndoCase.Until(()=>p.ink is { Active:true,DrawingPath:false } &&
+                p.draftPointer?.Captured==p,"active native box drag",stop);
+            var held=p.draftPointer!;
+            await Snap(host,"defocus-drag");
+            Check(p.ink!.Marks.Length==0 && p.ink.Preview.Length==1 && !result.IsCompleted,
+                "F02-05 box gesture captured and previewed, no committed mark");
+            bool lost=false;
+            host.Deactivated+=(_,_)=>lost=true;
+            other=new Window { Width=170,Height=96,ShowInTaskbar=false,Title="Private focus target" };
+            other.Show();
+            activate(other);
+            await InkUndoCase.Until(()=>lost && !host.IsActive && other.IsActive,"native focus transfer",stop);
+            Check(held.Captured==null && p.draftPointer==null && p.ink is { Active:false,Marks.Length:0 },
+                "F02-05 actual private-window deactivation released the captured draft");
+            activate(host);
+            await InkUndoCase.Until(()=>host.IsActive,"return to picker",stop);
+            ReleasePost(host,0x202,0,end);
+            await Snap(host,"defocus-return");
+            Check(p.ink is { Active:false,Marks.Length:0 } && p.recalled==selection && calls.Count==0 &&
+                !result.IsCompleted && p.Child is { IsEffectivelyVisible:true },
+                "F01-08/F02-05 stale release cannot commit the cancelled box or change the active selection");
+        }
+        finally
+        {
+            if (other?.IsVisible==true) other.Close();
+            if (host.IsVisible) host.Close();
+        }
+    }
+
     internal static async Task CheckPickerDetail(IClassicDesktopStyleApplicationLifetime app,string part,CancellationToken stop)
     {
         if (part == "guides")

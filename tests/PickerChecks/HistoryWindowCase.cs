@@ -18,8 +18,16 @@ public partial class SaveWindow
         string[] all=["open-enter","open-double","range","trash","pdf","png"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_HISTORY_WINDOW")?.Split(',') ?? all;
         string data=Path.Combine(Root,"env","data");
-        if (cases.Length==0 || cases.Except(all.Append("appearance").Append("selection-fill").Append("late")).Any() || Portable.Data!=data ||
+        if (cases.Length==0 || cases.Except(all.Append("appearance").Append("selection-fill").Append("late").Append("composition")).Any() || Portable.Data!=data ||
             Directory.EnumerateFileSystemEntries(data).Any()) throw new IOException("Use a fresh history profile");
+        if (cases.Contains("composition"))
+        {
+            ProfileTestDesktop.Require();
+            if (cases.Length != 1 || IsVisible || canReactivate || tray != null || source != null || registered.Count != 0)
+                throw new IOException("An isolated history search is required");
+            EditorClipboardText = false;
+            ForegroundFullscreen.TestForegroundSource = () => 0;
+        }
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var token=limit.Token;
         var home=Path.Combine(data,"history");
@@ -67,6 +75,28 @@ public partial class SaveWindow
             }
             await Wait(()=>list.ContainerFromIndex(0)!=null && Has(name=="open-double"?"2020-04-24  10:35:12　·":"2020-04-23  10:35:12　·"),"preview");
             var selected=(LegacyReview)list.SelectedItem!;
+            if (name=="composition")
+            {
+                await Wait(()=>Action(dialog,"打开截图").IsEnabled,"ready for Enter");
+                var own = RegionPicker.ReleaseHandle(dialog);
+                CaptureFocus.SetActiveWindow(own);
+                CaptureFocus.SetFocus(own);
+                search.Focus();
+                await Wait(()=>dialog.IsActive && search.IsFocused && CaptureFocus.GetFocus()==own,"focused history search");
+                // The first Enter precedes visible preedit and Escape comes
+                // after it clears. Neither should reach the history dialog.
+                WindowsImeSession.Gap(search);
+                await Task.Delay(80,token);
+                Check(dialog.IsVisible && search.IsFocused && search.Text=="批量" && ReferenceEquals(list.SelectedItem,selected) &&
+                    !IsVisible && source==null && Action(dialog,"打开截图").IsEnabled,
+                    "F05-08 pending Enter, Ctrl+Enter and Escape retain focused filter, selection and unopened workbench");
+                WindowsImeSession.Signal(search,false);
+                KeyPress(search,Key.Escape);
+                await Wait(()=>reviewHistory==null,"released history Escape");
+                Check(!dialog.IsVisible && !IsVisible && source==null && WindowsImeSession.Released(search),
+                    "F05-08 after composition Escape dismisses only history and detaches observer");
+                continue;
+            }
             using var pointer=new Pointer(666,PointerType.Mouse,true);
             void Row(int index,KeyModifiers mods=0,bool twice=false)
             {

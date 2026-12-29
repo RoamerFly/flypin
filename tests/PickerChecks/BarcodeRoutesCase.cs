@@ -137,13 +137,13 @@ internal sealed partial class BarcodeWindow
 {
     private bool WorkbenchFooterAligned()
     {
-        // At 125% the 10 DIP inset is a half pixel. Check the inset and the
-        // button's own grid edge separately so nested rounding cannot add up.
+        // The row origin, body height and 10 DIP inset each round to device
+        // pixels. At 125% the 291 DIP dialog can use all three half pixels.
         if (copy.Parent is not Grid body || body.Margin != new Thickness(10) ||
             body.TranslatePoint(default,this) is not { } origin) return false;
-        bool SameEdge(double a,double b) => Math.Abs(a-b)*RenderScaling <= 1.01;
-        return SameEdge(origin.Y+body.Bounds.Height,ClientSize.Height-10) &&
-            SameEdge(copy.Bounds.Bottom,body.Bounds.Height);
+        var inset = (ClientSize.Height - origin.Y - body.Bounds.Height)*RenderScaling;
+        return Math.Abs(inset - body.Margin.Bottom*RenderScaling) <= 1.501 &&
+            Math.Abs(copy.Bounds.Bottom - body.Bounds.Height)*RenderScaling <= 1.001;
     }
 
     internal async Task CheckBarcodeLook(bool pin,CancellationToken token)

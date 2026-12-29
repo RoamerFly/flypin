@@ -63,14 +63,18 @@ def tree():
     return sp.check_output(["xwininfo", "-root", "-tree"], timeout=3).decode(errors="replace")
 
 
-def selector():
+def visible_window(title):
     # Read UTF-8 titles, including _NET_WM_NAME on clients without a legacy WM_NAME.
     for line in tree().splitlines():
-        if "选择截图区域" in line:
+        if f'"{title}"' in line and '"FlyPin.Save"' in line:
             state = sp.run(["xwininfo","-id",line.split()[0]], capture_output=True, timeout=3)
             if b"IsViewable" in state.stdout:
                 return line.strip()
     return ""
+
+
+def selector():
+    return visible_window("选择截图区域")
 
 
 def wait(check, label, timeout=8):
@@ -256,9 +260,8 @@ def classic_save():
     # Use the production executable, physical X events and a private HOME.
     # Verify the file itself. A save window opening is not sufficient.
     def saving():
-        result = sp.run(["xdotool","search","--onlyvisible","--name","^保存图片$"],
-                        text=True, capture_output=True, timeout=4)
-        return result.stdout.strip()
+        line = visible_window("保存图片")
+        return str(int(line.split()[0], 16)) if line else ""
     def screen(name):
         sp.run(["scrot",str(out/name)],check=True,timeout=5)
 
@@ -284,15 +287,18 @@ def classic_save():
     xd("key","ctrl+s")
     wait(saving,"explicit save",12)
     wait(lambda: not selector(), "selection closed on Save")
+    wait(lambda: xd("getactivewindow") == saving(), "save filename receives focus")
     settle(.7)
     screen("save.png")
     xd("key","ctrl+a","type","--delay","32","FlyPinProof")
     settle(.3)
     xd("key","Return")
     home=Path(os.environ["HOME"])
-    wait(lambda: any(home.rglob("FlyPinProof.png")), "exported PNG",12)
+    def exports():
+        return [p for p in home.rglob("FlyPinProof.*") if p.suffix.lower()==".png"]
+    wait(exports, "exported PNG",12)
     wait(lambda: not saving(),"save window closed")
-    file,=home.rglob("FlyPinProof.png")
+    file,=exports()
     with Image.open(file) as result:
         png=result.convert("RGB")
         assert png.size==(840,330) and png.getpixel((50,50))==background

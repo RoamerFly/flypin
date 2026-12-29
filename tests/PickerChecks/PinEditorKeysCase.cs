@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using SkiaSharp;
 using static FlyPin.Desktop.ClassicDesktopCheck;
@@ -32,6 +33,42 @@ internal sealed partial class PinWindow
     {
         TransformPress(Key.Space);
         await UntilText(() => Editing && palette?.Child?.Bounds.Width > 0,"annotation palette");
+        if (branch == "square")
+        {
+            ClickPinTool(PinTool.Select);
+            using var mouse = ImeInkInput();
+            mouse.Click(22,36);
+            await UntilText(() => activeMark == 0 && preview!.Bounds.Width>0,"selected square mark");
+            var oldSize = preview!.Bounds.Size;
+            // Draw only the pin's own transparent selection border. With a
+            // square source the visual is never resized to force a repaint.
+            async Task Inspect(string step,bool right,bool bottom)
+            {
+                await Task.Delay(75);
+                var extents = PixelSize.FromSize(oldSize,RenderScaling);
+                using var target = new RenderTargetBitmap(extents,new Vector(96*RenderScaling,96*RenderScaling));
+                target.Render(preview!);
+                using var stream = new MemoryStream();
+                target.Save(stream,new PngBitmapEncoderOptions());
+                using var image = SKBitmap.Decode(stream.ToArray());
+                int count=0, wrong=0;
+                for (int y=0;y<image.Height;y++)
+                    for (int x=0;x<image.Width;x++)
+                    {
+                        if (image.GetPixel(x,y).Alpha < 100) continue;
+                        count++;
+                        if ((x>=image.Width/2)!=right || (y>=image.Height/2)!=bottom) wrong++;
+                    }
+                Check(activeMark==0 && preview!.Bounds.Size==oldSize && count>50 && wrong==0,
+                    $"F04-12 {step} square selection border pixels={count}, wrong quadrant={wrong}, same bounds={oldSize}");
+            }
+            await Inspect("before",false,false);
+            TransformPress(Key.NumPad3);
+            await Inspect("horizontal flip",true,false);
+            TransformPress(Key.D1);
+            await Inspect("clockwise",true,true);
+            return;
+        }
         ClickPinTool(PinTool.Arrow);
         var savedMarks = marks;
         if (branch == "effects")
@@ -99,12 +136,18 @@ public partial class SaveWindow
             throw new IOException("Requires a detached workbench with fresh isolated data");
         string[] all = ["effects","window"];
         var selected = Environment.GetEnvironmentVariable("FLYPIN_PIN_EDITOR_KEYS")?.Split(',') ?? all;
-        if (selected.Length == 0 || selected.Except(all).Any()) throw new ArgumentException("Unknown editor key case");
+        if (selected.Length == 0 || selected.Except(all.Append("square")).Any()) throw new ArgumentException("Unknown editor key case");
+        if (selected.Contains("square"))
+        {
+            if (OperatingSystem.IsWindows()) ProfileTestDesktop.Require();
+            else if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+                throw new IOException("An isolated native editor runner is required");
+        }
         pinSession = new PinSessionSettings(false,false);
-        using var sample = new SKBitmap(384,246,SKColorType.Bgra8888,SKAlphaType.Premul);
-        sample.Erase(SKColors.CadetBlue);
         foreach (string branch in selected)
         {
+            using var sample = new SKBitmap(384,branch=="square" ? 384 : 246,SKColorType.Bgra8888,SKAlphaType.Premul);
+            sample.Erase(SKColors.CadetBlue);
             var mark = new PinMark(PinTool.Box,0xff127833,3,[new(22,17),new(82,56)]);
             var pin = PinWindow.FromReview(EditorInkRenderer.Png(sample),[mark],Report);
             try

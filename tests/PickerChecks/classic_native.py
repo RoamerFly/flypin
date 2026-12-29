@@ -202,6 +202,7 @@ groups_55 = {
 groups_56 = {
     "picker-detail": ("picker-detail", "guides,keys,board,save"),
     "pin-editor-keys": ("pin-editor-keys", "effects,window"),
+    "pin-square": ("pin-editor-keys", "square"),
     "recognition-layout": ("recognition-layout", "grid,preview,options"),
     "clip-banner": ("clip-keys", "banner"),
     "preference-color": ("preference-color", "dialog"),
