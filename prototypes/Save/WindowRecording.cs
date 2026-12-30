@@ -81,6 +81,8 @@ internal sealed class WindowRecording : IAsyncDisposable
         try
         {
             using var current = await cast.Read(false, cancel);
+            var bound = cast as WindowCast;
+            if (current != null) bound?.VerifyRecordingCrop(current);
             if (current != null) Copy(current, pixels);
             if (cast.HideRecordingControls)
             {
@@ -90,8 +92,12 @@ internal sealed class WindowRecording : IAsyncDisposable
                 // A static monitor may never send another frame.
                 await Task.Delay(500, cancel);
                 using var fresh = await cast.Read(false, cancel);
+                if (fresh != null) bound?.VerifyRecordingCrop(fresh);
                 if (fresh != null) Copy(fresh, pixels);
             }
+            // After the first release, the crop belongs to this authorized
+            // live stream. Later content changes and resumes are expected.
+            if (bound != null) bound.CheckRecordingCrop = null;
         }
         finally { reader.Release(); }
     }

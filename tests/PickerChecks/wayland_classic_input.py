@@ -16,7 +16,7 @@ refresh-* use the same observer and a scrolling GTK source on Weston.
 The isolated portal returns a new frame only after a second interactive
 request. refresh-late sends that response during an explicit cancellation.
 record-* also exercise independent ScreenCast authorization and real private
-PipeWire video. Only record-ink starts the worker and exports a private MP4.
+PipeWire video. Ink and confirmed workbench recording cases export private MP4s.
 """
 import io
 import os
@@ -37,7 +37,8 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
-RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink")
+REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw")
+RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
@@ -106,6 +107,8 @@ def run_cases():
             if name in RECORD_SCENARIOS:
                 import wayland_record_input as recorder
                 recorder.prepare(binary,app,env)
+            if name in REUSE_SCENARIOS:
+                env["FLYPIN_WAYLAND_REUSE"] = "1"
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
@@ -114,7 +117,7 @@ def run_cases():
             # for every descendant to close its copy of a pipe.
             with (out/"seat.log").open("wb") as output:
                 try:
-                    timeout = 105 if name=="record-ink" else 65
+                    timeout = 105 if name=="record-ink" or name in REUSE_SCENARIOS else 65
                     code = sp.run(command, env=env, cwd=app, timeout=timeout, stdout=output, stderr=sp.STDOUT).returncode
                 except sp.TimeoutExpired:
                     code = f"timeout after {timeout}s"

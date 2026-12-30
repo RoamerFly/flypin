@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
@@ -33,7 +34,12 @@ internal sealed partial class RegionPicker
         {
             void Grant(string phase)
             {
-                if (picker.recalled is not PixelRect b) return;
+                if (picker.recalled is not PixelRect b)
+                {
+                    Log($"grant {phase} {picker.selectionSize.Width}x{picker.selectionSize.Height} empty " +
+                        $"reselect={picker.reselectRecording}");
+                    return;
+                }
                 Log($"grant {phase} {picker.selectionSize.Width}x{picker.selectionSize.Height} " +
                     $"{b.X},{b.Y},{b.Width},{b.Height} custom={picker.custom} toolbar={picker.CanChooseAction}");
             }
@@ -55,7 +61,54 @@ internal sealed partial class RegionPicker
             Log($"record-button {Math.Round(center.X)} {Math.Round(center.Y)} release={picker.toolbarOnRelease} " +
                 $"enabled={record.IsEffectivelyEnabled} text={picker.toolbar.TextButtons} order={string.Join(',',buttons)}");
             record.AddHandler(Button.ClickEvent,(_,_) => Log("record clicked"),RoutingStrategies.Bubble,true);
+            if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REUSE")=="1")
+            {
+                var edit = picker.toolButtons[RegionAction.Edit];
+                var point = edit.TranslatePoint(new Point(edit.Bounds.Width/2,edit.Bounds.Height/2),picker)!.Value;
+                Log($"edit-button {Math.Round(point.X)} {Math.Round(point.Y)}");
+                _ = ObserveRecordingWorkbench();
+            }
         };
+    }
+
+    private static async Task ObserveRecordingWorkbench()
+    {
+        try
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
+                { MainWindow:SaveWindow owner }) throw new IOException("Missing desktop owner");
+            for (int i=0;i<140 && !owner.IsVisible;i++) await Task.Delay(80);
+            await Task.Delay(550);
+            var (button,selection) = owner.RecordingWorkbench();
+            if (!owner.IsVisible || !button.IsEffectivelyVisible || !button.IsEffectivelyEnabled ||
+                selection != new PixelRect(250,170,840,330)) throw new IOException("Missing active workbench selection "+selection);
+            void Snapshot(Control surface,Control command,string part)
+            {
+                var at = command.TranslatePoint(new Point(command.Bounds.Width/2,command.Bounds.Height/2),surface)!.Value;
+                using var image = new RenderTargetBitmap(PixelSize.FromSize(surface.Bounds.Size,1),new Vector(96,96));
+                image.Render(surface);
+                image.Save(Path.Combine(AppContext.BaseDirectory,$"ink-{part}.png"),new PngBitmapEncoderOptions());
+                Log($"workbench {part} {Math.Round(at.X)} {Math.Round(at.Y)}");
+            }
+            LoadedEvent.AddClassHandler<MenuItem>(async (item,_) =>
+            {
+                if (item.Header as string!="录制 MP4 / GIF / WebP") return;
+                try
+                {
+                    await Task.Delay(220);
+                    if (!item.IsEffectivelyEnabled || !item.IsEffectivelyVisible) throw new IOException("Record menu disabled");
+                    Snapshot(item.GetVisualAncestors().OfType<ContextMenu>().Single(),item,"menu");
+                }
+                catch (Exception e) { Log($"workbench menu-error {e.Message}"); }
+            },RoutingStrategies.Direct);
+            Snapshot(owner,button,"media");
+            owner.ObserveRecordingNotice();
+            owner.PropertyChanged += (_,e) => {
+                if (e.Property==IsVisibleProperty && owner.IsVisible)
+                    Log($"workbench restored selection={owner.RecordingWorkbench().Selection==selection}");
+            };
+        }
+        catch (Exception e) { Log($"workbench error {e.Message}"); }
     }
 
     private static async Task ObserveSharedInk(Window window)
@@ -151,4 +204,15 @@ internal sealed partial class RegionPicker
         }
         catch (Exception ex) { Log($"options error {ex.Message}"); }
     }
+}
+
+public partial class SaveWindow
+{
+    internal (Button Button,PixelRect? Selection) RecordingWorkbench() =>
+        (workbenchCommands["长截图 / 录屏…"],CurrentReviewAnchor()?.Selection);
+    internal void ObserveRecordingNotice() =>
+        Message.PropertyChanged += (_,e) => {
+            if (e.Property==TextBlock.TextProperty && Message.Text?.Contains("按 R 重新框选")==true)
+                File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"wayland-input.txt"),"workbench redraw advised\n");
+        };
 }

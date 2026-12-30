@@ -41,22 +41,23 @@ def watch_workers(stack):
     for binary in ("env/recorder/FlyPin.Recording","env/bin/ffmpeg"):
         assert os.access(binary,os.X_OK) and libc.inotify_add_watch(fd,os.fsencode(binary),32)>=0,binary
 
-    def check():
+    def check(workbench=False):
         try:
             opened = os.read(fd,4096)
         except BlockingIOError:
             opened = b""
         assert not opened,"Unexpected recorder/encoder executable open before Start"
         films = [p.name for p in Path.home().rglob("*") if p.is_file() and
+                 not (workbench and p.suffix.lower()==".flypin") and
                  p.suffix.lower() in {".mp4",".gif",".webp",".mkv",".ffconcat",".flypin",".mov",".avi",".part"}]
         assert not films,films
     return check
 
 
-def stream(stack,out,wait,settle):
-    def start(program,*args):
+def stream(stack,out,wait,settle,source=None):
+    def start(program,*args,**kwargs):
         log = stack.enter_context((out/(program+".log")).open("wb"))
-        proc = sp.Popen([program,*args],stdout=log,stderr=sp.STDOUT)
+        proc = sp.Popen([program,*args],stdout=log,stderr=sp.STDOUT,**kwargs)
         def stop():
             if proc.poll() is None:
                 proc.terminate()
@@ -77,9 +78,15 @@ def stream(stack,out,wait,settle):
     wait(sock.is_socket,"private PipeWire socket")
     manager = start("wireplumber")
     settle(.7)
-    video = start("gst-launch-1.0","-q","videotestsrc","is-live=true","pattern=green","!",
-                  "video/x-raw,format=BGRx,width=800,height=500,framerate=10/1","!",
-                  "pipewiresink","mode=provide","stream-properties=props,media.class=Video/Source")
+    sink = ["!","pipewiresink","mode=provide","stream-properties=props,media.class=Video/Source"]
+    if source is None:
+        video = start("gst-launch-1.0","-q","videotestsrc","is-live=true","pattern=green","!",
+                      "video/x-raw,format=BGRx,width=800,height=500,framerate=10/1",*sink)
+    else:
+        width,height = source.size
+        video = start("gst-launch-1.0","-q","fdsrc","fd=0","!","rawvideoparse","format=bgrx",
+                      f"width={width}",f"height={height}","framerate=10/1",*sink,stdin=sp.PIPE)
+        source.feed(stack,video.stdin)
     nodes = []
     def ready():
         for p in (server,manager,video):
@@ -194,8 +201,10 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
 
     with ExitStack() as stack:
         check = watch_workers(stack)
-        node = None if denied else stream(stack,out,wait,settle)
-        bind_cast(bus,root,cast,node)
+        reuse = os.getenv("FLYPIN_WAYLAND_REUSE")=="1"
+        if not reuse:
+            node = None if denied else stream(stack,out,wait,settle)
+            bind_cast(bus,root,cast,node)
         wait(lambda:len(actions)>=2 and origin.is_active(),"F1 binding and GTK foreground")
         assert not Path("env/data/settings.xml").exists(),"unexpected customized profile"
         move(1380,830)
@@ -206,6 +215,9 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         drag()
         before = observed()
         assert "toolbar 250,170,840,330" in before and not cast and "options opened" not in before,before
+        if reuse:
+            import wayland_reuse_input as workbench
+            return workbench.test(name,out,bus,root,cast,requested,stack,check,move,xd,key,click,wait,settle,snap,observed)
         record, = [s for s in before if s.startswith("record-button ")]
         assert "release=True enabled=True text=False" in record and "Edit,Scroll,Record,Pin,Save" in record,record
         if button:

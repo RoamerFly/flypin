@@ -640,7 +640,7 @@ public partial class SaveWindow : Window
                 throw new IOException("修复期间原截图或位置已变化，请重新选择录屏区域。");
             if (!workbench || DesktopCapture.UsesPortal || CurrentReviewAnchor() is not { Shape: null } anchor)
             {
-                await Capture(record: true);
+                await Capture(record: true,portalWorkbench:workbench && DesktopCapture.UsesPortal && original != null);
                 return;
             }
             var displays = DesktopCapture.Displays(Screens,false).Areas;
@@ -697,13 +697,15 @@ public partial class SaveWindow : Window
         TimeSpan? limit = null, bool? horizontal = null, bool record = false, Action<SKBitmap>? attachment = null,
         CancellationToken cancel = default, ReviewCapture? review = null, bool delayed = false, bool copyOnly = false,
         Action<RegionAction>? completed = null, ReviewAnchor? recordingAnchor = null,
-        ReviewAnchor? portalScroll = null)
+        ReviewAnchor? portalScroll = null, bool portalWorkbench = false)
     {
         if (capturing || closed) return;
         selectionOcr?.Cancel();
         using var selection = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         pendingSelection = selection;
         bool restore = IsVisible;
+        var recordingSource = portalWorkbench && record && DesktopCapture.UsesPortal ? source : null;
+        var recordingLocation = recordingSource != null ? CurrentReviewAnchor() : null;
         var previousFocus = restore ? FocusManager?.GetFocusedElement() : null;
         bool workbenchCapture = workbench && !pinExport && !record && horizontal == null &&
             review == null && fixture == null && select == null;
@@ -798,6 +800,8 @@ public partial class SaveWindow : Window
                     portalScroll.Frame == size && portalScroll == CurrentReviewAnchor() &&
                     portalScroll.Selection.Width >= 2 && portalScroll.Selection.Height >= 2;
                 var region = request?.Direct == true ? initial :
+                    recordingSource != null && cast != null ? await ConfirmWaylandRecording(
+                        frame,display,cast,recordingSource,recordingLocation,picker.Token) :
                     confirmScroll ? await MediaRegionConfirmation.Confirm(frame,size,portalScroll!.Selection,display,picker.Token) :
                     review?.Fixed is { } anchor ? DesktopCapture.UsesPortal
                         ? await RegionPicker.ConfirmPortal(frame,display,anchor,picker.Token)

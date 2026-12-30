@@ -194,6 +194,7 @@ internal sealed partial class RegionPicker : Decorator
         return new Rect(area.X+monitor.X*sx,area.Y+monitor.Y*sy,monitor.Width*sx,monitor.Height*sy);
     }
     private string? mediaPrompt;
+    private bool reselectRecording;
     private bool CanStartMedia => !Browsing && depth == 0 && !custom && !confirmPortal &&
         mode == CaptureShapeMode.Rectangle && shape == null &&
         (!combinedDisplay || recalled is PixelRect box && monitorAreas.Any(m => m.Intersect(box) == box));
@@ -325,6 +326,8 @@ internal sealed partial class RegionPicker : Decorator
         }
         if (confirmPortal && recalled is PixelRect prior)
             hint = $"请核对本次授权的画面和复拍选区   ·   {prior.Width} × {prior.Height} px\nEnter 确认复拍   ·   Esc 取消";
+        if (reselectRecording && recalled == null)
+            hint = "请在新画面上拖动框选，按 Enter 确认   ·   Esc 取消";
         if (mediaPrompt != null) hint = mediaPrompt + "\n" + hint;
         else if (CanChooseAction && CanStartMedia) hint += "\nL 长截图   ·   G 录屏";
         if (layerWarning != null) hint = layerWarning;
@@ -633,7 +636,7 @@ internal sealed partial class RegionPicker : Decorator
             return;
         }
         if (mode == CaptureShapeMode.Ellipse) shape = new(mode, box.Size, []);
-        if (adjust && Interactive) recalled = box;
+        if ((adjust || reselectRecording) && Interactive) recalled = box;
         else confirm(box);
     }
 
@@ -677,9 +680,9 @@ internal sealed partial class RegionPicker : Decorator
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
         WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
-        MacPointer.SelectionFocus? macFocus = null)
+        MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null)
     {
-        if (mediaPrompt != null && initial == null)
+        if (mediaPrompt != null && initial == null && reframeRecording == null)
             throw new IOException("缺少待核对的共享选区。");
         bool unavailable = false;
         T Read<T>(Func<string, T> load, T fallback)
@@ -765,6 +768,11 @@ internal sealed partial class RegionPicker : Decorator
             if (confirmation?.Shape is string mask) picker.shape = CaptureShape.Decode(mask);
             picker.recalled = seed;
             if (lockRatio) picker.lockedRatio = seed.Size;
+        }
+        if (reframeRecording != null)
+        {
+            picker.custom = true;
+            picker.reselectRecording = true;
         }
         Key? heldCapture = null;
         if (layers != null)
@@ -999,6 +1007,15 @@ internal sealed partial class RegionPicker : Decorator
                 e.Handled = true;
             }
             else if (picker.moving != null) return;
+            else if (reframeRecording != null && e.Key == Key.R && e.KeyModifiers == KeyModifiers.None &&
+                picker.anchor == null)
+            {
+                e.Handled = true;
+                reframeRecording();
+                picker.recalled = null;
+                picker.mediaPrompt = "已放弃原范围，请重新选择录屏区域。";
+                picker.InvalidateVisual();
+            }
             else if (picker.HandleActionKey(e) || picker.ShapeKey(e)) e.Handled = true;
             else if (e.Key == Key.R && picker.depth == 0 && history != null && picker.anchor == null &&
                 e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)

@@ -642,6 +642,11 @@ internal static class RecordingToolbar
                 sound.Content = source >= 2 ? "关闭麦克风" : labels[source];
                 ToolTip.SetTip(sound, labels[source]);
                 if (!await RecheckBound()) return;
+                if (cast is WindowCast { CheckRecordingCrop:not null } shared)
+                {
+                    await shared.VerifyRecordingBeforeLaunch();
+                    if (completed.Task.IsCompleted || shared.Revoked.IsCancellationRequested) return;
+                }
                 windowsControls?.CheckBeforeRecording(bar);
                 child = Process.Start(info) ?? throw new IOException("录屏组件启动失败。");
                 if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
