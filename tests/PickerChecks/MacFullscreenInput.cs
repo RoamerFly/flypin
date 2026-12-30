@@ -489,7 +489,8 @@ internal static partial class MacPointer
         return pid <= 0 ? "none" : pid == source ? "source" : pid == Environment.ProcessId ? "picker-app" : "other";
     }
 
-    internal static bool SafeMacTarget(int source,int number,bool full,Window? picker,PixelPoint point,bool left=false)
+    internal static bool SafeMacTarget(int source,int number,bool full,Window? picker,PixelPoint point,bool left=false,
+        bool nested=false)
     {
         RequireMacInput();
         bool sourceFront = picker == null || full;
@@ -505,8 +506,10 @@ internal static partial class MacPointer
         // A mouse press can set Avalonia IsActive on a passive window. The
         // source confirms NSApp.isActive and keyWindow on each state update.
         // Retain the independent NSWorkspace, window owner and hit tests here.
+        if (nested && (picker == null || full || left)) return false;
         if (Send(app,sel_registerName("modalWindow")) != 0 || picker != null &&
-            (!picker.IsVisible || window == 0 || picker.Title != "选择截图区域")) return false;
+            (!picker.IsVisible || window == 0 || picker.Title != (nested ? "选择截图区域 · 第 1 层" : "选择截图区域")))
+            return false;
         if (sourceFront)
         {
             FullscreenSource? expected = full && !left ? new FullscreenSource(source,number) : null;

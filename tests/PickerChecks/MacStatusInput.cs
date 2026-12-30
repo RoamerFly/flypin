@@ -22,8 +22,9 @@ internal static class MacStatusInput
     internal static bool Conflict => Case == "status-conflict";
     internal static bool Copy => Case == "status-copy";
     internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
+    internal static bool Nested => Case == "status-nested";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
-    internal static bool Startup => Conflict || Release || Refresh || Case is "status-fresh" or "status-legacy";
+    internal static bool Startup => Conflict || Release || Refresh || Nested || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
@@ -168,7 +169,7 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
+            var feature = MacStatusInput.Nested ? "F01-33" : MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
                 MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
                 MacStatusInput.Startup ? "F10-01" : "F10-05";
             if (MacStatusInput.Refresh ? text.StartsWith("F5 ") || text.StartsWith("stage=")
@@ -220,7 +221,7 @@ public partial class SaveWindow
         var safe = baseline.Safe;
         bool cold = MacStatusInput.Startup;
         bool release = MacStatusInput.Release;
-        bool refresh = MacStatusInput.Refresh;
+        bool drawing = MacStatusInput.Refresh || MacStatusInput.Nested;
         static string[] Files() => Directory.EnumerateFiles(Portable.Data,"*",SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal).Select(file => file + "|" + Convert.ToBase64String(File.ReadAllBytes(file))).ToArray();
         var originalFiles = release ? Files() : [];
@@ -229,7 +230,7 @@ public partial class SaveWindow
         if (baseline != new MacPeer(baseline.Number,1,0,0,0,0,0,0,0,0,safe) ||
             baseline.Number <= 0 || !screen.Contains(safe) || safe.Width < 800 || safe.Height < 460)
             throw new IOException("Unstable source or insufficient content area");
-        var box = new PixelRect(safe.X + 104,safe.Y + 60,520,240);
+        var box = new PixelRect(safe.X + (MacStatusInput.Nested ? 200 : 104),safe.Y + 60,520,240);
         var center = new PixelPoint(box.X + 260,box.Y + 120);
         var before = MacPointer.FocusGeneration();
         int owner = 0, opened = 0, down = 0, up = 0, esc = 0;
@@ -277,7 +278,7 @@ public partial class SaveWindow
             }
         }
         PixelPoint button = default;
-        if (!release && !refresh)
+        if (!release && !drawing)
         {
             stage = "binding";
             try
@@ -374,7 +375,7 @@ public partial class SaveWindow
                 stage = "cold F1";
                 if (!ProfileMatches()) throw new IOException($"Bad startup state, enabled={GlobalF1.IsChecked}, " +
                     $"pause={PauseFullscreen.IsChecked}, F1 registered={shortcut != null}");
-                if (!release && !refresh) Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
+                if (!release && !drawing) Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
                     $"registered F1, PauseFullscreen={PauseFullscreen.IsChecked}, workbench opens={editorOpens}");
                 SystemF1();
             }
@@ -392,7 +393,7 @@ public partial class SaveWindow
             else await Click(false);
             var startupTimer = Stopwatch.StartNew();
             await Wait("screencapture and picker creation",() => !direct && Menu().Item1 != 0 || Selector() != null ||
-                cold && State().F1 != 0,release || refresh ? 16 : 12);
+                cold && State().F1 != 0,release || drawing ? 16 : 12);
             if (cold && State().F1 != 0) throw new IOException("Raw F1 reached source instead of resident FlyPin");
             if (Menu() != (direct ? (1,1,0) : (0,0,0)) || Selector() is not { } window || !capturing || opened != 1)
                 throw new IOException("Expected exactly one picker");
@@ -423,7 +424,7 @@ public partial class SaveWindow
                     throw new IOException("F1 picker did not open directly");
                 Note($"single system F1 opened one first-layer selector with real source marker, no clicks, source {State().Counts}");
             }
-            if (!cold || release || refresh)
+            if (!cold || release || drawing)
             {
                 stage = "drag";
                 var originalWindow = MacPointer.PickerInputWindow(window,false);
@@ -475,7 +476,17 @@ public partial class SaveWindow
                 Guard(center);
                 if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
                     MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
-                if (refresh)
+                if (MacStatusInput.Nested)
+                {
+                    stage = "nested F1";
+                    await VerifyMacNested(app,peer,root,window,picker,box,expected,inactive,() => State(),
+                        Guard,before,Note,stop);
+                    if (down != 4 || up != 4 || opened != 1 || editorOpens != 0 || esc != 0 ||
+                        Menu() != (0,0,0) || capturing || source != document || pinEditor != null)
+                        throw new IOException("Unexpected nested window, pointer count or command");
+                    return;
+                }
+                if (MacStatusInput.Refresh)
                 {
                     stage = "F5";
                     await VerifyMacRefresh(app,peer,root,window,picker,box,expected,inactive,() => State(),

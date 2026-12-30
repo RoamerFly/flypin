@@ -9,6 +9,34 @@ static id beginToken, endToken;
 static __weak NSMenu *tracking;
 static int starts, stops, cancelled;
 
+// Read the actual hover cursor using AppKit's image renderer independently
+// of the product's Core Graphics cursor sampler. Never move the pointer.
+int statusCursorSnapshot(int x, int y, int scale, int *left, int *top, unsigned char *out, int capacity) {
+    if (NSScreen.screens.count != 1 || (scale != 1 && scale != 2)) return -1;
+    NSPoint point = NSEvent.mouseLocation;
+    if (lrint(point.x) != x || lrint(NSMaxY(NSScreen.mainScreen.frame) - point.y) != y) return -2;
+    NSCursor *cursor = NSCursor.currentSystemCursor;
+    NSImage *image = cursor.image;
+    NSPoint hot = cursor.hotSpot;
+    NSInteger width = lrint(image.size.width * scale), height = lrint(image.size.height * scale);
+    if (!image || width <= 0 || height <= 0 || width > 512 || height > 512) return -3;
+    *left = (int)lrint((x - hot.x) * scale);
+    *top = (int)lrint((y - hot.y) * scale);
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+        isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    if (!bitmap) return -4;
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    [image drawInRect:NSMakeRect(0,0,width,height) fromRect:NSZeroRect
+        operation:NSCompositingOperationCopy fraction:1.0];
+    [NSGraphicsContext restoreGraphicsState];
+    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!png.length || png.length > capacity) return -5;
+    [png getBytes:out length:png.length];
+    return (int)png.length;
+}
+
 static void findButtons(NSView *view, NSMutableArray<NSStatusBarButton *> *buttons) {
     if ([view isKindOfClass:NSStatusBarButton.class]) [buttons addObject:(NSStatusBarButton *)view];
     for (NSView *child in view.subviews) findButtons(child, buttons);

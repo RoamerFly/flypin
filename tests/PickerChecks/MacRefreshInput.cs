@@ -12,6 +12,32 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private static async Task DrawMacArrow(RegionPicker picker,PixelRect box,Func<uint,PixelPoint,Task> mouse,
+        CancellationToken stop)
+    {
+        var tool = picker.MacToolButton(RegionAction.Arrow);
+        var at = tool.PointToScreen(new Point(tool.Bounds.Width/2,tool.Bounds.Height/2));
+        await mouse(5,at);
+        await mouse(1,at);
+        await mouse(2,at);
+        var timer = Stopwatch.StartNew();
+        while (!picker.MacArrowSelected)
+        {
+            if (timer.Elapsed.TotalSeconds > 4) throw new IOException("Arrow was not selected");
+            await Task.Delay(35,stop);
+        }
+        var center = new PixelPoint(box.X+box.Width/2,box.Y+box.Height/2);
+        var from = new PixelPoint(center.X+156,center.Y);
+        var to = new PixelPoint(center.X-156,center.Y);
+        await mouse(5,from);
+        await mouse(1,from);
+        await mouse(6,center);
+        await mouse(6,to);
+        await mouse(2,to);
+        await mouse(5,new PixelPoint(box.X+400,box.Y+185));
+        await Task.Delay(200,stop);
+    }
+
     private async Task VerifyMacRefresh(IClassicDesktopStyleApplicationLifetime app, Process peer, string root,
         Window host, RegionPicker picker, PixelRect box, PixelRect expected, MacPeer inactive, Func<MacPeer> state,
         Action<PixelPoint> guard, nint before, Action<string> note, CancellationToken stop)
@@ -109,22 +135,7 @@ public partial class SaveWindow
 
         try
         {
-            var tool = picker.MacToolButton(RegionAction.Arrow);
-            var at = tool.PointToScreen(new Point(tool.Bounds.Width/2,tool.Bounds.Height/2));
-            await Mouse(5,at);
-            await Mouse(1,at);
-            await Mouse(2,at);
-            await Wait("select arrow",() => picker.MacArrowSelected);
-            phase = "draw arrow";
-            var from = new PixelPoint(center.X+156,center.Y);
-            var to = new PixelPoint(center.X-156,center.Y);
-            await Mouse(5,from);
-            await Mouse(1,from);
-            await Mouse(6,center);
-            await Mouse(6,to);
-            await Mouse(2,to);
-            await Mouse(5,new PixelPoint(box.X+400,box.Y+185));
-            await Task.Delay(200,stop);
+            await DrawMacArrow(picker,box,Mouse,stop);
             var (original,mark) = picker.MacRefreshState(expected);
             var ink = new SKColor(mark.Color);
             var initial = original.GetPixel(expected.X+60,expected.Y+60);

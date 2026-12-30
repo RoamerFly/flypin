@@ -8,5 +8,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)MacFullscreenInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacStatusInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacRefreshInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacNestedInput.cs" />
   </ItemGroup>
 </Project>
