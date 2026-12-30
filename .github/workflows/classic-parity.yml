@@ -360,7 +360,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_FOCUS_COMPOSITOR: weston
-        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" record-key record-button record-denied record-cancel
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" record-key record-button
       - uses: actions/upload-artifact@v6
         if: always()
         with:

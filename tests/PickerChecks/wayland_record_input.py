@@ -244,8 +244,8 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
             assert not green(after,(295,300)) and green(after,(1140,300)),"reselected frame not visible"
             check()
             assert "options opened" not in observed() and cast==expected
-            key("Escape" if cancel else "Return")
-            event = "Escape" if cancel else "Enter"
+            event = "Escape" if cancel else "Return"
+            key(event)
             assert f"grant {event} 800x500 177,109,420,165 custom=True toolbar=False" in observed(),observed()
             phase = "private ScreenCast accepted, real PipeWire green 800x500, remap 125,85 -> 177,109"
             if cancel:
