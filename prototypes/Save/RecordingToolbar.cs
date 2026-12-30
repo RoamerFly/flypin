@@ -347,6 +347,8 @@ internal static class RecordingToolbar
         using var ink = new RecordingInkController(owner, session, clock, feed, monitor,
             windowsPattern || RecordingHost.Fixture, target, reference == null ? previewCrop : new PixelRect(region.Size),
             reference ?? frame);
+        var monitorLayer = monitor ? await GnomeRecordingLayer.TryCreate(owner,cast,previewSize,region) : null;
+        if (monitorLayer != null) monitorLayer.Identify(bar,true);
         RecordingInlineInk? inline = null;
         void AttachInline()
         {
@@ -355,19 +357,21 @@ internal static class RecordingToolbar
             tools.Child = null;
             // A compact bar hides only during capture. Its paused state
             // still needs the same tools, brush state and history as 1.0.1.
-            bool available = cast == null && actual != null && !DesktopCapture.UsesPortal;
+            bool available = monitorLayer != null || cast == null && actual != null && !DesktopCapture.UsesPortal;
             tools.IsVisible = available;
             draw.Content = available && !windowsPattern ? "提示…" : "标注";
             if (!available) return;
             // The real desktop capture sees the transparent strokes, including
             // the in-progress stroke. A synthetic source has only the PNG track.
-            inline = new RecordingInlineInk(bar,actual!.Value,region.Size,scale,
+            inline = new RecordingInlineInk(bar,monitorLayer?.Area ?? actual!.Value,region.Size,
+                monitorLayer==null ? scale : 1,
                 pixels =>
                 {
-                    if (windowsPattern || RecordingHost.Fixture || DesktopWindowPrivacy.State().Enabled)
+                    if (monitorLayer != null || windowsPattern || RecordingHost.Fixture || DesktopWindowPrivacy.State().Enabled)
                         ink.Timeline.Publish(clock.Frame,pixels);
                 },
                 message => { Hint(message); draw.Content = "标注"; });
+            if (monitorLayer != null) inline.BindMonitor(monitorLayer);
             if (windowsControls != null) inline.Panel.VerticalAlignment = VerticalAlignment.Top;
             tools.Child = inline.Panel;
         }
@@ -1072,7 +1076,10 @@ internal static class RecordingToolbar
                 busy = false;
                 ink.Transition(false, recording);
                 content.IsEnabled = true;
-                if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost);
+                // A shared monitor is composited with its time-stamped ink track.
+                // Never capture the overlay a second time on the live stream.
+                if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost || monitorLayer!=null &&
+                    (recording || resized || !monitorLayer.Matches(bar)));
                 if (recording && !layoutInterrupted && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
                 sound.IsEnabled = source >= 2 && child != null && !encoderLost;
                 if (resized && !completed.Task.IsCompleted)

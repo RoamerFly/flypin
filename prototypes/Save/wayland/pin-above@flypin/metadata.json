@@ -1,7 +1,7 @@
 {
   "uuid": "pin-above@flypin",
   "name": "FlyPin 贴图置顶",
-  "description": "将 FlyPin 的置顶贴图和截图问答保持在普通窗口上方，错开放置同次打开的多张图片。",
+  "description": "将 FlyPin 的置顶贴图和截图问答保持在普通窗口上方，错开放置同次打开的多张图片，定位已授权显示器上的录制标注。",
   "shell-version": ["46"],
-  "version": 5
+  "version": 6
 }

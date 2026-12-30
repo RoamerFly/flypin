@@ -28,6 +28,11 @@ internal sealed partial class RegionPicker
             Log($"other-window {window.GetType().Name} {window.Title}");
             if (window.Title=="FlyPin · 快速 MP4" && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR")=="1")
                 _ = ObserveSharedMonitor(window);
+            else if (window is RecordingInkBoard && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")
+            {
+                window.AddHandler(PointerPressedEvent,(_,e)=>Log($"overlay down {e.GetPosition(window)}"),RoutingStrategies.Tunnel,true);
+                window.AddHandler(PointerReleasedEvent,(_,e)=>Log($"overlay up {e.GetPosition(window)}"),RoutingStrategies.Tunnel,true);
+            }
             else if (window is RecordingInkBoard || window.Title=="FlyPin · 快速 MP4")
                 _ = ObserveSharedInk(window);
             return;
@@ -144,6 +149,22 @@ internal sealed partial class RegionPicker
                     Log($"monitor action {id} {Math.Round(at.X)} {Math.Round(at.Y)}");
                 }
                 await Task.Delay(180);
+                if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")
+                {
+                    var panel=window.GetVisualDescendants().OfType<Canvas>().Single(c=>c.Name=="recordingInkTools");
+                    if (!panel.IsEffectivelyVisible || !panel.IsEffectivelyEnabled || panel.Children.Count!=11)
+                        throw new IOException("RecordingInlineInk not available on the paused bar");
+                    foreach (var b in panel.Children.OfType<Button>())
+                    {
+                        var id=AutomationProperties.GetAutomationId(b);
+                        var at=b.TranslatePoint(new Point(b.Bounds.Width/2,b.Bounds.Height/2),window)!.Value;
+                        if (!b.IsEffectivelyVisible || at.X<0 || at.X>=446 || at.Y<0 || at.Y>=192)
+                            throw new IOException("Missing inline tool "+id);
+                        Log($"inline {resumed} {id} {Math.Round(at.X)} {Math.Round(at.Y)} {b.Bounds.Width} {b.Bounds.Height} " +
+                            $"enabled={b.IsEffectivelyEnabled} active={b.Classes.Contains("accent")}");
+                        if (resumed==1) b.Click+=(_,_)=>Log($"inline clicked {id}");
+                    }
+                }
                 using var image=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
                 image.Render(window);
                 image.Save(Path.Combine(AppContext.BaseDirectory,"ink-bar.png"),new PngBitmapEncoderOptions());

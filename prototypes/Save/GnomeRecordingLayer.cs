@@ -1,0 +1,125 @@
+using Avalonia;
+using Avalonia.Controls;
+using Tmds.DBus.Protocol;
+
+namespace FlyPin.Desktop;
+
+// A GNOME monitor grant includes logical coordinates. Foreign window grants,
+// unknown layouts, fractional surfaces and duplicate outputs use the preview.
+// Only two app-owned window IDs and the requested rectangle cross this bridge.
+internal sealed class GnomeRecordingLayer
+{
+    internal PixelRect Area { get; }
+    private readonly string id = Guid.NewGuid().ToString("N");
+    private readonly PixelRect screen;
+    private readonly CancellationToken revoked;
+
+    private GnomeRecordingLayer(PixelRect area, PixelRect screen, CancellationToken revoked) =>
+        (Area,this.screen,this.revoked) = (area,screen,revoked);
+
+    internal static async Task<GnomeRecordingLayer?> TryCreate(SaveWindow owner,IRecordingCast? source,
+        PixelSize frame,PixelRect crop)
+    {
+        if (source is not WindowCast { HideRecordingControls:true,Monitor:{ } monitor } ||
+            !PinInput.IsGnomeWayland(owner) || owner.Screens.All is not [var output] ||
+            output.Scaling!=1 || output.Bounds!=monitor.Logical ||
+            CastMonitor.Map(output.Bounds,frame,crop) is not { } mapped ||
+            !output.WorkingArea.Contains(mapped) || mapped.Width<2 || mapped.Height<2 ||
+            ScrollToolbar.Placement(output.WorkingArea,mapped,1,446,192)==null) return null;
+        var layer = new GnomeRecordingLayer(mapped,output.Bounds,source.Revoked);
+        return await layer.Call(false) ? layer : null;
+    }
+
+    internal void Identify(Window window,bool controller) =>
+        WaylandProperties.SetAppId(window,(controller ? "org.flypin.controls.i" : "org.flypin.ink.i")+id);
+
+    internal bool Matches(Window window) => !revoked.IsCancellationRequested &&
+        window.Screens.All is [var output] && output.Scaling==1 && output.Bounds==screen &&
+        output.WorkingArea.Contains(Area);
+
+    private MessageBuffer Request(DBusConnection connection,bool place)
+    {
+        using var writer = connection.GetMessageWriter();
+        writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Recording","org.flypin.Recording",
+            place ? "Place" : "Available",place ? "siiii" : "");
+        if (place)
+        {
+            writer.WriteString(id);
+            writer.WriteInt32(Area.X);
+            writer.WriteInt32(Area.Y);
+            writer.WriteInt32(Area.Width);
+            writer.WriteInt32(Area.Height);
+        }
+        return writer.CreateMessage();
+    }
+
+    internal async Task<bool> Call(bool place)
+    {
+        if (revoked.IsCancellationRequested || DBusAddress.Session is not { } address) return false;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(revoked);
+            timeout.CancelAfter(700);
+            using var bus = new DBusConnection(address);
+            await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
+            return await bus.CallMethodAsync(Request(bus,place),static (reply,_)=>reply.GetBodyReader().ReadBool())
+                .WaitAsync(timeout.Token);
+        }
+        catch (Exception) { return false; } // Old, disabled or unresponsive extension.
+    }
+}
+
+internal sealed partial class RecordingInkBoard
+{
+    private GnomeRecordingLayer? monitorLayer;
+    private int mapping;
+    private bool? mappedInput;
+    private bool placementFailed;
+
+    internal void BindMonitor(GnomeRecordingLayer layer)
+    {
+        monitorLayer = layer;
+        layer.Identify(this,false);
+        // GTK may get focus again when we change the input region. Mutter
+        // can remap the surface, so reconfirm its actual frame on both edges.
+        Closed += (_,_) => mapping++;
+        var screens = Screens;
+        screens.Changed += ScreenChanged;
+        Closed += (_,_) => screens.Changed -= ScreenChanged;
+
+        void ScreenChanged(object? sender, EventArgs e)
+        {
+            if (IsVisible && !layer.Matches(this)) PlacementUnavailable();
+        }
+    }
+
+    private async void PlaceOnMonitor(Window controller, GnomeRecordingLayer layer)
+    {
+        int request = ++mapping;
+        board.IsHitTestVisible = false;
+        bool Current() => request==mapping && IsVisible && controller.IsVisible;
+        for (int i=0;i<5;i++)
+        {
+            await Task.Delay(65);
+            if (!Current()) return;
+            if (!layer.Matches(this)) break;
+            if (await layer.Call(true))
+            {
+                if (Current() && layer.Matches(this)) board.IsHitTestVisible = drawing;
+                return;
+            }
+        }
+        if (!Current()) return;
+        PlacementUnavailable();
+    }
+
+    private void PlacementUnavailable()
+    {
+        mapping++;
+        placementFailed=true;
+        drawing=false;
+        Hide();
+        ReturnToDesktop?.Invoke();
+        Error?.Invoke("无法定位原位标注，请用标注面板。");
+    }
+}

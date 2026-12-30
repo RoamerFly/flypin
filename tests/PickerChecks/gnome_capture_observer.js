@@ -50,6 +50,7 @@ export default class CaptureObserver extends Extension {
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
         const resident = GLib.path_get_basename(root).startsWith('resident-');
+        const inline = GLib.path_get_basename(root) === 'record-gnome-ink';
         let owner = null;
         const observe = () => {
             const windows = global.get_window_actors().map(a => a.meta_window);
@@ -69,6 +70,20 @@ export default class CaptureObserver extends Extension {
                     ' above=' + chat.is_above() + ' top=' + (order[1] === chat) + ' overlap=' + overlap;
             }
             if (picker) state += ' selector';
+            if (inline) {
+                const visible = windows.filter(w => w?.showing_on_its_workspace() && w.get_frame_rect().width > 0);
+                const bar = visible.find(w => w.get_title() === 'FlyPin · 快速 MP4');
+                const board = visible.find(w => w.get_title() === '录制标注');
+                const box = w => {
+                    if (!w) return '-';
+                    const r = w.get_frame_rect();
+                    return [r.x, r.y, r.width, r.height, Number(w.is_above())].join(',');
+                };
+                const id = /^org\.flypin\.controls\.i([0-9a-f]{32})$/.exec(bar?.get_wm_class() ?? '');
+                const pair = id && board && bar.get_pid() === board.get_pid() &&
+                    board.get_wm_class() === 'org.flypin.ink.i' + id[1];
+                state += ' bar=' + box(bar) + ' board=' + box(board) + ' pair=' + Boolean(pair);
+            }
             if (resident) {
                 const path = home + '/resident-owner';
                 if (!owner && GLib.file_test(path, GLib.FileTest.EXISTS))

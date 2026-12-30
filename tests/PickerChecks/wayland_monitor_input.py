@@ -6,7 +6,7 @@ import numpy as np
 from wayland_ink_input import save_portal,locate
 
 
-def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed):
+def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,xd=None):
     hint, = [s for s in observed() if s.startswith("monitor hint ")]
     assert "重新打开 FlyPin" in hint,hint
     movie=Path.home()/"monitor.mp4"
@@ -15,19 +15,29 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     click(cx+143,cy)
     wait(lambda:chooser,"quick destination")
     assert chooser==["SaveFile"]
+    if xd:
+        from wayland_monitor_ink import Overlay
+        overlay=Overlay(out,origin,move,xd,click,wait,settle,snap,observed)
     for n in (1,2):
         move(1380,830)
         wait(lambda:any(s.startswith(f"monitor hidden {n} ") for s in observed()),"hidden with pause bound",18)
         wait(lambda:origin.is_active(),"GTK can receive F1")
         settle(1.35)
+        if xd:
+            overlay.hidden()
         assert "Close" not in cast and not movie.exists()
         key("F1")
-        wait(lambda:any(s.startswith(f"monitor paused {n} ") for s in observed()),"paused after F1",12)
+        wait(lambda:any(s.startswith((f"monitor paused {n} ","monitor error ")) for s in observed()),"paused after F1",12)
+        assert not any(s.startswith("monitor error ") for s in observed()),observed()[-6:]
         assert actions.count("F1")==n+1,actions
         left,top=locate(out,"bar","pause"+str(n),snap,settle)
+        if xd:
+            overlay.toolbar(n,(left,top))
         if n==1:
             source.update(Image.new("RGB",source.size,"magenta"))
             wait(lambda:source.sent>=6,"magenta while paused")
+            if xd:
+                left,top=overlay.draw()
             source.update(Image.new("RGB",source.size,"blue"))
             wait(lambda:source.sent>=6,"second clip source")
         button="pause" if n==1 else "save"
@@ -38,6 +48,8 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     raw=subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",movie,"-an",
                                  "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
     frames=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
+    if xd:
+        return overlay.verify(movie,frames)
     green=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=(1,2,3))
     blue=np.abs(frames.astype(np.int16)-[0,0,255]).max(axis=(1,2,3))
     cut=int((green<=12).sum())

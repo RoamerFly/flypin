@@ -68,6 +68,12 @@ internal sealed partial class RecordingInkBoard
         CancelStroke();
         drawing = next != null;
         if (next != null) tool = next.Value;
+        if (monitorLayer is { } monitor)
+        {
+            if (!drawing && placementFailed) { Hide(); return; }
+            if (!monitor.Matches(this)) throw new IOException("共享画面已变化，请使用标注面板。");
+            if (drawing) placementFailed = false;
+        }
         SetBrushStyle(argb,width);
         // Alpha 1 keeps blank parts of a layered window hit-testable while
         // drawing. Restore true transparency when operating the desktop.
@@ -105,6 +111,16 @@ internal sealed partial class RecordingInkBoard
         }
         try
         {
+            if (monitorLayer is { } monitor)
+            {
+                if (opening || mappedInput != drawing)
+                {
+                    SetOverlayInput(controller);
+                    mappedInput = drawing;
+                    PlaceOnMonitor(controller,monitor);
+                }
+                return;
+            }
             SetOverlayInput(controller);
             if (opening) KeepControllerAccessible(controller);
         }
@@ -203,6 +219,8 @@ internal sealed class RecordingInlineInk : IDisposable
         overlay.Changed += Refresh;
         BrushChanged();
     }
+
+    internal void BindMonitor(GnomeRecordingLayer monitor) => overlay.BindMonitor(monitor);
 
     private void Choose(int index)
     {

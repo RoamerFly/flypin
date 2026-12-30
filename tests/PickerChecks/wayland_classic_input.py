@@ -41,7 +41,8 @@ QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-c
 RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
-RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",*REUSE_SCENARIOS)
+RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",
+                    "record-gnome-ink",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel", *RESIDENT_SCENARIOS,
@@ -52,7 +53,7 @@ SOURCE = (56,74,98)
 
 
 def compositor_for(name):
-    if name in RESIDENT_SCENARIOS:
+    if name in RESIDENT_SCENARIOS or name=="record-gnome-ink":
         assert os.getenv("FLYPIN_FOCUS_COMPOSITOR")=="gnome"
         return "gnome"
     if name.startswith("question-copy"):
@@ -116,8 +117,10 @@ def run_cases():
             if name in RECORD_SCENARIOS:
                 import wayland_record_input as recorder
                 recorder.prepare(binary,app,env)
-            if name=="record-monitor":
+            if name in ("record-monitor","record-gnome-ink"):
                 env["FLYPIN_WAYLAND_MONITOR"] = "1"
+            if name=="record-gnome-ink":
+                env["FLYPIN_WAYLAND_MONITOR_INK"] = "1"
             if name in REUSE_SCENARIOS:
                 env["FLYPIN_WAYLAND_REUSE"] = "1"
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",

@@ -160,7 +160,11 @@ def bind_cast(bus,root,calls,node):
                     status = 1
                 else:
                     kind = 1 if os.getenv("FLYPIN_WAYLAND_MONITOR")=="1" else 2
-                    result["streams"] = V("a(ua{sv})",[(node,{"source_type":V("u",kind)})])
+                    metadata = {"source_type":V("u",kind)}
+                    if os.getenv("FLYPIN_WAYLAND_MONITOR_INK")=="1":
+                        assert kind==1
+                        metadata.update(position=V("(ii)",(0,0)),size=V("(ii)",(1600,1000)))
+                    result["streams"] = V("a(ua{sv})",[(node,metadata)])
             calls.append(method)
             reply.return_value(V("(o)",(request,)))
             conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",V("(ua{sv})",(status,result)))
@@ -203,7 +207,7 @@ def options(out,observed,snap,wait,settle):
 
 
 def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,settle,snap,observed):
-    button,denied,cancel = name=="record-button",name=="record-denied",name=="record-cancel"
+    button,denied,cancel = name in ("record-button","record-gnome-ink"),name=="record-denied",name=="record-cancel"
     def click(x,y):
         move(x,y)
         settle(.15)
@@ -215,7 +219,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         reuse = os.getenv("FLYPIN_WAYLAND_REUSE")=="1"
         if not reuse:
             source = None
-            if name=="record-monitor":
+            if name in ("record-monitor","record-gnome-ink"):
                 from PIL import Image
                 from wayland_reuse_input import Source
                 source=Source(Image.new("RGB",(800,500),"lime"))
@@ -282,9 +286,10 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
-                if name=="record-monitor":
+                if name in ("record-monitor","record-gnome-ink"):
                     from wayland_monitor_input import check_monitor
-                    detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed)
+                    detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,
+                                         xd if name=="record-gnome-ink" else None)
                     assert cast==expected+["Close"] and requested==[True],(cast,requested)
                     return detail
                 if name=="record-ink":

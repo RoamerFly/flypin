@@ -11,7 +11,7 @@ def check(root):
     for name in ("README.md", "flypin.kwinrule"):
         assert (desktop / name).read_bytes() == (source / name).read_bytes(), name
     with zipfile.ZipFile(desktop / "pin-above@flypin.zip") as archive:
-        assert sorted(archive.namelist()) == ["extension.js", "metadata.json"]
+        assert sorted(archive.namelist()) == ["extension.js", "metadata.json", "recording.js"]
         assert archive.testzip() is None
         for name in archive.namelist():
             assert archive.read(name) == (source / "pin-above@flypin" / name).read_bytes()
