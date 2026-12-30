@@ -494,7 +494,7 @@ def exercise(name, out, host, win):
         base = snap("receiver")
         panel_box = mask(base,backdrop).getbbox()
         assert panel_box and panel_box[2]-panel_box[0]>=1500 and panel_box[3]-panel_box[1]>=900, panel_box
-        first,_,spot,behind = enable("red",(240,40,60),base)
+        first,first_bounds,spot,behind = enable("red",(240,40,60),base)
         if name=="through-click":
             assert base.getpixel(spot)==backdrop, ("outside receiver",spot)
             click(spot)
@@ -518,13 +518,52 @@ def exercise(name, out, host, win):
         a,b,c,d = edge
         cx,cy = (a+c)//2,(b+d)//2
         assert 38<=c-a<=43 and 3<=d-b<=5 and left<=cx<right and min(abs(cy-top),abs(cy-bottom))<=30, (edge,bounds)
+        x1,y1,x2,y2 = first_bounds
+        overlap = max(0,min(x2,right)-max(x1,left))*max(0,min(y2,bottom)-max(y1,top))
+        print(f"::notice title=wayland edge geometry::first={first_bounds} second={bounds} overlap={overlap}px handle={edge}")
+
+        def expanded_bands(frame):
+            # The compositor can grow a top popup down over the image, or
+            # move its origin up. Find newly painted rows on the entire host
+            # instead of assuming which side of the handle will be clickable.
+            r,g,b = ImageChops.difference(frame,passing).split()
+            changed = ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda n:255 if n>8 else 0)
+            bands = []
+            data = changed.tobytes()
+            for row in range(frame.height):
+                pixels = data[row*frame.width:(row+1)*frame.width]
+                if pixels.count(255)<100:
+                    continue  # Ignore the pointer sprite, text and shadows.
+                start,end = pixels.index(255),pixels.rindex(255)+1
+                if bands and row==bands[-1][3]:
+                    prev = bands.pop()
+                    start,end = min(start,prev[0]),max(end,prev[2])
+                    bands.append((start,prev[1],end,row+1))
+                else:
+                    bands.append((start,row,end,row+1))
+            return bands
+
         xd("mousemove",x+cx,y+cy)
         settle(.5)
         hover = snap("expanded")
-        changes = ImageChops.difference(hover,passing).crop((cx-80,cy-35,cx+80,cy+35)).getbbox()
-        print("hover changed",changes,flush=True)
-        assert changes and changes[2]-changes[0]>120 and changes[3]-changes[1]>=20, ("edge not expanded",edge,changes)
-        click((cx,cy-12 if cy<top else cy+12))
+        bands = expanded_bands(hover)
+        print(f"::notice title=wayland edge expansion::changed bands={bands[:8]} handle centre={cx,cy} "
+              f"above={hover.getpixel((cx-36,cy-12))} below={hover.getpixel((cx-36,cy+12))}")
+        active = [band for band in bands if band[0]<cx<band[2] and band[2]-band[0]>120
+                  and band[3]-band[1]>=18 and band[1]-34<=cy<=band[3]+34]
+        assert active, ("no expanded button at handle",edge,bands[:8])
+        u,v,w,z = max(active,key=lambda band:band[3]-band[1])
+        target = (cx-36,(v+z)//2)
+        px,py = target
+        assert u<px<w and hover.getpixel(target)!=passing.getpixel(target), ("no new button pixels",target)
+        print(f"::notice title=wayland edge target::point={target} first={x1<=px<x2 and y1<=py<y2} "
+              f"second={left<=px<right and top<=py<bottom} RGB={passing.getpixel(target)} to {hover.getpixel(target)}")
+        xd("mousemove",x+px,y+py)
+        settle(.35)
+        stable = expanded_bands(snap("over-button"))
+        assert any(i<px<k and j<=py<l and l-j>=18 for i,j,k,l in stable), ("button moved or collapsed",target,stable[:8])
+        xd("mousedown",1,"sleep",".12","mouseup",1)
+        settle(.35)
         print("clicked edge",clicks,flush=True)
         wait(lambda:not layout(second)["Through"],"second pin restored by edge button")
         xd("mousemove",x+4,y+8)
