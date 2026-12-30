@@ -11,9 +11,10 @@ import time
 
 base = Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
 output = Path(sys.argv[-1]).resolve()
-session = output.parent / 'pa'
+mode = {'capture-pauses':1,'capture-pauses-mic':2,'capture-pauses-both':3,'capture-pauses-silent':0}[output.name]
+session = output.parent / ('pa'+str(mode))
 assert os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted' and os.getenv('GITHUB_ACTIONS') == 'true'
-assert os.getenv('FLYPIN_CHECK_INCREMENT') == output.name == 'capture-pauses'
+assert os.getenv('FLYPIN_CHECK_INCREMENT') == output.name
 assert output.parent.name in ('x11','wayland') and output.parent.parent == base/'artifacts/parity'
 assert not output.exists() and not session.exists() and sys.platform == 'linux'
 session.mkdir(mode=0o700)
@@ -43,6 +44,16 @@ def run():
         else:
             raise RuntimeError('Private audio socket did not start')
         assert sp.check_output(['pactl','get-default-sink'],env=env).strip() == b'flypin_test'
+        if mode != 1:
+            for params in (('load-module','module-null-sink','sink_name=flypin_mic','rate=48000'),
+                           ('load-module','module-remap-source','master=flypin_mic.monitor','source_name=flypin_capture'),
+                           ('set-default-source','flypin_capture'),('set-default-sink','flypin_test')):
+                sp.run(['pactl',*params],env=env,check=True)
+            assert sp.check_output(['pactl','get-default-source'],env=env).strip() == b'flypin_capture'
+            mic = session/'mic.raw'
+            mic.write_bytes(array.array('h',(round(8400*math.sin(math.tau*1200*n/48000)) for n in range(40))).tobytes()*1200*46)
+            voice=start('pacat','--playback','--raw','--format=s16le','--channels=1','--rate=48000',
+                        '--latency-msec=70','--device=flypin_mic',str(mic))
         pcm = array.array('h',(round(8400*math.sin(math.tau*800*n/48000)) for n in range(60))).tobytes()
         tone = session/'pulse.raw'
         tone.write_bytes(pcm*800*46)
@@ -54,10 +65,17 @@ def run():
         if result.returncode:
             sys.exit(result.returncode)
         assert player.poll() is None and daemon.poll() is None
+        if mode != 1:
+            assert voice.poll() is None
     tone.unlink()
+    if mode != 1:
+        mic.unlink()
     segments = list(map(int,(output/'segments.txt').read_text().split()))
     assert len(segments)==3 and min(segments)>=6
     movie, = output.rglob('*.mp4')
+    if mode==0:
+        print(f'::notice title={output.parent.name} audio cuts::F09-06 silent, no audio stream in {segments}')
+        return
     data=sp.check_output([binary/'env/bin/ffmpeg','-v','error','-nostdin','-protocol_whitelist','file',
                           '-i',movie,'-vn','-ac','1','-ar','48000','-f','s16le','pipe:1'],timeout=5)
     samples = array.array('h',data)
@@ -71,13 +89,17 @@ def run():
             gap=gap+5 if peak<400 else 0
             maximum=max(maximum,gap)
         gaps.append(maximum)
-    wave=[cmath.exp(-1j*math.tau*800*i/48000) for i in range(3600)]
-    for i in range(1,sum(segments)-1):
-        at=4000*i+200
-        peaks.append(int(abs(sum(x*y for x,y in zip(wave,samples[at:at+3600])))/1800))
-    result=f'F09-10 {segments} frames, mono 48 kHz {len(samples)} samples, 800 Hz min {min(peaks)}, quiet ms {gaps}'
+    levels=[]
+    for bit,hz in ((1,800),(2,1200)):
+        wave=[cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)]
+        peaks=[]
+        for i in range(1,sum(segments)-1):
+            at=4000*i+200
+            peaks.append(int(abs(sum(x*y for x,y in zip(wave,samples[at:at+3600])))/1800))
+        levels.append((min(peaks),max(peaks)))
+    result=f'F09-10 mode {mode} {segments} frames, 48 kHz {len(samples)} samples, 800/1200 Hz {levels}, quiet ms {gaps}'
     result += " / " + (output/'pulse.txt').read_text().strip().replace("\n", " / ")
-    if max(gaps)>10 or min(peaks)<1000:
+    if max(gaps)>10 or any((low<1000 if mode&bit else high>=300) for bit,(low,high) in zip((1,2),levels)):
         raise RuntimeError(result)
     print('::notice title='+output.parent.name+' audio cuts::'+result)
     (output/'sound.txt').write_text(result)

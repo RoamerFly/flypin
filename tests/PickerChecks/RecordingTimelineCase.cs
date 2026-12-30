@@ -19,12 +19,13 @@ public partial class SaveWindow
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string operation=Env("FLYPIN_CHECK_INCREMENT")!;
         bool quick=operation is "capture-quick" or "capture-quick-output", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
-        bool pauses=operation=="capture-pauses";
+        bool pauses=operation is "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent";
+        int audioMode=operation switch { "capture-pauses"=>1, "capture-pauses-mic"=>2, "capture-pauses-both"=>3, _=>0 };
         string? rid=Env("RID");
         string target=mac?rid!:portal?"wayland":"x11";
         string workspace=Env("GITHUB_WORKSPACE") ?? "";
         if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses") || !Path.IsPathFullyQualified(workspace) ||
+            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent") || !Path.IsPathFullyQualified(workspace) ||
             (mac ? rid is not ("osx-x64" or "osx-arm64") :
                 !OperatingSystem.IsLinux() || rid!="linux-x64" ||
                 portal && (Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null)) ||
@@ -36,7 +37,7 @@ public partial class SaveWindow
             RecordingHost.Fixture || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Isolated native recording session required");
-        if (pauses && (mac || Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa","native") ||
+        if (pauses && (mac || Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa"+audioMode,"native") ||
             !(portal?RecordingHost.PortalAudio:RecordingHost.LocalAudio))) throw new IOException("Private Pulse source required");
         bool x11=!mac && !portal;
         var area=x11 ? new PixelRect(0,0,1600,1000) : new PixelRect(0,0,960,540);
@@ -86,7 +87,7 @@ public partial class SaveWindow
         async Task<string?> Run(bool cancel)
         {
             var running=RecordingToolbar.Run(this,area,new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
-            var options=await ChooseRecordingFixture(app,running,pauses?1:0,0,0,token);
+            var options=await ChooseRecordingFixture(app,running,audioMode,0,0,token);
             options.ChooseQuickPath=()=>{
                 if (!options.IsVisible || Sessions().Length!=0 || File.Exists(movie))
                     throw new IOException("Output path requested after the worker started");
@@ -94,6 +95,12 @@ public partial class SaveWindow
                 return Task.FromResult<string?>(cancel?null:movie);
             };
             T Field<T>(string name) where T:Control=>options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+            if (pauses)
+                Check(options.Source==audioMode && Field<CheckBox>("systemAudio").IsChecked==((audioMode&1)!=0) &&
+                    Field<CheckBox>("microphone").IsChecked==((audioMode&2)!=0) &&
+                    Field<ComboBox>("systemAudioDevice").IsEnabled==((audioMode&1)!=0) &&
+                    Field<ComboBox>("microphoneDevice").IsEnabled==((audioMode&2)!=0),
+                    "F09-06 toggles and devices match mode "+audioMode);
             Field<CheckBox>("quick").IsChecked=quick;
             Press(Field<Button>("start"));
             if (cancel) return await running.WaitAsync(token);
@@ -220,7 +227,8 @@ public partial class SaveWindow
             await process.WaitForExitAsync(token);
             var metadata=await log;
             if (process.ExitCode!=0 || !metadata.Contains("320x180")) throw new IOException("Decode error "+metadata[^Math.Min(210,metadata.Length)..]);
-            if (pauses && wanted==null)
+            if (pauses && audioMode==0 && metadata.Contains("Audio:")) throw new IOException("Unexpected silent audio track");
+            if (pauses && audioMode!=0 && wanted==null)
             {
                 var sound=new ProcessStartInfo(ffmpeg) { UseShellExecute=false, RedirectStandardOutput=true,
                     ArgumentList={"-nostdin","-v","error","-i",file,"-vn","-ac","1","-ar","48000","-f","s16le","pipe:1"} };

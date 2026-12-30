@@ -568,8 +568,8 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'capture-pauses'
-            wayland: 'capture-pauses'
+            x11: 'capture-pauses-both capture-pauses-mic capture-pauses-silent'
+            wayland: 'capture-pauses-both capture-pauses-mic capture-pauses-silent'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

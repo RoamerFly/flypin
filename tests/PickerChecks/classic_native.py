@@ -229,7 +229,7 @@ media_followup = {
     **{"cleanup-"+name: ("record-cleanup", name) for name in ("save", "discard", "recover")},
 }
 subsets = {**media_followup, **migrations, **groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45, **groups_46, **groups_47, **groups_48, **groups_50, **groups_51, **groups_52, **groups_53, **groups_54, **groups_55, **groups_56}
-if not set(suites) <= {"capture-pauses","capture-retake","capture-quick","capture-quick-output","ocr-seams","record-stop","profile-fault","pin-busy","interrupted-answer","recording-shortcut","question-boundary","connection-preset","control-state","reset-preference","preference-transfer","preference-layout","question-layout","preference-restart","editor-appearance","workbench-language","ask-first","workbench-preview","toolbar-dock","toolbar-style","workbench-layout","pin-focus","workbench-route","selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
+if not set(suites) <= {"capture-pauses","capture-pauses-mic","capture-pauses-both","capture-pauses-silent","capture-retake","capture-quick","capture-quick-output","ocr-seams","record-stop","profile-fault","pin-busy","interrupted-answer","recording-shortcut","question-boundary","connection-preset","control-state","reset-preference","preference-transfer","preference-layout","question-layout","preference-restart","editor-appearance","workbench-language","ask-first","workbench-preview","toolbar-dock","toolbar-style","workbench-layout","pin-focus","workbench-route","selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
 root = Path("artifacts/parity").resolve() / display
@@ -279,7 +279,7 @@ for case in suites:
     probe = None
     try:
         command = ["dotnet", str(target), str(directory)]
-        if case == "capture-pauses":
+        if case.startswith("capture-pauses"):
             command = ["/usr/bin/python3","-IBu",str(Path(__file__).with_name("record_pause_audio.py")),*command]
         if display == "x11" and case.startswith("residence-"):
             command = ["/usr/bin/python3", "-IBu", str(Path(__file__).with_name("tray_residence.py")), *command]
@@ -306,8 +306,8 @@ for case in suites:
         print(f"::error title={display} {case}::{reason[:690].replace('%','%25')}")
         continue
     peak = next((item for item in report if "export_peak_bytes=" in item), "")
-    if case in ("capture-pauses","capture-retake","capture-quick","capture-quick-output"):
-        peak = " / ".join(s for s in report if s.startswith(("F09-10 decoded", "decoded ", "F09-17 H264", "F09-17 cancel","F09-11 old take")))
+    if case.startswith("capture-pauses") or case in ("capture-retake","capture-quick","capture-quick-output"):
+        peak = " / ".join(s for s in report if s.startswith(("F09-06 toggles", "F09-10 decoded", "decoded ", "F09-17 H264", "F09-17 cancel","F09-11 old take")))
     if case in ("translate-move","translate-cancel"):
         peak = " / ".join(s for s in report if "F08-01" in s)
     if case.startswith("reuse-"):
