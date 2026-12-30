@@ -18,6 +18,7 @@ internal sealed class LinuxFeedback : Application
     [STAThread]
     public static int Main()
     {
+        if (OperatingSystem.IsMacOS()) return StartMac();
         string home=Env("HOME");
         bool wayland=Env("XDG_SESSION_TYPE")=="wayland";
         if (!OperatingSystem.IsLinux() || Env("GITHUB_ACTIONS")!="true" ||
@@ -36,6 +37,22 @@ internal sealed class LinuxFeedback : Application
         return builder.StartWithClassicDesktopLifetime([]);
     }
 
+    private static int StartMac()
+    {
+        var root=Env("FLYPIN_FEEDBACK_ROOT");
+        if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Env("RUNNER_OS")!="macOS" || !ulong.TryParse(Env("GITHUB_RUN_ID"),out _) ||
+            !Path.IsPathFullyQualified(root) || Path.GetDirectoryName(root)!=Env("RUNNER_TEMP") ||
+            !Path.GetFileName(root).StartsWith("flypin-feedback-") ||
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(root,"FlyPin") ||
+            !int.TryParse(Env("FLYPIN_FEEDBACK_RECEIVER_PID"),out int peer) || peer==Environment.ProcessId ||
+            !File.Exists(Path.Combine(root,"receiver")) || File.ReadAllText(Path.Combine(root,"receiver"))!=peer.ToString())
+            return 2;
+        Portable.Data=Directory.CreateDirectory(Path.Combine(root,"FlyPin","env","data")).FullName;
+        if (Directory.EnumerateFileSystemEntries(Portable.Data).Any()) return 2;
+        return AppBuilder.Configure<LinuxFeedback>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+    }
+
     public override void Initialize() => Styles.Add(new FluentTheme());
     public override void OnFrameworkInitializationCompleted()
     {
@@ -52,7 +69,8 @@ internal sealed class LinuxFeedback : Application
             try
             {
                 using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(24));
-                await host.LinuxFeedbackCase(Env("HOME"),Env("FLYPIN_FEEDBACK_MODE"),stop.Token).WaitAsync(stop.Token);
+                var root=Env(OperatingSystem.IsMacOS() ? "FLYPIN_FEEDBACK_ROOT" : "HOME");
+                await host.LinuxFeedbackCase(root,Env("FLYPIN_FEEDBACK_MODE"),stop.Token).WaitAsync(stop.Token);
                 desktop.Shutdown(0);
             }
             catch (Exception error) { Console.Error.WriteLine(error); desktop.Shutdown(1); }
@@ -66,7 +84,8 @@ public partial class SaveWindow
     internal async Task LinuxFeedbackCase(string directory,string mode,CancellationToken stop)
     {
         string backend=PlatformImpl?.GetType().Assembly.GetName().Name ?? "";
-        if (backend!=(LinuxFeedback.Env("XDG_SESSION_TYPE")=="wayland" ? "Avalonia.Wayland" : "Avalonia.X11"))
+        if (backend!=(OperatingSystem.IsMacOS() ? "Avalonia.Native" :
+            LinuxFeedback.Env("XDG_SESSION_TYPE")=="wayland" ? "Avalonia.Wayland" : "Avalonia.X11"))
             throw new IOException("Unexpected native backend: "+backend);
         int format=mode switch { "both"=>0, "image"=>1, "text"=>2, _=>throw new ArgumentException("Unknown case") };
         CultureInfo.CurrentCulture=CultureInfo.GetCultureInfo("zh-CN");
@@ -91,6 +110,12 @@ public partial class SaveWindow
         workbenchAfter=EditorInkRenderer.Png(second);
         ActivateEditor(false);
         await ShowComparison(original,workbenchAfter,marks,stop);
+        if (OperatingSystem.IsMacOS() && mode!="image")
+        {
+            string change=mode=="text" ? "未检出显著差异" : "橙色区域发生变化";
+            File.WriteAllText(Path.Combine(directory,"expected.txt"),
+                $"前后对照  ·  240 × 120 px\n基准 {baselineTime:g}  /  复拍 {repeatedAt:g}  /  {change}\n复核 {mode} 甲与乙");
+        }
         if (mode!="text")
         {
             // Reference uses the known fixture and its caption, never data

@@ -433,6 +433,42 @@ jobs:
           name: windows-native-theme
           path: ${{ runner.temp }}/flypin-theme-proof/
           retention-days: 7
+  mac-feedback:
+    if: contains(github.event.head_commit.message, '[mac-feedback]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-x64
+            runner: macos-26-intel
+            modes: 'both image text'
+          - rid: osx-arm64
+            runner: macos-26
+            modes: 'both image text'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Paste into a second process with plain and rich AppKit editors
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RID: ${{ matrix.rid }}
+          MODES: ${{ matrix.modes }}
+        run: python3 -I -B -u tests/PickerChecks/mac_feedback.py "$RID" $MODES
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mac-feedback-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/mac-feedback/
+          retention-days: 7
   native:
     if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:
