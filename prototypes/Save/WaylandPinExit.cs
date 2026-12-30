@@ -30,15 +30,25 @@ internal sealed partial class PinWindow
             IsLightDismissEnabled = false, Focusable = false, Child = done
         };
         portalExit = popup;
-        done.PointerEntered += (_,_) => { done.Content = "退出鼠标穿透"; done.Height = 34; };
-        done.PointerExited += (_,_) => {
-            // Repositioning the native popup can briefly lose pointer focus.
+        // Resizing a mapped xdg popup can paint a larger button while the
+        // compositor still hit-tests only the original strip. Remap with
+        // its final size so the edge anchor and input geometry agree. Keep
+        // the collapsed surface small so it cannot block the area above it.
+        void Resize(bool expand)
+        {
+            int height = expand ? 34 : 10;
+            if (!popup.IsOpen || done.Height == height) return;
             Dispatcher.UIThread.Post(() => {
-                if (popup != portalExit || done.IsPointerOver) return;
-                done.Content = handle;
-                done.Height = 10;
+                if (popup != portalExit || !popup.IsOpen || done.Height == height ||
+                    done.IsPointerOver != expand) return;
+                popup.IsOpen = false;
+                done.Content = expand ? "退出鼠标穿透" : handle;
+                done.Height = height;
+                RefreshPortalExit();
             },DispatcherPriority.Background);
-        };
+        }
+        done.PointerEntered += (_,_) => Resize(true);
+        done.PointerExited += (_,_) => Resize(false);
         done.Click += (_,_) => {
             if (popup == portalExit && !IsHitTestVisible) ExitPassThrough();
         };

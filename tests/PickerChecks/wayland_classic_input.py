@@ -558,6 +558,18 @@ def exercise(name, out, host, win):
         assert u<px<w and hover.getpixel(target)!=passing.getpixel(target), ("no new button pixels",target)
         print(f"::notice title=wayland edge target::point={target} first={x1<=px<x2 and y1<=py<y2} "
               f"second={left<=px<right and top<=py<bottom} RGB={passing.getpixel(target)} to {hover.getpixel(target)}")
+        # Moving away must restore the narrow strip. Its former expanded
+        # area must not open it again until we actually cross the strip.
+        xd("mousemove",x+4,y+8)
+        settle(.45)
+        folded = snap("folded")
+        assert mask(folded,green).getpixel((cx,cy)) and folded.getpixel(target)==passing.getpixel(target), (
+            "handle did not collapse",edge,target)
+        xd("mousemove",x+px,y+py)
+        settle(.35)
+        assert not expanded_bands(snap("over-folded-area")), "Invisible button still intercepts hover"
+        xd("mousemove",x+cx,y+cy)
+        settle(.45)
         xd("mousemove",x+px,y+py)
         settle(.35)
         stable = expanded_bands(snap("over-button"))
