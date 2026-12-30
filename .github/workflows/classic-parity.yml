@@ -125,10 +125,10 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-26
-            pending: 'tray-sync tray-pause'
+            pending: 'native-copy native-enter'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'tray-sync tray-pause'
+            pending: 'native-copy native-enter'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

@@ -5,5 +5,6 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)MacClassicInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacSelectionInput.cs" />
   </ItemGroup>
 </Project>

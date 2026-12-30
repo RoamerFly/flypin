@@ -78,8 +78,9 @@ internal sealed class MacClassicInput : Application
         {
             try
             {
-                await InkUndoCase.Until(() => File.Exists(Path.Combine(directory, "active")),
+                await InkUndoCase.Until(() => File.Exists(Path.Combine(directory, "active")) || proc.HasExited,
                     $"Independent AppKit {operation} not ready", stop);
+                if (proc.HasExited) throw new IOException($"AppKit {operation} exited early with {proc.ExitCode}");
                 await observe();
             }
             finally { File.WriteAllText(Path.Combine(directory, "return"), "return"); }
@@ -104,6 +105,7 @@ public partial class SaveWindow
             if (name is "hex" or "rgb" or "alt")
                 await RegionPicker.MacSample(app, this, name, stop);
             else if (name is "tray-sync" or "tray-pause") await MacTraySwitches(name, stop);
+            else if (name is "native-copy" or "native-enter") await MacSelectionInput(app, name, stop);
             else if (name == "translation") await MacTranslationCopy(stop);
             else await MacPaste(name, stop);
         }

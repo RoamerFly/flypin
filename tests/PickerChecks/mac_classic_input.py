@@ -9,7 +9,7 @@ import time
 
 
 CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation",
-         "tray-sync", "tray-pause")
+         "tray-sync", "tray-pause", "native-copy", "native-enter")
 
 
 def main(rid, *requested):
@@ -47,7 +47,9 @@ def main(rid, *requested):
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
         work = Path(tmp)
         peer = work / "peer"
-        build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "Foundation",
+        build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
+                         "-framework", "AppKit", "-framework", "Foundation",
+                         "-framework", "CoreGraphics", "-framework", "QuartzCore", "-framework", "ScreenCaptureKit",
                          "tests/PickerChecks/mac_input_peer.m", "-o", peer], timeout=120)
         build("FlyPin", ["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "--artifacts-path", work / "checks",
                          "-c", "Release", "-p:NuGetAudit=false",

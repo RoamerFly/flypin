@@ -1,6 +1,8 @@
 // Independent AppKit sender, reader and temporary foreground window. Only run
-// on an ephemeral GitHub runner. No accessibility or screen recording grant.
+// on an ephemeral GitHub runner. No authorization requests.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <dispatch/dispatch.h>
 #import <unistd.h>
 
@@ -13,6 +15,85 @@
 - (BOOL)canBecomeMainWindow { return YES; }
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
 @end
+
+// The only image source for the delivery cases is the window we just made.
+// Its two known halves let the receiver verify the crop and all four edges.
+static void captureSource(NSWindow *window) {
+    if (!CGPreflightScreenCaptureAccess()) exit(20);
+    NSInteger number = window.windowNumber;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            SCWindow *target = nil;
+            for (SCWindow *candidate in content.windows) {
+                if (candidate.windowID == number && candidate.owningApplication.processID == getpid()) {
+                    target = candidate;
+                    break;
+                }
+            }
+            if (!target || error || target.frame.size.width != 800 || target.frame.size.height != 480) exit(21);
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+            SCStreamConfiguration *config = [SCStreamConfiguration new];
+            config.width = 800;
+            config.height = 480;
+            config.ignoreShadowsSingleWindow = YES;
+            config.showsCursor = NO;
+            [SCScreenshotManager captureImageWithFilter:filter configuration:config
+                completionHandler:^(CGImageRef image, NSError *failure) {
+                    if (!image || failure || CGImageGetWidth(image) != 800 || CGImageGetHeight(image) != 480) exit(22);
+                    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+                    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                    if (![png writeToFile:@"source.png" atomically:YES]) exit(23);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (window.windowNumber != number || !window.isKeyWindow || !NSApp.isActive) exit(24);
+                        NSString *ready = [NSString stringWithFormat:@"%d %ld %.0f %.0f", getpid(),
+                            (long)number, target.frame.origin.x, target.frame.origin.y];
+                        if (![ready writeToFile:@"active" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(25);
+                    });
+                }];
+        }];
+}
+
+static int deliverySource(void) {
+    [NSApplication sharedApplication];
+    if (!CGPreflightScreenCaptureAccess()) return 20;
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    if (NSScreen.screens.count != 1 || NSScreen.mainScreen.frame.size.width < 960 ||
+        NSScreen.mainScreen.frame.size.height < 640) return 26;
+    FlyPinTraySource *window = [[FlyPinTraySource alloc] initWithContentRect:NSMakeRect(80,80,800,480)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    window.title = @"FlyPin delivery test";
+    window.hasShadow = NO;
+    window.backgroundColor = NSColor.blackColor;
+    NSView *right = [[NSView alloc] initWithFrame:NSMakeRect(400,0,400,480)];
+    right.wantsLayer = YES;
+    right.layer.backgroundColor = NSColor.whiteColor.CGColor;
+    [window.contentView addSubview:right];
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:24];
+    __block BOOL started = NO, lost = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+        [window display];
+    });
+    [NSTimer scheduledTimerWithTimeInterval:0.04 repeats:YES block:^(NSTimer *timer) {
+        if (end.timeIntervalSinceNow <= 0) exit(8);
+        NSFileManager *files = NSFileManager.defaultManager;
+        if ([files fileExistsAtPath:@"return"]) exit(0);
+        BOOL front = NSApp.isActive && window.isKeyWindow &&
+            NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid();
+        if (!started && front) {
+            started = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+                ^{ captureSource(window); });
+        }
+        if (![files fileExistsAtPath:@"active"]) return;
+        if (!front) lost = YES;
+        if (lost && front && [files fileExistsAtPath:@"delivered"] && ![files fileExistsAtPath:@"refocused"])
+            [@"ok" writeToFile:@"refocused" atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    }];
+    [NSApp run];
+    return 9;
+}
 
 static int trayWindow(void) {
     [NSApplication sharedApplication];
@@ -87,6 +168,7 @@ int main(int argc, char **argv) {
         NSString *value = [NSString stringWithUTF8String:argv[2]];
         if ([op isEqual:@"focus"]) return focusWindow();
         if ([op isEqual:@"tray-window"]) return trayWindow();
+        if ([op isEqual:@"delivery-source"]) return deliverySource();
         NSPasteboard *board = [NSPasteboard generalPasteboard];
         if ([op isEqual:@"read-text"]) {
             NSString *text = [board stringForType:NSPasteboardTypeString];
