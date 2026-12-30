@@ -16,7 +16,7 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
-question_scenarios = ("question-web", "question-chat", "question-fullscreen")
+question_scenarios = ("question-web", "question-chat", "question-fullscreen", "question-transition")
 picker_scenarios = ("tray-escape", "color-copy", "cursor-125", "cursor-200", "cursor-125-right",
                     "frozen-pointer", "refresh-source", "alt-guides",
                     "startup-conflict", "legacy-conflict", "repeat-launch", "repeat-delay", "tray-switches")
