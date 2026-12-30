@@ -670,11 +670,7 @@ jobs:
           - rid: osx-arm64
             runner: macos-15
             package: false
-            mac: 'mac-repair-ocr mac-repair-ffmpeg mac-repair-worker'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'mac-repair-ocr mac-repair-ffmpeg mac-repair-worker'
+            mac: 'capture-mac-bar-narrow'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
