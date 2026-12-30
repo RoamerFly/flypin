@@ -41,7 +41,8 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     green=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=(1,2,3))
     blue=np.abs(frames.astype(np.int16)-[0,0,255]).max(axis=(1,2,3))
     cut=int((green<=12).sum())
+    peak=int(np.minimum(green,blue).max())
     assert cut>=6 and len(frames)-cut>=6 and np.all(green[:cut]<=12) and np.all(blue[cut:]<=12),(
         "unexpected colors",green.tolist(),blue.tolist())
     return (f"F09-09 private monitor grant, hidden twice, GTK F1 x2 restores 446x192 toolbar, "
-            f"MP4 green {cut} + blue {len(frames)-cut} frames, no paused magenta, released")
+            f"MP4 green {cut} + blue {len(frames)-cut} frames, RGB peak={peak}, no paused magenta, released")

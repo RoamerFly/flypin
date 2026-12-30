@@ -459,7 +459,12 @@ try
 
             // x11grab paces reads at a fixed rate but labels frames with wall
             // time. A host clock correction must not delete or duplicate frames.
-            const string pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+            // In 4:2:0 the last real pixel shares chroma with the extra
+            // column/row of an odd crop. Repeat that edge in planar RGB
+            // before subsampling so black padding cannot tint the recording.
+            const string evenSize = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+            string pad = ((width | height) & 1) == 0 ? evenSize :
+                $"format=gbrp,{evenSize},fillborders=right={width & 1}:bottom={height & 1}:mode=smear";
             string timeline = $"setpts=N/({RecordingExport.Fps}*TB)";
             if (corner >= 0)
             {
