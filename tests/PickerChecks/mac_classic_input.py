@@ -10,6 +10,7 @@ import time
 
 CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation",
          "tray-sync", "tray-pause", "native-copy", "native-enter")
+FOCUS_CASES = ("fullscreen", "maximized")  # Explicit only, with the production Carbon command listener.
 
 
 def main(rid, *requested):
@@ -19,7 +20,8 @@ def main(rid, *requested):
             sp.run(["sysctl", "-in", "sysctl.proc_translated"], stdout=sp.PIPE).stdout.strip() == b"1"):
         raise SystemExit("Native GitHub-hosted Mac required")
     cases = requested or CASES
-    if len(cases) != len(set(cases)) or not set(cases) <= set(CASES):
+    focus = set(cases) <= set(FOCUS_CASES)
+    if len(cases) != len(set(cases)) or not (focus or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
     os.chdir(root)
@@ -47,13 +49,25 @@ def main(rid, *requested):
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
         work = Path(tmp)
         peer = work / "peer"
+        peer_source, targets = "mac_input_peer.m", "MacClassicInput.targets"
+        options = []
+        if focus:
+            peer_source, targets = "mac_fullscreen_peer.m", "MacFullscreenInput.targets"
+            # Enable only the existing synthetic frame provider. A project-wide
+            # CLASSIC_NATIVE would turn off WindowsPickerCommands.ListenMac.
+            source = (root / "prototypes/Save/SelectionDelivery.cs").read_text(encoding="utf-8-sig")
+            if source.count("if (testCaptureSource != null) return testCaptureSource(area, cancel);") != 1:
+                raise SystemExit("Missing capture fixture hook")
+            delivery = work / "SelectionDelivery.cs"
+            delivery.write_text("#define CLASSIC_NATIVE\n" + source, encoding="utf-8")
+            options.append(f"-p:MacFixtureDelivery={delivery}")
         build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
                          "-framework", "AppKit", "-framework", "Foundation",
                          "-framework", "CoreGraphics", "-framework", "QuartzCore", "-framework", "ScreenCaptureKit",
-                         "tests/PickerChecks/mac_input_peer.m", "-o", peer], timeout=120)
+                         f"tests/PickerChecks/{peer_source}", "-o", peer], timeout=120)
         build("FlyPin", ["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "--artifacts-path", work / "checks",
                          "-c", "Release", "-p:NuGetAudit=false",
-                         f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/MacClassicInput.targets"],
+                         f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/{targets}", *options],
               timeout=480)
         target = work / "checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
         for name in cases:

@@ -125,10 +125,10 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-26
-            pending: 'native-copy native-enter'
+            pending: 'fullscreen maximized'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'native-copy native-enter'
+            pending: 'fullscreen maximized'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -141,7 +141,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Verify cross-process pasteboard contents and application focus
+      - name: Check fullscreen and maximized application focus with a native AppKit peer
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RID: ${{ matrix.rid }}

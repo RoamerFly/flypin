@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.MacFullscreenInput</StartupObject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Remove="SelectionDelivery.cs" />
+    <Compile Include="$(MacFixtureDelivery)" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacFullscreenInput.cs" />
+  </ItemGroup>
+</Project>
