@@ -261,7 +261,56 @@ def tray_host(point):
     return host, shell
 
 
-def verify_tray_pixels(box, host):
+def centered_chevron(pixel):
+    # Only called for the exact 32 by 48 taskbar slot at 96 DPI. Use the
+    # observed polarity (light and dark themes). Never log the sampled tile.
+    colors = {(x, y): pixel(x, y) for y in range(48) for x in range(32)}
+    bg = tuple(sorted(rgb[i] for rgb in colors.values())[len(colors)//2] for i in range(3))
+    sign = -1 if sum(bg) >= 384 else 1
+    contrast = {p: sign*(sum(rgb)-sum(bg))/3 for p, rgb in colors.items()}
+    ink = {p: value for p, value in contrast.items() if value >= 32}
+    # Keep the thin taskbar boundary out of the flatness statistic. An
+    # unrelated mark anywhere in the slot must still fail the shape test.
+    flat = sum(max(abs(a-b) for a, b in zip(rgb, bg)) <= 10 for (x, y), rgb in colors.items() if 0 < y < 47)
+    color = sum(max(rgb)-min(rgb) > 35 for rgb in colors.values())
+    xs = sorted({x for x, y in ink})
+    ys = sorted({y for x, y in ink})
+    stats = (f"Shell slot {'light' if sign < 0 else 'dark'} flat={flat}/1472 color={color} "
+             f"contrast={min(contrast.values()):.0f}..{max(contrast.values()):.0f} ink={len(ink)}")
+    if not xs:
+        note(stats + " empty")
+        return False
+    width, height = xs[-1]-xs[0]+1, ys[-1]-ys[0]+1
+    dx, dy = (xs[0]+xs[-1]-31)/2, (ys[0]+ys[-1]-47)/2
+    stats += f" bounds={width}x{height} offset={dx},{dy} columns={len(xs)} rows={len(ys)}"
+    if not (10 <= width <= 14 and 5 <= height <= 9 and len(xs) == width and len(ys) == height):
+        note(stats)
+        return False
+
+    # A single thin connected stroke per column. Fit both arms separately
+    # through the weighted centers, including the apex on odd-width glyphs.
+    columns = [[y for y in ys if (x, y) in ink] for x in xs]
+    connected = (all(col[-1]-col[0]+1 == len(col) <= 3 for col in columns) and
+                 all(a[-1]+1 >= b[0] and b[-1]+1 >= a[0] for a, b in zip(columns, columns[1:])))
+    centers = [sum(y*ink[x, y] for y in col)/sum(ink[x, y] for y in col)
+               for x, col in zip(xs, columns)]
+    count = (width+1)//2
+    axis = [i-(count-1)/2 for i in range(count)]
+    slopes, residuals = [], []
+    for arm in (centers[:count], centers[-count:]):
+        slope = sum(x*y for x, y in zip(axis, arm))/sum(x*x for x in axis)
+        slopes.append(slope)
+        residuals.extend(abs(y-sum(arm)/count-slope*x) for x, y in zip(axis, arm))
+    mirror = max(abs(a-b) for a, b in zip(centers, reversed(centers)))
+    note(stats + f" connected={connected} slopes={slopes[0]:.2f},{slopes[1]:.2f} "
+         f"maxResidual={max(residuals):.2f} mirror={mirror:.2f}")
+    return (flat >= 1390 and color == 0 and min(contrast.values()) >= -28 and max(ink.values()) >= 100
+            and width <= len(ink) <= 3*width and abs(dx) <= 1 and abs(dy) <= 1.5 and connected
+            and -1.20 <= slopes[0] <= -.75 and .75 <= slopes[1] <= 1.20
+            and abs(sum(slopes)) <= .20 and max(residuals) <= .65 and mirror <= .85)
+
+
+def verify_tray_pixels(box, host, allow_chevron=False):
     # Some hosted Explorer builds expose only the taskbar root to UIA.
     # Compare the actual icon (DesktopTray.InstallTray) to its embedded
     # artwork. Only sample the shell's rectangle for our own HWND and ID,
@@ -321,8 +370,17 @@ def verify_tray_pixels(box, host):
         error, size, count, dark, bright, green = best
         note(f"Tray {width}x{height} at {dpi} dpi, logo {size}px RGB mean error {error:.2f}, "
              f"dark={dark} bright={bright} green={green} out of {count}")
-        require(error <= 32 and dark >= count*.25 and bright >= count*.04 and green >= count*.04,
-                "Explorer did not display FlyPin artwork at its reported position, refusing click")
+        if error <= 32 and dark >= count*.25 and bright >= count*.04 and green >= count*.04:
+            return "artwork"
+        if allow_chevron and (width, height, dpi) == (32, 48, 96):
+            kind, area = c.create_unicode_buffer(80), w.RECT()
+            require(u.GetClassNameW(ptr(host), kind, len(kind)) and kind.value == "Shell_TrayWnd"
+                    and u.GetWindowRect(ptr(host), c.byref(area))
+                    and area.left <= left < right <= area.right and area.top == top and area.bottom == bottom,
+                    "Reported rectangle is not a full-height Explorer notification slot")
+            if centered_chevron(pixel):
+                return "chevron"
+        raise RuntimeError("Unidentified Explorer notification slot, refusing click")
     finally:
         if old:
             g.SelectObject(ptr(dc), ptr(old))
@@ -532,17 +590,34 @@ def check_icon(origin):
     icons, chevrons = tray_nodes(ui, host, shell, point)
     require(icon_box() == box and tray_host(point) == (host, shell), "Unstable FlyPin notification slot")
     hint = None if icons or chevrons else hover_tray(ui, box, host, shell, point)
+    if not icons and not chevrons and not hint:
+        hint = verify_tray_pixels(box, host, allow_chevron=True)
     foreground = (origin,)
     if chevrons or hint == "chevron":
         focus(origin)
+        require(icon_box() == box and tray_host(point) == (host, shell), "Changed overflow control")
         if chevrons:
             expand_tray(api, chevrons[0])
         else:
-            # A newly appeared exact system tooltip at the shell-reported
-            # position identifies Explorer's own control even without UIA.
+            # Identified at the process-specific Shell position by an
+            # exact tooltip or the centered monochrome two-stroke glyph.
             click(point, shell, icon=True)
             note("Clicked confirmed Explorer hidden-icons control")
-        wait(lambda: icon_box() != box, "Shell to expose FlyPin's own notification rectangle")
+        seen = False
+
+        def exposed():
+            nonlocal seen
+            if not seen:
+                u.FindWindowW.restype = ptr
+                for kind in ("TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow"):
+                    popup = u.FindWindowW(kind, None)
+                    if popup and pid(popup) == shell and u.IsWindowVisible(ptr(popup)):
+                        note("Explorer overflow host became visible")
+                        seen = True
+                        break
+            return icon_box() != box
+
+        wait(exposed, "Shell to expose FlyPin's own notification rectangle")
         settle(.35)
         box = icon_box()
         point = icon_point()
@@ -557,8 +632,9 @@ def check_icon(origin):
         host = overflow
         hint = None if icons else hover_tray(ui, box, host, shell, point)
         require(hint != "chevron", "Explorer did not expose the application icon")
-    if not icons and hint != "FlyPin":
-        verify_tray_pixels(box, host)
+        if not icons and not hint:
+            hint = verify_tray_pixels(box, host)
+    require(icons or hint in ("FlyPin", "artwork"), "No positive FlyPin icon identification")
     require(icon_box() == box and tray_host(point) == (host, shell) and u.GetForegroundWindow() in foreground,
             "Tray host or foreground changed after identification")
     method = "UIA3" if icons else ("tooltip" if hint == "FlyPin" else "artwork")
@@ -722,6 +798,54 @@ def scenario(origin, back, sw, sh, route):
         release_f1()
 
 
+def handoff(origin, before, app, env):
+    from PIL import Image
+    slot = wait(address, "main notification icon")
+    icon_box()
+    def send(*args):
+        with sp.Popen([str(app / "FlyPin.Save.exe"), *args], cwd=app, env=env,
+                      stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL) as child:
+            try:
+                wait(lambda: child.poll() is not None, "secondary instance did not exit", 10)
+                require(child.returncode == 0 and child.pid != win.process.pid, "Failed secondary activation")
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+    def observed(expected):
+        rows = [s for s in events() if s.startswith("handoff ")]
+        return rows and rows[-1] == "handoff " + expected + " tray=1"
+    def stable():
+        now = address()
+        require(now and (slot.hwnd, slot.id) == (now.hwnd, now.id) and icon_box(), "Resident icon changed")
+        require("editor-opened" not in events() and not any(s.startswith("save ") for s in events())
+                and u.GetClipboardSequenceNumber() == before, "Unexpected editor, save or clipboard handoff")
+    send()
+    wait(lambda: observed("notice=True delay=False pins=0"), "duplicate notice text in original process")
+    stable()
+    note("F10-02 second process exited and original tray displayed the duplicate notice")
+    send("--capture-custom")
+    wait(lambda: observed("notice=False delay=True pins=0"), "delay setup must replace duplicate notice")
+    setup = wait(lambda: next((h for h, title in win.visible()
+                               if title == "自定义截图" and h == u.GetForegroundWindow()), None),
+                 "foreground delayed settings")
+    press(setup, 0x1b)
+    wait(lambda: stage(None) and u.GetForegroundWindow() == origin, "delay dismissal restored source")
+    stable()
+    start = len(events())
+    press(origin, 0x70)
+    host = selector(start)
+    cancel(host, origin, before)
+    require(sum(s.startswith("ready ") for s in events()[start:]) == 1, "Duplicate capture after activation")
+    note("F10-02 delayed command replaced the notice, then a single global F1 reached the resident")
+    picture = app.parent / "双开 测试.png"
+    Image.new("RGB", (93, 61), (144, 238, 144)).save(picture)
+    send("--pin-file", str(picture))
+    wait(lambda: observed("notice=False delay=False pins=1") and len(win.visible()) == 1,
+         "one pin in original process")
+    stable()
+    note("PASS F10-02 single image, resident tray unchanged, secondary instances exited, no save or extra editor")
+
+
 def run_resident(origin, back, sw, sh, route, release_f1):
     before = u.GetClipboardSequenceNumber()
     require(u.GetForegroundWindow() == origin and pid(origin) == os.getpid(), "Inactive fixture at launch")
@@ -738,6 +862,8 @@ def run_resident(origin, back, sw, sh, route, release_f1):
     env.update(TEMP=str(scratch), TMP=str(scratch), USERPROFILE=str(scratch), LOCALAPPDATA=str(scratch),
                APPDATA=str(scratch), PATH=str(Path(env["SystemRoot"]) / "System32"), DOTNET_EnableDiagnostics="0",
                FLYPIN_INPUT_OBSERVE="1", FLYPIN_TRAY_OBSERVE="1")
+    if route == "handoff":
+        env["FLYPIN_TEST_HANDOFF"] = "1"
     proc = win.process = sp.Popen([str(app / "FlyPin.Save.exe")], cwd=app, env=env, stdin=sp.DEVNULL,
                                   stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     proc.folder = app
@@ -763,6 +889,9 @@ def run_resident(origin, back, sw, sh, route, release_f1):
             note("F01-01 retry acquired all configured keys and removed the warning")
         settle(.35, idle)
         note(f"{route} resident startup kept source active")
+        if route == "handoff":
+            handoff(origin, before, app, env)
+            return
         if tray_only:
             wait(address, "tray callback address", 3)
             tray_actions(origin, back, sw, sh, route, before)
@@ -809,7 +938,7 @@ def main():
             all((publish / f).is_file() for f in ("FlyPin.Save.exe", "FlyPin.Save.dll", "coreclr.dll", "hostfxr.dll")),
             "Fresh self-contained tray observer build required")
     routes = sys.argv[1:] or ["nested", "fresh", "legacy"]
-    require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy"} and
+    require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy", "handoff"} and
             len(routes) == len(set(routes)), "Unknown route")
     u.SetProcessDpiAwarenessContext(ptr(-4))
     win.desktop()

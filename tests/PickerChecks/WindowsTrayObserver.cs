@@ -25,6 +25,8 @@ public partial class SaveWindow
         bool reported = false;
         string? last = null;
         string? lastBinding = null;
+        bool handoff = Environment.GetEnvironmentVariable("FLYPIN_TEST_HANDOFF") == "1";
+        string? lastHandoff = null;
         DispatcherTimer.Run(() =>
         {
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
@@ -47,6 +49,19 @@ public partial class SaveWindow
                     $"retry={owner.fullscreenTimer.IsEnabled} all={owner.registered.Count}/{owner.bindings.Count}";
                 if (binding != lastBinding) RegionPicker.InputLog(binding);
                 lastBinding = binding;
+            }
+            if (handoff)
+            {
+                var dialog = owner.launchNotice?.Dialog;
+                bool notice = dialog is { IsVisible: true } && dialog.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(t => t.IsEffectivelyVisible && t.Text == "FlyPin 已在运行，可单击托盘图标截图。");
+                bool delayed = owner.capturing && app.Windows.Any(w => w.IsVisible && w.IsEnabled &&
+                    w.Title == "自定义截图" && w.GetVisualDescendants().OfType<Button>()
+                        .Any(b => b.Name == "cancelCustomCapture" && b.IsEffectivelyEnabled));
+                var state = $"handoff notice={notice} delay={delayed} pins={owner.pins.Count} " +
+                    $"tray={TrayIcon.GetIcons(Application.Current!)?.Count(i => i.IsVisible)}";
+                if (state != lastHandoff) RegionPicker.InputLog(state);
+                lastHandoff = state;
             }
             var host = app.Windows.FirstOrDefault(w => w.IsActive && w.Title?.StartsWith("选择截图区域") == true);
             var picker = host?.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
