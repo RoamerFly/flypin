@@ -134,8 +134,15 @@ internal abstract class GlobalShortcut : IDisposable
                 Dispatcher.UIThread.Post(pressed);
                 return 0;
             };
-            if (InstallEventHandler(target, callback, 1, ref spec, 0, out handler) != 0) throw Conflict();
-            if (RegisterEventHotKey(code, modifiers, id, target, 0, out key) != 0)
+            int installed = InstallEventHandler(target, callback, 1, ref spec, 0, out handler);
+            if (installed != 0)
+            {
+                if (code is 0x35 or 0x24) MacPointer.PickerCommandStatus("handler",code,installed);
+                throw Conflict();
+            }
+            int status = RegisterEventHotKey(code, modifiers, id, target, 0, out key);
+            if (code is 0x35 or 0x24) MacPointer.PickerCommandStatus("bind",code,status);
+            if (status != 0)
             {
                 RemoveEventHandler(handler);
                 throw Conflict();

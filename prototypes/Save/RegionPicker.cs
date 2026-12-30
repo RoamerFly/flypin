@@ -1045,22 +1045,23 @@ internal sealed partial class RegionPicker : Decorator
         sourceFocus?.BeforeShow(host);
         if (!keepFocus) macFocus?.BeforeShow(host);
         host.Show();
-        bool AcceptsCommands() => picker.passive && !picker.reviewingText &&
-            picker.textEntry == null && !revoked.IsCancellationRequested;
-        using var fullscreenKeys = foreground?.Passive == true && action != null && relocation == null
-            ? OperatingSystem.IsWindows()
-                ? WindowsPickerCommands.Listen(host,sourceFocus,AcceptsCommands)
-                : OperatingSystem.IsMacOS()
-                    ? WindowsPickerCommands.ListenMac(host,macSource,AcceptsCommands)
-                    : X11Fullscreen.PickerCommands(host,AcceptsCommands)
-            : null;
         if (OperatingSystem.IsMacOS())
         {
             MacPointer.PrepareOverlay(host, picker: true);
             MacPointer.CoverDisplay(host, display);
             foreground?.ShowMacPicker(display, macSource);
         }
-        else if (manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }
+        bool AcceptsCommands() => picker.passive && !picker.reviewingText &&
+            picker.textEntry == null && !revoked.IsCancellationRequested;
+        using var fullscreenKeys = foreground?.Passive == true && action != null && relocation == null
+            ? OperatingSystem.IsWindows()
+                ? WindowsPickerCommands.Listen(host,sourceFocus,AcceptsCommands)
+                : OperatingSystem.IsMacOS()
+                    ? WindowsPickerCommands.ListenMac(host,macSource,
+                        () => foreground.HasMacPicker && AcceptsCommands())
+                    : X11Fullscreen.PickerCommands(host,AcceptsCommands)
+            : null;
+        if (!OperatingSystem.IsMacOS() && manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }
         if (!picker.passive)
         {
             host.Activate();

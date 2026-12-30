@@ -52,7 +52,11 @@ internal sealed class WindowsPickerCommands : IDisposable
         var scope=new WindowsPickerCommands(picker,current,ready);
         try
         {
-            if (!scope.Active()) return null;
+            if (!scope.Active())
+            {
+                if (OperatingSystem.IsMacOS()) MacPointer.PickerCommandStatus("inactive",0,0);
+                return null;
+            }
             scope.escape=scope.Bind(Key.Escape);
             scope.enter=scope.Bind(Key.Enter);
             picker.Closed+=scope.Close;
@@ -99,6 +103,7 @@ internal sealed class WindowsPickerCommands : IDisposable
     {
         if (disposed) return;
         disposed=true;
+        if (OperatingSystem.IsMacOS()) MacPointer.PickerCommandStatus("released",0,0);
         timer.Stop();
         timer.Tick-=Check;
         picker.Closed-=Close;

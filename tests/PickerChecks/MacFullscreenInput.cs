@@ -333,6 +333,7 @@ public partial class SaveWindow
         }
         finally
         {
+            if (full) Note($"temporary commands {MacPointer.PickerCommandsLog()} flags=0x{MacPointer.PickerCommandFlags:X}");
             string owner = peer.HasExited ? "exited" : State().Counts + " " + MacPointer.MacFocusOwner(peer.Id);
             Note($"round={Math.Min(round,2)} stage={stage} source {owner}, F1={f1} direct={direct} frames={frames} copies={copies} " +
                 $"picker active={pickerWindow?.IsActive} down/up={down}/{up} wheel={wheel} F6={f6} Esc={esc} Enter={enter}");
@@ -355,6 +356,7 @@ internal static partial class MacPointer
     private static extern byte CanKey(nint instance,nint selector);
     private static readonly List<string> panelSteps = [];
     static partial void ObservePickerPanel(string step) => panelSteps.Add(step);
+    internal static string PickerCommandsLog() => string.Join("/", panelSteps.Where(step => step.Contains('(')));
     internal static string PickerHierarchy(Window picker)
     {
         var steps = "steps=" + string.Join("/",panelSteps);
@@ -464,6 +466,7 @@ internal static partial class MacPointer
     }
 
     internal static ulong F1Flags { get; private set; }
+    internal static ulong PickerCommandFlags { get; private set; }
 
     private static void PostChecked(nint evt, Action guard, ushort key = 0)
     {
@@ -477,6 +480,7 @@ internal static partial class MacPointer
                 var flags = CGEventGetFlags(evt);
                 if ((flags & 0x1F0000) != 0) throw new IOException("Unexpected keyboard modifiers");
                 if (key == 122) F1Flags = flags;
+                if (key is 53 or 36) PickerCommandFlags = flags;
             }
             guard();
             CGEventPost(0,evt);

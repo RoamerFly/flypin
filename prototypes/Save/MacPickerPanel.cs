@@ -10,6 +10,8 @@ internal static partial class MacPointer
     // The input fixture implements this partial method. Calls are omitted
     // entirely from normal builds.
     static partial void ObservePickerPanel(string step);
+    internal static void PickerCommandStatus(string stage,uint key,int status) =>
+        ObservePickerPanel($"{stage}({key})={status}");
 
     // ShowActivated only controls the first presentation of a normal NSWindow.
     // AppKit requires a non-activating NSPanel for subsequent mouse clicks.
@@ -83,6 +85,8 @@ internal static partial class MacPointer
         }
 
         internal bool SourceIsCurrent => FullscreenTarget() == source;
+        internal bool OwnsView => panel != 0 && Send(drawing,sel_registerName("window")) == panel &&
+            ReadFlag(panel,sel_registerName("isVisible")) != 0;
 
         internal static PickerPanel? Attach(Window host,PixelRect display,FullscreenSource source)
         {

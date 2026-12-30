@@ -24,6 +24,7 @@ internal sealed class FullscreenFocus : IDisposable
     private bool? state;
     private bool disposed;
     internal bool Passive => state == true;
+    internal bool HasMacPicker => panel?.OwnsView == true;
 
     internal FullscreenFocus(Window window,Action<bool> changed,Func<bool>? blockText = null,Func<bool>? fullscreen = null)
     {
