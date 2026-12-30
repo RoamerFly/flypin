@@ -308,16 +308,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'versions-transfer'
-            wayland: 'versions-transfer'
+            x11: 'repair-link-resume repair-link-cancel repair-link-invalid repair-return-reject repair-return-ocr repair-return-record repair-return-close'
+            wayland: 'repair-link-resume repair-link-cancel repair-link-invalid repair-return-reject repair-return-ocr repair-return-record repair-return-close'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'versions-transfer'
+            mac: 'repair-link-bundle'
           - rid: osx-arm64
             runner: macos-15
             package: false
-            mac: 'versions-transfer'
+            mac: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover repair-link-bundle'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

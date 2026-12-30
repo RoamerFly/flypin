@@ -1,11 +1,16 @@
 #if CLASSIC_NATIVE
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using FlyPin.Core;
 using SkiaSharp;
 using Evidence = FlyPin.Desktop.ClassicDesktopCheck;
 
@@ -13,6 +18,119 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    // Shared by link and offline repair. Retain the existing Windows sample.
+    // Unix fixtures mimic the platform inventory and permissions only. No
+    // test binary is launched and no component is taken from the running app.
+    private sealed class DesktopRepairSample
+    {
+        internal const string Model = RepairSample.Model;
+        internal static string Encoder => OperatingSystem.IsWindows() ? RepairSample.Encoder : "env/bin/ffmpeg";
+        internal static string Worker => OperatingSystem.IsWindows() ? RepairSample.Worker : "env/recorder/FlyPin.Recording";
+        private const string Manifest = "env/runtime-manifest.json";
+        private const string Dependencies = "env/recorder/FlyPin.Recording.deps.json";
+        private readonly RepairSample? windows;
+        private readonly Dictionary<string,string> files = new(), application = new();
+        private readonly string rid = RuntimeInformation.RuntimeIdentifier;
+        internal readonly string Root;
+        internal string PathOf(string path) => Path.Combine(Root,path);
+
+        private static object Entry(string path,string content)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(content);
+            return new { path, bytes=bytes.Length, sha256=Convert.ToHexStringLower(SHA256.HashData(bytes)) };
+        }
+
+        private string Inventory(Dictionary<string,string> entries,string architecture) =>
+            JsonSerializer.Serialize(new { version=1, rid=architecture, files=entries.Select(f=>Entry(f.Key,f.Value)) });
+
+        private string Deps(string name,string version)
+        {
+            string target = ".NETCoreApp,Version=v10.0/"+rid;
+            return JsonSerializer.Serialize(new { runtimeTarget=new { name=target },
+                targets=new Dictionary<string,object> { [target]=new Dictionary<string,object> { [name+"/"+version]=new { } } } });
+        }
+
+        internal DesktopRepairSample(string name,string missing)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                windows = new RepairSample(name,missing);
+                Root = windows.Root;
+                return;
+            }
+            ProfileTestDesktop.RequireProfileDesktop();
+            if (rid is not ("linux-x64" or "osx-arm64" or "osx-x64") || Path.GetFileName(name)!=name)
+                throw new IOException("Unsupported isolated component fixture");
+            bool mac = OperatingSystem.IsMacOS();
+            string folder = Path.Combine(Evidence.Root,"独立修复 "+name);
+            if (Path.Exists(folder) || new DirectoryInfo(folder).LinkTarget != null)
+                throw new IOException("Component fixture already exists");
+            Root = Path.Combine(folder,mac ? "FlyPin.app/Contents/MacOS" : "flypin");
+            string version = typeof(SaveWindow).Assembly.GetName().Version!.ToString(3);
+            string suffix = mac ? ".dylib" : ".so";
+            string[] runtime = ["System.Private.CoreLib.dll","libcoreclr"+suffix,"libhostfxr"+suffix,"libhostpolicy"+suffix];
+            string[] libs = [..runtime,"Avalonia.Base.dll","SkiaSharp.dll","zxing.dll"];
+            foreach (string file in libs.Concat(["FlyPin.Save","FlyPin.Save.dll","FlyPin.Core.dll","FlyPin.Save.runtimeconfig.json"]))
+                application[file] = file;
+            application["FlyPin.Save.deps.json"] = Deps("FlyPin.Save",version);
+            application["env/notices/inventory.json"] = JsonSerializer.Serialize(new { rid, packages=new[] {
+                new { files=libs.Select(file=>Entry(file,file)) } } });
+            application["env/data/sentinel.txt"] = "untouched";
+            string[] tools = mac ? ["env/recorder/FlyPin.Capture","env/recorder/FlyPin.Microphone","env/recorder/FlyPin.Camera"]
+                                 : ["env/bin/flypin-capture-guard","env/bin/wl-copy"];
+            string[] executables = [..tools,Worker,Encoder,"env/bin/node"];
+            if (!mac) files["env/bin/libflypin-portal.so"] = "portal";
+            foreach (string item in executables.Concat([Model,"env/ocr/models/chi_sim.traineddata","env/ocr/ocr.cjs",
+                "env/ocr/tesseract-core-lstm.js","env/ocr/tesseract-core-lstm.wasm"]))
+                files[item] = item;
+            foreach (string file in runtime.Concat(["FlyPin.Recording.dll","FlyPin.Recording.runtimeconfig.json",
+                "libclrjit"+suffix,"System.Runtime.dll","System.Diagnostics.Process.dll"]))
+                files["env/recorder/"+file] = file;
+            files[Dependencies] = Deps("FlyPin.Recording",version);
+            application[Manifest] = Inventory(files,rid);
+            foreach (var (file,value) in application.Concat(files))
+            {
+                if (file == missing) continue;
+                string path = PathOf(file);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path,value);
+                if (executables.Contains(file))
+                    File.SetUnixFileMode(path,UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            if (!Matches(missing)) throw new IOException("Fixture must report exactly the requested missing component");
+        }
+
+        internal string Package(string kind)
+        {
+            if (windows != null) return windows.Package(kind);
+            if (kind is not ("matched" or "version" or "arch" or "partial") || OperatingSystem.IsMacOS())
+                throw new IOException("No individual component ZIP for this route");
+            var entries = new Dictionary<string,string>(files);
+            if (kind == "version") entries[Dependencies] = Deps("FlyPin.Recording","90.0.1");
+            entries[Manifest] = Inventory(entries,kind == "arch" ? "osx-arm64" : rid);
+            if (kind == "partial") entries.Remove("env/recorder/System.Runtime.dll");
+            string path = Path.Combine(Path.GetDirectoryName(Root)!,kind+".zip");
+            using var zip = ZipFile.Open(path,ZipArchiveMode.Create);
+            foreach (var (file,value) in entries)
+            {
+                using var output = zip.CreateEntry(file).Open();
+                output.Write(Encoding.UTF8.GetBytes(value));
+            }
+            return path;
+        }
+
+        internal bool Matches(string? missing = null)
+        {
+            if (windows != null) return windows.Matches(missing);
+            var scan = RuntimeRepair.ScanDesktop(Root,CancellationToken.None);
+            return !scan.RequiresFullPackage &&
+                (missing == null ? scan.Damaged.Length == 0 : scan.Damaged is [var file] && file == missing) &&
+                application.Concat(files).All(item => item.Key == missing ? !File.Exists(PathOf(item.Key)) :
+                    File.ReadAllText(PathOf(item.Key)) == item.Value) &&
+                !Directory.EnumerateDirectories(PathOf("env"),".repair-*").Any();
+        }
+    }
+
     // Block only after the receiver has written a known prefix. No sleeps,
     // sockets, proxy discovery or credentials are involved.
     private sealed class PausedRepairStream(byte[] data,int start,int length,Action waiting) :
@@ -64,13 +182,16 @@ public partial class SaveWindow
 
     internal async Task CheckRepairLink(IClassicDesktopStyleApplicationLifetime app)
     {
-        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+        bool mac = OperatingSystem.IsMacOS();
+        if (!OperatingSystem.IsWindows()) ProfileTestDesktop.RequireProfileDesktop();
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64 &&
+            !(mac && RuntimeInformation.ProcessArchitecture == Architecture.Arm64) ||
             app.MainWindow != this || !workbench || IsVisible || canReactivate || tray != null || registered.Count != 0 ||
             source != null || capturing || repairLinkTransport != null || repairFixtureRoot != null || PortableLaunch.Managed ||
             Portable.Data != Path.Combine(Path.GetFullPath(Evidence.Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("Requires a fresh isolated Windows workbench");
-        string[] all = ["resume","cancel","invalid"];
+            throw new IOException("Requires a fresh isolated repair workbench");
+        string[] all = mac ? ["bundle"] : ["resume","cancel","invalid"];
         var routes = Environment.GetEnvironmentVariable("FLYPIN_REPAIR_LINK")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count() != routes.Length)
             throw new ArgumentException("Unknown or repeated repair link case");
@@ -109,9 +230,9 @@ public partial class SaveWindow
             foreach (string part in routes)
             {
                 using var parent = CancellationTokenSource.CreateLinkedTokenSource(token);
-                var fixture = new RepairSample("link-"+part,RepairSample.Model);
+                var fixture = new DesktopRepairSample("link-"+part,DesktopRepairSample.Model);
                 string cache = fixture.PathOf("env/temp/ComponentRepair");
-                byte[] bytes = File.ReadAllBytes(fixture.Package("matched"));
+                byte[] bytes = mac ? [] : File.ReadAllBytes(fixture.Package("matched"));
                 using var handler = new RepairSource(part,bytes,part == "invalid" ?
                     File.ReadAllBytes(fixture.Package("partial")) : null);
                 repairLinkTransport = handler;
@@ -124,7 +245,34 @@ public partial class SaveWindow
                         File.ReadAllBytes(files.Single(p => p.EndsWith(".part"))).AsSpan().SequenceEqual(bytes.AsSpan(0,count)) &&
                         !File.ReadAllText(files.Single(p => p.EndsWith(".etag"))).Contains("only-in-memory");
                 }
+                string? before = mac ? ProfileFingerprint(fixture.Root) : null;
                 var parentTask = RepairToContinue(this,null,parent.Token);
+                if (mac)
+                {
+                    // Signed app bundles must be replaced as a unit. The same
+                    // missing model must not open a network or ZIP repair route.
+                    try
+                    {
+                        await Wait(() => Repair() is { } w && Ready(w,"关闭") &&
+                            Has(w,"检测到 1 个组件缺失或校验不符。"),"bundle scan");
+                        var window = Repair()!;
+                        Evidence.Check(window.Owner == this && ButtonAt(window,entry) == null &&
+                            ButtonAt(window,"选择离线 ZIP 修复") == null && Link() == null &&
+                            Has(window,"此安装方式需要整体恢复") && Has(window,"签名可信的 FlyPin.app") &&
+                            Has(window,RuntimeInformation.RuntimeIdentifier+".dmg") &&
+                            window.GetVisualDescendants().OfType<TextBox>().Any(t => t.IsEffectivelyVisible &&
+                                t.IsReadOnly && t.Text?.Contains("缺失或不可读  "+DesktopRepairSample.Model) == true) &&
+                            handler.Calls == 0 && Clean() && Draft(),
+                            "F11-07 macOS names the missing model and full app, no link or ZIP action and zero requests");
+                        Click(window,"关闭");
+                        Evidence.Check(!await parentTask.WaitAsync(token) && Repair() == null && Link() == null &&
+                            handler.Calls == 0 && Clean() && fixture.Matches(DesktopRepairSample.Model) &&
+                            ProfileFingerprint(fixture.Root) == before && Draft() && registered.Count == 0,
+                            "F11-07 macOS full-bundle recovery guidance leaves files and unsaved draft intact");
+                    }
+                    finally { parent.Cancel(); repairFixtureRoot = null; repairLinkTransport = null; }
+                    continue;
+                }
                 await Wait(() => Ready(Repair(),entry),part+" repair entry");
                 var repair = Repair()!;
                 async Task<Window> Open(int calls)

@@ -217,6 +217,8 @@ groups_56 = {
 }
 migrations = {"migration-"+name: ("profile-return", name) for name in ("paths", "cancel", "restart")}
 media_followup = {
+    **{"repair-link-"+name: ("repair-link", name) for name in ("resume", "cancel", "invalid", "bundle")},
+    **{"repair-return-"+name: ("repair-return", name) for name in ("reject", "ocr", "record", "close")},
     **{"versions-"+name: ("windows-update", name) for name in ("transfer", "installed")},
     **{"lesson-launch-"+name: ("lesson-launch-win", name) for name in ("tray", "workbench")},
     **{"cleanup-"+name: ("record-cleanup", name) for name in ("save", "discard", "recover")},

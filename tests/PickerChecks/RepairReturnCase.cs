@@ -99,13 +99,15 @@ public partial class SaveWindow
 
     internal async Task CheckRepairReturn(IClassicDesktopStyleApplicationLifetime app)
     {
-        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+        if (OperatingSystem.IsLinux()) ProfileTestDesktop.RequireProfileDesktop();
+        if (!(OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) ||
+            RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
             app.MainWindow != this || !workbench || IsVisible || canReactivate || tray != null || registered.Count != 0 ||
             source != null || capturing || TestRecordDialog || testCaptureSource != null || testMediaSelection != null ||
             OcrWindow.pinReadFixture != null || repairFixtureRoot != null || PortableLaunch.Managed ||
             Portable.Data != Path.Combine(Path.GetFullPath(Evidence.Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("Fresh isolated Windows desktop required");
+            throw new IOException("Fresh isolated Windows or Linux desktop required");
         string[] all = ["reject","ocr","record","close"];
         var routes = Environment.GetEnvironmentVariable("FLYPIN_REPAIR_RETURN")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count() != routes.Length)
@@ -132,9 +134,9 @@ public partial class SaveWindow
         {
             foreach (string route in routes)
             {
-                string missing = route switch { "record" => RepairSample.Encoder, "close" => RepairSample.Worker,
-                    _ => RepairSample.Model };
-                var fixture = new RepairSample(route,missing);
+                string missing = route switch { "record" => DesktopRepairSample.Encoder, "close" => DesktopRepairSample.Worker,
+                    _ => DesktopRepairSample.Model };
+                var fixture = new DesktopRepairSample(route,missing);
                 repairFixtureRoot = fixture.Root;
                 string? next = null;
                 int selected = 0;
