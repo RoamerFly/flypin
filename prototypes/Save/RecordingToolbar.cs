@@ -42,6 +42,24 @@ internal static class RecordingToolbar
         };
     }
 
+    // A compositor owns the position of a shared-source window. Keep the
+    // entire client area accessible on a single small logical display.
+    internal static void FitSharedControls(Window window)
+    {
+        if (!DesktopCapture.UsesPortal || window.Content is not Control content ||
+            window.Screens.All is not [var screen] || screen.Scaling <= 0) return;
+        var work = screen.WorkingArea;
+        double fit = Math.Min(work.Width/window.Width,work.Height/window.Height) / screen.Scaling;
+        if (fit is <= 0 or >= 1 || !double.IsFinite(fit)) return;
+        content.Width = window.Width;
+        content.Height = window.Height;
+        content.UseLayoutRounding = false;
+        window.Content = null;
+        window.Width = Math.Max(1,Math.Floor(window.Width*fit));
+        window.Height = Math.Max(1,Math.Floor(window.Height*fit));
+        window.Content = new Viewbox { Stretch=Stretch.Uniform,Child=content };
+    }
+
     private static void StyleController(Window bar)
     {
         ClassicCaptureFields.Apply(bar);
@@ -275,6 +293,7 @@ internal static class RecordingToolbar
         bar.CanMinimize = bar.CanMaximize = false;
         windowsControls?.Attach(bar,content);
         StyleController(bar);
+        if (cast!=null) FitSharedControls(bar);
         if (cast == null || placement.HasValue) bar.Position = position;
         if (windowsControls != null) windowsControls.MoveBy(bar,grip);
         else ScrollToolbar.EnableMove(bar,grip);

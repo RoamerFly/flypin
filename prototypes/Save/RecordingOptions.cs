@@ -188,6 +188,7 @@ internal sealed class RecordingOptions : Window
                 new Grid { Children = { load, camera } },corner,cues,quick,actions } };
         for (int i=0;i<content.Children.Count;i++) Grid.SetRow(content.Children[i],i);
         Content = WithBanner("录制选项",content);
+        RecordingToolbar.FitSharedControls(this);
         UpdateDevices();
         start.Click += async (_,_) =>
         {

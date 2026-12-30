@@ -649,14 +649,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-x64
-            runner: macos-26-intel
+          - rid: linux-x64
+            runner: ubuntu-24.04
             package: false
-            mac: 'capture-mac-bar-full'
-          - rid: osx-arm64
-            runner: macos-26
-            package: false
-            mac: 'capture-origin-mac-fresh capture-mac-bar-full'
+            wayland: 'capture-shared-standard capture-shared-narrow'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -949,7 +945,9 @@ jobs:
             export XDG_RUNTIME_DIR="$(mktemp -d)"
             chmod 700 "$XDG_RUNTIME_DIR"
             dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' bash -euc '
-              weston --backend=x11-backend.so --socket=flypin-check --width=1600 --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston-$suite.log" &
+              width=1600
+              if [[ "$suite" == capture-shared-narrow ]]; then width=390; fi
+              weston --backend=x11-backend.so --socket=flypin-check --width="$width" --height=1000 --idle-time=0 --log="$PWD/artifacts/parity/weston-$suite.log" &
               compositor=$!
               trap "kill $compositor 2>/dev/null || true" EXIT
               for step in {1..90}; do
@@ -962,7 +960,7 @@ jobs:
               done
               xwininfo -root -tree > artifacts/parity/weston-host-$suite.txt
               test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win" || { cat artifacts/parity/weston-host-$suite.txt; exit 1; }
-              xdotool windowfocus "$win" mousemove --window "$win" 1280 870 click 1
+              xdotool windowfocus "$win" mousemove --window "$win" $((width * 4 / 5)) 870 click 1
               unset DISPLAY
               export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
               python3 tests/PickerChecks/classic_native.py wayland "$suite"

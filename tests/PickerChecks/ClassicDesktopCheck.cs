@@ -135,6 +135,7 @@ internal sealed class ClassicDesktopCheck : Application
 #endif
                     "ink-x-cues" => host.CheckX11Cues(app),
                     "x11-bar" => host.CheckX11Bar(app),
+                    "portal-bar" => host.CheckSharedBar(app),
                     "mac-bar" => host.CheckMacBar(app),
                     "mac-cues" => host.CheckMacCues(app),
                     "record-origin-x11" => host.CheckRecordOriginX11(app),
