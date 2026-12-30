@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.WaylandScrollLayout</StartupObject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Include="$(MSBuildThisFileDirectory)WaylandScrollLayout.cs" />
+  </ItemGroup>
+</Project>

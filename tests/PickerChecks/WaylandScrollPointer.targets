@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <DefineConstants>$(DefineConstants);WAYLAND_SCROLL_POINTER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Include="$(MSBuildThisFileDirectory)WaylandScrollPointer.cs" />
+  </ItemGroup>
+</Project>

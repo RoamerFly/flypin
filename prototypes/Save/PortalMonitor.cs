@@ -1,3 +1,4 @@
+using Avalonia;
 using Microsoft.Win32.SafeHandles;
 using SkiaSharp;
 using System.Runtime.InteropServices;
@@ -10,12 +11,22 @@ internal sealed class PortalMonitor : IDisposable
 {
     private delegate nint Open(int fd, uint node, ulong serial);
     private delegate int Take(nint capture, out nint pixels, out int width, out int height);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeCursor
+    {
+        internal int X, Y, HotX, HotY, Width, Height;
+        internal nint Pixels;
+    }
+    private delegate int TakeCursor(nint capture, out nint pixels, out int width, out int height, out NativeCursor cursor);
     private delegate void Release(nint value);
-    private sealed record Api(Open Connect, Take Next, Release Close, Release Free);
+    private sealed record Api(Open Connect, Take Next, Release Close, Release Free, Open? ConnectCursor, TakeCursor? NextCursor);
     private static readonly Lazy<Api?> Reader = new(Load);
     private readonly Api api;
     private readonly object gate = new();
     private nint capture;
+    internal bool ReadsCursor { get; }
+    internal PortalCursor? Cursor { get; private set; }
+    internal bool CursorOnly { get; private set; }
 
     private static Api? Load()
     {
@@ -23,22 +34,31 @@ internal sealed class PortalMonitor : IDisposable
         if (!NativeLibrary.TryLoad(path, out var library)) return null;
         T Symbol<T>(string name) where T : Delegate =>
             Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, "flypin_pw_" + name));
-        try { return new(Symbol<Open>("open"), Symbol<Take>("take"), Symbol<Release>("close"), Symbol<Release>("free")); }
+        T? Optional<T>(string name) where T : Delegate =>
+            NativeLibrary.TryGetExport(library, "flypin_pw_" + name, out var entry)
+                ? Marshal.GetDelegateForFunctionPointer<T>(entry) : null;
+        try { return new(Symbol<Open>("open"), Symbol<Take>("take"), Symbol<Release>("close"), Symbol<Release>("free"),
+            Optional<Open>("open_cursor"),Optional<TakeCursor>("take_cursor")); }
         catch (EntryPointNotFoundException) { NativeLibrary.Free(library); return null; }
     }
 
     internal static bool Available => Reader.Value != null;
 
-    internal PortalMonitor(SafeFileHandle remote, uint node, ulong? serial)
+    internal static bool SupportsCursor => Reader.Value is { ConnectCursor:not null, NextCursor:not null };
+
+    internal PortalMonitor(SafeFileHandle remote, uint node, ulong? serial, bool cursor = false)
     {
         api = Reader.Value!;
-        capture = api.Connect(remote.DangerousGetHandle().ToInt32(), node, serial ?? 0);
+        ReadsCursor = cursor && SupportsCursor;
+        var connect = ReadsCursor ? api.ConnectCursor! : api.Connect;
+        capture = connect(remote.DangerousGetHandle().ToInt32(), node, serial ?? 0);
         GC.KeepAlive(remote);
         if (capture == 0) throw new IOException("无法连接共享显示器。");
     }
 
     internal SKBitmap? Read(bool first, CancellationToken cancel)
     {
+        CursorOnly = false;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
@@ -49,10 +69,39 @@ internal sealed class PortalMonitor : IDisposable
             lock (gate)
             {
                 if (capture == 0) throw new ObjectDisposedException(nameof(PortalMonitor));
-                status = api.Next(capture, out pixels, out width, out height);
+                if (!ReadsCursor) status = api.Next(capture, out pixels, out width, out height);
+                else
+                {
+                    status = api.NextCursor!(capture, out pixels, out width, out height, out var next);
+                    if (status > 0)
+                    {
+                        Cursor = null;
+                        if (next.Pixels != 0)
+                        {
+                            try
+                            {
+                                if (next.Width is > 0 and <= 512 && next.Height is > 0 and <= 512 &&
+                                    next.HotX >= 0 && next.HotX < next.Width && next.HotY >= 0 && next.HotY < next.Height)
+                                {
+                                    byte[] bytes = new byte[next.Width * next.Height * 4];
+                                    Marshal.Copy(next.Pixels, bytes, 0, bytes.Length);
+                                    Cursor = new(new(next.X,next.Y),new(next.HotX,next.HotY),next.Width,next.Height,bytes);
+                                }
+                            }
+                            finally { api.Free(next.Pixels); }
+                        }
+                    }
+                }
             }
             if (status < 0) throw new IOException("共享显示器的视频连接已中断。");
             if (status == 0) continue;
+            if (status == 2)
+            {
+                // A cursor move alone is never a first frame or a resize.
+                if (first) continue;
+                CursorOnly = true;
+                return null;
+            }
             var bitmap = new SKBitmap();
             try
             {
@@ -71,8 +120,21 @@ internal sealed class PortalMonitor : IDisposable
     {
         lock (gate)
         {
+            Cursor = null;
             if (capture != 0) api.Close(capture);
             capture = 0;
         }
+    }
+}
+
+// Coordinates belong to the granted stream, not the compositor's desktop.
+internal sealed record PortalCursor(PixelPoint Position, PixelPoint Hotspot, int Width, int Height, byte[] Pixels)
+{
+    internal (PixelPoint, SKBitmap)? Sample(PixelRect crop)
+    {
+        if (Position.X < crop.X || Position.X >= crop.Right || Position.Y < crop.Y || Position.Y >= crop.Bottom) return null;
+        var bitmap = new SKBitmap(Width,Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+        Pixels.AsSpan().CopyTo(bitmap.GetPixelSpan());
+        return (new(Position.X-crop.X-Hotspot.X,Position.Y-crop.Y-Hotspot.Y),bitmap);
     }
 }

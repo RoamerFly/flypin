@@ -139,8 +139,9 @@ internal static class ScrollToolbar
         Avalonia.Automation.AutomationProperties.SetName(axis,"拼接方向");
         using var pointer = new ScrollPointer(horizontal, finalCanvas:true);
         var trim = new MenuItem { Header = "反向滚动时裁去末端", ToggleType = MenuItemToggleType.CheckBox, IsChecked = settings.LongTrimReverse };
-        var include = new MenuItem { Header = "长图保留一个鼠标指针", IsVisible = !DesktopCapture.UsesPortal, ToggleType = MenuItemToggleType.CheckBox,
-            IsChecked = !DesktopCapture.UsesPortal && settings.LongIncludeCursor };
+        bool canStamp = !DesktopCapture.UsesPortal || cast?.HasScrollCursor == true;
+        var include = new MenuItem { Header = "长图保留一个鼠标指针", IsVisible = canStamp, ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = canStamp && settings.LongIncludeCursor };
         include.Click += (_,_) => pointer.Clear();
         var auto = new CheckBox { Name = "auto", Content = "自动", Width = 67, Height = 34, MinHeight = 24,
             IsEnabled = !DesktopCapture.UsesPortal || cast?.CanScroll == true };
@@ -222,9 +223,16 @@ internal static class ScrollToolbar
         int direction = 1, missed = 0;
         void Message(string text) => feedback.Report(bar,Dimensions(),text,area,
             cast==null ? placementTarget : null, reviewing || text=="滚动后点下一帧");
+        void RememberShared(int prepended)
+        {
+            if (include.IsChecked != true || cast?.HasScrollCursor != true) return;
+            var cursor = cast.ScrollCursor;
+            pointer.RememberSample(session.Position,prepended,session.Length,cursor?.Sample(region),cursor?.Hotspot ?? default);
+        }
         void RememberPointer(SKBitmap frame, int prepended)
         {
             if (include.IsChecked != true) return;
+            if (DesktopCapture.UsesPortal) { RememberShared(prepended); return; }
             var bounds = OperatingSystem.IsMacOS() ? region : target;
             pointer.Remember(bounds,session.Position,prepended,frame,desktop.Width,area,
                 documentLength:session.Length);
@@ -357,6 +365,7 @@ internal static class ScrollToolbar
         var token = stop.Token;
         try
         {
+            RememberShared(0);
             panels.Start();
             bar.Show();
             panels.Update(session,true);
@@ -401,7 +410,7 @@ internal static class ScrollToolbar
                                 trim.IsChecked = updated.LongTrimReverse;
                             if (updated.LongIncludeCursor != settings.LongIncludeCursor)
                             {
-                                include.IsChecked = updated.LongIncludeCursor && !DesktopCapture.UsesPortal;
+                                include.IsChecked = updated.LongIncludeCursor && canStamp;
                                 pointer.Clear();
                             }
                             settings = updated;
@@ -543,6 +552,7 @@ internal static class ScrollToolbar
                     if (version != panels.CoverageVersion || Occluded()) { await Task.Delay(220,token); continue; }
                     if (frame == null)
                     {
+                        if (matched && cast?.CursorOnly == true) RememberShared(0);
                         if (pulse != null && pulse == driver && pulse.Observe(0) is string idle) StopAuto(idle);
                         if (manual) Message("已取消，可重试");
                         else await Task.Delay(220,capture.Token);

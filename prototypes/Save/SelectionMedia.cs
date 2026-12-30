@@ -102,7 +102,7 @@ public partial class SaveWindow
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         request.CancelAfter(TimeSpan.FromSeconds(90));
         await using var shared = await WindowCast.Open(request.Token, allowMonitor: route.Record && canReactivate,
-            requestWheel: !route.Record && allowSharedWheel);
+            requestWheel: !route.Record && allowSharedWheel, scroll: !route.Record);
         if (shared == null) { Report("已取消共享。"); return; }
         using var preview = await shared.Read(true, request.Token) ?? throw new IOException("没有收到共享画面。");
         request.CancelAfter(Timeout.Infinite);

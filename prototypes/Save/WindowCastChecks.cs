@@ -226,6 +226,13 @@ public partial class SaveWindow
     {
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
             throw new IOException("Desktop required");
+#if WAYLAND_SCROLL_POINTER
+        if (!revoke && Environment.GetEnvironmentVariable("FLYPIN_SCROLL_CURSOR") is { } mode)
+        {
+            await VerifyWindowScrollPointer(desktop,folder,mode);
+            return;
+        }
+#endif
         bool retain=revoke && Environment.GetEnvironmentVariable("FLYPIN_SCROLL_RETAIN")=="1";
         if (retain && (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" || !HasWaylandWindow ||
             Environment.GetEnvironmentVariable("DISPLAY")!=null || Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="scroll-revoke"))

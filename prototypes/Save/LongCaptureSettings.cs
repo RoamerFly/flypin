@@ -92,7 +92,8 @@ public partial class SaveWindow
         var axis = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Note("默认拼接方向"), direction } };
         Grid.SetColumn(direction, 1);
         var trim = new CheckBox { Content = "反向滚动时裁去末端" };
-        var cursor = new CheckBox { Content = "长图保留一个鼠标指针", IsVisible = !portal };
+        var cursor = new CheckBox { Content = "长图保留一个鼠标指针", IsVisible = !portal || PortalMonitor.SupportsCursor };
+        if (portal) ToolTip.SetTip(cursor, "下次共享窗口时生效，需要桌面支持单独提供指针。");
         var shortcuts = new CheckBox { Content = "启用长截图控制窗快捷键" };
         var fields = new StackPanel { Spacing = 9, Margin = new(0, 0, 12, 0), Children = {
             axis, trim, cursor, shortcuts,

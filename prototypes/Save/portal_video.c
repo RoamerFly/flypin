@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <inttypes.h>
 #include <unistd.h>
+#include "portal_cursor.h"
 
 struct capture {
     struct pw_thread_loop *loop;
@@ -16,7 +17,8 @@ struct capture {
     struct spa_video_info_raw format;
     uint8_t *latest;
     int width, height;
-    bool started, failed, rgb;
+    bool started, failed, rgb, cursor;
+    struct cursor_cache sprite;
     uint32_t pixel_bytes;
 };
 
@@ -41,6 +43,7 @@ static void format(void *data, uint32_t id, const struct spa_pod *param) {
     if (id != SPA_PARAM_Format) return;
     free(c->latest);
     c->latest = NULL;
+    cursor_clear(&c->sprite);
     c->format = (struct spa_video_info_raw){0};
     if (!param) return;
     if (spa_format_video_raw_parse(param, &c->format) < 0 ||
@@ -68,11 +71,15 @@ static void format(void *data, uint32_t id, const struct spa_pod *param) {
                       c->format.format == SPA_VIDEO_FORMAT_BGR) ? 3 : 4;
     uint8_t buf[512];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
-    const struct spa_pod *params[] = {
-        spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-            SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(1 << SPA_DATA_MemFd))
-    };
-    if (pw_stream_update_params(c->stream, params, 1) < 0) fail(c);
+    const struct spa_pod *params[2];
+    params[0] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(1 << SPA_DATA_MemFd));
+    if (c->cursor)
+        params[1] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+            SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+            SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(CURSOR_META_BYTES(128),
+                CURSOR_META_BYTES(1), CURSOR_META_BYTES(CURSOR_SIDE)));
+    if (pw_stream_update_params(c->stream, params, c->cursor ? 2 : 1) < 0) fail(c);
 }
 
 // Non-realtime callbacks run under the thread-loop lock. Return each shared
@@ -86,6 +93,11 @@ static void process(void *data) {
     if (c->failed || !w || !h) goto done;
     struct spa_meta_header *header = spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof *header);
     if (header && (header->flags & SPA_META_HEADER_FLAG_CORRUPTED)) goto done;
+    if (c->cursor) {
+        cursor_update(&c->sprite, buf);
+        if (c->sprite.changed) pw_thread_loop_signal(c->loop, false);
+        if (!buf->n_datas) goto done;
+    }
     if (buf->n_datas != 1) goto invalid;
     struct spa_data *plane = buf->datas;
     struct spa_chunk *chunk = plane->chunk;
@@ -139,14 +151,16 @@ void flypin_pw_close(struct capture *c) {
     if (c->context) pw_context_destroy(c->context);
     if (c->loop) pw_thread_loop_destroy(c->loop);
     free(c->latest);
+    cursor_clear(&c->sprite);
     free(c);
 }
 
-struct capture *flypin_pw_open(int fd, uint32_t node, uint64_t serial) {
+static struct capture *connect_stream(int fd, uint32_t node, uint64_t serial, bool cursor) {
     if (fd < 0 || node == PW_ID_ANY) return NULL;
     pthread_once(&init, initialize);
     struct capture *c = calloc(1, sizeof *c);
     if (!c) return NULL;
+    c->cursor = cursor;
     if (!(c->loop = pw_thread_loop_new("flypin-portal", NULL))) goto error;
     if (!(c->context = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0))) goto error;
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
@@ -181,15 +195,30 @@ error:
     return NULL;
 }
 
-// Transfer a private copy to the caller. No PipeWire memory escapes the callback.
-int flypin_pw_take(struct capture *c, void **pixels, int *width, int *height) {
+// Preserve the monitor ABI used by existing packages. Only a shared
+// window with cursor_mode=Metadata negotiates SPA_META_Cursor.
+struct capture *flypin_pw_open(int fd, uint32_t node, uint64_t serial) {
+    return connect_stream(fd, node, serial, false);
+}
+struct capture *flypin_pw_open_cursor(int fd, uint32_t node, uint64_t serial) {
+    return connect_stream(fd, node, serial, true);
+}
+
+// Transfer a private copy to the caller. The video and its cursor snapshot
+// are taken under one lock. Status 2 is a cursor-only update, never a frame.
+int flypin_pw_take_cursor(struct capture *c, void **pixels, int *width, int *height,
+                          struct cursor_image *sprite) {
     pw_thread_loop_lock(c->loop);
-    if (!c->latest && !c->failed) {
+    if (!c->latest && !c->failed && !(sprite && c->sprite.changed)) {
         struct timespec deadline;
         pw_thread_loop_get_time(c->loop, &deadline, 100000000);
         pw_thread_loop_timed_wait_full(c->loop, &deadline);
     }
     int result = c->failed ? -1 : c->latest ? 1 : 0;
+    if (sprite) {
+        if (result == 0 && c->sprite.changed) result = 2;
+        if (result > 0) cursor_snapshot(&c->sprite, sprite);
+    }
     if (result == 1) {
         *width = c->width;
         *height = c->height;
@@ -198,6 +227,10 @@ int flypin_pw_take(struct capture *c, void **pixels, int *width, int *height) {
     }
     pw_thread_loop_unlock(c->loop);
     return result;
+}
+
+int flypin_pw_take(struct capture *c, void **pixels, int *width, int *height) {
+    return flypin_pw_take_cursor(c, pixels, width, height, NULL);
 }
 
 void flypin_pw_free(void *pixels) { free(pixels); }

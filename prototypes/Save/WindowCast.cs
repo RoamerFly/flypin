@@ -1,3 +1,4 @@
+using FlyPin.Core;
 using Microsoft.Win32.SafeHandles;
 using SkiaSharp;
 using Tmds.DBus.Protocol;
@@ -34,6 +35,9 @@ internal sealed partial class WindowCast : IRecordingCast
     private SafeFileHandle? remote;
     private PipeWireVideo? video;
     private PortalMonitor? monitorReader;
+    internal bool HasScrollCursor => monitorReader?.ReadsCursor == true;
+    internal PortalCursor? ScrollCursor => monitorReader?.Cursor;
+    internal bool CursorOnly => monitorReader?.CursorOnly == true;
     private uint node;
     private ulong? streamSerial;
     private sealed record Reply(uint Status, Dictionary<string,VariantValue> Values);
@@ -118,14 +122,14 @@ internal sealed partial class WindowCast : IRecordingCast
     }
 
     internal static async Task<WindowCast?> Open(CancellationToken cancel, Action? onStart = null, bool allowMonitor = false,
-        bool requestWheel = false)
+        bool requestWheel = false, bool scroll = false)
     {
         if (requestWheel && allowMonitor) throw new IOException("自动滚动需要共享单个窗口。");
         var cast = new WindowCast { requestWheel = requestWheel };
         bool opened = false;
         try
         {
-            opened = await cast.Start(cancel, onStart, allowMonitor);
+            opened = await cast.Start(cancel, onStart, allowMonitor, scroll);
             // Install only after Start has finished assigning the native
             // handles. Register also runs if Closed raced the last await.
             if (opened) cast.releaseOnEnd = cast.Revoked.Register(() => { _ = cast.releaseStream.Value; });
@@ -139,9 +143,33 @@ internal sealed partial class WindowCast : IRecordingCast
         finally { if (!opened) await cast.DisposeAsync(); }
     }
 
-    private async Task<bool> Start(CancellationToken cancel, Action? onStart, bool allowMonitor)
+    private async Task<bool> WantsScrollCursor(CancellationToken cancel)
     {
-        if (!allowMonitor) await Task.Run(PipeWireVideo.Check, cancel);
+        try
+        {
+            if (!LongCaptureSettings.Read(Portable.Data).LongIncludeCursor || !PortalMonitor.SupportsCursor) return false;
+            MessageBuffer query;
+            using (var writer = connection.GetMessageWriter())
+            {
+                writer.WriteMethodCallHeader(Bus, Root, "org.freedesktop.DBus.Properties", "Get", "ss");
+                writer.WriteString(Cast);
+                writer.WriteString("AvailableCursorModes");
+                query = writer.CreateMessage();
+            }
+            uint modes = await connection.CallMethodAsync(query, static (m,_) =>
+                m.GetBodyReader().ReadVariantValue().GetUInt32()).WaitAsync(TimeSpan.FromMilliseconds(800),cancel);
+            return (modes & 4u) != 0;
+        }
+        catch (Exception) when (!cancel.IsCancellationRequested)
+        {
+            // Older portals may have no cursor property. Leave the video clean.
+            return false;
+        }
+    }
+
+    private async Task<bool> Start(CancellationToken cancel, Action? onStart, bool allowMonitor, bool scroll)
+    {
+        if (!allowMonitor && !scroll) await Task.Run(PipeWireVideo.Check, cancel);
         await connection.ConnectAsync().AsTask().WaitAsync(cancel);
         string token = Token();
         var created = await Ask("CreateSession",new() { ["session_handle_token"] = VariantValue.String(token) },cancel);
@@ -156,9 +184,13 @@ internal sealed partial class WindowCast : IRecordingCast
         if (requestWheel && await Ask("SelectDevices", new() {
             ["types"] = VariantValue.UInt32(2u) // Pointer only. No persistent grant.
         }, until.Token) == null) return false;
-        if (await Ask("SelectSources",new() {
+        bool cursor = scroll && !allowMonitor && await WantsScrollCursor(until.Token);
+        if (scroll && !allowMonitor && !cursor) await Task.Run(PipeWireVideo.Check, until.Token);
+        var options = new Dictionary<string,VariantValue> {
             ["types"] = VariantValue.UInt32(allowMonitor ? 3u : 2u), ["multiple"] = VariantValue.Bool(false)
-        },until.Token) == null) return false;
+        };
+        if (cursor) options["cursor_mode"] = VariantValue.UInt32(4); // Metadata, never embedded in video.
+        if (await Ask("SelectSources",options,until.Token) == null) return false;
         onStart?.Invoke();
         var started = await Ask("Start",new(),until.Token);
         if (started == null) return false;
@@ -178,12 +210,12 @@ internal sealed partial class WindowCast : IRecordingCast
         HideRecordingControls = allowMonitor && kind != 2;
         Monitor = CastMonitor.Read(kind,properties);
         streamSerial = properties.TryGetValue("pipewire-serial",out var number) ? number.GetUInt64() : null;
-        if (kind == 1 && PortalMonitor.Available)
+        if ((kind == 1 && PortalMonitor.Available) || (cursor && kind == 2))
         {
             await OpenRemote(until.Token);
             try
             {
-                monitorReader = await Task.Run(() => new PortalMonitor(remote!,node,streamSerial),until.Token);
+                monitorReader = await Task.Run(() => new PortalMonitor(remote!,node,streamSerial,cursor),until.Token);
                 return true;
             }
             catch (IOException) { remote?.Dispose(); }
