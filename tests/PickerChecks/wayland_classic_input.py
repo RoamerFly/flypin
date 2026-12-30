@@ -41,7 +41,8 @@ QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-c
 RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
-RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",
+REVOKE_SCENARIOS = ("record-revoked","record-revoked-quick")
+RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",*REVOKE_SCENARIOS,
                     "record-gnome-ink",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
@@ -53,6 +54,8 @@ SOURCE = (56,74,98)
 
 
 def compositor_for(name):
+    if name in REVOKE_SCENARIOS:
+        return "weston"
     if name in RESIDENT_SCENARIOS or name=="record-gnome-ink":
         assert os.getenv("FLYPIN_FOCUS_COMPOSITOR")=="gnome"
         return "gnome"
@@ -117,8 +120,10 @@ def run_cases():
             if name in RECORD_SCENARIOS:
                 import wayland_record_input as recorder
                 recorder.prepare(binary,app,env)
-            if name in ("record-monitor","record-gnome-ink"):
+            if name in ("record-monitor","record-gnome-ink",*REVOKE_SCENARIOS):
                 env["FLYPIN_WAYLAND_MONITOR"] = "1"
+            if name in REVOKE_SCENARIOS:
+                env["FLYPIN_WAYLAND_REVOCATION"] = "1"
             if name=="record-gnome-ink":
                 env["FLYPIN_WAYLAND_MONITOR_INK"] = "1"
             if name in REUSE_SCENARIOS:
@@ -131,7 +136,7 @@ def run_cases():
             # for every descendant to close its copy of a pipe.
             with (out/"seat.log").open("wb") as output:
                 try:
-                    timeout = 105 if name in ("record-ink","record-monitor") or name in REUSE_SCENARIOS or compositor_for(name)=="gnome" else 65
+                    timeout = 105 if name in ("record-ink","record-monitor",*REVOKE_SCENARIOS) or name in REUSE_SCENARIOS or compositor_for(name)=="gnome" else 65
                     code = sp.run(command, env=env, cwd=app, timeout=timeout, stdout=output, stderr=sp.STDOUT).returncode
                 except sp.TimeoutExpired:
                     code = f"timeout after {timeout}s"

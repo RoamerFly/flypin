@@ -300,14 +300,11 @@ exec "$REAL_PACTL" "$@"
                 assert len((tools/"queries").read_text().splitlines())>=7
             if recording:
                 movies=list(target.glob("*.mp4"))
-                if interrupted:
-                    movie,=movies
-                    assert movie.name.startswith("FlyPin_恢复_")
-                    assert len(list(target.glob(".FlyPin-*/clip-*.mkv")))==(2 if resize else 1)
-                    assert len(list(target.glob(".FlyPin-*/*.part.mkv")))==(0 if resize else 1)
-                else:
-                    movie,=movies
-                    assert not list(target.glob(".FlyPin-*"))
+                # Resize and revocation now seal and hand the take to the
+                # editor. A successful export leaves no recovery session.
+                movie,=movies
+                assert not movie.name.startswith("FlyPin_恢复_")
+                assert not list(target.glob(".FlyPin-*"))
                 if mode in service_tests:
                     retry,=(target/"retry").glob("*.mp4")
                     check_video(retry,mode,0)

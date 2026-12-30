@@ -331,10 +331,7 @@ internal static class RecordingToolbar
         void Failed(string message) => completed.TrySetException(new IOException(message +
             (Directory.Exists(session) ? $" 请从工作台的“恢复录屏”找回未完成的录屏。{session}" : "")));
         bool sealedRecording = false;
-        using var revocation = cast?.Revoked.Register(() =>
-        {
-            if (!sealedRecording) Failed("窗口共享已结束。");
-        });
+        bool ShareEnded() => cast?.Revoked.IsCancellationRequested == true;
 
         IDisposable? windowsJob = null;
         Process? child = null;
@@ -403,9 +400,27 @@ internal static class RecordingToolbar
         frame.Dispose();
         bool CanWaitForSize() => DesktopCapture.UsesPortal && fastPath == null && clock.SealedCount > 0 &&
             cast != null && !cast.Revoked.IsCancellationRequested;
+        // Session.Closed cancels the source and its socket immediately. Let
+        // Pause seal the worker (or recover its interrupted file), then keep
+        // the take accessible without reopening or reusing a revoked grant.
+        void StopForRevocation()
+        {
+            if (completed.Task.IsCompleted || sealedRecording || busy) return;
+            resized = false;
+            if (recording) { Handle(false); return; }
+            if (clock.SealedCount == 0) { Failed("窗口共享已结束。"); return; }
+            if (fastPath != null) { Handle(true); return; }
+            owner.PauseSharedScreen = null;
+            if (!bar.IsVisible) { bar.Show(); bar.Activate(); }
+            ink.Transition(true,false);
+            inline?.Suspend(true);
+            toggle.IsEnabled = retake.IsEnabled = sound.IsEnabled = draw.IsEnabled = tools.IsEnabled = false;
+            Display();
+            Hint("继续录屏需要重新选择共享来源。");
+        }
         void StopForResize()
         {
-            if (completed.Task.IsCompleted || sealedRecording) return;
+            if (completed.Task.IsCompleted || sealedRecording || ShareEnded()) return;
             resized = true;
             if (busy) return;
             if (recording) { Handle(false); return; }
@@ -451,7 +466,8 @@ internal static class RecordingToolbar
         }
         void Display()
         {
-            status.Text = !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
+            status.Text = !recording && ShareEnded() && fastPath == null ? "共享已结束，可停止并剪辑已录片段。" :
+                !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
                 !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
                 !recording && layoutInterrupted ? "屏幕布局已恢复 · 点继续录制，或停止并剪辑" :
@@ -608,6 +624,7 @@ internal static class RecordingToolbar
 
         async Task Start()
         {
+            if (ShareEnded()) return;
             if (layoutLost || !SameLayout())
             {
                 if (clock.SealedCount == 0) throw new IOException("屏幕布局已变化，请重新选择录屏区域。");
@@ -811,8 +828,9 @@ internal static class RecordingToolbar
                     resized = true;
                     return;
                 }
+                catch (Exception ex) when (ShareEnded() && ex is IOException or OperationCanceledException) { return; }
                 catch (IOException error) { Failed(error.Message); return; }
-                if (completed.Task.IsCompleted || resized && !verifyingSize) return;
+                if (completed.Task.IsCompleted || ShareEnded() || resized && !verifyingSize) return;
                 if (verifyingSize)
                 {
                     // Only an explicit retry can reach this point. The same
@@ -825,6 +843,7 @@ internal static class RecordingToolbar
             if (!await RecheckBound()) return;
             // Worker startup and anchor validation are asynchronous. Never
             // start a new segment on stale coordinates after either wait.
+            if (ShareEnded()) return;
             if (layoutLost || !SameLayout())
             {
                 if (clock.SealedCount == 0) throw new IOException("屏幕布局已变化，请重新选择录屏区域。");
@@ -965,7 +984,7 @@ internal static class RecordingToolbar
                 ? fastPath != null ? "放弃本次快速录制？" : "放弃本次录制及所有片段？"
                 : "从头录制并放弃前面的片段？";
             bool accepted = await RecordingRetake.Confirm(bar,discard ? "退出录屏" : "重新录制",question,discard ? "放弃录制" : "重录");
-            if (completed.Task.IsCompleted || resized && !(discard && CanWaitForSize())) return;
+            if (completed.Task.IsCompleted || ShareEnded() && !discard || resized && !(discard && CanWaitForSize())) return;
             if (!accepted)
             {
                 // Cancel keeps this take. A failed quick capture has no
@@ -979,6 +998,7 @@ internal static class RecordingToolbar
 #if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
             if (windowsPattern && !discard) PatternLayoutRace?.Invoke("retake");
 #endif
+            if (!discard && ShareEnded()) { pausedForInput = true; return; }
             if (!discard && (layoutLost || !SameLayout()))
             {
                 // A layout event during worker shutdown must not destroy
@@ -1043,7 +1063,8 @@ internal static class RecordingToolbar
             {
                 // The file has already been published. A closing owner must
                 // not turn a successful recovery into a failed export.
-                string message = layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"
+                string message = ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
+                    : layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"
                     : "录制设备或编码器中断。已保存仍可读取的画面和声音。";
                 try { await owner.ShowClassicMessage(bar,"快速 MP4",message); }
                 catch (InvalidOperationException) { owner.Report(message); }
@@ -1054,6 +1075,7 @@ internal static class RecordingToolbar
         async void Handle(bool done, bool changeMic = false, bool drawAfterPause = false, bool restart = false, bool discard = false)
         {
             if (busy || completed.Task.IsCompleted || layoutLost && clock.SealedCount > 0 && !recording && !done && !discard) return;
+            if (ShareEnded() && !done && !discard && (!recording || changeMic || restart || drawAfterPause)) return;
             busy = true;
             sampler.Stop();
             compactPrompts?.ClearLiveCues();
@@ -1074,7 +1096,7 @@ internal static class RecordingToolbar
                 bool interrupted = recording && lossPending && fastPath != null;
                 if (recording) await Pause();
                 else if (!done) { status.Text = "准备录制…"; await Start(); }
-                interrupted |= !recording && (encoderLost || layoutInterrupted) && fastPath != null;
+                interrupted |= !recording && (encoderLost || layoutInterrupted || ShareEnded() && clock.SealedCount > 0) && fastPath != null;
                 if (!done && !interrupted) return;
                 if (child == null && !pausedForInput) { completed.TrySetResult(null); return; }
                 await FinishAndReport(interrupted);
@@ -1087,11 +1109,12 @@ internal static class RecordingToolbar
                 content.IsEnabled = true;
                 // A shared monitor is composited with its time-stamped ink track.
                 // Never capture the overlay a second time on the live stream.
-                if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost || monitorLayer!=null &&
+                if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost || ShareEnded() || monitorLayer!=null &&
                     (recording || resized || !monitorLayer.Matches(bar)));
-                if (recording && !layoutInterrupted && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
+                if (recording && !layoutInterrupted && !ShareEnded() && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
                 sound.IsEnabled = source >= 2 && child != null && !encoderLost;
-                if (resized && !completed.Task.IsCompleted)
+                if (ShareEnded() && !completed.Task.IsCompleted) StopForRevocation();
+                else if (resized && !completed.Task.IsCompleted)
                     Dispatcher.UIThread.Post(() => { if (resized) StopForResize(); });
                 else if (recording && (pauseRequested || lossPending || layoutInterrupted) && !completed.Task.IsCompleted)
                     Dispatcher.UIThread.Post(() => { if (recording && (pauseRequested || lossPending || layoutInterrupted)) Handle(false); });
@@ -1100,7 +1123,7 @@ internal static class RecordingToolbar
         }
         void OpenBoard()
         {
-            if (busy || completed.Task.IsCompleted) return;
+            if (busy || completed.Task.IsCompleted || ShareEnded()) return;
             try
             {
                 if (recording && !ink.CanDrawLive(bar)) { Handle(false, drawAfterPause: true); return; }
@@ -1112,6 +1135,7 @@ internal static class RecordingToolbar
                 ToolTip.SetTip(draw, e.Message);
             }
         }
+        using var revocation = cast?.Revoked.Register(() => Dispatcher.UIThread.Post(StopForRevocation));
         retake.Click += (_, _) => Handle(false, restart: true);
         draw.Click += (_, _) => OpenBoard();
         sound.Click += (_, _) => Handle(false, true);

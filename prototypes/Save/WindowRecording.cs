@@ -48,6 +48,9 @@ internal sealed class WindowRecording : IAsyncDisposable
                     }
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                // WindowCast converts cancelled native reads into an IOException.
+                // Session.Closed follows the toolbar's normal seal/recovery path.
+                catch (IOException) when (cast.Revoked.IsCancellationRequested) { }
                 catch (Exception error) { failed(error.Message); }
             });
         }
@@ -133,6 +136,7 @@ internal sealed class WindowRecording : IAsyncDisposable
                 {
                     using var frame = await next;
                     next = null;
+                    cancel.ThrowIfCancellationRequested();
                     if (frame != null && (frame.Width != size.Width || frame.Height != size.Height))
                     {
                         // Keep the encoder socket alive until pause seals the clip. Never

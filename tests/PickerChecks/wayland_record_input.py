@@ -173,6 +173,15 @@ def bind_cast(bus,root,calls,node):
             reply.return_dbus_error("org.freedesktop.portal.Error.Failed",str(exc))
     bus.register_object(root,schema.interfaces[0],receive)
 
+    def revoke():
+        # Signal only this private grant, independently of the provider.
+        # Keep its PipeWire node alive to catch use after revocation.
+        assert client and session and calls[-1]=="OpenPipeWireRemote",calls
+        bus.emit_signal(client,session,"org.freedesktop.portal.Session","Closed",V("(a{sv})",({},)))
+        calls.append("Closed")
+
+    return revoke
+
 
 def options(out,observed,snap,wait,settle):
     import cv2
@@ -219,12 +228,12 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         reuse = os.getenv("FLYPIN_WAYLAND_REUSE")=="1"
         if not reuse:
             source = None
-            if name in ("record-monitor","record-gnome-ink"):
+            if name in ("record-monitor","record-gnome-ink","record-revoked","record-revoked-quick"):
                 from PIL import Image
                 from wayland_reuse_input import Source
                 source=Source(Image.new("RGB",(800,500),"lime"))
             node = None if denied else stream(stack,out,wait,settle,source)
-            bind_cast(bus,root,cast,node)
+            revoke=bind_cast(bus,root,cast,node)
         wait(lambda:len(actions)>=2 and origin.is_active(),"F1 binding and GTK foreground")
         assert not Path("env/data/settings.xml").exists(),"unexpected customized profile"
         move(1380,830)
@@ -286,6 +295,13 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
+                if name in ("record-revoked","record-revoked-quick"):
+                    from wayland_record_revoked import check_revoked
+                    detail=check_revoked(name.endswith("-quick"),source,out,bus,root,cast,revoke,
+                                         cx,cy,move,click,wait,settle,snap,observed)
+                    assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
+                    assert actions==["CreateSession","BindShortcuts","F1"],actions
+                    return detail
                 if name in ("record-monitor","record-gnome-ink"):
                     from wayland_monitor_input import check_monitor
                     detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,

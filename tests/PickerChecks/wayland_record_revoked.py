@@ -1,0 +1,115 @@
+"""F09-15: revoke only the Weston test seat's generated monitor grant."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess as sp
+
+import numpy as np
+from PIL import Image
+
+from wayland_ink_input import locate,save_portal
+
+
+def verify(out,movie,expected):
+    path=shutil.copy2(movie,out/movie.name)
+    info=json.loads(sp.check_output(["ffprobe","-v","error","-show_entries",
+        "stream=codec_name,width,height","-of","json",path],timeout=8))
+    assert info["streams"]==[{"codec_name":"h264","width":420,"height":166}],info
+    raw=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",path,"-an",
+                         "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
+    # The final row is H.264 padding outside the 420x165 approved crop.
+    frames=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
+    assert len(frames)>=8 and (expected is None or len(frames)==expected),(len(frames),expected)
+    errors=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=(1,2,3))
+    assert errors.max()<=12,("post-revocation pixels",errors.tolist())
+    for index in (0,len(frames)-1):
+        Image.fromarray(frames[index]).save(out/f"revoked-{index}.png")
+    return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
+
+
+def check_revoked(quick,source,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed):
+    assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
+    assert Path.cwd()==Path.home()/"FlyPin" and os.getenv("FLYPIN_WAYLAND_REVOCATION")=="1"
+    movie=Path.home()/("撤回快速.mp4" if quick else "撤回剪辑.mp4")
+    chooser=save_portal(bus,root,movie,quick=quick)
+
+    def lines():
+        seen=[s for s in observed() if s.startswith("revoked ")]
+        assert not any(s.startswith("revoked error ") for s in seen),seen
+        return seen
+
+    def emitted(key):
+        return "revoked "+key in lines()
+
+    def surface(part):
+        move(1430,840)
+        wait(lambda:emitted(part+" ready"),"visible "+part,16)
+        settle(.25)
+        return locate(out,part,"revoked-"+part,snap,settle)
+
+    def press(origin,button,enabled=True):
+        match,=[s.split() for s in lines() if s.startswith("revoked button "+button+" ")]
+        assert match[-1]==f"enabled={enabled}",match
+        click(origin[0]+int(match[3]),origin[1]+int(match[4]))
+        if enabled:
+            wait(lambda:emitted("clicked "+button),"physical "+button)
+        else:
+            settle(.28)
+            assert not emitted("clicked "+button),button
+
+    assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
+    if quick:
+        click(cx,cy-52)
+    click(cx+143,cy)
+    move(1380,830)
+    wait(lambda:any(s.startswith("revoked running ") for s in lines()),"active hidden recording",20)
+    assert observed().count("options start clicked")==1 and not movie.exists()
+    assert chooser==(["SaveFile"] if quick else []),chooser
+    settle(1.55)
+    directory=Path.home() if quick else Path("env/temp")
+    session,=directory.glob(".FlyPin-*")
+    assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
+    # The stream is intentionally still producing frames. Session.Closed,
+    # not EOF, the pause shortcut or a closed provider, must end the take.
+    revoke()
+    bus.flush_sync(None)
+    source.update(Image.new("RGB",source.size,"magenta"))
+    wait(lambda:source.sent>0,"provider produced post-revocation color")
+    expected=None
+    if quick:
+        notice=surface("notice")
+        assert movie.is_file() and not emitted("editor ready")
+        press(notice,"ok")
+        wait(lambda:emitted("notice closed"),"quick notice dismissed")
+        result="quick MP4 + visible revocation notice acknowledged"
+    else:
+        bar=surface("controller")
+        assert emitted("status 共享已结束，可停止并剪辑已录片段。")
+        clip,=session.glob("*.mkv")
+        expected=int(re.fullmatch(r"clip-000000-(\d{10})\.mkv",clip.name).group(1))
+        assert expected>=8 and not chooser and not movie.exists()
+        stamp=clip.stat()
+        for button in ("resume","restart"):
+            press(bar,button,False)
+        press(bar,"discard")
+        confirm=surface("confirm")
+        press(confirm,"cancel")
+        wait(lambda:emitted("confirm closed"),"discard cancelled")
+        move(1430,840)
+        settle(.3)
+        again=locate(out,"controller","revoked-restored",snap,settle)
+        assert list(session.glob("*.mkv"))==[clip] and clip.stat().st_size==stamp.st_size
+        assert clip.stat().st_mtime_ns==stamp.st_mtime_ns and not chooser and not movie.exists()
+        assert sum(s.startswith("revoked running ") for s in lines())==1
+        press(again,"stop")
+        editor=surface("editor")
+        assert not movie.exists() and not chooser
+        press(editor,"export")
+        wait(lambda:emitted("editor closed"),"recording exported from editor",22)
+        result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
+    wait(lambda:emitted("controller closed") and "Close" in cast and movie.exists() and not session.exists(),
+         "recording session released",15)
+    assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
+    return f"F09-15 private Weston Session.Closed during capture, {result}, {verify(out,movie,expected)}, grant released"

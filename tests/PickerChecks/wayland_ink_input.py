@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 
-def save_portal(bus,root,destination):
+def save_portal(bus,root,destination,*,quick=True):
     from gi.repository import Gio,GLib
     schema = Gio.DBusNodeInfo.new_for_xml("""<node>
     <interface name="org.freedesktop.portal.FileChooser">
@@ -23,8 +23,12 @@ def save_portal(bus,root,destination):
     def receive(conn,sender,path,interface,method,args,reply):
         try:
             _,title,options = args.unpack()
-            assert method=="SaveFile" and not calls and title=="保存快速 MP4",title
-            assert options["current_name"].endswith(".mp4") and not destination.exists()
+            assert method=="SaveFile" and not calls and title==("保存快速 MP4" if quick else "导出录屏"),title
+            if quick:
+                assert options["current_name"].endswith(".mp4")
+            else:
+                assert options["current_name"].startswith("录屏-") and len(options["filters"])==3,options
+            assert not destination.exists()
             calls.append(method)
             request = root+"/request/"+sender[1:].replace(".","_")+"/"+options["handle_token"]
             reply.return_value(GLib.Variant("(o)",(request,)))

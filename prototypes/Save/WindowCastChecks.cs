@@ -144,34 +144,34 @@ public partial class SaveWindow
             await Find("关闭麦克风");
             await Task.Delay(1600);
         }
-        if (interrupt) File.WriteAllText(Path.Combine(folder, "stop"), "");
-        else
-        {
-            if (resize)
-            {
-                var bar = desktop.Windows.Single(w => w.Title == "FlyPin · 录屏");
-                test!.Changed = true;
-                var retry = await Find("继续");
-                if (!bar.IsVisible || !bar.GetVisualDescendants().OfType<TextBlock>().Any(t =>
-                    t.Name == "recordingStatus" && t.Text?.StartsWith("共享尺寸已改变") == true))
-                    throw new IOException("Resize did not retain the paused controls");
-                Click(retry);
-                if (await Find("继续") != retry || RecordingRecovery.FindAvailable(folder)
-                    is not [{ Complete:2, Pending:0 }])
-                    throw new IOException("Resize lost a clip or started an unconfirmed third clip");
-            }
-            Click(await Find("停止并剪辑"));
-            await CheckRecordingEditor(desktop,capture,folder,limit.Token);
-        }
-        try { await capture.WaitAsync(limit.Token); if (interrupt) throw new IOException("Interruption ignored"); }
-        catch (IOException e) when (interrupt && e.Message.Contains("共享已结束")) { }
-        if (!IsVisible || desktop.Windows.Any(w => w.Title == "FlyPin · 录屏"))
-            throw new IOException("Window recording did not release toolbar");
         if (interrupt)
         {
-            var session = RecordingRecovery.FindAvailable(folder).Single();
-            await RecordingRecovery.Export(session, false).WaitAsync(limit.Token);
+            File.WriteAllText(Path.Combine(folder, "stop"), "");
+            var bar = desktop.Windows.Single(w => w.Title == "FlyPin · 录屏");
+            while (!bar.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                t.Name == "recordingStatus" && t.Text?.StartsWith("共享已结束") == true))
+                await Task.Delay(40,limit.Token);
+            if ((await Find("继续",false)).IsEffectivelyEnabled || (await Find("重录",false)).IsEffectivelyEnabled)
+                throw new IOException("Revoked session can still start recording");
         }
+        if (resize)
+        {
+            var bar = desktop.Windows.Single(w => w.Title == "FlyPin · 录屏");
+            test!.Changed = true;
+            var retry = await Find("继续");
+            if (!bar.IsVisible || !bar.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                t.Name == "recordingStatus" && t.Text?.StartsWith("共享尺寸已改变") == true))
+                throw new IOException("Resize did not retain the paused controls");
+            Click(retry);
+            if (await Find("继续") != retry || RecordingRecovery.FindAvailable(folder)
+                is not [{ Complete:2, Pending:0 }])
+                throw new IOException("Resize lost a clip or started an unconfirmed third clip");
+        }
+        Click(await Find("停止并剪辑"));
+        await CheckRecordingEditor(desktop,capture,folder,limit.Token);
+        await capture.WaitAsync(limit.Token);
+        if (!IsVisible || desktop.Windows.Any(w => w.Title == "FlyPin · 录屏"))
+            throw new IOException("Window recording did not release toolbar");
         if (service && audio > 0)
         {
             await Signal("silent");
@@ -226,11 +226,15 @@ public partial class SaveWindow
     {
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
             throw new IOException("Desktop required");
+        bool retain=revoke && Environment.GetEnvironmentVariable("FLYPIN_SCROLL_RETAIN")=="1";
+        if (retain && (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" || !HasWaylandWindow ||
+            Environment.GetEnvironmentVariable("DISPLAY")!=null || Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="scroll-revoke"))
+            throw new IOException("A private Wayland desktop is required");
         if (!WindowSharing.IsVisible || WindowSharing.IsChecked == true) throw new IOException("Sharing must be opt-in");
         WindowSharing.IsChecked = true;
         var original = source;
         var capture = Capture(select: size => new PixelRect(0, 0, size.Width, size.Height), horizontal: false);
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(retain ? 35 : 15));
         foreach (int offset in new[] { 0, 48, 112, 176, 240 })
         {
             while (true)
@@ -242,23 +246,47 @@ public partial class SaveWindow
                 var controls = bar.GetVisualDescendants().ToArray();
                 if (offset != 0 && !controls.OfType<TextBlock>().Any(t =>
                     t.Text == $"320 × {200 + offset}" && Avalonia.Automation.AutomationProperties.GetHelpText(t) == $"已拼接 {200 + offset} px")) continue;
-                if (revoke || offset == 240)
+                if (revoke && (!retain || offset==112) || offset == 240)
                 {
                     if (revoke)
                     {
                         File.WriteAllText(Path.Combine(folder, "stop"), "");
-                        // Revocation stops reads but retains the document. Explicitly
-                        // cancel to test that no workbench image or archive is replaced.
+                        // In the original case cancel immediately on revocation.
+                        // The retained case waits for a real click after two appends.
                         while (bar.Title != "FlyPin · 长截图已停止" && !capture.IsCompleted)
                             await Task.Delay(40, limit.Token);
                         if (capture.IsCompleted || !controls.OfType<TextBlock>().Any(t => t.Text?.StartsWith("共享已结束") == true) ||
                             !controls.OfType<Button>().Any(b => b.Name == "done" && b.IsEnabled))
                             throw new IOException("No retained scroll result after revocation");
                     }
-                    controls.OfType<Button>().Single(b => b.Name == (revoke ? "closeLong" : "done"))
-                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (retain)
+                    {
+                        await Task.Delay(300,limit.Token);
+                        var current=bar.GetVisualDescendants().OfType<Control>().ToArray();
+                        T Field<T>(string name) where T:Control=>current.OfType<T>().Single(c=>c.Name==name);
+                        var done=Field<Button>("done");
+                        var message=Field<TextBlock>("progress");
+                        if (!bar.IsVisible || !message.IsEffectivelyVisible ||
+                            message.Text!="共享已结束 · 已保留 312 px，可保存或完成" ||
+                            Field<TextBlock>("dimensions").Text!="320 × 312" ||
+                            Field<CheckBox>("auto").IsVisible || Field<Button>("restart").IsEffectivelyEnabled ||
+                            Field<ComboBox>("direction").IsEffectivelyEnabled ||
+                            current.OfType<Button>().Any(b=>b.Content is "下一帧" && b.IsVisible) ||
+                            !Field<Button>("saveLong").IsEffectivelyEnabled || !done.IsEffectivelyEnabled)
+                            throw new IOException("Retained command state incorrect "+message.Text);
+                        var at=done.TranslatePoint(new Point(done.Bounds.Width/2,done.Bounds.Height/2),bar)!.Value;
+                        done.Click+=(_,_)=>File.WriteAllText(Path.Combine(folder,"clicked"),"done");
+                        using var surface=new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(bar.ClientSize,1),new Vector(96,96));
+                        surface.Render(bar);
+                        surface.Save(Path.Combine(folder,"bar.png"),new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+                        File.WriteAllText(Path.Combine(folder,"ready"),$"{Math.Round(at.X)} {Math.Round(at.Y)}");
+                    }
+                    else controls.OfType<Button>().Single(b => b.Name == (revoke ? "closeLong" : "done"))
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await capture.WaitAsync(limit.Token);
-                    if (revoke && source != original) throw new IOException("Revoked scroll replaced editor content");
+                    if (revoke && !retain && source != original) throw new IOException("Revoked scroll replaced editor content");
+                    if (retain && (source == original || source is not { Width:320,Height:312 }))
+                        throw new IOException("Retained capture not restored in editor");
                     if (!IsVisible || desktop.Windows.Contains(bar)) throw new IOException("Editor not restored");
                     Folder.Text = folder;
                     Stem.Text = "scroll";

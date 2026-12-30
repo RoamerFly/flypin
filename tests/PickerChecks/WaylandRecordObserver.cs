@@ -26,6 +26,12 @@ internal sealed partial class RegionPicker
         if (picker == null)
         {
             Log($"other-window {window.GetType().Name} {window.Title}");
+            if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REVOCATION")=="1")
+            {
+                if (window.Title is "FlyPin · 录屏" or "FlyPin · 快速 MP4" or "退出录屏" or "剪辑录屏" or "快速 MP4")
+                    _ = ObserveRevocation(window);
+                return;
+            }
             if (window.Title=="FlyPin · 快速 MP4" && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR")=="1")
                 _ = ObserveSharedMonitor(window);
             else if (window is RecordingInkBoard && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")
@@ -116,6 +122,89 @@ internal sealed partial class RegionPicker
             };
         }
         catch (Exception e) { Log($"workbench error {e.Message}"); }
+    }
+
+    private static readonly HashSet<Window> RevocationWindows = [];
+    private static async Task ObserveRevocation(Window window)
+    {
+        if (!RevocationWindows.Add(window)) return;
+        string part=window.Title switch {
+            "退出录屏"=>"confirm", "剪辑录屏"=>"editor", "快速 MP4"=>"notice", _=>"controller"
+        };
+        bool closed=false;
+        window.Closed+=(_,_)=>{ closed=true; Log($"revoked {part} closed"); };
+        try
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
+                { MainWindow: SaveWindow owner }) throw new IOException("Missing controller owner");
+            string previous="";
+            for (int i=0;i<800 && !closed;i++)
+            {
+                await Task.Delay(70);
+                if (closed) return;
+                var controls=window.GetVisualDescendants().OfType<Control>().ToArray();
+                string state=controls.OfType<TextBlock>().FirstOrDefault(t=>t.Name=="recordingStatus")?.Text??"";
+                if (part=="controller" && !window.IsVisible && owner.PauseSharedScreen!=null &&
+                    state.StartsWith("录制中",StringComparison.Ordinal))
+                {
+                    if (previous!="running") Log("revoked running "+state);
+                    previous="running";
+                    continue;
+                }
+                if (!window.IsVisible || window.ClientSize.Width<=0 || !window.IsEnabled) continue;
+                var buttons=controls.OfType<Button>().Where(b=>b.IsEffectivelyVisible).ToArray();
+                bool HasText(string expected)=>controls.OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible && t.Text==expected);
+                Button Caption(string text)=>buttons.Single(b=>b.Content as string==text);
+                void ButtonState(string key,Button button,bool enabled=true)
+                {
+                    if (button.IsEffectivelyEnabled!=enabled || button.Bounds.Width<=0 || button.Bounds.Height<=0)
+                        throw new IOException($"Unexpected {key}, enabled={button.IsEffectivelyEnabled}");
+                    var p=button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),window)!.Value;
+                    Log($"revoked button {key} {Math.Round(p.X)} {Math.Round(p.Y)} enabled={enabled}");
+                    button.AddHandler(Button.ClickEvent,(_,_)=>Log("revoked clicked "+key),RoutingStrategies.Bubble,true);
+                }
+                if (part=="controller")
+                {
+                    if (previous!="running" || !state.StartsWith("共享已结束",StringComparison.Ordinal) ||
+                        buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled)) continue;
+                    if (state!="共享已结束，可停止并剪辑已录片段。" || !HasText(state) || owner.PauseSharedScreen!=null ||
+                        window.ClientSize!=new Size(446,192) || !window.Topmost ||
+                        buttons.Count(b=>b.IsEffectivelyEnabled)!=2)
+                        throw new IOException($"Unexpected end state: {state}, active="+
+                            string.Join(',',buttons.Where(b=>b.IsEffectivelyEnabled).Select(b=>b.Content)));
+                    ButtonState("resume",buttons.Single(b=>b.Name=="pause"),false);
+                    ButtonState("restart",buttons.Single(b=>b.Name=="restart"),false);
+                    ButtonState("stop",Caption("停止并剪辑"));
+                    ButtonState("discard",Caption("×"));
+                    Log("revoked status "+state);
+                }
+                else if (part=="editor")
+                {
+                    if (!controls.OfType<Image>().Any(b=>b.Name=="framePreview" && b.IsEffectivelyVisible && b.Source!=null))
+                        continue;
+                    ButtonState("export",Caption("导出文件…"));
+                }
+                else if (part=="confirm")
+                {
+                    if (!HasText("放弃本次录制及所有片段？") || !Caption("放弃录制").IsEffectivelyEnabled)
+                        throw new IOException("Missing explicit discard confirmation");
+                    ButtonState("cancel",Caption("取消"));
+                }
+                else
+                {
+                    if (!HasText("共享已结束。已保存仍可读取的画面和声音。"))
+                        throw new IOException("Missing quick export notice");
+                    ButtonState("ok",Caption("确定"));
+                }
+                await Task.Delay(200);
+                using var image=new RenderTargetBitmap(PixelSize.FromSize(window.ClientSize,1),new Vector(96,96));
+                image.Render(window);
+                image.Save(Path.Combine(AppContext.BaseDirectory,$"ink-{part}.png"),new PngBitmapEncoderOptions());
+                Log($"revoked {part} ready");
+                return;
+            }
+        }
+        catch (Exception e) { Log($"revoked error {part} {e.Message}"); }
     }
 
     private static readonly HashSet<Window> MonitorControllers = [];
