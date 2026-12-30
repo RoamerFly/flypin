@@ -143,22 +143,46 @@ internal sealed partial class WindowCast : IRecordingCast
         finally { if (!opened) await cast.DisposeAsync(); }
     }
 
-    private async Task<bool> WantsScrollCursor(CancellationToken cancel)
+    internal static bool WantsStillPointer()
     {
-        try
+        try { return RegionToolbarSettings.Read(Portable.Data).IncludeCursor && PortalMonitor.SupportsStill; }
+        catch (Exception) { return false; } // A damaged setting must not prompt for screen sharing.
+    }
+
+    // A single-display still uses one short-lived grant. Falling back to
+    // Screenshot is allowed only before any permission request is made.
+    internal static async Task<SKBitmap?> CaptureStill(CancellationToken cancel, Action<PortalCursor?> sample)
+    {
+        await using var cast = new WindowCast();
+        await cast.connection.ConnectAsync().AsTask().WaitAsync(cancel);
+        if (!await cast.CanReadCursor(still:true,cancel))
+            return await ScreenshotPortal.Capture(cancel);
+        if (!await cast.Start(cancel, null, allowMonitor:true, scroll:false, still:true)) return null;
+        var frame = await cast.Read(true,cancel);
+        sample(cast.monitorReader?.Cursor);
+        return frame;
+    }
+
+    private async Task<bool> CanReadCursor(bool still, CancellationToken cancel)
+    {
+        async Task<uint> ReadFlags(string name)
         {
-            if (!LongCaptureSettings.Read(Portable.Data).LongIncludeCursor || !PortalMonitor.SupportsCursor) return false;
             MessageBuffer query;
             using (var writer = connection.GetMessageWriter())
             {
                 writer.WriteMethodCallHeader(Bus, Root, "org.freedesktop.DBus.Properties", "Get", "ss");
                 writer.WriteString(Cast);
-                writer.WriteString("AvailableCursorModes");
+                writer.WriteString(name);
                 query = writer.CreateMessage();
             }
-            uint modes = await connection.CallMethodAsync(query, static (m,_) =>
+            return await connection.CallMethodAsync(query, static (m,_) =>
                 m.GetBodyReader().ReadVariantValue().GetUInt32()).WaitAsync(TimeSpan.FromMilliseconds(800),cancel);
-            return (modes & 4u) != 0;
+        }
+        try
+        {
+            if (!still && (!LongCaptureSettings.Read(Portable.Data).LongIncludeCursor || !PortalMonitor.SupportsCursor)) return false;
+            return (await ReadFlags("AvailableCursorModes") & 4u) != 0 &&
+                (!still || (await ReadFlags("AvailableSourceTypes") & 1u) != 0);
         }
         catch (Exception) when (!cancel.IsCancellationRequested)
         {
@@ -167,10 +191,10 @@ internal sealed partial class WindowCast : IRecordingCast
         }
     }
 
-    private async Task<bool> Start(CancellationToken cancel, Action? onStart, bool allowMonitor, bool scroll)
+    private async Task<bool> Start(CancellationToken cancel, Action? onStart, bool allowMonitor, bool scroll, bool still = false)
     {
         if (!allowMonitor && !scroll) await Task.Run(PipeWireVideo.Check, cancel);
-        await connection.ConnectAsync().AsTask().WaitAsync(cancel);
+        if (!still) await connection.ConnectAsync().AsTask().WaitAsync(cancel);
         string token = Token();
         var created = await Ask("CreateSession",new() { ["session_handle_token"] = VariantValue.String(token) },cancel);
         if (created == null) return false;
@@ -184,10 +208,10 @@ internal sealed partial class WindowCast : IRecordingCast
         if (requestWheel && await Ask("SelectDevices", new() {
             ["types"] = VariantValue.UInt32(2u) // Pointer only. No persistent grant.
         }, until.Token) == null) return false;
-        bool cursor = scroll && !allowMonitor && await WantsScrollCursor(until.Token);
+        bool cursor = still || (scroll && !allowMonitor && await CanReadCursor(still:false,until.Token));
         if (scroll && !allowMonitor && !cursor) await Task.Run(PipeWireVideo.Check, until.Token);
         var options = new Dictionary<string,VariantValue> {
-            ["types"] = VariantValue.UInt32(allowMonitor ? 3u : 2u), ["multiple"] = VariantValue.Bool(false)
+            ["types"] = VariantValue.UInt32(still ? 1u : allowMonitor ? 3u : 2u), ["multiple"] = VariantValue.Bool(false)
         };
         if (cursor) options["cursor_mode"] = VariantValue.UInt32(4); // Metadata, never embedded in video.
         if (await Ask("SelectSources",options,until.Token) == null) return false;
@@ -202,7 +226,7 @@ internal sealed partial class WindowCast : IRecordingCast
         // Older portals may omit the type. Never assume controls are outside the
         // selected stream when a monitor was offered.
         uint? kind = properties.TryGetValue("source_type", out var type) ? type.GetUInt32() : null;
-        if (kind != null && kind != 2 && !(allowMonitor && kind == 1))
+        if (still ? kind != 1 : kind != null && kind != 2 && !(allowMonitor && kind == 1))
             throw new IOException("共享来源不受支持，请重新选择。");
         if (requestWheel && kind == 2 && started.TryGetValue("devices", out var devices) &&
             (devices.GetUInt32() & 2u) != 0)
@@ -215,7 +239,7 @@ internal sealed partial class WindowCast : IRecordingCast
             await OpenRemote(until.Token);
             try
             {
-                monitorReader = await Task.Run(() => new PortalMonitor(remote!,node,streamSerial,cursor),until.Token);
+                monitorReader = await Task.Run(() => new PortalMonitor(remote!,node,streamSerial,cursor,still),until.Token);
                 return true;
             }
             catch (IOException) { remote?.Dispose(); }

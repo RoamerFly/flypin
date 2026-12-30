@@ -680,7 +680,7 @@ internal sealed partial class RegionPicker : Decorator
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
         WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
-        MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null)
+        MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null, PortalCursor? frozenCursor = null)
     {
         if (mediaPrompt != null && initial == null && reframeRecording == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -748,7 +748,7 @@ internal sealed partial class RegionPicker : Decorator
                 : DesktopCapture.Displays(host.Screens,false).Areas.Select(m =>
                     new PixelRect(m.X-origin.X,m.Y-origin.Y,m.Width,m.Height)).ToArray();
         using var foreground = keepFocus ? new FullscreenFocus(host,passive => picker.PreserveSourceFocus(passive)) : null;
-        using var refresh = new FrameRefresh(host,picker,desktop,refreshed,revoked);
+        using var refresh = new FrameRefresh(host,picker,desktop,refreshed,revoked,frozenCursor);
         HistoryBrowser? pages = null;
         using var browserLifetime = pages = action != null && layers != null && mediaPrompt == null
             ? new HistoryBrowser(host,picker,Display,revoked) : null;
@@ -931,7 +931,7 @@ internal sealed partial class RegionPicker : Decorator
             }
             if (picker.Browsing && e.Key == Key.R && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
                 pages!.Leave();
-            if (e.Key == Key.OemTilde && !DesktopCapture.UsesPortal && picker.frameControls != null && e.KeyModifiers == KeyModifiers.None)
+            if (e.Key == Key.OemTilde && picker.frameControls?.CanToggleCursor == true && e.KeyModifiers == KeyModifiers.None)
             {
                 refresh.ToggleCursor();
                 e.Handled = true;

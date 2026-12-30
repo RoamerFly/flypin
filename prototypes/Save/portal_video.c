@@ -17,7 +17,7 @@ struct capture {
     struct spa_video_info_raw format;
     uint8_t *latest;
     int width, height;
-    bool started, failed, rgb, cursor;
+    bool started, failed, rgb, cursor, first_only;
     struct cursor_cache sprite;
     uint32_t pixel_bytes;
 };
@@ -91,6 +91,9 @@ static void process(void *data) {
     struct spa_buffer *buf = pw->buffer;
     uint32_t w = c->format.size.width, h = c->format.size.height;
     if (c->failed || !w || !h) goto done;
+    // For a still image freeze both the very first complete frame and
+    // its pointer before later callbacks can change either one.
+    if (c->first_only && c->latest) goto done;
     struct spa_meta_header *header = spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof *header);
     if (header && (header->flags & SPA_META_HEADER_FLAG_CORRUPTED)) goto done;
     if (c->cursor) {
@@ -155,12 +158,13 @@ void flypin_pw_close(struct capture *c) {
     free(c);
 }
 
-static struct capture *connect_stream(int fd, uint32_t node, uint64_t serial, bool cursor) {
+static struct capture *connect_stream(int fd, uint32_t node, uint64_t serial, bool cursor, bool first_only) {
     if (fd < 0 || node == PW_ID_ANY) return NULL;
     pthread_once(&init, initialize);
     struct capture *c = calloc(1, sizeof *c);
     if (!c) return NULL;
     c->cursor = cursor;
+    c->first_only = first_only;
     if (!(c->loop = pw_thread_loop_new("flypin-portal", NULL))) goto error;
     if (!(c->context = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0))) goto error;
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
@@ -195,13 +199,16 @@ error:
     return NULL;
 }
 
-// Preserve the monitor ABI used by existing packages. Only a shared
-// window with cursor_mode=Metadata negotiates SPA_META_Cursor.
+// Preserve the monitor ABI used by existing packages. Only grants
+// requesting cursor_mode=Metadata negotiate SPA_META_Cursor.
 struct capture *flypin_pw_open(int fd, uint32_t node, uint64_t serial) {
-    return connect_stream(fd, node, serial, false);
+    return connect_stream(fd, node, serial, false, false);
 }
 struct capture *flypin_pw_open_cursor(int fd, uint32_t node, uint64_t serial) {
-    return connect_stream(fd, node, serial, true);
+    return connect_stream(fd, node, serial, true, false);
+}
+struct capture *flypin_pw_open_still(int fd, uint32_t node, uint64_t serial) {
+    return connect_stream(fd, node, serial, true, true);
 }
 
 // Transfer a private copy to the caller. The video and its cursor snapshot

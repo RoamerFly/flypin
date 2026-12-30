@@ -19,7 +19,7 @@ internal sealed class PortalMonitor : IDisposable
     }
     private delegate int TakeCursor(nint capture, out nint pixels, out int width, out int height, out NativeCursor cursor);
     private delegate void Release(nint value);
-    private sealed record Api(Open Connect, Take Next, Release Close, Release Free, Open? ConnectCursor, TakeCursor? NextCursor);
+    private sealed record Api(Open Connect, Take Next, Release Close, Release Free, Open? ConnectCursor, TakeCursor? NextCursor, Open? ConnectStill);
     private static readonly Lazy<Api?> Reader = new(Load);
     private readonly Api api;
     private readonly object gate = new();
@@ -38,7 +38,7 @@ internal sealed class PortalMonitor : IDisposable
             NativeLibrary.TryGetExport(library, "flypin_pw_" + name, out var entry)
                 ? Marshal.GetDelegateForFunctionPointer<T>(entry) : null;
         try { return new(Symbol<Open>("open"), Symbol<Take>("take"), Symbol<Release>("close"), Symbol<Release>("free"),
-            Optional<Open>("open_cursor"),Optional<TakeCursor>("take_cursor")); }
+            Optional<Open>("open_cursor"),Optional<TakeCursor>("take_cursor"),Optional<Open>("open_still")); }
         catch (EntryPointNotFoundException) { NativeLibrary.Free(library); return null; }
     }
 
@@ -46,11 +46,13 @@ internal sealed class PortalMonitor : IDisposable
 
     internal static bool SupportsCursor => Reader.Value is { ConnectCursor:not null, NextCursor:not null };
 
-    internal PortalMonitor(SafeFileHandle remote, uint node, ulong? serial, bool cursor = false)
+    internal static bool SupportsStill => SupportsCursor && Reader.Value?.ConnectStill != null;
+
+    internal PortalMonitor(SafeFileHandle remote, uint node, ulong? serial, bool cursor = false, bool still = false)
     {
         api = Reader.Value!;
         ReadsCursor = cursor && SupportsCursor;
-        var connect = ReadsCursor ? api.ConnectCursor! : api.Connect;
+        var connect = still ? api.ConnectStill! : ReadsCursor ? api.ConnectCursor! : api.Connect;
         capture = connect(remote.DangerousGetHandle().ToInt32(), node, serial ?? 0);
         GC.KeepAlive(remote);
         if (capture == 0) throw new IOException("无法连接共享显示器。");

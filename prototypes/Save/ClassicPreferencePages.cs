@@ -362,6 +362,8 @@ public partial class SaveWindow
             });
             Switch("优先吸附到控件（F2 临时切换）", draft.Guides.CaptureDetectElements, b => draft.Guides = draft.Guides with { CaptureDetectElements = b });
             Switch("截图默认包含鼠标指针", draft.Toolbar.IncludeCursor, b => draft.Toolbar = draft.Toolbar with { IncludeCursor = b });
+            if (DesktopCapture.UsesPortal)
+                Info("单屏时，开启截图指针会请求系统共享显示器。取得首帧即停止共享。桌面不支持时沿用系统截图。");
             Switch("多层截图包含鼠标指针", draft.Guides.NestedCaptureCursor, b => draft.Guides = draft.Guides with { NestedCaptureCursor = b });
             Switch("识字后直接复制", draft.OcrCopy, b => draft.OcrCopy = b);
             Number("历史截图数量（0 关闭）", draft.History, 0, 99999, n => draft.History = n);

@@ -769,7 +769,14 @@ public partial class SaveWindow : Window
                     requestWheel: !record && horizontal.HasValue && allowSharedWheel, scroll: !record && horizontal.HasValue) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
                 if (review != null) await review.CheckWindow(displays, false, timeout.Token);
-                using var frame = cast == null ? await CaptureFrame(area, fixture.HasValue, timeout.Token)
+                bool ordinary = !record && horizontal == null && !copyOnly && review == null
+                    && request?.Direct != true && select == null && fixture == null;
+                PortalCursor? frozenCursor = null;
+                bool still = ordinary && DesktopCapture.UsesPortal && cast == null && plan == null &&
+                    attachment == null && Screens.All.Count == 1 && Screens.All[0].Bounds == area &&
+                    WindowCast.WantsStillPointer();
+                using var frame = still ? await WindowCast.CaptureStill(timeout.Token, value => frozenCursor = value)
+                    : cast == null ? await CaptureFrame(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);
                 if (review != null) await review.CheckWindow(displays, true, timeout.Token);
                 if (frame == null || closed || selection.IsCancellationRequested) return;
@@ -789,8 +796,6 @@ public partial class SaveWindow : Window
                 PinMark[] annotations = [];
                 RegionAction? selectedAction = null;
                 LivePinTarget? snapWindow = null;
-                bool ordinary = !record && horizontal == null && !copyOnly && review == null
-                    && request?.Direct != true && select == null && fixture == null;
                 refreshedFrame?.Dispose();
                 refreshedFrame = null;
                 // A changed image size or a switch to a window share requires
@@ -822,7 +827,7 @@ public partial class SaveWindow : Window
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
-                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus)
+                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus, frozenCursor: frozenCursor)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");

@@ -31,9 +31,10 @@ internal sealed partial class RegionPicker
         private int generation;
         internal bool Busy => live || capture != null;
         internal bool IncludesCursor { get; private set; }
+        internal bool CanToggleCursor => !portal || pointer != null;
 
         internal FrameRefresh(Window host, RegionPicker parent, PixelRect? area,
-            Action<SKBitmap>? refreshed, CancellationToken revoked)
+            Action<SKBitmap>? refreshed, CancellationToken revoked, PortalCursor? frozenCursor = null)
         {
             this.host = host;
             this.parent = parent;
@@ -54,6 +55,8 @@ internal sealed partial class RegionPicker
                         host.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
                         host.Background = Avalonia.Media.Brushes.Transparent;
                         parent.frameControls = this;
+                        pointer = FromGrant(frozenCursor,source);
+                        if (parent.toolbar.IncludeCursor && pointer != null) ToggleCursor();
                     }
                     return;
                 }
@@ -66,6 +69,14 @@ internal sealed partial class RegionPicker
         private bool MatchingOutput(PixelRect desktop) =>
             host.Screens.All.Count == 1 && host.Screens.All[0].Bounds == desktop &&
             parent.selectionSize == desktop.Size;
+
+        private static ScrollPointer? FromGrant(PortalCursor? cursor, SKBitmap frame)
+        {
+            if (cursor?.Sample(new PixelRect(0,0,frame.Width,frame.Height)) is not { } sample) return null;
+            var result = new ScrollPointer(false);
+            result.RememberSample(0,0,frame.Height,sample,cursor.Hotspot);
+            return result;
+        }
 
         private static ScrollPointer? SampleCursor(PixelRect desktop, SKBitmap frame)
         {
@@ -118,7 +129,7 @@ internal sealed partial class RegionPicker
         // backtick key and selection menu change just this captured frame.
         internal void ToggleCursor()
         {
-            if (portal || Busy || disposed || parent.frameControls == null) return;
+            if (!CanToggleCursor || Busy || disposed || parent.frameControls == null) return;
             try { Show(clean ?? source,pointer,!IncludesCursor); }
             catch (Exception ex)
             {
@@ -232,12 +243,14 @@ internal sealed partial class RegionPicker
                 await Task.Delay(100,token);
                 if (disposed || generation != current || !host.IsVisible) return;
                 if (portal && (passingPointer || !host.IsActive || !MatchingOutput(desktop))) return;
+                PortalCursor? frozen = null;
+                using var next =
 #if CLASSIC_NATIVE
-                using var next = ReadTestFrame != null ? await ReadTestFrame(token) :
-                    await DesktopCapture.Grab(desktop,false,token);
-#else
-                using var next = await DesktopCapture.Grab(desktop,false,token);
+                    ReadTestFrame != null ? await ReadTestFrame(token) :
 #endif
+                    portal && pointer != null && WindowCast.WantsStillPointer()
+                        ? await WindowCast.CaptureStill(token, value => frozen = value)
+                    : await DesktopCapture.Grab(desktop,false,token);
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
                 if (portal && (!host.IsActive || !MatchingOutput(desktop) || next == null)) return;
                 if (next == null || next.Width != parent.selectionSize.Width || next.Height != parent.selectionSize.Height)
@@ -252,8 +265,9 @@ internal sealed partial class RegionPicker
                     var controls = parent.targets?.Elements ?? parent.guides.CaptureDetectElements;
                     targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,token,controls,handle),token);
                 }
+                else sample = FromGrant(frozen,pixels);
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
-                Show(pixels,sample,IncludesCursor);
+                Show(pixels,sample,IncludesCursor && (!portal || sample != null));
                 parent.targets?.CancelControls();
                 parent.targets = targets;
                 parent.snapHit = null;
