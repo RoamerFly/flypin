@@ -126,6 +126,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RepairReturnCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)X11CueCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)X11BarCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacBarCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordPensCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacRecordPens.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RepairLinkCase.cs" />

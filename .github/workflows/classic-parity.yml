@@ -649,15 +649,11 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'capture-mac-missing-mic'
+            mac: 'capture-mac-bar-normal capture-mac-bar-full'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'capture-mac-missing-mic'
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: false
-            x11: 'origin-x-bar-normal origin-x-bar-full origin-x-bar-narrow'
+            mac: 'capture-mac-bar-normal capture-mac-bar-full'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -824,7 +820,7 @@ jobs:
             cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
           else
             test ! -e "$here/env/recorder/FlyPin.Capture"
-            if [[ "$MAC_CASES" == *"capture-pauses"* || "$MAC_CASES" == *"capture-origin-mac-"* ]]; then
+            if [[ "$MAC_CASES" == *"capture-pauses"* || "$MAC_CASES" == *"capture-origin-mac-"* || "$MAC_CASES" == *"capture-mac-bar-"* ]]; then
               python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
             else
               install -m 755 tests/PickerChecks/record_stop_frames.py "$here/env/recorder/FlyPin.Capture"
