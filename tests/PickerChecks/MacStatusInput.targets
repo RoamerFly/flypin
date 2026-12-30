@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.MacStatusInput</StartupObject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <!-- Reuse the Mac pointer guards and native source protocol. No frame substitution. -->
+    <Compile Include="$(MSBuildThisFileDirectory)MacFullscreenInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacStatusInput.cs" />
+  </ItemGroup>
+</Project>

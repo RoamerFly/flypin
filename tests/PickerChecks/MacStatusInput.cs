@@ -1,0 +1,290 @@
+#if CLASSIC_NATIVE || FLYPIN_DIAGNOSTICS
+#error Status input requires the resident application, real capture and ordinary startup.
+#endif
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace FlyPin.Desktop;
+
+// F10-05. The only entry to capture is a CGEvent click on the real AppKit
+// button. No F1, ActivateDesktop, TrayIcon.Clicked or synthetic frame provider.
+internal static class MacStatusInput
+{
+    [DllImport("libSystem.dylib")] private static extern uint geteuid();
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        var workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? "";
+        var temp = Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? "";
+        if (!OperatingSystem.IsMacOS() || geteuid() == 0 ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
+            !Path.IsPathFullyQualified(workspace) || !Path.IsPathFullyQualified(temp) ||
+            !AppContext.BaseDirectory.StartsWith(Path.TrimEndingDirectorySeparator(temp) + "/", StringComparison.Ordinal))
+            return 2;
+        if (args is ["--snap-controls"]) return global::Program.Main(args);
+        if (args is not ["status-click", var root, var peer] ||
+            root != Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-status-click") ||
+            Directory.Exists(root) || !File.Exists(peer) ||
+            peer != Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer")) ||
+            !SaveWindow.StatusProfileReady()) return 2;
+        Directory.CreateDirectory(root);
+        try
+        {
+            MacPointer.RequireMacInput();
+            // Wait for Program's real Avalonia setup before asking its UI
+            // dispatcher for the resident window. Do not create a second app.
+            _ = Task.Run(async () =>
+            {
+                while (Application.Current is not global::Program) await Task.Delay(50);
+                Dispatcher.UIThread.Post(() => Observe(root,peer),DispatcherPriority.Background);
+            });
+            return global::Program.Main([]);
+        }
+        catch (Exception error)
+        {
+            File.WriteAllText(Path.Combine(root,"error.txt"),error.ToString());
+            return 1;
+        }
+    }
+
+    private static async void Observe(string root,string peer)
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app)
+            throw new InvalidOperationException();
+        try
+        {
+            if (app.MainWindow is not SaveWindow host || app.ShutdownMode != ShutdownMode.OnExplicitShutdown)
+                throw new IOException("Missing resident window");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
+            using var process = Process.Start(new ProcessStartInfo(peer) {
+                WorkingDirectory = root, UseShellExecute = false, ArgumentList = { "status-click" }
+            }) ?? throw new IOException("No AppKit source");
+            try { await host.TestStatusClick(app,process,root,timeout.Token); }
+            finally { File.WriteAllText(Path.Combine(root,"return"),"done"); }
+            await process.WaitForExitAsync(timeout.Token);
+            if (process.ExitCode != 0 || app.Windows.Any(w => w.IsVisible)) throw new IOException("Incomplete cleanup");
+            File.AppendAllText(Path.Combine(root,"checks.txt"),"PASS\n");
+            app.Shutdown(0);
+        }
+        catch (Exception error)
+        {
+            File.WriteAllText(Path.Combine(root,"error.txt"),error.ToString());
+            Console.Error.WriteLine(error);
+            app.Shutdown(1);
+        }
+    }
+}
+
+public partial class SaveWindow
+{
+    internal static bool StatusProfileReady() =>
+        StartupCatalogAddress.Length == 0 && Portable.Data == Path.Combine(AppContext.BaseDirectory,"env","data") &&
+        (!Directory.Exists(Portable.Data) || !Directory.EnumerateFileSystemEntries(Portable.Data).Any());
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib")] private static extern int statusPoint(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string tip,int bind,out int x,out int y);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib")] private static extern void observeStatusMenu();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib")] private static extern void statusMenuCounts(
+        out int began,out int ended,out int cancelled,int finish);
+
+    internal async Task TestStatusClick(IClassicDesktopStyleApplicationLifetime app, Process peer, string root,
+        CancellationToken stop)
+    {
+        if (!workbench || !canReactivate || IsVisible || capturing || source != null || macTrayClick == null ||
+            tray is not { IsVisible:true, Menu:not null, ToolTipText:{ Length:>0 } tip } icon ||
+            TrayIcon.GetIcons(Application.Current!) is not [var only] || only != icon ||
+            MacPointer.ActiveDisplays() is not [var screen] || screen.Position != default ||
+            screen.Width > 8192 || screen.Height > 8192)
+            throw new IOException("No single resident tray, active channel or suitable screen");
+        string stateFile = Path.Combine(root,"state"), stage = "startup";
+        void Note(string text)
+        {
+            Console.WriteLine($"::notice title=Mac F10-05 status-click::{text}");
+            File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
+        }
+        MacPeer State()
+        {
+            if (peer.HasExited) throw new IOException($"AppKit source exited {peer.ExitCode}");
+            if (File.ReadAllText(stateFile).Split(' ').Select(int.Parse).ToArray() is not
+                [var id,var front,var lost,var down,var up,var wheel,var f6,var esc,var enter,var f1,var x,var y,var r,var b])
+                throw new IOException("Incomplete AppKit state");
+            return new(id,front,lost,down,up,wheel,f6,esc,enter,f1,new PixelRect(x,y,r-x,b-y));
+        }
+        async Task Wait(string label, Func<bool> ready)
+        {
+            stage = label;
+            var timer = Stopwatch.StartNew();
+            while (!ready())
+            {
+                if (peer.HasExited) throw new IOException($"Source exited {peer.ExitCode} at {stage}");
+                if (timer.Elapsed.TotalSeconds > 6) throw new IOException($"Timeout at {stage}");
+                await Task.Delay(35,stop);
+            }
+        }
+        (int,int,int) Menu(bool finish=false)
+        {
+            statusMenuCounts(out int began,out int ended,out int cancelled,finish ? 1 : 0);
+            return (began,ended,cancelled);
+        }
+        await Wait("native source",() => File.Exists(stateFile));
+        await Task.Delay(500,stop);
+        var baseline = State();
+        var safe = baseline.Safe;
+        if (baseline != new MacPeer(baseline.Number,1,0,0,0,0,0,0,0,0,safe) ||
+            baseline.Number <= 0 || !screen.Contains(safe) || safe.Width < 800 || safe.Height < 460)
+            throw new IOException("Unstable source or insufficient content area");
+        var box = new PixelRect(safe.X + 104,safe.Y + 60,520,240);
+        var center = new PixelPoint(box.X + 260,box.Y + 120);
+        var before = MacPointer.FocusGeneration();
+        int owner = 0, opened = 0, down = 0, up = 0, esc = 0;
+        using var windows = Window.WindowOpenedEvent.AddClassHandler<Window>((_,_) => opened++,
+            RoutingStrategies.Direct,true);
+        Window? Selector() => app.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "选择截图区域");
+        PixelPoint PointFor(bool bind=false)
+        {
+            int hit = statusPoint(icon.ToolTipText!,bind ? 1 : 0,out int x,out int y);
+            if (hit is not (1 or 2)) throw new IOException($"Unverified NSStatusBarButton at {stage}, stage code={hit}");
+            owner = hit;
+            return new(x,y);
+        }
+        async Task Click(bool right)
+        {
+            stage = right ? "right click" : "left click";
+            var point = PointFor();
+            void Guard()
+            {
+                stop.ThrowIfCancellationRequested();
+                if (tray != icon || icon.ToolTipText != tip || !icon.IsVisible || capturing ||
+                    app.Windows.Any(w => w.IsVisible) || State() != baseline ||
+                    !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center) || point != PointFor())
+                    throw new IOException("Unsafe tray target before " + stage);
+            }
+            MacPointer.MacFocusMouse(5,point,Guard);
+            await Task.Delay(160,stop);
+            Note($"resident status button, {stage} at {point}, system hit={(owner == 1 ? "window" : "own AX role")}");
+            // Queue the pair together, before AppKit starts a nested menu loop.
+            if (right) MacPointer.StatusRightClick(point,Guard);
+            else
+            {
+                MacPointer.MacFocusMouse(1,point,Guard);
+                MacPointer.MacFocusMouse(2,point,Guard);
+            }
+        }
+        stage = "binding";
+        try
+        {
+            icon.ToolTipText = "FlyPin-" + Guid.NewGuid().ToString("N");
+            PointFor(true);
+        }
+        finally { icon.ToolTipText = tip; }
+        PointFor();
+        observeStatusMenu();
+        try
+        {
+            await Click(false);
+            await Wait("real capture",() => Menu().Item1 != 0 || Selector() is { IsActive:true } shown &&
+                shown.GetVisualDescendants().OfType<RegionPicker>().Any(p => p.Bounds.Width >= 900) && State().Front == 0);
+            if (Menu() != (0,0,0) || Selector() is not { } window || !capturing || opened != 1)
+                throw new IOException("Left click did not exclusively open a picker");
+            var picker = window.GetVisualDescendants().OfType<RegionPicker>().Single();
+            var expected = picker.StatusPixels(screen,box);
+            window.AddHandler(PointerPressedEvent,(_,_) => down++,RoutingStrategies.Tunnel,true);
+            window.AddHandler(PointerReleasedEvent,(_,_) => up++,RoutingStrategies.Tunnel,true);
+            window.AddHandler(KeyDownEvent,(_,e) => { if (e.Key == Key.Escape) esc++; },RoutingStrategies.Tunnel,true);
+            await Task.Delay(320,stop);
+            var inactive = baseline with { Front=0,Lost=1 };
+            void Guard(PixelPoint point)
+            {
+                stop.ThrowIfCancellationRequested();
+                if (State() != inactive || Selector() != window || !safe.Contains(point) ||
+                    !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,window,point))
+                    throw new IOException("Unsafe picker input target at " + stage);
+            }
+            void Mouse(uint type,PixelPoint point) => MacPointer.MacFocusMouse(type,point,() => Guard(point));
+            stage = "drag";
+            var end = new PixelPoint(box.Right,box.Bottom);
+            Mouse(5,box.Position);
+            await Task.Delay(130,stop);
+            Mouse(1,box.Position);
+            try
+            {
+                await Task.Delay(90,stop);
+                Mouse(6,center);
+                await Task.Delay(90,stop);
+                Mouse(6,end);
+                await Task.Delay(100,stop);
+            }
+            finally { Mouse(2,end); }
+            await Task.Delay(420,stop);
+            Guard(center);
+            if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
+                MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
+            Note($"real screencapture matched source, picker drag {expected}, down/up=1/1, retained toolbar visible, source {State().Counts}");
+            stage = "Esc";
+            MacPointer.MacFocusKey(53,() => Guard(center));
+            baseline = inactive with { Front=1 };
+            await Wait("Esc returning to original key window",() => !capturing && !app.Windows.Any(w => w.IsVisible) &&
+                State() == baseline && MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center));
+            if (esc != 1 || opened != 1 || source != null || Menu() != (0,0,0) || MacPointer.FocusGeneration() != before)
+                throw new IOException("Cancel did not leave a clean resident session");
+            Note($"single Esc returned to original app and key window, unchanged clipboard, source {State().Counts}");
+            await Task.Delay(480,stop);
+            await Click(true);
+            await Wait("native menu open and cancel",() => Menu() == (1,1,1));
+            await Task.Delay(300,stop);
+            if (opened != 1 || capturing || source != null || State() != baseline || Menu() != (1,1,1) ||
+                !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center) || MacPointer.FocusGeneration() != before)
+                throw new IOException("Right click affected the session");
+            Note("right click opened FlyPin NSMenu once, AppKit cancelTracking and tracking end, no picker or clipboard change");
+        }
+        finally
+        {
+            var counts = Menu(true);
+            Note($"stage={stage}, windows={opened}, capturing={capturing}, menu={counts}, down/up={down}/{up}, Esc={esc}, " +
+                $"foreground={MacPointer.MacFocusOwner(peer.Id)}" + (peer.HasExited ? "" : " " + State().Counts));
+            pendingSelection?.Cancel();
+            Selector()?.Close();
+        }
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal PixelRect StatusPixels(PixelRect screen,PixelRect box)
+    {
+        var scale = selectionSize.Width / screen.Width;
+        if (scale is not (1 or 2) || selectionSize.Width != screen.Width*scale ||
+            selectionSize.Height != screen.Height*scale || snapPixels == null) throw new IOException("Unexpected picker frame");
+        // Sample only the test window's known sRGB color. Never save the frame.
+        var color = snapPixels.GetPixel((box.X + box.Width/2)*scale,(box.Y + box.Height/2)*scale);
+        if (Math.Abs(color.Red-46) > 32 || Math.Abs(color.Green-184) > 32 || Math.Abs(color.Blue-145) > 32)
+            throw new IOException("Source marker absent from real capture");
+        return new(box.X*scale,box.Y*scale,box.Width*scale,box.Height*scale);
+    }
+    internal bool StatusToolbar(PixelRect expected) => MacRetained(expected,false) && toolbarOnRelease &&
+        Child is { IsEffectivelyVisible:true, Bounds.Width:>0, Bounds.Height:>0 };
+}
+
+internal static partial class MacPointer
+{
+    internal static void StatusRightClick(PixelPoint point,Action guard)
+    {
+        foreach (uint type in new uint[] { 3,4 })
+        {
+            var evt = CGEventCreateMouseEvent(0,type,new Pair { X=point.X,Y=point.Y },1);
+            if (evt != 0) CGEventSetIntegerValueField(evt,1,1);
+            PostChecked(evt,guard);
+        }
+    }
+}

@@ -60,7 +60,8 @@ int main(int argc, char **argv) {
         NSString *name = [NSString stringWithUTF8String:argv[1]];
         BOOL leave = [name isEqual:@"fullscreen-exit"];
         BOOL full = leave || [name isEqual:@"fullscreen"];
-        if (!full && ![name isEqual:@"maximized"]) return 2;
+        BOOL status = [name isEqual:@"status-click"];
+        if (!full && !status && ![name isEqual:@"maximized"]) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSScreen *screen = NSScreen.mainScreen;
@@ -75,15 +76,18 @@ int main(int argc, char **argv) {
             styleMask:style backing:NSBackingStoreBuffered defer:NO];
         window.title = @"FlyPin focus source";
         window.hasShadow = NO;
-        window.backgroundColor = NSColor.systemTealColor;
+        window.backgroundColor = status
+            ? [NSColor colorWithSRGBRed:0.18 green:0.72 blue:0.57 alpha:1] : NSColor.systemTealColor;
         EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
         calibrationKeyCode = full ? kVK_Escape : kVK_F1;
         EventHotKeyID control = { 'FCal', calibrationKeyCode };
-        EventHandlerRef handler;
+        EventHandlerRef handler = NULL;
         __block EventHotKeyRef hotkey;
-        if (InstallApplicationEventHandler(observeControl, 1, &spec, NULL, &handler) != noErr ||
-            RegisterEventHotKey(calibrationKeyCode, 0, control, GetApplicationEventTarget(), 0, &hotkey) != noErr) return 6;
-        __block BOOL calibrating = YES;
+        // The normal resident app already owns its shortcuts. A status item
+        // click neither needs calibration nor has an F1 fallback.
+        if (!status && (InstallApplicationEventHandler(observeControl, 1, &spec, NULL, &handler) != noErr ||
+            RegisterEventHotKey(calibrationKeyCode, 0, control, GetApplicationEventTarget(), 0, &hotkey) != noErr)) return 6;
+        __block BOOL calibrating = !status;
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];

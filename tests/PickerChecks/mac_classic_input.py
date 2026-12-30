@@ -21,7 +21,8 @@ def main(rid, *requested):
         raise SystemExit("Native GitHub-hosted Mac required")
     cases = requested or CASES
     focus = set(cases) <= set(FOCUS_CASES)
-    if len(cases) != len(set(cases)) or not (focus or set(cases) <= set(CASES)):
+    status = cases == ("status-click",)  # Real resident entry point and real desktop frame. Explicit only.
+    if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
     os.chdir(root)
@@ -61,7 +62,9 @@ def main(rid, *requested):
             delivery = work / "SelectionDelivery.cs"
             delivery.write_text("#define CLASSIC_NATIVE\n" + source, encoding="utf-8")
             options.append(f"-p:MacFixtureDelivery={delivery}")
-        peer_options = ["-framework", "Carbon"] if focus else []
+        if status:
+            peer_source, targets = "mac_fullscreen_peer.m", "MacStatusInput.targets"
+        peer_options = ["-framework", "Carbon"] if focus or status else []
         build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
                          "-framework", "AppKit", "-framework", "Foundation",
                          "-framework", "CoreGraphics", "-framework", "QuartzCore", "-framework", "ScreenCaptureKit",
@@ -71,6 +74,11 @@ def main(rid, *requested):
                          f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/{targets}", *options],
               timeout=480)
         target = work / "checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
+        if status:
+            build("Status item observer", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
+                   "-dynamiclib", "-framework", "AppKit", "-framework", "ApplicationServices",
+                   "tests/PickerChecks/mac_status_input.m", "-o", target.parent / "libMacStatusInput.dylib"],
+                  timeout=120)
         if focus:
             build("Local picker observer", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
                    "-dynamiclib", "-framework", "AppKit", "-framework", "Carbon",
