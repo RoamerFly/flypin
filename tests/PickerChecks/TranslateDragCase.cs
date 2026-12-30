@@ -44,7 +44,11 @@ public partial class SaveWindow
     internal async Task CheckTranslateDrag(IClassicDesktopStyleApplicationLifetime app)
     {
         var platform=ProfileTestDesktop.RequireProfileDesktop();
-        if (platform=="wayland") throw new IOException("Use the Wayland compositor driver");
+        if (platform=="wayland" && (Environment.GetEnvironmentVariable("HOME") is not { } home ||
+            !Path.GetFileName(home).StartsWith("flypin-translate-") ||
+            Path.GetDirectoryName(home)!=Environment.GetEnvironmentVariable("RUNNER_TEMP") ||
+            Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR")!=home || !HasWaylandWindow))
+            throw new IOException("Use the private Wayland compositor driver");
         if (app.MainWindow!=this || !workbench || IsVisible || canReactivate || capturing || tray!=null ||
             registered.Count!=0 || pins.Count!=0 || source!=null || testCaptureSource!=null ||
             testCaptureOutput!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
@@ -64,6 +68,30 @@ public partial class SaveWindow
         {
             await InkUndoCase.Until(()=>button.IsEffectivelyVisible && button.IsEffectivelyEnabled &&
                 button.Bounds.Width>0 && button.Bounds.Height>0,"visible "+button.Tag,token);
+            if (platform=="wayland")
+            {
+                var clientPoint=button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),window)
+                    ?? throw new IOException("Detached translation command");
+                await TranslationInput.Wayland(window,window.Title=="截图翻译" ? "cancel" : "translate",clientPoint,token);
+                return;
+            }
+            if (OperatingSystem.IsMacOS())
+            {
+                // AppKit can finish mapping the first screen-sized window
+                // several layout passes after the toolbar becomes visible.
+                PixelPoint? previous=null;
+                int stable=0;
+                for (int i=0;i<55 && stable<4;i++)
+                {
+                    await Task.Delay(70,token);
+                    var point=button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
+                    bool ready=window.IsActive && window.IsVisible && button.IsEffectivelyVisible &&
+                        button.IsEffectivelyEnabled && button.Bounds.Width>0;
+                    stable=ready && point==previous ? stable+1 : 0;
+                    previous=point;
+                }
+                Check(stable==4,$"F08-01 AppKit {window.Title} mapped active={window.IsActive} button={previous}");
+            }
             var at=button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
             if (!OperatingSystem.IsWindows())
             {
@@ -126,6 +154,8 @@ public partial class SaveWindow
                     await handler.Stopped.Task.WaitAsync(token);
                     Check(!progress.IsVisible && !handler.Replied && pins.Count==0,"F08-01 cancel precedes late answer");
                 }
+                else if (platform=="wayland")
+                    await TranslationInput.Wayland(progress,"progress",default,token);
                 handler.Release.TrySetResult();
                 await completion.WaitAsync(token);
                 if (route=="move")
@@ -133,7 +163,11 @@ public partial class SaveWindow
                     var pin=pins.Single();
                     await InkUndoCase.Until(()=>pin.IsVisible && pin.ClientSize.Width>0,"visible translation pin",token);
                     await Task.Delay(100,token);
-                    Check(pin.SessionOwner==this && pin.Topmost && pin.Title=="译文贴图" &&
+                    // Wayland's native title is an opaque per-pin identifier.
+                    // The user-facing name is carried by its tray entry.
+                    bool titled=platform=="wayland" ? pin.Name=="translationPin" && pin.TrayTitle=="译文贴图" &&
+                        pin.Title?.StartsWith("FlyPin 贴图 · ")==true : pin.Title=="译文贴图";
+                    Check(pin.SessionOwner==this && pin.Topmost && titled &&
                         pin.Translation=="Bonjour FlyPin" && !progress.IsVisible && !handler.Stopped.Task.IsCompleted,
                         "F08-01 translated card opens on top with no second command");
                     await pin.CheckTranslatedPosition(selection,token);
@@ -172,9 +206,20 @@ internal sealed partial class PinWindow
     internal async Task CheckTranslatedPosition(PixelRect selection,CancellationToken token)
     {
         var view=(Border)Content!;
-        var origin=this.PointToScreen(default);
         var size=ClientSize;
         double scale=RenderScaling, initialZoom=zoom;
+        if (DesktopCapture.UsesPortal)
+        {
+            // Wayland intentionally does not expose the top-level origin.
+            // Only the external driver measures placement and displacement.
+            Check(SnapshotSize==selection.Size && !locked && TestMoveRequest==null,
+                "F08-01 native 420x186 translation pin with compositor placement");
+            await TranslationInput.Wayland(this,"drag",new Point(size.Width/2,size.Height/2),token);
+            Check(ClientSize==size && zoom==initialZoom && Topmost && IsVisible && !locked,
+                "F08-01 native drag leaves translation pin size, zoom and topmost flag unchanged");
+            return;
+        }
+        var origin=this.PointToScreen(default);
         PixelPoint ImageOrigin()=>view.PointToScreen(default);
         var start=ImageOrigin();
         Check(Math.Abs(start.X-selection.X)<=1 && Math.Abs(start.Y-selection.Y)<=1 && !locked &&
@@ -230,6 +275,30 @@ internal sealed partial class PinWindow
 // native drag can start a nested AppKit loop, so finish it on a worker.
 internal static class TranslationInput
 {
+    // Supply only an application-owned rendering and client-relative target.
+    // The Wayland process has no connection to the outer Xvfb display.
+    internal static async Task Wayland(Window window,string step,Point point,CancellationToken token)
+    {
+        if (!DesktopCapture.UsesPortal || window.RenderScaling!=1 ||
+            window.PlatformImpl?.GetType().Assembly.GetName().Name!="Avalonia.Wayland" ||
+            Environment.GetEnvironmentVariable("DISPLAY")!=null || !window.IsVisible)
+            throw new IOException("Expected a native 1x Wayland test surface");
+        await Snap(window,"reference-"+step);
+        int pressed=0;
+        void Observe(object? _,Avalonia.Input.PointerPressedEventArgs e)=>pressed++;
+        window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent,Observe,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+        try
+        {
+            string request=Path.Combine(Root,"request-"+step);
+            File.WriteAllText(request+".tmp",$"{(int)Math.Round(point.X)} {(int)Math.Round(point.Y)}");
+            File.Move(request+".tmp",request);
+            while (!File.Exists(Path.Combine(Root,"done-"+step))) await Task.Delay(20,token);
+            Check(pressed==(step=="progress" ? 0 : 1),$"F08-01 {step} physical presses={pressed}");
+        }
+        finally { window.RemoveHandler(Avalonia.Input.InputElement.PointerPressedEvent,Observe); }
+    }
+
     private const string CG="/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     [StructLayout(LayoutKind.Sequential)] private struct PointD { public double X,Y; }
     [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source,uint type,PointD at,uint button);
