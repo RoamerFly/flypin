@@ -111,7 +111,13 @@ int statusPinTarget(NSWindow *window, int sourcePID, int number, int x, int y, i
     NSPoint native = NSMakePoint(x,NSMaxY(NSScreen.mainScreen.frame)-y);
     if (!NSPointInRect(native,window.frame) || window.windowNumber <= 0) return -3;
     NSInteger hit = [NSWindow windowNumberAtPoint:native belowWindowWithWindowNumber:0];
-    if (hit != window.windowNumber && !(through && hit == number)) return -4;
+    // Report only the category of a mismatched target. No foreign title
+    // or window number is recorded while a transparent pin is appearing.
+    if (hit != window.windowNumber && !(through && hit == number)) {
+        if (hit == number) return -10;
+        if (hit <= 0) return -11;
+        return [NSApp windowWithWindowNumber:hit] ? -12 : -4;
+    }
     if (through && hit == window.windowNumber &&
         [NSWindow windowNumberAtPoint:native belowWindowWithWindowNumber:hit] != number) return -5;
     // A WindowServer rectangle may cover the whole screen without taking

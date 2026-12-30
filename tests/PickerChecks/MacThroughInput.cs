@@ -112,7 +112,27 @@ public partial class SaveWindow
                     if (e.GetCurrentPoint(pin).Properties.IsLeftButtonPressed) pressed[slot]++;
                 },RoutingStrategies.Tunnel,true);
             }
-            await Task.Delay(450,stop);
+            // Window visibility can precede the first composited frame on
+            // a transparent AppKit surface. Poll only the original centers.
+            // No event is sent until both NSWindow hits and both independent
+            // WindowServer stack checks agree for three consecutive samples.
+            stage="initial pin targets";
+            var ready=Stopwatch.StartNew();
+            int consecutive=0;
+            var samples=new HashSet<(int,int)>();
+            while (consecutive<3)
+            {
+                await Task.Delay(90,stop);
+                Session();
+                var hits=(MacPointer.PinTargetStage(pair[0],peer.Id,baseline.Number,Center(0),false),
+                    MacPointer.PinTargetStage(pair[1],peer.Id,baseline.Number,Center(1),false));
+                samples.Add(hits);
+                consecutive=hits==(1,1) ? consecutive+1 : 0;
+                if (ready.ElapsedMilliseconds>6000)
+                    throw new IOException($"Unstable original AppKit targets {string.Join("/",samples)}, "+
+                        $"last={hits}, -10=source -11=none -12=own -4=other, {Counts()}");
+            }
+            note($"pin targets stable after {ready.ElapsedMilliseconds}ms, samples={string.Join("/",samples)}");
             CheckPair(false,false);
             await Press(0,false);
             await Press(1,false);
@@ -211,10 +231,14 @@ internal static partial class MacPointer
     [DllImport("libMacStatusInput.dylib")] private static extern int statusPinTarget(
         nint window,int sourcePID,int number,int x,int y,int through);
 
-    internal static void CheckPinTarget(Window window,int source,int number,PixelPoint point,bool through)
+    internal static int PinTargetStage(Window window,int source,int number,PixelPoint point,bool through)
     {
         RequireMacInput();
-        int stage=statusPinTarget(NativeWindow(window),source,number,point.X,point.Y,through ? 1 : 0);
+        return statusPinTarget(NativeWindow(window),source,number,point.X,point.Y,through ? 1 : 0);
+    }
+    internal static void CheckPinTarget(Window window,int source,int number,PixelPoint point,bool through)
+    {
+        int stage=PinTargetStage(window,source,number,point,through);
         if (stage!=(through ? 2 : 1))
             throw new IOException($"Unsafe pin target at {point}, code={stage}, through={through} visible={window.IsVisible}");
     }
