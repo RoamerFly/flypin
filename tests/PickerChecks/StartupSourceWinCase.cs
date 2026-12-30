@@ -20,9 +20,13 @@ public partial class SaveWindow
         internal int Reads, Unexpected;
         internal bool Cancelled;
         internal TaskCompletionSource? Pause;
-        internal bool Installed => route is "manual" or "manual-timeout";
-        internal string Asset => $"FlyPin-Desktop-{Version}-Windows-x64-" +
-            (Installed ? "installer.exe" : "portable.zip");
+        private static string Rid => System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+        internal bool Installed => OperatingSystem.IsWindows() && route is ("manual" or "manual-timeout");
+        private string Format => OperatingSystem.IsMacOS() ? "dmg" : OperatingSystem.IsLinux() ? "tar.gz" :
+            Installed ? "nsis" : "zip";
+        internal string Asset => OperatingSystem.IsWindows()
+            ? $"FlyPin-Desktop-{Version}-Windows-x64-" + (Installed ? "installer.exe" : "portable.zip")
+            : $"FlyPin-{Version}-{Rid}.{Format}";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
@@ -45,7 +49,7 @@ public partial class SaveWindow
                 schema = 2, product = "FlyPin", channel = "stable", version = Version,
                 minimumVersion = "0.0.0", notes = "隔离清单 "+Version,
                 packages = new[] { new {
-                    rid = "win-x64", format = Installed ? "nsis" : "zip",
+                    rid = Rid, format = Format,
                     asset = Asset, length = 2048, sha256 = digest, expandedBytes = 2048, treeSha256 = digest
                 } }
             });
@@ -57,16 +61,23 @@ public partial class SaveWindow
 
     internal async Task CheckStartupSourceWin(IClassicDesktopStyleApplicationLifetime app)
     {
-        ProfileTestDesktop.Require();
+        bool windows = OperatingSystem.IsWindows();
+        if (windows) ProfileTestDesktop.Require();
+        else if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+                 Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
+                 Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") is not { Length: > 0 } workspace ||
+                 !Evidence.Root.StartsWith(Path.Combine(workspace,"artifacts","parity")+Path.DirectorySeparatorChar,
+                     StringComparison.Ordinal))
+            throw new IOException("Startup catalog fixtures require a hosted parity directory");
         string[] prior = ["not-found","timeout","versions","manual"];
         string[] all = [..prior,"entry","manual-timeout"];
         var groups = Environment.GetEnvironmentVariable("FLYPIN_STARTUP_SOURCE_WIN")?.Split(',') ?? prior;
         if (groups.Except(all).Any() || groups.Distinct().Count() != groups.Length ||
-            !OperatingSystem.IsWindows() || app.MainWindow != this || !workbench || IsVisible || tray != null ||
+            app.MainWindow != this || !workbench || IsVisible || tray != null ||
             closed || capturing || source != null || canReactivate || registered.Count != 0 || PortableLaunch.Managed ||
             updateCheck || updateSourceFixture != null || ordinaryTestTransport != null || ordinaryTestRoot != null ||
             Portable.Data != Path.Combine(Evidence.Root,"env","data") || Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("F12-08 requires a private Windows workbench and clean ordinary profile");
+            throw new IOException("F12-08 requires a private workbench and clean ordinary profile");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(31));
         using var signer = RSA.Create(2048);
         string original = Portable.Data;
@@ -90,12 +101,12 @@ public partial class SaveWindow
 
         foreach (var group in groups)
         {
-            ProfileTestDesktop.Require();
-            var sample = new RepairSample("startup-"+group,"");
+            if (windows) ProfileTestDesktop.Require();
+            var sample = windows ? new RepairSample("startup-"+group,"") : null;
             using var catalog = new StartupCatalog(group,signer);
-            if (catalog.Installed) File.WriteAllText(sample.PathOf(".flypin-desktop-install"),"test");
+            if (catalog.Installed) File.WriteAllText(sample!.PathOf(".flypin-desktop-install"),"test");
             Portable.Data = Directory.CreateDirectory(Path.Combine(Evidence.Root,group,"env","data")).FullName;
-            ordinaryTestRoot = sample.Root;
+            ordinaryTestRoot = sample?.Root ?? Directory.CreateDirectory(Path.Combine(Evidence.Root,group,"application")).FullName;
             ordinaryTestKey = signer.ExportParameters(false);
             ordinaryTestTransport = catalog;
             try
@@ -187,7 +198,7 @@ public partial class SaveWindow
                     Press(dialog,"重新检查");
                     var retry = await Review(false);
                     Evidence.Check(ReferenceEquals(retry,dialog) && catalog.Reads == 2 && linkedNotice == null,
-                        "F12-08 manual retry in the same dialog received a signed installer offer without replacing startup state");
+                        "F12-08 manual retry in the same dialog received a signed package offer without replacing startup state");
                     await Return(retry,false);
                 }
                 else if (group is "not-found" or "timeout")
@@ -237,7 +248,9 @@ public partial class SaveWindow
                     Evidence.Check(catalog.Reads == 2 && PortableLaunch.ReadSkipped(Portable.Data,"") == catalog.Version,
                         "F12-08 ordinary manual recheck can review a skipped linked version without losing the skip");
                 }
-                Evidence.Check(catalog.Unexpected == 0 && sample.Matches() && !Directory.Exists(sample.PathOf("incoming")) &&
+                bool unchanged = sample != null ? sample.Matches() && !Directory.Exists(sample.PathOf("incoming")) :
+                    !Directory.EnumerateFileSystemEntries(ordinaryTestRoot).Any();
+                Evidence.Check(catalog.Unexpected == 0 && unchanged &&
                     Directory.EnumerateFileSystemEntries(Portable.Data).All(p => Path.GetFileName(p) == "update-skip.txt"),
                     "F12-08 "+group+" isolated catalog only, no transfer, staging or source persistence");
             }
