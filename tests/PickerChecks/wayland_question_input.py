@@ -1,0 +1,273 @@
+"""A local WebKit page and a native FlyPin chat on the driver's private seat."""
+from pathlib import Path
+import re
+
+
+def local_page(window):
+    import gi
+    gi.require_version("WebKit2","4.1")
+    from gi.repository import Gdk, WebKit2
+    web = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+    window.add(web)
+    # Never navigate outside this inline page or load remote resources.
+    web.load_html("""<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>body{margin:0;height:16000px;background:repeating-linear-gradient(#97c1eb 0 100px,#49759a 100px 200px)}</style>
+<h2>FlyPin local WebKit lesson</h2>
+<script>
+let keys=0;
+function update(){document.title='FlyPin-'+Math.round(scrollY)+'-'+keys}
+for(const kind of ['keydown','keyup']) addEventListener(kind,e=>{
+ if(e.key==='Enter'||e.key==='Escape'||e.key==='z') keys++; update()});
+addEventListener('scroll',update); update()</script>""",None)
+
+    def leave(_,event):
+        if event.keyval==Gdk.KEY_F11 and window.is_active():
+            window.unfullscreen()
+            return True
+        return False
+
+    window.connect("key-release-event",leave)
+    return web
+
+
+def run(name,out,window,web,clip,actions,requested,events,released,focus_changes,
+        move,xd,key,wait,settle,snap,picker):
+    import cv2
+    import numpy as np
+    from gi.repository import Gdk
+    cv2.setNumThreads(1)
+    full = name=="question-fullscreen"
+    from_chat = name=="question-chat"
+    log = Path("input-events.txt")
+    details = []
+
+    def note(line):
+        details.append(line)
+        print(line,flush=True)
+        (out/"steps.txt").write_text("\n".join(details)+"\n")
+
+    def lines():
+        return log.read_text().splitlines() if log.exists() else []
+
+    def read(record,**match):
+        latest = next((s for s in reversed(lines()) if s.startswith(record+" ")),"")
+        data = dict(s.split("=",1) for s in latest.split()[1:] if "=" in s)
+        return data if all(data.get(k)==str(v) for k,v in match.items()) else {}
+
+    def chat(**match):
+        return read("question",**match)
+
+    def client(**match):
+        return read("client",**match)
+
+    def point(key):
+        return tuple(map(int,client()[key].split(",")))
+
+    def offset():
+        return int(chat()["offset"])
+
+    def page():
+        state = re.fullmatch(r"FlyPin-(\d+)-(\d+)",web.get_title() or "")
+        assert state and int(state[2])==0,("key leaked to WebKit",web.get_title())
+        return int(state[1])
+
+    def screen_full():
+        return bool(window.get_window().get_state() & Gdk.WindowState.FULLSCREEN)
+
+    def page_active():
+        return window.is_active() and client(active=False)
+
+    def chat_active():
+        return not window.is_active() and client(active=True)
+
+    def click(p):
+        move(*p)
+        settle(.15)
+        xd("mousedown",1,"sleep",".12","mouseup",1)
+        settle(.35)
+
+    def wheel(p,direction):
+        move(*p)
+        settle(.18)
+        xd("click",direction)
+        settle(.45)
+
+    render_number = 0
+
+    def locate(label):
+        # Neither the client nor the GTK source can read desktop coordinates.
+        # Match the actual chat body, away from decorations, on external Xvfb.
+        nonlocal render_number
+        render_number += 1
+        idx = render_number
+        Path("render-chat-"+str(idx)).touch(exist_ok=False)
+        wait(lambda:"rendered "+str(idx) in lines(),"chat render")
+        ref = cv2.imread("chat-"+str(idx)+".png")
+        h,w = ref.shape[:2]
+        assert 385<=w<=550 and 450<=h<=700,(w,h)
+        pad = 18
+        patch = ref[pad:h-pad,pad:w-pad]
+        assert patch.std()>8
+        for _ in range(3):
+            frame = np.asarray(snap(label))[:,:,::-1].copy()
+            _,score,_,(x,y) = cv2.minMaxLoc(cv2.matchTemplate(frame,patch,cv2.TM_CCOEFF_NORMED))
+            actual = frame[y:y+h-2*pad,x:x+w-2*pad]
+            agreement = np.mean(cv2.absdiff(patch,actual).max(axis=2)<=8)
+            if score>.72 and agreement>.76:
+                note(f"{label} chat=({x-pad},{y-pad},{w},{h}) score={score:.2f}/{agreement:.2f}")
+                return (x-pad,y-pad,w,h)
+            settle(.16)
+        note(f"{label} chat not visible score={score:.2f}/{agreement:.2f}")
+        return None
+
+    def target(bounds,field):
+        bx,by = point(field)
+        return bounds[0]+bx,bounds[1]+by
+
+    wait(lambda:actions==["CreateSession","BindShortcuts"] and web.get_title()=="FlyPin-0-0" and
+         screen_full()==full and web.get_allocated_width()>1400 and web.get_allocated_height()>800,
+         "loaded local WebKit and private GlobalShortcuts",12)
+    assert window.is_active() and "Wayland" in Gdk.Display.get_default().__gtype__.name
+    click((152,420))
+    assert web.has_focus() and page()==0
+    marker = "FlyPin offline page"
+    clip.set_text(marker,-1)
+    settle(.25)
+    assert clip.wait_for_text()==marker
+    original = snap("web")
+    focus_changes.clear()
+    Path("open-question").touch(exist_ok=False)
+    wait(lambda:chat(queued=0,draft="same",selecting=False,valid=True) and client(top=True)
+         and offset()>0,"one offline question")
+    settle(.65)
+    initial_passive = chat().get("passive")=="True"
+    initial_focus = bool(page_active()) and False not in focus_changes
+    note(f"WebKit full={full} chat passive={initial_passive} page kept focus={initial_focus}")
+    shown = locate("first")
+    if not full:
+        assert shown, "question not visible over maximized page"
+    side = (1450,555) if not shown or shown[0]+shown[2]<1390 else (108,555)
+
+    def focus_page():
+        if not page_active():
+            click(side)
+        wait(page_active,"page foreground")
+        settle(.28)
+        assert screen_full()==full and web.has_focus()
+
+    if from_chat:
+        click(target(shown,"box"))
+        wait(lambda:chat_active() and chat(focused=True),"native chat draft focus")
+    else:
+        focus_page()
+
+    if name=="question-overlap":
+        # A topmost flag alone is insufficient. The document must now have
+        # keyboard focus and the overlapping chat must still receive its wheel.
+        visible = locate("overlap")
+        before,prior = page(),offset()
+        wheel(target(visible or shown,"view"),4 if visible else 5)
+        note(f"activated WebKit y={before}->{page()} chat offset={prior}->{offset()}")
+        assert page_active() and visible and offset()<prior and page()==before,(
+            "F08-12 chat lost stacking over activated page",bool(visible),before,page(),prior,offset())
+        return "F08-12 visible above active WebKit, chat wheel retained: "+details[-1]
+
+    def check_clipboard(i):
+        if window.is_active():
+            assert clip.wait_for_text()==marker
+        else:
+            wait(chat_active,"chat owns clipboard focus")
+            Path("read-clipboard-"+str(i)).touch(exist_ok=False)
+            wait(lambda:any(s.startswith(f"clipboard {i} ") for s in lines()),"read clipboard")
+            assert f"clipboard {i} True" in lines()
+
+    def shot(i,accept,total):
+        if from_chat:
+            assert chat_active() and chat(focused=True)
+        else:
+            assert page_active()
+        assert screen_full()==full
+        before = page()
+        start = len(picker())
+        chat_at = len(lines())
+        key("F1")
+        wait(lambda:requested==[True]*i and chat(selecting=True) and
+             any(s.startswith("open Avalonia.Wayland ") for s in picker()[start:]),
+             "F1 to native selector",14)
+        settle(.75)
+        opened = [s for s in picker()[start:] if s.startswith("open ")]
+        assert len(opened)==1 and actions.count("F1")==(0 if from_chat else i), (opened,actions)
+        assert (lines()[chat_at:].count("chat-down F1")==1)==from_chat
+        # An actual drag inside the full-screen grant must replace its initial
+        # rectangle. Check the routed toolbar, never set a selection from code.
+        for op in ((144,144),("mousedown",1),(262,236),(384,324),("mouseup",1)):
+            if isinstance(op[0],int):
+                move(*op)
+            else:
+                xd(*op)
+            settle(.16)
+        wait(lambda:"toolbar 144,144,240,180" in picker()[start:],"240x180 question toolbar")
+        snap("selection-"+str(i))
+        key("Return" if accept else "Escape")
+        wait(lambda:picker()[start:].count("closed")==1 and
+             chat(selecting=False,queued=total,draft="same",valid=True) and
+             (accept or client(cancelled=True)),"selection result")
+        settle(.45)
+        if not accept:
+            wait(chat_active if from_chat else page_active,"cancel restored initial owner")
+        if from_chat:
+            wait(lambda:chat_active() and chat(focused=True),"draft regained native focus")
+        assert not any(s in events+released for s in ("Escape","Return","KP_Enter"))
+        assert not any(s in lines()[chat_at:] for s in
+                       ("chat-up Escape","chat-down Escape","chat-up Enter","chat-down Enter"))
+        assert page()==before and screen_full()==full
+        assert picker()[start:].count("press")==picker()[start:].count("release")==1
+        check_clipboard(i)
+        note(f"{'Enter' if accept else 'Esc'} queued={total} page={window.is_active()} "
+             f"draft={chat()['focused']} picker={opened[0]}")
+        snap("returned-"+str(i))
+
+    if not full:
+        shot(1,False,0)
+        shot(2,True,1)
+        assert actions==["CreateSession","BindShortcuts"]+([] if from_chat else ["F1","F1"])
+        return ("F08-14 "+name+" Esc returned focus, Enter queued one 240x180, draft and clipboard retained; "
+                +("local F1" if from_chat else "private F1 portal")+"; private Screenshot")
+
+    chat_wheels = 0
+    for i in (1,2):
+        focus_page()
+        shot(i,True,i)
+        wait(lambda:offset()>0,"scrollable conversation")
+        old,prior = page(),offset()
+        wheel(side,5)
+        wait(lambda:page()>old,"WebKit scroll")
+        web_end = page()
+        assert offset()==prior
+        visible = locate("after-page-wheel-"+str(i))
+        if visible:
+            wheel(target(visible,"view"),4)
+            wait(lambda:offset()<prior,"question independently scrolled")
+            assert page()==web_end
+            chat_wheels += 1
+        note(f"web={old}->{web_end} chat={prior}->{offset()} activePage={window.is_active()}")
+    focus_page()
+    lost = focus_changes.count(False)
+    key("F11")
+    wait(lambda:not screen_full(),"leave fullscreen")
+    settle(.6)
+    visible = locate("after-F11")
+    if not visible:
+        key("alt+Tab")
+        settle(.5)
+        visible = locate("after-user-switch")
+    assert visible,"chat still obscured after exiting fullscreen"
+    click(target(visible,"box"))
+    wait(lambda:chat_active() and chat(focused=True),"chat focus after fullscreen")
+    key("z")
+    wait(lambda:chat(draft="edited",valid=True,queued=2),"typing after fullscreen")
+    snap("typed")
+    page()
+    return (f"F08-16 WebKit x2 queued, page wheels=2 chat wheels={chat_wheels} typing restored, "
+            f"passive={initial_passive} initial focus kept={initial_focus} lost={lost}, private portals")

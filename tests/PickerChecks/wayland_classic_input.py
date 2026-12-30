@@ -33,7 +33,9 @@ RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
 NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer","nested-away")
 REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
                      "refresh-missing", "refresh-focus", "refresh-late")
-FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS)
+QUESTION_SCENARIOS = ("question-web","question-chat","question-overlap","question-fullscreen")
+FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
+                   *QUESTION_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
 SIZE = (1600, 1000)
@@ -86,6 +88,9 @@ def run_cases():
                 env.pop(key, None)
             if name in FOCUS_SCENARIOS or name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
+            if name in QUESTION_SCENARIOS:
+                env["FLYPIN_WAYLAND_QUESTION"] = "1"
+                env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
             if name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_NESTED"] = "1"
             if name in RELEASE_SCENARIOS:
@@ -387,6 +392,7 @@ def exercise(name, out, host, win):
     traced = trace_weston(name)
     refreshing = name in REFRESH_SCENARIOS
     nested = name in NESTED_SCENARIOS
+    question = name in QUESTION_SCENARIOS
 
     def mark(message):
         if traced:
@@ -516,7 +522,7 @@ def exercise(name, out, host, win):
             data.mkdir(parents=True,exist_ok=True)
             (data/"settings.xml").write_text(
                 "<Preferences><NestedCaptureCursor>false</NestedCaptureCursor></Preferences>",encoding="utf-8")
-        full = name=="focus-fullscreen"
+        full = name in ("focus-fullscreen","question-fullscreen")
         focus_changes,wheels,released = [],[],[]
         origin.connect("notify::is-active",lambda widget,_: focus_changes.append(widget.is_active()))
         origin.connect("key-release-event",lambda _,e: released.append(Gdk.keyval_name(e.keyval)))
@@ -564,6 +570,10 @@ def exercise(name, out, host, win):
             return True
         panel.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         panel.connect("scroll-event",scroll)
+        if question:
+            import wayland_question_input as browser
+            origin.remove(panel)
+            panel = browser.local_page(origin)
         if full:
             origin.set_decorated(False)
             origin.fullscreen()
@@ -1502,6 +1512,12 @@ def exercise(name, out, host, win):
         mark(f"tray verified pid={expected_pid}")
         settle(.7)
         assert origin.is_active() and not requested
+        if question:
+            detail = browser.run(name,out,origin,panel,clip,actions,requested,events,released,focus_changes,
+                                 lambda px,py:xd("mousemove",x+px,y+py),xd,key,wait,settle,snap,picker_events)
+            (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
+            print(f"::notice title=wayland {name}::MEASURED {detail}")
+            return
         if name in FOCUS_SCENARIOS or nested:
             detail = check_nested() if nested else check_focus()
             (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
@@ -1559,6 +1575,14 @@ def exercise(name, out, host, win):
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
         failure = snap("failure")
+        if question:
+            log = Path("input-events.txt")
+            last = log.read_text().splitlines()[-5:] if log.exists() else []
+            print(f"::error title=wayland {name}::{type(exc).__name__} {str(exc)[:230]} "
+                  f"WebKit={panel.get_title()} GTK={origin.is_active()} changes={focus_changes} "
+                  f"keys={events}/{released} requests={requested} portal={actions} "
+                  f"picker={picker_events()[-9:]} chat={last}")
+            raise
         if nested:
             print(f"::error title=wayland {name}::{str(exc)[:390]} requests={requested} "
                   f"GTK={origin.is_active()} picker={picker_events()[-17:]}")
@@ -1588,6 +1612,10 @@ def exercise(name, out, host, win):
         print(f"::error title=wayland {name}::{str(exc)[:350]}")
         raise
     finally:
+        if question:
+            for log in [Path("input-events.txt"),Path("wayland-input.txt"),*Path().glob("chat-*.png")]:
+                if log.exists():
+                    shutil.copyfile(log,out/log.name)
         if app is not None and app.poll() is None:
             app.terminate()
             app.wait(timeout=5)
