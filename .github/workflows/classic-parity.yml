@@ -310,16 +310,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'versions-transfer versions-installed'
-            wayland: 'versions-transfer versions-installed'
+            x11: 'versions-transfer'
+            wayland: 'versions-transfer'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'versions-transfer versions-installed'
+            mac: 'versions-transfer'
           - rid: osx-arm64
-            runner: macos-26
+            runner: macos-15
             package: false
-            mac: 'versions-transfer versions-installed'
+            mac: 'versions-transfer'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

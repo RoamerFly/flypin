@@ -152,11 +152,12 @@ public partial class SaveWindow
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             bool Shows(string text) => Controls<TextBlock>().Any(t=>t.IsEffectivelyVisible && t.Text?.Contains(text)==true);
             Task Wait(Func<bool> ready,string step) => InkUndoCase.Until(ready,step,deadline.Token);
+            bool Unpublished() => !Directory.EnumerateFiles(parent).Any() && (stage || !Path.Exists(saved));
             async Task Failed(string expected,int checks,int count)
             {
                 await Wait(()=>failures.Count>0 && Find("关闭")!=null,expected);
                 Evidence.Check(failures.Count==1 && failures[0].Contains(expected) && Shows(expected) &&
-                    server.Checks==checks && server.Transfers==count && Intact() && !Directory.EnumerateFiles(parent).Any(),
+                    server.Checks==checks && server.Transfers==count && Intact() && Unpublished() && folders==(stage ? 0 : Math.Min(count, 2)),
                     "F12-10 "+expected+" preserves application, profile and inbox ("+string.Join(',',failures)+")");
                 failures.Clear();
             }
@@ -196,7 +197,7 @@ public partial class SaveWindow
                         "resume and progress at 512 KiB");
                     Click("取消下载");
                     await Wait(()=>Find("重试下载")!=null && Shows("已取消下载"),"cancel");
-                    Evidence.Check(Intact() && !Directory.EnumerateFiles(parent).Any() && failures.Count==0 &&
+                    Evidence.Check(Intact() && Unpublished() && failures.Count==0 && folders==(stage ? 0 : 2) &&
                         server.Transfers==2 && server.Checks==3, "F12-10 cancel after resume keeps previous files");
                     Click("重试下载");
                     await Failed("摘要不符",3,3);
@@ -205,12 +206,13 @@ public partial class SaveWindow
                 await Wait(()=>Find(stage ? "安装并重启" : "打开文件夹")!=null,"complete "+route);
                 Evidence.Check(dialog.AcceptedVersion==null && dialog.ImportedVersion==(stage ? "99.2.1" : null) &&
                     Controls<ProgressBar>().Any(p=>p.IsEffectivelyVisible && p.Value==p.Maximum && p.Value==server.Bytes.Length) &&
-                    folders==(stage ? 0 : 1) && server.Transfers==(transfer ? 4 : 1) && server.Checks==(transfer ? 3 : 1) &&
+                    // Download errors ask for a destination again. An explicit cancel keeps the choice.
+                    folders==(stage ? 0 : transfer ? 3 : 1) && server.Transfers==(transfer ? 4 : 1) && server.Checks==(transfer ? 3 : 1) &&
                     !failures.Any() && Intact() &&
                     File.ReadAllBytes(Path.Combine(saved,"catalog.json")).SequenceEqual(server.Manifest) &&
                     File.ReadAllBytes(Path.Combine(saved,server.Asset)).SequenceEqual(server.Bytes),
                     (transfer ? "F12-10 retry from byte 0 after digest failure" : "F12-11 "+route+" full package only")+
-                    ", 100%, original files unchanged and nothing executed");
+                    ", 100%, original files unchanged and nothing executed"+$" (folder picks={folders}, transfers={server.Transfers})");
                 if (transfer) await Evidence.Snap(dialog,"transfer");
                 Click("关闭");
                 Evidence.Check(!await shown && dialog.AcceptedVersion==null,"No install/restart on close");
