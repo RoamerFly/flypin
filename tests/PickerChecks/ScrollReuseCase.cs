@@ -19,7 +19,7 @@ public partial class SaveWindow
     {
         var desktop=ProfileTestDesktop.RequireProfileDesktop();
         bool windows=OperatingSystem.IsWindows(), portal=desktop=="wayland", x11=desktop=="x11";
-        string[] ids=portal ? ["down","right","cancel"] : ["down","right","moved","lost"];
+        string[] ids=portal ? ["down","right","cancel","adjust","resize"] : ["down","right","moved","lost"];
         var requested=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_REUSE")?.Split(',',StringSplitOptions.TrimEntries) ?? ids;
         if (portal!=DesktopCapture.UsesPortal || portal && !HasWaylandWindow ||
             x11 && Environment.GetEnvironmentVariable(RecordProbeRoot)!=null ||
@@ -116,13 +116,13 @@ public partial class SaveWindow
                 {
                     using var original=Crop();
                     original.Erase(SKColors.Orange);
-                    var saved=new ReviewAnchor(ReviewAnchor.ImageArea(display,pixels),pixels,selection,ReviewAnchor.CurrentBackend);
+                    var originalSize=id=="resize" ? new PixelSize(pixels.Width-100,pixels.Height) : pixels;
+                    var saved=new ReviewAnchor(ReviewAnchor.ImageArea(display,originalSize),originalSize,selection,ReviewAnchor.CurrentBackend);
                     await LegacyReview.Archive(Portable.Data,original,saved,token,note:note);
                     var (items,_)=LegacyReview.Scan(Path.Combine(Portable.Data,"history"),token);
                     await LoadReviewInWorkbench(items.Single(item=>item.Note==note),token);
-                    // A portal screenshot has no reusable global origin. Select
-                    // a distinctly different part of the new frame explicitly.
-                    if (portal) target=across ? new(232,182,418,156) : new(292,160,268,226);
+                    if (id=="resize") target=new(292,160,268,226);
+                    if (id=="adjust") target=selection.WithX(selection.X+1);
                 }
                 else
                 {
@@ -210,8 +210,10 @@ public partial class SaveWindow
                     var host=WindowFor("选择截图区域")!;
                     Check(!IsVisible && !visibleDuringRead && reads==1 && Bar()==null && scrollController==null &&
                         source==before && CurrentReviewAnchor()==anchor && WindowSharing.IsChecked==false,
-                        $"F06-02 {id} Wayland requires a new selection before scrolling, no window share");
-                    ((RegionPicker)host.Content!).ReselectScrollArea(pixels,target,id=="cancel");
+                        $"F06-02 {id} one new Wayland frame, no scroll before confirmation");
+                    var picker=(RegionPicker)host.Content!;
+                    if (id=="resize") picker.ReselectScrollArea(pixels,target,false);
+                    else picker.ConfirmScrollArea(pixels,selection,id);
                     if (id=="cancel")
                     {
                         await Wait(()=>!capturing && IsVisible && !host.IsVisible,"cancelled portal selection");
@@ -236,9 +238,9 @@ public partial class SaveWindow
                     direction.SelectedIndex==(across?1:0) && auto.IsChecked!=true &&
                     dimensions.Text==$"{target.Width} × {target.Height}" && placement && CurrentReviewAnchor()==anchor,
                     $"F06-02 {id} fresh region {actual}, axis={direction.SelectedIndex} size={dimensions.Text} "+
-                    (portal ? $"manual Wayland bar={bar.ClientSize}, reads={reads}, re-selected" :
+                    (portal ? $"manual Wayland bar={bar.ClientSize}, reads={reads}, {id}" :
                     $"bar={bar.Position} expected y={expectedY}, reads={reads}, no re-selection"));
-                bool finish=id=="moved" || portal && across;
+                bool finish=id=="moved" || portal;
                 InkUndoCase.KeyPress(bar,finish?Key.E:Key.Escape);
                 await Wait(()=>!capturing && scrollController==null && !bar.IsVisible,"long session closed");
                 if (finish)
@@ -247,7 +249,7 @@ public partial class SaveWindow
                         image.Width==target.Width && image.Height==target.Height &&
                         image.GetPixel(0,0)==SKColors.Red && image.GetPixel(target.Width-1,target.Height-1)==SKColors.Blue &&
                         image.GetPixel(target.Width/2,target.Height/2)==SKColors.Teal && deliveries==0,
-                        portal ? "F06-02 exact pixels of re-selected portal region reach workbench" :
+                        portal ? "F06-02 new frame red and blue corners and teal center reach workbench" :
                             "F06-02 crop follows the moved native window with exact leading and trailing pixels");
                 }
                 else Check(IsVisible!=trayAvailable && source==before && CurrentReviewAnchor()==anchor &&
@@ -324,6 +326,19 @@ public partial class SaveWindow
 
 internal sealed partial class RegionPicker
 {
+    internal void ConfirmScrollArea(PixelSize pixels,PixelRect initial,string id)
+    {
+        if (!DesktopCapture.UsesPortal || selectionSize!=pixels || confirmPortal || recalled!=initial ||
+            !custom || mediaPrompt==null || regionAction!=null || !IsEffectivelyVisible)
+            throw new IOException($"Missing editable preview for {id}: {recalled} / {initial}");
+        using var input=new InkEditInput(this,p=>new(p.X,p.Y));
+        if (id=="adjust")
+        {
+            input.Keypress(Key.Right);
+            if (recalled!=initial.WithX(initial.X+1)) throw new IOException("No one-pixel adjustment");
+        }
+        input.Keypress(id=="cancel" ? Key.Escape : Key.Enter);
+    }
     internal void ReselectScrollArea(PixelSize pixels,PixelRect target,bool cancel)
     {
         if (!DesktopCapture.UsesPortal || selectionSize!=pixels || confirmPortal || recalled!=null ||

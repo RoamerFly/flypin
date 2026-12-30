@@ -696,7 +696,8 @@ public partial class SaveWindow : Window
     internal async Task Capture(PixelRect? fixture = null, Func<PixelSize, PixelRect?>? select = null,
         TimeSpan? limit = null, bool? horizontal = null, bool record = false, Action<SKBitmap>? attachment = null,
         CancellationToken cancel = default, ReviewCapture? review = null, bool delayed = false, bool copyOnly = false,
-        Action<RegionAction>? completed = null, ReviewAnchor? recordingAnchor = null)
+        Action<RegionAction>? completed = null, ReviewAnchor? recordingAnchor = null,
+        ReviewAnchor? portalScroll = null)
     {
         if (capturing || closed) return;
         selectionOcr?.Cancel();
@@ -790,7 +791,14 @@ public partial class SaveWindow : Window
                     && request?.Direct != true && select == null && fixture == null;
                 refreshedFrame?.Dispose();
                 refreshedFrame = null;
+                // A changed image size or a switch to a window share requires
+                // a fresh selection. Equal sizes still require explicit consent.
+                bool confirmScroll = horizontal.HasValue && DesktopCapture.UsesPortal && cast == null &&
+                    portalScroll is { Backend:"portal", Shape:null, NeedsWindow:false, ActiveWindow:null } &&
+                    portalScroll.Frame == size && portalScroll == CurrentReviewAnchor() &&
+                    portalScroll.Selection.Width >= 2 && portalScroll.Selection.Height >= 2;
                 var region = request?.Direct == true ? initial :
+                    confirmScroll ? await MediaRegionConfirmation.Confirm(frame,size,portalScroll!.Selection,display,picker.Token) :
                     review?.Fixed is { } anchor ? DesktopCapture.UsesPortal
                         ? await RegionPicker.ConfirmPortal(frame,display,anchor,picker.Token)
                         : anchor.Region(size) :

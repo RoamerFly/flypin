@@ -603,7 +603,7 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'ink-x-overlay'
+            wayland: 'reuse-down reuse-right reuse-cancel reuse-adjust reuse-resize'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

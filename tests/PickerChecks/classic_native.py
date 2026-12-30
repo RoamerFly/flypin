@@ -132,7 +132,7 @@ groups_43 = {
 }
 groups_44 = {
     **{"translate-"+mode: ("translate-drag",mode) for mode in ("move","cancel")},
-    **{"reuse-"+mode: ("scroll-reuse",mode) for mode in ("down","right","moved","lost","cancel")},
+    **{"reuse-"+mode: ("scroll-reuse",mode) for mode in ("down","right","moved","lost","cancel","adjust","resize")},
     "legacy-horizontal": ("question-media","legacy-horizontal"),
     "plain-key": ("question-media","plain-key"),
     "plain-click": ("question-media","plain-click"),

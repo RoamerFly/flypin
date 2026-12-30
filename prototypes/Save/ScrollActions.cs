@@ -85,7 +85,7 @@ public partial class SaveWindow
         if (scrollController != null) { scrollController.Recall(); return; }
         if (closed || capturing || !IsEnabled || savingImage || editingInk || pinEditor != null ||
             preparingPin || loadingImage || pinExport || quickBusy || CaptureDialog != null) return;
-        if (CurrentReviewAnchor() is not { Shape:null } anchor || DesktopCapture.UsesPortal)
+        if (CurrentReviewAnchor() is not { Shape:null } anchor)
         {
             ActivateEditor(true,horizontal);
             return;
@@ -99,6 +99,13 @@ public partial class SaveWindow
         }
         try
         {
+            if (DesktopCapture.UsesPortal)
+            {
+                // Portal grants are not stable display references. Offer the
+                // saved rectangle for confirmation only on a fresh screenshot.
+                await Capture(horizontal:horizontal,portalScroll:anchor);
+                return;
+            }
             // StartLongCapture in 1.0.1 leaves the workbench in the tray
             // after Esc. A failed rebind must still show its recovery hint.
             bool useTray = workbench && IsVisible && await CanReturnToTray();
