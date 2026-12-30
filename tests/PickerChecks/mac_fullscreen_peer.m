@@ -52,6 +52,24 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
 }
 @end
 
+// F01-18 uses an independent native scroll view. The backing pages are
+// static. Only the clip-view offset changes while the picker has focus.
+@interface RefreshPages : NSView
+@end
+@implementation RefreshPages
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    NSRect half = self.bounds;
+    half.size.height /= 2;
+    [[NSColor colorWithSRGBRed:0.18 green:0.72 blue:0.57 alpha:1] setFill];
+    [NSBezierPath fillRect:half];
+    half.origin.y += half.size.height;
+    [[NSColor colorWithSRGBRed:0.16 green:0.24 blue:0.80 alpha:1] setFill];
+    [NSBezierPath fillRect:half];
+}
+@end
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
@@ -62,6 +80,7 @@ int main(int argc, char **argv) {
         BOOL full = leave || [name isEqual:@"fullscreen"];
         BOOL conflict = [name isEqual:@"status-conflict"];
         BOOL status = conflict || [name isEqual:@"status-click"];
+        BOOL refresh = status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-refresh"];
         if (!full && !status && ![name isEqual:@"maximized"]) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -92,9 +111,21 @@ int main(int argc, char **argv) {
             RegisterEventHotKey(calibrationKeyCode, 0, control, GetApplicationEventTarget(),
                 conflict ? kEventHotKeyExclusive : 0, &hotkey) != noErr)) return 6;
         __block BOOL calibrating = !status || conflict;
+        __block NSScrollView *scroll;
+        __block NSInteger step = 0;
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];
+            if (refresh) {
+                scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
+                scroll.borderType = NSNoBorder;
+                window.contentView = scroll;
+                NSRect pages = scroll.contentView.bounds;
+                pages.size.height *= 2;
+                scroll.documentView = [[RefreshPages alloc] initWithFrame:pages];
+                [scroll.contentView scrollToPoint:NSZeroPoint];
+                [scroll reflectScrolledClipView:scroll.contentView];
+            }
             if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-copy"]) {
                 // Distinguish a wrong crop, scale or flipped bitmap from
                 // the requested source area without using desktop fixtures.
@@ -133,6 +164,20 @@ int main(int argc, char **argv) {
                 window.f6, window.escapes, window.enters, window.f1, ceil(NSMinX(area)),
                 ceil(NSMaxY(display) - NSMaxY(area)), floor(NSMaxX(area)), floor(NSMaxY(display) - NSMinY(area))];
             if (![state writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(5);
+            if (refresh && scroll && step < 3) {
+                NSString *request = [NSString stringWithFormat:@"scroll-%ld",(long)step + 1];
+                if ([NSFileManager.defaultManager fileExistsAtPath:request]) {
+                    if (front || window.losses != 1) exit(11);
+                    step++;
+                    CGFloat y = (step % 2) * NSHeight(scroll.contentView.bounds);
+                    [scroll.contentView scrollToPoint:NSMakePoint(0,y)];
+                    [scroll reflectScrolledClipView:scroll.contentView];
+                    [scroll displayIfNeeded];
+                    if (NSMinY(scroll.contentView.bounds) != y) exit(12);
+                    if (![request writeToFile:@"scrolled" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+                        exit(5);
+                }
+            }
             if (leave && NSEqualRects(expected, work) &&
                 ![NSFileManager.defaultManager fileExistsAtPath:@"left-fullscreen"] &&
                 ![@"resized" writeToFile:@"left-fullscreen" atomically:YES encoding:NSUTF8StringEncoding error:NULL])

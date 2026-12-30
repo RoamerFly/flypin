@@ -7,5 +7,6 @@
     <!-- Reuse the Mac pointer guards and native source protocol. No frame substitution. -->
     <Compile Include="$(MSBuildThisFileDirectory)MacFullscreenInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacStatusInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacRefreshInput.cs" />
   </ItemGroup>
 </Project>
