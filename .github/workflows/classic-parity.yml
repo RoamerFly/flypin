@@ -191,10 +191,10 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-26
-            pending: 'status-startup'
+            pending: 'status-conflict'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'status-startup'
+            pending: 'status-conflict'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

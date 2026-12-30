@@ -60,7 +60,8 @@ int main(int argc, char **argv) {
         NSString *name = [NSString stringWithUTF8String:argv[1]];
         BOOL leave = [name isEqual:@"fullscreen-exit"];
         BOOL full = leave || [name isEqual:@"fullscreen"];
-        BOOL status = [name isEqual:@"status-click"];
+        BOOL conflict = [name isEqual:@"status-conflict"];
+        BOOL status = conflict || [name isEqual:@"status-click"];
         if (!full && !status && ![name isEqual:@"maximized"]) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -85,9 +86,12 @@ int main(int argc, char **argv) {
         __block EventHotKeyRef hotkey;
         // The normal resident app already owns its shortcuts. A status item
         // click neither needs calibration nor has an F1 fallback.
-        if (!status && (InstallApplicationEventHandler(observeControl, 1, &spec, NULL, &handler) != noErr ||
-            RegisterEventHotKey(calibrationKeyCode, 0, control, GetApplicationEventTarget(), 0, &hotkey) != noErr)) return 6;
-        __block BOOL calibrating = !status;
+        // For F01-01 only, reserve F1 before FlyPin starts. Release it on
+        // the first real Carbon delivery. The next press belongs to FlyPin.
+        if ((!status || conflict) && (InstallApplicationEventHandler(observeControl, 1, &spec, NULL, &handler) != noErr ||
+            RegisterEventHotKey(calibrationKeyCode, 0, control, GetApplicationEventTarget(),
+                conflict ? kEventHotKeyExclusive : 0, &hotkey) != noErr)) return 6;
+        __block BOOL calibrating = !status || conflict;
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];

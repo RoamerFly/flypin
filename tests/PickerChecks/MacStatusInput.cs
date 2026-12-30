@@ -19,11 +19,12 @@ internal static class MacStatusInput
 {
     internal static string Root = "", Peer = "";
     internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
-    internal static bool Startup => Case is "status-fresh" or "status-legacy";
+    internal static bool Conflict => Case == "status-conflict";
+    internal static bool Startup => Conflict || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
-        WorkingDirectory = Root, UseShellExecute = false, ArgumentList = { "status-click" }
+        WorkingDirectory = Root, UseShellExecute = false, ArgumentList = { Conflict ? Case : "status-click" }
     }) ?? throw new IOException("No AppKit source");
 
     [DllImport("libSystem.dylib")] private static extern uint geteuid();
@@ -154,7 +155,7 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Startup ? "F10-01" : "F10-05";
+            var feature = MacStatusInput.Conflict ? "F01-01" : MacStatusInput.Startup ? "F10-01" : "F10-05";
             Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
             File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
         }
@@ -270,6 +271,44 @@ public partial class SaveWindow
                 (!legacy || HistorySettings.LegacyValue(Portable.Data,"CaptureTextButtons") == "true") &&
                 !File.Exists(Path.Combine(Portable.Data,ShortcutProfile.FileName));
         }
+        void SystemF1()
+        {
+            MacPointer.MacFocusKey(122,() =>
+            {
+                stop.ThrowIfCancellationRequested();
+                if (tray != icon || !icon.IsVisible || editorOpens != 0 || opened != 0 || capturing ||
+                    app.Windows.Any(w => w.IsVisible) || State() != baseline ||
+                    !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center))
+                    throw new IOException("Unsafe or changed F1 target");
+            });
+        }
+        async Task VerifyConflict()
+        {
+            stage = "external F1 conflict";
+            var key = new ShortcutBinding("F1",0);
+            var defaults = ShortcutProfile.Parse(["F1","Ctrl+2","Alt+1","Ctrl+3","Alt+2",""]);
+            var retained = registered.ToDictionary();
+            var labels = icon.Menu!.Items.OfType<NativeMenuItem>().ToArray();
+            var warning = labels.SingleOrDefault(item => item.Header == "F1 已被占用，可从托盘操作");
+            var retry = labels.SingleOrDefault(item => item.Header == RetryShortcutLabel);
+            if (bindings.Count != defaults.Count || !defaults.All(pair => bindings.GetValueOrDefault(pair.Key,-1) == pair.Value) ||
+                registered.Count != 4 || registered.ContainsKey(key) || !registered.Keys.All(defaults.ContainsKey) ||
+                GlobalF1.IsChecked != true || warning is not { IsEnabled:false, IsVisible:true } ||
+                retry is not { IsEnabled:true, IsVisible:true } || shortcutError != "F1 已被占用，将自动重试。")
+                throw new IOException($"Expected only F1 blocked, registered={registered.Count} F1={shortcut != null} " +
+                    $"conflict={shortcutError != null} warning={warning?.IsVisible} retry={retry?.IsEnabled}");
+            Note("external Carbon F1 reserved, tray conflict visible, retry enabled, Ctrl+2 Alt+1 Ctrl+3 Alt+2 registered");
+            SystemF1();
+            var receipt = Path.Combine(root,"f1-calibration");
+            await Wait("peer F1 receipt and release",() => File.Exists(receipt));
+            if (File.ReadAllText(receipt) != "Carbon" || State() != baseline || opened != 0 || capturing ||
+                MacPointer.FocusGeneration() != before) throw new IOException("F1 not exclusively delivered to its initial owner");
+            await Wait("automatic F1 recovery",() => shortcut != null && shortcutError == null && !warning.IsVisible);
+            if (registered.Count != 5 || !retained.All(pair => registered.GetValueOrDefault(pair.Key) == pair.Value) ||
+                !retry.IsEnabled || !retry.IsVisible || !ProfileMatches() || State() != baseline || opened != 0 || capturing ||
+                MacPointer.FocusGeneration() != before) throw new IOException("Recovery changed other shortcuts or session");
+            Note("peer received F1 once, released Carbon binding, automatic retry retained the four original registrations and cleared warning");
+        }
         async Task VerifyRight(int expectedWindows)
         {
             await Click(true);
@@ -300,19 +339,13 @@ public partial class SaveWindow
             }
             if (cold)
             {
+                if (MacStatusInput.Conflict) await VerifyConflict();
                 stage = "cold F1";
                 if (!ProfileMatches()) throw new IOException($"Bad startup state, enabled={GlobalF1.IsChecked}, " +
                     $"pause={PauseFullscreen.IsChecked}, F1 registered={shortcut != null}");
                 Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
                     $"registered F1, PauseFullscreen={PauseFullscreen.IsChecked}, workbench opens={editorOpens}");
-                MacPointer.MacFocusKey(122,() =>
-                {
-                    stop.ThrowIfCancellationRequested();
-                    if (tray != icon || !icon.IsVisible || editorOpens != 0 || opened != 0 || capturing ||
-                        app.Windows.Any(w => w.IsVisible) || State() != baseline ||
-                        !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center))
-                        throw new IOException("Unsafe or changed cold F1 target");
-                });
+                SystemF1();
             }
             else await Click(false);
             var startupTimer = Stopwatch.StartNew();
@@ -342,9 +375,10 @@ public partial class SaveWindow
             if (cold)
             {
                 Guard(center);
-                if (down != 0 || up != 0 || editorOpens != 0 || !capturing || picker.MacPassive)
+                if (down != 0 || up != 0 || editorOpens != 0 || !capturing || picker.MacPassive ||
+                    !picker.StatusFirstLayer || window.GetVisualDescendants().OfType<RegionPicker>().Single() != picker)
                     throw new IOException("F1 picker did not open directly");
-                Note($"single system F1 opened active selector with real source marker, no clicks, source {State().Counts}");
+                Note($"single system F1 opened one first-layer selector with real source marker, no clicks, source {State().Counts}");
             }
             else
             {
@@ -400,6 +434,7 @@ public partial class SaveWindow
 
 internal sealed partial class RegionPicker
 {
+    internal bool StatusFirstLayer => depth == 0 && !Browsing && recalled == null;
     internal PixelRect StatusPixels(PixelRect screen,PixelRect box)
     {
         var scale = selectionSize.Width / screen.Width;
