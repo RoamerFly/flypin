@@ -19,6 +19,7 @@ internal static partial class DesktopCapture
         private readonly Action<string> shortcut;
         private readonly Action<string> failed;
         private PixelRect? shortcutTarget;
+        private X11Fullscreen? x11Cues;
         private nint display, root;
         private int previous;
         private bool primed;
@@ -82,6 +83,7 @@ internal static partial class DesktopCapture
                     if (XQueryPointer(display, root, out _, out _, out int x, out int y, out _, out _, out uint state) == 0)
                     {
                         primed = false;
+                        commands.Reset();
                         return;
                     }
                     buttons = ((state & 256) != 0 ? 1 : 0) | ((state & 1024) != 0 ? 2 : 0);
@@ -110,6 +112,8 @@ internal static partial class DesktopCapture
             timer.Stop();
             shortcutTarget = null;
             commands.Reset();
+            x11Cues?.Dispose();
+            x11Cues = null;
             if (display != 0)
             {
                 XCloseDisplay(display);

@@ -133,6 +133,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "record-pauses" => host.CheckRecordPauses(app),
                     "record-path-worker" => host.CheckRecordPathWorker(app),
 #endif
+                    "ink-x-cues" => host.CheckX11Cues(app),
                     "record-origin-x11" => host.CheckRecordOriginX11(app),
                     "scroll-input-x11" => host.CheckScrollInputX11(app),
                     "scroll-placement" => host.CheckScrollPlacement(app),

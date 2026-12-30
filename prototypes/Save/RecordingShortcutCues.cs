@@ -65,7 +65,7 @@ internal static partial class DesktopCapture
 
         internal static bool SupportsShortcuts()
         {
-            if (OperatingSystem.IsWindows()) return true;
+            if (OperatingSystem.IsWindows() || RecordingHost.LocalX11) return true;
             if (!OperatingSystem.IsMacOS()) return false;
             try { return MacPointer.CanDisplayCommands(); }
             catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException) { return false; }
@@ -82,6 +82,8 @@ internal static partial class DesktopCapture
                     return commands.Next(true,false,WindowsDown(17),WindowsDown(16),WindowsDown(18),
                         static key => WindowsDown(key.Windows));
             }
+            if (display != 0 && RecordingHost.LocalX11)
+                return (x11Cues ??= new X11Fullscreen()).PresentationCue(display, target, commands);
             if (OperatingSystem.IsMacOS() && MacPointer.ForegroundCoversDisplay(target))
                 return MacPointer.DisplayCommand(commands);
             commands.Reset();

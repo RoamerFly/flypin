@@ -122,6 +122,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)LookHelpCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)DeviceChoiceCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RepairReturnCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)X11CueCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordPensCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RepairLinkCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordCleanupCase.cs" />

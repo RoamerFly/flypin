@@ -8,7 +8,7 @@ namespace FlyPin.Desktop;
 
 // A separate connection lets a window close during a property read without
 // delivering a BadWindow error to the application's event loop.
-internal sealed class X11Fullscreen : IDisposable
+internal sealed partial class X11Fullscreen : IDisposable
 {
     private const string Lib = "libxcb.so.1";
     [DllImport(Lib)] private static extern nint xcb_connect(nint display, nint screen);
