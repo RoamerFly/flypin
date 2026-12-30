@@ -26,6 +26,7 @@ def receive(conn, sender, path, interface, method, args, reply):
     item, = args.unpack()
     icons.append(sender+item if item.startswith("/") else item+"/StatusNotifierItem")
     reply.return_value(GLib.Variant("()", ()))
+    (Path(sys.argv[-1])/"sni-ready").touch()
 
 
 def prop(conn, sender, path, interface, name):
@@ -53,6 +54,8 @@ with subprocess.Popen(sys.argv[1:]) as child:
     if child.returncode:
         sys.exit(child.returncode)
     if not icons or "IsStatusNotifierHostRegistered" not in observed:
-        sys.exit(f"Missing icon or tray query: {icons}, {observed}")
+        failure = f"Missing icon or tray query: {icons}, {observed}"
+        (Path(sys.argv[-1])/"error.txt").write_text(failure,encoding="utf-8")
+        sys.exit(failure)
     with (Path(sys.argv[-1])/"steps.txt").open("a",encoding="utf-8") as out:
         print("SNI registration and host query",icons, file=out)

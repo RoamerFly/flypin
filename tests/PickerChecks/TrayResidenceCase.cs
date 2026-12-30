@@ -59,6 +59,9 @@ public partial class SaveWindow
         else
         {
             InstallTray();
+            // An immediate opt-out close can race the asynchronous icon registration.
+            if (OperatingSystem.IsLinux())
+                await Until(()=>File.Exists(Path.Combine(Evidence.Root,"sni-ready")),"SNI registration");
             Evidence.Check(tray?.IsVisible==true && await CanReturnToTray(),"F10-04 active tray for current profile");
         }
         var menu=windows?BuildClassicTrayMenu():tray!.Menu!;
