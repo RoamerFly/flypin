@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11;
+    private static bool loss,x11,output;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -35,7 +35,8 @@ internal sealed class WaylandAudioReconnect : Application
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         x11=args is ["x11-loss"];
-        loss=x11 || args is ["loss"];
+        output=args is ["output-loss"];
+        loss=x11 || output || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
@@ -71,7 +72,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -110,7 +111,8 @@ public partial class SaveWindow
         }
     }
 
-    internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,Window? page)
+    internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
+        Window? page,bool output)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -161,7 +163,7 @@ public partial class SaveWindow
         T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
         Window? Controller()=>app.Windows.SingleOrDefault(w=>w.Title=="FlyPin · 录屏" && w.IsVisible);
         bool Empty()=>Controller()==null && !Directory.EnumerateDirectories(temp,".FlyPin-*").Any();
-        Step("enumerate two microphones");
+        Step(output?"enumerate two playback devices":"enumerate two microphones");
         var run=Open();
         async Task Wait(Func<bool> ready)
         {
@@ -175,8 +177,9 @@ public partial class SaveWindow
         await Task.Delay(200,token);
         var dialog=Visible<RecordingOptions>()!;
         T Field<T>(string name) where T:Control=>dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
-        var mic=Field<CheckBox>("microphone");
-        var devices=Field<ComboBox>("microphoneDevice");
+        var toggle=Field<CheckBox>(output?"systemAudio":"microphone");
+        var devices=Field<ComboBox>(output?"systemAudioDevice":"microphoneDevice");
+        var unused=Field<ComboBox>(output?"microphoneDevice":"systemAudioDevice");
         var hint=Field<TextBlock>("deviceNotice");
         var start=Field<Button>("start");
         var refresh=Field<Button>("refreshDevices");
@@ -185,13 +188,14 @@ public partial class SaveWindow
         void Idle()
         {
             Check(Visible<RecordingOptions>()==dialog && !run.IsCompleted && Empty() && video.Reads==0 &&
-                mic.IsChecked==true && dialog.Source==2 && devices.IsEffectivelyEnabled &&
-                Field<ComboBox>("systemAudioDevice").SelectedIndex==0 && dialog.Audio==new RecordingAudioSelection(),
+                toggle.IsChecked==true && dialog.Source==(output?1:2) && devices.IsEffectivelyEnabled &&
+                unused.SelectedIndex==0 && !unused.IsEffectivelyEnabled && dialog.Audio==new RecordingAudioSelection(),
                 "unexpected activity before confirmation "+State());
         }
-        Check(dialog.Source==0 && mic.IsEffectivelyEnabled && mic.IsEffectivelyVisible && !devices.IsEffectivelyEnabled &&
-            devices.SelectedIndex==0 && Labels()=="默认麦克风|FlyPin-M800|FlyPin-Z1200",State());
-        mic.IsChecked=true;
+        var defaultLabel=output?"跟随系统默认输出":"默认麦克风";
+        Check(dialog.Source==0 && toggle.IsEffectivelyEnabled && toggle.IsEffectivelyVisible && !devices.IsEffectivelyEnabled &&
+            devices.SelectedIndex==0 && Labels()==defaultLabel+"|FlyPin-M800|FlyPin-Z1200",State());
+        toggle.IsChecked=true;
         devices.SelectedIndex=2;
         Idle();
         Check(devices.SelectedItem?.ToString()=="FlyPin-Z1200" && start.IsEffectivelyEnabled,State());
@@ -223,10 +227,11 @@ public partial class SaveWindow
             Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
                 start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
         }
-        Step(loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
+        Step(output?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
-        Check(!dialog.IsVisible && dialog.Audio==new RecordingAudioSelection(null,"flypin_selected"),"wrong named ID");
+        var expectedAudio=output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(null,"flypin_selected");
+        Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
             t.Text?.Replace(" ","").StartsWith("录制中")==true);
@@ -266,7 +271,7 @@ public partial class SaveWindow
             {
                 Check(Controller()==bar && Status()==paused && HasCommand("pause","继续") && HasCommand("stop","停止并剪辑") &&
                     bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
-                        b.Content as string=="麦克风断开" && b.Classes.Contains("audioWarning")) &&
+                        b.Content as string==(output?"系统声断开":"麦克风断开") && b.Classes.Contains("audioWarning")) &&
                     Visible<RecordingOptions>()==null && SealedClips(1).Single()==first && Hash(first)==digest,
                     "did not retain paused toolbar and original take "+Status());
             }
@@ -292,13 +297,14 @@ public partial class SaveWindow
             await VerifyDesktop(SKColors.Lime);
             Check(Controller()==bar && HasCommand("pause","暂停") && !bar.GetVisualDescendants().OfType<Button>()
                 .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")) && Hash(first)==digest,
-                "lost first clip, controller or selected microphone during resume");
+                "lost first clip, controller or selected audio during resume");
         }
         Step("inspect active capture route");
         File.WriteAllText("recording","");
         await Wait(()=>File.Exists("verified"));
-        Check(Recording() && bar.GetVisualDescendants().OfType<Button>().Any(b=>
-            b.Content as string=="关闭麦克风" && b.IsEffectivelyEnabled),"recording lost the named microphone");
+        Check(Recording() && bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
+            (output ? b.Content as string=="系统声音" && !b.IsEffectivelyEnabled :
+                b.Content as string=="关闭麦克风" && b.IsEffectivelyEnabled)),"recording lost the named audio route");
         Step("stop and export");
         Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="stop"));
         await Wait(()=>Visible<VideoExportDialog>()!=null);
