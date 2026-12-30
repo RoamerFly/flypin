@@ -774,7 +774,7 @@ public partial class SaveWindow : Window
                 WindowCast.StillGrant? frozenCursor = null;
                 bool still = ordinary && DesktopCapture.UsesPortal && cast == null && plan == null &&
                     attachment == null && Screens.All.Count == 1 && Screens.All[0].Bounds == area &&
-                    WindowCast.WantsStillPointer();
+                    WindowCast.WantsStillPointer(allowStillPointer);
                 using var frame = still ? await WindowCast.CaptureStill(timeout.Token, value => frozenCursor = value)
                     : cast == null ? await CaptureFrame(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);

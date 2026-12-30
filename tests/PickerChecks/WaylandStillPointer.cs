@@ -1,10 +1,14 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace FlyPin.Desktop;
 
@@ -15,7 +19,8 @@ internal sealed class WaylandStillPointer : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["still" or "cancel" or "unsupported" or "refresh" or "closed" or "revealed"] ||
+        if (!OperatingSystem.IsLinux() || args is not ["still" or "cancel" or "unsupported" or "refresh" or "closed"
+            or "revealed" or "optional" or "dormant"] ||
             Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("HOME") is not { } home || Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") ||
             !Path.GetFileName(home).StartsWith("flypin-still-") || home!=Env("XDG_RUNTIME_DIR") ||
@@ -35,7 +40,8 @@ internal sealed class WaylandStillPointer : Application
             try
             {
                 DesktopTheme.Initialize(this);
-                (RegionToolbarSettings.Defaults with { IncludeCursor=true }).Store(Portable.Data);
+                if (app.Args![0] is not ("optional" or "dormant"))
+                    (RegionToolbarSettings.Defaults with { IncludeCursor=true }).Store(Portable.Data);
                 var owner=new SaveWindow();
                 app.MainWindow=owner;
                 using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
@@ -54,10 +60,51 @@ internal sealed class WaylandStillPointer : Application
 
 public partial class SaveWindow
 {
+    private async Task AllowStillFromSettings(CancellationToken timeout)
+    {
+        var view=new ClassicPreferences();
+        new PreferenceEditor(this,view).Open("截图");
+        var accepted=ShowSettingsDialog(view,this);
+        while (!view.IsVisible || view.ApplyButton.Bounds.Width<=0)
+            await Task.Delay(40,timeout);
+        await Task.Delay(400,timeout);
+        ToggleButton Option(string name)=>view.Rows.GetVisualDescendants().OfType<ToggleButton>()
+            .Single(t=>AutomationProperties.GetName(t)==name);
+        var always=Option("截图默认包含鼠标指针");
+        var once=Option("允许在选区切换指针（本次运行）");
+        if (view.Heading.Text!="截图" || view.RenderScaling!=1 || always.IsChecked!=false || once.IsChecked!=false ||
+            !once.IsEffectivelyEnabled || !once.IsEffectivelyVisible || !view.ApplyButton.IsEffectivelyEnabled)
+            throw new IOException("Expected both cursor switches off on the capture page");
+        int toggled=0,applied=0;
+        once.AddHandler(Button.ClickEvent,(_,_)=>toggled++,RoutingStrategies.Bubble,true);
+        view.ApplyButton.AddHandler(Button.ClickEvent,(_,_)=>applied++,RoutingStrategies.Bubble,true);
+        string Center(Button button)
+        {
+            var point=button.TranslatePoint(new(button.Bounds.Width/2,button.Bounds.Height/2),view)!.Value;
+            return $"{Math.Round(point.X)} {Math.Round(point.Y)}";
+        }
+        using var pixels=new RenderTargetBitmap(PixelSize.FromSize(view.ClientSize,1),new Vector(96,96));
+        pixels.Render(view);
+        pixels.Save("settings.png",new PngBitmapEncoderOptions());
+        File.WriteAllText("settings-ready",$"{Center(once)} {Center(view.ApplyButton)}");
+        while (toggled==0) await Task.Delay(35,timeout);
+        if (once.IsChecked!=true || always.IsChecked!=false || allowStillPointer ||
+            RegionToolbarSettings.Read(Portable.Data).IncludeCursor)
+            throw new IOException("Optional switch unexpectedly changed persistent settings");
+        File.WriteAllText("settings-draft","on");
+        if (!await accepted.WaitAsync(timeout) || toggled!=1 || applied!=1 || !allowStillPointer ||
+            RegionToolbarSettings.Read(Portable.Data).IncludeCursor)
+            throw new IOException($"Optional switch not applied in isolation {toggled}/{applied}");
+    }
+
     internal async Task CheckStillPointer(string mode,CancellationToken timeout)
     {
         if (!HasWaylandWindow || Screens.All is not [var monitor] || monitor.Bounds!=new PixelRect(0,0,1600,1000) ||
             monitor.Scaling!=1 || source!=null || WindowSharing.IsChecked==true) throw new IOException("Expected one 1x output");
+        bool preference=mode is not ("optional" or "dormant");
+        if (allowStillPointer || RegionToolbarSettings.Read(Portable.Data).IncludeCursor!=preference)
+            throw new IOException("Unexpected cursor preference on startup");
+        if (mode=="optional") await AllowStillFromSettings(timeout);
         int opened=0;
         bool released=false;
         RegionPicker? picker=null;
@@ -72,7 +119,7 @@ public partial class SaveWindow
         },RoutingStrategies.Direct | RoutingStrategies.Bubble);
         var completed=new List<RegionAction>();
         await Capture(cancel:timeout,completed:completed.Add).WaitAsync(timeout);
-        if (!RegionToolbarSettings.Read(Portable.Data).IncludeCursor)
+        if (allowStillPointer!=(mode=="optional") || RegionToolbarSettings.Read(Portable.Data).IncludeCursor!=preference)
             throw new IOException("The saved cursor preference changed");
         if (mode is "cancel" or "closed")
         {
@@ -80,7 +127,7 @@ public partial class SaveWindow
                 throw new IOException("A cancelled request opened the picker or changed the editor");
             return;
         }
-        if (opened!=1 || released!=(mode!="unsupported") || picker==null || completed is not [RegionAction.Edit] ||
+        if (opened!=1 || released!=(mode is not ("unsupported" or "dormant")) || picker==null || completed is not [RegionAction.Edit] ||
             source is not { Width:680,Height:360 } || capturing)
             throw new IOException($"Wrong picker delivery {opened}, closed at open={released}, action={string.Join(',',completed)}");
         picker.CheckStillInput(mode);
@@ -157,7 +204,8 @@ internal sealed partial class RegionPicker
     }
     internal void CheckStillInput(string mode)
     {
-        if (!stillMoved || stillKeys!=(mode=="unsupported"?1:2) || stillOpens!=(mode=="revealed"?2:1) || stillEdits!=1 ||
+        if (!stillMoved || stillKeys!=(mode is "unsupported" or "optional" or "dormant"?1:2) ||
+            stillOpens!=(mode=="revealed"?2:1) || stillEdits!=1 ||
             stillRefresh!=(mode is "refresh" or "revealed"?1:0))
             throw new IOException($"Unexpected physical inputs {stillMoved} {stillKeys}/{stillOpens}/{stillEdits}");
     }

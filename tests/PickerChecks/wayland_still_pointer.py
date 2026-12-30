@@ -19,7 +19,8 @@ from wayland_record_input import active_links,pipewire_snapshot
 
 
 def launch(binary,provider,cases):
-    assert cases and set(cases)<={"still","cancel","unsupported","refresh","closed","revealed"} and len(cases)==len(set(cases))
+    allowed={"still","cancel","unsupported","refresh","closed","revealed","optional","dormant"}
+    assert cases and set(cases)<=allowed and len(cases)==len(set(cases))
     native=binary/"env/bin/libflypin-portal.so"
     assert native.is_file() and (binary/"FlyPin.Save").is_file()
     failed=[]
@@ -93,7 +94,7 @@ def portal(bus,grants,mode,calls,pending):
             if method not in ("CreateSession","Screenshot"):
                 assert sender==client and args[0]==session
             if method=="OpenPipeWireRemote":
-                assert (mode=="still" or refresh) and calls[-2]=="Start"
+                assert (mode in ("still","optional") or refresh) and calls[-2]=="Start"
                 with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
                     remote.connect(str(Path.home()/"pipewire-0"))
                     fds=Gio.UnixFDList.new()
@@ -105,7 +106,7 @@ def portal(bus,grants,mode,calls,pending):
             result={}
             status=0
             if method=="CreateSession":
-                assert mode!="unsupported" and session is None and calls.count(method)<=(2 if refresh else 1)
+                assert mode not in ("unsupported","dormant") and session is None and calls.count(method)<=(2 if refresh else 1)
                 client=sender
                 session=root+"/session/"+owner+opts["session_handle_token"]
                 conn.register_object(session,schema.interfaces[1],receive)
@@ -137,7 +138,7 @@ def portal(bus,grants,mode,calls,pending):
                 else:
                     result=streams(0)
             elif method=="Screenshot":
-                assert mode=="unsupported" and opts["interactive"] and session is None
+                assert mode in ("unsupported","dormant") and opts["interactive"] and session is None
                 result["uri"]=V("s",(Path.home()/"image.png").as_uri())
             reply.return_value(V("(o)",(request,)))
             conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",V("(ua{sv})",(status,result)))
@@ -216,8 +217,8 @@ def seat(stack,out,mode,calls):
     grants=[]
     pending=[]
     refresh=mode in ("refresh","revealed")
-    granted=mode=="still" or refresh
-    visible=granted and mode!="revealed"
+    granted=mode in ("still","optional") or refresh
+    visible=granted and mode not in ("revealed","optional")
     def source(label,px,py,shape=1):
         data=home/(label+".bgrx")
         state=home/(label+".txt")
@@ -238,14 +239,16 @@ def seat(stack,out,mode,calls):
         wait((home/"pipewire-0").is_socket,"private PipeWire")
         start("wireplumber",["wireplumber"])
         time.sleep(.7)
-        source("source",900,540,1 if visible else -1)
-    elif mode=="unsupported":
+        source("source",900,540,-1 if mode=="revealed" else 1)
+    elif mode in ("unsupported","dormant"):
         base.save(home/"image.png")
     portal(bus,grants,mode,calls,pending)
     app=start("app",["./FlyPin.Save",mode])
     def check_calls(times=1):
         properties=["AvailableCursorModes","AvailableSourceTypes"]
-        if mode=="unsupported":
+        if mode=="dormant":
+            assert calls==["Screenshot"],calls
+        elif mode=="unsupported":
             assert calls in ([properties[0],"Screenshot"],properties+["Screenshot"]),calls
         else:
             expected=properties+["CreateSession","SelectSources","Start"]
@@ -264,12 +267,35 @@ def seat(stack,out,mode,calls):
         diff=ImageChops.difference(seen,(stamped if active else base).crop(area)).getbbox()
         assert not diff,(label,"picker pointer patch",diff)
 
+    if mode=="optional":
+        import cv2
+        import numpy as np
+        cv2.setNumThreads(1)
+        sx,sy,ax,ay=map(int,marker("settings-ready").split())
+        sp.run(["scrot","-o",out/"settings-off.png"],env=host,check=True,timeout=4)
+        desktop=cv2.imread(str(out/"settings-off.png"))
+        patch=cv2.imread("settings.png")[9:-9,9:-9]
+        assert patch.std()>2
+        _,score,_,(bx,by)=cv2.minMaxLoc(cv2.matchTemplate(desktop,patch,cv2.TM_CCOEFF_NORMED))
+        seen=desktop[by:by+patch.shape[0],bx:bx+patch.shape[1]]
+        agreement=float(np.mean(cv2.absdiff(patch,seen).max(axis=2)<=10))
+        assert score>.76 and agreement>.8,("preferences not visible",score,agreement)
+        def click(cx,cy):
+            tx,ty=bx-9+cx,by-9+cy
+            assert x<=tx<x+1600 and y<=ty<y+1000
+            xd("mousemove",tx,ty,"sleep",".18","click",1)
+        click(sx,sy)
+        assert marker("settings-draft")=="on" and not calls,calls
+        time.sleep(.25)
+        sp.run(["scrot","-o",out/"settings-on.png"],env=host,check=True,timeout=4)
+        click(ax,ay)
+        xd("mousemove",x+900,y+540)
     if mode not in ("cancel","closed"):
         assert marker("picker")==str(visible),"initial pointer"
         check_calls()
         if granted:
             assert active_links(grants[0][0])==0,"picker opened with stream attached"
-            assert f"frame=0 row=0 x=900 y=540 mode={1 if visible else -1} video=6400000" in (out/"source.log").read_text()
+            assert f"frame=0 row=0 x=900 y=540 mode={-1 if mode=='revealed' else 1} video=6400000" in (out/"source.log").read_text()
         time.sleep(.6)
         xd("mousemove",x+610,y+370,"sleep",".15","mousedown",1,"sleep",".18","mousemove",x+890,y+590,
            "sleep",".12","mousemove",x+1290,y+730,"sleep",".16","mouseup",1)
@@ -330,9 +356,9 @@ def seat(stack,out,mode,calls):
             assert "frame=0 row=0 x=1030 y=495 mode=1 video=6400000" in (out/"second.log").read_text()
             snap("refreshed",True)
         xd("key","--delay",95,"grave")
-        assert marker("grave-1")=="False"
-        snap("off",False)
-        if granted:
+        assert marker("grave-1")==str(mode=="optional")
+        snap("on" if mode=="optional" else "off",mode=="optional")
+        if granted and mode!="optional":
             xd("key","--delay",95,"grave")
             assert marker("grave-2")=="True"
             snap("on",True)
@@ -360,11 +386,13 @@ def seat(stack,out,mode,calls):
         assert archive.name.endswith("--自动截图.flypin")
         with ZipFile(archive) as z:
             same(io.BytesIO(z.read("baseline.png")),"archive")
-        detail=("hidden pointer, More hidden, GTK prompt took focus, F5 independent grant, gold 1030,495, More checked, grave off/on"
+        detail=("settings click, optional switch + Apply, monitor grant closed, clean until grave, moved, More checked, white 900,540"
+                if mode=="optional" else "fresh defaults, Screenshot only, no property read or session, clean on grave, no pointer option"
+                if mode=="dormant" else "hidden pointer, More hidden, GTK prompt took focus, F5 independent grant, gold 1030,495, More checked, grave off/on"
                 if mode=="revealed" else "F5 GTK prompt took focus, physical Space, picker regained focus, independent grants both closed, white 900,540 to gold 1030,495, grave off/on"
                 if mode=="refresh" else "types=1 cursor_mode=4, closed before picker, links 0, first hotspot 900,540, moved, grave off/on, More checked"
                 if granted else "modes=1, Screenshot only, grave ignored, no pointer option")
-        detail+=", Edit click, PNG + history 244800 pixels exact, preference on"
+        detail+=", Edit click, PNG + history 244800 pixels exact, preference "+("off" if mode in ("optional","dormant") else "on")
     (out/"checks.txt").write_text(detail+"\nPASS\n")
     print(f"::notice title=Wayland still {mode}::F01-17 Weston private portal, {detail}")
 

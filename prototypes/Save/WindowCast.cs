@@ -143,9 +143,9 @@ internal sealed partial class WindowCast : IRecordingCast
         finally { if (!opened) await cast.DisposeAsync(); }
     }
 
-    internal static bool WantsStillPointer()
+    internal static bool WantsStillPointer(bool allowToggle)
     {
-        try { return RegionToolbarSettings.Read(Portable.Data).IncludeCursor && PortalMonitor.SupportsStill; }
+        try { return (allowToggle || RegionToolbarSettings.Read(Portable.Data).IncludeCursor) && PortalMonitor.SupportsStill; }
         catch (Exception) { return false; } // A damaged setting must not prompt for screen sharing.
     }
 

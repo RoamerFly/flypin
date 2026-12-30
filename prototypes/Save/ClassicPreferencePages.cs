@@ -10,8 +10,13 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    // Wayland can supply a clean screenshot without a share. Opting into a
+    // switchable pointer for this run must never travel in exported profiles.
+    private bool allowStillPointer;
+
     private sealed partial class PreferenceEditor
     {
+        private bool stillPointer;
         private static readonly string[] Sections =
             ["系统", "外观", "截图", "贴图", "保存", "标注", "快捷键与动作", "内置快捷键", "鼠标", "视觉识别", "导入与导出", "关于"];
         private string page = Sections[0];
@@ -48,6 +53,7 @@ public partial class SaveWindow
         private void OpenDraft(PreferenceDraft preferences, string? initial)
         {
             original = preferences;
+            stillPointer = host.allowStillPointer;
             draft = original.Copy();
             foreach (string name in Sections)
             {
@@ -93,6 +99,7 @@ public partial class SaveWindow
                     Instructions = "回答我截图中的问题，给出答案和简要理由。"
                 };
                 if (host.waylandShortcutsReady) draft.Global = original.Global;
+                stillPointer = false;
                 loadedFromXml = false;
                 pendingColor = null;
                 Display(page);
@@ -163,6 +170,7 @@ public partial class SaveWindow
                             return;
                         }
                     }
+                    host.allowStillPointer = stillPointer;
                     done = true;
                 }
                 finally { content.IsEnabled = true; }
@@ -362,8 +370,11 @@ public partial class SaveWindow
             });
             Switch("优先吸附到控件（F2 临时切换）", draft.Guides.CaptureDetectElements, b => draft.Guides = draft.Guides with { CaptureDetectElements = b });
             Switch("截图默认包含鼠标指针", draft.Toolbar.IncludeCursor, b => draft.Toolbar = draft.Toolbar with { IncludeCursor = b });
-            if (DesktopCapture.UsesPortal)
-                Info("单屏时，开启截图指针会请求系统共享显示器。取得首帧即停止共享。桌面不支持时沿用系统截图。");
+            if (DesktopCapture.UsesPortal && PortalMonitor.SupportsStill)
+            {
+                Switch("允许在选区切换指针（本次运行）", stillPointer, b => stillPointer = b);
+                Info("单屏时开启上面任一选项会请求共享显示器，取得首帧即结束共享。仅开启第二项时，截图默认不带指针，可按反引号切换。桌面不支持时沿用系统截图。");
+            }
             Switch("多层截图包含鼠标指针", draft.Guides.NestedCaptureCursor, b => draft.Guides = draft.Guides with { NestedCaptureCursor = b });
             Switch("识字后直接复制", draft.OcrCopy, b => draft.OcrCopy = b);
             Number("历史截图数量（0 关闭）", draft.History, 0, 99999, n => draft.History = n);

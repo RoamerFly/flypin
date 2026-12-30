@@ -268,7 +268,7 @@ internal sealed partial class RegionPicker
                 if (disposed || generation != current || !host.IsVisible) return;
                 if (portal && (passingPointer || !host.IsActive || !MatchingOutput(desktop))) return;
                 WindowCast.StillGrant? frozen = null;
-                AwaitingGrant = usesStill && WindowCast.WantsStillPointer();
+                AwaitingGrant = usesStill && PortalMonitor.SupportsStill;
                 using var next =
 #if CLASSIC_NATIVE
                     ReadTestFrame != null ? await ReadTestFrame(token) :
