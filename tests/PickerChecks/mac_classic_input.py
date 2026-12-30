@@ -17,6 +17,7 @@ STARTUP_CASES = ("status-fresh", "status-legacy")
 RELEASE_CASES = ("status-release-fresh", "status-release-legacy", "status-release-candidate")
 REFRESH_CASES = ("status-refresh", "status-refresh-button")
 POINTER_CASES = ("status-pointer-key", "status-pointer-menu")
+SCROLL_CASES = ("status-scroll-inside", "status-scroll-outside")
 QUESTION_CASES = ("status-question-web", "status-question-chat", "status-question-full")
 LEGACY_STATUS = (b"<Preferences><Hotkeys>true</Hotkeys><CaptureKey>F1</CaptureKey>"
                  b"<PauseFullscreen>true</PauseFullscreen><CaptureTextButtons>true</CaptureTextButtons></Preferences>")
@@ -44,12 +45,15 @@ def main(rid, *requested):
         cases = RELEASE_CASES
     if cases == ("status-pointer",):
         cases = POINTER_CASES
+    if cases == ("status-scroll-pointer",):
+        cases = SCROLL_CASES
+    scrolling = set(cases) <= set(SCROLL_CASES)
     focus = set(cases) <= set(FOCUS_CASES)
     question = set(cases) <= set(QUESTION_CASES)
     status = (cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",), ("status-nested",),
                         ("status-through",))
               or set(cases) <= set(STARTUP_CASES) or set(cases) <= set(RELEASE_CASES)
-              or set(cases) <= set(REFRESH_CASES) or set(cases) <= set(POINTER_CASES) or question)
+              or set(cases) <= set(REFRESH_CASES) or set(cases) <= set(POINTER_CASES) or question or scrolling)
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
@@ -124,7 +128,7 @@ def main(rid, *requested):
                 command = [target.with_suffix("")] if status else ["dotnet", target, name, proof, peer]
                 profile = None
                 if (name in STARTUP_CASES or name in RELEASE_CASES or name in REFRESH_CASES
-                        or name in POINTER_CASES or question):
+                        or name in POINTER_CASES or question or scrolling):
                     # Cold starts never share the app, profile, activation scope or native observer.
                     # A confirmed refresh also records a new selection in env/data.
                     app = shutil.copytree(target.parent, work / name / "bin/FlyPin.Save/release")
@@ -137,7 +141,7 @@ def main(rid, *requested):
                         settings.parent.mkdir(parents=True, exist_ok=True)
                         settings.write_bytes(profile[1])
                 env = dict(os.environ, FLYPIN_CI_STATUS_CASE=name) if status else None
-                result = sp.run(command, env=env, timeout=125 if question else 45)
+                result = sp.run(command, env=env, timeout=125 if question or scrolling else 45)
                 lines = (proof / "checks.txt").read_text(encoding="utf-8").splitlines()
                 if result.returncode or lines[-1:] != ["PASS"]:
                     raise RuntimeError(f"exit {result.returncode}, checks={len(lines)}")

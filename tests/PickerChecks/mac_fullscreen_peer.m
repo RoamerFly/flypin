@@ -19,6 +19,7 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
 @interface FocusSource : NSWindow
 @property int downs, ups, scrolls, f6, escapes, enters, f1, losses;
 @property BOOL ready;
+@property(strong) NSScrollView *longPage;
 @end
 
 @implementation FocusSource
@@ -36,6 +37,19 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
             case NSEventTypeLeftMouseUp: self.ups++; break;
             case NSEventTypeScrollWheel:
                 if (event.scrollingDeltaY != 0) self.scrolls++;
+                if (self.longPage && event.scrollingDeltaY != 0) {
+                    // Only a delivered native wheel event advances this document.
+                    NSClipView *clip = self.longPage.contentView;
+                    CGFloat y = NSMinY(clip.bounds) + (event.scrollingDeltaY < 0 ? 60 : -60);
+                    [clip scrollToPoint:NSMakePoint(0,y)];
+                    [self.longPage reflectScrolledClipView:clip];
+                    [self.longPage displayIfNeeded];
+                    NSPoint p = [self convertPointToScreen:event.locationInWindow];
+                    NSString *seen = [NSString stringWithFormat:@"%d %.0f %.0f %.0f",self.scrolls,
+                        NSMinY(clip.bounds), p.x, NSMaxY(NSScreen.mainScreen.frame)-p.y];
+                    if (![seen writeToFile:@"wheel" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+                        exit(5);
+                }
                 return;
             case NSEventTypeKeyDown:
                 switch (event.keyCode) {
@@ -58,6 +72,28 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
 @end
 @implementation PointerSourceView
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
+@end
+
+// F06-11. Every scanline has an independent pattern. The initial native
+// frame includes 120 more rows below the crop for a separate pixel oracle.
+@interface LongDocument : PointerSourceView
+@end
+@implementation LongDocument
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    [NSColor.whiteColor setFill];
+    NSRectFill(dirty);
+    [NSColor.blackColor setFill];
+    for (uint32_t y=0; y<500; y++) {
+        uint32_t bits = (y+73) * 2654435761u;
+        bits = (bits ^ (bits >> 16)) * 2246822519u;
+        for (unsigned x=0; x<32; x++)
+            if ((bits >> x) & 1) NSRectFill(NSMakeRect(64+x*20,y,20,1));
+    }
+    [[NSColor colorWithSRGBRed:0.18 green:0.72 blue:0.57 alpha:1] setFill];
+    NSRectFill(NSMakeRect(372,188,32,32));
+}
 @end
 
 // Record each actual click in the independent receiving view, in addition
@@ -107,6 +143,7 @@ int main(int argc, char **argv) {
         BOOL full = leave || [name isEqual:@"fullscreen"];
         BOOL conflict = [name isEqual:@"status-conflict"];
         BOOL status = conflict || [name isEqual:@"status-click"];
+        BOOL scrolling = status && [env[@"FLYPIN_CI_STATUS_CASE"] hasPrefix:@"status-scroll-"];
         BOOL refresh = status && ([env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-refresh"] ||
                                   [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-refresh-button"]);
         if (!full && !status && ![name isEqual:@"maximized"]) return 2;
@@ -141,20 +178,23 @@ int main(int argc, char **argv) {
         __block BOOL calibrating = !status || conflict;
         __block NSScrollView *scroll;
         __block NSInteger step = 0;
-        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:scrolling ? 105 : 38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];
             if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-pointer-menu"])
                 window.contentView = [[PointerSourceView alloc] initWithFrame:window.contentView.bounds];
             if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-through"])
                 window.contentView = [[ThroughSourceView alloc] initWithFrame:window.contentView.bounds];
-            if (refresh) {
+            if (refresh || scrolling) {
                 scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
                 scroll.borderType = NSNoBorder;
                 window.contentView = scroll;
                 NSRect pages = scroll.contentView.bounds;
                 pages.size.height *= 2;
-                scroll.documentView = [[RefreshPages alloc] initWithFrame:pages];
+                if (scrolling) {
+                    window.longPage = scroll;
+                    scroll.documentView = [[LongDocument alloc] initWithFrame:pages];
+                } else scroll.documentView = [[RefreshPages alloc] initWithFrame:pages];
                 [scroll.contentView scrollToPoint:NSZeroPoint];
                 [scroll reflectScrolledClipView:scroll.contentView];
             }

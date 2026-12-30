@@ -25,9 +25,10 @@ internal static class MacStatusInput
     internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
     internal static bool Nested => Case == "status-nested";
     internal static bool Pointer => Case is "status-pointer-key" or "status-pointer-menu";
+    internal static bool Scroll => Case is "status-scroll-inside" or "status-scroll-outside";
     internal static bool Question => Case is "status-question-web" or "status-question-chat" or "status-question-full";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
-    internal static bool Startup => Conflict || Through || Release || Refresh || Nested || Pointer || Question || Case is "status-fresh" or "status-legacy";
+    internal static bool Startup => Conflict || Through || Release || Refresh || Nested || Pointer || Scroll || Question || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
@@ -73,6 +74,7 @@ internal static class MacStatusInput
         try
         {
             MacPointer.RequireMacInput();
+            if (Scroll) new LongCaptureSettings(LongTrimReverse:true).Store(Portable.Data);
             if (Startup)
             {
                 // The external foreground app must already own its key window
@@ -109,7 +111,7 @@ internal static class MacStatusInput
         {
             if (app.MainWindow is not SaveWindow host || app.ShutdownMode != ShutdownMode.OnExplicitShutdown)
                 throw new IOException("Missing resident window");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Question ? 90 : 32));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Question || Scroll ? 90 : 32));
             using var process = coldSource ?? Source();
             try
             {
@@ -176,11 +178,12 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Through ? "F04-15" : MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
+            var feature = MacStatusInput.Scroll ? "F06-11" : MacStatusInput.Through ? "F04-15" : MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
                 MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
                 MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
                 MacStatusInput.Startup ? "F10-01" : "F10-05";
-            if (MacStatusInput.Pointer ? text.StartsWith("cursor ") || text.StartsWith("stage=")
+            if (MacStatusInput.Scroll ? text.StartsWith("scroll ") || text.StartsWith("stage=")
+                : MacStatusInput.Pointer ? text.StartsWith("cursor ") || text.StartsWith("stage=")
                 : MacStatusInput.Refresh ? text.StartsWith("F5 ") || text.StartsWith("stage=")
                 : !MacStatusInput.Release || text.StartsWith("F1 drag") || text.StartsWith("single Esc"))
                 Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
@@ -230,20 +233,21 @@ public partial class SaveWindow
         var safe = baseline.Safe;
         bool cold = MacStatusInput.Startup;
         bool release = MacStatusInput.Release;
-        bool drawing = MacStatusInput.Refresh || MacStatusInput.Nested || MacStatusInput.Pointer;
+        bool drawing = MacStatusInput.Refresh || MacStatusInput.Nested || MacStatusInput.Pointer || MacStatusInput.Scroll;
         FrozenReference? frozen = null;
         static string[] Files() => Directory.EnumerateFiles(Portable.Data,"*",SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal).Select(file => file + "|" + Convert.ToBase64String(File.ReadAllBytes(file))).ToArray();
         var originalFiles = release ? Files() : [];
-        if (MacStatusInput.Through)
+        bool needStableSource = MacStatusInput.Through || MacStatusInput.Scroll;
+        if (needStableSource)
         {
-            // F04-15 starts with a click, not with a cold-launch assertion.
+            // F04-15 and F06-11 require the independent window to be ready.
             // Record any startup focus changes independently. Never activate
             // the peer again, or allow a different receiver or prior input.
             var original = MacStatusInput.BeforeStartup!.Split(' ');
             int id = int.Parse(original[0]);
             var stable = Stopwatch.StartNew();
-            await Wait("stable original pin receiver",() =>
+            await Wait("stable original input receiver",() =>
             {
                 var now = State();
                 if (now != baseline || now.Front != 1 || MacPointer.MacFocusOwner(peer.Id) != "source")
@@ -251,11 +255,11 @@ public partial class SaveWindow
                 baseline = now;
                 return now.Number == id && stable.ElapsedMilliseconds >= 450;
             });
-            Note($"pre-pin startup source lost={original[2]} to {baseline.Lost}, stable foreground {baseline.Counts}");
+            Note($"startup source lost={original[2]} to {baseline.Lost}, stable foreground {baseline.Counts}");
         }
         else if (cold && (File.ReadAllText(stateFile) != MacStatusInput.BeforeStartup || baseline.Front != 1 || baseline.Lost != 0))
             throw new IOException($"Cold start changed original foreground source, {baseline.Counts} owner={MacPointer.MacFocusOwner(peer.Id)}");
-        if (baseline != new MacPeer(baseline.Number,1,MacStatusInput.Through ? baseline.Lost : 0,0,0,0,0,0,0,0,safe) ||
+        if (baseline != new MacPeer(baseline.Number,1,needStableSource ? baseline.Lost : 0,0,0,0,0,0,0,0,safe) ||
             baseline.Number <= 0 || !screen.Contains(safe) || safe.Width < 800 || safe.Height < 460)
             throw new IOException("Unstable source or insufficient content area");
         var box = new PixelRect(safe.X + (MacStatusInput.Nested ? 200 : 104),safe.Y + 60,520,240);
@@ -457,7 +461,7 @@ public partial class SaveWindow
             window.AddHandler(PointerReleasedEvent,(_,_) => up++,RoutingStrategies.Tunnel,true);
             window.AddHandler(KeyDownEvent,(_,e) => { if (e.Key == Key.Escape) esc++; },RoutingStrategies.Tunnel,true);
             await Task.Delay(320,stop);
-            var inactive = baseline with { Front=0,Lost=1 };
+            var inactive = baseline with { Front=0,Lost=baseline.Lost+1 };
             if (direct && State(true).Lost == 1 && State().Lost == 2) inactive = inactive with { Lost=2 };
             void Guard(PixelPoint point)
             {
@@ -527,6 +531,15 @@ public partial class SaveWindow
                 Guard(center);
                 if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
                     MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
+                if (MacStatusInput.Scroll)
+                {
+                    stage = "long pointer";
+                    await VerifyMacScrollPointer(app,peer,root,window,picker,box,expected,inactive,() => State(),
+                        Guard,before,Note,stop);
+                    if (editorOpens != 0 || esc != 0 || capturing || source != document || pinEditor != null)
+                        throw new IOException("Unexpected scroll editor or command");
+                    return;
+                }
                 if (MacStatusInput.Pointer)
                 {
                     stage = "frozen cursor";

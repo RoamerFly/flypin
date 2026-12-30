@@ -37,6 +37,31 @@ int statusCursorSnapshot(int x, int y, int scale, int *left, int *top, unsigned 
     return (int)png.length;
 }
 
+// Preserve native premultiplied alpha for an exact comparison, including
+// translucent edges. This reference has no knowledge of the stitched origin.
+int statusScrollCursor(int x, int y, int scale, int width, int height, unsigned char *out, int capacity) {
+    if (NSScreen.screens.count != 1 || (scale != 1 && scale != 2) || width < 1 || height < 1 ||
+        width > 512 || height > 512 || width*height*4 != capacity) return -1;
+    NSPoint point = NSEvent.mouseLocation;
+    if (lrint(point.x) != x || lrint(NSMaxY(NSScreen.mainScreen.frame)-point.y) != y) return -2;
+    NSCursor *cursor = NSCursor.currentSystemCursor;
+    NSImage *image = cursor.image;
+    if (!image || lrint(image.size.width*scale) != width || lrint(image.size.height*scale) != height ||
+        cursor.hotSpot.x < image.size.width/4 || cursor.hotSpot.y < image.size.height/4 ||
+        cursor.hotSpot.x > image.size.width*3/4 || cursor.hotSpot.y > image.size.height*3/4) return -3;
+    CGImageRef icon = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!icon) return -4;
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(out,width,height,8,width*4,rgb,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(rgb);
+    if (!context) return -5;
+    CGRect rect = CGRectMake(0,0,width,height);
+    CGContextClearRect(context,rect);
+    CGContextDrawImage(context,rect,icon);
+    CGContextRelease(context);
+    return 1;
+}
+
 static void findButtons(NSView *view, NSMutableArray<NSStatusBarButton *> *buttons) {
     if ([view isKindOfClass:NSStatusBarButton.class]) [buttons addObject:(NSStatusBarButton *)view];
     for (NSView *child in view.subviews) findButtons(child, buttons);

@@ -292,7 +292,10 @@ jobs:
         include:
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'resident-all'
+            pending: 'status-scroll-pointer'
+          - rid: osx-arm64
+            runner: macos-15
+            pending: 'status-scroll-pointer'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
