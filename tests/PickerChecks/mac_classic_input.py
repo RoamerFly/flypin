@@ -16,6 +16,7 @@ FOCUS_CASES = ("fullscreen", "maximized", "fullscreen-exit")  # Explicit only, w
 STARTUP_CASES = ("status-fresh", "status-legacy")
 RELEASE_CASES = ("status-release-fresh", "status-release-legacy", "status-release-candidate")
 REFRESH_CASES = ("status-refresh", "status-refresh-button")
+POINTER_CASES = ("status-pointer-key", "status-pointer-menu")
 LEGACY_STATUS = (b"<Preferences><Hotkeys>true</Hotkeys><CaptureKey>F1</CaptureKey>"
                  b"<PauseFullscreen>true</PauseFullscreen><CaptureTextButtons>true</CaptureTextButtons></Preferences>")
 # Same historical inputs as WindowsReleaseCase and RegionUpgradeCase. The
@@ -40,10 +41,12 @@ def main(rid, *requested):
         cases = STARTUP_CASES
     if cases == ("status-release",):
         cases = RELEASE_CASES
+    if cases == ("status-pointer",):
+        cases = POINTER_CASES
     focus = set(cases) <= set(FOCUS_CASES)
     status = (cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",), ("status-nested",))
               or set(cases) <= set(STARTUP_CASES) or set(cases) <= set(RELEASE_CASES)
-              or set(cases) <= set(REFRESH_CASES))
+              or set(cases) <= set(REFRESH_CASES) or set(cases) <= set(POINTER_CASES))
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
@@ -114,7 +117,8 @@ def main(rid, *requested):
                 # managed code starts. Run the actual apphost with empty argv.
                 command = [target.with_suffix("")] if status else ["dotnet", target, name, proof, peer]
                 profile = None
-                if name in STARTUP_CASES or name in RELEASE_CASES or name in REFRESH_CASES:
+                if (name in STARTUP_CASES or name in RELEASE_CASES or name in REFRESH_CASES
+                        or name in POINTER_CASES):
                     # Cold starts never share the app, profile, activation scope or native observer.
                     # A confirmed refresh also records a new selection in env/data.
                     app = shutil.copytree(target.parent, work / name / "bin/FlyPin.Save/release")

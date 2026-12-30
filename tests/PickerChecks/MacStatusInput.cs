@@ -23,8 +23,9 @@ internal static class MacStatusInput
     internal static bool Copy => Case == "status-copy";
     internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
     internal static bool Nested => Case == "status-nested";
+    internal static bool Pointer => Case is "status-pointer-key" or "status-pointer-menu";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
-    internal static bool Startup => Conflict || Release || Refresh || Nested || Case is "status-fresh" or "status-legacy";
+    internal static bool Startup => Conflict || Release || Refresh || Nested || Pointer || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
@@ -169,10 +170,12 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Nested ? "F01-33" : MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
+            var feature = MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
+                MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
                 MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
                 MacStatusInput.Startup ? "F10-01" : "F10-05";
-            if (MacStatusInput.Refresh ? text.StartsWith("F5 ") || text.StartsWith("stage=")
+            if (MacStatusInput.Pointer ? text.StartsWith("cursor ") || text.StartsWith("stage=")
+                : MacStatusInput.Refresh ? text.StartsWith("F5 ") || text.StartsWith("stage=")
                 : !MacStatusInput.Release || text.StartsWith("F1 drag") || text.StartsWith("single Esc"))
                 Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
             File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
@@ -221,7 +224,8 @@ public partial class SaveWindow
         var safe = baseline.Safe;
         bool cold = MacStatusInput.Startup;
         bool release = MacStatusInput.Release;
-        bool drawing = MacStatusInput.Refresh || MacStatusInput.Nested;
+        bool drawing = MacStatusInput.Refresh || MacStatusInput.Nested || MacStatusInput.Pointer;
+        FrozenReference? frozen = null;
         static string[] Files() => Directory.EnumerateFiles(Portable.Data,"*",SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal).Select(file => file + "|" + Convert.ToBase64String(File.ReadAllBytes(file))).ToArray();
         var originalFiles = release ? Files() : [];
@@ -377,6 +381,23 @@ public partial class SaveWindow
                     $"pause={PauseFullscreen.IsChecked}, F1 registered={shortcut != null}");
                 if (!release && !drawing) Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
                     $"registered F1, PauseFullscreen={PauseFullscreen.IsChecked}, workbench opens={editorOpens}");
+                if (MacStatusInput.Pointer)
+                {
+                    var hotspot = new PixelPoint(box.X+140,box.Y+120);
+                    void SourceGuard()
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        if (opened != 0 || capturing || State() != baseline || !safe.Contains(hotspot) ||
+                            app.Windows.Any(w => w.IsVisible) ||
+                            !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,hotspot))
+                            throw new IOException("Unsafe native cursor source");
+                    }
+                    MacPointer.MacFocusMouse(5,hotspot,SourceGuard);
+                    await Task.Delay(350,stop);
+                    SourceGuard();
+                    frozen = ReadFrozenReference(hotspot,(int)(Screens.ScreenFromPoint(hotspot)?.Scaling ?? 0));
+                    Note($"cursor before F1 at {hotspot}, image origin {frozen.Left},{frozen.Top}, scale={frozen.Scale}");
+                }
                 SystemF1();
             }
             else if (direct)
@@ -476,6 +497,16 @@ public partial class SaveWindow
                 Guard(center);
                 if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
                     MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
+                if (MacStatusInput.Pointer)
+                {
+                    stage = "frozen cursor";
+                    await VerifyMacPointer(app,peer,root,window,picker,box,expected,inactive,() => State(),
+                        Guard,before,frozen!,Note,stop);
+                    if (opened != 1 || editorOpens != 0 || esc != 0 || Menu() != (0,0,0) ||
+                        capturing || source != document || pinEditor != null)
+                        throw new IOException("Unexpected cursor test window, command or editor");
+                    return;
+                }
                 if (MacStatusInput.Nested)
                 {
                     stage = "nested F1";

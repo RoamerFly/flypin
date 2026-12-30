@@ -62,6 +62,11 @@ internal sealed class QuickNoticeJob : Application
     }
 }
 
+internal static partial class WindowsQuickReveal
+{
+    static partial void Observe(string status) => QuickNoticeJob.Log("reveal "+status);
+}
+
 internal sealed partial class WindowsTrayNotice
 {
     // Listen passively for the shell's actual NIN_* events for this ID.

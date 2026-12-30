@@ -81,8 +81,15 @@ public partial class SaveWindow
 #endif
             if (OperatingSystem.IsWindows())
             {
-                if (await Task.Run(() => WindowsQuickReveal.TrySelect(path)) || closed) return;
-                if (!File.Exists(path)) throw new IOException("文件已移动或删除。");
+                bool native = await Task.Run(() => WindowsQuickReveal.TrySelect(path));
+                if (closed) return;
+                if (!native)
+                {
+                    if (!File.Exists(path)) throw new IOException("文件已移动或删除。");
+                    using var explorer = System.Diagnostics.Process.Start(info);
+                }
+                await Task.Run(() => WindowsQuickReveal.CompleteSelection(path, native));
+                return;
             }
             using var process = System.Diagnostics.Process.Start(info);
         }

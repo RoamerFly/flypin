@@ -52,6 +52,14 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
 }
 @end
 
+// Only the test view's interior uses a crosshair. The key case uses
+// AppKit's default arrow, independently of the picker cursor.
+@interface PointerSourceView : NSView
+@end
+@implementation PointerSourceView
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
+@end
+
 // F01-18 uses an independent native scroll view. The backing pages are
 // static. Only the clip-view offset changes while the picker has focus.
 @interface RefreshPages : NSView
@@ -117,6 +125,8 @@ int main(int argc, char **argv) {
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];
+            if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-pointer-menu"])
+                window.contentView = [[PointerSourceView alloc] initWithFrame:window.contentView.bounds];
             if (refresh) {
                 scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
                 scroll.borderType = NSNoBorder;

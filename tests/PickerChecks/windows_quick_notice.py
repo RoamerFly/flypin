@@ -339,7 +339,7 @@ def run(mode):
             actor.wait(timeout=3)
         reader.join(timeout=1)
         note(mode+" callback trace "+", ".join(row for row in events if row.startswith(
-            ("shell ", "native accepted", "button ", "error ", "finished "))))
+            ("shell ", "native accepted", "button ", "reveal ", "error ", "finished "))))
         require(actor.returncode == 0 and event("finished "), "Quick notice actor did not complete cleanly")
 
 
