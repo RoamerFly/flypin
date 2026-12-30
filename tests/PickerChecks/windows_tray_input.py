@@ -366,15 +366,39 @@ $element = [Windows.Automation.AutomationElement]
                 helper.kill()
 
 
-def tray_nodes(ui, host, shell, point):
-    """Use native UIA3 for XAML islands. Only query the two known controls."""
-    root = ui.ElementFromHandle(host)
-    require(root and root.CurrentProcessId == shell, "Unexpected taskbar accessibility owner")
-    x, y = point
+TRAY_NAME = "FlyPin · 截图与复拍"
+CHEVRON_NAMES = ("Show hidden icons", "显示隐藏的图标")
 
-    def matching(prop, value):
+
+def tray_children(host, shell, point):
+    # XAML islands can have independent providers. Only consider visible
+    # Explorer children inside this taskbar and directly under the point.
+    children = []
+
+    @win.enumerator
+    def collect(hwnd, _):
+        box = w.RECT()
+        if (pid(hwnd) == shell and u.IsWindowVisible(ptr(hwnd))
+                and u.GetWindowRect(ptr(hwnd), c.byref(box))
+                and box.left <= point[0] < box.right and box.top <= point[1] < box.bottom
+                and u.GetAncestor(ptr(hwnd), 2) == host):
+            children.append(hwnd)
+        return True
+
+    u.EnumChildWindows(ptr(host), collect, 0)
+    return children
+
+
+def tray_nodes(ui, host, shell, point):
+    """Only query the two known controls in the native UIA3 providers."""
+    x, y = point
+    children = tray_children(host, shell, point)
+    counts = [0, 0]
+
+    def matching(root, prop, value, index):
         condition = ui.CreatePropertyCondition(prop, value)
-        items = root.FindAll(4, condition)  # TreeScope_Descendants
+        items = root.FindAll(7, condition)  # TreeScope_Subtree
+        counts[index] += items.Length
         result = []
         for i in range(items.Length):
             item = items.GetElement(i)
@@ -385,16 +409,87 @@ def tray_nodes(ui, host, shell, point):
                 result.append(item)
         return result
 
-    # UIA_NamePropertyId, UIA_ClassNamePropertyId
-    icons = matching(30005, "FlyPin · 截图与复拍")
-    chevrons = matching(30012, "SystemTray.ChevronIconView")
-    if not chevrons:
-        for name in ("Show hidden icons", "显示隐藏的图标"):
-            chevrons.extend(item for item in matching(30005, name)
-                            if item.CurrentControlType == 50000)  # UIA_ButtonControlTypeId
-    note(f"UIA3 at Shell notification slot: FlyPin={len(icons)} chevron={len(chevrons)}")
+    for hwnd in [host, *children]:
+        root = ui.ElementFromHandle(hwnd)
+        require(root and root.CurrentProcessId == shell, "Unexpected taskbar accessibility owner")
+        # UIA_NamePropertyId, UIA_ClassNamePropertyId
+        icons = matching(root, 30005, TRAY_NAME, 0)
+        chevrons = matching(root, 30012, "SystemTray.ChevronIconView", 1)
+        if not chevrons:
+            for name in CHEVRON_NAMES:
+                chevrons.extend(item for item in matching(root, 30005, name, 1)
+                                if item.CurrentControlType == 50000)  # UIA_ButtonControlTypeId
+        if icons or chevrons:
+            break
+    note(f"UIA3 at Shell notification slot: FlyPin={len(icons)} chevron={len(chevrons)} "
+         f"children={len(children)} unfiltered matches={counts}")
     require(len(icons)+len(chevrons) <= 1, "Ambiguous notification slot")
     return icons, chevrons
+
+
+def hover_tray(ui, box, host, shell, point):
+    # A hosted taskbar can expose neither XAML descendants nor a focused
+    # element. In that case require a NEW tooltip, from Explorer, next to
+    # this exact Shell_NotifyIconGetRect position and bearing a known label.
+    def nearby_popups():
+        found = set()
+
+        @win.enumerator
+        def collect(hwnd, _):
+            area = w.RECT()
+            if (pid(hwnd) == shell and u.IsWindowVisible(ptr(hwnd))
+                    and u.GetWindowRect(ptr(hwnd), c.byref(area)) and hwnd != host
+                    and 0 < area.right-area.left <= 400 and 0 < area.bottom-area.top <= 100
+                    and area.left-64 <= point[0] <= area.right+64
+                    and area.top-96 <= point[1] <= area.bottom+96):
+                found.add(hwnd)
+            return True
+
+        require(u.EnumWindows(collect, 0), "Unable to enumerate Explorer tooltip windows")
+        return found
+
+    before = nearby_popups()
+    win.desktop()
+    require(icon_box() == box and tray_host(point) == (host, shell) and u.SetCursorPos(*point),
+            "Notification slot changed before hover")
+    observed = set()
+    for _ in range(20):
+        settle(.12)
+        current = w.POINT()
+        require(u.GetCursorPos(c.byref(current)) and (current.x, current.y) == point and
+                icon_box() == box and tray_host(point) == (host, shell), "Unstable notification hover")
+        popups = nearby_popups() - before
+        observed.update(popups)
+        matches = []
+        for hwnd in popups:
+            kind = c.create_unicode_buffer(100)
+            require(pid(hwnd) == shell and u.GetClassNameW(ptr(hwnd), kind, len(kind)),
+                    "Explorer popup changed during hover")
+            tooltip = kind.value in ("tooltips_class32", "Xaml_WindowedPopupClass",
+                                     "Microsoft.UI.Content.PopupWindowSiteBridge")
+            if tooltip:
+                title = c.create_unicode_buffer(128)
+                u.GetWindowTextW(ptr(hwnd), title, len(title))
+                if title.value in (TRAY_NAME, *CHEVRON_NAMES):
+                    matches.append(title.value)
+                    continue
+            root = ui.ElementFromHandle(hwnd)
+            require(root and root.CurrentProcessId == shell, "Unexpected tooltip owner")
+            for name in (TRAY_NAME, *CHEVRON_NAMES):
+                items = root.FindAll(7, ui.CreatePropertyCondition(30005, name))
+                for i in range(items.Length):
+                    item = items.GetElement(i)
+                    if (item.CurrentProcessId == shell and not item.CurrentIsOffscreen and
+                            (tooltip or item.CurrentControlType == 50022)):  # UIA_ToolTipControlTypeId
+                        matches.append(name)
+                        break
+        if matches:
+            require(len(matches) == 1, "Ambiguous hovered notification tooltip")
+            result = "FlyPin" if matches[0] == TRAY_NAME else "chevron"
+            note(f"Matched Explorer {result} tooltip at the confirmed Shell slot")
+            return result
+    note(f"Explorer hover matched no known tooltip, new nearby popups={len(observed)}")
+    return None
 
 
 def expand_tray(api, item):
@@ -436,10 +531,17 @@ def check_icon(origin):
     host, shell = tray_host(point)
     icons, chevrons = tray_nodes(ui, host, shell, point)
     require(icon_box() == box and tray_host(point) == (host, shell), "Unstable FlyPin notification slot")
-    expanded = bool(chevrons)
-    if expanded:
+    hint = None if icons or chevrons else hover_tray(ui, box, host, shell, point)
+    foreground = (origin,)
+    if chevrons or hint == "chevron":
         focus(origin)
-        expand_tray(api, chevrons[0])
+        if chevrons:
+            expand_tray(api, chevrons[0])
+        else:
+            # A newly appeared exact system tooltip at the shell-reported
+            # position identifies Explorer's own control even without UIA.
+            click(point, shell, icon=True)
+            note("Clicked confirmed Explorer hidden-icons control")
         wait(lambda: icon_box() != box, "Shell to expose FlyPin's own notification rectangle")
         settle(.35)
         box = icon_box()
@@ -451,14 +553,16 @@ def check_icon(origin):
                 "Expected FlyPin in Explorer's visible overflow")
         icons, chevrons = tray_nodes(ui, overflow, shell, point)
         require(not chevrons, "Shell still reports the overflow chevron")
-        require(u.GetForegroundWindow() in (origin, host, overflow), "Unexpected foreground after opening tray")
+        foreground = (origin, host, overflow)
         host = overflow
-    else:
-        focus(origin)
-    if not icons:
+        hint = None if icons else hover_tray(ui, box, host, shell, point)
+        require(hint != "chevron", "Explorer did not expose the application icon")
+    if not icons and hint != "FlyPin":
         verify_tray_pixels(box, host)
-    require(icon_box() == box and tray_host(point) == (host, shell), "Tray host changed after identification")
-    note(f"Confirmed FlyPin callback, shell slot and tray host, identification={'UIA3' if icons else 'artwork'}")
+    require(icon_box() == box and tray_host(point) == (host, shell) and u.GetForegroundWindow() in foreground,
+            "Tray host or foreground changed after identification")
+    method = "UIA3" if icons else ("tooltip" if hint == "FlyPin" else "artwork")
+    note(f"Confirmed FlyPin callback, shell slot and tray host, identification={method}")
     return point
 
 
@@ -564,7 +668,8 @@ def cancel(host, origin, before):
 
 def tray_actions(origin, back, sw, sh, route, before):
     # Uncover just the taskbar strip. The validation crop stays strictly
-    # within the synthetic source. No UI outside the target icon is clicked.
+    # within the synthetic source. Only the target or the confirmed Explorer
+    # overflow control may be clicked in the notification area.
     area = w.RECT()
     require(u.SystemParametersInfoW(48, 0, c.byref(area), 0) and area.left == area.top == 0
             and area.right == sw and y + height + 32 < area.bottom < sh, "Expected a bottom taskbar")
@@ -581,7 +686,7 @@ def tray_actions(origin, back, sw, sh, route, before):
     release(host, sw, sh, before, route == "legacy")
     cancel(host, origin, before)
     note(f"PASS F10-05 {route} actual tray click, retained toolbar and one Esc restored source")
-    note(f"PASS F10-01 {route} cold start, F1 and clickable tray without showing an editor")
+    note(f"PASS F10-01 {route} cold start and clickable tray without showing an editor")
     if route != "fresh":
         return
     point = check_icon(origin)
@@ -621,6 +726,8 @@ def run_resident(origin, back, sw, sh, route, release_f1):
     before = u.GetClipboardSequenceNumber()
     require(u.GetForegroundWindow() == origin and pid(origin) == os.getpid(), "Inactive fixture at launch")
     scratch = session / route
+    tray_only = route.startswith("tray-")
+    route = route.removeprefix("tray-")
     app = shutil.copytree(publish, scratch / "app")
     legacy = app / "env/data/settings.xml"
     if route == "legacy":
@@ -656,6 +763,11 @@ def run_resident(origin, back, sw, sh, route, release_f1):
             note("F01-01 retry acquired all configured keys and removed the warning")
         settle(.35, idle)
         note(f"{route} resident startup kept source active")
+        if tray_only:
+            wait(address, "tray callback address", 3)
+            tray_actions(origin, back, sw, sh, route, before)
+            require("editor-opened" not in events(), "Unexpected editor during tray input")
+            return
         for px, py in ((0, 0), (sw-1, 0), (0, sh-1), (sw-1, sh-1), (x, y), (x+width, y+height)):
             expected = origin if 32 <= px < sw-32 and 32 <= py < sh-32 else back
             require(u.WindowFromPoint(w.POINT(px, py)) == expected, "Synthetic source obscured before F1")
@@ -697,7 +809,8 @@ def main():
             all((publish / f).is_file() for f in ("FlyPin.Save.exe", "FlyPin.Save.dll", "coreclr.dll", "hostfxr.dll")),
             "Fresh self-contained tray observer build required")
     routes = sys.argv[1:] or ["nested", "fresh", "legacy"]
-    require(set(routes) <= {"nested", "fresh", "legacy", "conflict"} and len(routes) == len(set(routes)), "Unknown route")
+    require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy"} and
+            len(routes) == len(set(routes)), "Unknown route")
     u.SetProcessDpiAwarenessContext(ptr(-4))
     win.desktop()
     sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)

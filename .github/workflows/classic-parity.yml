@@ -68,7 +68,7 @@ jobs:
         run: |
           dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsTrayObserver.targets" --artifacts-path "$env:RUNNER_TEMP/tray-build" -o "$env:RUNNER_TEMP/flypin-tray-publish"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -I -B -X utf8 tests/PickerChecks/windows_tray_input.py conflict fresh legacy
+          python -I -B -X utf8 tests/PickerChecks/windows_tray_input.py tray-fresh tray-legacy
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-tray-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {
