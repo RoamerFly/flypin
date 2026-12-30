@@ -17,26 +17,7 @@ namespace FlyPin.Desktop;
 // button. No F1, ActivateDesktop, TrayIcon.Clicked or synthetic frame provider.
 internal static class MacStatusInput
 {
-    internal static string StartupIssue { get; private set; } = "none";
-    [ThreadStatic] private static bool reporting;
-
-    // InstallTray catches failures and falls back to a visible editor. Keep
-    // only exception types and method names in the resident startup path.
-    private static void ObserveStartup(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
-    {
-        if (reporting) return;
-        reporting = true;
-        try
-        {
-            var frames = new StackTrace(false).GetFrames();
-            var methods = frames.Select(frame => frame.GetMethod()).Where(m => m?.Module.Assembly == typeof(SaveWindow).Assembly)
-                .Select(m => m!.Name).ToArray();
-            if (methods.Contains("InstallTray") || methods.Contains("SetupShortcut"))
-                StartupIssue = e.Exception.GetType().Name + " in " + string.Join("/",methods.Take(6));
-        }
-        finally { reporting = false; }
-    }
-
+    internal static string Root = "", Peer = "";
     [DllImport("libSystem.dylib")] private static extern uint geteuid();
     [STAThread]
     public static int Main(string[] args)
@@ -54,19 +35,16 @@ internal static class MacStatusInput
             root != Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-status-click") ||
             Directory.Exists(root) || !File.Exists(peer) ||
             peer != Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer")) ||
-            !SaveWindow.StatusProfileReady()) return 2;
+            Portable.Data != Path.Combine(AppContext.BaseDirectory,"env","data") ||
+            Directory.Exists(Portable.Data) && Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
+            typeof(MacStatusInput).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
+                .Cast<System.Reflection.AssemblyMetadataAttribute>().Any(a => a.Key == "FlyPinStartupCatalog")) return 2;
+        Root = root;
+        Peer = peer;
         Directory.CreateDirectory(root);
         try
         {
             MacPointer.RequireMacInput();
-            AppDomain.CurrentDomain.FirstChanceException += ObserveStartup;
-            // Wait for Program's real Avalonia setup before asking its UI
-            // dispatcher for the resident window. Do not create a second app.
-            _ = Task.Run(async () =>
-            {
-                while (Application.Current is not global::Program) await Task.Delay(50);
-                Dispatcher.UIThread.Post(() => Observe(root,peer),DispatcherPriority.Background);
-            });
             return global::Program.Main([]);
         }
         catch (Exception error)
@@ -76,9 +54,8 @@ internal static class MacStatusInput
         }
     }
 
-    private static async void Observe(string root,string peer)
+    internal static async void Observe(string root,string peer)
     {
-        AppDomain.CurrentDomain.FirstChanceException -= ObserveStartup;
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app)
             throw new InvalidOperationException();
         try
@@ -107,9 +84,27 @@ internal static class MacStatusInput
 
 public partial class SaveWindow
 {
-    internal static bool StatusProfileReady() =>
-        StartupCatalogAddress.Length == 0 && Portable.Data == Path.Combine(AppContext.BaseDirectory,"env","data") &&
-        (!Directory.Exists(Portable.Data) || !Directory.EnumerateFileSystemEntries(Portable.Data).Any());
+    private static int editorOpens;
+    private static string editorOrigin = "none";
+
+    static SaveWindow()
+    {
+        if (MacStatusInput.Root.Length == 0) return;
+        Window.WindowOpenedEvent.AddClassHandler<SaveWindow>((window,_) =>
+        {
+            editorOpens++;
+            var methods = new StackTrace(false).GetFrames().Select(frame => frame.GetMethod())
+                .Where(method => method?.DeclaringType != null && (method.Module.Assembly == typeof(SaveWindow).Assembly ||
+                    method.DeclaringType.Name is "Window" or "ClassicDesktopStyleApplicationLifetime"))
+                .Select(method => method!.DeclaringType!.Name + "." + method.Name).Take(12);
+            editorOrigin = string.Join("/",methods);
+            Console.WriteLine($"::notice title=Mac F10-01 editor::opened={editorOpens} tray={window.tray != null} origin={editorOrigin}");
+        },RoutingStrategies.Direct,true);
+        // Observe only after ordinary startup. The source and the observer
+        // must not cause AppKit activation or an editor show during setup.
+        DispatcherTimer.RunOnce(() => MacStatusInput.Observe(MacStatusInput.Root,MacStatusInput.Peer),
+            TimeSpan.FromMilliseconds(800),DispatcherPriority.Background);
+    }
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacStatusInput.dylib")] private static extern int statusPoint(
@@ -160,10 +155,10 @@ public partial class SaveWindow
         var startup = $"resident={workbench} channel={canReactivate} editor={IsVisible} capture={capturing} " +
             $"document={source != null} tray={tray != null} visible={tray?.IsVisible} menu={tray?.Menu != null} " +
             $"tip={!string.IsNullOrEmpty(tray?.ToolTipText)} registered={icons?.Count} same={icons?.Contains(tray!) == true} " +
-            $"monitor={macTrayClick != null} screens={string.Join(" / ",displays)} startup={MacStatusInput.StartupIssue}";
+            $"monitor={macTrayClick != null} screens={string.Join(" / ",displays)} editor opens={editorOpens} origin={editorOrigin}";
         Note(startup);
         if (tray is not { IsVisible:true, Menu:not null, ToolTipText:{ Length:>0 } tip } icon ||
-            icons is not [var only] || only != icon || app.Windows.Any(w => w.IsVisible) || capturing ||
+            icons is not [var only] || only != icon || editorOpens != 0 || IsVisible || app.Windows.Any(w => w.IsVisible) || capturing ||
             displays is not [var screen] || screen.Position != default || screen.Width > 8192 || screen.Height > 8192)
             throw new IOException("Unsafe resident status click. " + startup);
         var document = source;
