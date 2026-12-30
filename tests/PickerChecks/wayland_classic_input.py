@@ -553,7 +553,8 @@ def exercise(name, out, host, win):
                   and band[3]-band[1]>=18 and band[1]-34<=cy<=band[3]+34]
         assert active, ("no expanded button at handle",edge,bands[:8])
         u,v,w,z = max(active,key=lambda band:band[3]-band[1])
-        target = (cx-36,(v+z)//2)
+        # Leave space for the pointer tail on the side nearer the image.
+        target = (cx-36,v+(z-v)//4 if z<=top else z-(z-v)//4)
         px,py = target
         assert u<px<w and hover.getpixel(target)!=passing.getpixel(target), ("no new button pixels",target)
         print(f"::notice title=wayland edge target::point={target} first={x1<=px<x2 and y1<=py<y2} "
@@ -588,9 +589,26 @@ def exercise(name, out, host, win):
         wait(lambda:not layout(second)["Through"],"second pin restored by edge button")
         xd("mousemove",x+4,y+8)
         settle(.2)
-        restored = snap("restored")
-        assert not clicks and layout(first)["Through"] and layout(second)["Opacity"]==1, clicks
-        assert mask(restored,blue).getbbox()==bounds and restored.crop(bounds).getcolors(1)==[(246*152,blue)], bounds
+        # State persistence can precede the compositor's last presentation.
+        # Require two consecutive exact frames, including all four corners.
+        matches = 0
+        for i in range(10):
+            restored = snap("restored")
+            actual = mask(restored,blue).getbbox()
+            crop = restored.crop(bounds)
+            colors = crop.getcolors(246*152)
+            matches = matches+1 if actual==bounds and colors==[(246*152,blue)] else 0
+            if matches==2:
+                break
+            if i in (0,4,9):
+                diff = ImageChops.difference(crop,Image.new("RGB",crop.size,blue))
+                spots = [(px,py,crop.getpixel((px,py))) for py in range(152) for px in range(246)
+                         if crop.getpixel((px,py))!=blue][:6]
+                print(f"::notice title=wayland restored {i}::box={actual} expected={bounds} "
+                      f"diff={diff.getbbox()} spots={spots} colors={sorted(colors,reverse=True)[:4]}")
+            settle(.25)
+        assert not clicks and layout(first)["Through"] and not layout(second)["Through"] and layout(second)["Opacity"]==1, clicks
+        assert matches==2, ("expected two exact restored frames",bounds,actual)
         return f"F04-15 {compositor_for(name)} edge {edge} expanded, only second pin restored at {bounds} with full opacity"
 
     def check_alt_guides(phase):
