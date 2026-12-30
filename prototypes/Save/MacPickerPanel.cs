@@ -7,6 +7,10 @@ namespace FlyPin.Desktop;
 
 internal static partial class MacPointer
 {
+    // The input fixture implements this partial method. Calls are omitted
+    // entirely from normal builds.
+    static partial void ObservePickerPanel(string step);
+
     // ShowActivated only controls the first presentation of a normal NSWindow.
     // AppKit requires a non-activating NSPanel for subsequent mouse clicks.
     // Leave the Avalonia window, its delegate and its layout container intact.
@@ -40,19 +44,25 @@ internal static partial class MacPointer
 
         internal static PickerPanel? Attach(Window host,PixelRect display,FullscreenSource source)
         {
-            if (host.ShowActivated || host.IsActive || !host.Topmost || FullscreenTarget() != source ||
+            ObservePickerPanel($"attach showActivated={host.ShowActivated} active={host.IsActive} top={host.Topmost}");
+            if (host.ShowActivated || !host.Topmost || FullscreenTarget() != source ||
                 host.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle) return null;
             var original = handle.NSWindow;
             var view = handle.NSView;
+            ObservePickerPanel("native handles");
             if (original == 0 || view == 0 || Send(view,sel_registerName("window")) != original ||
                 ReadFlag(view,sel_registerName("needsPanelToBecomeKey")) != 0) return null;
             var container = Send(view,sel_registerName("superview"));
-            if (container == 0 || container != Send(original,sel_registerName("contentView"))) return null;
+            var root = Send(original,sel_registerName("contentView"));
+            ObservePickerPanel("original hierarchy");
+            if (container == 0 || root == 0 || Send(container,sel_registerName("window")) != original ||
+                (container != root && Responds(container,sel_registerName("isDescendantOf:"),root) == 0)) return null;
 
             var frame = new Bounds {
                 Origin = new Pair { X = display.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - display.Bottom },
                 Size = new Pair { X = display.Width, Y = display.Height }
             };
+            ObservePickerPanel("allocating");
             var panel = InitPanel(Send(objc_getClass("NSPanel"),sel_registerName("alloc")),
                 sel_registerName("initWithContentRect:styleMask:backing:defer:"),frame,NonactivatingPanel,Buffered,0);
             if (panel == 0) return null;
@@ -70,15 +80,19 @@ internal static partial class MacPointer
                 SetWindowInteger(panel,sel_registerName("setLevel:"),Send(original,sel_registerName("level")));
                 SetFrame(panel,sel_registerName("setFrame:display:"),frame,0);
                 var content = Send(panel,sel_registerName("contentView"));
+                ObservePickerPanel($"created content={content!=0} current={scope.SourceIsCurrent}");
                 if (content == 0 || !scope.SourceIsCurrent) return null;
                 WithView(content,sel_registerName("addSubview:"),view);
+                ObservePickerPanel("reparented");
                 if (Send(view,sel_registerName("window")) != panel ||
                     Send(view,sel_registerName("superview")) != content) return null;
                 SetFlag(view,sel_registerName("setNeedsDisplay:"),1);
                 OrderFront(panel,sel_registerName("orderFrontRegardless"));
+                ObservePickerPanel("ordered");
                 if (ReadFlag(panel,sel_registerName("isVisible")) == 0) return null;
                 WithView(original,sel_registerName("orderOut:"),0);
                 attached = true;
+                ObservePickerPanel("mounted");
                 return scope;
             }
             finally { if (!attached) scope.Restore(showOriginal:true); }
@@ -88,6 +102,7 @@ internal static partial class MacPointer
         {
             var current = panel;
             if (current == 0) return;
+            ObservePickerPanel($"restoring show={showOriginal}");
             panel = 0;
             try
             {

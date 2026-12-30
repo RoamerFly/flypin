@@ -263,7 +263,8 @@ public partial class SaveWindow
                 {
                     var tracked = pickerWindow;
                     bool held = MacPointer.PickerInputWindow(tracked,true) != 0;
-                    Note($"round={round} nonactivating NSPanel holds actual picker view={held}");
+                    Note($"round={round} nonactivating NSPanel holds actual picker view={held} " +
+                        MacPointer.PickerHierarchy(tracked));
                     if (!held) throw new IOException("Missing nonactivating picker panel");
                     tracked.Closing += (_,e) =>
                     {
@@ -352,6 +353,28 @@ internal static partial class MacPointer
 {
     [DllImport(Obj, EntryPoint="objc_msgSend")]
     private static extern byte CanKey(nint instance,nint selector);
+    private static readonly List<string> panelSteps = [];
+    static partial void ObservePickerPanel(string step) => panelSteps.Add(step);
+    internal static string PickerHierarchy(Window picker)
+    {
+        var steps = "steps=" + string.Join("/",panelSteps);
+        if (picker.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle)
+            return steps + " no Mac platform handle";
+        string Type(nint item) => item == 0 ? "-" : Marshal.PtrToStringUTF8(
+            Send(Send(item,sel_registerName("className")),sel_registerName("UTF8String"))) ?? "?";
+        var view = handle.NSView;
+        var original = handle.NSWindow;
+        var actual = Send(view,sel_registerName("window"));
+        var parent = Send(view,sel_registerName("superview"));
+        var content = Send(actual,sel_registerName("contentView"));
+        var app = Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
+        return $"{steps} view={Type(view)} parent={Type(parent)} content={Type(content)} direct={parent==content} " +
+            $"window={Type(actual)} original={Type(original)} same={actual==original} " +
+            $"visible={CanKey(actual,sel_registerName("isVisible"))}/{CanKey(original,sel_registerName("isVisible"))} " +
+            $"needsKey={CanKey(view,sel_registerName("needsPanelToBecomeKey"))} " +
+            $"key={CanKey(actual,sel_registerName("isKeyWindow"))} mask={Send(actual,sel_registerName("styleMask"))} " +
+            $"own={WithObject(app,sel_registerName("windowWithWindowNumber:"),Send(actual,sel_registerName("windowNumber"))) == actual}";
+    }
     internal static nint PickerInputWindow(Window picker,bool full)
     {
         if (!full) return NativeWindow(picker);
@@ -376,7 +399,7 @@ internal static partial class MacPointer
     internal static bool PickerViewReturned(Window picker) =>
         picker.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle handle && handle.NSWindow != 0 &&
         Send(handle.NSView,sel_registerName("window")) == handle.NSWindow &&
-        Send(handle.NSView,sel_registerName("superview")) == Send(handle.NSWindow,sel_registerName("contentView"));
+        Responds(handle.NSView,sel_registerName("isDescendantOf:"),Send(handle.NSWindow,sel_registerName("contentView"))) != 0;
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacPickerInput.dylib")] private static extern int beginPickerF6(nint window);
