@@ -181,7 +181,9 @@ def run(binary,cases):
                     code = "timeout"
             if code:
                 detail = (out/"seat.log").read_text(errors="replace").splitlines()
-                detail = " / ".join(line for line in detail if "still attached" not in line)[-1100:]
+                reasons = [s for s in detail if "Exception" in s or "Error:" in s or "clipboard Gdk" in s]
+                detail = " / ".join(reasons)[:650]+" / "+" / ".join(
+                    line for line in detail if "still attached" not in line)[-500:]
                 print(f"::error title=Linux feedback::{case} exit={code} {detail}")
                 failed.append(case)
             else:

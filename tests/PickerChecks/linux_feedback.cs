@@ -43,7 +43,12 @@ internal sealed class LinuxFeedback : Application
             throw new InvalidOperationException("Desktop lifetime required");
         var host=new SaveWindow();
         desktop.MainWindow=host;
+        // ActivateEditor can remap a Wayland toplevel. A second Opened
+        // notification must not start another copy or signal ready twice.
+        bool started=false;
         host.Opened += (_,_) => Dispatcher.UIThread.Post(async () => {
+            if (started) return;
+            started=true;
             try
             {
                 using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(24));
