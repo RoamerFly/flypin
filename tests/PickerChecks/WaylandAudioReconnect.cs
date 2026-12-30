@@ -6,6 +6,7 @@ using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SkiaSharp;
+using System.Security.Cryptography;
 
 namespace FlyPin.Desktop;
 
@@ -13,11 +14,13 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
+    private static bool loss;
     [STAThread]
     public static int Main(string[] args)
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
-        if (!OperatingSystem.IsLinux() || args.Length!=0 || Env("GITHUB_ACTIONS")!="true" ||
+        loss=args is ["loss"];
+        if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
             home!=Env("XDG_RUNTIME_DIR") || Env("PULSE_SERVER")!="unix:"+home+"/pulse/native" ||
@@ -42,7 +45,7 @@ internal sealed class WaylandAudioReconnect : Application
                 var owner=new SaveWindow();
                 app.MainWindow=owner;
                 using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(48));
-                await owner.CheckAudioReconnect(app,timeout.Token);
+                await owner.CheckAudioReconnect(app,timeout.Token,loss);
                 app.Shutdown(0);
             }
             catch (Exception error)
@@ -61,14 +64,15 @@ public partial class SaveWindow
     private sealed class ReconnectVideo : IRecordingCast
     {
         internal int Reads;
+        internal volatile int Phase=2;
         public CastMonitor? Monitor=>null;
         public bool HideRecordingControls=>false;
         public CancellationToken Revoked=>CancellationToken.None;
         public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
-        internal static SKBitmap Frame()
+        internal SKBitmap Frame()
         {
             var image=new SKBitmap(400,240,SKColorType.Bgra8888,SKAlphaType.Opaque);
-            image.Erase(SKColors.Lime);
+            image.Erase(Phase switch { 0=>SKColors.Blue,1=>SKColors.Magenta,_=>SKColors.Lime });
             return image;
         }
         public Task<SKBitmap?> Read(bool first,CancellationToken cancel)
@@ -79,7 +83,7 @@ public partial class SaveWindow
         }
     }
 
-    internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
+    internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -99,12 +103,12 @@ public partial class SaveWindow
             "expected an empty isolated profile");
         var movie=Path.Combine(folder,"named.mp4");
         var temp=Portable.Workspace("temp");
-        await using var video=new ReconnectVideo();
+        await using var video=new ReconnectVideo { Phase=loss ? 0 : 2 };
         async Task<string?> Open()
         {
             // The recorder consumes the initial image when capturing starts.
             // Every separate invocation must supply its own fresh frame.
-            using var image=ReconnectVideo.Frame();
+            using var image=video.Frame();
             return await RecordingToolbar.Run(this,new(0,0,400,240),new(32,32,320,128),1,folder,video,image,false);
         }
         T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
@@ -144,32 +148,35 @@ public partial class SaveWindow
         devices.SelectedIndex=2;
         Idle();
         Check(devices.SelectedItem?.ToString()=="FlyPin-Z1200" && start.IsEffectivelyEnabled,State());
-        Step("remove selected microphone");
-        File.WriteAllText("selected","");
-        await Wait(()=>File.Exists("removed"));
-        Idle();
-        Step("Start after unplug");
-        Click(start);
-        await Wait(()=>!dialog.IsVisible || start.Parent is Control { IsEffectivelyEnabled:true });
-        await Task.Delay(120,token);
-        Idle();
-        const string warning="麦克风已断开，请重新选择或刷新设备。";
-        Check(Labels()=="默认麦克风|FlyPin-M800|原设备不可用，请重新选择" && devices.SelectedIndex==2 &&
-            !start.IsEffectivelyEnabled && refresh.IsEffectivelyEnabled && hint.IsEffectivelyVisible &&
-            hint.Text==warning && ToolTip.GetTip(hint) as string==warning,State());
-        Step("restore same ID under changed label");
-        File.WriteAllText("rejected","");
-        await Wait(()=>File.Exists("restored"));
-        Idle();
-        Check(!start.IsEffectivelyEnabled && hint.Text==warning,State());
-        Step("refresh restores ID and moves it from second to first");
-        Click(refresh);
-        await Wait(()=>refresh.IsEffectivelyEnabled);
-        await Task.Delay(300,token);
-        Idle();
-        Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
-            start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
-        Step("explicit Start with reconnected microphone");
+        if (!loss)
+        {
+            Step("remove selected microphone");
+            File.WriteAllText("selected","");
+            await Wait(()=>File.Exists("removed"));
+            Idle();
+            Step("Start after unplug");
+            Click(start);
+            await Wait(()=>!dialog.IsVisible || start.Parent is Control { IsEffectivelyEnabled:true });
+            await Task.Delay(120,token);
+            Idle();
+            const string warning="麦克风已断开，请重新选择或刷新设备。";
+            Check(Labels()=="默认麦克风|FlyPin-M800|原设备不可用，请重新选择" && devices.SelectedIndex==2 &&
+                !start.IsEffectivelyEnabled && refresh.IsEffectivelyEnabled && hint.IsEffectivelyVisible &&
+                hint.Text==warning && ToolTip.GetTip(hint) as string==warning,State());
+            Step("restore same ID under changed label");
+            File.WriteAllText("rejected","");
+            await Wait(()=>File.Exists("restored"));
+            Idle();
+            Check(!start.IsEffectivelyEnabled && hint.Text==warning,State());
+            Step("refresh restores ID and moves it from second to first");
+            Click(refresh);
+            await Wait(()=>refresh.IsEffectivelyEnabled);
+            await Task.Delay(300,token);
+            Idle();
+            Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
+                start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
+        }
+        Step(loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
         Check(!dialog.IsVisible && dialog.Audio==new RecordingAudioSelection(null,"flypin_selected"),"wrong named ID");
@@ -177,6 +184,58 @@ public partial class SaveWindow
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
             t.Text?.Replace(" ","").StartsWith("录制中")==true);
         await Wait(()=>Recording() && video.Reads>=3);
+        string? first=null,digest=null;
+        static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        string[] SealedClips(int expected)
+        {
+            var session=RecordingRecovery.FindAvailable(folder).Single();
+            Check(session.Complete==expected && session.Pending==0 && Path.GetDirectoryName(session.Path)==temp,
+                $"expected {expected} sealed clips, got {session.Complete}+{session.Pending}");
+            return Directory.GetFiles(session.Path,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
+        }
+        if (loss)
+        {
+            Step("detach during recording");
+            File.WriteAllText("selected","");
+            await Wait(()=>File.Exists("removed"));
+            string Status()=>bar.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus").Text ?? "";
+            Button Command(string name)=>bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name==name);
+            bool HasCommand(string name,string label)=>Command(name) is { IsEffectivelyVisible:true, IsEffectivelyEnabled:true }
+                && Command(name).Content as string==label;
+            const string paused="音频设备中断 · 重连后点继续，也可停止并剪辑";
+            string? previous=null;
+            await Wait(()=>
+            {
+                var current=Status();
+                if (previous!=current) Step("await automatic pause, current "+(previous=current));
+                return current==paused && HasCommand("pause","继续");
+            });
+            video.Phase=1;
+            first=SealedClips(1).Single();
+            digest=Hash(first);
+            void CheckPaused()
+            {
+                Check(Controller()==bar && Status()==paused && HasCommand("pause","继续") && HasCommand("stop","停止并剪辑") &&
+                    bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
+                        b.Content as string=="麦克风断开" && b.Classes.Contains("audioWarning")) &&
+                    Visible<RecordingOptions>()==null && SealedClips(1).Single()==first && Hash(first)==digest,
+                    "did not retain paused toolbar and original take "+Status());
+            }
+            CheckPaused();
+            Step("verify automatic pause and frozen first clip");
+            File.WriteAllText("paused",Path.GetFileName(first));
+            await Wait(()=>File.Exists("restored"));
+            await Task.Delay(600,token);
+            CheckPaused();
+            Step("explicit resume with retained ID");
+            video.Phase=2;
+            int reads=Volatile.Read(ref video.Reads);
+            Click(Command("pause"));
+            await Wait(()=>Recording() && Volatile.Read(ref video.Reads)>=reads+3);
+            Check(Controller()==bar && HasCommand("pause","暂停") && !bar.GetVisualDescendants().OfType<Button>()
+                .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")) && Hash(first)==digest,
+                "lost first clip, controller or selected microphone during resume");
+        }
         Step("inspect active capture route");
         File.WriteAllText("recording","");
         await Wait(()=>File.Exists("verified"));
@@ -186,8 +245,16 @@ public partial class SaveWindow
         Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="stop"));
         await Wait(()=>Visible<VideoExportDialog>()!=null);
         await Task.Delay(420,token);
+        if (loss)
+        {
+            var clips=SealedClips(2);
+            Check(clips.Length==2 && clips[0]==first && Hash(clips[0])==digest,"first clip changed");
+            var lengths=clips.Select(path=>int.Parse(Path.GetFileNameWithoutExtension(path).Split('-')[2]));
+            File.WriteAllText("segments.txt",string.Join(" ",lengths));
+        }
         await Visible<VideoExportDialog>()!.Export(movie);
         Check(await run.WaitAsync(token)==movie && File.Exists(movie) && Empty(),"export or cleanup");
+        if (loss) { Step("done"); return; }
         Step("new recording must return to defaults");
         run=Open();
         await Wait(()=>Visible<RecordingOptions>()?.ClientSize.Width>0);
