@@ -269,6 +269,11 @@ def centered_chevron(pixel):
     sign = -1 if sum(bg) >= 384 else 1
     contrast = {p: sign*(sum(rgb)-sum(bg))/3 for p, rgb in colors.items()}
     ink = {p: value for p, value in contrast.items() if value >= 32}
+    # Ignore only a solid, full-width, single-color line on the top edge.
+    # A gap or a differing pixel leaves the entire row in the shape test.
+    top_edge = all((x, 0) in ink and colors[x, 0] == colors[0, 0] for x in range(32))
+    if top_edge:
+        ink = {p: value for p, value in ink.items() if p[1] != 0}
     # Keep the thin taskbar boundary out of the flatness statistic. An
     # unrelated mark anywhere in the slot must still fail the shape test.
     flat = sum(max(abs(a-b) for a, b in zip(rgb, bg)) <= 10 for (x, y), rgb in colors.items() if 0 < y < 47)
@@ -276,7 +281,7 @@ def centered_chevron(pixel):
     xs = sorted({x for x, y in ink})
     ys = sorted({y for x, y in ink})
     stats = (f"Shell slot {'light' if sign < 0 else 'dark'} flat={flat}/1472 color={color} "
-             f"contrast={min(contrast.values()):.0f}..{max(contrast.values()):.0f} ink={len(ink)}")
+             f"contrast={min(contrast.values()):.0f}..{max(contrast.values()):.0f} topEdge={top_edge} ink={len(ink)}")
     if not xs:
         note(stats + " empty")
         return False
@@ -798,8 +803,9 @@ def scenario(origin, back, sw, sh, route):
         release_f1()
 
 
-def handoff(origin, before, app, env):
+def handoff(origin, back, before, app, env):
     from PIL import Image
+    trace = win.trace(origin, back, before)
     slot = wait(address, "main notification icon")
     icon_box()
     def send(*args):
@@ -822,14 +828,19 @@ def handoff(origin, before, app, env):
     send()
     wait(lambda: observed("notice=True delay=False pins=0"), "duplicate notice text in original process")
     stable()
+    trace("duplicate notice")
     note("F10-02 second process exited and original tray displayed the duplicate notice")
     send("--capture-custom")
     wait(lambda: observed("notice=False delay=True pins=0"), "delay setup must replace duplicate notice")
     setup = wait(lambda: next((h for h, title in win.visible()
                                if title == "自定义截图" and h == u.GetForegroundWindow()), None),
                  "foreground delayed settings")
+    trace("delay setup")
     press(setup, 0x1b)
-    wait(lambda: stage(None) and u.GetForegroundWindow() == origin, "delay dismissal restored source")
+    def returned():
+        trace("after delay dismissal")
+        return stage(None) and u.GetForegroundWindow() == origin
+    wait(returned, "delay dismissal restored source")
     stable()
     start = len(events())
     press(origin, 0x70)
@@ -890,7 +901,7 @@ def run_resident(origin, back, sw, sh, route, release_f1):
         settle(.35, idle)
         note(f"{route} resident startup kept source active")
         if route == "handoff":
-            handoff(origin, before, app, env)
+            handoff(origin, back, before, app, env)
             return
         if tray_only:
             wait(address, "tray callback address", 3)

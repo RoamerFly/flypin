@@ -175,11 +175,20 @@ public partial class SaveWindow
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        // A forwarded command can replace the duplicate-instance notice
+        // with another dialog while the workbench stays hidden. Closing
+        // the temporary owner can leave Windows with no foreground window.
+        var sourceFocus = WindowsSelectionFocus.Remember();
+        sourceFocus?.BeforeShow(dialog);
         try
         {
             anchor.Show();
             return await dialog.ShowDialog<T>(anchor);
         }
-        finally { anchor.Close(); }
+        finally
+        {
+            anchor.Close();
+            sourceFocus?.Restore();
+        }
     }
 }
