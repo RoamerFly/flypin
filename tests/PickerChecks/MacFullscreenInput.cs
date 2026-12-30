@@ -257,6 +257,7 @@ public partial class SaveWindow
                 },RoutingStrategies.Tunnel,true);
                 await Task.Delay(320,stop);
                 stage = "picker opening";
+                if (full) Note($"round={round} passive native canBecomeKey={MacPointer.CanKeyPicker(pickerWindow)}");
                 if (picker.MacPassive != full || pickerWindow.ShowActivated == full)
                     throw new IOException("Unexpected picker activation policy");
                 if (!full)
@@ -335,6 +336,11 @@ internal sealed partial class RegionPicker
 
 internal static partial class MacPointer
 {
+    [DllImport(Obj, EntryPoint="objc_msgSend")]
+    private static extern byte CanKey(nint instance,nint selector);
+    internal static bool CanKeyPicker(Window picker) =>
+        CanKey(NativeWindow(picker),sel_registerName("canBecomeKeyWindow")) != 0;
+
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacPickerInput.dylib")] private static extern int beginPickerF6(nint window);
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]

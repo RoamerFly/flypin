@@ -29,6 +29,17 @@ internal static partial class MacPointer
     private const int JoinAll = 1, MoveToActive = 2, Primary = 1 << 7, Auxiliary = 1 << 8, None = 1 << 9;
     private const int SpaceMask = JoinAll | MoveToActive | Primary | Auxiliary | None;
 
+    internal static void SetPickerPassive(Window host, bool passive)
+    {
+        // Avalonia.Native's AvnWindow allows key status independently of
+        // ShowActivated. The latter only affects the initial presentation.
+        // Restore keyboard eligibility when the source leaves fullscreen.
+        var window = NativeWindow(host);
+        var setter = sel_registerName("setCanBecomeKeyWindow:");
+        if (window != 0 && Responds(window,sel_registerName("respondsToSelector:"),setter) != 0)
+            SetFlag(window,setter,passive ? (byte)0 : (byte)1);
+    }
+
     internal static nint? PrepareOverlay(Window host, bool picker = false)
     {
         var window = NativeWindow(host);
