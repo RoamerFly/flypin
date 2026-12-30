@@ -266,7 +266,7 @@ jobs:
       matrix:
         include:
           - rid: osx-arm64
-            runner: macos-26
+            runner: macos-15
             pending: 'status-through'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
