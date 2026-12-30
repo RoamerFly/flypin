@@ -98,6 +98,10 @@ Gtk.main()
                 await Verify("F09-14 click",button=="1"?"left@180,90":"right@180,90");
                 Check(await page.StandardOutput.ReadLineAsync(token)=="click "+button,"underlying GTK receiver "+button);
             }
+            string active=await Input("getactivewindow");
+            string focused=await Input("getwindowfocus","-f");
+            Check(active==id,$"GTK active={active} focused={focused} expected={id}");
+            Console.WriteLine($"::notice title=x11 cue focus::GTK={id} focus={focused} active={active}");
             await Chord("ctrl+c");
             await Verify("F09-14 shortcut","Ctrl + C");
             Check(overlay.IsVisible && await Input("getactivewindow")==id,"transparent cue retained GTK focus");

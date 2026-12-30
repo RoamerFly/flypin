@@ -16,6 +16,23 @@ internal sealed partial class X11Fullscreen
     [DllImport(Lib)] private static extern nint xcb_get_input_focus_reply(nint c, uint cookie, nint error);
     [DllImport("libX11.so.6")] private static extern int XQueryKeymap(nint d, [Out] byte[] keys);
 
+    [DllImport(Lib)] private static extern uint xcb_query_tree(nint c, uint window);
+    [DllImport(Lib)] private static extern nint xcb_query_tree_reply(nint c, uint cookie, nint error);
+    // GTK may direct input to a child of its active top-level window.
+    // Accept only an unbroken ancestry to that exact client, never a sibling.
+    private bool FocusBelongsTo(uint focused, uint window)
+    {
+        for (int depth=0; depth<16 && focused>1 && focused!=root; depth++)
+        {
+            if (focused==window) return true;
+            nint reply=xcb_query_tree_reply(connection,xcb_query_tree(connection,focused),0);
+            if (reply==0) break;
+            try { focused=(uint)Marshal.ReadInt32(reply,12); }
+            finally { free(reply); }
+        }
+        return false;
+    }
+
     private uint cueWindow;
     private uint ForegroundIn(PixelRect target)
     {
@@ -35,7 +52,7 @@ internal sealed partial class X11Fullscreen
         {
             // XCB replies contain the focused XID at 8, client size at
             // 16/18 and root-relative origin at 12/14 (same_screen at 1).
-            if (focus == 0 || (uint)Marshal.ReadInt32(focus,8) != window || size == 0 ||
+            if (focus == 0 || !FocusBelongsTo((uint)Marshal.ReadInt32(focus,8),window) || size == 0 ||
                 at == 0 || Marshal.ReadByte(at,1) == 0) return 0;
             int x = Marshal.ReadInt16(at,12), y = Marshal.ReadInt16(at,14);
             int width = (ushort)Marshal.ReadInt16(size,16), height = (ushort)Marshal.ReadInt16(size,18);

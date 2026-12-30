@@ -209,6 +209,10 @@ def run(route):
         note(f"{route} F1 original snap 34,24 320x128 blue, workbench bound to same source HWND and PID")
         board = wait(lambda: stage("FlyPin · 截图与复拍"), "workbench foreground")
         if route == "fresh":
+            # The first selection lowered the two fixture windows for the
+            # workbench menu. Cover the taskbar again before the second F1.
+            for hwnd in (back, source):
+                require(u.SetWindowPos(ptr(hwnd), ptr(-1), 0, 0, 0, 0, 0x13), "Cannot restore owned backdrop")
             new = window(0, shifted, (W,H), True)
             # One new F1 selection must take precedence over the old document.
             select(new, back, shifted, True)
@@ -217,7 +221,10 @@ def run(route):
             item = wait(lambda: row("menu") if row("menu") and row("menu")[0] != "-" else None,
                         "workbench recording menu")
             click(board, position(item[0]), popup=True)
-        dialog = wait(lambda: stage(title), "recording options", 16)
+        # ShowResultDialog maps an invisible, untitled owner while the board
+        # is hidden. Insist on the real owned options HWND in the foreground.
+        dialog = wait(lambda: next((h for h, name in win.visible() if name == title and
+                                     u.GetForegroundWindow() == h), None), "recording options", 16)
         choices = wait(lambda: row("options") if "quick=False" in row("options") and
                        "-" not in row("options") else None, "available start controls")
         require("silent=True" in choices and not any(output.iterdir()), "Silent recording with no devices required")

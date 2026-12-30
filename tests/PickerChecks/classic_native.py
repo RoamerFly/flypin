@@ -288,7 +288,9 @@ for case in suites:
             env["FLYPIN_FIXTURE_STORE"]="hosted"
             if display in ("x11","wayland"):
                 command=["/usr/bin/python3","-IBu",str(Path(__file__).with_name("private_keyring.py")),*command]
-        if case.startswith(("capture-pauses","capture-missing-")):
+        if display.startswith("osx-") and case.startswith("capture-pauses"):
+            command = [sys.executable,"-I","-B","-u",str(Path(__file__).with_name("mac_pause_audio.py")),*command]
+        elif case.startswith(("capture-pauses","capture-missing-")):
             command = ["/usr/bin/python3","-IBu",str(Path(__file__).with_name("record_pause_audio.py")),*command]
         if display == "x11" and case.startswith("residence-"):
             command = ["/usr/bin/python3", "-IBu", str(Path(__file__).with_name("tray_residence.py")), *command]

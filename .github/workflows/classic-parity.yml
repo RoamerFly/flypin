@@ -74,8 +74,8 @@ jobs:
           $log="$env:RUNNER_TEMP/flypin-input-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {
             $lines=@(Get-Content -LiteralPath $log)
-            for ($i=0; $i -lt $lines.Length; $i+=12) {
-              $last=[Math]::Min($i+11,$lines.Length-1)
+            for ($i=0; $i -lt $lines.Length; $i+=3) {
+              $last=[Math]::Min($i+2,$lines.Length-1)
               Write-Host ("::notice title=Windows input::" + ($lines[$i..$last] -join '%0A'))
             }
           }
@@ -617,11 +617,15 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'ink-mac-overlay ink-mac-tools'
+            mac: 'capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'ink-mac-overlay ink-mac-tools'
+            mac: 'capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: false
+            x11: 'ink-x-cues'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -788,7 +792,11 @@ jobs:
             cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
           else
             test ! -e "$here/env/recorder/FlyPin.Capture"
-            install -m 755 tests/PickerChecks/record_stop_frames.py "$here/env/recorder/FlyPin.Capture"
+            if [[ "$MAC_CASES" == *"capture-pauses"* ]]; then
+              python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
+            else
+              install -m 755 tests/PickerChecks/record_stop_frames.py "$here/env/recorder/FlyPin.Capture"
+            fi
           fi
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac

@@ -38,17 +38,18 @@ public partial class SaveWindow
             RecordingHost.Fixture || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Isolated native recording session required");
-        if (pauses && (mac || Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa"+audioMode+suffix,"native") ||
+        if (pauses && !mac && (Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa"+audioMode+suffix,"native") ||
             !(portal?RecordingHost.PortalAudio:RecordingHost.LocalAudio))) throw new IOException("Private Pulse source required");
         bool x11=!mac && !portal;
-        var area=x11 ? new PixelRect(0,0,1600,1000) : new PixelRect(0,0,960,540);
+        using var screen=mac && pauses ? new MacPauseScreen(this) : null;
+        var area=screen?.Display ?? (x11 ? new PixelRect(0,0,1600,1000) : new PixelRect(0,0,960,540));
         if (x11)
         {
             RequirePinXvfb();
             if (DesktopCapture.Displays(Screens,false).Areas.Single()!=area) throw new IOException("Unexpected X11 desktop");
         }
         string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
-        if (mac && (new FileInfo(helper).LinkTarget!=null || !File.ReadAllBytes(helper).SequenceEqual(
+        if (mac && !pauses && (new FileInfo(helper).LinkTarget!=null || !File.ReadAllBytes(helper).SequenceEqual(
             File.ReadAllBytes(Path.Combine(workspace,"tests","PickerChecks","record_stop_frames.py")))))
             throw new IOException("Missing synthetic input");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(32));
@@ -71,14 +72,15 @@ public partial class SaveWindow
         async Task Source(int marker)
         {
             if (cast!=null) cast.Marker=marker;
-            if (mac) File.WriteAllText(Path.Combine(Root,"frame-id"),marker.ToString());
+            if (screen!=null) await screen.Paint(marker,token);
+            else if (mac) File.WriteAllText(Path.Combine(Root,"frame-id"),marker.ToString());
             if (peer!=null)
             {
                 await peer.StandardInput.WriteLineAsync(marker.ToString());
                 if (await peer.StandardOutput.ReadLineAsync(token)!=marker.ToString()) throw new IOException("X11 source did not repaint");
             }
         }
-        using var first=x11 ? new SKBitmap(area.Width,area.Height) : StopCast.Frame(0,quick?37:42);
+        using var first=screen?.Preview ?? (x11 ? new SKBitmap(area.Width,area.Height) : StopCast.Frame(0,quick?37:42));
         if (x11)
         {
             first.Erase(SKColors.Black);
@@ -87,7 +89,7 @@ public partial class SaveWindow
         }
         async Task<string?> Run(bool cancel)
         {
-            var running=RecordingToolbar.Run(this,area,new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
+            var running=RecordingToolbar.Run(this,area,screen?.Crop ?? new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
             var options=await ChooseRecordingFixture(app,running,audioMode,0,0,token);
             options.ChooseQuickPath=()=>{
                 if (!options.IsVisible || Sessions().Length!=0 || File.Exists(movie))
@@ -99,10 +101,12 @@ public partial class SaveWindow
             if (pauses)
                 Check(options.Source==audioMode && Field<CheckBox>("systemAudio").IsChecked==((audioMode&1)!=0) &&
                     Field<CheckBox>("microphone").IsChecked==((audioMode&2)!=0) &&
-                    Field<ComboBox>("systemAudioDevice").IsEnabled==((audioMode&1)!=0) &&
+                    (screen!=null ? screen.SystemRoute(Field<ComboBox>("systemAudioDevice")) :
+                        Field<ComboBox>("systemAudioDevice").IsEnabled==((audioMode&1)!=0)) &&
                     Field<ComboBox>("microphoneDevice").IsEnabled==((audioMode&2)!=0),
-                    "F09-06 toggles and devices match mode "+audioMode);
+                    "F09-06 toggles and devices match mode "+audioMode+(screen!=null ? ", system via screen sharing" : ""));
             Field<CheckBox>("quick").IsChecked=quick;
+            screen?.CheckSource();
             Press(Field<Button>("start"));
             if (cancel) return await running.WaitAsync(token);
             Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title==(quick?"FlyPin · 快速 MP4":"FlyPin · 录屏"));
@@ -130,6 +134,7 @@ public partial class SaveWindow
                     Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
                         t.Text?.StartsWith("录制中")==true) && (!quick || ButtonFor("重录")==null),stage);
                 await Task.Delay(1150,token);
+                screen?.CheckSource();
                 Check(!File.Exists(movie) && Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length==1,
                     stage+" pending segment, no output");
             }
@@ -159,6 +164,7 @@ public partial class SaveWindow
                     await Source(markers[i+1]);
                     if (ButtonFor("继续")==null || Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length!=0)
                         throw new IOException("Capture active while paused");
+                    screen?.CheckSource();
                     Press(ButtonFor("继续")!);
                     await Live("resume "+i);
                 }

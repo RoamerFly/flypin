@@ -1,0 +1,133 @@
+"""Two ScreenCaptureKit pauses, independent 800 Hz player and 1200 Hz mic fixture."""
+from array import array
+from pathlib import Path
+import cmath
+import hashlib
+import math
+import os
+import platform
+import subprocess as sp
+import sys
+import tempfile
+import wave
+
+
+rid = os.environ.get("RID")
+if (sys.platform != "darwin" or os.geteuid() == 0 or
+        os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or
+        rid != {"arm64": "osx-arm64", "x86_64": "osx-x64"}.get(platform.machine()) or
+        sp.run(["sysctl", "-in", "sysctl.proc_translated"], stdout=sp.PIPE).stdout.strip() == b"1"):
+    raise SystemExit("Expected a native GitHub-hosted Mac")
+root = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+app = root / "artifacts/checks/bin/FlyPin.Save/release"
+tools = app / "env/recorder"
+capture = tools / "FlyPin.Capture"
+microphone = tools / "FlyPin.Microphone"
+stamp = tools / "mac-pause-fixtures.txt"
+modes = {"capture-pauses": 1, "capture-pauses-mic": 2, "capture-pauses-both": 3, "capture-pauses-silent": 0}
+if tools.resolve(strict=True) != tools or not (tools / "FlyPin.Recording").is_file():
+    raise SystemExit("Expected a private native recording build")
+
+
+def signatures():
+    return "".join(hashlib.sha256(p.read_bytes()).hexdigest()+"\n" for p in (capture, microphone))
+
+
+def stage():
+    if any(p.exists() or p.is_symlink() for p in (capture, microphone, stamp)):
+        raise RuntimeError("Capture input already staged")
+    sources = root / "prototypes/Recording"
+    source = (sources / "mac_capture.m").read_text(encoding="utf-8")
+    # Require permission already present on this exact child. Never open a
+    # TCC dialog or continue when the native preflight has failed.
+    gate = "!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()"
+    if source.count(gate) != 1 or source.count("CGRequestScreenCaptureAccess") != 1:
+        raise RuntimeError("Unexpected native capture permission check")
+    compiler = ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=13.0"]
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
+        source_ci = Path(folder) / "mac_capture.m"
+        source_ci.write_text(source.replace(gate, "!CGPreflightScreenCaptureAccess()"), encoding="utf-8")
+        sp.run([*compiler, "-framework", "Cocoa", "-framework", "CoreMedia", "-framework", "CoreGraphics",
+                "-framework", "CoreVideo", "-framework", "ScreenCaptureKit", source_ci, "-o", capture],
+               timeout=90, check=True)
+    # This build omits the AVFoundation access request and hardware capture.
+    sp.run([*compiler, "-DFLYPIN_MIC_FIXTURE", "-framework", "Foundation", "-framework", "AVFoundation",
+            "-framework", "CoreMedia", sources / "mac_microphone.m", "-o", microphone], timeout=90, check=True)
+    stamp.write_text(signatures(), encoding="ascii")
+    print(f"::notice title={rid} pause inputs::ScreenCaptureKit preflight only, virtual microphone, no camera")
+
+
+def inspect(output, mode):
+    segments = [int(value) for value in (output / "segments.txt").read_text().split()]
+    if len(segments) != 3 or min(segments) < 6:
+        raise RuntimeError(f"Unexpected pause segments {segments}")
+    movie, = output.rglob("*.mp4")
+    if mode == 0:
+        # RecordingTimelineCase already rejects any audio stream for this case.
+        print(f"::notice title={rid} audio cuts::F09-06 silent, decoded {segments}, no audio stream")
+        return
+    pcm = sp.check_output([app / "env/bin/ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
+                           "-i", movie, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], timeout=8)
+    samples = array("h", pcm)
+    if abs(len(samples)-4000*sum(segments)) >= 2400:
+        raise RuntimeError(f"Audio duration {len(samples)} samples vs {segments} frames")
+    gaps = []
+    for cut in (segments[0], sum(segments[:2])):
+        gap = longest = 0
+        for start in range(cut*4000-4800, cut*4000+4800, 240):
+            peak = max(map(abs, samples[start:start+240]))
+            gap = gap+5 if peak < 400 else 0
+            longest = max(longest, gap)
+        gaps.append(longest)
+    levels = []
+    for hz in (800, 1200):
+        reference = [cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)]
+        peaks = []
+        for i in range(1, sum(segments)-1):
+            at = 4000*i+200
+            peaks.append(int(abs(sum(x*y for x,y in zip(reference, samples[at:at+3600])))/1800))
+        levels.append((min(peaks), max(peaks)))
+    report = (f"F09-10 mode {mode}, {segments} frames, 48 kHz {len(samples)} samples, "
+              f"system 800 / virtual mic 1200 Hz {levels}, quiet ms {gaps}")
+    report += " / " + (output / "pulse.txt").read_text().strip().replace("\n", " / ")
+    (output / "sound.txt").write_text(report)
+    if max(gaps)>10 or any((low<1000 if mode & bit else high>=300) for bit,(low,high) in zip((1,2), levels)):
+        raise RuntimeError(report)
+    print(f"::notice title={rid} audio cuts::{report}")
+
+
+def run():
+    case = os.environ["FLYPIN_CHECK_INCREMENT"]
+    output = root / "artifacts/parity" / rid / case
+    if (case not in modes or output.exists() or output.resolve() != output or
+            sys.argv[1:] != ["dotnet", str(app / "FlyPin.Save.dll"), str(output)] or
+            any(p.is_symlink() for p in (stamp, capture, microphone)) or stamp.read_text() != signatures()):
+        raise RuntimeError("Expected dedicated, unmodified native pause inputs")
+    env = dict(os.environ, FLYPIN_TEST_MIC="tone", FLYPIN_CI_MAC_PAUSE="native")
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
+        tone = Path(folder) / "input.wav"
+        with wave.open(str(tone), "wb") as sound:
+            sound.setparams((1, 2, 48000, 0, "NONE", ""))
+            block = array("h", (round(10000*math.sin(math.tau*800*i/48000)) for i in range(48000)))
+            sound.writeframes(block.tobytes()*55)
+        with sp.Popen(["/usr/bin/afplay", tone], stdin=sp.DEVNULL) as player:
+            try:
+                result = sp.run(sys.argv[1:], env=env, timeout=42, stdin=sp.DEVNULL)
+                if result.returncode:
+                    raise SystemExit(result.returncode)
+                if player.poll() is not None:
+                    raise RuntimeError(f"System tone unavailable, afplay exited {player.returncode}")
+            finally:
+                if player.poll() is None:
+                    player.terminate()
+    inspect(output, modes[case])
+
+
+try:
+    if sys.argv[1:] == ["--stage", rid, str(app)]:
+        stage()
+    else:
+        run()
+except Exception as exc:
+    print(f"::error title={rid} native pause::{type(exc).__name__} {str(exc)[:510]}")
+    raise
