@@ -38,19 +38,26 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsInputObserver.targets" -o "$env:RUNNER_TEMP/flypin-input-publish"
-      - name: Select a synthetic window with F1 and verify clipboard and save focus
+      - name: Run the selected isolated Windows input check
         if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
         timeout-minutes: 4
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py save
+          if ("${{ contains(github.event.head_commit.message, '[dpi]') }}" -eq 'true') {
+            python -I -B -X utf8 tests/PickerChecks/windows_dpi_arrow.py
+          } else {
+            python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py save
+          }
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-input-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {
-            $lines=Get-Content -LiteralPath $log
-            Write-Host ("::notice title=Windows input::" + ($lines -join '%0A'))
+            $lines=@(Get-Content -LiteralPath $log)
+            for ($i=0; $i -lt $lines.Length; $i+=12) {
+              $last=[Math]::Min($i+11,$lines.Length-1)
+              Write-Host ("::notice title=Windows input::" + ($lines[$i..$last] -join '%0A'))
+            }
           }
           exit $code
       - name: Keep isolated input log
