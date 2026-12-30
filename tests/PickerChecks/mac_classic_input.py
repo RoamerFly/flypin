@@ -64,6 +64,7 @@ def main(rid, *requested):
             options.append(f"-p:MacFixtureDelivery={delivery}")
         if status:
             peer_source, targets = "mac_fullscreen_peer.m", "MacStatusInput.targets"
+            options.append("-p:UseAppHost=true")
         peer_options = ["-framework", "Carbon"] if focus or status else []
         build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
                          "-framework", "AppKit", "-framework", "Foundation",
@@ -87,7 +88,10 @@ def main(rid, *requested):
         for name in cases:
             proof = evidence / ("mac-" + name)
             try:
-                result = sp.run(["dotnet", target, name, proof, peer], timeout=45)
+                # AppKit can treat path arguments as launch documents before
+                # managed code starts. Run the actual apphost with empty argv.
+                command = [target.with_suffix("")] if status else ["dotnet", target, name, proof, peer]
+                result = sp.run(command, timeout=45)
                 lines = (proof / "checks.txt").read_text(encoding="utf-8").splitlines()
                 if result.returncode or lines[-1:] != ["PASS"]:
                     raise RuntimeError(f"exit {result.returncode}, checks={len(lines)}")

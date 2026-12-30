@@ -31,10 +31,14 @@ internal static class MacStatusInput
             !AppContext.BaseDirectory.StartsWith(Path.TrimEndingDirectorySeparator(temp) + "/", StringComparison.Ordinal))
             return 2;
         if (args is ["--snap-controls"]) return global::Program.Main(args);
-        if (args is not ["status-click", var root, var peer] ||
-            root != Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-status-click") ||
+        // AppKit also receives raw process arguments. A DLL path or a test
+        // helper argument can be delivered to the Finder document handler.
+        var root = Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-status-click");
+        var peer = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer"));
+        if (args.Length != 0 || Environment.GetCommandLineArgs().Length != 1 ||
+            Path.GetFileName(Environment.ProcessPath) != "FlyPin.Save" ||
             Directory.Exists(root) || !File.Exists(peer) ||
-            peer != Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer")) ||
+            !peer.StartsWith(Path.TrimEndingDirectorySeparator(temp) + "/", StringComparison.Ordinal) ||
             Portable.Data != Path.Combine(AppContext.BaseDirectory,"env","data") ||
             Directory.Exists(Portable.Data) && Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             typeof(MacStatusInput).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
@@ -45,7 +49,7 @@ internal static class MacStatusInput
         try
         {
             MacPointer.RequireMacInput();
-            return global::Program.Main([]);
+            return global::Program.Main(args);
         }
         catch (Exception error)
         {
