@@ -52,6 +52,19 @@ def verify(out,frames,elapsed,reference):
     pcm=decode("-map","0:a:0","-f","s16le")
     samples=len(pcm)//2
     assert abs(samples-4000*frames)<=1024,(frames,samples)
+    # Raw decoding ignores the edit list. Also check the actual timestamps
+    # in sample units, as in the independent drift recovery check.
+    crc=sp.check_output(["ffmpeg","-nostdin","-v","error","-copyts","-i",movie,
+        "-map","0:v:0","-map","0:a:0","-vf","scale=1:1,format=gray","-fps_mode","passthrough",
+        "-enc_time_base:v","1:48000","-enc_time_base:a","1:48000","-f","framecrc","-"],timeout=14)
+    ticks=[0,0]
+    for row in crc.splitlines():
+        if row.startswith(b"#"): continue
+        track,_,pts,duration,size=map(int,row.split(b",")[:5])
+        step=4000 if track==0 else size//2
+        assert pts==ticks[track] and duration==step>0,("timestamp gap",track,pts,ticks,duration,step)
+        ticks[track]+=step
+    assert ticks==[4000*frames,samples],ticks
     default,carrier,marker=levels(pcm).T
     # Retain the 75 ms / 400-sample leakage gate from the short
     # disconnect checks as well as the 20 ms marker analysis.
@@ -179,10 +192,10 @@ def seat(stack,out):
     assert reply("export","EXPORTED ",30)==f"EXPORTED {frames}"
     print("quit",file=worker.stdin,flush=True)
     assert worker.wait(timeout=6)==0
+    shutil.copy2(folder/"output.mp4",out/"selected.mp4")
     logfile=(out/"worker.log").read_text()
     events=[s for s in logfile.splitlines() if s.startswith(("MONITOR_","MIC_"))]
     assert events==["MONITOR_CONNECTED","MONITOR_UNDERRUNS 0"],events
-    shutil.copy2(folder/"output.mp4",out/"selected.mp4")
     return verify(out,frames,elapsed,witness)
 
 

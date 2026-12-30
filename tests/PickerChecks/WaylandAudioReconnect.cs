@@ -34,8 +34,8 @@ internal sealed class WaylandAudioReconnect : Application
     public static int Main(string[] args)
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
-        x11=args is ["x11-loss"];
-        output=args is ["output-loss"];
+        x11=args is ["x11-loss" or "x11-output-stop"];
+        output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         loss=x11 || output || manual || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
@@ -68,7 +68,7 @@ internal sealed class WaylandAudioReconnect : Application
                 Window? page=null;
                 if (x11)
                 {
-                    page=new Window { Title="FlyPin Xvfb microphone source",WindowDecorations=WindowDecorations.None,
+                    page=new Window { Title="FlyPin Xvfb recording source",WindowDecorations=WindowDecorations.None,
                         WindowStartupLocation=WindowStartupLocation.Manual,Position=new PixelPoint(0,0),
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
@@ -247,6 +247,32 @@ public partial class SaveWindow
                 $"expected {expected} sealed clips, got {session.Complete}+{session.Pending}");
             return Directory.GetFiles(session.Path,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
         }
+        async Task StopAndExport(int count)
+        {
+            Step("stop and export");
+            Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="stop"));
+            await Wait(()=>Visible<VideoExportDialog>()!=null);
+            await Task.Delay(420,token);
+            var editor=Visible<VideoExportDialog>()!;
+            if (loss)
+            {
+                var clips=SealedClips(count);
+                Check(clips.Length==count && clips[0]==first && Hash(clips[0])==digest,"first clip changed");
+                var lengths=clips.Select(path=>int.Parse(Path.GetFileNameWithoutExtension(path).Split('-')[2]));
+                File.WriteAllText("segments.txt",string.Join(" ",lengths));
+                if (count==1)
+                {
+                    Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
+                    Step("inspect single sealed clip in editor without reconnecting playback");
+                    File.WriteAllText("editing","");
+                    await Wait(()=>File.Exists("verified"));
+                    Check(Visible<VideoExportDialog>()==editor && SealedClips(1).Single()==first &&
+                        Hash(clips[0])==digest,"editor or original clip changed");
+                }
+            }
+            await editor.Export(movie);
+            Check(await run.WaitAsync(token)==movie && File.Exists(movie) && Empty(),"export or cleanup");
+        }
         if (loss)
         {
             string Status()=>bar.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus").Text ?? "";
@@ -304,6 +330,15 @@ public partial class SaveWindow
             CheckPaused();
             Step(manual?"verify failed retry and preserved clip":"verify automatic pause and frozen first clip");
             File.WriteAllText("paused",Path.GetFileName(first));
+            if (x11 && output)
+            {
+                await Wait(()=>File.Exists("stop-without-output"));
+                CheckPaused();
+                await VerifyDesktop(SKColors.Magenta);
+                await StopAndExport(1);
+                Step("done");
+                return;
+            }
             await Wait(()=>File.Exists("restored"));
             await Task.Delay(600,token);
             CheckPaused();
@@ -337,19 +372,7 @@ public partial class SaveWindow
         Check(Recording() && bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
             (output ? b.Content as string=="系统声音" && !b.IsEffectivelyEnabled :
                 b.Content as string=="关闭麦克风" && b.IsEffectivelyEnabled)),"recording lost the named audio route");
-        Step("stop and export");
-        Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="stop"));
-        await Wait(()=>Visible<VideoExportDialog>()!=null);
-        await Task.Delay(420,token);
-        if (loss)
-        {
-            var clips=SealedClips(2);
-            Check(clips.Length==2 && clips[0]==first && Hash(clips[0])==digest,"first clip changed");
-            var lengths=clips.Select(path=>int.Parse(Path.GetFileNameWithoutExtension(path).Split('-')[2]));
-            File.WriteAllText("segments.txt",string.Join(" ",lengths));
-        }
-        await Visible<VideoExportDialog>()!.Export(movie);
-        Check(await run.WaitAsync(token)==movie && File.Exists(movie) && Empty(),"export or cleanup");
+        await StopAndExport(2);
         if (loss) { Step("done"); return; }
         Step("new recording must return to defaults");
         run=Open();
