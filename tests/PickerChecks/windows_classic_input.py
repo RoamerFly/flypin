@@ -243,12 +243,13 @@ def document_rect(sw, sh):
 
 # Two opaque test windows cover the screen. The foreground one is inset to
 # exercise the normal desktop path instead of fullscreen passive commands.
-def windows(sw, sh, command, source_case=None):
+def windows(sw, sh, command, source_case=None, *, normal_backdrop=False):
     brushes = [g.CreateSolidBrush(r | green << 8 | b << 16) for r, green, b in colors]
     require(all(brushes), "GDI fixture brush allocation")
     painted = set()
     source_test = command in ("maximized", "fullscreen")
     topmost = command in ("topmost-handoff", "topmost-tray")
+    require(not normal_backdrop or topmost, "Backdrop comparison needs a topmost popup")
     require((source_case is not None) == (source_test or topmost), "Invalid source focus fixture route")
     source_events = []
     origin = None
@@ -290,6 +291,8 @@ def windows(sw, sh, command, source_case=None):
         framed = source_test or command in ("tray-fresh", "tray-legacy", "handoff")
         style = (0x40000 if offset else 0x08000000 | 0x80) if framed else (
             8 if offset else 8 | 0x08000000 | 0x80)
+        if not offset and normal_backdrop:
+            style &= ~8  # Change only WS_EX_TOPMOST on the non-activating cover.
         document = framed and offset and command != "fullscreen"
         bounds = document_rect(sw, sh) if document else (offset, offset, sw-2*offset, sh-2*offset)
         if offset and command == "fullscreen":
