@@ -12,7 +12,7 @@ public partial class SaveWindow
     // producer and publisher of all pixels and cursor metadata are external.
     private async Task VerifyWindowScrollPointer(IClassicDesktopStyleApplicationLifetime desktop,string folder,string mode)
     {
-        if (mode is not ("inside" or "outside" or "disabled" or "unsupported") || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+        if (mode is not ("inside" or "outside" or "disabled" or "unsupported" or "stationary") || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
             !HasWaylandWindow || Environment.GetEnvironmentVariable("DISPLAY")!=null ||
             Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="scroll-pointer" ||
             !WindowSharing.IsVisible || WindowSharing.IsChecked==true)
@@ -20,8 +20,25 @@ public partial class SaveWindow
         new LongCaptureSettings(LongTrimReverse:true,LongIncludeCursor:mode!="disabled").Store(Portable.Data);
         WindowSharing.IsChecked=true;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(35));
-        var capture=Capture(select:size=>size==new PixelSize(320,200) ? new PixelRect(20,20,280,160) :
-            throw new IOException("Wrong shared frame "+size),horizontal:false);
+        PixelRect Crop(PixelSize size)=>size==new PixelSize(320,200) ? new PixelRect(20,20,280,160) :
+            throw new IOException("Wrong shared frame "+size);
+        WindowCast? observed=null;
+        async Task Stationary()
+        {
+            // Keep the sole session observable. Only the production toolbar
+            // reads updates after the initial frame, including status 2.
+            var area=Screens.All.Single().Bounds;
+            Hide();
+            try
+            {
+                await using var stream=await WindowCast.Open(limit.Token,scroll:true) ?? throw new IOException("No grant");
+                using var first=await stream.Read(true,limit.Token) ?? throw new IOException("No initial frame");
+                observed=stream;
+                await UseSelection(first,area,Crop(new PixelSize(first.Width,first.Height)),false,false,stream);
+            }
+            finally { Show(); }
+        }
+        var capture=mode=="stationary" ? Stationary() : Capture(select:size=>Crop(size),horizontal:false);
         Window? bar=null;
         string Trace(string name)=>Path.Combine(folder,name);
         int[] sequence=[160,200,mode=="outside"?160:240,200];
@@ -48,6 +65,20 @@ public partial class SaveWindow
                 }
                 File.WriteAllText(Trace("seen-"+step),size.Text);
                 break;
+            }
+        }
+        if (mode=="stationary")
+        {
+            foreach (var position in new[]{new PixelPoint(119,90),new PixelPoint(201,87)})
+            {
+                while (observed?.CursorOnly!=true || observed.ScrollCursor?.Position!=position)
+                {
+                    if (capture.IsCompleted) { await capture; throw new IOException("Ended before cursor-only update"); }
+                    await Task.Delay(30,limit.Token);
+                }
+                if (observed.ScrollCursor?.Hotspot!=new PixelPoint(9,9))
+                    throw new IOException("Lost cursor-only hotspot");
+                File.WriteAllText(Trace("cursor-only-"+position.X),"2");
             }
         }
         await Task.Delay(500,limit.Token);

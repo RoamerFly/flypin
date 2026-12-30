@@ -1,7 +1,10 @@
 // F06-11: generated pixels and a separate SPA cursor on a private PipeWire bus.
+// F01-17: build with -DFLYPIN_TEST_MONITOR for a full Weston output and a
+// distinct second cursor position. This is a separate executable in CI.
 // Usage: wayland-cursor-source page.bgrx state.txt [--no-cursor]
 // Atomically replace state.txt with "row hot_x hot_y [mode]\n".
 // mode 1 (default) supplies the bitmap, 0 only moves it, -1 makes it invisible.
+// mode 2 sends a position update without any video data (unchanged page).
 #define _GNU_SOURCE
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
@@ -16,7 +19,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-enum { WIDTH=320, HEIGHT=200, ROWS=440, STRIDE=4*WIDTH, FRAME=STRIDE*HEIGHT,
+#ifdef FLYPIN_TEST_MONITOR
+enum { WIDTH=1600, HEIGHT=1000, ROWS=HEIGHT };
+#else
+enum { WIDTH=320, HEIGHT=200, ROWS=440 };
+#endif
+enum { STRIDE=4*WIDTH, FRAME=STRIDE*HEIGHT,
        ICON=19, HOT=9, CURSOR=sizeof(struct spa_meta_cursor)+sizeof(struct spa_meta_bitmap)+4*ICON*ICON };
 static uint8_t page[ROWS*STRIDE];
 static const char *control;
@@ -71,7 +79,7 @@ static void set_cursor(struct spa_meta_cursor *cursor,int x,int y,int mode)
     memset(cursor,0,CURSOR);
     cursor->id=1;
     cursor->position=SPA_POINT(x,y);
-    if (!mode) return; // Same ID, no bitmap. Keep the previous nonzero hotspot.
+    if (!mode || mode==2) return; // Same ID, no bitmap. Keep the previous nonzero hotspot.
     cursor->bitmap_offset=sizeof(*cursor);
     cursor->hotspot=SPA_POINT(HOT,HOT);
     struct spa_meta_bitmap *bitmap=(void *)(cursor+1);
@@ -104,19 +112,27 @@ static void produce(void *unused)
     int fields=read_file(control,line,sizeof(line),false)
         ? sscanf(line,"%d %d %d %d %c",&row,&x,&y,&mode,&extra) : 0;
     if ((fields!=3 && fields!=4) || row<0 || row>ROWS-HEIGHT ||
-        x<0 || x>=WIDTH || y<0 || y>=HEIGHT || mode< -1 || mode>1) {
+        x<0 || x>=WIDTH || y<0 || y>=HEIGHT || mode< -1 || mode>2 || (mode==2 && no_cursor)) {
         fail("invalid frame state");
         return;
     }
     struct spa_data *plane=&frame->datas[0];
-    memcpy(plane->data,page+row*STRIDE,FRAME);
-    *plane->chunk=(struct spa_chunk){.size=FRAME,.stride=STRIDE};
+    const int bytes=mode==2 ? 0 : FRAME;
+    if (bytes) memcpy(plane->data,page+row*STRIDE,FRAME);
+#ifdef FLYPIN_TEST_MONITOR
+    // Distinguish a stale frame, a stale cursor and a mix of the two.
+    if (serial) {
+        x=1170; y=660;
+        if (bytes) memcpy((uint8_t *)plane->data+444*STRIDE+800*4,(uint8_t[]){0,0,255,0},4);
+    }
+#endif
+    *plane->chunk=(struct spa_chunk){.size=bytes,.stride=STRIDE};
     struct spa_meta_header *header=spa_buffer_find_meta_data(frame,SPA_META_Header,sizeof(*header));
     if (header) *header=(struct spa_meta_header){.seq=serial,.pts=(int64_t)serial*100000000};
     if (!no_cursor) set_cursor(cursor,x,y,mode);
     else if (cursor) memset(cursor,0,CURSOR);
     if (pw_stream_queue_buffer(stream,buffer)<0) { fail("frame submission"); return; }
-    printf("frame=%" PRIu64 " row=%d x=%d y=%d mode=%d\n",serial++,row,x,y,mode);
+    printf("frame=%" PRIu64 " row=%d x=%d y=%d mode=%d video=%d\n",serial++,row,x,y,mode,bytes);
     fflush(stdout);
 }
 
@@ -172,7 +188,7 @@ int main(int argc,char **argv)
     int fd=private_socket();
     no_cursor=argc==4 && !strcmp(argv[3],"--no-cursor");
     if (fd<0 || (argc!=3 && !no_cursor) || !read_file(argv[1],page,sizeof(page),true)) {
-        fprintf(stderr,"Expected a private Actions socket and a 320x440 BGRx test page\n");
+        fprintf(stderr,"Expected a private Actions socket and a %dx%d BGRx test page\n",WIDTH,ROWS);
         return 2;
     }
     control=argv[2];

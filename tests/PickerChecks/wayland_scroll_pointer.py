@@ -21,7 +21,7 @@ from wayland_record_input import active_links,pipewire_snapshot
 
 
 def launch(binary,provider,cases):
-    assert cases and set(cases)<={"inside","outside","disabled","unsupported"} and len(cases)==len(set(cases))
+    assert cases and set(cases)<={"inside","outside","disabled","unsupported","stationary"} and len(cases)==len(set(cases))
     native=binary/"env/bin/libflypin-portal.so"
     assert native.is_file() and (binary/"FlyPin.Save").is_file()
     failed=[]
@@ -175,14 +175,17 @@ def trial(stack,out,mode,calls):
     page=Image.frombytes("RGB",(320,440),random.Random(6011).randbytes(320*440*3))
     (home/"page.bgrx").write_bytes(page.tobytes("raw","BGRX"))
     # Hotspot y=140 maps to the first deleted row 160 at offset 40.
-    # The final two updates change position only, keeping the same cursor ID.
+    # Reuse the cursor ID and shape. In the stationary case, stop video
+    # entirely after the last scroll and change the position separately.
     steps=[(0,95,74,1),(40,120,140,1)]
     steps+= [(0,5,100,0),(40,5,100,0)] if mode=="outside" else [(80,193,102,0),(40,201,87,0)]
-    def publish(index):
+    if mode=="stationary":
+        steps[-1]=(40,119,90,1)
+    def publish(state):
         path=home/"next-state"
-        path.write_text(" ".join(map(str,steps[index]))+"\n")
+        path.write_text(" ".join(map(str,state))+"\n")
         path.replace(home/"state.txt")
-    publish(0)
+    publish(steps[0])
     start("pipewire",["pipewire"])
     wait((home/"pipewire-0").is_socket,"private PipeWire")
     start("wireplumber",["wireplumber"])
@@ -206,10 +209,18 @@ def trial(stack,out,mode,calls):
     app=start("app",["./FlyPin.Save","--cast-scroll-smoke",original,result])
     for n,step in enumerate(steps):
         if n:
-            publish(n)
+            publish(step)
         wait((result/f"seen-{n}").is_file,f"step {n} {step}",16 if not n else 7)
         assert (result/f"seen-{n}").read_text()==f"280 × {160+step[0]}"
         time.sleep(.35)
+    if mode=="stationary":
+        # First drain the last video at its original hotspot. Don't send
+        # the new location until the real reader reports status 2.
+        for px,py in [(119,90),(201,87)]:
+            publish((40,px,py,2))
+            marker=result/f"cursor-only-{px}"
+            wait(marker.is_file,f"status 2 at {px},{py}")
+            assert marker.read_text()=="2"
     wait((result/"ready").is_file,"physical Done ready")
     expected=["CreateSession","SelectSources","Start","OpenPipeWireRemote"]
     assert calls==expected and active_links(node)==1,calls
@@ -230,7 +241,15 @@ def trial(stack,out,mode,calls):
     assert calls==expected+["Close"] and active_links(node)==0,calls
 
     reference=page.crop((20,20,300,220))
-    if mode=="inside":
+    if mode=="stationary":
+        frames=[line.split(" ",1)[1] for line in (out/"source.log").read_text().splitlines() if line.startswith("frame=")]
+        drain="row=40 x=119 y=90 mode=2 video=0"
+        moved="row=40 x=201 y=87 mode=2 video=0"
+        first=frames.index(drain)
+        last=frames.index(moved)
+        assert 0<first<last and frames[first-1]=="row=40 x=119 y=90 mode=1 video=256000",frames[-8:]
+        assert all(line==drain for line in frames[first:last]) and all(line==moved for line in frames[last:]),frames[-8:]
+    if mode in ("inside","stationary"):
         # Source hotspot (201,87) minus the crop, plus 40 rows of scroll.
         for j in range(-9,10):
             for i in range(-9,10):
@@ -247,10 +266,11 @@ def trial(stack,out,mode,calls):
     archive,=(result/"env/data/history").glob("*--自动截图.flypin")
     with ZipFile(archive) as z:
         same(io.BytesIO(z.read("baseline.png")),"archive")
-    metadata=mode in ("inside","outside")
+    metadata=mode in ("inside","outside","stationary")
     detail=(f"F06-11 private Weston, one PipeWire window, cursor_mode={4 if metadata else 'omitted' if mode=='unsupported' else 'hidden'}, "
             f"offsets {[s[0] for s in steps]}, Done, 56000 pixels exact in PNG and history, "
-            +("one cross at 181,107" if mode=="inside" else "no cursor after trim" if mode=="outside"
+            +("two status 2 updates, zero video resumed, one cross at 181,107" if mode=="stationary"
+              else "one cross at 181,107" if mode=="inside" else "no cursor after trim" if mode=="outside"
               else "modes=1, preference kept on, clean" if mode=="unsupported" else "disabled, clean"))
     (out/"checks.txt").write_text(detail+"\nPASS\n")
     print(f"::notice title=Wayland cursor {mode}::{detail}")
