@@ -1,5 +1,6 @@
 """Mac-only CI. Each case uses a new app, empty profile and native pasteboard peer."""
 import os
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -13,8 +14,18 @@ CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt
          "tray-sync", "tray-pause", "native-copy", "native-enter")
 FOCUS_CASES = ("fullscreen", "maximized", "fullscreen-exit")  # Explicit only, with the production Carbon listener.
 STARTUP_CASES = ("status-fresh", "status-legacy")
+RELEASE_CASES = ("status-release-fresh", "status-release-legacy", "status-release-candidate")
 LEGACY_STATUS = (b"<Preferences><Hotkeys>true</Hotkeys><CaptureKey>F1</CaptureKey>"
                  b"<PauseFullscreen>true</PauseFullscreen><CaptureTextButtons>true</CaptureTextButtons></Preferences>")
+# Same historical inputs as WindowsReleaseCase and RegionUpgradeCase. The
+# candidate's original 11-item default is migrated in memory by FlyPin.
+LEGACY_RELEASE = (b"<Preferences><CaptureKey>F1</CaptureKey><CaptureTextButtons>true</CaptureTextButtons>"
+                  b"<CaptureToolbarLayout>actionPin,ink-arrow,actionAsk:menu</CaptureToolbarLayout></Preferences>")
+OLD_ACTIONS = ("Copy", "Pin", "Ocr", "Translate", "Ask", "Annotate", "QuickSave", "Edit",
+               "Scroll", "ScrollHorizontal", "Record")
+CANDIDATE_RELEASE = json.dumps({"TextButtons": False, "Items": [
+    {"Action": action, "Place": "More" if action in OLD_ACTIONS[-3:] else "Bar"} for action in OLD_ACTIONS
+]}, separators=(",", ":")).encode()
 
 
 def main(rid, *requested):
@@ -26,8 +37,11 @@ def main(rid, *requested):
     cases = requested or CASES
     if cases == ("status-startup",):
         cases = STARTUP_CASES
+    if cases == ("status-release",):
+        cases = RELEASE_CASES
     focus = set(cases) <= set(FOCUS_CASES)
-    status = cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",)) or set(cases) <= set(STARTUP_CASES)
+    status = (cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",))
+              or set(cases) <= set(STARTUP_CASES) or set(cases) <= set(RELEASE_CASES))
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
@@ -97,21 +111,25 @@ def main(rid, *requested):
                 # AppKit can treat path arguments as launch documents before
                 # managed code starts. Run the actual apphost with empty argv.
                 command = [target.with_suffix("")] if status else ["dotnet", target, name, proof, peer]
-                if name in STARTUP_CASES:
+                profile = None
+                if name in STARTUP_CASES or name in RELEASE_CASES:
                     # Cold starts never share the app, profile, activation scope or native observer.
                     app = shutil.copytree(target.parent, work / name / "bin/FlyPin.Save/release")
                     command = [app / "FlyPin.Save"]
-                    legacy = app / "env/data/settings.xml"
-                    if name == "status-legacy":
-                        legacy.parent.mkdir(parents=True, exist_ok=True)
-                        legacy.write_bytes(LEGACY_STATUS)
+                    profile = {"status-legacy": ("settings.xml", LEGACY_STATUS),
+                               "status-release-legacy": ("settings.xml", LEGACY_RELEASE),
+                               "status-release-candidate": ("region-toolbar.json", CANDIDATE_RELEASE)}.get(name)
+                    if profile:
+                        settings = app / "env/data" / profile[0]
+                        settings.parent.mkdir(parents=True, exist_ok=True)
+                        settings.write_bytes(profile[1])
                 env = dict(os.environ, FLYPIN_CI_STATUS_CASE=name) if status else None
                 result = sp.run(command, env=env, timeout=45)
                 lines = (proof / "checks.txt").read_text(encoding="utf-8").splitlines()
                 if result.returncode or lines[-1:] != ["PASS"]:
                     raise RuntimeError(f"exit {result.returncode}, checks={len(lines)}")
-                if name == "status-legacy" and legacy.read_bytes() != LEGACY_STATUS:
-                    raise RuntimeError("Legacy XML changed on exit")
+                if profile and settings.read_bytes() != profile[1]:
+                    raise RuntimeError("Original profile changed on exit")
             except (OSError, RuntimeError, sp.TimeoutExpired) as exc:
                 error = proof / "error.txt"
                 reason = str(exc)

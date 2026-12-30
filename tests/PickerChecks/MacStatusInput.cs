@@ -21,7 +21,8 @@ internal static class MacStatusInput
     internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
     internal static bool Conflict => Case == "status-conflict";
     internal static bool Copy => Case == "status-copy";
-    internal static bool Startup => Conflict || Case is "status-fresh" or "status-legacy";
+    internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
+    internal static bool Startup => Conflict || Release || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
@@ -54,7 +55,12 @@ internal static class MacStatusInput
             typeof(MacStatusInput).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
                 .Cast<System.Reflection.AssemblyMetadataAttribute>().Any(a => a.Key == "FlyPinStartupCatalog")) return 2;
         var files = Directory.Exists(Portable.Data) ? Directory.GetFileSystemEntries(Portable.Data) : [];
-        if (Case == "status-legacy" ? files.Length != 1 || files[0] != Path.Combine(Portable.Data,"settings.xml")
+        var settings = Case switch {
+            "status-legacy" or "status-release-legacy" => "settings.xml",
+            "status-release-candidate" => RegionToolbarSettings.FileName,
+            _ => null
+        };
+        if (settings != null ? files.Length != 1 || files[0] != Path.Combine(Portable.Data,settings)
             : files.Length != 0) return 2;
         Root = root;
         Peer = peer;
@@ -161,9 +167,10 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
+            var feature = MacStatusInput.Release ? "F01-04" : MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
                 MacStatusInput.Startup ? "F10-01" : "F10-05";
-            Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
+            if (!MacStatusInput.Release || text.StartsWith("F1 drag") || text.StartsWith("single Esc"))
+                Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
             File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
         }
         MacPeer State(bool duringMenu=false)
@@ -209,6 +216,10 @@ public partial class SaveWindow
         var baseline = State();
         var safe = baseline.Safe;
         bool cold = MacStatusInput.Startup;
+        bool release = MacStatusInput.Release;
+        static string[] Files() => Directory.EnumerateFiles(Portable.Data,"*",SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal).Select(file => file + "|" + Convert.ToBase64String(File.ReadAllBytes(file))).ToArray();
+        var originalFiles = release ? Files() : [];
         if (cold && (File.ReadAllText(stateFile) != MacStatusInput.BeforeStartup || baseline.Front != 1 || baseline.Lost != 0))
             throw new IOException($"Cold start changed original foreground source, {baseline.Counts} owner={MacPointer.MacFocusOwner(peer.Id)}");
         if (baseline != new MacPeer(baseline.Number,1,0,0,0,0,0,0,0,0,safe) ||
@@ -261,14 +272,18 @@ public partial class SaveWindow
                 MacPointer.MacFocusMouse(2,point,Guard);
             }
         }
-        stage = "binding";
-        try
+        PixelPoint button = default;
+        if (!release)
         {
-            icon.ToolTipText = "FlyPin-" + Guid.NewGuid().ToString("N");
-            PointFor(true);
+            stage = "binding";
+            try
+            {
+                icon.ToolTipText = "FlyPin-" + Guid.NewGuid().ToString("N");
+                PointFor(true);
+            }
+            finally { icon.ToolTipText = tip; }
+            button = PointFor();
         }
-        finally { icon.ToolTipText = tip; }
-        var button = PointFor();
         bool ProfileMatches()
         {
             bool legacy = MacStatusInput.Case == "status-legacy";
@@ -355,7 +370,7 @@ public partial class SaveWindow
                 stage = "cold F1";
                 if (!ProfileMatches()) throw new IOException($"Bad startup state, enabled={GlobalF1.IsChecked}, " +
                     $"pause={PauseFullscreen.IsChecked}, F1 registered={shortcut != null}");
-                Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
+                if (!release) Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
                     $"registered F1, PauseFullscreen={PauseFullscreen.IsChecked}, workbench opens={editorOpens}");
                 SystemF1();
             }
@@ -373,7 +388,7 @@ public partial class SaveWindow
             else await Click(false);
             var startupTimer = Stopwatch.StartNew();
             await Wait("screencapture and picker creation",() => !direct && Menu().Item1 != 0 || Selector() != null ||
-                cold && State().F1 != 0,12);
+                cold && State().F1 != 0,release ? 16 : 12);
             if (cold && State().F1 != 0) throw new IOException("Raw F1 reached source instead of resident FlyPin");
             if (Menu() != (direct ? (1,1,0) : (0,0,0)) || Selector() is not { } window || !capturing || opened != 1)
                 throw new IOException("Expected exactly one picker");
@@ -404,9 +419,11 @@ public partial class SaveWindow
                     throw new IOException("F1 picker did not open directly");
                 Note($"single system F1 opened one first-layer selector with real source marker, no clicks, source {State().Counts}");
             }
-            else
+            if (!cold || release)
             {
                 stage = "drag";
+                var originalWindow = MacPointer.PickerInputWindow(window,false);
+                var origin = window.PointToScreen(default);
                 var reference = direct ? picker.DirectPixels(expected) : null;
                 bool toolbarSeen = false;
                 if (direct) picker.LayoutUpdated += (_,_) => toolbarSeen |= !picker.DirectMode;
@@ -454,7 +471,19 @@ public partial class SaveWindow
                 Guard(center);
                 if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
                     MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
-                Note($"real screencapture matched source, picker drag {expected}, down/up=1/1, retained toolbar visible, source {State().Counts}");
+                if (release)
+                {
+                    if (originalWindow == 0 || originalWindow != MacPointer.PickerInputWindow(window,false) ||
+                        origin != screen.Position || window.PointToScreen(default) != origin || !window.IsActive ||
+                        window.ClientSize.Width != screen.Width || window.ClientSize.Height != screen.Height ||
+                        opened != 1 || editorOpens != 0 || source != null || pinEditor != null ||
+                        !app.Windows.Where(w => w.IsVisible).SequenceEqual([window]) ||
+                        !originalFiles.SequenceEqual(Files()) || !picker.ReleaseToolbar(screen,MacStatusInput.Case))
+                        throw new IOException($"Release changed screen, window, files or toolbar. origin={origin} screen={screen} " +
+                            $"client={window.ClientSize} filesStable={originalFiles.SequenceEqual(Files())} layout={picker.ReleaseLayout()}");
+                    Note($"F1 drag {expected}, original picker on {screen}, toolbar {picker.ReleaseLayout()}, no file, clipboard or editor change");
+                }
+                else Note($"real screencapture matched source, picker drag {expected}, down/up=1/1, retained toolbar visible, source {State().Counts}");
             }
             stage = "Esc";
             MacPointer.MacFocusKey(53,() => Guard(center));
@@ -467,10 +496,11 @@ public partial class SaveWindow
             await Task.Delay(480,stop);
             if (cold)
             {
-                if (tray != icon || !icon.IsVisible || PointFor() != button || !ProfileMatches() ||
+                if (tray != icon || !icon.IsVisible || !release && PointFor() != button || !ProfileMatches() ||
+                    release && !originalFiles.SequenceEqual(Files()) ||
                     opened != 1 || State() != baseline || MacPointer.FocusGeneration() != before)
                     throw new IOException("Cold session did not settle back in the original state");
-                Note("unique menu-bar button and F1 retained, profile honored, workbench opens=0");
+                if (!release) Note("unique menu-bar button and F1 retained, profile honored, workbench opens=0");
                 return;
             }
             await VerifyRight(1);
@@ -491,6 +521,22 @@ public partial class SaveWindow
 internal sealed partial class RegionPicker
 {
     internal bool StatusFirstLayer => depth == 0 && !Browsing && recalled == null;
+    internal string ReleaseLayout() => $"{toolbar.Items[0].Action} first, text={toolbar.TextButtons}, " +
+        $"actions={toolbar.Items.Length}, visible={Child?.IsEffectivelyVisible}, guideWarning={guideWarning}";
+    internal bool ReleaseToolbar(PixelRect screen,string name)
+    {
+        if (anchor != null || depth != 0 || Browsing || guideWarning || !toolbarOnRelease ||
+            Child is not { IsEffectivelyVisible:true } child || toolbar.Items.Length != 20 ||
+            !toolButtons.TryGetValue(RegionAction.Save,out var save) || !save.IsEffectivelyVisible ||
+            !save.IsEffectivelyEnabled || save.Bounds.Width <= 0 || save.Bounds.Height <= 0 ||
+            !screen.Contains(child.PointToScreen(new Point(child.Bounds.Width/2,child.Bounds.Height/2))) ||
+            !screen.Contains(save.PointToScreen(new Point(save.Bounds.Width/2,save.Bounds.Height/2)))) return false;
+        if (name == "status-release-legacy")
+            return toolbar.TextButtons && toolbar.Items[0].Action == RegionAction.Pin &&
+                toolbar.Items[1].Action == RegionAction.Arrow && !toolButtons.ContainsKey(RegionAction.Ask);
+        return !toolbar.TextButtons && toolbar.Items[0].Action == RegionAction.Box &&
+            toolButtons.ContainsKey(RegionAction.Edit);
+    }
     internal bool DirectMode => !toolbarOnRelease && regionAction == null && Child is not { IsEffectivelyVisible:true };
     internal SkiaSharp.SKColor[] DirectPixels(PixelRect area)
     {
