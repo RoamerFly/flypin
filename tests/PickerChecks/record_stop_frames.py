@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Silent BGR0 input for the isolated Mac stop-to-editor case only."""
 import os
+from pathlib import Path
 import select
 import sys
 import time
@@ -9,14 +10,21 @@ import time
 def main():
     if (sys.platform != "darwin" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
-            or os.getenv("FLYPIN_CHECK_INCREMENT") != "record-stop"
+            or os.getenv("FLYPIN_CHECK_INCREMENT") not in ("record-stop","capture-retake","capture-quick")
             or os.getenv("RID") not in ("osx-x64", "osx-arm64")
             or sys.argv[1:] != "0 0 960 540 960 540 40 40 320 180 12".split()):
         return 2
 
     # Match RecordStopCase. The middle row always identifies this source
     # as 37 in the editor. A small strip changes with the frame clock.
-    row = b"".join(bytes([232 if (37 >> bit) & 1 else 24]) * 3 + b"\0"
+    marker = 37
+    case = os.environ["FLYPIN_CHECK_INCREMENT"]
+    if case != "record-stop":
+        path = Path(os.environ["GITHUB_WORKSPACE"])/"artifacts/parity"/os.environ["RID"]/case/"frame-id"
+        marker = int(path.read_text())
+        if marker not in (37,42):
+            return 2
+    row = b"".join(bytes([232 if (marker >> bit) & 1 else 24]) * 3 + b"\0"
                    for bit in (x * 6 // 320 for x in range(320)))
     frames = [row * 172 + bytes([value, value, value, 0]) * (8 * 320)
               for value in (24, 232)]

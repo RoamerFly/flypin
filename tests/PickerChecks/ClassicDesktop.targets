@@ -126,6 +126,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RepairLinkCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordCleanupCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordStopCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)RecordingTimelineCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)WindowsUpdateCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MosaicParityCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ProfileFaultCase.cs" />

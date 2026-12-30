@@ -171,6 +171,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "repair-link" => host.CheckRepairLink(app),
                     "record-cleanup" => host.CheckRecordCleanup(app),
                     "record-stop" => host.CheckRecordStop(app),
+                    "capture-retake" or "capture-quick" => host.CheckRecordingTimeline(app),
                     "ocr-seams" => OcrLongChecks.Run(Path.Combine(
                         Environment.GetEnvironmentVariable("FLYPIN_TABLE_FIXTURES") ??
                             throw new IOException("Missing isolated OCR sample folder"), "12.png"),Root),

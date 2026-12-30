@@ -1,0 +1,242 @@
+#if CLASSIC_NATIVE
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using SkiaSharp;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    // F09-11 & F09-17: let the production worker seal and encode the movie.
+    // Each vertical stripe is one bit of a frame ID, independent of the clip clock.
+    internal async Task CheckRecordingTimeline(IClassicDesktopStyleApplicationLifetime app)
+    {
+        static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
+        string operation=Env("FLYPIN_CHECK_INCREMENT")!;
+        bool quick=operation=="capture-quick", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
+        string? rid=Env("RID");
+        string target=mac?rid!:portal?"wayland":"x11";
+        string workspace=Env("GITHUB_WORKSPACE") ?? "";
+        if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            operation is not ("capture-retake" or "capture-quick") || !Path.IsPathFullyQualified(workspace) ||
+            (mac ? rid is not ("osx-x64" or "osx-arm64") :
+                !OperatingSystem.IsLinux() || rid!="linux-x64" ||
+                portal && (Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null)) ||
+            Root!=Path.Combine(workspace,"artifacts","parity",target,operation) ||
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
+                Path.Combine(workspace,"artifacts","checks","bin","FlyPin.Save","release") ||
+            app.MainWindow!=this || !workbench || editingVideo || capturing || IsVisible || canReactivate ||
+            registered.Count!=0 || tray!=null || source!=null || TestRecordDialog || !RecordingToolbar.Available ||
+            RecordingHost.Fixture || Portable.Data!=Path.Combine(Root,"env","data") ||
+            Directory.EnumerateFileSystemEntries(Portable.Data).Any())
+            throw new IOException("Isolated native recording session required");
+        bool x11=!mac && !portal;
+        var area=x11 ? new PixelRect(0,0,1600,1000) : new PixelRect(0,0,960,540);
+        if (x11)
+        {
+            RequirePinXvfb();
+            if (DesktopCapture.Displays(Screens,false).Areas.Single()!=area) throw new IOException("Unexpected X11 desktop");
+        }
+        string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
+        if (mac && (new FileInfo(helper).LinkTarget!=null || !File.ReadAllBytes(helper).SequenceEqual(
+            File.ReadAllBytes(Path.Combine(workspace,"tests","PickerChecks","record_stop_frames.py")))))
+            throw new IOException("Missing synthetic input");
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(32));
+        var token=timeout.Token;
+        string output=Directory.CreateDirectory(Path.Combine(Root,"录屏 输出")).FullName;
+        string movie=Path.Combine(output,"新 时间线.mp4"), scratch=Portable.Workspace("temp");
+        string[] Sessions()=>Directory.GetDirectories(quick?output:scratch,".FlyPin-*");
+        string ffmpeg=Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg");
+        int pick=0;
+        string? codec=null;
+        static void Press(Button b)
+        {
+            if (!b.IsEffectivelyEnabled || !b.IsEffectivelyVisible) throw new IOException("Hidden button: "+b.Content);
+            b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        using var peer=x11?Process.Start(new ProcessStartInfo("/usr/bin/python3"){
+            UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,
+            ArgumentList={"-I","-u","-c",TimelineScreen}}):null;
+        await using var cast=portal?new StopCast():null;
+        async Task Source(int marker)
+        {
+            if (cast!=null) cast.Marker=marker;
+            if (mac) File.WriteAllText(Path.Combine(Root,"frame-id"),marker.ToString());
+            if (peer!=null)
+            {
+                await peer.StandardInput.WriteLineAsync(marker.ToString());
+                if (await peer.StandardOutput.ReadLineAsync(token)!=marker.ToString()) throw new IOException("X11 source did not repaint");
+            }
+        }
+        using var first=StopCast.Frame(0,quick?37:42);
+        async Task<string?> Run(bool cancel)
+        {
+            var running=RecordingToolbar.Run(this,area,new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
+            var options=await ChooseRecordingFixture(app,running,0,0,0,token);
+            options.ChooseQuickPath=()=>{
+                if (!options.IsVisible || Sessions().Length!=0 || File.Exists(movie))
+                    throw new IOException("Output path requested after the worker started");
+                pick++;
+                return Task.FromResult<string?>(cancel?null:movie);
+            };
+            T Field<T>(string name) where T:Control=>options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+            Field<CheckBox>("quick").IsChecked=quick;
+            Press(Field<Button>("start"));
+            if (cancel) return await running.WaitAsync(token);
+            Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title==(quick?"FlyPin · 快速 MP4":"FlyPin · 录屏"));
+            Button? ButtonFor(string name)=>Bar()?.GetVisualDescendants().OfType<Button>()
+                .SingleOrDefault(b=>b.IsEffectivelyEnabled && b.IsEffectivelyVisible && b.Content as string==name);
+            string stop=quick?"停止并保存":"停止并剪辑";
+            async Task Wait(Func<bool> ready,string step)
+            {
+                File.AppendAllText(Path.Combine(Root,"steps.txt"),step+"\n");
+                while (!ready())
+                {
+                    if (running.IsCompleted) throw new IOException(step+" closed with "+await running);
+                    await Task.Delay(35,token);
+                }
+            }
+            async Task Live(string stage)
+            {
+                await Wait(()=>ButtonFor(stop)!=null && Sessions().Length==1 &&
+                    Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
+                        t.Text?.StartsWith("录制中")==true) && (!quick || ButtonFor("重录")==null),stage);
+                await Task.Delay(1150,token);
+                Check(!File.Exists(movie) && Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length==1,
+                    stage+" pending segment, no output");
+            }
+            await Live("start");
+            if (!quick)
+            {
+                string old=Sessions().Single();
+                async Task Confirm(bool yes)
+                {
+                    Press(ButtonFor("重录")!);
+                    Window? Question()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
+                    await Wait(()=>Question()?.ClientSize.Width>0,"retake confirmation");
+                    var contents=Question()!.GetVisualDescendants().ToArray();
+                    Check(contents.OfType<TextBlock>().Any(t=>t.Text=="从头录制并放弃前面的片段？") &&
+                        contents.OfType<Button>().Any(b=>b.Content as string=="取消" && b.IsDefault && b.IsCancel),
+                        "F09-11 original question and safe default");
+                    var files=Directory.GetFiles(old,"clip-*.mkv").Order().ToArray();
+                    Check(files.Length==(yes?2:1),"F09-11 sealed segments "+files.Length);
+                    if (yes)
+                    {
+                        foreach (var file in files) await Decode(file,42);
+                        await Source(37);
+                    }
+                    Press(contents.OfType<Button>().Single(b=>b.Content as string==(yes?"重录":"取消")));
+                    await Wait(()=>Question()==null && (yes?!Directory.Exists(old):Sessions().Single()==old),"retake choice");
+                    await Live(yes?"confirmed":"cancelled");
+                    Check(yes ? Sessions().Single()!=old && !Directory.Exists(old) :
+                        Sessions().Single()==old && File.Exists(files[0]),"F09-11 old take retained exactly until confirmation");
+                }
+                await Confirm(false);
+                await Confirm(true);
+            }
+            Press(ButtonFor(stop)!);
+            if (!quick)
+            {
+                VideoExportDialog? Editor()=>app.Windows.OfType<VideoExportDialog>().SingleOrDefault(w=>w.IsVisible);
+                await Wait(()=>Editor()!=null,"edit replacement only");
+                var editor=Editor()!;
+                await editor.ClipReady(token);
+                var clip=Directory.GetFiles(Sessions().Single(),"clip-*.mkv").Single();
+                int frames=int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
+                Check(await Decode(clip,37)==frames,"F09-11 replacement sealed length "+frames);
+                await editor.Export(movie).WaitAsync(token);
+                if (editor.LastExport!=movie) throw new IOException("Unexpected editor output");
+                if (await Decode(movie,37)!=frames) throw new IOException("Old take leaked into the final timeline");
+            }
+            return await running.WaitAsync(token);
+        }
+        async Task<int> Decode(string file,int expected)
+        {
+            var info=new ProcessStartInfo(ffmpeg) { UseShellExecute=false,RedirectStandardError=true,
+                RedirectStandardOutput=true,ArgumentList={"-nostdin","-v","info","-protocol_whitelist","file","-i",file,
+                    "-an","-fps_mode","passthrough","-pix_fmt","gray","-f","rawvideo","pipe:1"} };
+            info.Environment.Remove("FFREPORT");
+            using var process=Process.Start(info) ?? throw new IOException("No decoder");
+            var log=process.StandardError.ReadToEndAsync(token);
+            using var data=new MemoryStream();
+            await process.StandardOutput.BaseStream.CopyToAsync(data,token);
+            await process.WaitForExitAsync(token);
+            var metadata=await log;
+            if (process.ExitCode!=0 || !metadata.Contains("320x180")) throw new IOException("Decode error "+metadata[^Math.Min(210,metadata.Length)..]);
+            var raw=data.GetBuffer();
+            int frames=(int)data.Length/(320*180);
+            Check(frames>=6 && frames*320*180==data.Length,"timeline frames="+frames);
+            for (int n=0;n<frames;n++)
+            for (int bit=0;bit<6;bit++)
+            {
+                int x=(2*bit+1)*320/12;
+                int value=raw[(n*180+90)*320+x];
+                if (((expected>>bit)&1)==1 ? value<180 : value>70)
+                    throw new IOException($"Frame {n}/{frames} stripe {bit} level {value}, expected ID {expected}");
+            }
+            if (quick)
+            {
+                string tag=codec switch {
+                    "软件编码 x264"=>"libx264", "Apple VideoToolbox"=>"h264_videotoolbox",
+                    "NVIDIA NVENC"=>"h264_nvenc","Intel Quick Sync"=>"h264_qsv","AMD AMF"=>"h264_amf",
+                    _=>throw new IOException("Unrecognized encoder "+codec)
+                };
+                Check(metadata.Contains("Video: h264") && metadata.Contains(tag),
+                    $"F09-17 H264 label={codec} tag={tag} metadata="+
+                    string.Join(" / ",metadata.Split('\n').Where(s=>s.Contains("encoder")).Take(3)));
+            }
+            Check(true,$"decoded {Path.GetFileName(file)} {frames} frames all ID={expected}");
+            return frames;
+        }
+        Show();
+        try
+        {
+            await Source(quick?37:42);
+            if (quick)
+            {
+                Check(await Run(true)==null && pick==1 && !Directory.EnumerateFileSystemEntries(output).Any() &&
+                      !Directory.EnumerateFileSystemEntries(scratch).Any(),"F09-17 cancel before creating output");
+                if (!IsVisible) Show();
+            }
+            string? result=await Run(false);
+            Check(result==movie && pick==(quick?2:0) && !editingVideo && File.Exists(movie) &&
+                  Sessions().Length==0 && !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any(),
+                  $"published selected path only, picker={pick}, result={result}, encoder={codec}");
+            if (quick) await Decode(movie,37);
+        }
+        finally
+        {
+            Hide();
+            if (peer!=null && !peer.HasExited) { peer.StandardInput.Close(); await peer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+        }
+    }
+
+    private const string TimelineScreen="""
+        import sys, tkinter as tk
+        app=tk.Tk()
+        app.overrideredirect(True)
+        app.geometry('320x180+40+40')
+        image=tk.Canvas(app,bd=0,highlightthickness=0)
+        image.pack(fill='both',expand=True)
+        app.update()
+        def swap(stream,mask):
+            line=stream.readline()
+            if not line:
+                app.destroy()
+                return
+            value=int(line)
+            for i in range(6):
+                color='#e8e8e8' if value>>i&1 else '#181818'
+                image.create_rectangle(i*320//6,0,(i+1)*320//6,180,fill=color,outline='')
+            app.lift()
+            app.after(100,lambda: print(value,flush=True))
+        app.tk.createfilehandler(sys.stdin,tk.READABLE,swap)
+        app.mainloop()
+        """;
+}
+#endif

@@ -476,11 +476,19 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: false
+            x11: 'capture-retake capture-quick'
+            wayland: 'capture-retake capture-quick'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'capture-retake capture-quick'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'ocr-seams'
-            mac_input: 'status-refresh-button'
+            mac: 'capture-retake capture-quick'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -605,7 +613,7 @@ jobs:
           fi
           test -x "$here/env/bin/ffmpeg"
       - name: Stage the pinned encoder for recording cleanup fixtures
-        if: "!matrix.package && (contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-') || contains(matrix.mac, 'record-stop') || contains(matrix.wayland, 'record-stop'))"
+        if: "!matrix.package && (contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-') || contains(matrix.mac, 'record-stop') || contains(matrix.wayland, 'record-stop') || contains(matrix.x11, 'capture-') || contains(matrix.wayland, 'capture-') || contains(matrix.mac, 'capture-'))"
         run: |
           python3 -B - <<'PY'
           from pathlib import Path
@@ -627,8 +635,8 @@ jobs:
           verify(tool, expected)
           tool.chmod(0o755)
           PY
-      - name: Add the real recording worker and a synthetic source for the stop interaction
-        if: "!matrix.package && (contains(matrix.wayland, 'record-stop') || contains(matrix.mac, 'record-stop'))"
+      - name: Prepare recording worker and isolated frame sources for pending timeline cases
+        if: "!matrix.package && (contains(matrix.wayland, 'record-stop') || contains(matrix.mac, 'record-stop') || contains(matrix.x11, 'capture-') || contains(matrix.wayland, 'capture-') || contains(matrix.mac, 'capture-'))"
         run: |
           here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
           test -x "$here/env/bin/ffmpeg"

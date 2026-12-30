@@ -143,6 +143,7 @@ public partial class SaveWindow
     private sealed class StopCast : IRecordingCast
     {
         private int reads;
+        internal volatile int Marker=37;
         internal int Reads=>Volatile.Read(ref reads);
         public CastMonitor? Monitor=>null;
         public bool HideRecordingControls=>false;
@@ -151,9 +152,9 @@ public partial class SaveWindow
         public Task<SKBitmap?> Read(bool first,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
-            return Task.FromResult<SKBitmap?>(Frame(Interlocked.Increment(ref reads)));
+            return Task.FromResult<SKBitmap?>(Frame(Interlocked.Increment(ref reads),Marker));
         }
-        internal static SKBitmap Frame(int n)
+        internal static SKBitmap Frame(int n,int marker=37)
         {
             var image=new SKBitmap(960,540,SKColorType.Bgra8888,SKAlphaType.Opaque);
             image.Erase(SKColors.Teal);
@@ -161,7 +162,7 @@ public partial class SaveWindow
             using var paint=new SKPaint();
             for (int bit=0;bit<=6;bit++)
             {
-                byte level=((bit==6?n:37>>bit)&1)==0 ? (byte)24 : (byte)232;
+                byte level=((bit==6?n:marker>>bit)&1)==0 ? (byte)24 : (byte)232;
                 paint.Color=new SKColor(level,level,level);
                 if (bit==6) canvas.DrawRect(40,212,320,8,paint);
                 else canvas.DrawRect(40+(320*bit+5)/6,40,(320*(bit+1)+5)/6-(320*bit+5)/6,172,paint);
