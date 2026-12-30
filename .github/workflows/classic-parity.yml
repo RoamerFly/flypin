@@ -545,15 +545,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'translate-move translate-cancel'
+            x11: 'reuse-down reuse-right reuse-moved reuse-lost'
+            wayland: 'reuse-down reuse-right reuse-cancel'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'translate-move translate-cancel'
+            mac: 'reuse-down reuse-right reuse-moved reuse-lost'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'translate-move translate-cancel'
+            mac: 'reuse-down reuse-right reuse-moved reuse-lost'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

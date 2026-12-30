@@ -17,26 +17,41 @@ public partial class SaveWindow
     // ScrollCompletionChecks. Exercise the workbench, actual menu and toolbar.
     internal async Task CheckScrollReuse(IClassicDesktopStyleApplicationLifetime app)
     {
-        ProfileTestDesktop.Require();
-        string[] ids=["down","right","moved","lost"];
+        var desktop=ProfileTestDesktop.RequireProfileDesktop();
+        bool windows=OperatingSystem.IsWindows(), portal=desktop=="wayland", x11=desktop=="x11";
+        string[] ids=portal ? ["down","right","cancel"] : ["down","right","moved","lost"];
         var requested=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_REUSE")?.Split(',',StringSplitOptions.TrimEntries) ?? ids;
-        if (requested.Except(ids).Any() || requested.Distinct().Count()!=requested.Length ||
+        if (portal!=DesktopCapture.UsesPortal || portal && !HasWaylandWindow ||
+            x11 && Environment.GetEnvironmentVariable(RecordProbeRoot)!=null ||
             app.MainWindow!=this || !workbench || IsVisible || closed || capturing || canReactivate ||
             registered.Count!=0 || tray!=null || source!=null || testCaptureTray!=null ||
             testCaptureSource!=null || testCaptureOutput!=null || ScrollToolbar.SyntheticScrollFrame!=null ||
             ScrollPointer.SyntheticPointer!=null || Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("Requires a private detached Windows desktop with a fresh workbench");
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(14));
+            throw new IOException("Requires a private desktop with a fresh workbench");
+        if (!windows && !portal && requested is ["fixture"] && Path.GetFileName(Root)=="retake-fixture" &&
+            Path.GetFileName(Path.GetDirectoryName(Root)) is "moved" or "lost")
+        {
+            await BaselineWindowFixture();
+            return;
+        }
+        if (requested.Except(ids).Any() || requested.Distinct().Count()!=requested.Length)
+            throw new IOException("Unsupported scroll reuse route for "+desktop);
+        if (x11) RequirePinXvfb();
+        if (portal) WindowSharing.IsChecked=false;
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(windows ? 14 : 30));
         var token=deadline.Token;
         var monitor=Screens.Primary ?? throw new IOException("No private display");
         var display=monitor.Bounds;
         var work=monitor.WorkingArea.Intersect(display);
+        double density=OperatingSystem.IsMacOS() ? monitor.Scaling : 1;
+        var pixels=new PixelSize((int)Math.Round(display.Width*density),(int)Math.Round(display.Height*density));
+        var map=display.TransformTo(pixels);
         Window? WindowFor(string title)=>app.Windows.FirstOrDefault(w=>w.Title==title && w.IsVisible);
         Window? Bar()=>WindowFor("FlyPin 滚动截图");
         foreach (var id in requested)
         {
-            bool bound=id is "moved" or "lost", across=id=="right", trayAvailable=id!="right";
+            bool bound=id is "moved" or "lost", across=id=="right", trayAvailable=!portal && id!="right";
             var fixture=Path.Combine(Root,id,"retake-fixture");
             var selection=new PixelRect(across?208:131,across?138:94,across?342:237,across?148:190);
             var target=selection;
@@ -68,7 +83,7 @@ public partial class SaveWindow
                 ++reads;
                 visibleDuringRead|=IsVisible;
                 if (area!=display || id=="lost") throw new IOException("Unexpected desktop source "+area);
-                var frame=new SKBitmap(area.Width,area.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+                var frame=new SKBitmap(pixels.Width,pixels.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
                 using var canvas=new SKCanvas(frame);
                 using var crop=Crop();
                 canvas.Clear(SKColors.Gold);
@@ -84,39 +99,67 @@ public partial class SaveWindow
             ScrollPointer.SyntheticPointer=_=>null;
             try
             {
-                new LongCaptureSettings(LongHorizontal:!across,LongIncludeCursor:false).Store(Portable.Data);
+                var opposite=new LongCaptureSettings(LongHorizontal:!across,LongIncludeCursor:false);
+                if (windows) opposite.Store(Portable.Data);
+                else
+                {
+                    File.WriteAllText(Path.Combine(Portable.Data,"settings.xml"),
+                        $"<Preferences><LongHorizontal>{(across?"false":"true")}</LongHorizontal>"+
+                        "<LongIncludeCursor>false</LongIncludeCursor></Preferences>");
+                    Check(!File.Exists(Path.Combine(Portable.Data,LongCaptureSettings.FileName)) &&
+                        LongCaptureSettings.Read(Portable.Data)==opposite,
+                        $"F06-02 {desktop} {id} legacy LongHorizontal={!across}, synthetic {pixels} frame");
+                }
                 var note="长截图原稿 "+id;
                 if (!bound)
                 {
                     using var original=Crop();
                     original.Erase(SKColors.Orange);
-                    var saved=new ReviewAnchor(display,display.Size,selection,"win");
+                    var saved=new ReviewAnchor(ReviewAnchor.ImageArea(display,pixels),pixels,selection,ReviewAnchor.CurrentBackend);
                     await LegacyReview.Archive(Portable.Data,original,saved,token,note:note);
                     var (items,_)=LegacyReview.Scan(Path.Combine(Portable.Data,"history"),token);
                     await LoadReviewInWorkbench(items.Single(item=>item.Note==note),token);
+                    // A portal screenshot has no reusable global origin. Select
+                    // a distinctly different part of the new frame explicitly.
+                    if (portal) target=across ? new(232,182,418,156) : new(292,160,268,226);
                 }
                 else
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(fixture)!);
-                    child=StartBaselineChild(fixture,"window-fixture");
+                    child=windows ? StartBaselineChild(fixture,"window-fixture") : StartScrollFixture(fixture);
                     await Wait(()=>File.Exists(Path.Combine(fixture,"ready")),"self-owned window ready");
-                    SnapWindow? Native()
+                    if (x11) Environment.SetEnvironmentVariable(RecordProbeRoot,Root);
+                    async Task<SnapWindow> Native(SnapWindow? previous=null)
                     {
-                        var windows=new Dictionary<int,SnapWindow>();
-                        DesktopCapture.WindowsBoxes(windows);
-                        foreach (var item in windows.Values)
-                            if (item.ProcessId==child.Id && item.Bounds.Width>=230 && item.Bounds.Height>=148)
-                                return item;
-                        return null;
+                        var stop=Stopwatch.StartNew();
+                        string last="none";
+                        while (!child.HasExited && stop.ElapsedMilliseconds<3500)
+                        {
+                            var clients=new Dictionary<int,SnapWindow>();
+                            if (windows) DesktopCapture.WindowsBoxes(clients);
+                            else if (x11) await DesktopCapture.X11Boxes(clients,token);
+                            else MacPointer.WindowBoxes(clients);
+                            foreach (var item in clients.Values)
+                            {
+                                if (item.ProcessId!=child.Id) continue;
+                                last=item.Bounds.ToString();
+                                if (item.Bounds.Width*density<230 || item.Bounds.Height*density<148) continue;
+                                if (previous is not { } old || item.Handle==old.Handle &&
+                                    item.Bounds==new PixelRect(old.Bounds.X+176,old.Bounds.Y+120,old.Bounds.Width,old.Bounds.Height))
+                                    return item;
+                            }
+                            await Task.Delay(40,token);
+                        }
+                        throw new IOException($"{desktop} {id} missing fixture, last={last} original={previous?.Bounds}");
                     }
-                    var initial=Native() ?? throw new IOException("Missing self-owned window");
-                    selection=new(initial.Bounds.X-display.X+48,initial.Bounds.Y-display.Y+35,132,80);
+                    var initial=await Native();
+                    selection=new(map.X(initial.Bounds.X)+48,map.Y(initial.Bounds.Y)+35,132,80);
                     target=selection;
-                    var binding=LivePinTarget.FromHit(initial,display.TransformTo(display.Size),selection) ??
+                    var binding=LivePinTarget.FromHit(initial,map,selection) ??
                         throw new IOException("No live window identity");
                     using var original=Crop();
                     original.Erase(SKColors.Orange);
-                    LoadSelection(original,null,[],null,new ReviewAnchor(display,display.Size,selection,"win"){ActiveWindow=binding});
+                    LoadSelection(original,null,[],null,new ReviewAnchor(display,pixels,selection,ReviewAnchor.CurrentBackend){ActiveWindow=binding});
                     workbenchNote!.Text=note;
                     File.WriteAllText(Path.Combine(fixture,"move"),"");
                     if (id=="lost")
@@ -127,9 +170,10 @@ public partial class SaveWindow
                     }
                     else
                     {
-                        await Wait(()=>Native() is {} moved && moved.Handle==initial.Handle &&
-                            moved.Bounds.X==initial.Bounds.X+176 && moved.Bounds.Y==initial.Bounds.Y+120,"fixture moved");
-                        target=new(selection.X+176,selection.Y+120,selection.Width,selection.Height);
+                        var moved=await Native(initial);
+                        target=new(map.X(moved.Bounds.X)+48,map.Y(moved.Bounds.Y)+35,selection.Width,selection.Height);
+                        if (!windows) Check(target!=selection,
+                            $"F06-02 same native fixture pid={child.Id} {initial.Bounds} -> {moved.Bounds}");
                     }
                 }
                 if (!IsVisible) Show();
@@ -159,28 +203,51 @@ public partial class SaveWindow
                         "F06-02 closed window returns to intact workbench before any frame read, "+Message.Text);
                     continue;
                 }
+                if (portal)
+                {
+                    await Wait(()=>WindowFor("选择截图区域")?.Content is RegionPicker {Bounds.Width:>300},"fresh portal selection");
+                    var host=WindowFor("选择截图区域")!;
+                    Check(!IsVisible && !visibleDuringRead && reads==1 && Bar()==null && scrollController==null &&
+                        source==before && CurrentReviewAnchor()==anchor && WindowSharing.IsChecked==false,
+                        $"F06-02 {id} Wayland requires a new selection before scrolling, no window share");
+                    ((RegionPicker)host.Content!).ReselectScrollArea(pixels,target,id=="cancel");
+                    if (id=="cancel")
+                    {
+                        await Wait(()=>!capturing && IsVisible && !host.IsVisible,"cancelled portal selection");
+                        Check(reads==1 && deliveries==0 && Bar()==null && scrollController==null &&
+                            source==before && CurrentReviewAnchor()==anchor && workbenchNote!.Text==note,
+                            "F06-02 portal cancel restores the saved document without any long capture");
+                        continue;
+                    }
+                }
                 await Wait(()=>Bar()?.ClientSize.Width>0 && scrollController!=null,"scroll control");
                 var bar=Bar()!;
                 var controls=bar.GetVisualDescendants().OfType<Control>().ToArray();
                 var direction=controls.OfType<ComboBox>().Single(c=>c.Name=="direction");
                 var dimensions=controls.OfType<TextBlock>().Single(c=>c.Name=="dimensions");
                 var auto=controls.OfType<CheckBox>().Single(c=>c.Name=="auto");
-                var actual=new PixelRect(display.X+target.X,display.Y+target.Y,target.Width,target.Height);
-                var expectedY=actual.Bottom+(int)Math.Ceiling(10*monitor.Scaling);
+                var actual=CastMonitor.Map(display,pixels,target) ?? throw new IOException("Invalid target");
+                var expectedY=actual.Bottom+(int)Math.Ceiling(10*MacPointer.DesktopScale(monitor.Scaling));
+                bool placement=portal ? !auto.IsEnabled && controls.OfType<Button>().Any(b=>b.Content as string=="下一帧" &&
+                    b.IsEffectivelyVisible && b.IsEffectivelyEnabled) && bar.ClientSize.Width<=display.Width :
+                    work.Contains(bar.Position) && bar.Position.Y==expectedY;
                 Check(!IsVisible && !visibleDuringRead && reads==1 && WindowFor("选择截图区域")==null &&
                     direction.SelectedIndex==(across?1:0) && auto.IsChecked!=true &&
-                    dimensions.Text==$"{target.Width} × {target.Height}" && work.Contains(bar.Position) &&
-                    bar.Position.Y==expectedY && CurrentReviewAnchor()==anchor,
-                    $"F06-02 {id} fresh region {actual}, axis={direction.SelectedIndex} size={dimensions.Text} "+
-                    $"bar={bar.Position} expected y={expectedY}, reads={reads}, no re-selection");
-                InkUndoCase.KeyPress(bar,id=="moved"?Key.E:Key.Escape);
+                    dimensions.Text==$"{target.Width} × {target.Height}" && placement && CurrentReviewAnchor()==anchor,
+                    $"F06-02 {id} fresh region {(portal?target:actual)}, axis={direction.SelectedIndex} size={dimensions.Text} "+
+                    (portal ? $"manual Wayland bar={bar.ClientSize}, reads={reads}, re-selected" :
+                    $"bar={bar.Position} expected y={expectedY}, reads={reads}, no re-selection"));
+                bool finish=id=="moved" || portal && across;
+                InkUndoCase.KeyPress(bar,finish?Key.E:Key.Escape);
                 await Wait(()=>!capturing && scrollController==null && !bar.IsVisible,"long session closed");
-                if (id=="moved")
+                if (finish)
                 {
-                    Check(IsVisible && source!=before && source is {Width:132,Height:80} image &&
-                        image.GetPixel(0,0)==SKColors.Red && image.GetPixel(131,79)==SKColors.Blue &&
-                        image.GetPixel(66,40)==SKColors.Teal && deliveries==0,
-                        "F06-02 crop follows the moved native window with exact leading and trailing pixels");
+                    Check(IsVisible && source!=before && source is {} image &&
+                        image.Width==target.Width && image.Height==target.Height &&
+                        image.GetPixel(0,0)==SKColors.Red && image.GetPixel(target.Width-1,target.Height-1)==SKColors.Blue &&
+                        image.GetPixel(target.Width/2,target.Height/2)==SKColors.Teal && deliveries==0,
+                        portal ? "F06-02 exact pixels of re-selected portal region reach workbench" :
+                            "F06-02 crop follows the moved native window with exact leading and trailing pixels");
                 }
                 else Check(IsVisible!=trayAvailable && source==before && CurrentReviewAnchor()==anchor &&
                     workbenchNote!.Text==note && deliveries==0 && pinEditor==null,
@@ -188,6 +255,7 @@ public partial class SaveWindow
             }
             finally
             {
+                if (x11 && bound) Environment.SetEnvironmentVariable(RecordProbeRoot,null);
                 pendingSelection?.Cancel();
                 Bar()?.Close();
                 if (!capturing)
@@ -216,6 +284,33 @@ public partial class SaveWindow
                 }
             }
         }
+    }
+
+    private static Process StartScrollFixture(string root)
+    {
+        var entry=System.Reflection.Assembly.GetEntryAssembly()!;
+        if (entry.EntryPoint?.DeclaringType!=typeof(ClassicDesktopCheck))
+            throw new IOException("Invalid scroll fixture entry point");
+        var start=new ProcessStartInfo(Environment.ProcessPath!) {UseShellExecute=false};
+        if (Path.GetFileNameWithoutExtension(start.FileName)=="dotnet") start.ArgumentList.Add(entry.Location);
+        start.ArgumentList.Add(root);
+        start.Environment["FLYPIN_SCROLL_REUSE"]="fixture";
+        return Process.Start(start) ?? throw new IOException("No scroll fixture process");
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal void ReselectScrollArea(PixelSize pixels,PixelRect target,bool cancel)
+    {
+        if (!DesktopCapture.UsesPortal || selectionSize!=pixels || confirmPortal || recalled!=null ||
+            regionAction!=null || !IsEffectivelyVisible)
+            throw new IOException("Expected a new uncommitted portal selection");
+        var area=ContentRect();
+        using var input=new InkEditInput(this,p=>new(area.X+area.Width*p.X/pixels.Width,
+            area.Y+area.Height*p.Y/pixels.Height));
+        if (cancel) input.Keypress(Key.Escape);
+        else input.Drag(target.X,target.Y,target.Right,target.Bottom);
     }
 }
 #endif

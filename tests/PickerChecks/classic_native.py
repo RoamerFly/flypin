@@ -132,6 +132,7 @@ groups_43 = {
 }
 groups_44 = {
     **{"translate-"+mode: ("translate-drag",mode) for mode in ("move","cancel")},
+    **{"reuse-"+mode: ("scroll-reuse",mode) for mode in ("down","right","moved","lost","cancel")},
     "legacy-horizontal": ("question-media","legacy-horizontal"),
     "plain-key": ("question-media","plain-key"),
     "plain-click": ("question-media","plain-click"),
@@ -307,6 +308,8 @@ for case in suites:
         peak = " / ".join(s for s in report if s.startswith(("decoded ", "F09-17 H264", "F09-17 cancel","F09-11 old take")))
     if case in ("translate-move","translate-cancel"):
         peak = " / ".join(s for s in report if "F08-01" in s)
+    if case.startswith("reuse-"):
+        peak = " / ".join(s for s in report if "F06-02" in s)
     if case == "legacy-horizontal":
         peak = " / ".join(s for s in report if "F01-29 legacy horizontal" in s)
     if case.startswith("residence-"):
