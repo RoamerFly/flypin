@@ -31,6 +31,7 @@ shell = c.WinDLL("shell32")
 ole = c.WinDLL("ole32")
 u.GetAncestor.restype = u.GetWindow.restype = ptr
 phase = "preflight"
+last_selection = None
 
 
 def step(name):
@@ -91,25 +92,37 @@ def find(root, prop, value):
 
 
 def selected(hwnd):
+    global last_selection
     if not explorer(hwnd) or u.GetForegroundWindow() != hwnd:
         return False
+    # Win11's UIA bridge need not expose the selected shell item as a
+    # keyboard-focused ListItem. Ask the actual foreground Explorer view
+    # for the full paths of the folder, selection and focused item.
+    status = "awaiting Explorer view"
     try:
-        root = ui.ElementFromHandle(hwnd)
-        matches = [item for item in find(root, 30003, 50007)  # ListItem
-                   if item.CurrentProcessId == pid(hwnd) and item.CurrentName in (picture.name, picture.stem)
-                   and item.CurrentIsEnabled and not item.CurrentIsOffscreen]
-        if len(matches) != 1:
-            return False
-        item = matches[0]
-        pattern = item.GetCurrentPattern(10010).QueryInterface(api.IUIAutomationSelectionItemPattern)
-        if not pattern.CurrentIsSelected or not pattern.CurrentSelectionContainer:
-            return False
-        container = pattern.CurrentSelectionContainer.GetCurrentPattern(10001)
-        selection = container.QueryInterface(api.IUIAutomationSelectionPattern).GetCurrentSelection()
-        return (selection.Length == 1 and ui.CompareElements(item, selection.GetElement(0))
-                and (item.CurrentHasKeyboardFocus or ui.CompareElements(item, ui.GetFocusedElement())))
-    except COMError:
-        return False
+        windows = automation.Windows()
+        for index in range(windows.Count):
+            browser = windows.Item(index)
+            if not browser or int(browser.HWND) != hwnd:
+                continue
+            view = browser.Document
+            status = "Explorer HWND matched, waiting for fixture folder"
+            if Path(view.Folder.Self.Path) != folder:
+                continue
+            selected_items = view.SelectedItems()
+            count = selected_items.Count
+            focused = view.FocusedItem
+            exact = count == 1 and Path(selected_items.Item(0).Path) == picture
+            active = focused is not None and Path(focused.Path) == picture
+            status = f"folder confirmed selected={count} exact={exact} focused={active}"
+            if exact and active and explorer(hwnd) and u.GetForegroundWindow() == hwnd:
+                return True
+    except (COMError, AttributeError, TypeError, OSError) as error:
+        status += f" {type(error).__name__} code={getattr(error, 'hresult', None)}"
+    if last_selection != status:
+        note("F10-21 " + status)
+        last_selection = status
+    return False
 
 
 def show_picture():
@@ -308,7 +321,7 @@ def run():
 
 
 def main():
-    global ui, api
+    global ui, api, automation
     require(exe.resolve(strict=True) == exe and not (app / "env").exists() and not (app / "input-events.txt").exists()
             and all((app / f).is_file() for f in ("FlyPin.Save.dll", "hostfxr.dll", "coreclr.dll")),
             "Fresh self-contained app with the Explorer observer required")
@@ -320,6 +333,7 @@ def main():
     require(u.GetSystemMetrics(80) == 1 and u.GetShellWindow(), "Single Explorer desktop required")
     api = comtypes.client.GetModule("UIAutomationCore.dll")
     ui = comtypes.client.CreateObject(api.CUIAutomation, interface=api.IUIAutomation)
+    automation = comtypes.client.CreateObject("Shell.Application", dynamic=True)
     folder.mkdir()
     fixture = Image.new("RGB", (316, 178))
     for i, color in enumerate(win.colors):
