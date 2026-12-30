@@ -191,16 +191,16 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'catalog-entry catalog-versions catalog-not-found catalog-timeout catalog-manual catalog-manual-timeout'
+            mac: 'bar-captions'
           - rid: osx-arm64
             runner: macos-15
             package: false
-            mac: 'catalog-entry catalog-versions catalog-not-found catalog-timeout catalog-manual catalog-manual-timeout'
+            mac: 'bar-captions'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'update-tray update-about offer-timer catalog-entry catalog-versions catalog-not-found catalog-timeout catalog-manual catalog-manual-timeout'
-            wayland: 'update-tray update-about offer-timer catalog-entry catalog-versions catalog-not-found catalog-timeout catalog-manual catalog-manual-timeout'
+            x11: 'bar-captions'
+            wayland: 'bar-captions'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

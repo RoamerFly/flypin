@@ -209,7 +209,7 @@ groups_56 = {
     "clip-banner": ("clip-keys", "banner"),
     "preference-color": ("preference-color", "dialog"),
     "ordinary-inbox": ("local-offer", "portable"),
-    **{"bar-"+key: ("toolbar-matrix", key) for key in ("active","menu","hover")},
+    **{"bar-"+key: ("toolbar-matrix", key) for key in ("active","menu","hover","captions")},
     **{"paste-"+key: ("ask-paste", key) for key in ("text","image","multiline","busy")},
     **{"provider-"+key: ("translate-profiles", key) for key in ("youdao","custom","restart","remove")},
     **{"catalog-"+key: ("startup-source-win", key)

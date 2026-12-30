@@ -21,7 +21,7 @@ internal sealed partial class RegionPicker
     // spacers and primary tint. S72 covered pointer states on Pen/Arrow/Ask.
     internal static async Task CheckToolbarMatrix(IClassicDesktopStyleApplicationLifetime app)
     {
-        string[] all=["active","menu","hover"];
+        string[] all=["active","menu","hover","captions"];
         var ids=Environment.GetEnvironmentVariable("FLYPIN_TOOLBAR_MATRIX")?.Split(',',StringSplitOptions.TrimEntries) ?? all;
         if (ids.Except(all).Any() || ids.Distinct().Count()!=ids.Length ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
@@ -74,6 +74,10 @@ internal sealed partial class RegionPicker
                     case "hover":
                         await picker.CheckMatrixHover(window,token);
                         Check(accepted==0 && cancelled==0 && commands.Count==0,"F01-21 hover does not dispatch");
+                        break;
+                    case "captions":
+                        await picker.CheckRemainingCaptions(window,token);
+                        Check(accepted==0 && cancelled==0 && commands.Count==0,"F01-21 deferred captions do not dispatch");
                         break;
                 }
             }
@@ -194,6 +198,33 @@ internal sealed partial class RegionPicker
             host.Content=Surface();
             browser=null;
             host.UpdateLayout();
+        }
+    }
+
+    // RegionCaptionCase already waits for Arrow. The matrix checks the
+    // remaining buttons except for Pen and Ask, previously tint-only.
+    private async Task CheckRemainingCaptions(Window host,CancellationToken token)
+    {
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(host.UpdateLayout,
+            Avalonia.Threading.DispatcherPriority.Background);
+        var root=this.GetPresentationSource()?.RootVisual ?? throw new IOException("Detached picker");
+        using var mouse=new Pointer(1120,PointerType.Mouse,true);
+        foreach (var (action,label) in new[]{(RegionAction.Pen,"画笔（再次点击可调整选区）"),(RegionAction.Ask,"问答")})
+        {
+            var button=toolButtons[action];
+            var center=button.TranslatePoint(new Point(17,17),root)!.Value;
+            button.RaiseEvent(new PointerEventArgs(PointerEnteredEvent,button,mouse,root,center,1,new(),0));
+            Check(hoverTarget==button && hoverCaption==null && hoverDelay is {IsEnabled:true} &&
+                hoverDelay.Interval==TimeSpan.FromMilliseconds(280) && AutomationProperties.GetHelpText(button)==label,
+                "F01-21 scheduled "+label);
+            await InkUndoCase.Until(()=>hoverCaption!=null,action+" deferred tooltip",token);
+            var tip=hoverCaption!.Value;
+            Check(hoverTarget==button && tip.Box.Top==Child!.Bounds.Bottom+6 &&
+                tip.Text.Width==Caption(label,InkForeground).Width && tip.Box.Width==Math.Ceiling(tip.Text.Width)+22 &&
+                new Rect(Bounds.Size).Contains(tip.Box),"F01-21 visible tooltip below strip "+label);
+            await Snap(host,"toolbar-caption-"+action);
+            button.RaiseEvent(new PointerEventArgs(PointerExitedEvent,button,mouse,root,new Point(2,2),2,new(),0));
+            Check(hoverCaption==null && hoverTarget==null && !hoverDelay!.IsEnabled,"F01-21 removed "+label);
         }
     }
 
