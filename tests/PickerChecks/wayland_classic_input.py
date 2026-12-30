@@ -702,19 +702,20 @@ def exercise(name, out, host, win):
                 assert sample(reference)==(new,new), ("portal captured stale frame",sample(reference))
             print(f"::notice title=wayland {name} {phase}::GTK wheel={wheels} y={scroll_y.get_value()} "
                   f"live={new} frozen={expected} arrow={ink} unchanged points={len(line)} requests={len(requested)}")
-        if accepted:
-            key("ctrl+c")
-            wait(source_ready,"original GTK window restored")
-            wait(clip.wait_is_image_available,"refreshed image clipboard")
-            pixels = clip.wait_for_image()
-            result = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
-            result.save(out/"confirmed.png")
-            assert result.size==(840,330) and result.getpixel((75,60))==new, result.size
-            assert all(result.getpixel((i-250,j-170))==ink for i,j in line), "arrow missing from output"
-        else:
-            key("Escape")
-            wait(source_ready,"discard old frame")
-            assert not clip.wait_is_image_available()
+        assert events==released==["F1"] and not clicks, ("GTK before copy",events,released,clicks)
+        assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+        key("ctrl+c")
+        wait(source_ready,"original GTK window restored")
+        wait(clip.wait_is_image_available,"selected image clipboard")
+        pixels = clip.wait_for_image()
+        result = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
+        result.save(out/"confirmed.png")
+        assert result.size==(840,330) and result.getpixel((75,60))==expected, (result.size,expected)
+        assert all(result.getpixel((i-250,j-170))==ink for i,j in line), "arrow missing from output"
+        settle(.3)
+        print(f"::notice title=wayland {name} output::Ctrl+C {result.size} RGB={expected} arrow={len(line)} "
+              f"GTK keys={events}/{released} clicks={clicks} focus={focus_changes}")
+        assert events==released==["F1"] and not clicks, ("GTK after copy",events,released,clicks)
         return f"F01-18 {name} {phases}, 840x330 selection and same arrow, GTK restored"
 
     def check_focus():
