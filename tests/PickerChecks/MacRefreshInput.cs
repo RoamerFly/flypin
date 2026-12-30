@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -69,7 +70,8 @@ public partial class SaveWindow
         {
             int x = pixels.Width/2, y = pixels.Height/2;
             if (!Near(pixels.GetPixel(6,6),background) || !Near(pixels.GetPixel(pixels.Width-7,pixels.Height-7),background))
-                throw new IOException("Wrong backing color");
+                throw new IOException($"Wrong backing color, expected={background}, actual={pixels.GetPixel(6,6)}, " +
+                    $"center={pixels.GetPixel(x,y)}");
             if (ink is not SKColor arrow)
             {
                 if (pixels.Pixels.Any(pixel => !Near(pixel,background))) throw new IOException("Overlay remained visible");
@@ -89,7 +91,13 @@ public partial class SaveWindow
             if (pixels == null || pixels.Width != band.Width * (expected.Width/box.Width) ||
                 pixels.Height != band.Height * (expected.Height/box.Height))
                 throw new IOException("Unexpected screen sample bounds");
-            CheckBand(pixels,background,arrow);
+            try { CheckBand(pixels,background,arrow); }
+            catch (IOException error)
+            {
+                string proof = Path.Combine(root,"peer-color");
+                var page = File.Exists(proof) ? File.ReadAllText(proof) : "initial";
+                throw new IOException($"{error.Message}, peer={page}, {MacPointer.RefreshLayer(native)}",error);
+            }
         }
 
         try
@@ -195,6 +203,11 @@ internal sealed partial class RegionPicker
 
 internal static partial class MacPointer
 {
+    [DllImport(Obj,EntryPoint="objc_msgSend")]
+    private static extern double RefreshAlpha(nint window,nint selector);
+    internal static string RefreshLayer(nint native) =>
+        $"alpha={RefreshAlpha(native,sel_registerName("alphaValue"))} opaque={CanKey(native,sel_registerName("isOpaque"))}";
+
     internal static void RefreshF5(bool down,Action guard) =>
         PostChecked(CGEventCreateKeyboardEvent(0,96,down ? (byte)1 : (byte)0),guard,96);
 

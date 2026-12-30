@@ -217,6 +217,7 @@ groups_56 = {
 }
 migrations = {"migration-"+name: ("profile-return", name) for name in ("paths", "cancel", "restart")}
 media_followup = {
+    **{"join-pages-"+name: ("scroll-finish", "22-"+name[0]) for name in ("horizontal", "vertical")},
     **{"repair-link-"+name: ("repair-link", name) for name in ("resume", "cancel", "invalid", "bundle")},
     **{"repair-return-"+name: ("repair-return", name) for name in ("reject", "ocr", "record", "close")},
     **{"versions-"+name: ("windows-update", name) for name in ("transfer", "installed")},
@@ -263,6 +264,8 @@ for case in suites:
         env.update(FLYPIN_CHECK_INCREMENT="text-delivery", FLYPIN_TEXT_PART="edge")
     if case == "export-blocked":
         env.update(FLYPIN_CHECK_INCREMENT="export-retry", FLYPIN_CHECK_EXPORT_BLOCKED="1")
+    if case.startswith("join-pages-"):
+        env["FLYPIN_SCROLL_CASES"] = env.pop("FLYPIN_SCROLL_FINISH")
     if case == "scroll-recall":
         env.update(FLYPIN_CHECK_INCREMENT="scroll-finish", FLYPIN_SCROLL_CASES="17")
     if case in ("glow-toggle", "pin-offset"):
@@ -294,6 +297,17 @@ for case in suites:
         print(f"::error title={display} {case}::{reason[:690].replace('%','%25')}")
         continue
     peak = next((item for item in report if "export_peak_bytes=" in item), "")
+    if case.startswith("join-pages-"):
+        from scroll_pixels import verify_join
+        try:
+            axis = case.removeprefix("join-pages-")
+            checks = (directory / "scroll-finish.txt").read_text(encoding="utf-8").splitlines()
+            assert len(checks) == 4 and all(line.startswith("PASS F06-22-"+axis[0]) for line in checks)
+            peak = verify_join(directory, axis)
+        except Exception as error:
+            failed.append(case)
+            print(f"::error title={display} {case}::PDF verification {error!r}")
+            continue
     print(f"::notice title={display} {case}::PASS {peak}".rstrip())
 if failed:
     raise SystemExit(", ".join(failed))

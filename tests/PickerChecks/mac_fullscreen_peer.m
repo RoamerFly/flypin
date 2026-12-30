@@ -174,6 +174,19 @@ int main(int argc, char **argv) {
                     [scroll reflectScrolledClipView:scroll.contentView];
                     [scroll displayIfNeeded];
                     if (NSMinY(scroll.contentView.bounds) != y) exit(12);
+                    // Read just the center of the independent scroll view.
+                    // Distinguish missing native redraws from an opaque picker.
+                    NSRect clip = scroll.contentView.bounds;
+                    NSRect sample = NSMakeRect(NSMidX(clip), NSMidY(clip), 2, 2);
+                    NSBitmapImageRep *pixels = [scroll.contentView bitmapImageRepForCachingDisplayInRect:sample];
+                    if (pixels) [scroll.contentView cacheDisplayInRect:sample toBitmapImageRep:pixels];
+                    NSColor *color = [[pixels colorAtX:0 y:0] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                    NSString *page = !color ? @"unknown" : color.blueComponent > 0.7 && color.greenComponent < 0.4
+                        ? @"blue" : color.greenComponent > 0.6 && color.blueComponent < 0.7 ? @"teal" : @"other";
+                    NSString *proof = [NSString stringWithFormat:@"%@ visible=%d", page,
+                        (window.occlusionState & NSWindowOcclusionStateVisible) != 0];
+                    if (![proof writeToFile:@"peer-color" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+                        exit(5);
                     if (![request writeToFile:@"scrolled" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
                         exit(5);
                 }
