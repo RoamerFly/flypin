@@ -585,7 +585,7 @@ def expand_tray(api, item):
     raise RuntimeError("No action pattern for the confirmed hidden-icons control")
 
 
-def check_icon(origin):
+def check_icon(origin, trace=None):
     # Windows PowerShell's managed UIA client can see only the Explorer
     # root on recent runners. Use native UIA for the taskbar XAML subtree.
     import comtypes.client
@@ -604,6 +604,8 @@ def check_icon(origin):
     if chevrons or hint == "chevron":
         focus(origin)
         require(icon_box() == box and tray_host(point) == (host, shell), "Changed overflow control")
+        if trace:
+            trace("before overflow")
         if chevrons:
             expand_tray(api, chevrons[0])
         else:
@@ -627,6 +629,8 @@ def check_icon(origin):
 
         wait(exposed, "Shell to expose FlyPin's own notification rectangle")
         settle(.35)
+        if trace:
+            trace("after overflow")
         box = icon_box()
         point = icon_point()
         overflow, owner = tray_host(point)
@@ -754,14 +758,14 @@ def cancel(host, origin, before, trace=None):
             "Esc changed clipboard, lost focus or showed a document")
 
 
-def tray_actions(origin, back, sw, sh, route, before):
+def tray_actions(origin, back, sw, sh, route, before, source_events=None):
     # Uncover just the taskbar strip. The validation crop stays strictly
     # within the synthetic source. Only the target or the confirmed Explorer
     # overflow control may be clicked in the notification area.
     area = w.RECT()
     require(u.SystemParametersInfoW(48, 0, c.byref(area), 0) and area.left == area.top == 0
             and area.right == sw and y + height + 32 < area.bottom < sh, "Expected a bottom taskbar")
-    trace = win.trace(origin, back, before)
+    trace = win.trace(origin, back, before, source_events)
     for window, pad in ((back, 0), (origin, 32)):
         bounds = win.document_rect(sw, area.bottom) if pad and u.GetWindowLongW(ptr(window), -20) & 0x40000 else (
             pad, pad, sw-2*pad, area.bottom-2*pad)
@@ -769,7 +773,7 @@ def tray_actions(origin, back, sw, sh, route, before):
                 "Cannot uncover taskbar")
     settle(.25)
     focus(origin)
-    point = check_icon(origin)
+    point = check_icon(origin, trace if source_events is not None else None)
     trace("before tray click")
     require(stage(None), "FlyPin opened a window before the click")
     start = len(events())
@@ -777,7 +781,11 @@ def tray_actions(origin, back, sw, sh, route, before):
     trace("after tray click")
     host = selector(start)
     release(host, sw, sh, before, route == "legacy")
+    if source_events is not None:
+        trace("before tray Esc")
     cancel(host, origin, before, trace)
+    if source_events is not None:
+        return
     note(f"PASS F10-05 {route} actual tray click, retained toolbar and one Esc restored source")
     note(f"PASS F10-01 {route} cold start and clickable tray without showing an editor")
     if route != "fresh":
@@ -967,9 +975,9 @@ def scenario(origin, back, sw, sh, route, source_events=None):
         release_f1()
 
 
-def handoff(origin, back, before, app, env):
+def handoff(origin, back, before, app, env, source_events=None):
     from PIL import Image
-    trace = win.trace(origin, back, before)
+    trace = win.trace(origin, back, before, source_events)
     slot = wait(address, "main notification icon")
     icon_box()
     def send(*args):
@@ -1006,6 +1014,10 @@ def handoff(origin, back, before, app, env):
         return stage(None) and u.GetForegroundWindow() == origin
     wait(returned, "delay dismissal restored source")
     stable()
+    if source_events is not None:
+        settle(.3)
+        stable()
+        return
     start = len(events())
     press(origin, 0x70)
     host = selector(start)
@@ -1019,6 +1031,25 @@ def handoff(origin, back, before, app, env):
          "one pin in original process")
     stable()
     note("PASS F10-02 single image, resident tray unchanged, secondary instances exited, no save or extra editor")
+
+
+def topmost_fixture(origin, back, sw, sh):
+    # Reproduce X72 exactly: two topmost popups, a non-activating cover and
+    # a smaller, borderless document. Query DPI without changing the display.
+    for hwnd, expected in ((origin, 8), (back, 8 | 0x08000000 | 0x80)):
+        style = u.GetWindowLongW(ptr(hwnd), -16)
+        extended = u.GetWindowLongW(ptr(hwnd), -20)
+        require(pid(hwnd) == os.getpid() and style & 0x80000000 and not style & 0x00c00000
+                and extended & (0x08000000 | 0x40000 | 0x80 | 8) == expected,
+                "Expected the X72 topmost popup pair")
+    require(u.GetForegroundWindow() == u.GetActiveWindow() == u.GetFocus() == origin,
+            "Source lacks initial foreground or keyboard focus")
+    u.GetWindowDpiAwarenessContext.restype = ptr
+    context = u.GetWindowDpiAwarenessContext(ptr(origin))
+    dpi = u.GetDpiForWindow(ptr(origin))
+    require(context and dpi > 0, "Source window DPI unavailable")
+    pmv2 = bool(u.AreDpiAwarenessContextsEqual(ptr(context), ptr(-4)))
+    note(f"X72 source topmost popup, display={sw}x{sh} dpi={dpi} PMv2={pmv2}")
 
 
 def run_resident(origin, back, sw, sh, route, release_f1, source_events):
@@ -1037,7 +1068,13 @@ def run_resident(origin, back, sw, sh, route, release_f1, source_events):
     env.update(TEMP=str(scratch), TMP=str(scratch), USERPROFILE=str(scratch), LOCALAPPDATA=str(scratch),
                APPDATA=str(scratch), PATH=str(Path(env["SystemRoot"]) / "System32"), DOTNET_EnableDiagnostics="0",
                FLYPIN_INPUT_OBSERVE="1", FLYPIN_TRAY_OBSERVE="1")
-    if route == "handoff":
+    topmost = route in ("topmost-handoff", "topmost-tray")
+    if topmost:
+        require(source_events is not None, "Missing topmost source observer")
+        topmost_fixture(origin, back, sw, sh)
+        source_events.clear()
+        env["FLYPIN_TEST_TOPMOST"] = str(origin)
+    if route in ("handoff", "topmost-handoff"):
         env["FLYPIN_TEST_HANDOFF"] = "1"
     if route in ("maximized", "fullscreen"):
         env["FLYPIN_TEST_SOURCE_FOCUS"] = "1"
@@ -1066,6 +1103,23 @@ def run_resident(origin, back, sw, sh, route, release_f1, source_events):
             note("F01-01 retry acquired all configured keys and removed the warning")
         settle(.35, idle)
         note(f"{route} resident startup kept source active")
+        if topmost:
+            trace = win.trace(origin, back, before, source_events)
+            trace("resident")
+            if route == "topmost-handoff":
+                handoff(origin, back, before, app, env, source_events)
+            else:
+                wait(address, "tray callback address", 3)
+                tray_actions(origin, back, sw, sh, route, before, source_events)
+            trace("settled")
+            require(stage(None) and u.GetForegroundWindow() == u.GetActiveWindow() == u.GetFocus() == origin
+                    and u.GetClipboardSequenceNumber() == before and "Esc" not in source_events
+                    and "editor-opened" not in events() and not any(s.startswith("save ") for s in events()),
+                    "Expected unchanged clipboard and keyboard focus on the original topmost source")
+            label = "delay" if route == "topmost-handoff" else "picker"
+            require(any(s.startswith(f"x72 {label} closing ") for s in events()), "Missing closing observation")
+            note(f"PASS X72 {route} one Esc restored foreground and keyboard focus")
+            return
         if route in ("maximized", "fullscreen"):
             require(source_events is not None, "Missing source window input observer")
             source_focus(origin, sw, sh, route, before, source_events)
@@ -1103,13 +1157,18 @@ def run_resident(origin, back, sw, sh, route, release_f1, source_events):
             tray_actions(origin, back, sw, sh, route, before)
         require("editor-opened" not in events(), "Unexpected editor during tray or nested flow")
     except Exception:
-        if source_events is not None:
+        if source_events is not None and not topmost:
             note(f"{route} source input={source_events}")
         for line in events():
-            if not line.startswith(("tray ", "hover ")):
+            if not line.startswith(("tray ", "hover ", "x72 ")):
                 note(f"{route} observer {line}")
         raise
     finally:
+        if topmost:
+            for line in events():
+                if line.startswith("x72 "):
+                    note(line)
+            note(f"{route} source input={source_events}")
         if proc.poll() is None:
             proc.terminate()
         proc.wait(timeout=5)
@@ -1122,7 +1181,7 @@ def main():
             "Fresh self-contained tray observer build required")
     routes = sys.argv[1:] or ["nested", "fresh", "legacy"]
     require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy", "handoff",
-                            "maximized", "fullscreen"} and
+                            "maximized", "fullscreen", "topmost-handoff", "topmost-tray"} and
             len(routes) == len(set(routes)), "Unknown route")
     u.SetProcessDpiAwarenessContext(ptr(-4))
     win.desktop()
@@ -1136,7 +1195,8 @@ def main():
         watchdog.daemon = True
         watchdog.start()
         try:
-            win.windows(sw, sh, route, source_case=scenario if route in ("maximized", "fullscreen") else None)
+            observed = route in ("maximized", "fullscreen", "topmost-handoff", "topmost-tray")
+            win.windows(sw, sh, route, source_case=scenario if observed else None)
         except Exception as error:
             failed.append(route)
             note(f"FAIL {route} {error}")

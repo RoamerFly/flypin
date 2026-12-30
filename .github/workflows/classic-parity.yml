@@ -60,7 +60,7 @@ jobs:
           name: classic-input-win-x64
           path: ${{ runner.temp }}/flypin-input-proof/checks.txt
           retention-days: 7
-      - name: Check question capture and scroll routing with a local Edge document
+      - name: Check foreground return to a topmost borderless document
         if: always() && !cancelled() && contains(github.event.head_commit.message, '[windows-tray]')
         shell: pwsh
         env:
@@ -68,11 +68,16 @@ jobs:
         run: |
           dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsTrayObserver.targets" --artifacts-path "$env:RUNNER_TEMP/tray-build" -o "$env:RUNNER_TEMP/flypin-tray-publish"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -I -B -X utf8 tests/PickerChecks/windows_question_input.py web chat fullscreen
+          python -I -B -X utf8 tests/PickerChecks/windows_tray_input.py topmost-handoff topmost-tray
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-tray-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {
-            Write-Host ("::notice title=Windows tray::" + ((Get-Content -LiteralPath $log) -join '%0A'))
+            $part = 1
+            Get-Content -LiteralPath $log -ReadCount 14 | ForEach-Object {
+              $detail = ($_ -join '%0A')
+              Write-Host ("::notice title=Windows tray ${part}::" + $detail)
+              $part++
+            }
           }
           exit $code
       - uses: actions/upload-artifact@v6

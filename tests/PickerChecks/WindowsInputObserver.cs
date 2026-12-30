@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
 
@@ -15,6 +16,7 @@ internal sealed partial class RegionPicker
             return;
         Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) =>
         {
+            TopmostObservation.Attach(window);
             if (window is SaveWindow editor && editor.Title == "保存图片")
             {
                 editor.ObserveSaveInput();
@@ -86,6 +88,60 @@ internal sealed partial class RegionPicker
 
     private PixelRect? reportedSelection;
     private PixelPoint? lastHover;
+}
+
+// Read-only snapshots on the FlyPin UI thread. An active picker at Closing
+// is a necessary condition for restoring focus, not proof of a restore call.
+internal static class TopmostObservation
+{
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern nint GetActiveWindow();
+    [DllImport("user32.dll")] private static extern nint GetFocus();
+    [DllImport("user32.dll")] private static extern nint GetShellWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+
+    internal static void Attach(Window window)
+    {
+        if (!nint.TryParse(Environment.GetEnvironmentVariable("FLYPIN_TEST_TOPMOST"), out var source)
+            || source == 0) return;
+        var label = window.Title switch
+        {
+            "选择截图区域" => "picker",
+            "自定义截图" => "delay",
+            "FlyPin" => "notice",
+            _ => null
+        };
+        var handle = window.TryGetPlatformHandle()?.Handle ?? 0;
+        if (label == null || handle == 0) return;
+
+        static uint ProcessOf(nint hwnd)
+        {
+            GetWindowThreadProcessId(hwnd, out var pid);
+            return pid;
+        }
+        string Role(nint hwnd) => hwnd == 0 ? "none" : hwnd == handle ? "self" : hwnd == source ? "source" :
+            ProcessOf(hwnd) == Environment.ProcessId ? "FlyPin" :
+            ProcessOf(hwnd) == ProcessOf(GetShellWindow()) ? "Explorer" : "external";
+        void Observe(string phase)
+        {
+            var foreground = GetForegroundWindow();
+            var active = GetActiveWindow();
+            var focus = GetFocus();
+            string detail = phase == "opened"
+                ? FormattableString.Invariant($" dpi={GetDpiForWindow(handle)} scale={window.RenderScaling:0.00}")
+                : phase == "closing" ? $" ownsClose={foreground == handle && active == handle}" : "";
+            RegionPicker.InputLog($"x72 {label} {phase} fg={Role(foreground)} active={Role(active)} focus={Role(focus)}{detail}");
+        }
+        Observe("opened");
+        window.Closing += (_, e) => Observe(e.Cancel ? "cancelled" : "closing");
+        window.Closed += (_, _) =>
+        {
+            Observe("closed");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => Observe("posted"),
+                Avalonia.Threading.DispatcherPriority.Background);
+        };
+    }
 }
 
 public partial class SaveWindow

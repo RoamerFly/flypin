@@ -52,6 +52,7 @@ def abort(command):
 u, g, k = (c.WinDLL(name, use_last_error=True) for name in ("user32", "gdi32", "kernel32"))
 ptr = c.c_void_p
 for fn in (u.GetThreadDesktop, u.OpenInputDesktop, u.GetProcessWindowStation, u.GetForegroundWindow,
+           u.GetActiveWindow, u.GetFocus,
            u.GetClipboardOwner, u.GetClipboardData, u.GetShellWindow, u.CreateWindowExW,
            u.WindowFromPoint, u.LoadCursorW, u.BeginPaint, g.CreateSolidBrush, k.GetModuleHandleW, k.GlobalLock):
     fn.restype = ptr
@@ -154,7 +155,7 @@ def stage(target):
     return None
 
 
-def trace(origin, back, sequence):
+def trace(origin, back, sequence, source_events=None):
     """Classify only our HWNDs. Never record unrelated window names, IDs or pixels."""
     previous = None
     names = {picker_title: "picker", save_title: "save", "FlyPin · 截图与复拍": "workbench"}
@@ -181,10 +182,15 @@ def trace(origin, back, sequence):
 
         point = w.POINT()
         hit = who(u.WindowFromPoint(point)) if u.GetCursorPos(c.byref(point)) else "unavailable"
-        state = (f"foreground={who(u.GetForegroundWindow())} pointer={hit} "
-                 f"visible={','.join(app.values()) or 'none'} "
-                 f"clipboardChanged={u.GetClipboardSequenceNumber() != sequence} "
-                 f"clipboardOwner={who(u.GetClipboardOwner())}")
+        if source_events is not None:
+            state = (f"fg={who(u.GetForegroundWindow())} active={who(u.GetActiveWindow())} "
+                     f"focus={who(u.GetFocus())} pointer={hit} visible={','.join(app.values()) or 'none'} "
+                     f"changed={u.GetClipboardSequenceNumber() != sequence}")
+        else:
+            state = (f"foreground={who(u.GetForegroundWindow())} pointer={hit} "
+                     f"visible={','.join(app.values()) or 'none'} "
+                     f"clipboardChanged={u.GetClipboardSequenceNumber() != sequence} "
+                     f"clipboardOwner={who(u.GetClipboardOwner())}")
         if (step, state) != previous:
             note(f"{step} {state}")
             previous = step, state
@@ -241,20 +247,23 @@ def windows(sw, sh, command, source_case=None):
     brushes = [g.CreateSolidBrush(r | green << 8 | b << 16) for r, green, b in colors]
     require(all(brushes), "GDI fixture brush allocation")
     painted = set()
-    source_test = source_case is not None
-    require(source_test == (command in ("maximized", "fullscreen")), "Invalid source focus fixture route")
+    source_test = command in ("maximized", "fullscreen")
+    topmost = command in ("topmost-handoff", "topmost-tray")
+    require((source_case is not None) == (source_test or topmost), "Invalid source focus fixture route")
     source_events = []
     origin = None
 
     @callback
     def draw(hwnd, message, wp, lp):
-        if source_test and hwnd == origin:
+        if (source_test or topmost) and hwnd == origin:
             if message == 0x100 and wp in (0x70, 0x75, 0x1b, 0x0d):  # WM_KEYDOWN
                 source_events.append({0x70: "F1", 0x75: "F6", 0x1b: "Esc", 0x0d: "Enter"}[wp])
             elif message == 0x20a:
                 source_events.append(f"wheel={c.c_short(wp >> 16).value}")
             elif message == 6 and not (wp & 0xffff):  # WM_ACTIVATE / WA_INACTIVE
                 source_events.append("deactivated")
+            elif topmost and message in (6, 7, 8):  # WA_ACTIVE, WM_SETFOCUS, WM_KILLFOCUS
+                source_events.append({6: "activated", 7: "focus", 8: "blur"}[message])
         if message == 15:
             paint = c.create_string_buffer(160)
             dc = u.BeginPaint(ptr(hwnd), paint)
@@ -308,7 +317,7 @@ def windows(sw, sh, command, source_case=None):
             require(u.ClientToScreen(ptr(origin), c.byref(client)) and (client.x, client.y) == (32, 32),
                     "Unexpected document client origin")
         settle(.35)
-        if source_test:
+        if source_case is not None:
             source_case(origin, back, sw, sh, command, source_events)
         else:
             scenario(origin, back, sw, sh, command)
