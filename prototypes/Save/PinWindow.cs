@@ -59,10 +59,11 @@ internal sealed partial class PinWindow : Window
         persisted = restoredId.HasValue;
         // A remapped GNOME surface gets a new compositor identity. Give its
         // replacement an opaque label which never contains the image path.
-        Title = DesktopCapture.UsesPortal ? $"FlyPin 贴图 · {id.ToString("N")[..12]}" : "FlyPin 贴图";
+        Title = "FlyPin 贴图";
         WindowDecorations = WindowDecorations.None;
         if (OperatingSystem.IsLinux()) WaylandProperties.SetAppId(this, "org.flypin.pin");
         Topmost = true;
+        if (DesktopCapture.UsesPortal) UpdateWaylandPinTitle();
         Focusable = true;
         Activated += (_, _) => Focus();
         ShowInTaskbar = false;

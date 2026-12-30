@@ -91,6 +91,20 @@ public partial class SaveWindow
             await Task.Delay(100);
             if (DesktopCapture.UsesPortal)
             {
+                if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_ORDER")=="1")
+                {
+                    if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                        Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true")
+                        throw new IOException("Expected isolated GNOME shell");
+                    string record=Path.Combine(Root,"layer");
+                    await File.WriteAllTextAsync(Path.Combine(Root,"expect"),step);
+                    await UntilText(()=>File.Exists(record) &&
+                        File.ReadAllText(record).Trim()==step+" "+(above?"pin":"other"),
+                        "GNOME compositor order "+step);
+                    Check(current.IsVisible && other.IsVisible && !other.Topmost,
+                        "F04-05 GNOME real stacking and overlap "+step);
+                    return;
+                }
                 Check(current.IsVisible && other.IsVisible && !other.Topmost,
                     "F04-05 Wayland client state only, compositor stacking not exposed "+step);
                 return;

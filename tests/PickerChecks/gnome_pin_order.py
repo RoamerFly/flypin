@@ -1,0 +1,82 @@
+"""Observe the pin adapter inside an isolated GNOME 46 nested session."""
+from pathlib import Path
+import os
+import shutil
+import subprocess as sp
+import tempfile
+import time
+
+env = os.environ
+if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted" or
+        env.get("RUNNER_OS") != "Linux" or env.get("WAYLAND_DISPLAY") or not env.get("XAUTHORITY")):
+    raise SystemExit("Private Xvfb on a hosted Linux runner required")
+workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
+result = workspace / "artifacts/parity/gnome-order"
+result.mkdir(parents=True)
+root = result / "pin"
+runner = workspace / "artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
+assert runner.is_file()
+with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
+    home = Path(temp)
+    runtime = home / "run"
+    runtime.mkdir(mode=0o700)
+    extensions = home / ".local/share/gnome-shell/extensions"
+    extensions.mkdir(parents=True)
+    uuid = "pin-above@flypin"
+    shutil.copytree(workspace/"prototypes/Save/wayland"/uuid, extensions/uuid)
+    observe = extensions / "observe@flypin"
+    observe.mkdir()
+    (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46"]}')
+    shutil.copyfile(Path(__file__).with_name("gnome_pin_observer.js"), observe/"extension.js")
+    # Neither a schema override nor an extension is installed into the login profile.
+    schema = home / "schemas"
+    shutil.copytree("/usr/share/glib-2.0/schemas", schema)
+    (schema/"99_flypin.gschema.override").write_text("""[org.gnome.shell]
+enabled-extensions=['pin-above@flypin','observe@flypin']
+disable-user-extensions=false
+welcome-dialog-last-shown-version='99.0'
+[org.gnome.desktop.interface]
+enable-animations=false
+[org.gnome.desktop.screensaver]
+lock-enabled=false
+""")
+    sp.run(["glib-compile-schemas",schema],check=True)
+    isolated=dict(env,HOME=temp,XDG_RUNTIME_DIR=str(runtime),XDG_CONFIG_HOME=str(home/".config"),
+                  XDG_DATA_HOME=str(home/".local/share"),XDG_CACHE_HOME=str(home/".cache"),
+                  GSETTINGS_BACKEND="memory",GSETTINGS_SCHEMA_DIR=str(schema),
+                  MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",XDG_CURRENT_DESKTOP="GNOME",
+                  XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",FLYPIN_ORDER_ROOT=str(root))
+    with (result/"compositor.log").open("wb") as log:
+        shell=sp.Popen(["gnome-shell","--nested","--wayland","--no-x11","--wayland-display=flypin-check"],
+                       env=isolated,stdout=log,stderr=sp.STDOUT)
+    try:
+        for _ in range(240):
+            if shell.poll() is not None:
+                raise RuntimeError("Shell exited "+str(shell.returncode))
+            if (result/"ready").is_file() and (runtime/"flypin-check").is_socket():
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("Shell or private observer did not become ready")
+        client=dict(isolated,WAYLAND_DISPLAY="flypin-check",FLYPIN_GNOME_ORDER="1",
+                    FLYPIN_CHECK_INCREMENT="pin-focus",FLYPIN_PIN_FOCUS="top")
+        client.pop("DISPLAY")
+        test=sp.run(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=42)
+        checks=(root/"checks.txt").read_text() if (root/"checks.txt").is_file() else ""
+        if test.returncode or checks.splitlines()[-1:]!=["PASS"] or checks.count("GNOME real stacking")!=4:
+            print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
+            raise RuntimeError("Incomplete native order checks")
+        print("::notice title=GNOME F04-05::"+" / ".join(checks.splitlines()))
+    finally:
+        if shell.poll() is None:
+            shell.terminate()
+            try:
+                shell.wait(timeout=4)
+            except sp.TimeoutExpired:
+                shell.kill()
+                shell.wait()
+        log=(result/"compositor.log").read_text(errors="replace").splitlines()
+        errors=[s for s in log if "flypin" in s.lower() or "JS ERROR" in s or "Unknown option" in s]
+        print("::notice title=GNOME session::"+" / ".join((errors or log)[-5:])[:800])
+        if (result/"order.txt").is_file():
+            print("::notice title=GNOME overlap::"+(result/"order.txt").read_text()[-700:].replace("\n"," / "))

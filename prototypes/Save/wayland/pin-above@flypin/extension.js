@@ -3,15 +3,30 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class PinAbove extends Extension {
     enable() {
-        this._raised = new Set();
+        this._pins = new Map();
         this._positions = new Map();
         const apply = window => {
             if (!window || window.get_wm_class() !== 'org.flypin.pin' ||
-                window.is_above() || this._raised.has(window)) return;
-            window.make_above();
-            this._raised.add(window);
-            const title = window.get_title() ?? '';
-            const key = /^FlyPin 贴图 · [a-f0-9]{12}$/.test(title) ? window.get_pid() + '/' + title : null;
+                this._pins.has(window)) return;
+            const pattern = /^(FlyPin 贴图 · [a-f0-9]{12})( · 不置顶)?$/;
+            const match = pattern.exec(window.get_title() ?? '');
+            if (!match) return;
+            let raised = false;
+            const sync = () => {
+                const current = pattern.exec(window.get_title() ?? '');
+                const requested = current && current[1] === match[1] && !current[2];
+                if (requested && !window.is_above()) {
+                    window.make_above();
+                    raised = true;
+                } else if (!requested && raised) {
+                    if (window.is_above()) window.unmake_above();
+                    raised = false;
+                }
+            };
+            this._pins.set(window, () => raised);
+            window.connectObject('notify::title', sync, this);
+            sync();
+            const key = window.get_pid() + '/' + match[1];
             const saved = this._positions.get(key);
             if (saved) {
                 GLib.Source.remove(saved.expiry);
@@ -23,8 +38,7 @@ export default class PinAbove extends Extension {
                 rect = window.get_frame_rect();
             }, this);
             window.connectObject('unmanaged', () => {
-                this._raised.delete(window);
-                if (!key) return;
+                this._pins.delete(window);
                 // Mutter recreates the surface on input-region changes.
                 // Retain only this process/pin pair for a short handoff.
                 const previous = this._positions.get(key);
@@ -42,11 +56,11 @@ export default class PinAbove extends Extension {
 
     disable() {
         global.window_manager.disconnect(this._mapping);
-        for (const window of this._raised) {
+        for (const [window, raised] of this._pins) {
             window.disconnectObject(this);
-            if (window.is_above()) window.unmake_above();
+            if (raised() && window.is_above()) window.unmake_above();
         }
-        this._raised.clear();
+        this._pins.clear();
         for (const saved of this._positions.values()) GLib.Source.remove(saved.expiry);
         this._positions.clear();
     }
