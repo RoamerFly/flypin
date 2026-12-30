@@ -8,7 +8,7 @@ namespace FlyPin.Desktop;
 internal static partial class MacPointer
 {
     // Closing the last key window can leave the hidden tray app in front.
-    // Observe only an ordinary copy from a previously active external window.
+    // Restore the previously active external window on ordinary copy or cancel.
     internal sealed class SelectionFocus : IDisposable
     {
         [DllImport(Obj, EntryPoint = "objc_msgSend")]

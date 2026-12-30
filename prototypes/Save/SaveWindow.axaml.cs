@@ -823,9 +823,10 @@ public partial class SaveWindow : Window
                     continue;
                 }
                 if (!exitAfterSelection && !quick && selectedAction is null or RegionAction.Copy)
+                {
                     sourceFocus?.Restore();
-                if (!exitAfterSelection && !quick && region.HasValue && selectedAction is null or RegionAction.Copy)
                     macFocus?.Restore();
+                }
                 if (region is PixelRect mediaBox && selectedAction is RegionAction media &&
                     RegionToolbarSettings.RequiresMedia(media))
                 {

@@ -259,6 +259,10 @@ public partial class SaveWindow
                 stage = "picker opening";
                 if (picker.MacPassive != full || pickerWindow.ShowActivated == full)
                     throw new IOException("Unexpected picker activation policy");
+                if (!full)
+                    await Wait(() => pickerWindow.IsActive && State().Front == 0 &&
+                        MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,pickerWindow,center),
+                        "active picker and AppKit key window");
                 Guard(center);
                 stage = "drag";
                 await Drag(box.Position,new PixelPoint(box.Right,box.Bottom));
