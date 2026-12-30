@@ -573,7 +573,7 @@ def exercise(name, out, host, win):
         if question:
             import wayland_question_input as browser
             origin.remove(panel)
-            panel = browser.local_page(origin)
+            panel = browser.local_page(origin,full)
         if full:
             origin.set_decorated(False)
             origin.fullscreen()

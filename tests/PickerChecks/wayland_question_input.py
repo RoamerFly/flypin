@@ -3,14 +3,14 @@ from pathlib import Path
 import re
 
 
-def local_page(window):
+def local_page(window,full):
     import gi
     gi.require_version("WebKit2","4.1")
     from gi.repository import Gdk, WebKit2
     web = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
     window.add(web)
     # Never navigate outside this inline page or load remote resources.
-    web.load_html("""<!doctype html><meta charset="utf-8">
+    document = """<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>body{margin:0;height:16000px;background:repeating-linear-gradient(#97c1eb 0 100px,#49759a 100px 200px)}</style>
 <h2>FlyPin local WebKit lesson</h2>
@@ -19,7 +19,20 @@ let keys=0;
 function update(){document.title='FlyPin-'+Math.round(scrollY)+'-'+keys}
 for(const kind of ['keydown','keyup']) addEventListener(kind,e=>{
  if(e.key==='Enter'||e.key==='Escape'||e.key==='z') keys++; update()});
-addEventListener('scroll',update); update()</script>""",None)
+addEventListener('scroll',update); update()</script>"""
+    if full:
+        web.wheel_events = []
+        def observe(_,event):
+            web.wheel_events.append((round(event.x),round(event.y),int(event.direction),
+                                     round(event.get_scroll_deltas()[2],2)))
+            return False
+        web.connect("scroll-event",observe)
+        document = document.replace("function update(){", """
+let wheels=0,last=0;
+addEventListener("wheel",e=>{wheels++;last=Math.round(e.deltaY);update()},{passive:true});
+function update(){""").replace("+'-'+keys}", """
+ +'-'+keys+'-wheel='+wheels+','+last+'-height='+document.scrollingElement.scrollHeight+','+innerHeight}""")
+    web.load_html(document,None)
 
     def leave(_,event):
         if event.keyval==Gdk.KEY_F11 and window.is_active():
@@ -68,7 +81,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         return int(chat()["offset"])
 
     def page():
-        state = re.fullmatch(r"FlyPin-(\d+)-(\d+)",web.get_title() or "")
+        state = re.fullmatch(r"FlyPin-(\d+)-(\d+)(?:-wheel=.+)?",web.get_title() or "")
         assert state and int(state[2])==0,("key leaked to WebKit",web.get_title())
         return int(state[1])
 
@@ -125,12 +138,24 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         bx,by = point(field)
         return bounds[0]+bx,bounds[1]+by
 
-    wait(lambda:actions==["CreateSession","BindShortcuts"] and web.get_title()=="FlyPin-0-0" and
+    wait(lambda:actions==["CreateSession","BindShortcuts"] and (web.get_title() or "").startswith("FlyPin-0-0") and
          screen_full()==full and web.get_allocated_width()>1400 and web.get_allocated_height()>800,
          "loaded local WebKit and private GlobalShortcuts",12)
     assert window.is_active() and "Wayland" in Gdk.Display.get_default().__gtype__.name
     click((152,420))
     assert web.has_focus() and page()==0
+    if full:
+        # First measure a physical wheel on the page alone. Distinguish
+        # direction, delivery to GTK, DOM input and actual page movement.
+        for down in (5,4):
+            wheel((1450,555),down)
+            note(f"source button={down} GTK={web.wheel_events[-3:]} DOM={web.get_title()}")
+            if page()>0:
+                break
+        assert page()>0,"WebKit failed to scroll before opening chat"
+        key("Home")
+        wait(lambda:page()==0,"page returned to top")
+        web.wheel_events.clear()
     marker = "FlyPin offline page"
     clip.set_text(marker,-1)
     settle(.25)
@@ -276,7 +301,8 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         shot(i,True,i)
         wait(lambda:offset()>0,"scrollable conversation")
         old,prior = page(),offset()
-        wheel(side,5)
+        wheel(side,down)
+        note(f"page point={side} button={down} GTK={web.wheel_events[-3:]} DOM={web.get_title()}")
         wait(lambda:page()>old,"WebKit scroll")
         web_end = page()
         assert offset()==prior
