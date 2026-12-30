@@ -60,6 +60,25 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
 @end
 
+// Record each actual click in the independent receiving view, in addition
+// to FocusSource's raw NSWindow delivery counts. Accept an activating click.
+@interface ThroughSourceView : NSView
+@property NSInteger received;
+@property NSPoint down;
+@end
+@implementation ThroughSourceView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)mouseDown:(NSEvent *)event { self.down = event.locationInWindow; }
+- (void)mouseUp:(NSEvent *)event {
+    if (!NSEqualPoints(self.down,event.locationInWindow)) exit(14);
+    NSPoint at = [self.window convertPointToScreen:self.down];
+    NSString *point = [NSString stringWithFormat:@"%.0f %.0f",at.x,NSMaxY(NSScreen.mainScreen.frame)-at.y];
+    self.received++;
+    NSString *file = [NSString stringWithFormat:@"click-%ld",(long)self.received];
+    if (![point writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(5);
+}
+@end
+
 // F01-18 uses an independent native scroll view. The backing pages are
 // static. Only the clip-view offset changes while the picker has focus.
 @interface RefreshPages : NSView
@@ -127,6 +146,8 @@ int main(int argc, char **argv) {
             [window setFrame:expected display:YES];
             if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-pointer-menu"])
                 window.contentView = [[PointerSourceView alloc] initWithFrame:window.contentView.bounds];
+            if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-through"])
+                window.contentView = [[ThroughSourceView alloc] initWithFrame:window.contentView.bounds];
             if (refresh) {
                 scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
                 scroll.borderType = NSNoBorder;

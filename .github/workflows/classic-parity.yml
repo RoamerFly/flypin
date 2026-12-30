@@ -222,6 +222,41 @@ jobs:
           name: windows-feedback
           path: ${{ runner.temp }}/flypin-feedback-proof/checks.txt
           retention-days: 7
+  windows-question-store:
+    if: contains(github.event.head_commit.message, '[windows-question-store]')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish the ordinary application and an independent synthetic connection check
+        shell: pwsh
+        run: |
+          dotnet publish prototypes/Save/FlyPin.Save.csproj -r win-x64 -c Release --self-contained true -p:NuGetAudit=false -p:FlyPinDiagnostics=false -o "$env:RUNNER_TEMP/ordinary"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet publish tests/PickerChecks/QuestionProfile.csproj -c Release -p:NuGetAudit=false -o "$env:RUNNER_TEMP/verify"
+      - name: Confirm explicit save, restore and removal on an ephemeral account
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') {throw 'Requires an ephemeral hosted runner'}
+          $env:FLYPIN_ISOLATED_WINDOWS_ACCOUNT='fresh-disposable'
+          $result="$env:RUNNER_TEMP/question-report.json"
+          & "$env:RUNNER_TEMP/verify/QuestionProfile.exe" "$env:RUNNER_TEMP/ordinary" --disposable-account $result
+          if ($LASTEXITCODE) {throw 'Isolated application profile check failed'}
+          $proof=Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
+          if (!$proof.nonDiagnostic -or !$proof.disposableAccount.childRestored -or !$proof.disposableAccount.childConfirmedDeleted -or !$proof.privateFixtureRemoved) {throw 'Missing child evidence'}
+          Write-Host ("::notice title=Windows synthetic connection::" + ($proof | ConvertTo-Json -Depth 3 -Compress))
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-synthetic-connection
+          path: ${{ runner.temp }}/question-report.json
+          retention-days: 7
   mac-input:
     if: contains(github.event.head_commit.message, '[mac-input]')
     strategy:
@@ -230,7 +265,10 @@ jobs:
         include:
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'status-question-web'
+            pending: 'status-through'
+          - rid: osx-arm64
+            runner: macos-26
+            pending: 'status-through'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

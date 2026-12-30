@@ -98,6 +98,39 @@ int statusPoint(const char *tip, int bind, int *x, int *y) {
     return ownStatusHit(*x, *y) ? 2 : -9;
 }
 
+// Check both the live AppKit target and the display stack. A lowered or
+// hidden pin must never count as routing an event through its own surface.
+int statusPinTarget(NSWindow *window, int sourcePID, int number, int x, int y, int through) {
+    if (!NSThread.isMainThread || !window || ![NSApp.windows containsObject:window] ||
+        !window.visible || window.ignoresMouseEvents != (through != 0) || NSApp.modalWindow ||
+        NSScreen.screens.count != 1 || !CGPreflightPostEventAccess() || !CGPreflightScreenCaptureAccess() ||
+        !AXIsProcessTrusted()) return -1;
+    pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    if (front != sourcePID && front != getpid()) return -2;
+    CGPoint point = CGPointMake(x,y);
+    NSPoint native = NSMakePoint(x,NSMaxY(NSScreen.mainScreen.frame)-y);
+    if (!NSPointInRect(native,window.frame) || window.windowNumber <= 0) return -3;
+    NSInteger hit = [NSWindow windowNumberAtPoint:native belowWindowWithWindowNumber:0];
+    if (hit != window.windowNumber && !(through && hit == number)) return -4;
+    NSArray *stack = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+    BOOL pin = NO;
+    for (NSDictionary *row in stack) {
+        CGRect rect;
+        if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(__bridge id)kCGWindowBounds],&rect)
+            || !CGRectContainsPoint(rect,point)) continue;
+        NSInteger wid = [row[(__bridge id)kCGWindowNumber] integerValue];
+        pid_t pid = [row[(__bridge id)kCGWindowOwnerPID] intValue];
+        if (!pin) {
+            if (wid != window.windowNumber || pid != getpid()) return -5;
+            if (!through) return 1;
+            pin = YES;
+        } else return wid == number && pid == sourcePID ? 2 : -6;
+    }
+    return -7;
+}
+
+static NSString *trackedTitle;
 static int copyStage;
 int statusCopyStage(void) { return copyStage; }
 
@@ -106,7 +139,7 @@ int statusCopyStage(void) { return copyStage; }
 // for the same application, menu-item role and exact title before posting.
 static BOOL copyPoint(NSMenu *menu, int sourcePID, CGPoint *point) {
     pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-    NSMenuItem *item = [menu itemWithTitle:@"截图并复制"];
+    NSMenuItem *item = [menu itemWithTitle:trackedTitle];
     if (!bound || menu != tracking || !tracking || NSApp.modalWindow || !NSThread.isMainThread ||
         (front != getpid() && front != sourcePID) || NSScreen.screens.count != 1 || !AXIsProcessTrusted() ||
         !CGPreflightPostEventAccess() || !CGPreflightScreenCaptureAccess() ||
@@ -149,7 +182,7 @@ static BOOL postCopyMouse(CGEventType type, NSMenu *menu, int sourcePID) {
     if (type != kCGEventMouseMoved) {
         CGEventRef current = CGEventCreate(NULL);
         BOOL valid = current && CGPointEqualToPoint(CGEventGetLocation(current),point) &&
-            menu.highlightedItem == [menu itemWithTitle:@"截图并复制"];
+            menu.highlightedItem == [menu itemWithTitle:trackedTitle];
         if (current) CFRelease(current);
         if (!valid) { copyStage = -8; return NO; }
     }
@@ -179,11 +212,13 @@ int statusCopiedPNG(NSInteger generation, unsigned char *output, int capacity) {
     return (int)png.length;
 }
 
-// Observe tracking only in this application. Only the explicit copy case
+// Observe tracking only in this application. Only an allowlisted command
 // posts a mouse click into the menu, never a direct action invocation.
 void observeStatusMenu(const char *directory, int sourcePID) {
     NSString *root = [NSString stringWithUTF8String:directory];
-    BOOL copy = [NSProcessInfo.processInfo.environment[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-copy"];
+    NSString *name = NSProcessInfo.processInfo.environment[@"FLYPIN_CI_STATUS_CASE"];
+    trackedTitle = [name isEqual:@"status-copy"] ? @"截图并复制" :
+        [name isEqual:@"status-through"] ? @"退出全部贴图的鼠标穿透" : nil;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     beginToken = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) {
@@ -203,7 +238,7 @@ void observeStatusMenu(const char *directory, int sourcePID) {
                         if (state.length > 0 && state.length < 512)
                             [state writeToFile:[root stringByAppendingPathComponent:@"menu-state"] atomically:YES];
                     }
-                    if (copy && starts == 1 && postCopyMouse(kCGEventMouseMoved,menu,sourcePID)) {
+                    if (trackedTitle && starts == 1 && postCopyMouse(kCGEventMouseMoved,menu,sourcePID)) {
                         copyStage = 1;
                         afterTrackingDelay(0.18,^{
                             if (tracking != menu) return;

@@ -46,7 +46,8 @@ def main(rid, *requested):
         cases = POINTER_CASES
     focus = set(cases) <= set(FOCUS_CASES)
     question = set(cases) <= set(QUESTION_CASES)
-    status = (cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",), ("status-nested",))
+    status = (cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",), ("status-nested",),
+                        ("status-through",))
               or set(cases) <= set(STARTUP_CASES) or set(cases) <= set(RELEASE_CASES)
               or set(cases) <= set(REFRESH_CASES) or set(cases) <= set(POINTER_CASES) or question)
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):

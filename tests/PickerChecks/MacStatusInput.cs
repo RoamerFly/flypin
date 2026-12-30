@@ -21,12 +21,13 @@ internal static class MacStatusInput
     internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
     internal static bool Conflict => Case == "status-conflict";
     internal static bool Copy => Case == "status-copy";
+    internal static bool Through => Case == "status-through";
     internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
     internal static bool Nested => Case == "status-nested";
     internal static bool Pointer => Case is "status-pointer-key" or "status-pointer-menu";
     internal static bool Question => Case is "status-question-web" or "status-question-chat" or "status-question-full";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
-    internal static bool Startup => Conflict || Release || Refresh || Nested || Pointer || Question || Case is "status-fresh" or "status-legacy";
+    internal static bool Startup => Conflict || Through || Release || Refresh || Nested || Pointer || Question || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
@@ -175,7 +176,7 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
+            var feature = MacStatusInput.Through ? "F04-15" : MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
                 MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
                 MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
                 MacStatusInput.Startup ? "F10-01" : "F10-05";
@@ -373,6 +374,12 @@ public partial class SaveWindow
         if (copy != null) copy.Click += ObserveCopy;
         try
         {
+            if (MacStatusInput.Through)
+            {
+                stage = "pin mouse pass-through";
+                await TestMacThrough(app,peer,root,stop,baseline,() => State(),icon,button,() => PointFor(),Note);
+                return;
+            }
             if (MacStatusInput.Case == "status-right")
             {
                 await VerifyRight(0);
