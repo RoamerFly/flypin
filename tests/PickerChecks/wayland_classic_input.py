@@ -17,7 +17,7 @@ import time
 
 
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
-THROUGH_SCENARIOS = ("through-click", "through-edge")
+THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS)
 SIZE = (1600, 1000)
@@ -504,23 +504,28 @@ def exercise(name, out, host, win):
             snap("gtk-received")
             return f"F04-15 same {compositor_for(name)} point {spot}, opaque blocked, 50% passed once to GTK {clicks}"
 
-        blue = (45,124,245)
-        second,bounds,_,passing = enable("blue",blue,behind)
-        assert layout(first)["Through"] and len(list(directory.glob("*.json")))==2
+        if name=="through-leave":
+            bounds,passing,background = first_bounds,behind,base
+        else:
+            blue = (45,124,245)
+            second,bounds,_,passing = enable("blue",blue,behind)
+            assert layout(first)["Through"] and len(list(directory.glob("*.json")))==2
+            background = behind
         left,top,right,bottom = bounds
         # The compositor may place the non-grabbing popup above or below the
-        # second image. Isolate its 42x4 handle from the first pin's handle.
+        # image. Isolate its 42x4 handle from any already visible handles.
         green = (56,130,100)
-        handles = ImageChops.subtract(mask(passing,green),mask(behind,green))
+        handles = ImageChops.subtract(mask(passing,green),mask(background,green))
         edge = handles.getbbox()
         print("edge handle",edge,flush=True)
         assert edge, ("no new edge handle",bounds,mask(passing,green).getbbox())
         a,b,c,d = edge
         cx,cy = (a+c)//2,(b+d)//2
         assert 38<=c-a<=43 and 3<=d-b<=5 and left<=cx<right and min(abs(cy-top),abs(cy-bottom))<=30, (edge,bounds)
-        x1,y1,x2,y2 = first_bounds
-        overlap = max(0,min(x2,right)-max(x1,left))*max(0,min(y2,bottom)-max(y1,top))
-        print(f"::notice title=wayland edge geometry::first={first_bounds} second={bounds} overlap={overlap}px handle={edge}")
+        if name=="through-edge":
+            x1,y1,x2,y2 = first_bounds
+            overlap = max(0,min(x2,right)-max(x1,left))*max(0,min(y2,bottom)-max(y1,top))
+            print(f"::notice title=wayland edge geometry::first={first_bounds} second={bounds} overlap={overlap}px handle={edge}")
 
         def expanded_bands(frame):
             # The compositor can grow a top popup down over the image, or
@@ -557,6 +562,33 @@ def exercise(name, out, host, win):
         target = (cx-36,v+(z-v)//4 if z<=top else z-(z-v)//4)
         px,py = target
         assert u<px<w and hover.getpixel(target)!=passing.getpixel(target), ("no new button pixels",target)
+        if name=="through-leave":
+            # No motion on the expanded part. The old surface must still
+            # notice a single jump to the desktop after a stationary hover.
+            settle(.65)
+            held = snap("held-still")
+            assert any(i<px<k and j<=py<l and l-j>=18 for i,j,k,l in expanded_bands(held)), (
+                "stationary hover collapsed early",edge,target)
+            assert held.getpixel(target)==hover.getpixel(target), ("button changed while idle",target)
+            print(f"::notice title=wayland held still::handle={edge} centre={cx,cy} "
+                  f"expanded={u,v,w,z} target={target} held past 1.15s")
+            xd("mousemove",x+4,y+8)
+            for phase,delay in (("jump",.45),("idle",.6)):
+                settle(delay)
+                folded = snap(phase)
+                restored = mask(folded,green).getbbox()
+                delta = ImageChops.difference(folded,passing)
+                print(f"::notice title=wayland leave {phase}::handle={restored} "
+                      f"target={folded.getpixel(target)} expected={passing.getpixel(target)} "
+                      f"delta={delta.crop((u,v,w,z)).getbbox()} bands={expanded_bands(folded)[:4]}")
+                assert restored==edge and not delta.crop((u,v,w,z)).getbbox(), (
+                    "direct leave did not restore strip",edge,restored,target)
+                assert not delta.crop(bounds).getbbox(), ("pin changed while leaving",bounds)
+            xd("mousemove",x+px,y+py)
+            settle(.4)
+            assert not expanded_bands(snap("former-button")), "old expanded area reopened on hover"
+            assert not clicks and layout(first)["Through"] and len(list(directory.glob("*.json")))==1, clicks
+            return f"F04-15 {compositor_for(name)} stationary {cx,cy} -> (4,8), strip restored, old target inactive"
         print(f"::notice title=wayland edge target::point={target} first={x1<=px<x2 and y1<=py<y2} "
               f"second={left<=px<right and top<=py<bottom} RGB={passing.getpixel(target)} to {hover.getpixel(target)}")
         # Moving away must restore the narrow strip. Its former expanded
