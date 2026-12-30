@@ -132,6 +132,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RecordPensCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacRecordPens.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RepairLinkCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacRepairRescan.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordCleanupCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordStopCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingTimelineCase.cs" />

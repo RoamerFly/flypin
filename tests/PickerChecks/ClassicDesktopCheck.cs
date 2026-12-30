@@ -176,6 +176,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "repair-return" => host.CheckRepairReturn(app),
                     "record-pens" => host.CheckRecordPens(app),
                     "repair-link" => host.CheckRepairLink(app),
+                    "mac-repair-rescan" => host.CheckMacRepairRescan(app),
                     "record-cleanup" => host.CheckRecordCleanup(app),
                     "record-stop" => host.CheckRecordStop(app),
                     "capture-missing-pactl" or "capture-missing-pacat" => host.CheckPulseRefresh(app),

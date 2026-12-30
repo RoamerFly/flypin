@@ -238,6 +238,7 @@ if display.startswith("osx-"):
     ink_x.update({"capture-origin-mac-"+mode:("record-origin-mac",mode)
                   for mode in ("move","closed","covered","fresh")})
     ink_x["capture-mac-missing-mic"] = ("mac-missing-mic","isolated")
+    ink_x.update({"mac-repair-"+part:("mac-repair-rescan",part) for part in ("ocr","ffmpeg","worker")})
     ink_x["ink-mac-cues"] = ("mac-cues","native")
     ink_x.update({"capture-mac-bar-"+mode:("mac-bar",mode) for mode in ("normal","full","narrow")})
 subsets = {**ink_x, **remember, **delayed, **media_followup, **migrations, **groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45, **groups_46, **groups_47, **groups_48, **groups_50, **groups_51, **groups_52, **groups_53, **groups_54, **groups_55, **groups_56}
@@ -336,6 +337,8 @@ for case in suites:
         peak = " / ".join(s for s in report if "F09-06" in s)
     if case=="capture-mac-missing-mic":
         peak = " / ".join(s for s in report if s.startswith("F09-06"))
+    elif case.startswith("mac-repair-"):
+        peak = " / ".join(s for s in report if s.startswith("F11-08"))
     elif case.startswith(("capture-mac-bar-","origin-x-bar-","capture-shared-")):
         peak = " / ".join(s for s in report if "F09-09" in s or "F09-15" in s)
     elif case.startswith("capture-origin-mac-"):
