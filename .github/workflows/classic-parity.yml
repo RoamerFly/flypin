@@ -229,10 +229,7 @@ jobs:
       matrix:
         include:
           - rid: osx-arm64
-            runner: macos-26
-            pending: 'status-nested'
-          - rid: osx-x64
-            runner: macos-26-intel
+            runner: macos-15
             pending: 'status-nested'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
