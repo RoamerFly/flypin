@@ -308,16 +308,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'migration-paths migration-cancel migration-restart profile-fault'
-            wayland: 'migration-paths migration-cancel migration-restart profile-fault'
+            x11: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
+            wayland: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'migration-paths migration-cancel migration-restart profile-fault'
+            mac: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'migration-paths migration-cancel migration-restart profile-fault'
+            mac: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -441,6 +441,29 @@ jobs:
             chmod 755 "$here/env/bin/ffmpeg"
           fi
           test -x "$here/env/bin/ffmpeg"
+      - name: Stage the pinned encoder for recording cleanup fixtures
+        if: "!matrix.package && (contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-'))"
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import os, sys, zipfile
+          sys.path.insert(0, 'scripts/ci')
+          from fetch_desktop import encoder, ENCODERS, FILES, verify
+          rid = os.environ['RID']
+          if rid == 'linux-x64':
+              member, expected = 'ffmpeg-linux-x86_64-v9.0.2', FILES['env/bin/ffmpeg']
+          else:
+              _, arch, _, expected = ENCODERS[rid]
+              member = 'ffmpeg-macos-' + arch
+          dest = Path('artifacts/cleanup-input')
+          encoder(rid, dest)
+          tool = Path('artifacts/checks/bin/FlyPin.Save/release/env/bin/ffmpeg')
+          tool.parent.mkdir(exist_ok=True, parents=True)
+          with zipfile.ZipFile(next(dest.glob('*.whl'))) as archive, tool.open('xb') as output:
+              output.write(archive.read('imageio_ffmpeg/binaries/' + member))
+          verify(tool, expected)
+          tool.chmod(0o755)
+          PY
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
         run: |
