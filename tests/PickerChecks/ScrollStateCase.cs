@@ -308,6 +308,13 @@ public partial class SaveWindow
                             dock.Child is { Bounds.Width: >10, Bounds.Height: >10 } &&
                             dock.Bounds.Bottom<=bar.ClientSize.Height+1,"portal view "+phase);
                         var view=dock.Child!;
+                        bar.UpdateLayout();
+                        var origin=view.TranslatePoint(default,bar) ?? throw new IOException("Detached Wayland preview");
+                        var right=origin.X+view.Bounds.Width;
+                        var bottom=origin.Y+view.Bounds.Height;
+                        Check(origin.X>=0 && origin.Y>=ready.Bounds.Height && Math.Abs(right-bar.ClientSize.Width)<=2 &&
+                            bottom<=bar.ClientSize.Height+1 && view.IsEffectivelyVisible && Mini()==null,
+                            $"F06-06 Wayland {phase} right={right}/{bar.ClientSize.Width} bottom={bottom}/{bar.ClientSize.Height}");
                         var size=PixelSize.FromSize(view.Bounds.Size,1);
                         using var output=new RenderTargetBitmap(size,new Vector(96,96));
                         output.Render(view);
@@ -347,6 +354,13 @@ public partial class SaveWindow
                     Next();
                     await Wait(()=>session.Length==span+start,"Wayland acquisition");
                     await VerifyDock(true,"continued");
+                    for (int scroll=1;scroll<=3;scroll++)
+                    {
+                        start+=40;
+                        Next();
+                        await Wait(()=>session.Length==span+start && session.Position==start,"preview follows scroll "+scroll);
+                        await VerifyDock(true,"step-"+scroll);
+                    }
                     KeyPress(Key.Escape);
                     using var dismissed=await operation.WaitAsync(token);
                     Check(!dock.IsVisible && dock.Child==null && !contaminated,

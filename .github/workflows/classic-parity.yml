@@ -344,10 +344,10 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xdotool xauth x11-utils xvfb dbus-daemon scrot python3-gi gir1.2-gtk-3.0 fonts-noto-cjk mutter dbus-x11 libgl1-mesa-dri libxtst6 libxkbcommon0
           dotnet build prototypes/Save/FlyPin.Save.csproj -c Release -p:NuGetAudit=false --artifacts-path "$PWD/artifacts/wayland-residence" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-      - name: Check active close and release through the tray menu
+      - name: Close the active long-image save sheet through Mutter
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_tray_residence.py "$PWD/artifacts/wayland-residence/bin/FlyPin.Save/release/FlyPin.Save" exit
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_tray_residence.py "$PWD/artifacts/wayland-residence/bin/FlyPin.Save/release/FlyPin.Save" scroll
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -568,8 +568,7 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'capture-pauses-monitor capture-pauses-switch'
-            wayland: 'capture-pauses-monitor capture-pauses-switch'
+            wayland: 'portal-preview'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

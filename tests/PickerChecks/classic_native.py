@@ -314,6 +314,8 @@ for case in suites:
         peak = " / ".join(s for s in report if "F06-02" in s)
     if case.startswith("capture-missing-"):
         peak = " / ".join(s for s in report if "F09-06" in s)
+    if case == "portal-preview":
+        peak = " / ".join(s for s in report if "F06-06" in s)
     if case == "legacy-horizontal":
         peak = " / ".join(s for s in report if "F01-29 legacy horizontal" in s)
     if case.startswith("residence-"):

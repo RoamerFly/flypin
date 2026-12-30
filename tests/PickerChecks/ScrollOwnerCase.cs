@@ -205,7 +205,16 @@ public partial class SaveWindow
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
                         ()=>Mark("UI idle"), Avalonia.Threading.DispatcherPriority.Background);
                 Mark("request close "+child.TryGetPlatformHandle()?.HandleDescriptor);
-                var command=ScrollOwnerNative.RequestClose(parent,child);
+                string command;
+                if (DesktopCapture.UsesPortal && Environment.GetEnvironmentVariable("FLYPIN_TRAY_RESIDENCE")=="scroll")
+                {
+                    await Wait(()=>child.IsActive && child.IsVisible && child.IsDialog,"active native save");
+                    if (child.Owner!=parent || !parent.OwnedWindows.Contains(child))
+                        throw new IOException("Detached save dialog");
+                    File.WriteAllText(Path.Combine(Root,"close-scroll"),child.Title);
+                    command="Mutter Alt+F4";
+                }
+                else command=ScrollOwnerNative.RequestClose(parent,child);
                 Mark("queued "+command);
                 await Wait(()=>!child.IsVisible && pinEditor==null && parent.IsEnabled && save.IsEffectivelyEnabled &&
                     parent.IsActive && save.IsKeyboardFocusWithin,"owner focus after "+command);

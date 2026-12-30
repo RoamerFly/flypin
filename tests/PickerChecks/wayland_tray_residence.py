@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-CASES = {"dialogs","optout","exit"}
+CASES = {"dialogs","optout","exit","scroll"}
 IDS = ("capture","pin-clipboard","capture-custom","restore-pin","close-pins","capture-copy")
 
 
@@ -119,7 +119,7 @@ def exercise(case,out,win,outer):
         call(uid,menu,iface,"Event",V("(isvu)",(action,"clicked",V("s",""),0)))
 
     steps = []
-    expected = {"dialogs":["close-save","close-question"],"optout":["close-workbench"],
+    expected = {"scroll":["close-scroll"],"dialogs":["close-save","close-question"],"optout":["close-workbench"],
                 "exit":["focus-menu","close-workbench","open-menu","exit-menu"]}[case]
     assert "DISPLAY" not in os.environ
     app = sp.Popen(["./FlyPin.Save",work])
@@ -135,6 +135,8 @@ def exercise(case,out,win,outer):
                 if (work/step).exists():
                     steps.append(step)
                     print(step,events,flush=True)
+                    if step=="close-scroll":
+                        assert (work/step).read_text(encoding="utf-8")=="保存图片"
                     if step.startswith("close-"):
                         # The marker is emitted only for a mapped, enabled,
                         # active window. Use the compositor's close shortcut.
@@ -150,8 +152,9 @@ def exercise(case,out,win,outer):
             source = work/filename
             if source.exists():
                 shutil.copyfile(source,out/filename)
-        assert app.returncode==0 and steps==expected and len(icons)==1, (app.returncode,steps,icons,events)
-        assert "IsStatusNotifierHostRegistered" in observed,observed
+        assert app.returncode==0 and steps==expected and len(icons)==int(case!="scroll"), (app.returncode,steps,icons,events)
+        if case!="scroll":
+            assert "IsStatusNotifierHostRegistered" in observed,observed
         assert not offered and active is None and events==(
             ["CreateSession","BindShortcuts","Close"]*2 if case=="exit" else []),events
         assert (out/"checks.txt").read_text(encoding="utf-8").endswith("PASS\n")
@@ -206,7 +209,7 @@ def run(binary,cases):
             env = dict(os.environ,HOME=temp,XDG_RUNTIME_DIR=temp,XDG_CONFIG_HOME=temp+"/config",
                        XDG_DATA_HOME=temp+"/data",XDG_CACHE_HOME=temp+"/cache",GTK_USE_PORTAL="0",
                        NO_AT_BRIDGE="1",XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",
-                       FLYPIN_TRAY_RESIDENCE=case,FLYPIN_CHECK_INCREMENT="tray-residence")
+                       FLYPIN_TRAY_RESIDENCE=case,FLYPIN_CHECK_INCREMENT="scroll-owner" if case=="scroll" else "tray-residence")
             for key in ("DISPLAY","WAYLAND_DISPLAY","WAYLAND_SOCKET","DBUS_SESSION_BUS_ADDRESS","XDG_CURRENT_DESKTOP"):
                 env.pop(key,None)
             cmd = ["xvfb-run","-a","-s","-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
