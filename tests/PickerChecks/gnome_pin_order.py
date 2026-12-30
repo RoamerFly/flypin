@@ -11,6 +11,9 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
         env.get("RUNNER_OS") != "Linux" or env.get("WAYLAND_DISPLAY") or not env.get("XAUTHORITY")):
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
+case = env.get("FLYPIN_GNOME_PIN_CASE","order")
+assert case in ("order","batch")
+batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 result.mkdir(parents=True)
 root = result / "pin"
@@ -27,7 +30,8 @@ with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
     observe = extensions / "observe@flypin"
     observe.mkdir()
     (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46"]}')
-    shutil.copyfile(Path(__file__).with_name("gnome_pin_observer.js"), observe/"extension.js")
+    script = "gnome_pin_batch_observer.js" if batch else "gnome_pin_observer.js"
+    shutil.copyfile(Path(__file__).with_name(script), observe/"extension.js")
     # Neither a schema override nor an extension is installed into the login profile.
     schema = home / "schemas"
     shutil.copytree("/usr/share/glib-2.0/schemas", schema)
@@ -58,15 +62,20 @@ lock-enabled=false
             time.sleep(.1)
         else:
             raise RuntimeError("Shell or private observer did not become ready")
-        client=dict(isolated,WAYLAND_DISPLAY="flypin-check",FLYPIN_GNOME_ORDER="1",
-                    FLYPIN_CHECK_INCREMENT="pin-focus",FLYPIN_PIN_FOCUS="top")
+        client=dict(isolated,WAYLAND_DISPLAY="flypin-check")
+        if batch:
+            client.update(FLYPIN_CHECK_INCREMENT="pin-media",FLYPIN_PIN_MEDIA="open")
+        else:
+            client.update(FLYPIN_GNOME_ORDER="1",FLYPIN_CHECK_INCREMENT="pin-focus",FLYPIN_PIN_FOCUS="top")
         client.pop("DISPLAY")
         test=sp.run(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=42)
         checks=(root/"checks.txt").read_text() if (root/"checks.txt").is_file() else ""
-        if test.returncode or checks.splitlines()[-1:]!=["PASS"] or checks.count("GNOME real stacking")!=4:
+        passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
+        if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        print("::notice title=GNOME F04-05::"+" / ".join(checks.splitlines()))
+        print(("::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-05::")+
+              " / ".join(checks.splitlines()))
     finally:
         if shell.poll() is None:
             shell.terminate()

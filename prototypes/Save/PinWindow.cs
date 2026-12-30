@@ -859,7 +859,8 @@ public partial class SaveWindow
         Report("已贴出剪贴板图片。");
     }
 
-    private async Task<bool> TryPinImage(string path, Action<PinWindow>? opened = null, Action<string>? failed = null)
+    private async Task<bool> TryPinImage(string path, Action<PinWindow>? opened = null, Action<string>? failed = null,
+        PinWindow? batchFirst = null, int batchIndex = 0)
     {
         if (!DesktopActivation.IsImage(path)) return false;
         PinWindow? pin;
@@ -870,6 +871,7 @@ public partial class SaveWindow
             return false;
         }
         if (pin == null) return false;
+        if (batchFirst != null) pin.JoinWaylandBatch(batchFirst,batchIndex);
         AddPin(pin);
         opened?.Invoke(pin);
         Report("已贴出图片。");
@@ -881,9 +883,10 @@ public partial class SaveWindow
         int added = 0;
         string? firstFailure = null;
         PixelPoint? anchor = null;
+        PinWindow? batchFirst = null;
         void Place(PinWindow pin)
         {
-            if (DesktopCapture.UsesPortal) return;
+            if (DesktopCapture.UsesPortal) { batchFirst ??= pin; return; }
             if (anchor == null) { anchor = pin.Position; return; }
             var screen = Screens.ScreenFromPoint(anchor.Value) ?? Screens.Primary;
             if (screen == null) return;
@@ -898,7 +901,7 @@ public partial class SaveWindow
         {
             if (closed) return (added,firstFailure);
             string? reason = null;
-            if (await TryPinImage(path,Place,text => reason = text)) added++;
+            if (await TryPinImage(path,Place,text => reason = text,batchFirst,added)) added++;
             else firstFailure ??= Path.GetFileName(path) + (reason == null ? "" : " " + reason);
         }
         if (!closed) Report($"已置顶 {added} 张图片。" +

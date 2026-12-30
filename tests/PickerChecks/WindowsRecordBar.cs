@@ -4,17 +4,19 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
 
-// Only observe the running production controller, including its hidden
-// clock. Save through the real editor to a fixed, isolated destination.
+// Observe the running controller, including its hidden clock. Only the
+// opt-in probe displays a hidden bar to test gdigrab coverage before any
+// production behavior changes. The real editor saves to an isolated path.
 public partial class SaveWindow
 {
     static SaveWindow()
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full" or "narrow" or
+        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full" or "narrow" or "probe-exclude" or
             "layout-stop" or "layout-resume" or "encoder-stop" or "encoder-resume") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
@@ -22,7 +24,9 @@ public partial class SaveWindow
         if (!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Path.Combine(run,"app"),
                            StringComparison.OrdinalIgnoreCase)) return;
         string movie=Path.Combine(run,"output","控制条 实录.mp4");
-        bool compact=Env("FLYPIN_RECORD_BAR") is "full" or "narrow";
+        bool probe=Env("FLYPIN_RECORD_BAR")=="probe-exclude";
+        bool compact=probe || Env("FLYPIN_RECORD_BAR") is "full" or "narrow";
+        int reveals=0;
         FileSystemWatcher? boundary=null,limits=null;
         int trims=0,tagged=0,limit=0;
         if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
@@ -130,6 +134,20 @@ public partial class SaveWindow
                 {
                     clock??=Element<TextBlock>(bar,"recordingStatus");
                     string state=clock?.Text?.Replace(" ","")??"-";
+                    if (probe && state.StartsWith("录制中",StringComparison.Ordinal) && board.recordingPause!=null)
+                    {
+                        if (!bar.IsVisible)
+                        {
+                            if (++reveals>2 || bar.Title!="FlyPin · 录屏")
+                                throw new IOException("Unexpected hidden controller");
+                            RecordingBarProbe.Exclude(hwnd);
+                            bar.Show();
+                        }
+                        if (DesktopWindowPrivacy.State().Enabled || bar.TryGetPlatformHandle()?.Handle!=hwnd ||
+                            !RecordingBarProbe.IsExcluded(hwnd))
+                            throw new IOException("Window exclusion or privacy setting changed");
+                        Emit("probe",$"{hwnd} segment={reveals} affinity=0x11 global=False");
+                    }
                     Emit("state",$"{hwnd} {state} shown={bar.IsVisible} f8={board.recordingPause!=null}");
                     if (bar.IsVisible)
                     {
@@ -171,6 +189,30 @@ public partial class SaveWindow
                 return false;
             }
         },TimeSpan.FromMilliseconds(40));
+    }
+}
+
+internal static class RecordingBarProbe
+{
+    [DllImport("user32")] static extern nint GetAncestor(nint window,uint flags);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(nint window,out uint process);
+    [DllImport("user32",SetLastError=true)] static extern bool SetWindowDisplayAffinity(nint window,uint affinity);
+    [DllImport("user32")] static extern bool GetWindowDisplayAffinity(nint window,out uint affinity);
+    [DllImport("dwmapi")] static extern int DwmIsCompositionEnabled(out bool enabled);
+    [DllImport("dwmapi")] static extern int DwmFlush();
+
+    internal static bool IsExcluded(nint handle) =>
+        GetWindowDisplayAffinity(handle,out uint value) && value==CapturePrivacy.ExcludeFromCapture;
+
+    internal static void Exclude(nint handle)
+    {
+        if (!DesktopWindowPrivacy.Supported || DesktopWindowPrivacy.State().Enabled ||
+            DwmIsCompositionEnabled(out bool enabled)!=0 || !enabled || GetAncestor(handle,2)!=handle ||
+            GetWindowThreadProcessId(handle,out uint owner)==0 || owner!=Environment.ProcessId)
+            throw new IOException("Need DWM and own top-level recording bar with privacy disabled");
+        if (!SetWindowDisplayAffinity(handle,CapturePrivacy.ExcludeFromCapture))
+            throw new IOException($"Cannot exclude recording bar: win32={Marshal.GetLastWin32Error()}");
+        if (DwmFlush()!=0 || !IsExcluded(handle)) throw new IOException("Cannot verify window exclusion");
     }
 }
 

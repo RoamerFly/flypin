@@ -18,9 +18,9 @@ public partial class SaveWindow
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         string mode=Env("FLYPIN_MAC_BAR") ?? "";
-        bool full=mode=="full";
+        bool full=mode=="full", narrow=mode=="narrow", compact=full || narrow;
         var rid=ProfileTestDesktop.RequireProfileDesktop();
-        if (!OperatingSystem.IsMacOS() || mode is not ("normal" or "full") || rid!=Env("RID") ||
+        if (!OperatingSystem.IsMacOS() || mode is not ("normal" or "full" or "narrow") || rid!=Env("RID") ||
             Path.GetFileName(Root)!="capture-mac-bar-"+mode ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
                 Path.Combine(Env("GITHUB_WORKSPACE")!,"artifacts","checks","bin","FlyPin.Save","release") ||
@@ -43,16 +43,30 @@ public partial class SaveWindow
         }
         int scale=(int)monitor.Scaling;
         var work=monitor.WorkingArea;
-        var area=full ? screen : new PixelRect(work.X+52,work.Y+65,320,128);
+        bool simulated=narrow && work.Width>=446;
+        if (narrow)
+        {
+            if (MacRecordingWorkspace.TestWork!=null || work.Width<300 || work.Height<480 || !screen.Contains(work))
+                throw new IOException($"Unexpected narrow test work area {work}");
+            if (simulated)
+            {
+                int h=Math.Min(600,work.Height-24);
+                work=new PixelRect(work.X+(work.Width-390)*2/3,work.Y+(work.Height-h)/3,390,h);
+            }
+            Console.WriteLine($"::notice title=Mac F09-09 work::screen={screen} actual={monitor.WorkingArea} "+
+                $"effective={work} simulated={simulated} {MacPointer.MacModeSummary()}");
+        }
+        var area=full ? screen : narrow ? new PixelRect(work.X+(work.Width-260)/2,work.Bottom-240,260,128)
+            : new PixelRect(work.X+52,work.Y+65,320,128);
         var pixels=new PixelRect(area.X*scale,area.Y*scale,area.Width*scale,area.Height*scale);
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
         var layout=RecordingToolbar.Layout(screen,size,pixels,1);
-        if ((!full && !work.Contains(area)) || layout.Actual!=area || (layout.Placement==null)!=full ||
+        if ((!full && !work.Contains(area)) || layout.Actual!=area || !narrow && (layout.Placement==null)!=full ||
             (pixels.Width&1)!=0 || (pixels.Height&1)!=0)
             throw new IOException($"Mac recording geometry {screen} work={work} area={area} layout={layout}");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(32));
         var token=timeout.Token;
-        string label="F09-09 Mac "+mode;
+        string label="F09-09 Mac "+mode+(simulated ? " simulated work" : "");
         var movie=Path.Combine(Root,"toolbar.mp4");
         var page=new Window { Title="FlyPin Mac recording source",WindowDecorations=WindowDecorations.None,
             WindowStartupLocation=WindowStartupLocation.Manual,Position=area.Position,
@@ -127,6 +141,10 @@ public partial class SaveWindow
                 canvas.DrawBitmap(preview,pixels.X,pixels.Y);
                 preview.Dispose();
             }
+            if (simulated) MacRecordingWorkspace.TestWork=work;
+            if (narrow && (MacRecordingWorkspace.Narrow(this,screen)!=work ||
+                RecordingControlsWin.Locate(this,area,false) is not { Placement:null }))
+                throw new IOException("Expected the real compact controller path");
             var run=RecordingToolbar.Run(this,screen,pixels,1,Root,null,frame,false);
             async Task Until(Func<bool> ready,string step)
             {
@@ -151,7 +169,26 @@ public partial class SaveWindow
             Field<CheckBox>("inputCues").IsChecked=false;
             var notice=Field<TextBlock>("deviceNotice").Text ?? "";
             Check(dialog.Source==0 && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
-                (!full || notice.Contains("F8")),label+" x"+scale+" "+pixels+" "+notice);
+                (!compact || notice.Contains("F8")),label+" x"+scale+" "+pixels+" "+notice);
+            if (narrow)
+            {
+                await Task.Delay(220,token);
+                var frameBox=MacPointer.MacBarWindowBox(dialog);
+                var client=new PixelRect(dialog.PointToScreen(default),PixelSize.FromSize(dialog.ClientSize,1));
+                var inset=new PixelRect(client.X+8,client.Y+8,client.Width-16,client.Height-16);
+                Check(frameBox is { } actual && work.Contains(actual) && work.Contains(client) &&
+                    client.Width==work.Width && client.Height==(int)Math.Floor(work.Width/455d*406) &&
+                    MacPointer.MacPauseOwns(dialog,inset) &&
+                    new[]{Field<Button>("start"),Field<Button>("cancel")}.All(b=>Accessible(dialog,b)),
+                    $"{label} options native={frameBox} client={client} in {work}, start and cancel");
+            }
+            bool Accessible(Window host,Button button)
+            {
+                if (TopLevel.GetTopLevel(button)!=host || !button.IsEffectivelyVisible ||
+                    !button.IsEffectivelyEnabled || button.Bounds.Width<=0 || button.Bounds.Height<=0) return false;
+                var point=button.PointToScreen(new(button.Bounds.Width/2,button.Bounds.Height/2));
+                return work.Contains(point) && MacPointer.MacBarTarget(host,point);
+            }
             Button? ButtonFor(string caption)=>bar?.GetVisualDescendants().OfType<Button>()
                 .FirstOrDefault(b=>b.Content as string==caption && b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
             void Press(string caption)
@@ -165,23 +202,27 @@ public partial class SaveWindow
                 var box=new PixelRect(visible.PointToScreen(default),PixelSize.FromSize(visible.ClientSize,1));
                 if (full) bars.Add(new(box.X*scale,box.Y*scale,box.Width*scale,box.Height*scale));
                 var inside=new PixelRect(box.X+8,box.Y+8,box.Width-16,box.Height-16);
-                Check(visible.IsVisible && visible.Topmost && screen.Contains(box) && box.Size==new PixelSize(446,192) &&
-                    (full || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside) &&
+                var expected=narrow ? new PixelSize(work.Width,(int)Math.Floor(work.Width/446d*192)) : new PixelSize(446,192);
+                Check(visible.IsVisible && visible.Topmost && screen.Contains(box) && box.Size==expected &&
+                    (compact || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside) &&
+                    (!narrow || work.Contains(box) && MacPointer.MacBarWindowBox(visible)==box && box.Intersects(area) &&
+                        new[]{"继续","重录","停止并剪辑","画笔","箭头","操作桌面"}.All(name=>
+                            ButtonFor(name) is { } b && Accessible(visible,b))) &&
                     State().Contains($"{pixels.Width}×{pixels.Height}") && State().Contains(':') &&
                     ButtonFor(caption)!=null && ButtonFor("重录")!=null && ButtonFor("停止并剪辑")!=null &&
                     ButtonFor("画笔")!=null && ButtonFor("箭头")!=null,
                     $"{label} {caption} {State()} at {box}");
             }
-            async Task ClickTool(string caption)
+            async Task ClickNative(Window host,Button tool,string caption,bool ink)
             {
-                var host=bar ?? throw new IOException("Missing paused toolbar");
-                var tool=ButtonFor(caption) ?? throw new IOException("Missing "+caption);
                 var at=tool.PointToScreen(new(tool.Bounds.Width/2,tool.Bounds.Height/2));
                 void Guard()
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!full || recordingPause!=null || !State().StartsWith("已暂停") ||
-                        ButtonFor(caption)!=tool || TopLevel.GetTopLevel(tool)!=host ||
+                    if (!compact || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
+                        (host==dialog ? !narrow || tool!=Field<Button>("start") :
+                            host!=bar || !State().StartsWith("已暂停") || ButtonFor(caption)!=tool) ||
+                        TopLevel.GetTopLevel(tool)!=host || narrow && !work.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) || !screen.Contains(at) ||
                         !MacPointer.MacBarTarget(host,at))
                         throw new IOException($"Unsafe paused toolbar target {caption} at {at}");
@@ -196,23 +237,28 @@ public partial class SaveWindow
                 {
                     MacPointer.InkMouse(1,at,Guard);
                     MacPointer.InkMouse(2,at,Guard);
-                    await Until(()=>clicks==1 && MacPointer.InkCursor()==at && tool.Classes.Contains("accent"),
+                    await Until(()=>clicks==1 && MacPointer.InkCursor()==at && (!ink || tool.Classes.Contains("accent")),
                         "single click "+caption);
                 }
                 finally { tool.Click-=Count; }
             }
+            Task ClickTool(string caption)=>ClickNative(bar ?? throw new IOException("No toolbar"),
+                ButtonFor(caption) ?? throw new IOException("Missing "+caption),caption,true);
             for (int pass=0;pass<2;pass++)
             {
-                if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (narrow && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
+                else if (narrow) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
+                else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else Press("继续");
                 await Until(()=>bar!=null,"controller");
-                if (full)
+                if (compact)
                 {
                     await Until(()=>!bar!.IsVisible && recordingPause!=null,"hidden with F8");
-                    MacPointer.MacBarBackdrop(page,screen,true);
+                    if (full) MacPointer.MacBarBackdrop(page,screen,true);
+                    else page.Activate(); // The test's own source is the only allowed key target.
                 }
                 await Until(()=>State().StartsWith("录制中") && OwnsSource() &&
-                    (full ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor("暂停")!=null),
+                    (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor("暂停")!=null),
                     "recording "+pass);
                 if (full)
                 {
@@ -225,28 +271,30 @@ public partial class SaveWindow
                     await Task.Delay(Math.Max(0,1150-(int)elapsed.ElapsedMilliseconds),token);
                 }
                 else await Task.Delay(1150,token);
-                if (full)
+                if (compact)
                 {
                     if (bar!.IsVisible || recordingPause==null || !OwnsSource()) throw new IOException("F8 route changed");
                     Trace("F8 "+pass);
                     MacPointer.MacBarF8(page);
                     await Until(()=>recordingPause==null && bar.IsVisible,"F8 restore");
-                    MacPointer.MacBarBackdrop(page,screen,false);
+                    if (full) MacPointer.MacBarBackdrop(page,screen,false);
                 }
                 else { Geometry("暂停"); Press("暂停"); }
                 await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
                 await Task.Delay(190,token);
                 Geometry("继续");
                 if (pass==1) break;
-                if (full)
+                if (compact)
                 {
                     await ClickTool("画笔");
-                    var sample=new PixelRect(screen.Width/2-8,screen.Height/2-8,16,16);
+                    var sample=narrow ? new PixelRect(area.X+80,area.Y+12,16,16)
+                        : new PixelRect(screen.Width/2-8,screen.Height/2-8,16,16);
                     await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:true } board &&
-                        board.PointToScreen(default)==screen.Position && PixelSize.FromSize(board.ClientSize,1)==screen.Size &&
-                        MacPointer.MacPauseOwns(board,sample),"native full-screen drawing layer");
+                        board.PointToScreen(default)==area.Position && PixelSize.FromSize(board.ClientSize,1)==area.Size &&
+                        MacPointer.MacPauseOwns(board,sample),"native drawing layer");
                     Geometry("继续");
-                    Check(Visible<RecordingInkBoard>()?.MacRecordingArea==screen,label+" full-size layer"+InkState());
+                    Check(Visible<RecordingInkBoard>()?.MacRecordingArea==area,label+" full-size layer"+InkState());
+                    if (narrow) await ClickTool("箭头");
                     await ClickTool("操作桌面");
                     await Until(()=>Visible<RecordingInkBoard>()==null,"empty overlay gone");
                     Geometry("继续");
@@ -258,13 +306,14 @@ public partial class SaveWindow
                 page.Background=Brushes.Lime;
                 await Task.Delay(320,token);
             }
-            Press("停止并剪辑");
+            if (narrow) await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false);
+            else Press("停止并剪辑");
             await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
             var editor=Visible<VideoExportDialog>()!;
             await editor.ClipReady(token);
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
-                label+" final silent MP4"+(full?", two real F8 events released":""));
+                label+" final silent MP4"+(compact?", two real F8 events released":""));
             foreach (var (state,phases) in samples)
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
             try { await VerifyBarPixels(movie,"Mac "+mode,pixels,token); }
@@ -278,7 +327,11 @@ public partial class SaveWindow
                 throw;
             }
         }
-        finally { page.Close(); }
+        finally
+        {
+            if (simulated) MacRecordingWorkspace.TestWork=null;
+            page.Close();
+        }
     }
 
     private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
@@ -357,6 +410,29 @@ public partial class SaveWindow
 
 internal static partial class MacPointer
 {
+    [DllImport(CG)] private static extern nint CGDisplayCopyAllDisplayModes(uint display,nint options);
+    [DllImport(CG)] private static extern nuint CGDisplayModeGetWidth(nint mode);
+    [DllImport(CG)] private static extern nuint CGDisplayModeGetHeight(nint mode);
+
+    // Read supported point sizes, never switch the runner's display mode.
+    internal static string MacModeSummary()
+    {
+        var list=CGDisplayCopyAllDisplayModes(CGMainDisplayID(),0);
+        if (list==0) return "mode list unavailable";
+        try
+        {
+            var sizes=new HashSet<PixelSize>();
+            for(nint i=0;i<CFArrayGetCount(list);i++)
+            {
+                var mode=CFArrayGetValueAtIndex(list,i);
+                sizes.Add(new((int)CGDisplayModeGetWidth(mode),(int)CGDisplayModeGetHeight(mode)));
+            }
+            return $"modes={sizes.Count} smallest width={sizes.OrderBy(s=>s.Width).ThenBy(s=>s.Height).FirstOrDefault()} "+
+                $"sub446={sizes.Count(s=>s.Width<446)}";
+        }
+        finally { CFRelease(list); }
+    }
+
     private static class BarWindowKeys
     {
         internal static readonly nint OwnerName=Marshal.ReadIntPtr(
@@ -428,14 +504,9 @@ internal static partial class MacPointer
     }
 
     [DllImport(CG,EntryPoint="CGEventGetFlags")] private static extern ulong BarEventFlags(nint evt);
-    internal static string MacBarLayer(Window board,Window? bar,PixelRect screen)
+    internal static PixelRect? MacBarWindowBox(Window host)
     {
-        var ink=NativeWindow(board);
-        var controls=bar==null ? 0 : NativeWindow(bar);
-        if (ink==0 || controls==0) return "missing native window";
-        var number=Send(ink,sel_registerName("windowNumber"));
-        var level=sel_registerName("level");
-        string frame="unknown";
+        var number=Send(NativeWindow(host),sel_registerName("windowNumber"));
         var list=number>0 ? CGWindowListCopyWindowInfo(8,(uint)number) : 0;
         if (list!=0)
         {
@@ -445,11 +516,21 @@ internal static partial class MacPointer
                 {
                     var bounds=CFDictionaryGetValue(CFArrayGetValueAtIndex(list,0),WindowKeys.Frame);
                     if (bounds!=0 && CGRectMakeWithDictionaryRepresentation(bounds,out var r)!=0)
-                        frame=$"{r.Origin.X},{r.Origin.Y}/{r.Size.X}x{r.Size.Y}";
+                        return new PixelRect((int)r.Origin.X,(int)r.Origin.Y,(int)r.Size.X,(int)r.Size.Y);
                 }
             }
             finally { CFRelease(list); }
         }
+        return null;
+    }
+    internal static string MacBarLayer(Window board,Window? bar,PixelRect screen)
+    {
+        var ink=NativeWindow(board);
+        var controls=bar==null ? 0 : NativeWindow(bar);
+        if (ink==0 || controls==0) return "missing native window";
+        var number=Send(ink,sel_registerName("windowNumber"));
+        var level=sel_registerName("level");
+        var frame=MacBarWindowBox(board);
         var center=ScrollWindowAt(new(screen.Width/2,screen.Height/2));
         return $"native={frame} levels={Send(controls,level)}/{Send(ink,level)} "+
             $"center={center==number} passThrough={InkFlag(ink,sel_registerName("ignoresMouseEvents"))}";
@@ -463,11 +544,12 @@ internal static partial class MacPointer
         var app=Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
         var workspace=Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace"));
         var front=Send(workspace,sel_registerName("frontmostApplication"));
+        var modal=Send(app,sel_registerName("modalWindow"));
         return geteuid()!=0 && MacPauseAllowed() && CGPreflightPostEventAccess()!=0 && CanReadControls() &&
             InkFlag(window,sel_registerName("isVisible"))!=0 &&
             InkFlag(window,sel_registerName("ignoresMouseEvents"))==0 &&
             GetInteger(front,sel_registerName("processIdentifier"))==Environment.ProcessId &&
-            Send(app,sel_registerName("modalWindow"))==0 && Send(app,sel_registerName("keyWindow"))==window &&
+            (modal==0 || bar is RecordingOptions && modal==window) && Send(app,sel_registerName("keyWindow"))==window &&
             number>0 && ScrollWindowAt(point)==number;
     }
 

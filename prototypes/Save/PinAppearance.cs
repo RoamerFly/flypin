@@ -242,8 +242,19 @@ internal sealed partial class PinWindow
 
     // An xdg_toplevel has no portable always-on-top toggle. The optional
     // GNOME adapter observes this same opaque id across title and surface changes.
+    private string? waylandBatch;
+
+    internal void JoinWaylandBatch(PinWindow first,int index)
+    {
+        if (!PinInput.IsGnomeWayland(this) || index <= 0 || index >= DesktopActivation.MaxDocuments) return;
+        // Only fresh multi-open windows carry this placement hint. It is
+        // never saved in the session and contains no paths or coordinates.
+        waylandBatch = $" · {first.id.ToString("N")[..12]}/{index}";
+        UpdateWaylandPinTitle();
+    }
+
     private void UpdateWaylandPinTitle() =>
-        Title = $"FlyPin 贴图 · {id.ToString("N")[..12]}" + (Topmost ? "" : " · 不置顶");
+        Title = $"FlyPin 贴图 · {id.ToString("N")[..12]}" + waylandBatch + (Topmost ? "" : " · 不置顶");
 
     private void ToggleTop()
     {

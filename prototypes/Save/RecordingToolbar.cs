@@ -46,10 +46,14 @@ internal static class RecordingToolbar
     // entire client area accessible on a single small logical display.
     internal static void FitSharedControls(Window window)
     {
-        if (!DesktopCapture.UsesPortal || window.Content is not Control content ||
-            window.Screens.All is not [var screen] || screen.Scaling <= 0) return;
-        var work = screen.WorkingArea;
-        double fit = Math.Min(work.Width/window.Width,work.Height/window.Height) / screen.Scaling;
+        if (!DesktopCapture.UsesPortal || window.Screens.All is not [var screen]) return;
+        FitControls(window,screen.WorkingArea,screen.Scaling);
+    }
+
+    internal static void FitControls(Window window, PixelRect work, double scale)
+    {
+        if (window.Content is not Control content || scale <= 0) return;
+        double fit = Math.Min(work.Width/window.Width,work.Height/window.Height) / scale;
         if (fit is <= 0 or >= 1 || !double.IsFinite(fit)) return;
         content.Width = window.Width;
         content.Height = window.Height;
@@ -168,6 +172,8 @@ internal static class RecordingToolbar
             }
             var dialog = new RecordingOptions(availability,region,folder,windowsPattern,fixture,canSample,
                 hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices);
+            if (OperatingSystem.IsMacOS() && MacRecordingWorkspace.Narrow(owner,area) is { } work)
+                MacRecordingWorkspace.Fit(dialog,work);
             if (OperatingSystem.IsLinux() && !windowsPattern && !fixture && !RecordingHost.Fixture)
                 dialog.EnableAudioRefresh(async () =>
                 {

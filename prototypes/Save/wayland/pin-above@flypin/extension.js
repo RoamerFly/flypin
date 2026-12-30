@@ -64,19 +64,45 @@ class QuestionLayer {
 }
 
 export default class PinAbove extends Extension {
+    _placeBatchPin(window, firstId, index) {
+        const pid = window.get_pid();
+        if (pid <= 0) return;
+        let checks = 0;
+        const place = () => {
+            const first = [...this._pins.keys()].find(w => w !== window && w.get_pid() === pid &&
+                w.get_title()?.replace(/ · 不置顶$/, '') === 'FlyPin 贴图 · ' + firstId);
+            const rect = window.get_frame_rect();
+            const anchor = first?.get_frame_rect();
+            // Mapping order and image decode order can differ.
+            if ((!anchor?.width || !rect.width) && ++checks < 20) return GLib.SOURCE_CONTINUE;
+            this._batchTimers.delete(window);
+            if (!anchor?.width || !rect.width || first.get_workspace() !== window.get_workspace() ||
+                first.get_monitor() !== window.get_monitor()) return GLib.SOURCE_REMOVE;
+            const area = first.get_work_area_for_monitor(first.get_monitor());
+            const offset = index % 8 * 28;
+            const x = Math.max(area.x, Math.min(anchor.x + offset, area.x + area.width - rect.width));
+            const y = Math.max(area.y, Math.min(anchor.y + offset, area.y + area.height - rect.height));
+            window.move_frame(false, x, y);
+            return GLib.SOURCE_REMOVE;
+        };
+        if (place() === GLib.SOURCE_CONTINUE)
+            this._batchTimers.set(window, GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, place));
+    }
+
     enable() {
         this._pins = new Map();
         this._positions = new Map();
-        const apply = window => {
+        this._batchTimers = new Map();
+        const apply = (window, newlyMapped = false) => {
             if (!window || window.get_wm_class() !== 'org.flypin.pin' ||
                 this._pins.has(window)) return;
-            const pattern = /^(FlyPin 贴图 · [a-f0-9]{12})( · 不置顶)?$/;
+            const pattern = /^(FlyPin 贴图 · [a-f0-9]{12})(?: · ([a-f0-9]{12})\/([1-9]|1[0-9]))?( · 不置顶)?$/;
             const match = pattern.exec(window.get_title() ?? '');
             if (!match) return;
             let raised = false;
             const sync = () => {
                 const current = pattern.exec(window.get_title() ?? '');
-                const requested = current && current[1] === match[1] && !current[2];
+                const requested = current && current[1] === match[1] && !current[4];
                 if (requested && !window.is_above()) {
                     window.make_above();
                     raised = true;
@@ -94,6 +120,8 @@ export default class PinAbove extends Extension {
                 GLib.Source.remove(saved.expiry);
                 this._positions.delete(key);
                 window.move_frame(false, saved.x, saved.y);
+            } else if (newlyMapped && match[2]) {
+                this._placeBatchPin(window, match[2], Number(match[3]));
             }
             let rect = window.get_frame_rect();
             window.connectObject('position-changed', () => {
@@ -101,6 +129,9 @@ export default class PinAbove extends Extension {
             }, this);
             window.connectObject('unmanaged', () => {
                 this._pins.delete(window);
+                const pending = this._batchTimers.get(window);
+                if (pending) GLib.Source.remove(pending);
+                this._batchTimers.delete(window);
                 // Mutter recreates the surface on input-region changes.
                 // Retain only this process/pin pair for a short handoff.
                 const previous = this._positions.get(key);
@@ -112,7 +143,7 @@ export default class PinAbove extends Extension {
                 this._positions.set(key, { x: rect.x, y: rect.y, expiry });
             }, this);
         };
-        this._mapping = global.window_manager.connect('map', (_, actor) => apply(actor.meta_window));
+        this._mapping = global.window_manager.connect('map', (_, actor) => apply(actor.meta_window, true));
         for (const actor of global.get_window_actors()) apply(actor.meta_window);
         this._questionLayer = new QuestionLayer();
     }
@@ -125,6 +156,8 @@ export default class PinAbove extends Extension {
             if (raised() && window.is_above()) window.unmake_above();
         }
         this._pins.clear();
+        for (const timer of this._batchTimers.values()) GLib.Source.remove(timer);
+        this._batchTimers.clear();
         for (const saved of this._positions.values()) GLib.Source.remove(saved.expiry);
         this._positions.clear();
     }

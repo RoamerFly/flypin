@@ -71,7 +71,8 @@ def verify(ffmpeg, movie, width, height, interruption=None):
 def run(mode,interruption=None):
     layout=mode in ("layout-stop","layout-resume")
     case="F09-15" if interruption else "F09-09"
-    full=mode=="full"
+    probe=mode=="probe-exclude"
+    full=mode=="full" or probe
     narrow=mode=="narrow"
     compact=full or narrow
     target=screen if full else tile
@@ -213,8 +214,10 @@ def run(mode,interruption=None):
         def check():
             guard()
             s=row("state",since)
-            hidden=compact and not paused
-            if len(s)!=4 or s[2:]!=[f"shown={not hidden}",f"f8={hidden}"]:
+            if probe and row("failure"):
+                raise RuntimeError(" ".join(row("failure")))
+            hidden=compact and not probe and not paused
+            if len(s)!=4 or s[2:]!=[f"shown={not hidden}",f"f8={compact and not paused}"]:
                 return None
             label="已暂停" if paused else "录制中"
             match=re.fullmatch(label+rf"00:00:(\d\d){width}×{height}",s[1])
@@ -243,10 +246,19 @@ def run(mode,interruption=None):
         hwnd,buttons=wait(check,"paused controller" if paused else "live controller",22)
         note(f"{case} {mode} {' '.join(row('state')[1:])} "+
              (f"topmost {rect(hwnd)} {buttons[2]}" if buttons else "native controller hidden"))
+        if probe and not paused:
+            def exposed():
+                guard()
+                require(row("probe")==[str(hwnd),f"segment={minimum}","affinity=0x11","global=False"]
+                        and not row("failure") and u.IsWindowVisible(ptr(hwnd)) and rect(hwnd)==expected
+                        and all(u.WindowFromPoint(w.POINT(*position(p)))==hwnd for p in buttons[:2]),
+                        "Excluded controller not exposed above the real source")
+            settle(.7,exposed)
+            note(f"{case} {mode} real pause/stop hit, {' '.join(row('probe')[1:])}")
         return hwnd,buttons
 
     def pause(bar,buttons):
-        if not compact:
+        if not compact or probe:
             tap(bar,position(buttons[0]))
             return
         guard()
@@ -390,7 +402,7 @@ def run(mode,interruption=None):
             pause(bar,buttons)
             same,buttons=state(True,since,1)
             require(same==bar,"Pause replaced HWND")
-            if compact:
+            if compact and not probe:
                 paused_ink(bar)
             paint(1)
             settle(.38,guard)
@@ -407,7 +419,7 @@ def run(mode,interruption=None):
             since=len(events())
             pause(bar,buttons)
             same,buttons=state(True,since,2)
-            require(same==bar,"Second F8 replaced HWND")
+            require(same==bar,"Second pause replaced HWND")
         tap(bar,position(buttons[1]))
         wait(lambda: row("editing")==["opened"],"actual video editor",20)
         wait(lambda: row("complete")==["saved","f8=False"] and row("export")==["True"],"export",35)
@@ -449,7 +461,8 @@ def check_host():
 
 def main():
     modes=sys.argv[1:]
-    require(modes and set(modes)<={"standard","full"} and len(modes)==len(set(modes)), "Choose standard/full")
+    require(modes and set(modes)<={"standard","full","probe-exclude"} and len(modes)==len(set(modes)),
+            "Choose standard/full/probe-exclude")
     check_host()
     failed=[]
     for mode in modes:

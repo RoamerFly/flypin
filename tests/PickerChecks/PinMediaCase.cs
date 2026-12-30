@@ -106,6 +106,19 @@ public partial class SaveWindow
                             await Wait(Offset,"pin offset "+route+" "+first.Position+" / "+second.Position);
                             Check(Offset(),"F04-28 "+route+" second pin offset (+28,+28) from first");
                         }
+                        else if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="batch")
+                        {
+                            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                                !HasWaylandWindow || Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT"))
+                                throw new IOException("Expected private GNOME observer");
+                            string pending=Path.Combine(Root,"request");
+                            File.WriteAllText(pending,System.Text.Json.JsonSerializer.Serialize(new {
+                                route,pid=Environment.ProcessId,a=first.Title,b=second.Title }));
+                            File.Move(pending,Path.Combine(Root,"expect"),true);
+                            string answer=Path.Combine(Root,"offset-"+route);
+                            await Wait(()=>File.Exists(answer),"native GNOME pin placement "+route);
+                            Check(File.ReadAllText(answer)=="28,28","F04-28 "+route+" GNOME real offset (+28,+28)");
+                        }
                         else File.AppendAllText(Path.Combine(Root,"checks.txt"),"Wayland: global placement not observable\n");
                         ClosePins();
                     }

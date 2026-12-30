@@ -63,7 +63,7 @@ internal sealed class RecordingControlsWin(PixelRect work, PixelRect target, Pix
         // On macOS both window positions and working areas are in points.
         // Use the screen scale on X11 and Windows for the physical outer box.
         var screens = owner.Screens.All.Where(s => s.WorkingArea.Width > 0 && s.WorkingArea.Height > 0)
-            .Select(s => (Work:s.WorkingArea, Scale:MacPointer.DesktopScale(s.Scaling))).ToArray();
+            .Select(s => (Work:MacRecordingWorkspace.Effective(s.WorkingArea), Scale:MacPointer.DesktopScale(s.Scaling))).ToArray();
         if (screens.Length == 0) return null;
 #if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
         if (pattern && PatternWork is { } fixture)
