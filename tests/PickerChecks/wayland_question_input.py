@@ -218,9 +218,12 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
             wait(chat_active if from_chat else page_active,"cancel restored initial owner")
         if from_chat:
             wait(lambda:chat_active() and chat(focused=True),"draft regained native focus")
-        assert not any(s in events+released for s in ("Escape","Return","KP_Enter"))
+        physical = "Enter" if accept else "Escape"
+        routed = picker()[start:]
+        assert routed.count("down "+physical)==routed.count("up "+physical)==1,routed
+        assert not any(s in events+released for s in ("Escape","Return","KP_Enter")),(events,released)
         assert not any(s in lines()[chat_at:] for s in
-                       ("chat-up Escape","chat-down Escape","chat-up Enter","chat-down Enter"))
+                       ("chat-"+edge+" "+k for edge in ("down","up") for k in ("Escape","Enter","Return")))
         assert page()==before and screen_full()==full
         assert picker()[start:].count("press")==picker()[start:].count("release")==1
         check_clipboard(i)

@@ -1578,10 +1578,11 @@ def exercise(name, out, host, win):
         if question:
             log = Path("input-events.txt")
             last = log.read_text().splitlines()[-5:] if log.exists() else []
+            steps = (out/"steps.txt").read_text().splitlines() if (out/"steps.txt").is_file() else []
             print(f"::error title=wayland {name}::{type(exc).__name__} {str(exc)[:230]} "
                   f"WebKit={panel.get_title()} GTK={origin.is_active()} changes={focus_changes} "
                   f"keys={events}/{released} requests={requested} portal={actions} "
-                  f"picker={picker_events()[-9:]} chat={last}")
+                  f"picker={picker_events()[-9:]} steps={steps[-5:]} chat={last}")
             raise
         if nested:
             print(f"::error title=wayland {name}::{str(exc)[:390]} requests={requested} "

@@ -261,15 +261,33 @@ internal static class DelayedCapture
                 double scale = MacPointer.DesktopScale(screen.Scaling);
                 clock.Width = 225 / scale;
                 clock.Height = 54 / scale;
-                void Position()
+                void Position(Size size)
                 {
-                    var size = clock.FrameSize ?? new Size(clock.Width,clock.Height+36);
                     int Extent(double dimension) => (int)Math.Round(dimension*scale)+18;
                     clock.Position = new PixelPoint(Math.Max(work.X,work.Right-Extent(size.Width)),
                         Math.Max(work.Y,work.Bottom-Extent(size.Height)));
                 }
-                Position();
-                clock.Opened += (_,_) => Position();
+                var estimate = new Size(clock.Width,clock.Height+36);
+                Position(clock.FrameSize ?? estimate);
+                if (OperatingSystem.IsLinux())
+                {
+                    // The X11 window manager supplies its frame after mapping.
+                    // Correct the initial estimate once, without delaying the
+                    // countdown or moving a window after it has been closed.
+                    void Align(int attempt)
+                    {
+                        if (!clock.IsVisible || clock.WindowState != WindowState.Normal) return;
+                        var frame = clock.FrameSize ?? clock.ClientSize;
+                        if (attempt < 12 && frame.Width <= clock.ClientSize.Width && frame.Height <= clock.ClientSize.Height)
+                        {
+                            DispatcherTimer.RunOnce(() => Align(attempt+1), TimeSpan.FromMilliseconds(16));
+                            return;
+                        }
+                        Position(frame);
+                    }
+                    clock.Opened += (_,_) => Dispatcher.UIThread.Post(() => Align(0), DispatcherPriority.Loaded);
+                }
+                else clock.Opened += (_,_) => Position(clock.FrameSize ?? estimate);
             }
         }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);

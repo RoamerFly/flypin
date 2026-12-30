@@ -229,7 +229,8 @@ media_followup = {
     **{"cleanup-"+name: ("record-cleanup", name) for name in ("save", "discard", "recover")},
 }
 delayed = {"delay-"+name:("delayed-route",name) for name in ("cancel","direct","staged","negative")}
-subsets = {**delayed, **media_followup, **migrations, **groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45, **groups_46, **groups_47, **groups_48, **groups_50, **groups_51, **groups_52, **groups_53, **groups_54, **groups_55, **groups_56}
+remember = {"ask-"+name:("ask-remember",name) for name in ("session","restart","denied","compat")}
+subsets = {**remember, **delayed, **media_followup, **migrations, **groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45, **groups_46, **groups_47, **groups_48, **groups_50, **groups_51, **groups_52, **groups_53, **groups_54, **groups_55, **groups_56}
 if not set(suites) <= {"capture-pauses-monitor","capture-pauses-switch","capture-missing-pactl","capture-missing-pacat","capture-pauses","capture-pauses-mic","capture-pauses-both","capture-pauses-silent","capture-retake","capture-quick","capture-quick-output","ocr-seams","record-stop","profile-fault","pin-busy","interrupted-answer","recording-shortcut","question-boundary","connection-preset","control-state","reset-preference","preference-transfer","preference-layout","question-layout","preference-restart","editor-appearance","workbench-language","ask-first","workbench-preview","toolbar-dock","toolbar-style","workbench-layout","pin-focus","workbench-route","selection-label","ocr-preference","history-import","grip-band","pin-session-route","baseline-route","proofread-route",*subsets,"history-window","ink-edit","pin-menu","history-page","scroll-mac","scroll-restart","scroll-trim","scroll-auto","scroll-pointer","scroll-keys","review-threshold","review-repeat","review-dispatch","print-preview","review-outputs","pin-transform","ink-mask","scroll-motion","ink-shapes","scroll-control","scroll-view","scroll-output","scroll-return","portal-preview","large-wide","large-area","ink-undo","pin-state","scroll-state","quick-route","save-look","relink-place","save-transform","size-preview","format-files","save-path","layout-long","save-crop","save-retry","question-capture","selection-exit","explicit-save","marked-handoff","tray-delivery","x11-flow","modal-retake","nested-cursor","shortcut-life","glyphs","upgrade-release","ratios","captions","edges","canvas","masks","translation-edge", "export-retry", "export-blocked", "device-options", "recording-folders", "scroll-recall", "customize", "outline", "nested", "scroll-finish", "text-delivery", "pin-offset", "mouse", "recall", "retention", "region-tools", "settings-detail", "pin-detail", "details", "scroll-behavior", "history-admin", "tiff", "keys", "toolbar", "archive", "quick", "base", "access", "workbench", "save-layout", "pin", "scroll", "history", "tray", "cards"}:
     raise SystemExit("Unknown interaction case")
 
@@ -280,6 +281,10 @@ for case in suites:
     probe = None
     try:
         command = ["dotnet", str(target), str(directory)]
+        if case=="ask-restart":
+            env["FLYPIN_FIXTURE_STORE"]="hosted"
+            if display in ("x11","wayland"):
+                command=["/usr/bin/python3","-IBu",str(Path(__file__).with_name("private_keyring.py")),*command]
         if case.startswith(("capture-pauses","capture-missing-")):
             command = ["/usr/bin/python3","-IBu",str(Path(__file__).with_name("record_pause_audio.py")),*command]
         if display == "x11" and case.startswith("residence-"):
@@ -315,6 +320,8 @@ for case in suites:
         peak = " / ".join(s for s in report if "F06-02" in s)
     if case.startswith("capture-missing-"):
         peak = " / ".join(s for s in report if "F09-06" in s)
+    if case in remember:
+        peak = " / ".join(s for s in report if "F08-20" in s)
     if case in delayed:
         peak = " / ".join(s for s in report if "F01-32" in s)
     if case == "portal-preview":

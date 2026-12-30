@@ -112,22 +112,26 @@ int statusPinTarget(NSWindow *window, int sourcePID, int number, int x, int y, i
     if (!NSPointInRect(native,window.frame) || window.windowNumber <= 0) return -3;
     NSInteger hit = [NSWindow windowNumberAtPoint:native belowWindowWithWindowNumber:0];
     if (hit != window.windowNumber && !(through && hit == number)) return -4;
+    if (through && hit == window.windowNumber &&
+        [NSWindow windowNumberAtPoint:native belowWindowWithWindowNumber:hit] != number) return -5;
+    // A WindowServer rectangle may cover the whole screen without taking
+    // mouse input. AppKit checks the actual target above. Compare only our
+    // NSWindow and the source for the independent stacking-order assertion.
     NSArray *stack = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,kCGNullWindowID));
     BOOL pin = NO;
     for (NSDictionary *row in stack) {
+        NSInteger wid = [row[(__bridge id)kCGWindowNumber] integerValue];
+        if (wid != window.windowNumber && wid != number) continue;
         CGRect rect;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)row[(__bridge id)kCGWindowBounds],&rect)
-            || !CGRectContainsPoint(rect,point)) continue;
-        NSInteger wid = [row[(__bridge id)kCGWindowNumber] integerValue];
+            || !CGRectContainsPoint(rect,point)) return -6;
         pid_t pid = [row[(__bridge id)kCGWindowOwnerPID] intValue];
-        if (!pin) {
-            if (wid != window.windowNumber || pid != getpid()) return -5;
-            if (!through) return 1;
-            pin = YES;
-        } else return wid == number && pid == sourcePID ? 2 : -6;
+        if (wid == number) return pin && pid == sourcePID ? (through ? 2 : 1) : -7;
+        if (pid != getpid()) return -8;
+        pin = YES;
     }
-    return -7;
+    return -9;
 }
 
 static NSString *trackedTitle;

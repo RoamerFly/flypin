@@ -16,6 +16,7 @@ internal sealed partial class RegionPicker
         PhysicalKey? held = null;
         RegionPicker? owner = null;
         PixelRect? selection = null;
+        RegionAction primary = default;
         bool Ready(RegionPicker p) => host.IsActive && host.IsVisible && !revoked.IsCancellationRequested &&
             p.depth == 0 && !p.Browsing && !p.confirmPortal && !p.custom && p.textEntry == null &&
             !p.reviewingText && p.OpenMenu == null && p.browser?.Busy != true && p.frameControls?.Busy != true &&
@@ -37,20 +38,23 @@ internal sealed partial class RegionPicker
             if (saved == null || saved != current() || !Ready(saved) ||
                 saved.recalled != selection || e.KeyModifiers != KeyModifiers.None) return;
             if (e.PhysicalKey == PhysicalKey.Escape) cancel();
-            else if (saved.CanChooseAction && saved.primary == RegionAction.Copy)
-                saved.ChooseAction(RegionAction.Copy);
+            else if (saved.CanChooseAction && saved.primary == primary)
+                saved.ChooseAction(primary);
         }, RoutingStrategies.Tunnel, true);
 
         return e => {
             var p = current();
             if (e.KeyModifiers != KeyModifiers.None || !Ready(p)) return false;
             bool escape = e.Key == Key.Escape && e.PhysicalKey == PhysicalKey.Escape;
-            bool copy = e.Key == Key.Enter && e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.NumPadEnter &&
-                p.CanChooseAction && p.primary == RegionAction.Copy;
-            if (!escape && !copy) return false;
+            // Enter in a visible conversation dispatches Ask, not Copy.
+            // Both commands close the picker and restore the source window.
+            bool accept = e.Key == Key.Enter && e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.NumPadEnter &&
+                p.CanChooseAction && p.primary is RegionAction.Copy or RegionAction.Ask;
+            if (!escape && !accept) return false;
             held = e.PhysicalKey;
             owner = p;
             selection = p.recalled;
+            primary = p.primary;
             return true;
         };
     }

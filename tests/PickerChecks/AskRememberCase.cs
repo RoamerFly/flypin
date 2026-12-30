@@ -16,6 +16,22 @@ using Evidence=FlyPin.Desktop.ClassicDesktopCheck;
 
 namespace FlyPin.Desktop;
 
+// Accept only the one synthetic question record created in this hosted
+// test's new data folder. No account or profile comes from command arguments.
+internal static partial class QuestionVault
+{
+    internal static byte[]? HostedQuestion(string name,byte[]? value,bool remove)
+    {
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            name!=Scope(Portable.Data) || !Path.GetFullPath(Portable.Data).StartsWith(
+                Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"artifacts","parity")+Path.DirectorySeparatorChar,
+                StringComparison.Ordinal) || !HasApproval(Portable.Data))
+            throw new IOException("Isolated question fixture required");
+        return Access(name,value,remove);
+    }
+}
+
 public partial class SaveWindow
 {
     private sealed partial class PreferenceEditor
@@ -33,7 +49,7 @@ public partial class SaveWindow
 
     internal async Task CheckAskRemember(IClassicDesktopStyleApplicationLifetime app)
     {
-        string desktop=ProfileTestDesktop.Require(),home=Path.Combine(Evidence.Root,"env","data");
+        string desktop=ProfileTestDesktop.RequireProfileDesktop(),home=Path.Combine(Evidence.Root,"env","data");
         if (Portable.Data!=home || app.MainWindow!=this || tray!=null || registered.Count!=0 || !workbench ||
             IsVisible || canReactivate || LanguageService.Vision!=null || questions!=null || source!=null ||
             QuestionVault.QuestionStoreForTest!=null || Directory.EnumerateFileSystemEntries(home).Any())
@@ -41,6 +57,8 @@ public partial class SaveWindow
         string[] all=["session","restart","denied","compat"];
         string[] selected=Environment.GetEnvironmentVariable("FLYPIN_ASK_REMEMBER")?.Split(',') ?? all;
         bool reader=selected is ["reader"];
+        bool native=!OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_FIXTURE_STORE")=="hosted" &&
+            (reader || selected is ["restart"]);
         if (!reader && (selected.Except(all).Any() || selected.Distinct().Count()!=selected.Length))
             throw new ArgumentException("Unknown or repeated remember question branch");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -52,6 +70,13 @@ public partial class SaveWindow
         QuestionVault.QuestionStoreForTest=(name,data,remove)=>
         {
             if (!name.StartsWith("FlyPin/Question/",StringComparison.Ordinal)) throw new IOException("Unexpected credential scope");
+            if (native)
+            {
+                if (remove) deletes++;
+                else if (data==null) reads++;
+                else writes++;
+                return QuestionVault.HostedQuestion(name,data,remove);
+            }
             if (remove) { deletes++; vault.Remove(name); return null; }
             if (data==null) { reads++; return vault.GetValueOrDefault(name)?.ToArray(); }
             writes++;
@@ -98,7 +123,7 @@ public partial class SaveWindow
                 {
                     string data=Portable.Data;
                     string legacy="FlyPin/Question/"+Convert.ToHexString(SHA256.HashData(
-                        Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(data).ToUpperInvariant())));
+                        Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? Path.TrimEndingDirectorySeparator(data).ToUpperInvariant() : Path.TrimEndingDirectorySeparator(data))));
                     vault[legacy]=JsonSerializer.SerializeToUtf8Bytes(new {
                         address=sample.Address.AbsoluteUri,model=sample.Model,token=sample.Token });
                     Evidence.Check(QuestionVault.Restore(data)==null && reads==0 && QuestionVault.Load(data)==sample,
@@ -153,7 +178,7 @@ public partial class SaveWindow
                 try { await chat.ApplyRememberedQuestion(app,sample,route,token); }
                 finally { chat.Close(); }
                 bool saved=route=="restart";
-                Evidence.Check(vault.Count==(saved ? 1 : 0) && reads==0 && writes==(route=="session" ? 0 : 1) &&
+                Evidence.Check(vault.Count==(saved && !native ? 1 : 0) && reads==0 && writes==(route=="session" ? 0 : 1) &&
                     deletes==0 && QuestionVault.HasApproval(Portable.Data)==saved &&
                     Directory.EnumerateFiles(Portable.Data).All(file=>
                     {
@@ -178,13 +203,28 @@ public partial class SaveWindow
                     await child.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(11),token);
                     string error=Path.Combine(output,"error.txt");
                     if (child.ExitCode!=0) throw new IOException(File.Exists(error) ? File.ReadAllText(error) : "Question reader failed");
+                    if (native)
+                    {
+                        var report=File.ReadAllLines(Path.Combine(output,"checks.txt"));
+                        Evidence.Check(!QuestionVault.HasApproval(Portable.Data) &&
+                            report.Contains("F08-20 restart cold read count=1, removals=1") &&
+                            report.Contains("F08-20 no credentials reused after deletion"),
+                            "F08-20 "+desktop+" system store: applied one synthetic connection, restored and deleted in a child, reopened empty");
+                    }
                     Evidence.Check(child.Id!=Environment.ProcessId && File.ReadAllLines(Path.Combine(output,"checks.txt")).Last()=="PASS",
                         "F08-20 "+route+" verified by private process, evidence "+Path.GetFileName(output)+"/checks.txt");
                 }
                 finally { if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); } }
             }
         }
-        finally { QuestionVault.QuestionStoreForTest=null; Portable.Data=home; }
+        finally
+        {
+            try
+            {
+                if (native && !reader && QuestionVault.HasApproval(Portable.Data)) QuestionVault.Remember(Portable.Data,null);
+            }
+            finally { QuestionVault.QuestionStoreForTest=null; Portable.Data=home; }
+        }
     }
 }
 
