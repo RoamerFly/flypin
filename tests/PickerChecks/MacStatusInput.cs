@@ -24,12 +24,13 @@ internal static class MacStatusInput
     internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
     internal static bool Nested => Case == "status-nested";
     internal static bool Pointer => Case is "status-pointer-key" or "status-pointer-menu";
+    internal static bool Question => Case is "status-question-web" or "status-question-chat" or "status-question-full";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
-    internal static bool Startup => Conflict || Release || Refresh || Nested || Pointer || Case is "status-fresh" or "status-legacy";
+    internal static bool Startup => Conflict || Release || Refresh || Nested || Pointer || Question || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
     private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
-        WorkingDirectory = Root, UseShellExecute = false, ArgumentList = { Conflict ? Case : "status-click" }
+        WorkingDirectory = Root, UseShellExecute = false, ArgumentList = { Conflict || Question ? Case : "status-click" }
     }) ?? throw new IOException("No AppKit source");
 
     [DllImport("libSystem.dylib")] private static extern uint geteuid();
@@ -80,7 +81,7 @@ internal static class MacStatusInput
                 var timer = Stopwatch.StartNew();
                 while (!File.Exists(state))
                 {
-                    if (coldSource.HasExited || timer.Elapsed.TotalSeconds > 5)
+                    if (coldSource.HasExited || timer.Elapsed.TotalSeconds > (Question ? 14 : 5))
                         throw new IOException("AppKit source not ready for cold launch");
                     Thread.Sleep(40);
                 }
@@ -107,9 +108,13 @@ internal static class MacStatusInput
         {
             if (app.MainWindow is not SaveWindow host || app.ShutdownMode != ShutdownMode.OnExplicitShutdown)
                 throw new IOException("Missing resident window");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Question ? 90 : 32));
             using var process = coldSource ?? Source();
-            try { await host.TestStatusClick(app,process,root,timeout.Token); }
+            try
+            {
+                if (Question) await host.TestMacQuestion(app,process,root,timeout.Token);
+                else await host.TestStatusClick(app,process,root,timeout.Token);
+            }
             finally { File.WriteAllText(Path.Combine(root,"return"),"done"); }
             await process.WaitForExitAsync(timeout.Token);
             if (process.ExitCode != 0 || app.Windows.Any(w => w.IsVisible)) throw new IOException("Incomplete cleanup");

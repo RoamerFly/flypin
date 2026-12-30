@@ -229,11 +229,11 @@ jobs:
       matrix:
         include:
           - rid: osx-arm64
-            runner: macos-26
-            pending: 'status-pointer'
+            runner: macos-15
+            pending: 'status-question-web status-question-chat status-question-full'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'status-pointer'
+            pending: 'status-question-web status-question-chat status-question-full'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

@@ -10,5 +10,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)MacRefreshInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacNestedInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacFrozenPointer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacQuestionInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)BrowserQueueObserver.cs" />
   </ItemGroup>
 </Project>
