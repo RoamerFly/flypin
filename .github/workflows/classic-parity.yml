@@ -341,7 +341,8 @@ jobs:
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'join-pages-vertical join-pages-horizontal record-stop'
+            mac: 'ocr-seams'
+            mac_input: 'status-refresh-button'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -703,6 +704,12 @@ jobs:
           if missing:
               raise SystemExit('Incomplete: ' + ' '.join(missing))
           PY
+      - name: Run the remaining AppKit input case on the assigned Mac
+        if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac_input
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PENDING: ${{ matrix.mac_input }}
+        run: python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID" $PENDING
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6
