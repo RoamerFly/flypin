@@ -501,15 +501,20 @@ internal sealed partial class PinWindow : Window
         Archive?.SavePng(ArchiveTrigger.Copy, png);
     }
 
+    static partial void ObserveBitmapRoute(bool bridge);
+
     internal static async Task PublishBitmap(Window sender, byte[] bytes)
     {
         var clipboard = sender.Clipboard ?? throw new IOException("无法连接剪贴板。");
-        if (PinInput.IsGnomeWayland(sender))
+        bool wayland = sender.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland";
+        bool bridge = wayland && (PinInput.IsGnomeWayland(sender) || await GnomeClipboard.UsesUnlabelledMutter());
+        ObserveBitmapRoute(bridge);
+        if (bridge)
         {
             await GnomeClipboard.Publish("image/png", bytes);
             return;
         }
-        if (sender.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
+        if (wayland)
         {
             // A clipboard manager may read the image before the paste target
             // connects. Serve immutable encoded bytes for every request.

@@ -290,7 +290,10 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         assert picker()[start:].count("press")==picker()[start:].count("release")==1
         assert chat(queued=0,draft="same",valid=True,selecting=False) and page()==before
         targets = clip.wait_for_targets()[1] or []
-        note(f"{name} status={client()} GTK targets={[a.name() for a in targets]}")
+        routes = [s for s in lines()[chat_at:] if s.startswith("bitmap ")]
+        note(f"{name} routes={routes} status={client()} GTK targets={[a.name() for a in targets]}")
+        expected_route = "native" if name in ("question-copy-weston","question-copy-hold") else "wl-copy"
+        assert routes==["bitmap "+expected_route],routes
         wait(lambda:client(copied=True) and clip.wait_is_image_available(),"GTK image/png")
         atom = Gdk.Atom.intern("image/png",False)
         offered = clip.wait_for_contents(atom)
@@ -309,7 +312,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         assert first.size==actual.size==(240,180) and first.tobytes()==actual.tobytes()==expected.tobytes(),(
             first.size,actual.size)
         snap("returned-copy")
-        result = (f"F08-14 Ctrl+C GTK PNG {len(raw)} bytes and pixbuf 43200 exact pixels twice, queued=0 draft retained, private F1 and Screenshot; "
+        result = (f"F08-14 Ctrl+C {expected_route} GTK PNG {len(raw)} bytes and pixbuf 43200 exact pixels twice, queued=0 draft retained, private F1 and Screenshot; "
                   f"WebKit down/up={events}/{released}")
         note(result)
         assert set(events)=={"F1"} and "F1" in released and set(released)<=(

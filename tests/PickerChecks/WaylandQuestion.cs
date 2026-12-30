@@ -10,6 +10,15 @@ using Avalonia.Threading;
 
 namespace FlyPin.Desktop;
 
+internal sealed partial class PinWindow
+{
+    static partial void ObserveBitmapRoute(bool bridge)
+    {
+        if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_QUESTION")=="1")
+            RegionPicker.InputLog(bridge ? "bitmap wl-copy" : "bitmap native");
+    }
+}
+
 // Private Wayland test build only. Bootstrap the same offline conversation
 // as on X11. The test app never reads the enclosing display.
 public partial class SaveWindow

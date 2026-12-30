@@ -788,8 +788,6 @@ public partial class SaveWindow : Window
                 LivePinTarget? snapWindow = null;
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;
-                using var copyWindow = ordinary && DesktopCapture.UsesPortal && !PinInput.IsGnomeWayland(this)
-                    ? new WaylandCopyWindow(() => selectedAction == RegionAction.Copy, selection.Token) : null;
                 refreshedFrame?.Dispose();
                 refreshedFrame = null;
                 var region = request?.Direct == true ? initial :
@@ -812,7 +810,7 @@ public partial class SaveWindow : Window
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
-                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus, copyWindow:copyWindow)
+                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
@@ -880,8 +878,7 @@ public partial class SaveWindow : Window
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
-                            historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor,
-                            copyWindow:copyWindow);
+                            historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor);
                         if (!closed && !selection.IsCancellationRequested && selectedAction is { } chosen)
                             completed?.Invoke(chosen);
                     }
@@ -939,8 +936,7 @@ public partial class SaveWindow : Window
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
         RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null,
-        ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null,
-        WaylandCopyWindow? copyWindow = null)
+        ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null)
     {
         if (record)
         {
@@ -987,24 +983,6 @@ public partial class SaveWindow : Window
             };
         }
         string? warning = request?.Remembered == false ? "未能记住自定义截图设置。" : null;
-        async Task PublishCopy()
-        {
-            using var png = ChatImage.EncodePng(captured,captured.Width,captured.Height);
-            var bytes = png.ToArray();
-            copyWindow?.CheckFocus();
-            await PublishSelection(bytes);
-        }
-        // Finish the native Wayland offer before yielding for history I/O.
-        // An unsuccessful clipboard operation still follows the original
-        // archive path, but must never be retried automatically.
-        bool offeredEarly = copyOnly && !quick && copyWindow?.Retained == true;
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo? offerError = null;
-        if (offeredEarly)
-        {
-            try { await PublishCopy(); }
-            catch (Exception error) { offerError = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error); }
-            finally { copyWindow!.Dispose(); }
-        }
         if (historyPage != null) anchor = historyPage.Anchor;
         PinMark[] layers = horizontal == null && shape == null && anchor?.Shape == null &&
             marks is { Length: > 0 } && marks.All(m => m.Valid(r.Size)) ? marks : [];
@@ -1034,9 +1012,9 @@ public partial class SaveWindow : Window
         if (copyOnly || request?.Direct == true)
         {
             using (captured)
+            using (var png = ChatImage.EncodePng(captured,captured.Width,captured.Height))
             {
-                offerError?.Throw();
-                if (!offeredEarly) await PublishCopy();
+                await PublishSelection(png.ToArray());
                 archive?.Save(ArchiveTrigger.Copy, captured);
             }
             Report("已复制截图。" + warning);
