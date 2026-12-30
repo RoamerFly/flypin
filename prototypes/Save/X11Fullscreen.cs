@@ -239,6 +239,35 @@ internal sealed class X11Fullscreen : IDisposable
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
         finally { if (c!=0) xcb_disconnect(c); }
     }
+    [DllImport(Lib)] private static extern uint xcb_delete_property_checked(nint connection, uint window, uint property);
+
+    // A focused fullscreen client can be stacked above ordinary "always on
+    // top" windows. Tell the WM which fullscreen window our question panel
+    // accompanies. Keep it managed, with no change to the browser or focus.
+    internal static uint UpdateQuestionHint(uint panel, uint previous, bool passive)
+    {
+        if (panel == 0 || (!passive && previous == 0)) return 0;
+        try
+        {
+            using var x = new X11Fullscreen();
+            if (x.connection == 0 || xcb_connection_has_error(x.connection) != 0) return previous;
+            const uint TransientFor = 68, WindowType = 33;
+            uint owner = x.Read(panel,TransientFor,WindowType);
+            if (owner != 0 && owner != previous) return 0; // Never replace another owner.
+            uint source = passive ? x.ActiveSource() : 0;
+            if (source == owner) return owner;
+            if (source == panel) return previous;
+            uint request = source == 0
+                ? xcb_delete_property_checked(x.connection,panel,TransientFor)
+                : xcb_change_property_checked(x.connection,0,panel,TransientFor,WindowType,32,1,[source]);
+            nint error = xcb_request_check(x.connection,request);
+            if (error == 0) return source;
+            free(error);
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
+        return previous;
+    }
+
     // ICCCM WM_HINTS InputHint applies only to our overlay. A window manager
     // that declines the hint still gets Avalonia's nonactivating Show().
     internal static void SetInputHint(uint window,bool acceptsKeyboard)

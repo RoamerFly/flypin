@@ -149,6 +149,11 @@ addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), 
                 def offset():
                     return int(chat()["offset"])
 
+                def transient():
+                    result = sp.run(["xprop","-id",panel,"WM_TRANSIENT_FOR"],text=True,capture_output=True,timeout=3)
+                    assert result.returncode==0
+                    return any(int(value,16)==int(web) for value in re.findall(r"0x[a-fA-F0-9]+",result.stdout))
+
                 def hit(key, expected_owner):
                     point_xy = point(key)
                     t.xd("mousemove",*point_xy)
@@ -176,7 +181,7 @@ addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), 
                     finally:
                         x.XCloseDisplay(display)
                     target = "panel" if panel in path else "web" if web in path else "other"
-                    summary = f"{key} at {point_xy} hit={target}, activeChrome={active()==web}, y={page_y()}, offset={offset()}"
+                    summary = f"{key} at {point_xy} hit={target}, transient={transient()}, activeChrome={active()==web}, y={page_y()}, offset={offset()}"
                     t.log_step(summary)
                     if target != expected_owner:
                         stack = t.observe("xprop","-root","_NET_CLIENT_LIST_STACKING")
@@ -205,6 +210,7 @@ addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), 
                 t.xd("key","F11")
                 t.wait(lambda: windowed() and chat(passive=False,queued=2), "exit F11, chat editable")
                 t.settle(.3)
+                assert not transient(), "fullscreen transient hint survived F11"
                 hit("box","panel")
                 t.xd("click",1)
                 t.wait(lambda: active()==panel and chat(focused=True), "draft keyboard focus")

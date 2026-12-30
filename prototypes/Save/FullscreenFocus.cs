@@ -21,6 +21,7 @@ internal sealed class FullscreenFocus : IDisposable
     private readonly Func<bool> fullscreen;
     private readonly DispatcherTimer watcher = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private MacPointer.PickerPanel? panel;
+    private uint x11ChatParent;
     private bool? state;
     private bool disposed;
     internal bool Passive => state == true;
@@ -50,7 +51,11 @@ internal sealed class FullscreenFocus : IDisposable
     {
         if (disposed) return;
         bool passive = panel?.SourceIsCurrent ?? fullscreen();
-        if (state == passive) return;
+        if (state == passive)
+        {
+            if (passive) SyncQuestionLayer(true);
+            return;
+        }
         state = passive;
         window.ShowActivated = !passive;
         if (!passive) ReleasePanel(showOriginal:true);
@@ -92,7 +97,15 @@ internal sealed class FullscreenFocus : IDisposable
 
     private void Visibility(object? sender,AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == Visual.IsVisibleProperty) Watch();
+        if (e.Property != Visual.IsVisibleProperty) return;
+        if (!window.IsVisible && x11ChatParent != 0) SyncQuestionLayer(false);
+        Watch();
+    }
+    private void SyncQuestionLayer(bool passive)
+    {
+        if (OperatingSystem.IsLinux() && window is QuestionWindow && !DesktopCapture.UsesPortal &&
+            window.TryGetPlatformHandle() is { HandleDescriptor:"XID", Handle:var handle })
+            x11ChatParent = X11Fullscreen.UpdateQuestionHint((uint)handle,x11ChatParent,passive);
     }
     private void Check(object? sender,EventArgs e) => Prepare();
     private void Opened(object? sender,EventArgs e)
@@ -119,7 +132,10 @@ internal sealed class FullscreenFocus : IDisposable
         else if (OperatingSystem.IsMacOS())
             MacPointer.PrepareOverlay(window, picker: blockText == null);
         else if (OperatingSystem.IsLinux() && info.HandleDescriptor == "XID" && !DesktopCapture.UsesPortal)
+        {
             X11Fullscreen.SetInputHint((uint)info.Handle,!Passive);
+            SyncQuestionLayer(Passive);
+        }
     }
 
     private nint MouseActivate(nint hwnd,uint message,nint wParam,nint lParam,ref bool handled)
@@ -135,6 +151,7 @@ internal sealed class FullscreenFocus : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        if (x11ChatParent != 0) SyncQuestionLayer(false);
         ReleasePanel(showOriginal:window.IsVisible);
         watcher.Stop();
         watcher.Tick -= Check;
