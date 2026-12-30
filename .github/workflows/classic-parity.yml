@@ -37,7 +37,15 @@ jobs:
         if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
         run: |
-          if ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
+          if ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {
+            $here="$env:RUNNER_TEMP/flypin-input-publish"
+            dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsRecordOrigin.targets" -o $here
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+            dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false -o "$here/env/recorder"
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+            Copy-Item -LiteralPath ./install-recording.ps1 -Destination "$here/install-recording.ps1"
+            & "$here/install-recording.ps1"
+          } elseif ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
             dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/windows_explorer.targets" -o "$env:RUNNER_TEMP/flypin-explorer-publish"
           } else {
             dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsInputObserver.targets" -o "$env:RUNNER_TEMP/flypin-input-publish"
@@ -49,7 +57,9 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          if ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
+          if ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {
+            python -I -B -X utf8 tests/PickerChecks/windows_record_origin.py move closed covered fresh
+          } elseif ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_explorer.py
           } elseif ("${{ contains(github.event.head_commit.message, '[scroll-pointer]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_scroll_pointer.py both
