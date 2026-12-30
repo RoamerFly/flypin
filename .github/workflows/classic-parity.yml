@@ -273,11 +273,18 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk mutter dbus-x11 libgl1-mesa-dri libxtst6
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
-      - name: Check the pinned image edge after a direct pointer exit
+      - name: Check the new popup boundary and restore only the selected pin on Mutter
+        if: always() && !cancelled()
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_THROUGH_COMPOSITOR: mutter
-        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" through-leave
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" through-edge
+      - name: Check underlying clicks on Weston with the new native popup
+        if: always() && !cancelled()
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_THROUGH_COMPOSITOR: weston
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" through-click
       - uses: actions/upload-artifact@v6
         if: always()
         with:
