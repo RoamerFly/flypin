@@ -242,6 +242,7 @@ def seat(stack,out,loss):
     assert Path("step.txt").read_text()=="done" and not routes() and sources()==restored,"mic not released"
     assert all(p.poll() is None for p in players)
     if loss:
+        assert all(index==old for route in seen for index in route),("stream moved after unplug",seen)
         text=(f"Live unplug, same paused controller, first clip hash unchanged, explicit Continue with same ID, "
               f"two sealed clips, default 800 Hz control {control[0]}, {report}. "
               "Routed UI controls, private virtual microphones and synthetic frames.")

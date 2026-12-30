@@ -7,7 +7,6 @@ using System.Net.Sockets;
 internal sealed class PulseInput : IAsyncDisposable
 {
     private readonly MonitorRoute? route;
-    private readonly MonitorRoute? pinnedMic;
     private readonly string? filter;
     private string Channel => route == null ? "MIC" : "MONITOR";
     private const int Bytes = 48000 * 2 / 50;
@@ -88,11 +87,41 @@ internal sealed class PulseInput : IAsyncDisposable
     {
         this.route = route;
         prefix = previous;
-        if (fixedMic) pinnedMic = new MonitorRoute(true, selectedMic: name);
         this.filter = filter;
         listener.Bind(new UnixDomainSocketEndPoint(path));
         listener.Listen(1);
-        pump = Task.WhenAll(Read(name, stop.Token), Feed(stop.Token));
+        var input = fixedMic
+            ? Task.Factory.StartNew(() => ReadPinned(name,stop.Token),stop.Token,
+                TaskCreationOptions.LongRunning,TaskScheduler.Default)
+            : Read(name,stop.Token);
+        pump = Task.WhenAll(input, Feed(stop.Token));
+    }
+
+    private void ReadPinned(string name, CancellationToken token)
+    {
+        try
+        {
+            PinnedMicrophone.Read(name,Bytes,block =>
+            {
+                Enqueue(block);
+                if (ready.Task.IsCompleted) return;
+                lock (samples)
+                {
+                    if (prefix != null && !muted && samples.Count < StartBlocks * Bytes / 2) return;
+                    if (ready.TrySetResult()) Console.Error.WriteLine("MIC_CONNECTED");
+                }
+            },token);
+        }
+        catch (Exception error) when (error is IOException or DllNotFoundException or EntryPointNotFoundException
+            or BadImageFormatException)
+        {
+            if (token.IsCancellationRequested) return;
+            lock (samples) { samples.Reset(); playing = false; }
+            // No automatic substitute. The UI seals this segment and
+            // only an explicit Continue may open the selected ID again.
+            if (!ready.TrySetException(new IOException("无法打开所选麦克风。",error)))
+                Console.Error.WriteLine("MIC_DISCONNECTED");
+        }
     }
 
     private async Task Read(string name, CancellationToken token)
@@ -123,10 +152,9 @@ internal sealed class PulseInput : IAsyncDisposable
                     "--property=node.dont-reconnect=true", "--channels=1", "--format=s16le",
                     "--rate=48000", "--latency-msec=20" }
             };
-            if (pinnedMic != null) info.ArgumentList.Add("--stream-name=" + pinnedMic.Stream);
             using var source = RecorderProcess.Start(info);
             using var watch = CancellationTokenSource.CreateLinkedTokenSource(token);
-            var watcher = (route ?? pinnedMic)?.Watch(source, name, watch.Token);
+            var watcher = route?.Watch(source, name, watch.Token);
             try
             {
                 while (true)
@@ -149,9 +177,9 @@ internal sealed class PulseInput : IAsyncDisposable
             }
             catch (Exception e) when (e is EndOfStreamException or TimeoutException)
             {
-                if (initial && (route != null || pinnedMic != null))
+                if (initial && route != null)
                 {
-                    ready.TrySetException(new IOException(route != null ? "无法打开系统声音。" : "无法打开所选麦克风。"));
+                    ready.TrySetException(new IOException("无法打开系统声音。"));
                     return;
                 }
                 watch.Cancel();

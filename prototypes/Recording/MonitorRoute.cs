@@ -4,7 +4,7 @@ using System.Text.Json;
 
 // Follow the local output on the desktop, keep fixture routing isolated.
 // Never change another application's stream or the user's default device.
-internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null, string? selectedMic = null)
+internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
 {
     private readonly string streamName = "flypin-" + Guid.NewGuid().ToString("N");
     internal string Stream => streamName;
@@ -106,8 +106,8 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null, 
     internal async Task Watch(Process encoder, string previous, CancellationToken stop)
     {
         bool retrying = false;
-        string? pinnedSource = selectedMic ?? (desktop && selectedOutput != null ? selectedOutput + ".monitor" : null);
-        string channel = selectedMic != null ? "MIC" : "MONITOR";
+        string? pinnedSource = desktop && selectedOutput != null ? selectedOutput + ".monitor" : null;
+        const string channel = "MONITOR";
         bool pinned = pinnedSource != null;
         int? sourceIndex = null;
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(pinned ? 750 : 200));
