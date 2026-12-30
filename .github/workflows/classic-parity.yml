@@ -86,6 +86,58 @@ jobs:
           name: classic-tray-win-x64
           path: ${{ runner.temp }}/flypin-tray-proof/checks.txt
           retention-days: 7
+  windows-reference:
+    if: contains(github.event.head_commit.message, '[win101-reference]')
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Same WinForms sources, manifest, build scripts and assets as 5aa87bb.
+      - uses: actions/checkout@v6
+        with:
+          ref: b9b9c65f5caa0528bab51dfbb9db1ad60c7bff74
+          path: win101-reference
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build the unmodified reference without installing it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ref = git -C win101-reference rev-parse HEAD
+          if ($ref -ne 'b9b9c65f5caa0528bab51dfbb9db1ad60c7bff74') { throw 'Unexpected reference commit' }
+          python -m pip install --disable-pip-version-check --only-binary=:all: Pillow==11.3.0 comtypes==1.4.13
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'flypin-win101')
+          $exe = Join-Path $root.FullName 'FlyPin.exe'
+          & ./win101-reference/build.ps1 -ProgramPath $exe
+          $version = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+          if ($version -ne '1.0.1.0') { throw "Unexpected file version $version" }
+          Write-Host "::notice title=Reference build::$ref WinForms $version SHA256=$((Get-FileHash -LiteralPath $exe).Hash)"
+      - name: Check the original tray and focus after Esc over a topmost popup
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          python -I -B -X utf8 tests/PickerChecks/windows_101_topmost.py
+          $code = $LASTEXITCODE
+          $log = Join-Path $env:RUNNER_TEMP 'flypin-tray-proof/checks.txt'
+          if (!(Test-Path -LiteralPath $log)) { throw 'Missing desktop observations' }
+          $part = 1
+          Get-Content -LiteralPath $log -ReadCount 12 | ForEach-Object {
+            Write-Host ("::notice title=Reference ${part}::" + ($_ -join '%0A'))
+            $part++
+          }
+          exit $code
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: win101-tray-comparison
+          path: ${{ runner.temp }}/flypin-tray-proof/checks.txt
+          retention-days: 7
   windows-clipboard:
     if: contains(github.event.head_commit.message, '[windows-pins]')
     runs-on: windows-2025

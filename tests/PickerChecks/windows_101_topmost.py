@@ -1,0 +1,259 @@
+"""X101 control on a disposable Windows Actions runner, unmodified WinForms 1.0.1."""
+import ctypes as c
+from ctypes import wintypes as w
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import threading
+import time
+
+
+if not (sys.platform == "win32" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+        and os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_OS") == "Windows"
+        and os.getenv("GITHUB_RUN_ID", "").isdigit() and len(sys.argv) == 1):
+    raise RuntimeError("Only an isolated hosted Windows Actions job with no arguments is allowed")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import windows_tray_input as tray
+from windows_tray_input import win, u, g, ptr, require, wait, settle, pid, note, x, y, width, height
+
+EXE = tray.root / "flypin-win101" / "FlyPin.exe"
+PICKER = "FlyPin · 截图选区"
+shell = c.WinDLL("shell32")
+u.GetAncestor.restype = ptr
+
+
+def check_build():
+    data = EXE.parent / "env"
+    require(EXE.is_file() and EXE.resolve(strict=True) == EXE and data.resolve() == data
+            and (not data.exists() or data.is_dir() and not any(data.iterdir())),
+            "Require a fresh isolated WinForms build and no saved preferences")
+    api = c.WinDLL("version")
+    size = api.GetFileVersionInfoSizeW(str(EXE), None)
+    require(0 < size < 1 << 20, "Missing WinForms version information")
+    info, version, length = c.create_string_buffer(size), c.POINTER(w.DWORD)(), w.UINT()
+    require(api.GetFileVersionInfoW(str(EXE), 0, size, info)
+            and api.VerQueryValueW(info, "\\", c.byref(version), c.byref(length)) and length.value >= 16
+            and version[0] == 0xFEEF04BD and version[2:4] == [0x10000, 0x10000],
+            "Expected FlyPin.exe file version 1.0.1.0")
+
+
+def winforms(hwnd):
+    kind = c.create_unicode_buffer(128)
+    return (pid(hwnd) == win.process.pid and u.GetClassNameW(ptr(hwnd), kind, len(kind))
+            and kind.value.startswith("WindowsForms10."))
+
+
+def notification():
+    # 5aa87bb Workbench has one .NET Framework NotifyIcon. Use the first
+    # identifier only to query Explorer, never as a substitute for a Shell
+    # registration and a positive identification of the actual icon.
+    matches = []
+
+    @win.enumerator
+    def inspect(hwnd, _):
+        if winforms(hwnd) and not u.IsWindowVisible(ptr(hwnd)):
+            slot = tray.NotifyId(c.sizeof(tray.NotifyId), hwnd, 1)
+            if shell.Shell_NotifyIconGetRect(c.byref(slot), c.byref(w.RECT())) == 0:
+                matches.append(slot)
+        return True
+
+    require(u.EnumWindows(inspect, 0), "Cannot enumerate WinForms callback windows")
+    require(len(matches) <= 1, "Ambiguous WinForms notification identity")
+    return matches[0] if matches else None
+
+
+def open_picker(origin, trace, slot):
+    def address():
+        require(winforms(slot.hwnd) and not u.IsWindowVisible(ptr(slot.hwnd)),
+                "WinForms callback disappeared or changed owner")
+        return slot
+
+    # The cross-platform test program logs its callback. The original has
+    # no observer, so override only the source of this address in this job.
+    previous, tray.address = tray.address, address
+    try:
+        point = tray.check_icon(origin, trace)
+        trace("before tray click")
+        require(win.stage(None), "Unexpected WinForms window before the tray click")
+        tray.click(point, pid(u.GetShellWindow()), icon=True)
+    finally:
+        tray.address = previous
+    trace("after tray click")
+    return wait(lambda: win.stage(PICKER), "foreground WinForms picker after a single tray click", 14)
+
+
+def bounds(hwnd):
+    box = w.RECT()
+    if u.GetWindowRect(ptr(hwnd), c.byref(box)):
+        return box.left, box.top, box.right - box.left, box.bottom - box.top
+
+
+def toolbar(host):
+    # SelectionToolbar.PlaceToolbar at (144,144) + 480x240, default icon
+    # layout. The group dividers precede Edit and More. Check the native
+    # panel and every visible button without reading other windows' text.
+    children = {}
+
+    @win.enumerator
+    def inspect(hwnd, _):
+        if winforms(hwnd) and u.IsWindowVisible(ptr(hwnd)):
+            children[hwnd] = u.GetAncestor(ptr(hwnd), 1), bounds(hwnd)
+        return True
+
+    u.EnumChildWindows(ptr(host), inspect, 0)
+    top = y + height + 10
+    panels = [h for h, item in children.items() if item == (host, (0, top, 669, 41))]
+    if len(panels) != 1:
+        return False
+    buttons = [box for parent, box in children.values() if parent == panels[0]]
+    expected = [(5 + i * 36 + 7 * (i >= 6) + 7 * (i == 17), top + 4, 34, 34) for i in range(18)]
+    return len(buttons) == 18 and all(box in buttons for box in expected)
+
+
+def selection_pixels(host):
+    # Read four points on the confirmed picker only. Each must be a
+    # different undimmed quadrant of the synthetic source.
+    u.GetDC.restype = ptr
+    dc = u.GetDC(ptr(host))
+    require(dc, "Cannot sample the selected fixture")
+    try:
+        for i, (red, green, blue) in enumerate(win.colors):
+            px = x + width * (1 + 2 * (i & 1)) // 4
+            py = y + height * (1 + 2 * (i >> 1)) // 4
+            require(u.WindowFromPoint(w.POINT(px, py)) == host and winforms(host)
+                    and g.GetPixel(ptr(dc), px, py) == red | green << 8 | blue << 16,
+                    "Missing unshaded synthetic selection quadrant")
+    finally:
+        u.ReleaseDC(ptr(host), ptr(dc))
+
+
+def select(host, sw, sh, before):
+    settle(.3)
+    require(win.stage(PICKER) == host and winforms(host) and bounds(host) == (0, 0, sw, sh)
+            and u.GetWindowLongW(ptr(host), -20) & 8 and not toolbar(host),
+            "Expected an empty topmost WinForms selector covering the display")
+    tray.move(host, sw, sh, x, y)
+    win.focus(host)
+    require(u.WindowFromPoint(w.POINT(x, y)) == host and not u.GetAsyncKeyState(1) & 0x8000,
+            "Picker no longer owns the drag point or left button already down")
+    u.mouse_event(2, 0, 0, 0, 0)
+    try:
+        settle(.1)
+        require(u.GetAsyncKeyState(1) & 0x8000, "Missing left button press")
+        for i in range(1, 13):
+            tray.move(host, sw, sh, x + width*i//12, y + height*i//12)
+    finally:
+        u.mouse_event(4, 0, 0, 0, 0)
+    wait(lambda: toolbar(host), "WinForms selection panel with 18 default buttons")
+    settle(.25)
+    require(win.stage(PICKER) == host and toolbar(host) and u.GetClipboardSequenceNumber() == before,
+            "Mouse-up must retain this selector and toolbar without copying")
+    selection_pixels(host)
+    note("X101 WinForms retained the selection, four source colors and 18 toolbar buttons")
+
+
+def measure(origin, back, host, before, trace, source_events):
+    trace("before tray Esc")
+    require(win.stage(PICKER) == host and winforms(host) and not u.GetAsyncKeyState(0x1b) & 0x8000,
+            "Picker lost focus or Esc already held")
+    require("deactivated" in source_events and "blur" in source_events,
+            "Source never relinquished foreground and keyboard focus")
+    win.press(host, 0x1b)
+
+    # Observe the same six-second return interval as the port. Do not
+    # re-focus a window, move the mouse or send a follow-up key.
+    def observe():
+        trace("after tray Esc")
+        return win.stage(None) and u.GetForegroundWindow() == origin
+
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline and not observe():
+        settle(.025)
+    settle(.3, observe)
+    fg = u.GetForegroundWindow()
+    owner = pid(fg)
+    if fg == origin:
+        role = "source"
+    elif fg == back:
+        role = "cover"
+    elif not owner:
+        role = "none"
+    elif owner == win.process.pid:
+        role = "FlyPin"
+    elif owner == os.getpid():
+        role = "fixture.other"
+    elif owner == pid(u.GetShellWindow()):
+        role = "Explorer"
+    else:
+        role = "external"
+    active, focus = u.GetActiveWindow() == origin, u.GetFocus() == origin
+    closed, changed = win.stage(None), u.GetClipboardSequenceNumber() != before
+    keys = [key for key in source_events if key in ("Esc", "F1", "F6", "Enter")]
+    note(f"RESULT X101 WinForms 1.0.1 foreground={role} sourceActive={active} sourceFocus={focus} "
+         f"pickerClosed={closed} EscSent=1 sourceKeyDown={','.join(keys) or 'none'} clipboardChanged={changed}")
+    require(closed and not changed and not keys,
+            "Esc did not cleanly dismiss the original selector or source received unexpected input")
+    require((role == "source" and active and focus) or (role in ("external", "Explorer") and not active and not focus),
+            "Inconclusive foreground after Esc")
+    note(f"X101 original measurement complete, sourceRestored={role == 'source'}")
+
+
+def scenario(origin, back, sw, sh, route, source_events):
+    tray.topmost_fixture(origin, back, sw, sh)
+    source_events.clear()
+    before = u.GetClipboardSequenceNumber()
+    env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "SystemDrive", "COMSPEC") if key in os.environ}
+    env.update({key: str(tray.session) for key in ("TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA")})
+    env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
+    proc = win.process = sp.Popen([str(EXE)], cwd=EXE.parent, env=env, stdin=sp.DEVNULL,
+                                  stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    try:
+        trace = win.trace(origin, back, before, source_events)
+
+        def idle():
+            require(win.stage(None) and u.GetForegroundWindow() == origin, "WinForms startup disturbed the source")
+
+        slot = wait(lambda: (idle(), notification())[1], "registered WinForms tray callback", 12)
+        settle(.35, idle)
+        trace("resident")
+        area = w.RECT()
+        require(u.SystemParametersInfoW(48, 0, c.byref(area), 0) and area.left == area.top == 0
+                and area.right == sw and y + height + 32 < area.bottom < sh, "Expected a bottom taskbar")
+        for window, pad in ((back, 0), (origin, 32)):
+            require(u.SetWindowPos(ptr(window), None, pad, pad, sw-2*pad, area.bottom-2*pad, 0x14),
+                    "Cannot uncover the taskbar")
+        settle(.25)
+        tray.topmost_fixture(origin, back, sw, sh)
+        host = open_picker(origin, trace, slot)
+        trace("selector")
+        select(host, sw, sh, before)
+        measure(origin, back, host, before, trace, source_events)
+    finally:
+        note("X101 source events=" + (",".join(source_events) or "none"))
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        win.process = None
+
+
+def main():
+    check_build()
+    u.SetProcessDpiAwarenessContext(ptr(-4))
+    win.desktop()
+    sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    require(u.GetSystemMetrics(80) == 1 and sw >= 800 and sh >= 600, "Single interactive monitor required")
+    win.picker_title = PICKER
+    tray.normal_backdrop, tray.normal_source = True, False
+    watchdog = threading.Timer(70, win.abort, args=("X101",))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        win.windows(sw, sh, "topmost-tray", source_case=scenario, normal_backdrop=True)
+    finally:
+        watchdog.cancel()
+
+
+if __name__ == "__main__":
+    main()
