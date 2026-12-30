@@ -159,9 +159,28 @@ internal sealed partial class RegionPicker
 
 internal static partial class MacPointer
 {
-    [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
-    [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, Pair location, uint button);
-    [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint evt, uint field, long value);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern Pair LocalEventPoint(nint window, nint selector, Pair point);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern double EventTime(nint process, nint selector);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern nint MouseEvent(nint cls, nint selector, nuint type, Pair point, nuint flags,
+        double time, nint number, nint context, nint sequence, nint clicks, float pressure);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern nint KeyEvent(nint cls, nint selector, nuint type, Pair point, nuint flags,
+        double time, nint number, nint context, nint characters, nint ignoringModifiers, byte repeat, ushort code);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern void SendWindowEvent(nint window, nint selector, nint evt);
+
+    private static double AppKitTime() => EventTime(Send(objc_getClass("NSProcessInfo"),
+        sel_registerName("processInfo")), sel_registerName("systemUptime"));
+
+    private static void DeliverToPicker(nint window, nint evt)
+    {
+        if (evt == 0 || Send(evt, sel_registerName("window")) != window)
+            throw new IOException("AppKit could not address the selection window");
+        SendWindowEvent(window, sel_registerName("sendEvent:"), evt);
+    }
 
     internal static bool DeliveryAuthorized() =>
         CGPreflightScreenCaptureAccess() != 0 && CGPreflightPostEventAccess() != 0 && CanReadControls();
@@ -191,33 +210,38 @@ internal static partial class MacPointer
         var location = new Pair { X = point.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - point.Y };
         var target = AtPoint(objc_getClass("NSWindow"),
             sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"), location, 0);
-        if (target <= 0 || target != Send(NativeWindow(host), sel_registerName("windowNumber")))
+        var window = NativeWindow(host);
+        if (target <= 0 || target != Send(window, sel_registerName("windowNumber")))
             throw new IOException("Picker does not own target point " + point);
-        var evt = CGEventCreateMouseEvent(0, type, new Pair { X = point.X, Y = point.Y }, 0);
-        if (evt == 0) throw new IOException("Missing mouse event");
-        try
-        {
-            CGEventSetFlags(evt, 0);
-            if (type != 5) CGEventSetIntegerValueField(evt, 1, 1);
-            CGEventPostToPid(Environment.ProcessId, evt);
-        }
-        finally { CFRelease(evt); }
+        // A PID-only CGEvent does not identify an NSWindow. Construct a real
+        // AppKit event for this window's coordinates and address it directly.
+        var local = LocalEventPoint(window, sel_registerName("convertPointFromScreen:"), location);
+        var evt = MouseEvent(objc_getClass("NSEvent"),
+            sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+            type, local, 0, AppKitTime(), target, 0, 0, type == 5 ? 0 : 1, type is 1 or 6 ? 1f : 0f);
+        DeliverToPicker(window, evt);
     }
 
     internal static void DeliveryKey(Window host, bool copy)
     {
         if (!DeliveryTarget(host) || !DeliveryAuthorized())
             throw new IOException("Refused keyboard event outside the foreground picker");
-        foreach (byte down in new byte[] { 1, 0 })
+        nint text = CFStringCreateWithCString(0, copy ? "c" : "\r", 0x08000100);
+        if (text == 0) throw new IOException("Missing key text");
+        try
         {
-            var evt = CGEventCreateKeyboardEvent(0, (ushort)(copy ? 8 : 36), down);
-            if (evt == 0) throw new IOException("Missing keyboard event");
-            try
+            var window = NativeWindow(host);
+            var number = Send(window, sel_registerName("windowNumber"));
+            foreach (nuint type in new nuint[] { 10, 11 })
             {
-                CGEventSetFlags(evt, copy ? 1ul << 20 : 0);
-                CGEventPostToPid(Environment.ProcessId, evt);
+                // Enter and Cmd+C can destroy the window on key-down.
+                if (type == 11 && !DeliveryTarget(host)) break;
+                var evt = KeyEvent(objc_getClass("NSEvent"),
+                    sel_registerName("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+                    type, default, copy ? 1u << 20 : 0, AppKitTime(), number, 0, text, text, 0, (ushort)(copy ? 8 : 36));
+                DeliverToPicker(window, evt);
             }
-            finally { CFRelease(evt); }
         }
+        finally { CFRelease(text); }
     }
 }
