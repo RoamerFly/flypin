@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -257,7 +258,18 @@ public partial class SaveWindow
                 },RoutingStrategies.Tunnel,true);
                 await Task.Delay(320,stop);
                 stage = "picker opening";
-                if (full) Note($"round={round} passive native canBecomeKey={MacPointer.CanKeyPicker(pickerWindow)}");
+                bool returned = false;
+                if (full)
+                {
+                    var tracked = pickerWindow;
+                    bool held = MacPointer.PickerInputWindow(tracked,true) != 0;
+                    Note($"round={round} nonactivating NSPanel holds actual picker view={held}");
+                    if (!held) throw new IOException("Missing nonactivating picker panel");
+                    tracked.Closing += (_,e) =>
+                    {
+                        if (!e.Cancel) returned = MacPointer.PickerViewReturned(tracked);
+                    };
+                }
                 if (picker.MacPassive != full || pickerWindow.ShowActivated == full)
                     throw new IOException("Unexpected picker activation policy");
                 if (!full)
@@ -271,7 +283,7 @@ public partial class SaveWindow
                 if (down != 1 || up != 1 || !picker.MacRetained(box,full))
                     throw new IOException("Drag did not retain exact selection and toolbar");
                 stage = "picker wheel and F6";
-                MacPointer.BeginPickerF6(pickerWindow);
+                MacPointer.BeginPickerF6(pickerWindow,full);
                 int nativeDown, nativeUp, wrong;
                 try { await WheelAndF6(); }
                 finally { MacPointer.endPickerF6(out nativeDown,out nativeUp,out wrong); }
@@ -291,6 +303,7 @@ public partial class SaveWindow
                 Key(copy ? (ushort)36 : (ushort)53);
                 await Wait(() => !capturing && !pickerWindow.IsVisible && !app.Windows.Any(w => w.IsVisible),
                     stage + " closing picker");
+                if (full && !returned) throw new IOException("Picker view did not return to its original window");
                 pickerWindow = null;
                 if (esc != (copy ? 0 : 1) || enter != (copy ? 1 : 0) || f1 + direct != round || frames != round ||
                     copies != (copy ? 1 : 0) || (MacPointer.FocusGeneration() != before) != copy)
@@ -311,7 +324,8 @@ public partial class SaveWindow
                 await Wait(() => State() == baseline,"released input to source");
                 Guard(center);
                 if (capturing || MacPointer.FocusGeneration() != before) throw new IOException("Unexpected follow-up action");
-                Note($"round={round} {(copy ? "Enter 520x240 PNG" : "Esc unchanged clipboard")}, source {baseline.Counts}");
+                Note($"round={round} {(copy ? "Enter 520x240 PNG" : "Esc unchanged clipboard")}, " +
+                    (full ? "NSPanel view returned, " : "") + $"source {baseline.Counts}");
             }
             if (direct != 0)
                 throw new IOException($"PARTIAL focus only, F1 reached source in {direct} round(s), foreground control={control}");
@@ -319,7 +333,7 @@ public partial class SaveWindow
         finally
         {
             string owner = peer.HasExited ? "exited" : State().Counts + " " + MacPointer.MacFocusOwner(peer.Id);
-            Note($"round={round} stage={stage} source {owner}, F1={f1} direct={direct} frames={frames} copies={copies} " +
+            Note($"round={Math.Min(round,2)} stage={stage} source {owner}, F1={f1} direct={direct} frames={frames} copies={copies} " +
                 $"picker active={pickerWindow?.IsActive} down/up={down}/{up} wheel={wheel} F6={f6} Esc={esc} Enter={enter}");
             pendingSelection?.Cancel();
             Selector()?.Close();
@@ -338,16 +352,39 @@ internal static partial class MacPointer
 {
     [DllImport(Obj, EntryPoint="objc_msgSend")]
     private static extern byte CanKey(nint instance,nint selector);
-    internal static bool CanKeyPicker(Window picker) =>
-        CanKey(NativeWindow(picker),sel_registerName("canBecomeKeyWindow")) != 0;
+    internal static nint PickerInputWindow(Window picker,bool full)
+    {
+        if (!full) return NativeWindow(picker);
+        if (picker.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle) return 0;
+        var view = handle.NSView;
+        var original = handle.NSWindow;
+        var actual = Send(view,sel_registerName("window"));
+        var content = Send(actual,sel_registerName("contentView"));
+        // Accept only this exact Avalonia view in this application's visible,
+        // passive panel. A separate covering window cannot satisfy the guard.
+        if (actual == 0 || original == 0 || original == actual || content == 0 ||
+            Send(view,sel_registerName("superview")) != content ||
+            Responds(actual,sel_registerName("isKindOfClass:"),objc_getClass("NSPanel")) == 0 ||
+            (Send(actual,sel_registerName("styleMask")) & (1 << 7)) == 0 ||
+            CanKey(actual,sel_registerName("isVisible")) == 0 || CanKey(original,sel_registerName("isVisible")) != 0 ||
+            CanKey(actual,sel_registerName("isKeyWindow")) != 0 || CanKey(actual,sel_registerName("becomesKeyOnlyIfNeeded")) == 0)
+            return 0;
+        var app = Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
+        return WithObject(app,sel_registerName("windowWithWindowNumber:"),Send(actual,sel_registerName("windowNumber"))) == actual
+            ? actual : 0;
+    }
+    internal static bool PickerViewReturned(Window picker) =>
+        picker.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle handle && handle.NSWindow != 0 &&
+        Send(handle.NSView,sel_registerName("window")) == handle.NSWindow &&
+        Send(handle.NSView,sel_registerName("superview")) == Send(handle.NSWindow,sel_registerName("contentView"));
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacPickerInput.dylib")] private static extern int beginPickerF6(nint window);
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacPickerInput.dylib")] internal static extern void endPickerF6(out int down,out int up,out int wrong);
-    internal static void BeginPickerF6(Window picker)
+    internal static void BeginPickerF6(Window picker,bool full)
     {
-        if (beginPickerF6(NativeWindow(picker)) != 1) throw new IOException("Cannot observe local picker F6 delivery");
+        if (beginPickerF6(PickerInputWindow(picker,full)) != 1) throw new IOException("Cannot observe local picker F6 delivery");
     }
 
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
@@ -382,7 +419,7 @@ internal static partial class MacPointer
             owner.Pid != source || ActiveDisplays() is not [var area] || !area.Contains(point) ||
             MacFocusOwner(source) != (sourceFront ? "source" : "picker-app")) return false;
         var app = Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
-        var window = picker == null ? 0 : NativeWindow(picker);
+        var window = picker == null ? 0 : PickerInputWindow(picker,full);
         // A mouse press can set Avalonia IsActive on a passive window. The
         // source confirms NSApp.isActive and keyWindow on each state update.
         // Retain the independent NSWorkspace, window owner and hit tests here.

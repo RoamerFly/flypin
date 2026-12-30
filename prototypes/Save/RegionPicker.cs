@@ -1058,6 +1058,7 @@ internal sealed partial class RegionPicker : Decorator
         {
             MacPointer.PrepareOverlay(host, picker: true);
             MacPointer.CoverDisplay(host, display);
+            foreground?.ShowMacPicker(display, macSource);
         }
         else if (manual) { Fit(); Avalonia.Threading.Dispatcher.UIThread.Post(Fit); }
         if (!picker.passive)

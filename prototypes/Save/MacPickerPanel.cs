@@ -1,0 +1,115 @@
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Platform;
+
+namespace FlyPin.Desktop;
+
+internal static partial class MacPointer
+{
+    // ShowActivated only controls the first presentation of a normal NSWindow.
+    // AppKit requires a non-activating NSPanel for subsequent mouse clicks.
+    // Leave the Avalonia window, its delegate and its layout container intact.
+    // Only the actual drawing/input view moves between the two content hosts.
+    internal sealed class PickerPanel
+    {
+        private const nuint NonactivatingPanel = 1u << 7;
+        private const nuint Buffered = 2;
+        [DllImport(Obj,EntryPoint="objc_msgSend")]
+        private static extern nint InitPanel(nint instance,nint selector,Bounds rect,nuint style,nuint backing,byte defer);
+        [DllImport(Obj,EntryPoint="objc_msgSend")]
+        private static extern void WithView(nint instance,nint selector,nint view);
+        [DllImport(Obj,EntryPoint="objc_msgSend")]
+        private static extern byte ReadFlag(nint instance,nint selector);
+
+        private readonly FullscreenSource source;
+        private readonly nint original, container, drawing;
+        private nint panel;
+
+        private PickerPanel(FullscreenSource source,nint original,nint container,nint drawing,nint panel)
+        {
+            this.source = source;
+            // Avalonia can release the platform handle before the Closed event.
+            this.original = objc_retain(original);
+            this.container = objc_retain(container);
+            this.drawing = objc_retain(drawing);
+            this.panel = panel;
+        }
+
+        internal bool SourceIsCurrent => FullscreenTarget() == source;
+
+        internal static PickerPanel? Attach(Window host,PixelRect display,FullscreenSource source)
+        {
+            if (host.ShowActivated || host.IsActive || !host.Topmost || FullscreenTarget() != source ||
+                host.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle) return null;
+            var original = handle.NSWindow;
+            var view = handle.NSView;
+            if (original == 0 || view == 0 || Send(view,sel_registerName("window")) != original ||
+                ReadFlag(view,sel_registerName("needsPanelToBecomeKey")) != 0) return null;
+            var container = Send(view,sel_registerName("superview"));
+            if (container == 0 || container != Send(original,sel_registerName("contentView"))) return null;
+
+            var frame = new Bounds {
+                Origin = new Pair { X = display.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - display.Bottom },
+                Size = new Pair { X = display.Width, Y = display.Height }
+            };
+            var panel = InitPanel(Send(objc_getClass("NSPanel"),sel_registerName("alloc")),
+                sel_registerName("initWithContentRect:styleMask:backing:defer:"),frame,NonactivatingPanel,Buffered,0);
+            if (panel == 0) return null;
+            var scope = new PickerPanel(source,original,container,view,panel);
+            bool attached = false;
+            try
+            {
+                SetFlag(panel,sel_registerName("setReleasedWhenClosed:"),0);
+                SetFlag(panel,sel_registerName("setHidesOnDeactivate:"),0);
+                SetFlag(panel,sel_registerName("setBecomesKeyOnlyIfNeeded:"),1);
+                SetFlag(panel,sel_registerName("setAcceptsMouseMovedEvents:"),1);
+                SetFlag(panel,sel_registerName("setMovable:"),0);
+                SetFlag(panel,sel_registerName("setHasShadow:"),0);
+                SetWindowInteger(panel,sel_registerName("setCollectionBehavior:"),Auxiliary | MoveToActive);
+                SetWindowInteger(panel,sel_registerName("setLevel:"),Send(original,sel_registerName("level")));
+                SetFrame(panel,sel_registerName("setFrame:display:"),frame,0);
+                var content = Send(panel,sel_registerName("contentView"));
+                if (content == 0 || !scope.SourceIsCurrent) return null;
+                WithView(content,sel_registerName("addSubview:"),view);
+                if (Send(view,sel_registerName("window")) != panel ||
+                    Send(view,sel_registerName("superview")) != content) return null;
+                SetFlag(view,sel_registerName("setNeedsDisplay:"),1);
+                OrderFront(panel,sel_registerName("orderFrontRegardless"));
+                if (ReadFlag(panel,sel_registerName("isVisible")) == 0) return null;
+                WithView(original,sel_registerName("orderOut:"),0);
+                attached = true;
+                return scope;
+            }
+            finally { if (!attached) scope.Restore(showOriginal:true); }
+        }
+
+        internal void Restore(bool showOriginal)
+        {
+            var current = panel;
+            if (current == 0) return;
+            panel = 0;
+            try
+            {
+                if (Send(drawing,sel_registerName("window")) == current &&
+                    Send(container,sel_registerName("window")) == original)
+                {
+                    WithView(container,sel_registerName("addSubview:"),drawing);
+                    SetFlag(drawing,sel_registerName("setNeedsDisplay:"),1);
+                }
+                // Leaving fullscreen does not grant permission to steal focus.
+                if (showOriginal && Send(drawing,sel_registerName("window")) == original)
+                    OrderFront(original,sel_registerName("orderFrontRegardless"));
+                WithView(current,sel_registerName("orderOut:"),0);
+                OrderFront(current,sel_registerName("close"));
+            }
+            finally
+            {
+                objc_release(current);
+                objc_release(drawing);
+                objc_release(container);
+                objc_release(original);
+            }
+        }
+    }
+}

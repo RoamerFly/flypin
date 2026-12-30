@@ -20,6 +20,7 @@ internal sealed class FullscreenFocus : IDisposable
     private readonly Func<bool>? blockText;
     private readonly Func<bool> fullscreen;
     private readonly DispatcherTimer watcher = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private MacPointer.PickerPanel? panel;
     private bool? state;
     private bool disposed;
     internal bool Passive => state == true;
@@ -47,13 +48,38 @@ internal sealed class FullscreenFocus : IDisposable
     internal void Prepare()
     {
         if (disposed) return;
-        bool passive = fullscreen();
+        bool passive = panel?.SourceIsCurrent ?? fullscreen();
         if (state == passive) return;
         state = passive;
         window.ShowActivated = !passive;
+        if (!passive) ReleasePanel(showOriginal:true);
         NativeState();
         changed(passive);
         Watch();
+    }
+
+    // Attach only after Avalonia has shown the picker and applied the full
+    // display rectangle. A regular window would activate the app on mouse up.
+    internal void ShowMacPicker(PixelRect display, MacPointer.FullscreenSource? source)
+    {
+        if (!OperatingSystem.IsMacOS() || disposed || !Passive || blockText != null ||
+            panel != null || source == null || !window.IsVisible) return;
+        panel = MacPointer.PickerPanel.Attach(window,display,source.Value);
+        if (panel != null) window.Closing += Closing;
+    }
+
+    private void Closing(object? sender,WindowClosingEventArgs e)
+    {
+        if (!e.Cancel) ReleasePanel(showOriginal:false);
+    }
+
+    private void ReleasePanel(bool showOriginal)
+    {
+        if (panel == null) return;
+        window.Closing -= Closing;
+        var active = panel;
+        panel = null;
+        active.Restore(showOriginal && window.IsVisible);
     }
 
     private void Watch()
@@ -90,10 +116,7 @@ internal sealed class FullscreenFocus : IDisposable
                 SetWindowPos(info.Handle,-1,0,0,0,0,0x0013); // no activation, no move or resize
         }
         else if (OperatingSystem.IsMacOS())
-        {
-            if (blockText == null) MacPointer.SetPickerPassive(window,Passive);
             MacPointer.PrepareOverlay(window, picker: blockText == null);
-        }
         else if (OperatingSystem.IsLinux() && info.HandleDescriptor == "XID" && !DesktopCapture.UsesPortal)
             X11Fullscreen.SetInputHint((uint)info.Handle,!Passive);
     }
@@ -111,6 +134,7 @@ internal sealed class FullscreenFocus : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        ReleasePanel(showOriginal:window.IsVisible);
         watcher.Stop();
         watcher.Tick -= Check;
         window.Opened -= Opened;
