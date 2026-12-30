@@ -25,7 +25,8 @@ internal static class MacStatusInput
     internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
     internal static bool Nested => Case == "status-nested";
     internal static bool Pointer => Case is "status-pointer-key" or "status-pointer-menu";
-    internal static bool Scroll => Case is "status-scroll-inside" or "status-scroll-outside";
+    internal static bool ScrollLayout => Case=="status-scroll-layout";
+    internal static bool Scroll => ScrollLayout || Case is "status-scroll-inside" or "status-scroll-outside";
     internal static bool Question => Case is "status-question-web" or "status-question-chat" or "status-question-full";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
     internal static bool Startup => Conflict || Through || Release || Refresh || Nested || Pointer || Scroll || Question || Case is "status-fresh" or "status-legacy";
@@ -178,7 +179,8 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Scroll ? "F06-11" : MacStatusInput.Through ? "F04-15" : MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
+            var feature = MacStatusInput.ScrollLayout ? "F06-03" : MacStatusInput.Scroll ? "F06-11" :
+                MacStatusInput.Through ? "F04-15" : MacStatusInput.Pointer ? "F01-17" : MacStatusInput.Nested ? "F01-33" :
                 MacStatusInput.Refresh ? "F01-18" : MacStatusInput.Release ? "F01-04" :
                 MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
                 MacStatusInput.Startup ? "F10-01" : "F10-05";
@@ -533,7 +535,7 @@ public partial class SaveWindow
                     MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
                 if (MacStatusInput.Scroll)
                 {
-                    stage = "long pointer";
+                    stage = MacStatusInput.ScrollLayout ? "long layout" : "long pointer";
                     await VerifyMacScrollPointer(app,peer,root,window,picker,box,expected,inactive,() => State(),
                         Guard,before,Note,stop);
                     if (editorOpens != 0 || esc != 0 || capturing || source != document || pinEditor != null)

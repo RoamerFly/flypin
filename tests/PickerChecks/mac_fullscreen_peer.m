@@ -34,7 +34,17 @@ static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *c
     if (event.window == self) {
         switch (event.type) {
             case NSEventTypeLeftMouseDown: self.downs++; break;
-            case NSEventTypeLeftMouseUp: self.ups++; break;
+            case NSEventTypeLeftMouseUp:
+                self.ups++;
+                if (self.longPage && [NSProcessInfo.processInfo.environment[@"FLYPIN_CI_STATUS_CASE"]
+                    isEqual:@"status-scroll-layout"]) {
+                    NSPoint p = [self convertPointToScreen:event.locationInWindow];
+                    NSString *seen = [NSString stringWithFormat:@"%d %.0f %.0f",self.ups,
+                        p.x, NSMaxY(NSScreen.mainScreen.frame)-p.y];
+                    if (![seen writeToFile:@"layout-click" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+                        exit(5);
+                }
+                break;
             case NSEventTypeScrollWheel:
                 if (event.scrollingDeltaY != 0) self.scrolls++;
                 if (self.longPage && event.scrollingDeltaY != 0) {

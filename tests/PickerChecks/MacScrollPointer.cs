@@ -29,7 +29,15 @@ public partial class SaveWindow
         // Keep the original screenshot of the private document, including
         // the rows below the drag. Do not build the oracle from later frames.
         using var clean=picker.ScrollReference(expected,60*scale);
-        using var reference=clean.Copy(SKColorType.Bgra8888);
+        // A macOS screenshot can carry a display profile. The exported long
+        // image consists of raw BGRA rows assembled into an untagged bitmap.
+        // Keep the tagged rendering for the Intel colour comparison only.
+        using var tagged=clean.Copy(SKColorType.Bgra8888);
+        using var reference=new SKBitmap(clean.Width,clean.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+        for (int row=0;row<tagged.Height;row++)
+            tagged.GetPixelSpan().Slice(row*tagged.RowBytes,tagged.Width*4)
+                .CopyTo(reference.GetPixelSpan().Slice(row*reference.RowBytes,reference.Width*4));
+        reference.NotifyPixelsChanged();
         var wheelFile=Path.Combine(root,"wheel");
         int keys=0, wheels=0, copies=0;
         Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin 滚动截图");
@@ -87,8 +95,15 @@ public partial class SaveWindow
         await Wait("foreground scroll document",()=>state().Front==1 && MacPointer.MacFocusOwner(peer.Id)=="source");
         await Task.Delay(300,stop);
         var focused=state();
+        if (MacStatusInput.ScrollLayout)
+        {
+            await VerifyMacScrollLayout(app,peer,root,bar,dimensions,box,scale,clean,focused,state,
+                point=>Guard(point),before,note,stop);
+            return;
+        }
         var lengths=new List<int>();
         int changed=0;
+        bool cursorStable=false;
         async Task Wheel(PixelPoint point,bool up,int offset)
         {
             MacPointer.MacFocusMouse(5,point,()=>Guard(point));
@@ -120,9 +135,17 @@ public partial class SaveWindow
                 (first.Y-box.Y+offset)*scale!=expected.Height))
                 throw new IOException("First hotspot must be on the first removed row, with the image straddling it");
             if (point!=last) return;
+            await Task.Delay(140,stop);
+            Guard(point);
+            var again=new byte[raw.Length];
+            cursorStable=statusScrollCursor(point.X,point.Y,scale,icon.Width,icon.Height,again,again.Length)==1 &&
+                raw.AsSpan().SequenceEqual(again);
             using var canvas=new SKCanvas(reference);
             canvas.DrawBitmap(icon,left,top);
             canvas.Flush();
+            using var withProfile=new SKCanvas(tagged);
+            withProfile.DrawBitmap(icon,left,top);
+            withProfile.Flush();
             for (int y=0;y<icon.Height;y++)
             for (int x=0;x<icon.Width;x++)
                 if (reference.GetPixel(left+x,top+y)!=clean.GetPixel(left+x,top+y)) changed++;
@@ -169,15 +192,22 @@ public partial class SaveWindow
             MacPointer.FocusGeneration()!=generation || state().Wheel!=3 || copies!=1 || keys!=1)
             throw new IOException($"Unexpected long image {output?.Width}x{output?.Height}, copies={copies}");
         File.WriteAllBytes(Path.Combine(root,"long.png"),png.AsSpan(0,size));
-        int mismatch=0;
+        int mismatch=0, withTag=0, offStamp=0, maxDelta=0;
         string example="";
         for (int y=0;y<output.Height;y++)
         for (int x=0;x<output.Width;x++)
         {
             var a=output.GetPixel(x,y);
             var b=reference.GetPixel(x,y);
-            if (a!=b && mismatch++==0) example=$"{x},{y} {a} expected {b}";
+            if (a!=tagged.GetPixel(x,y)) withTag++;
+            if (a==b) continue;
+            if (clean.GetPixel(x,y)==b) offStamp++;
+            maxDelta=Math.Max(maxDelta,Math.Max(Math.Abs(a.Red-b.Red),
+                Math.Max(Math.Abs(a.Green-b.Green),Math.Abs(a.Blue-b.Blue))));
+            if (mismatch++==0) example=$"{x},{y} {a} expected {b}";
         }
+        if (inside) note($"scroll display profile={tagged.ColorSpace!=null} sRGB={tagged.ColorSpace?.IsSrgb}, " +
+            $"cursor stable={cursorStable}, mismatch tagged={withTag} raw={mismatch} off-stamp={offStamp} maxDelta={maxDelta}");
         if (mismatch!=0) throw new IOException($"Long capture differs at {mismatch} pixels, first {example}");
         note($"scroll copy button {button}, NSPasteboard all {output.Width*output.Height} pixels exact, " +
             $"changed by endpoint cursor={changed}, no ghost");

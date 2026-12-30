@@ -47,7 +47,7 @@ def main(rid, *requested):
         cases = POINTER_CASES
     if cases == ("status-scroll-pointer",):
         cases = SCROLL_CASES
-    scrolling = set(cases) <= set(SCROLL_CASES)
+    scrolling = set(cases) <= {*SCROLL_CASES, "status-scroll-layout"}
     focus = set(cases) <= set(FOCUS_CASES)
     question = set(cases) <= set(QUESTION_CASES)
     status = (cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",), ("status-nested",),

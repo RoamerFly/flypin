@@ -11,6 +11,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)MacNestedInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacFrozenPointer.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacScrollPointer.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacScrollLayout.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacQuestionInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacThroughInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)BrowserQueueObserver.cs" />
