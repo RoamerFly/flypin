@@ -649,7 +649,11 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'capture-pauses'
+            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh'
+          - rid: osx-arm64
+            runner: macos-15
+            package: false
+            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

@@ -64,8 +64,16 @@ def stage():
     sp.run([*compiler, "-DFLYPIN_MIC_FIXTURE", "-framework", "Foundation", "-framework", "AVFoundation",
             "-framework", "CoreMedia", sources / "mac_microphone.m", "-o", microphone], timeout=90, check=True)
     if "capture-origin-mac-" in os.getenv("MAC_CASES", ""):
-        sp.run([*compiler, "-framework", "Cocoa", Path(__file__).with_name("mac_record_origin.m"),
-                "-o", origin], timeout=90, check=True)
+        build = sp.run([*compiler, "-framework", "AppKit", "-framework", "Foundation", "-framework", "CoreGraphics",
+                        Path(__file__).with_name("mac_record_origin.m"), "-o", origin],
+                       stdout=sp.PIPE, stderr=sp.STDOUT, timeout=90, text=True)
+        if build.returncode:
+            print(build.stdout)
+            lines = build.stdout.replace(str(root)+"/", "").splitlines()
+            details = [line for line in lines if "error:" in line or "undefined" in line.lower() or "ld:" in line]
+            reason = " / ".join(details[:3]+lines[-5:])[:740].replace("%", "%25")
+            print(f"::error title={rid} AppKit origin clang::{reason}")
+            raise SystemExit(build.returncode)
     stamp.write_text(signatures(), encoding="ascii")
     print(f"::notice title={rid} pause inputs::ScreenCaptureKit preflight only, virtual microphone, no camera")
 
