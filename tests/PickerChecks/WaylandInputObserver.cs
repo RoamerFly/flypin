@@ -17,6 +17,8 @@ internal sealed partial class RegionPicker
         {
             var picker = window.Content as RegionPicker ??
                 (window.Content as Grid)?.Children.OfType<RegionPicker>().FirstOrDefault();
+            if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RECORD") == "1")
+                ObserveRecording(window,picker);
             if (picker == null && ObserveRelease)
                 Log($"other-window {window.GetType().Name}");
             picker?.ObserveWayland(window);

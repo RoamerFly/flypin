@@ -15,6 +15,8 @@ without writing a startup shortcut preference to any of the test profiles.
 refresh-* use the same observer and a scrolling GTK source on Weston.
 The isolated portal returns a new frame only after a second interactive
 request. refresh-late sends that response during an explicit cancellation.
+record-* also exercise independent ScreenCast authorization and real private
+PipeWire video. These cases always stop before the recording worker starts.
 """
 import io
 import os
@@ -35,8 +37,9 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
+RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
-                   *QUESTION_SCENARIOS)
+                   *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
 SIZE = (1600, 1000)
@@ -100,6 +103,9 @@ def run_cases():
                 env["FLYPIN_WAYLAND_RELEASE"] = "1"
             if name in REFRESH_SCENARIOS:
                 env["FLYPIN_WAYLAND_REFRESH"] = "1"
+            if name in RECORD_SCENARIOS:
+                import wayland_record_input as recorder
+                recorder.prepare(binary,app,env)
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
@@ -396,6 +402,7 @@ def exercise(name, out, host, win):
     refreshing = name in REFRESH_SCENARIOS
     nested = name in NESTED_SCENARIOS
     question = name in QUESTION_SCENARIOS
+    recording = name in RECORD_SCENARIOS
 
     def mark(message):
         if traced:
@@ -1495,6 +1502,7 @@ def exercise(name, out, host, win):
         assert not list(exports.iterdir()) and set(Path.home().rglob("*.png")) == initial_images, "unexpected export"
         print(f"::notice title=wayland save appearance::first={samples[0]} ready={samples[-1]}")
 
+    cast = []
     try:
         wait(origin.is_active,"GTK focus before startup")
         if traced:
@@ -1520,6 +1528,13 @@ def exercise(name, out, host, win):
         mark(f"tray verified pid={expected_pid}")
         settle(.7)
         assert origin.is_active() and not requested
+        if recording:
+            import wayland_record_input as recorder
+            detail = recorder.run(name,out,bus,root,cast,origin,actions,requested,drag,
+                                  lambda px,py:xd("mousemove",x+px,y+py),xd,key,wait,settle,snap,picker_events)
+            (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
+            print(f"::notice title=wayland {name}::MEASURED {detail}")
+            return
         if question:
             detail = browser.run(name,out,origin,panel,clip,actions,requested,events,released,focus_changes,
                                  lambda px,py:xd("mousemove",x+px,y+py),xd,key,wait,settle,snap,picker_events)
@@ -1583,6 +1598,10 @@ def exercise(name, out, host, win):
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
         failure = snap("failure")
+        if recording:
+            print(f"::error title=wayland {name}::{type(exc).__name__} {str(exc)[:325]} "
+                  f"GTK={origin.is_active()} requests={requested} cast={cast} picker={picker_events()[-12:]}")
+            raise
         if question:
             log = Path("input-events.txt")
             last = log.read_text().splitlines()[-5:] if log.exists() else []
