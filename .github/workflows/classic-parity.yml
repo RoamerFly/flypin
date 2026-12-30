@@ -657,10 +657,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
+          - rid: osx-arm64
+            runner: macos-15
             package: false
-            wayland: 'capture-shared-resize'
+            mac: 'ink-mac-cues'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
