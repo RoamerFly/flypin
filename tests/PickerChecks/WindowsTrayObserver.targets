@@ -2,5 +2,6 @@
   <Import Project="$(MSBuildThisFileDirectory)WindowsInputObserver.targets" />
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)WindowsTrayObserver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)BrowserQueueObserver.cs" />
   </ItemGroup>
 </Project>

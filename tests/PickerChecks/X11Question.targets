@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <Compile Include="$(MSBuildThisFileDirectory)BrowserQueueObserver.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)X11Question.cs" />
+  </ItemGroup>
+</Project>

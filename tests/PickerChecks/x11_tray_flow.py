@@ -16,10 +16,11 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
+question_scenarios = ("question-web", "question-chat", "question-fullscreen")
 picker_scenarios = ("tray-escape", "color-copy", "cursor-125", "cursor-200", "cursor-125-right",
                     "frozen-pointer", "refresh-source", "alt-guides",
                     "startup-conflict", "legacy-conflict", "repeat-launch", "repeat-delay", "tray-switches")
-assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save", *picker_scenarios)
+assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save", *picker_scenarios, *question_scenarios)
 out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
 os.environ.update({k: str(out / "profile" / k) for k in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")})
@@ -795,6 +796,14 @@ try:
             assert values["Status"] == "Active"
             menu = values["Menu"]
             menu_interface = "com.canonical.dbusmenu"
+            if scenario in question_scenarios:
+                import x11_question_input
+                stage = scenario
+                x11_question_input.run(sys.modules[__name__])
+                log_step("PASS")
+                print(f"::notice title=x11 {scenario}::" + "%0A".join(
+                    (out/"checks.txt").read_text(encoding="utf-8").splitlines()))
+                sys.exit(0)
             if scenario in picker_scenarios:
                 stage = scenario
                 test = {"tray-escape":tray_escape, "color-copy":color_copy,

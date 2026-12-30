@@ -160,6 +160,51 @@ jobs:
           name: classic-mac-input-${{ matrix.rid }}
           path: artifacts/parity/${{ matrix.rid }}/
           retention-days: 7
+  x11-question:
+    if: contains(github.event.head_commit.message, '[x11-question]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the X11 application and the offline queue observer
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xclip xauth x11-utils xvfb dbus-daemon wmctrl python3-gi python3-tk python3-pil fonts-noto-cjk
+          command -v google-chrome || command -v google-chrome-stable
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/x11-chat" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11Question.targets"
+      - name: Exercise global F1 from Chrome and the offline transcript
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PENDING: 'question-web question-chat question-fullscreen'
+          FLYPIN_XVFB: '1'
+          XDG_SESSION_TYPE: x11
+        run: |
+          binary="$PWD/artifacts/x11-chat/bin/FlyPin.Save/release"
+          test -x "$binary/FlyPin.Save"
+          mkdir -p artifacts/parity
+          failed=0
+          for scenario in $PENDING; do
+            work=$(mktemp -d "$RUNNER_TEMP/flypin-web.XXXXXXXX")
+            cp -a "$binary/." "$work/"
+            export TRAY_PROGRAM="$work/FlyPin.Save" scenario
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' bash -euc '
+              openbox > artifacts/parity/openbox-"$scenario".log 2>&1 &
+              for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
+              timeout 85s /usr/bin/python3 -Bu tests/PickerChecks/x11_tray_flow.py "$TRAY_PROGRAM" "$scenario"
+            ' || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-x11-question
+          path: artifacts/parity/x11/question-*/checks.txt
+          retention-days: 7
   wayland-input:
     if: contains(github.event.head_commit.message, '[wayland-input]')
     runs-on: ubuntu-24.04
