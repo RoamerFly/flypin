@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using SkiaSharp;
 
 namespace FlyPin.Desktop;
@@ -22,6 +23,9 @@ public partial class SaveWindow
         var second = new SKColor(41,61,204);
         string phase = "arrow button";
         int downs = 0, ups = 0, enter = 0;
+        bool buttonCase = MacStatusInput.Case == "status-refresh-button";
+        int presses = 0, releases = 0;
+        IPointer? heldPointer = null;
         host.AddHandler(KeyDownEvent,(_,e) => {
             if (e.Key == Key.F5) downs++;
             if (e.Key == Key.Enter) enter++;
@@ -44,17 +48,20 @@ public partial class SaveWindow
             await Task.Delay(100,stop);
         }
         // Opacity zero can expose the NSScrollView to mouse hit testing.
-        // Only send keys to the same active FlyPin key window in that state.
-        void Keys()
+        // Only send keys to that same picker. A toolbar gesture ends with
+        // one matching up event at the original captured button location.
+        void VerifyTarget(PixelPoint point)
         {
             stop.ThrowIfCancellationRequested();
             if (peer.HasExited || state() != inactive || !capturing || MacPointer.FocusGeneration() != before ||
                 native == 0 || MacPointer.PickerInputWindow(host,false) != native)
                 throw new IOException("Refresh session changed");
-            if (host.Opacity == 1) guard(center);
-            else if (!picker.MacRefreshing || !MacPointer.RefreshKeyTarget(peer.Id,inactive.Number,host,native,center))
+            if (host.Opacity == 1) guard(point);
+            else if (!inactive.Safe.Contains(point) || !picker.MacRefreshing ||
+                     !MacPointer.RefreshKeyTarget(peer.Id,inactive.Number,host,native,point))
                 throw new IOException("Unsafe transparent picker key target");
         }
+        void Keys() => VerifyTarget(center);
         async Task Scroll(int step)
         {
             Keys();
@@ -102,10 +109,11 @@ public partial class SaveWindow
 
         try
         {
-            var tool = picker.MacArrowButton();
-            await Mouse(5,tool);
-            await Mouse(1,tool);
-            await Mouse(2,tool);
+            var tool = picker.MacToolButton(RegionAction.Arrow);
+            var at = tool.PointToScreen(new Point(tool.Bounds.Width/2,tool.Bounds.Height/2));
+            await Mouse(5,at);
+            await Mouse(1,at);
+            await Mouse(2,at);
             await Wait("select arrow",() => picker.MacArrowSelected);
             phase = "draw arrow";
             var from = new PixelPoint(center.X+156,center.Y);
@@ -127,25 +135,67 @@ public partial class SaveWindow
             {
                 bool cancel = cycle == 1;
                 if (!cancel) await Scroll(2);
-                phase = "press F5";
-                MacPointer.RefreshF5(true,Keys);
+                bool viaButton = buttonCase && !cancel;
+                bool keyHeld = !viaButton;
+                var refresh = picker.MacToolButton(RegionAction.Refresh);
+                var buttonPoint = refresh.PointToScreen(new Point(refresh.Bounds.Width/2,refresh.Bounds.Height/2));
+                if (viaButton)
+                {
+                    phase = "press refresh button";
+                    refresh.AddHandler(PointerPressedEvent,(_,e) => {
+                        if (!e.GetCurrentPoint(refresh).Properties.IsLeftButtonPressed) return;
+                        heldPointer = e.Pointer;
+                        presses++;
+                    },RoutingStrategies.Tunnel,true);
+                    refresh.AddHandler(PointerReleasedEvent,(_,_) => releases++,RoutingStrategies.Tunnel,true);
+                    await Mouse(5,buttonPoint);
+                    MacPointer.MacFocusMouse(1,buttonPoint,() => guard(buttonPoint));
+                }
+                else
+                {
+                    phase = "press F5";
+                    MacPointer.RefreshF5(true,Keys);
+                }
                 try
                 {
-                    await Wait("live underlay",() => downs == cycle && picker.MacRefreshing && host.Opacity == 0);
+                    await Wait("live underlay",() => downs + presses == cycle && picker.MacRefreshing && host.Opacity == 0);
                     await Scroll(cancel ? 1 : 3);
                     phase = "live pixels";
                     await Sample(second,null);
-                    note($"F5 cycle {cycle} held, peer scrolled, new page visible without arrow");
+                    note($"F5 cycle {cycle} {(viaButton ? "refresh button" : "key")} held, peer scrolled, new page visible without arrow");
                     if (cancel)
                     {
+                        if (buttonCase)
+                        {
+                            // Esc arrives after release while the production
+                            // refresh task is pending, never via a test hook.
+                            MacPointer.RefreshF5(false,Keys);
+                            keyHeld = false;
+                            await Wait("F5 up",() => ups == 1);
+                            if (!picker.MacRefreshing || host.Opacity != 0)
+                                throw new IOException("Refresh completed before Esc");
+                        }
                         MacPointer.MacFocusKey(53,Keys);
-                        await Wait("Esc during F5",() => !picker.MacRefreshing && host.Opacity == 1);
+                        await Wait("Esc",() => !picker.MacRefreshing && host.Opacity == 1);
                     }
                 }
-                finally { MacPointer.RefreshF5(false,Keys); }
-                await Wait("release F5",() => ups == cycle && !picker.MacRefreshing && host.Opacity == 1,12);
+                finally
+                {
+                    if (keyHeld) MacPointer.RefreshF5(false,Keys);
+                    if (viaButton) MacPointer.MacFocusMouse(2,buttonPoint,() => {
+                        VerifyTarget(buttonPoint);
+                        if (presses != 1 || releases != 0 || !refresh.IsPressed ||
+                            heldPointer?.Captured is not Visual captured ||
+                            captured != refresh && !captured.GetVisualAncestors().Contains(refresh) ||
+                            refresh.PointToScreen(new Point(refresh.Bounds.Width/2,refresh.Bounds.Height/2)) != buttonPoint)
+                            throw new IOException("No matching captured refresh button");
+                    });
+                }
+                await Wait("release",() => ups + releases == cycle && !picker.MacRefreshing && host.Opacity == 1,12);
                 await Task.Delay(350,stop);
-                phase = cancel ? "abandoned frame" : "accepted frame";
+                phase = buttonCase
+                    ? cancel ? "Esc after F5 key-up" : "refresh button accepted frame"
+                    : cancel ? "abandoned frame" : "accepted frame";
                 var (frame,retained) = picker.MacRefreshState(expected);
                 var color = frame.GetPixel(expected.X+60,expected.Y+60);
                 if (ReferenceEquals(original,frame) != cancel || !ReferenceEquals(mark,retained) ||
@@ -166,14 +216,15 @@ public partial class SaveWindow
             if (size <= 0) throw new IOException($"No stable native image, stage={size}");
             using var result = SKBitmap.Decode(png.AsSpan(0,size));
             if (result == null || result.Width != expected.Width || result.Height != expected.Height ||
-                downs != 2 || ups != 2 || enter != 1 || state() != returned || MacPointer.FocusGeneration() != generation)
+                downs != (buttonCase ? 1 : 2) || downs != ups || presses != (buttonCase ? 1 : 0) || releases != presses ||
+                enter != 1 || state() != returned || MacPointer.FocusGeneration() != generation)
                 throw new IOException("Unexpected copy dimensions, input count or focus");
             CheckBand(result,second,ink);
-            note($"F5 down/up=2/2, Enter returned to source, NSPasteboard {expected.Size} new pixels and original arrow");
+            note($"F5 down/up={downs}/{ups}, button={presses}/{releases}, Enter returned to source, NSPasteboard {expected.Size} new pixels and original arrow");
         }
         catch (Exception error)
         {
-            throw new IOException($"F5 {phase}, down/up={downs}/{ups}, opacity={host.Opacity}, " +
+            throw new IOException($"F5 {phase}, down/up={downs}/{ups}, button={presses}/{releases}, opacity={host.Opacity}, " +
                 $"busy={picker.MacRefreshing}, {error.Message}",error);
         }
     }
@@ -183,12 +234,12 @@ internal sealed partial class RegionPicker
 {
     internal bool MacRefreshing => frameControls?.Busy == true;
     internal bool MacArrowSelected => inkMode && ink?.Tool == PinTool.Arrow;
-    internal PixelPoint MacArrowButton()
+    internal Button MacToolButton(RegionAction action)
     {
-        if (!toolButtons.TryGetValue(RegionAction.Arrow,out var button) || !button.IsEffectivelyVisible ||
+        if (!toolButtons.TryGetValue(action,out var button) || !button.IsEffectivelyVisible ||
             !button.IsEffectivelyEnabled || button.Bounds.Width <= 0 || button.Bounds.Height <= 0)
-            throw new IOException("No arrow toolbar button");
-        return button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
+            throw new IOException("No toolbar button for " + action);
+        return button;
     }
     internal (SKBitmap,PinMark) MacRefreshState(PixelRect expected)
     {

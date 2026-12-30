@@ -197,7 +197,10 @@ jobs:
         include:
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'status-refresh'
+            pending: 'status-refresh-button'
+          - rid: osx-arm64
+            runner: macos-26
+            pending: 'status-refresh status-refresh-button'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

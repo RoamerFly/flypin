@@ -80,7 +80,8 @@ int main(int argc, char **argv) {
         BOOL full = leave || [name isEqual:@"fullscreen"];
         BOOL conflict = [name isEqual:@"status-conflict"];
         BOOL status = conflict || [name isEqual:@"status-click"];
-        BOOL refresh = status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-refresh"];
+        BOOL refresh = status && ([env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-refresh"] ||
+                                  [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-refresh-button"]);
         if (!full && !status && ![name isEqual:@"maximized"]) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

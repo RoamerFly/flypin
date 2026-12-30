@@ -21,7 +21,7 @@ internal static class MacStatusInput
     internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
     internal static bool Conflict => Case == "status-conflict";
     internal static bool Copy => Case == "status-copy";
-    internal static bool Refresh => Case == "status-refresh";
+    internal static bool Refresh => Case is "status-refresh" or "status-refresh-button";
     internal static bool Release => Case is "status-release-fresh" or "status-release-legacy" or "status-release-candidate";
     internal static bool Startup => Conflict || Release || Refresh || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
