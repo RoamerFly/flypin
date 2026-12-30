@@ -34,7 +34,8 @@ from windows_classic_input import (u, g, k, ptr, require, note, wait, settle, st
                                    pid, picker_title, x, y, width, height)
 os.environ["RUNNER_TEMP"] = str(root)
 win.log = proof / "checks.txt"
-normal_backdrop = sys.argv[1:2] == ["--normal-backdrop"]
+normal_source = sys.argv[1:2] == ["--normal-popups"]
+normal_backdrop = normal_source or sys.argv[1:2] == ["--normal-backdrop"]
 
 
 def state(depth=0, since=0, **expected):
@@ -1035,9 +1036,10 @@ def handoff(origin, back, before, app, env, source_events=None):
 
 
 def topmost_fixture(origin, back, sw, sh):
-    # X72 has two topmost popups. In the control, only the document is topmost.
+    # X72 has two topmost popups. The two controls remove that flag
+    # first from the cover alone, then from both windows.
     cover = 0x08000000 | 0x80 | (0 if normal_backdrop else 8)
-    for hwnd, expected in ((origin, 8), (back, cover)):
+    for hwnd, expected in ((origin, 0 if normal_source else 8), (back, cover)):
         style = u.GetWindowLongW(ptr(hwnd), -16)
         extended = u.GetWindowLongW(ptr(hwnd), -20)
         require(pid(hwnd) == os.getpid() and style & 0x80000000 and not style & 0x00c00000
@@ -1050,7 +1052,7 @@ def topmost_fixture(origin, back, sw, sh):
     dpi = u.GetDpiForWindow(ptr(origin))
     require(context and dpi > 0, "Source window DPI unavailable")
     pmv2 = bool(u.AreDpiAwarenessContextsEqual(ptr(context), ptr(-4)))
-    note(f"X72 source topmost popup, topmost cover={not normal_backdrop}, display={sw}x{sh} dpi={dpi} PMv2={pmv2}")
+    note(f"X72 popup topmost source={not normal_source}, topmost cover={not normal_backdrop}, display={sw}x{sh} dpi={dpi} PMv2={pmv2}")
 
 
 def run_resident(origin, back, sw, sh, route, release_f1, source_events):
@@ -1182,7 +1184,7 @@ def main():
             "Fresh self-contained tray observer build required")
     routes = sys.argv[2:] if normal_backdrop else sys.argv[1:] or ["nested", "fresh", "legacy"]
     require(not normal_backdrop or routes and set(routes) <= {"topmost-handoff", "topmost-tray"},
-            "Backdrop comparison needs a topmost popup")
+            "Expected a borderless popup comparison")
     require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy", "handoff",
                             "maximized", "fullscreen", "topmost-handoff", "topmost-tray"} and
             len(routes) == len(set(routes)), "Unknown route")
@@ -1199,7 +1201,8 @@ def main():
         watchdog.start()
         try:
             observed = route in ("maximized", "fullscreen", "topmost-handoff", "topmost-tray")
-            win.windows(sw, sh, route, source_case=scenario if observed else None, normal_backdrop=normal_backdrop)
+            win.windows(sw, sh, route, source_case=scenario if observed else None,
+                        normal_backdrop=normal_backdrop, normal_source=normal_source)
         except Exception as error:
             failed.append(route)
             note(f"FAIL {route} {error}")
