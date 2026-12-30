@@ -66,6 +66,7 @@ public partial class QuestionWindow
             if (!IsVisible || Transcript.Bounds.Height<20 || Draft.Bounds.Width<20) return true;
             bool cancelled=Status.Text?.StartsWith("未添加截图")==true;
             var state=$"client active={IsActive} top={Topmost} cancelled={cancelled} " +
+                $"copied={Status.Text?.StartsWith("已复制截图")==true} failed={Status.Text?.StartsWith("截图未完成")==true} " +
                 $"view={PointInWindow(Transcript)} box={PointInWindow(Draft)}";
             if (prior!=state) Log(state);
             prior=state;

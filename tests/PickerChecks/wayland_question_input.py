@@ -260,19 +260,35 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
              f"draft={chat()['focused']} picker={opened[0]}")
         snap("returned-"+str(i))
 
-    if name=="question-copy":
+    if name.startswith("question-copy"):
         import io
         from PIL import Image
         before,start,chat_at = select(1)
-        key("ctrl+c")
+        held = name=="question-copy-hold"
+        if held or name=="question-copy-weston":
+            xd("keydown","Control_L","keydown","c")
+            try:
+                settle(.12)
+                xd("keyup","c")
+                if held:
+                    wait(lambda:"closed" in picker()[start:],"Ctrl held after releasing C",2)
+                    note("closed while Ctrl still held")
+                else:
+                    settle(.035)
+            finally:
+                xd("keyup","Control_L")
+        else:
+            key("ctrl+c")
         wait(lambda:picker()[start:].count("closed")==1 and page_active() and
-             chat(queued=0,draft="same",valid=True,selecting=False) and
-             clip.wait_is_image_available(),"explicit copy with visible conversation")
+             chat(queued=0,draft="same",valid=True,selecting=False),"explicit copy returned to page")
         settle(.45)
         assert actions==["CreateSession","BindShortcuts","F1"] and requested==[True]
-        assert picker()[start:].count("down C")==1,picker()[start:]
+        assert picker()[start:].count("down C")==picker()[start:].count("up C")==1,picker()[start:]
         assert picker()[start:].count("press")==picker()[start:].count("release")==1
         assert chat(queued=0,draft="same",valid=True,selecting=False) and page()==before
+        targets = clip.wait_for_targets()[1] or []
+        note(f"{name} status={client()} GTK targets={[a.name() for a in targets]}")
+        wait(lambda:client(copied=True) and clip.wait_is_image_available(),"GTK image/png")
         pixels = clip.wait_for_image()
         assert pixels,"GTK did not receive a copied image"
         actual = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
@@ -284,7 +300,8 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         result = ("F08-14 Ctrl+C GTK 43200 exact pixels, queued=0 draft retained, private F1 and Screenshot; "
                   f"WebKit down/up={events}/{released}")
         note(result)
-        assert set(events)==set(released)=={"F1"},("shortcut leaked to WebKit",events,released)
+        assert set(events)=={"F1"} and "F1" in released and set(released)<=(
+            {"F1","Control_L"} if held else {"F1"}),("shortcut leaked to WebKit",events,released)
         assert not any(s.startswith(("chat-down ","chat-up ")) for s in lines()[chat_at:])
         return result
 

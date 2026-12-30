@@ -33,7 +33,8 @@ RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
 NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer","nested-away")
 REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
                      "refresh-missing", "refresh-focus", "refresh-late")
-QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-overlap","question-fullscreen")
+QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
+                      "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
@@ -44,6 +45,8 @@ SOURCE = (56,74,98)
 
 
 def compositor_for(name):
+    if name.startswith("question-copy"):
+        return "weston" if name in ("question-copy-weston","question-copy-hold") else "mutter"
     if name in FOCUS_SCENARIOS:
         backend = os.getenv("FLYPIN_FOCUS_COMPOSITOR","weston" if name in REFRESH_SCENARIOS else "mutter")
         assert backend in ("mutter","weston"), backend
@@ -1503,6 +1506,11 @@ def exercise(name, out, host, win):
         elif name in THROUGH_SCENARIOS:
             with (out/"flypin.log").open("wb") as output:
                 app = sp.Popen(["./FlyPin.Save"],stdout=output,stderr=sp.STDOUT)
+        elif name=="question-copy-gnome":
+            # Select the application's GNOME clipboard bridge. This remains
+            # standalone nested Mutter with a private bus, not GNOME Shell.
+            assert Path("/usr/bin/wl-copy").is_file() and "DISPLAY" not in os.environ
+            app = sp.Popen(["./FlyPin.Save"],env=dict(os.environ,XDG_CURRENT_DESKTOP="GNOME"))
         else:
             app = sp.Popen(["./FlyPin.Save"])
         wait(lambda:registrations,"Wayland tray registration",14)
