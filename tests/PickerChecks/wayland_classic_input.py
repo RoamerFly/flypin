@@ -15,7 +15,9 @@ import tempfile
 import time
 
 
-SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel", "alt-guides")
+PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
+SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
+             "alt-guides", "alt-export", *PIN_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
@@ -83,6 +85,45 @@ def seat(name, out):
         if weston.poll() is None:
             weston.terminate()
             weston.wait(timeout=6)
+
+
+def set_uri_clipboard(files):
+    # GTK3's gtk_clipboard_set_with_data is not introspectable in PyGObject.
+    # Use that GTK API directly so the source offers a real text/uri-list,
+    # without also offering the paths as plain text.
+    import ctypes as ct
+
+    class Entry(ct.Structure):
+        _fields_ = [("target",ct.c_char_p), ("flags",ct.c_uint), ("info",ct.c_uint)]
+
+    pointer = ct.c_void_p
+    supply_type = ct.CFUNCTYPE(None,pointer,pointer,ct.c_uint,pointer)
+    clear_type = ct.CFUNCTYPE(None,pointer,pointer)
+    gtk = ct.CDLL("libgtk-3.so.0")
+    gtk.gdk_atom_intern.argtypes = [ct.c_char_p,ct.c_int]
+    gtk.gdk_atom_intern.restype = pointer
+    gtk.gtk_clipboard_get.argtypes = [pointer]
+    gtk.gtk_clipboard_get.restype = pointer
+    gtk.gtk_clipboard_set_with_data.argtypes = [pointer,ct.POINTER(Entry),ct.c_uint,supply_type,clear_type,pointer]
+    gtk.gtk_clipboard_set_with_data.restype = ct.c_int
+    gtk.gtk_selection_data_set_uris.argtypes = [pointer,ct.POINTER(ct.c_char_p)]
+    gtk.gtk_selection_data_set_uris.restype = ct.c_int
+    uris = (ct.c_char_p*(len(files)+1))(*(p.as_uri().encode() for p in files),None)
+    responses = []
+
+    @supply_type
+    def supply(clipboard, selection, info, data):
+        responses.append(gtk.gtk_selection_data_set_uris(selection,uris))
+
+    @clear_type
+    def cleared(clipboard,data):
+        pass
+
+    target = Entry(b"text/uri-list",0,0)
+    clipboard = gtk.gtk_clipboard_get(gtk.gdk_atom_intern(b"CLIPBOARD",0))
+    assert clipboard and gtk.gtk_clipboard_set_with_data(clipboard,ct.byref(target),1,supply,cleared,None)
+    # GTK may call these functions until the selection changes or the client exits.
+    return supply,cleared,responses
 
 
 def exercise(name, out, host, win):
@@ -163,6 +204,7 @@ def exercise(name, out, host, win):
     origin.connect("key-press-event",lambda _,e: events.append(Gdk.keyval_name(e.keyval)))
     origin.show_all()
     clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    clipboard_owner = []
     app = None
 
     def snap(label=None):
@@ -235,6 +277,80 @@ def exercise(name, out, host, win):
                 assert frame.getpixel(p) == reference.getpixel(p), (p,frame.getpixel(p))
             assert frame.getpixel((1180,315)) != SOURCE, "missing shade"
 
+    def check_pin():
+        import json
+        from gi.repository import GdkPixbuf
+        kind = name.removeprefix("pin-")
+        inputs = Path.home()/"inputs"
+        inputs.mkdir()
+        png, doc = inputs/"半透明 样图.png", inputs/"说明.txt"
+        card = inputs/"样例 目录"
+        files = {"file":[png],"multi":[png,doc],"folder":[card]}.get(kind)
+        text = {"text":"FlyPin 清单\n第二行","color":"#147FC2"}.get(kind)
+        if kind in ("alpha","file","multi"):
+            expected = Image.new("RGBA",(130,90),(16,112,192,255))
+            expected.putpixel((0,0),(0,0,0,0))
+            expected.putpixel((70,55),(128,64,32,128))
+            expected.save(png)
+        # Give the Wayland selection owner a current keyboard input serial.
+        key("F6")
+        wait(lambda:events==["F6"],"GTK keyboard before clipboard offer")
+        if kind == "alpha":
+            clip.set_image(GdkPixbuf.Pixbuf.new_from_file(str(png)))
+            assert clip.wait_is_image_available()
+        elif files:
+            if kind == "multi":
+                doc.write_text("FlyPin",encoding="utf-8")
+            elif kind == "folder":
+                card.mkdir()
+            clipboard_owner.append(set_uri_clipboard(files))
+            assert list(clip.wait_for_uris() or []) == [p.as_uri() for p in files], "GTK URI offer"
+        else:
+            clip.set_text(text,-1)
+            assert clip.wait_for_text() == text
+        settle(.25)
+        assert origin.is_active(), "GTK must own keyboard focus when setting clipboard"
+        data, = call(uid,path,"org.freedesktop.DBus.Properties","GetAll",V("(s)",(sni,)))
+        menu = data["Menu"]
+        iface = "com.canonical.dbusmenu"
+
+        def entries():
+            _, layout = call(uid,menu,iface,"GetLayout",V("(iias)",(0,-1,["label","toggle-state","visible"])))
+            return layout[2]
+
+        command, = [i for i,p,_ in entries() if p.get("label","").startswith("贴出剪贴板内容")]
+        store = Path("env/data/auto-pins")
+        assert not list(store.glob("*.json")), "unexpected pin before paste"
+        call(uid,menu,iface,"Event",V("(isvu)",(command,"clicked",V("s",""),0)))
+        wait(lambda:list(store.glob("*.json")),name+" committed session",14)
+        settle(.6)
+        assert not requested and not origin.is_active()
+        snap("pin")
+        owner, = list(store.glob("*.json"))
+        pin_lists = [children for _,p,children in entries() if p.get("label")=="当前贴图（1）"]
+        assert len(pin_lists)==1 and len(pin_lists[0])==1, ("expected a single pin entry",pin_lists)
+        _,properties,_ = pin_lists[0][0]
+        title = properties.get("label","")
+        assert properties.get("visible",True) and properties.get("toggle-state")==1, properties
+        if kind in ("alpha","file"):
+            assert title == "贴图 1 · 130 × 90", title
+            with Image.open(owner.with_suffix(".png")) as stored:
+                actual = stored.convert("RGBA")
+            assert actual.size==expected.size and actual.tobytes()==expected.tobytes(), (
+                actual.size,actual.getpixel((0,0)),actual.getpixel((70,55)))
+            actual.save(out/"pin-rgba.png")
+        elif files:
+            assert title == "文件贴图", title
+            paths = json.loads(owner.with_suffix(".files").read_bytes())
+            assert paths == list(map(str,files)), paths
+        else:
+            assert title == ("文字贴图" if kind=="text" else "颜色贴图 · "+text), title
+            assert owner.with_suffix(".text").read_text(encoding="utf-8") == text
+        if files:
+            responses = clipboard_owner[-1][-1]
+            assert len(responses)>=2 and all(responses), ("GTK URI transfer",responses)
+        return f"F04-29 GTK {kind} → {title}, visible pin, content and session verified"
+
     def check_alt_guides(phase):
         # Keep the pointer off the toolbar. At (850,404) the 113px lens
         # samples solid gold, while its 11px centre border is theme mint.
@@ -270,7 +386,8 @@ def exercise(name, out, host, win):
                 assert all(frame.getpixel(p)==mint for p in ((929,339),(924,334),(924,344))), "11x lens"
             return counts
 
-        for mode in ("release","switch"):
+        modes = ("switch",) if name=="alt-export" else ("release","switch")
+        for mode in modes:
             other = None
             xd("keydown","Alt_L")
             try:
@@ -293,9 +410,15 @@ def exercise(name, out, host, win):
                     assert other.is_active(), "lost GTK focus before Alt release"
             finally:
                 xd("keyup","Alt_L")
-                if other is not None:
-                    settle(.15)
-                    other.destroy()
+            if other is not None:
+                settle(.15)
+                if phase=="after":
+                    # Dismissing a client on Weston does not promise focus
+                    # returns to the fullscreen picker. Explicitly switch back
+                    # with a single click inside the selection, without moving.
+                    xd("click",1)
+                    wait(lambda:not other.is_active(),phase+" return to selection")
+                other.destroy()
             settle(.3)
             observe(mode+"-cleared",False)
             assert not origin.is_active(), (phase,mode,"picker lost focus")
@@ -340,6 +463,11 @@ def exercise(name, out, host, win):
         assert call(dbus,"/org/freedesktop/DBus",dbus,"GetConnectionUnixProcessID",V("(s)",(uid,))) == (app.pid,)
         settle(.7)
         assert origin.is_active() and not requested
+        if name in PIN_SCENARIOS:
+            detail = check_pin()
+            (out/"checks.txt").write_text(detail+"\nPASS\n",encoding="utf-8")
+            print(f"::notice title=wayland {name}::PASS {detail}")
+            return
         if name == "color-copy":
             for step,(command,text) in enumerate((("c","#384A62"),("shift+c","rgb(56, 74, 98)")),1):
                 open_picker(step)
@@ -357,7 +485,7 @@ def exercise(name, out, host, win):
             if name == "save-cancel":
                 check_save_cancel()
             else:
-                if name == "alt-guides":
+                if name in ("alt-guides","alt-export"):
                     check_alt_guides("after")
                     key("ctrl+c")
                 elif name != "direct":
@@ -379,18 +507,28 @@ def exercise(name, out, host, win):
                   "copy":"F01-25 Ctrl+C, GTK 840x330 all pixels",
                   "enter":"F01-25 Enter, GTK 840x330 all pixels",
                   "alt-guides":"F01-15 Alt release and GTK focus switch before and after drag, GTK 277200 clean pixels",
+                  "alt-export":"F01-15 return after Alt switch, Ctrl+C, GTK 277200 clean pixels",
                   "save-cancel":"Ctrl+S preview and button, Escape, no PNG or clipboard changes"}[name]
         detail += ", original GTK focus and F6 restored, private portal and tray"
         (out/"checks.txt").write_text(detail+"\nPASS\n",encoding="utf-8")
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
+        failure = snap("failure")
+        if name in ("alt-guides","alt-export"):
+            archives = len(list(Path("env/data/history").glob("*.flypin")))
+            print(f"::notice title=wayland Alt failure::archives={archives} selector={failure.getpixel((367,297))} GTK={origin.is_active()}")
+        if name in PIN_SCENARIOS:
+            transfers = clipboard_owner[-1][-1] if clipboard_owner else []
+            parts = [p.suffix for p in Path("env/data/auto-pins").glob("*")]
+            print(f"::notice title=wayland {name} failure::URI transfers={transfers} files={parts} GTK={origin.is_active()}")
         print(f"::error title=wayland {name}::{str(exc)[:350]}")
-        snap("failure")
         raise
     finally:
         if app is not None and app.poll() is None:
             app.terminate()
             app.wait(timeout=5)
+        if clipboard_owner:
+            clip.clear()
         origin.destroy()
 
 

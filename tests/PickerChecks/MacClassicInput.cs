@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.Reflection;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -100,10 +103,159 @@ public partial class SaveWindow
         {
             if (name is "hex" or "rgb" or "alt")
                 await RegionPicker.MacSample(app, this, name, stop);
+            else if (name is "tray-sync" or "tray-pause") await MacTraySwitches(name, stop);
             else if (name == "translation") await MacTranslationCopy(stop);
             else await MacPaste(name, stop);
         }
         finally { foreach (var pin in pins.ToArray()) pin.ExitSession(false); }
+    }
+
+    // No event injection. Only hold private test chords in this hosted VM.
+    // Refuse to run against an existing profile or an installed application.
+    private async Task MacTraySwitches(string name, CancellationToken stop)
+    {
+        string workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? "";
+        if (!Path.IsPathFullyQualified(workspace) ||
+            Root != Path.Combine(workspace, "artifacts", "parity", System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, "mac-" + name) ||
+            Portable.Data != Path.Combine(Root, "env", "data") || bindings.Count != 0 || canReactivate ||
+            capturing || portalKeys != null || shortcutProfileRead)
+            throw new IOException("Fresh hosted Mac workbench required");
+        string[] profile = ["Ctrl+Shift+Alt+F17", "", "Ctrl+Shift+Alt+F18", "", "", ""];
+        var expected = ShortcutProfile.Parse(profile);
+        string Data(string file) => Path.Combine(Portable.Data, file);
+        ShortcutProfile.Write(Portable.Data, profile);
+        File.WriteAllText(Data("global-f1"), "1");
+        File.WriteAllText(Data("pause-fullscreen"), "0");
+        bool Bound() => registered.Count == 2 && expected.All(pair =>
+            registered.ContainsKey(pair.Key) && bindings[pair.Key] == pair.Value);
+        int presses = 0;
+        interceptShortcut = _ => { presses++; return true; };
+        bindShortcut = (owner, key, callback) =>
+        {
+            if (!expected.ContainsKey(key) || key.Mods != 7 || key.Key is not ("F17" or "F18"))
+                throw new IOException("Unexpected test chord");
+            return GlobalShortcut.Bind(owner, key, callback);
+        };
+        try
+        {
+            SetupShortcut(true, false);
+            var menu = BuildClassicTrayMenu();
+            NativeMenuItem Item(string label) => menu.Items.OfType<NativeMenuItem>().Single(i => i.Header == label);
+            var off = Item("禁用全局快捷键");
+            var pause = Item("全屏时暂停快捷键");
+            RefreshTrayShortcuts();
+            Check(Bound() && !off.IsChecked && !pause.IsChecked && !IsVisible,
+                "F10-08 Carbon registered both private chords on hidden workbench " + (shortcutError ?? ""));
+            if (name == "tray-sync")
+            {
+                ClickMacTray(off);
+                await InkUndoCase.Until(() => off.IsChecked && registered.Count == 0, "Disable via tray", stop);
+                ClickMacTray(pause);
+                await InkUndoCase.Until(() => pause.IsChecked, "Pause via tray", stop);
+                Check(!IsVisible && File.ReadAllText(Data("global-f1")) == "0" &&
+                    File.ReadAllText(Data("pause-fullscreen")) == "1", "F10-08 tray saved both switches while hidden");
+                await MacTraySettings(off, pause, Bound, stop);
+                Check(Bound() && File.ReadAllText(Data("global-f1")) == "1" &&
+                    File.ReadAllText(Data("pause-fullscreen")) == "0", "F10-08 both settings survived Cancel and reopen");
+            }
+            else
+            {
+                string access = MacPointer.TrayTestAccess();
+                Console.WriteLine($"::notice title=Mac test process preflight::{access}");
+                await MacClassicInput.AppKit("tray-window", "fixture", stop, async () =>
+                {
+                    int pid = int.Parse(File.ReadAllText(Path.Combine(Root, "active")));
+                    ClickMacTray(pause);
+                    await InkUndoCase.Until(() => pause.IsChecked && fullscreenTimer.IsEnabled, "Pause timer", stop);
+                    Check(Bound() && !ShouldPause, "F10-08 ordinary foreground AppKit window keeps registrations");
+                    var saved = registered.Values.ToArray();
+                    File.WriteAllText(Path.Combine(Root, "cover"), "cover");
+                    await InkUndoCase.Until(() => MacPointer.FullscreenTarget()?.Process == pid && registered.Count == 0,
+                        "External AppKit fullscreen did not release both Carbon registrations", stop);
+                    using (var first = GlobalShortcut.Bind(this, expected.Keys.First(), () => { }))
+                    using (var second = GlobalShortcut.Bind(this, expected.Keys.Last(), () => { }))
+                        Check(ShouldPause && !off.IsChecked && GlobalF1.IsChecked == true && !IsVisible &&
+                            File.ReadAllText(Data("global-f1")) == "1",
+                            "F10-08 both chords can be reclaimed while only the external window covers the display");
+                    File.WriteAllText(Path.Combine(Root, "restore"), "restore");
+                    await InkUndoCase.Until(() => File.Exists(Path.Combine(Root, "restored")) && Bound(),
+                        "Carbon registration did not resume after leaving fullscreen", stop);
+                    Check(!registered.Values.Intersect(saved).Any() && !ShouldPause && pause.IsChecked && !IsVisible &&
+                        File.ReadAllText(Data("pause-fullscreen")) == "1",
+                        "F10-08 same frontmost client restored to ordinary size, both chords re-registered automatically");
+                });
+            }
+            Check(!IsVisible && !capturing && presses == 0 && ShortcutProfile.Read(Portable.Data).SequenceEqual(profile),
+                "F10-08 no input dispatched, workbench hidden and private profile unchanged");
+            Console.WriteLine($"::notice title=Mac F10-08 {name}::Carbon={registered.Count} hidden={!IsVisible} dispatches={presses}");
+        }
+        finally
+        {
+            fullscreenTimer.Stop();
+            ReleaseBindings();
+            interceptShortcut = null;
+            bindShortcut = GlobalShortcut.Bind;
+        }
+    }
+
+    private static void ClickMacTray(NativeMenuItem item)
+    {
+        if (!item.IsEnabled || !item.IsVisible) throw new IOException("Unavailable tray command " + item.Header);
+        typeof(NativeMenuItem).GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
+            .Single(m => m.Name.EndsWith(".RaiseClicked", StringComparison.Ordinal)).Invoke(item, null);
+    }
+
+    private async Task MacTraySettings(NativeMenuItem off, NativeMenuItem pause, Func<bool> bound, CancellationToken stop)
+    {
+        const string global = "启用全局快捷键", full = "全屏应用前台时暂停", other = "用普通打开方式打开图片时也直接贴图";
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        foreach (bool reopen in new[] { false, true })
+        {
+            var view = new ClassicPreferences();
+            new PreferenceEditor(this, view).OpenMacTrayDraft();
+            var dialog = ShowSettingsDialog(view, this);
+            try
+            {
+                await InkUndoCase.Until(() => editTrayShortcut != null && view.IsVisible, "System settings", stop);
+                ToggleButton Read(string label) => view.Rows.GetVisualDescendants().OfType<ToggleButton>()
+                    .Single(t => AutomationProperties.GetName(t) == label);
+                void Page(string label) => Click(view.Navigation.Children.OfType<Button>().Single(b => Equals(b.Content, label)));
+                Check(Read(global).IsChecked == reopen && Read(full).IsChecked == !reopen && Read(other).IsChecked == false,
+                    "F10-08 system settings match tray without an unrelated draft, reopen=" + reopen);
+                if (!reopen)
+                {
+                    Read(other).IsChecked = true;
+                    Click(Read(other));
+                    ClickMacTray(off);
+                    await InkUndoCase.Until(() => bound() && !off.IsChecked && Read(global).IsChecked == true,
+                        "Tray changes while on System page", stop);
+                    Page("快捷键与动作");
+                    ClickMacTray(pause);
+                    await InkUndoCase.Until(() => !pause.IsChecked && Read(full + "快捷键").IsChecked == false,
+                        "Tray changes while on Shortcuts page", stop);
+                    await Snap(view, "shortcut-switch");
+                    Page("系统");
+                    Check(Read(global).IsChecked == true && Read(full).IsChecked == false && Read(other).IsChecked == true,
+                        "F10-08 both pages reflect the tray without losing unrelated draft edits");
+                }
+                Click(view.DismissButton);
+                Check(!await dialog.WaitAsync(stop) && editTrayShortcut == null && CaptureDialog == null,
+                    "F10-08 settings dismissed without applying changes");
+            }
+            finally { if (view.IsVisible) view.Close(false); }
+        }
+    }
+
+    private sealed partial class PreferenceEditor
+    {
+        internal void OpenMacTrayDraft()
+        {
+            // Do not inspect login items, file associations or unrelated settings.
+            unavailable["privacy"] = unavailable["menu"] = unavailable["documents"] = unavailable["login"] = "isolated";
+            OpenDraft(new PreferenceDraft { Global = host.GlobalF1.IsChecked == true,
+                Pause = host.PauseFullscreen.IsChecked == true, Keys = ShortcutProfile.Read(Portable.Data),
+                OpenPins = OpenAsPins.Read(Portable.Data), Quick = QuickOptions.Defaults with { Folder = Root } }, "系统");
+        }
     }
 
     internal async Task MacGuideCopy(SKBitmap frame, PixelRect area, PixelRect crop, CancellationToken stop)
@@ -251,6 +403,12 @@ public partial class SaveWindow
             pasted.Pixels.SequenceEqual(view.Pixels) && pasted.Pixels.Distinct().Take(2).Count() == 2,
             "F08-02 right-click produced image only, identical to visible translation pixels");
     }
+}
+
+internal static partial class MacPointer
+{
+    internal static string TrayTestAccess() =>
+        $"screen={CGPreflightScreenCaptureAccess()} post={CGPreflightPostEventAccess()} accessibility={CanReadControls()}";
 }
 
 internal sealed partial class PinWindow

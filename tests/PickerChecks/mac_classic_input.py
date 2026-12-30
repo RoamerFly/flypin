@@ -8,7 +8,8 @@ import tempfile
 import time
 
 
-CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation")
+CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation",
+         "tray-sync", "tray-pause")
 
 
 def main(rid, *requested):

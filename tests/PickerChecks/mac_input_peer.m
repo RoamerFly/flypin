@@ -4,6 +4,58 @@
 #import <dispatch/dispatch.h>
 #import <unistd.h>
 
+// Only resize our own normal-level window. A borderless window avoids
+// changing Spaces or hiding the system menu bar during the fullscreen test.
+@interface FlyPinTraySource : NSWindow
+@end
+@implementation FlyPinTraySource
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
+@end
+
+static int trayWindow(void) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSRect screen = NSScreen.mainScreen.frame;
+    NSRect ordinary = NSIntegralRect(NSMakeRect(NSMidX(screen) - 160, NSMidY(screen) - 90, 320, 180));
+    FlyPinTraySource *window = [[FlyPinTraySource alloc] initWithContentRect:ordinary
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    window.title = @"FlyPin tray test source";
+    window.hasShadow = NO;
+    window.backgroundColor = NSColor.systemTealColor;
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:16];
+    __block int phase = 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    });
+    [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+        if (end.timeIntervalSinceNow <= 0) exit(8);
+        NSFileManager *files = NSFileManager.defaultManager;
+        if ([files fileExistsAtPath:@"return"]) exit(phase == 3 ? 0 : 9);
+        BOOL front = NSApp.isActive && window.isKeyWindow &&
+            NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid();
+        if (!front && phase != 0) exit(10);
+        if (!front) return;
+        if (phase == 0) {
+            NSString *pid = [NSString stringWithFormat:@"%d", getpid()];
+            if (![pid writeToFile:@"active" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(9);
+            phase = 1;
+        } else if (phase == 1 && [files fileExistsAtPath:@"cover"]) {
+            [window setFrame:screen display:YES];
+            phase = 2;
+        } else if (phase == 2 && [files fileExistsAtPath:@"restore"]) {
+            [window setFrame:ordinary display:YES];
+            if (!NSEqualRects(window.frame, ordinary)) exit(11);
+            if (![@"active" writeToFile:@"restored" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(9);
+            phase = 3;
+        }
+    }];
+    [NSApp run];
+    return 9;
+}
+
 static int focusWindow(void) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -34,6 +86,7 @@ int main(int argc, char **argv) {
         NSString *op = [NSString stringWithUTF8String:argv[1]];
         NSString *value = [NSString stringWithUTF8String:argv[2]];
         if ([op isEqual:@"focus"]) return focusWindow();
+        if ([op isEqual:@"tray-window"]) return trayWindow();
         NSPasteboard *board = [NSPasteboard generalPasteboard];
         if ([op isEqual:@"read-text"]) {
             NSString *text = [board stringForType:NSPasteboardTypeString];
