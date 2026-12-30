@@ -136,7 +136,7 @@ public partial class SaveWindow
         var box = new PixelRect(safe.X + 104,safe.Y + 60,520,240);
         var center = new PixelPoint(box.X + 260,box.Y + 120);
         Window? pickerWindow = null;
-        int f1 = 0, frames = 0, copies = 0, round = 0;
+        int f1 = 0, direct = 0, frames = 0, copies = 0, round = 0;
         int down = 0, up = 0, wheel = 0, f6 = 0, esc = 0, enter = 0;
         string stage = "calibration";
         void Guard(PixelPoint point)
@@ -187,6 +187,15 @@ public partial class SaveWindow
             baseline = baseline with { Down=1, Up=1, Wheel=1, F6=1 };
             await Wait(() => State() == baseline,"independent click, wheel, F6");
             Note($"CGEvent calibration received by independent AppKit source, screen={screen} safe={safe} {baseline.Counts}");
+            stage = "foreground F1 control";
+            Key(122);
+            var recipient = Path.Combine(root,"f1-calibration");
+            await Wait(() => File.Exists(recipient),"foreground Carbon control or raw F1");
+            string control = File.ReadAllText(recipient);
+            if (control == "window") baseline = baseline with { F1=1 };
+            if (control is not ("Carbon" or "window") || State() != baseline)
+                throw new IOException("Inconsistent F1 calibration");
+            Note($"independent foreground F1 recipient={control}, native flags=0x{MacPointer.F1Flags:X}, control unregistered");
             testCaptureSource = (area,token) =>
             {
                 token.ThrowIfCancellationRequested();
@@ -205,17 +214,34 @@ public partial class SaveWindow
             };
             using var shortcut = GlobalShortcut.Register(this, () =>
             {
-                if (++f1 == round && !capturing && !peer.HasExited &&
+                if (++f1 + direct == round && !capturing && !peer.HasExited &&
                     MacPointer.SafeMacTarget(peer.Id,baseline.Number,full,null,center))
                     ActivateDesktop(DesktopAction.Capture);
             });
+            await Task.Delay(450,stop);
             for (round = 1; round <= 2; round++)
             {
                 stage = "F1";
                 Key(122);
-                await Wait(() => f1 == round && frames == round && Selector() is { } window &&
+                await Wait(() => f1 + direct == round || State().F1 > baseline.F1,"FlyPin Carbon or independent raw F1");
+                if (State().F1 > baseline.F1)
+                {
+                    // A raw F1 arriving at the verified source is a failure.
+                    // Still measure picker focus separately, never certify F1.
+                    await Task.Delay(950,stop);
+                    Guard(center);
+                    var raw = baseline with { F1=baseline.F1+1 };
+                    if (State() != raw || f1 + direct != round - 1 || frames != round - 1 ||
+                        capturing || app.Windows.Any(w => w.IsVisible) || MacPointer.FocusGeneration() != before)
+                        throw new IOException("Unexpected or late F1 event, refused direct activation");
+                    baseline = raw;
+                    direct++;
+                    Note($"round={round} F1 FAILED raw source delivery, FlyPin callback absent, direct ActivateDesktop for focus only");
+                    ActivateDesktop(DesktopAction.Capture);
+                }
+                await Wait(() => f1 + direct == round && frames == round && Selector() is { } window &&
                     window.GetVisualDescendants().OfType<RegionPicker>().Any(p => p.Bounds.Width >= 900),
-                    "F1, synthetic frame and picker");
+                    "synthetic frame and picker");
                 pickerWindow = Selector()!;
                 var picker = pickerWindow.GetVisualDescendants().OfType<RegionPicker>().Single();
                 down = up = wheel = f6 = esc = enter = 0;
@@ -246,7 +272,7 @@ public partial class SaveWindow
                     baseline with { Front=0, Lost=baseline.Lost+1 };
                 if (State() != expected || wheel != 1 || f6 != (full ? 0 : 1) || !picker.MacRetained(box,full) ||
                     MacPointer.FocusGeneration() != before) throw new IOException("Unexpected wheel or F6 owner");
-                Note($"round={round} F1={f1} frame={frames} passive={full} drag={box} toolbar visible, " +
+                Note($"round={round} F1={f1} direct={direct} frame={frames} passive={full} drag={box} toolbar visible, " +
                     $"picker wheel={wheel} F6={f6}, source {State().Counts}");
                 bool copy = full && round == 2;
                 stage = copy ? "Enter" : "Esc";
@@ -254,7 +280,7 @@ public partial class SaveWindow
                 await Wait(() => !capturing && !pickerWindow.IsVisible && !app.Windows.Any(w => w.IsVisible),
                     stage + " closing picker");
                 pickerWindow = null;
-                if (esc != (copy ? 0 : 1) || enter != (copy ? 1 : 0) || f1 != round || frames != round ||
+                if (esc != (copy ? 0 : 1) || enter != (copy ? 1 : 0) || f1 + direct != round || frames != round ||
                     copies != (copy ? 1 : 0) || (MacPointer.FocusGeneration() != before) != copy)
                     throw new IOException("Picker command delivery or clipboard mismatch");
                 before = MacPointer.FocusGeneration();
@@ -275,11 +301,13 @@ public partial class SaveWindow
                 if (capturing || MacPointer.FocusGeneration() != before) throw new IOException("Unexpected follow-up action");
                 Note($"round={round} {(copy ? "Enter 520x240 PNG" : "Esc unchanged clipboard")}, source {baseline.Counts}");
             }
+            if (direct != 0)
+                throw new IOException($"PARTIAL focus only, F1 reached source in {direct} round(s), foreground control={control}");
         }
         finally
         {
             string owner = peer.HasExited ? "exited" : State().Counts + " " + MacPointer.MacFocusOwner(peer.Id);
-            Note($"round={round} stage={stage} source {owner}, F1={f1} frames={frames} copies={copies} " +
+            Note($"round={round} stage={stage} source {owner}, F1={f1} direct={direct} frames={frames} copies={copies} " +
                 $"picker active={pickerWindow?.IsActive} down/up={down}/{up} wheel={wheel} F6={f6} Esc={esc} Enter={enter}");
             pendingSelection?.Cancel();
             Selector()?.Close();
@@ -299,6 +327,7 @@ internal static partial class MacPointer
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
     [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, Pair point, uint button);
     [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint evt, uint field, long value);
+    [DllImport(CG)] private static extern ulong CGEventGetFlags(nint evt);
     [DllImport(CG)] private static extern void CGEventPost(uint tap, nint evt);
 
     internal static void RequireMacInput()
@@ -343,12 +372,21 @@ internal static partial class MacPointer
         return expectedWindow > 0 && target == expectedWindow;
     }
 
-    private static void PostChecked(nint evt, Action guard)
+    internal static ulong F1Flags { get; private set; }
+
+    private static void PostChecked(nint evt, Action guard, ushort key = 0)
     {
         if (evt == 0) throw new IOException("CGEvent creation failed");
         try
         {
-            CGEventSetFlags(evt,0);
+            if (key == 0) CGEventSetFlags(evt,0);
+            else
+            {
+                // Same unmodified CGEventCreateKeyboardEvent as ShortcutChecks.TestKey.
+                var flags = CGEventGetFlags(evt);
+                if ((flags & 0x1F0000) != 0) throw new IOException("Unexpected keyboard modifiers");
+                if (key == 122) F1Flags = flags;
+            }
             guard();
             CGEventPost(0,evt);
         }
@@ -358,8 +396,8 @@ internal static partial class MacPointer
     internal static void MacFocusKey(ushort code,Action guard)
     {
         if (code is not (122 or 97 or 53 or 36)) throw new IOException("Unsupported key");
-        PostChecked(CGEventCreateKeyboardEvent(0,code,1),guard);
-        PostChecked(CGEventCreateKeyboardEvent(0,code,0),guard);
+        PostChecked(CGEventCreateKeyboardEvent(0,code,1),guard,code);
+        PostChecked(CGEventCreateKeyboardEvent(0,code,0),guard,code);
     }
 
     internal static void MacFocusMouse(uint type,PixelPoint point,Action guard)

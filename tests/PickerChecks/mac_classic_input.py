@@ -61,10 +61,11 @@ def main(rid, *requested):
             delivery = work / "SelectionDelivery.cs"
             delivery.write_text("#define CLASSIC_NATIVE\n" + source, encoding="utf-8")
             options.append(f"-p:MacFixtureDelivery={delivery}")
+        peer_options = ["-framework", "Carbon"] if focus else []
         build("AppKit", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
                          "-framework", "AppKit", "-framework", "Foundation",
                          "-framework", "CoreGraphics", "-framework", "QuartzCore", "-framework", "ScreenCaptureKit",
-                         f"tests/PickerChecks/{peer_source}", "-o", peer], timeout=120)
+                         *peer_options, f"tests/PickerChecks/{peer_source}", "-o", peer], timeout=120)
         build("FlyPin", ["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "--artifacts-path", work / "checks",
                          "-c", "Release", "-p:NuGetAudit=false",
                          f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/{targets}", *options],

@@ -1,7 +1,19 @@
 // Observe only events sent to our own window. No global monitors or changes
 // to Spaces, system preferences, permissions, menu bar or dock visibility.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <unistd.h>
+
+// The calibration binding exists only in this independent foreground app.
+// Remove it before FlyPin registers F1 in the background.
+static int controlF1;
+static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *context) {
+    EventHotKeyID key;
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(key),
+        NULL, &key) != noErr || key.signature != 'FCal' || key.id != 1) return eventNotHandledErr;
+    controlF1++;
+    return noErr;
+}
 
 @interface FocusSource : NSWindow
 @property int downs, ups, scrolls, f6, escapes, enters, f1, losses;
@@ -62,6 +74,13 @@ int main(int argc, char **argv) {
         window.title = @"FlyPin focus source";
         window.hasShadow = NO;
         window.backgroundColor = NSColor.systemTealColor;
+        EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
+        EventHotKeyID control = { 'FCal', 1 };
+        EventHandlerRef handler;
+        EventHotKeyRef hotkey;
+        if (InstallApplicationEventHandler(observeControl, 1, &spec, NULL, &handler) != noErr ||
+            RegisterEventHotKey(kVK_F1, 0, control, GetApplicationEventTarget(), 0, &hotkey) != noErr) return 6;
+        __block BOOL calibrating = YES;
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];
@@ -85,6 +104,14 @@ int main(int argc, char **argv) {
                 window.f6, window.escapes, window.enters, window.f1, ceil(NSMinX(area)),
                 ceil(NSMaxY(display) - NSMaxY(area)), floor(NSMaxX(area)), floor(NSMaxY(display) - NSMinY(area))];
             if (![state writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(5);
+            if (calibrating && (controlF1 || window.f1)) {
+                if (controlF1 + window.f1 != 1 || UnregisterEventHotKey(hotkey) != noErr ||
+                    RemoveEventHandler(handler) != noErr) exit(7);
+                calibrating = NO;
+                NSString *recipient = controlF1 ? @"Carbon" : @"window";
+                if (![recipient writeToFile:@"f1-calibration" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+                    exit(5);
+            }
         }];
         [NSApp run];
         return 9;
