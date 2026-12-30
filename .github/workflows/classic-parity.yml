@@ -37,7 +37,11 @@ jobs:
         if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
         run: |
-          dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsInputObserver.targets" -o "$env:RUNNER_TEMP/flypin-input-publish"
+          if ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
+            dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/windows_explorer.targets" -o "$env:RUNNER_TEMP/flypin-explorer-publish"
+          } else {
+            dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsInputObserver.targets" -o "$env:RUNNER_TEMP/flypin-input-publish"
+          }
       - name: Run the selected isolated Windows input check
         if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
@@ -45,7 +49,9 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          if ("${{ contains(github.event.head_commit.message, '[scale-125]') }}" -eq 'true') {
+          if ("${{ contains(github.event.head_commit.message, '[explorer]') }}" -eq 'true') {
+            python -I -B -X utf8 tests/PickerChecks/windows_explorer.py
+          } elseif ("${{ contains(github.event.head_commit.message, '[scale-125]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_scale_125.py
           } elseif ("${{ contains(github.event.head_commit.message, '[dpi]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_dpi_arrow.py
