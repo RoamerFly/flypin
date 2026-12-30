@@ -29,7 +29,7 @@ def rect(hwnd):
     return bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top
 
 
-def verify(ffmpeg, movie, width, height):
+def verify(ffmpeg, movie, width, height, layout=None):
     # Keep raw pixels in memory. Only aggregate metrics leave this runner.
     result=sp.run([str(ffmpeg),"-nostdin","-hide_banner","-protocol_whitelist","file","-i",str(movie),
                    "-map","0:v:0","-an","-frames:v","128","-fps_mode","passthrough",
@@ -56,12 +56,20 @@ def verify(ffmpeg, movie, width, height):
         if not order or order[-1]!=phase:
             order.append(phase)
         counts[phase]+=1
-    note(f"F09-09 H264 {width}x{height} frames={n} first/paused/second={counts} "
+    case="F09-15" if layout else "F09-09"
+    note(f"{case} H264 {width}x{height} frames={n} first/paused/second={counts} "
          f"checked {n*width*height} pixels, max RGB error={worst}")
-    require(order==[0,2] and min(counts[0],counts[2])>=6, "Missing or unordered real segments")
+    if layout:
+        require(counts[0]==layout.first_frames and not layout.session.exists(),
+                "First segment changed at export or session not released")
+    if layout and not layout.resume:
+        require(order==[0] and counts[0]>=6, "Unexpected extra frames after layout loss")
+    else:
+        require(order==[0,2] and min(counts[0],counts[2])>=6, "Missing or unordered real segments")
 
 
-def run(mode):
+def run(mode,layout=None):
+    case="F09-15" if layout else "F09-09"
     full=mode=="full"
     target=screen if full else tile
     x,y,width,height=target
@@ -176,7 +184,7 @@ def run(mode):
                     f"Unexpected controller at {rect(hwnd)} expected {expected}")
             return hwnd,buttons
         hwnd,buttons=wait(check,"paused controller" if paused else "live controller",22)
-        note(f"F09-09 {mode} {' '.join(row('state')[1:])} "+
+        note(f"{case} {mode} {' '.join(row('state')[1:])} "+
              (f"topmost {rect(hwnd)} {buttons[2]}" if buttons else "native controller hidden"))
         return hwnd,buttons
 
@@ -186,7 +194,32 @@ def run(mode):
             return
         guard()
         if u.GetForegroundWindow()!=source:
-            tap(source,(120,80))
+            # Hiding the last window can leave the shell active. Only
+            # activate our own opaque page, never the recorder or shell.
+            point=(120,80)
+            def owned_hit():
+                guard()
+                require(not u.IsWindowVisible(ptr(bar)) and u.WindowFromPoint(w.POINT(*point))==source,
+                        "Expected hidden controller and hit on full-screen fixture")
+            owned_hit()
+            u.SetForegroundWindow(ptr(source))
+            settle(.1,owned_hit)
+            if u.GetForegroundWindow()!=source:
+                # Foreground locking may reject programmatic activation.
+                # Rely on an actual click only if no window holds capture.
+                class Gui(c.Structure):
+                    _fields_=[("size",w.DWORD),("flags",w.DWORD),("active",ptr),("focus",ptr),("capture",ptr),
+                              ("menu",ptr),("move",ptr),("caret",ptr),("rect",w.RECT)]
+                require(u.SetCursorPos(*point),"Cannot reach owned source")
+                settle(.12,owned_hit)
+                info=Gui(size=c.sizeof(Gui))
+                require(u.GetGUIThreadInfo(0,c.byref(info)) and not (info.capture or info.menu or info.move)
+                        and not any(u.GetAsyncKeyState(k)&0x8000 for k in (1,2,4)), "Unexpected input capture")
+                owned_hit()
+                u.mouse_event(2,0,0,0,0)
+                u.mouse_event(4,0,0,0,0)
+            wait(lambda: u.GetForegroundWindow()==source,"controlled full-screen page active")
+            owned_hit()
         focus(source)
         press(source,0x77)  # genuine system F8 via the production hotkey
 
@@ -238,22 +271,28 @@ def run(mode):
                                  u.GetForegroundWindow()==h),None),"recording options",16)
         choices=wait(lambda: row("options") if "ready=True" in row("options") and "-" not in row("options")
                      else None,"normal silent mode")
-        note(f"F09-09 {mode} {target} {' '.join(row('hint'))}")
+        note(f"{case} {mode} {target} {' '.join(row('hint'))}")
         since=len(events())
         tap(dialog,position(choices[0]),arm=True)
         bar,buttons=state(False,since,1)
-        since=len(events())
-        pause(bar,buttons)
-        same,buttons=state(True,since,1)
-        require(same==bar,"Pause replaced HWND")
-        paint(1)
-        settle(.38,guard)
-        paint(2)
-        since=len(events())
-        tap(bar,position(buttons[0]))
-        same,buttons=state(False,since,2)
-        require(same==bar,"Resume replaced HWND")
-        settle(.55,guard)
+        if layout:
+            buttons=layout.interrupt(app,bar,guard,paint)
+        else:
+            since=len(events())
+            pause(bar,buttons)
+            same,buttons=state(True,since,1)
+            require(same==bar,"Pause replaced HWND")
+            paint(1)
+            settle(.38,guard)
+            paint(2)
+        if not layout or layout.resume:
+            since=len(events())
+            tap(bar,position(buttons[0]))
+            same,buttons=state(False,since,2)
+            require(same==bar,"Resume replaced HWND")
+            settle(.55,guard)
+            if layout:
+                layout.check_resumed()
         if full:
             since=len(events())
             pause(bar,buttons)
@@ -263,10 +302,10 @@ def run(mode):
         wait(lambda: row("editing")==["opened"],"actual video editor",20)
         wait(lambda: row("complete")==["saved","f8=False"] and row("export")==["True"],"export",35)
         require(not row("failure") and list(output.iterdir())==[movie],"Unexpected editor failure or output")
-        verify(app/"env/bin/ffmpeg.exe",movie,width,height)
-        note(f"F09-09 {mode} same native window, two segments, {checks} coverage checks")
+        verify(app/"env/bin/ffmpeg.exe",movie,width,height,layout)
+        note(f"{case} {mode} same native window, {checks} coverage checks")
         require(f"notice={full}" in choices,"Incorrect F8 hint in options")
-        note(f"PASS F09-09 {mode} no controller or pause in movie")
+        note(f"PASS {case} {mode} no controller or pause in movie")
     finally:
         if process:
             if process.poll() is None:
@@ -280,9 +319,7 @@ def run(mode):
             g.DeleteObject(ptr(brush))
 
 
-def main():
-    modes=sys.argv[1:]
-    require(modes and set(modes)<={"standard","full"} and len(modes)==len(set(modes)), "Choose standard/full")
+def check_host():
     require(win.exe.resolve(strict=True)==win.exe and not (win.publish/"env/data").exists() and
             (win.publish/"env/recorder/FlyPin.Recording.exe").is_file(),"Fresh Windows publish required")
     with (win.publish/"env/bin/ffmpeg.exe").open("rb") as f:
@@ -291,6 +328,12 @@ def main():
     u.SetProcessDpiAwarenessContext(ptr(-4))
     desktop()
     require(tuple(u.GetSystemMetrics(i) for i in (0,1,80))==(1024,768,1),"Expected single 1024x768 host")
+
+
+def main():
+    modes=sys.argv[1:]
+    require(modes and set(modes)<={"standard","full"} and len(modes)==len(set(modes)), "Choose standard/full")
+    check_host()
     failed=[]
     for mode in modes:
         watchdog=threading.Timer(145,win.abort,args=(mode,))

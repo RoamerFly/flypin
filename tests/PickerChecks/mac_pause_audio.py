@@ -48,8 +48,16 @@ def stage():
     compiler = ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=13.0"]
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         source_ci = Path(folder) / "mac_capture.m"
-        source_ci.write_text(source.replace(gate, "!CGPreflightScreenCaptureAccess()"), encoding="utf-8")
-        sp.run([*compiler, "-framework", "Cocoa", "-framework", "CoreMedia", "-framework", "CoreGraphics",
+        source = source.replace(gate, "!CGPreflightScreenCaptureAccess()")
+        probe = []
+        if "capture-pauses" in os.getenv("MAC_CASES", ""):
+            output = "sendBytes((const uint8_t *)block, sizeof(block));"
+            if source.count(output) != 1:
+                raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
+            source = source.replace(output, "probeCut(block, bytes/2, self.stopping);\n    " + output)
+            probe = ["-include", str(Path(__file__).with_name("mac_pause_probe.h"))]
+        source_ci.write_text(source, encoding="utf-8")
+        sp.run([*compiler, *probe, "-framework", "Cocoa", "-framework", "CoreMedia", "-framework", "CoreGraphics",
                 "-framework", "CoreVideo", "-framework", "ScreenCaptureKit", source_ci, "-o", capture],
                timeout=90, check=True)
     # This build omits the AVFoundation access request and hardware capture.
@@ -76,14 +84,17 @@ def inspect(output, mode):
     samples = array("h", pcm)
     if abs(len(samples)-4000*sum(segments)) >= 2400:
         raise RuntimeError(f"Audio duration {len(samples)} samples vs {segments} frames")
-    gaps = []
+    gaps, offsets = [], []
     for cut in (segments[0], sum(segments[:2])):
         gap = longest = 0
+        at = None
         for start in range(cut*4000-4800, cut*4000+4800, 240):
             peak = max(map(abs, samples[start:start+240]))
             gap = gap+5 if peak < 400 else 0
-            longest = max(longest, gap)
+            if gap > longest:
+                longest, at = gap, (start-cut*4000)//48+5-gap
         gaps.append(longest)
+        offsets.append(at)
     levels = []
     for hz in (800, 1200):
         reference = [cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)]
@@ -95,6 +106,9 @@ def inspect(output, mode):
     report = (f"F09-10 mode {mode}, {segments} frames, 48 kHz {len(samples)} samples, "
               f"system 800 / virtual mic 1200 Hz {levels}, quiet ms {gaps}")
     report += " / " + (output / "pulse.txt").read_text().strip().replace("\n", " / ")
+    report += f" / starts at ms {offsets}"
+    if (output / "input.txt").is_file():
+        report += (output / "input.txt").read_text()[:200]
     (output / "sound.txt").write_text(report)
     if max(gaps)>10 or any((low<1000 if mode & bit else high>=300) for bit,(low,high) in zip((1,2), levels)):
         raise RuntimeError(report)
@@ -118,6 +132,7 @@ def run():
     if is_origin:
         env["FLYPIN_CI_MAC_ORIGIN"] = "native"
         raise SystemExit(sp.run(sys.argv[1:], env=env, timeout=42, stdin=sp.DEVNULL).returncode)
+    env["FLYPIN_CUT_TRACE"] = str(output / "input.txt")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         tone = Path(folder) / "input.wav"
         with wave.open(str(tone), "wb") as sound:

@@ -255,6 +255,7 @@ public partial class SaveWindow
                 int lead=Array.FindIndex(samples,s=>Math.Abs((int)s)>=400);
                 int end=Array.FindLastIndex(samples,s=>Math.Abs((int)s)>=400);
                 string detail=$"F09-10 id={expected} quiet samples {lead}/{samples.Length-end-1}";
+                if (mac) detail+=MacPauseScreen.CutMetrics(samples);
                 Check(lead>=0,detail);
                 File.AppendAllText(Path.Combine(Root,"pulse.txt"),detail+"\n");
             }

@@ -55,6 +55,17 @@ internal sealed class MacPauseScreen : IDisposable
     internal bool SystemRoute(ComboBox output) => !output.IsEnabled && output.ItemCount==1 &&
         output.SelectedItem?.ToString()=="由屏幕共享提供";
 
+    internal static string CutMetrics(short[] samples)
+    {
+        int quiet=0,longest=0,first=0;
+        for (int i=0;i<samples.Length;i++)
+        {
+            quiet=Math.Abs((int)samples[i])<400 ? quiet+1 : 0;
+            if (quiet>longest) { longest=quiet; first=i+1-quiet; }
+        }
+        return longest<480 ? " no gap" : $" gap {first}+{longest}/{samples.Length}";
+    }
+
     private bool Visible() => window.IsVisible && window.PointToScreen(default)==desktop.Position &&
         PixelSize.FromSize(window.ClientSize,1)==desktop.Size && MacPointer.MacPauseOwns(window,desktop);
 

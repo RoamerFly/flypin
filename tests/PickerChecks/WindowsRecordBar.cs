@@ -14,7 +14,7 @@ public partial class SaveWindow
     static SaveWindow()
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full") ||
+        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full" or "layout-stop" or "layout-resume") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
@@ -94,6 +94,13 @@ public partial class SaveWindow
                     Emit("state",$"{hwnd} {state} shown={bar.IsVisible} f8={board.recordingPause!=null}");
                     if (bar.IsVisible)
                     {
+                        if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
+                        {
+                            string Available(string id)=>Element<Button>(bar,id) is { IsEffectivelyVisible:true } b
+                                ? $"{b.Content}={b.IsEffectivelyEnabled}" : "-";
+                            var screen=bar.Screens.Primary?.Bounds;
+                            Emit("layout",$"{screen?.Width}x{screen?.Height} {Available("pause")} {Available("restart")} {Available("stop")}");
+                        }
                         var buttons=bar.GetVisualDescendants().OfType<Button>()
                             .Where(b=>b.Content is string && PointOf(b)!="-").ToArray();
                         string Action(string id)=>PointOf(buttons.SingleOrDefault(b=>b.Name==id));
