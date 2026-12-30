@@ -17,14 +17,20 @@ internal sealed partial class RegionPicker
         {
             var picker = window.Content as RegionPicker ??
                 (window.Content as Grid)?.Children.OfType<RegionPicker>().FirstOrDefault();
+            if (picker == null && ObserveRelease)
+                Log($"other-window {window.GetType().Name}");
             picker?.ObserveWayland(window);
         }, RoutingStrategies.Direct | RoutingStrategies.Bubble);
     }
 
+    private static bool ObserveRelease =>
+        Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RELEASE") == "1";
+
+    private static void Log(string message) => File.AppendAllText(
+        Path.Combine(AppContext.BaseDirectory, "wayland-input.txt"), message + "\n");
+
     private void ObserveWayland(Window host)
     {
-        void Log(string message) => File.AppendAllText(
-            Path.Combine(AppContext.BaseDirectory, "wayland-input.txt"), message + "\n");
         var backend = host.PlatformImpl?.GetType().Assembly.GetName().Name;
         Log($"open {backend} passive={passive}");
         host.Activated += (_, _) => Log("active");
@@ -44,6 +50,11 @@ internal sealed partial class RegionPicker
                 Child is not { IsVisible: true, Bounds.Width: > 0, Bounds.Height: > 0 }) return;
             reported = box;
             Log($"toolbar {box.X},{box.Y},{box.Width},{box.Height}");
+            if (ObserveRelease)
+                Log($"profile release={toolbarOnRelease} text={toolbar.TextButtons} " +
+                    $"first={toolbar.Items[0].Action} items={toolbar.Items.Length} " +
+                    $"ask={toolButtons.ContainsKey(RegionAction.Ask)} " +
+                    $"edit={toolButtons.ContainsKey(RegionAction.Edit)} save={toolButtons.ContainsKey(RegionAction.Save)}");
         };
     }
 }

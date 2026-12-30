@@ -10,6 +10,8 @@ Only the private GTK window's own F1 release triggers the test portal, which
 returns an actual Xvfb frame of the nested desktop. No system key grab is used.
 FLYPIN_FOCUS_ONLY=finish limits checks to Enter, clipboard and wheel delivery.
 FLYPIN_FOCUS_COMPOSITOR=weston selects Weston instead of the default Mutter.
+release-fresh, release-legacy and release-candidate bind F1 from the tray
+without writing a startup shortcut preference to any of the test profiles.
 """
 import io
 import os
@@ -24,7 +26,8 @@ import time
 
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
 THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
-FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized")
+RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
+FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS)
 SIZE = (1600, 1000)
@@ -77,6 +80,8 @@ def run_cases():
                 env.pop(key, None)
             if name in FOCUS_SCENARIOS:
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
+            if name in RELEASE_SCENARIOS:
+                env["FLYPIN_WAYLAND_RELEASE"] = "1"
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
@@ -268,7 +273,31 @@ def set_uri_clipboard(files):
     return supply,cleared,responses
 
 
-def bind_focus_portal(bus, root, origin):
+def release_profile(name):
+    # Use the historical layouts from RegionUpgradeCase, including the
+    # original eleven-item candidate and 1.0.1's customized text toolbar.
+    import json
+    data = Path("env/data")
+    assert not data.exists()
+    if name=="release-fresh":
+        return {}
+    data.mkdir(parents=True)
+    if name=="release-legacy":
+        path = data/"settings.xml"
+        raw = (b"<Preferences><CaptureKey>F1</CaptureKey><CaptureTextButtons>true</CaptureTextButtons>"
+               b"<CaptureToolbarLayout>actionPin,ink-arrow,actionAsk:menu</CaptureToolbarLayout></Preferences>")
+    else:
+        path = data/"region-toolbar.json"
+        actions = ("Copy","Pin","Ocr","Translate","Ask","Annotate","QuickSave","Edit",
+                   "Scroll","ScrollHorizontal","Record")
+        raw = json.dumps({"TextButtons":False,"Items":[
+            {"Action":action,"Place":"More" if action in actions[-3:] else "Bar"} for action in actions
+        ]},separators=(",",":")).encode()
+    path.write_bytes(raw)
+    return {path:raw}
+
+
+def bind_focus_portal(bus, root, origin, startup):
     # The fixture can see key events in its own active GTK window only.
     # FlyPin must request and bind its normal portal session before F1.
     from gi.repository import Gio, GLib, Gdk
@@ -331,9 +360,10 @@ def bind_focus_portal(bus, root, origin):
 
     bus.register_object(root,node.interfaces[0],receive)
     origin.connect("key-release-event",release)
-    data = Path("env/data")
-    data.mkdir(parents=True,exist_ok=True)
-    (data/"wayland-shortcuts-on-start").write_bytes(b"1")
+    if startup:
+        data = Path("env/data")
+        data.mkdir(parents=True,exist_ok=True)
+        (data/"wayland-shortcuts-on-start").write_bytes(b"1")
     return actions
 
 
@@ -436,7 +466,10 @@ def exercise(name, out, host, win):
     clicks = []
     backdrop = (25,49,80)
     if name in FOCUS_SCENARIOS:
-        actions = bind_focus_portal(bus,root,origin)
+        release_case = name in RELEASE_SCENARIOS
+        if release_case:
+            historical = release_profile(name)
+        actions = bind_focus_portal(bus,root,origin,not release_case)
         full = name=="focus-fullscreen"
         focus_changes,wheels,released = [],[],[]
         origin.connect("notify::is-active",lambda widget,_: focus_changes.append(widget.is_active()))
@@ -574,7 +607,7 @@ def exercise(name, out, host, win):
     def check_focus():
         only = os.getenv("FLYPIN_FOCUS_ONLY","both")
         assert only in ("both","finish")
-        commands = ("Return",) if only=="finish" else ("Escape","Return")
+        commands = ("Escape",) if release_case else ("Return",) if only=="finish" else ("Escape","Return")
         def geometry():
             state = origin.get_window().get_state()
             return (bool(state & Gdk.WindowState.FULLSCREEN),bool(state & Gdk.WindowState.MAXIMIZED),
@@ -588,13 +621,30 @@ def exercise(name, out, host, win):
             settle(.18)
             xd("mousedown",5,"sleep",".11","mouseup",5)
             settle(.25)
+        def outputs():
+            roots = [Path("env/data"),*(Path.home()/p for p in ("Desktop","Pictures","Downloads","Export"))]
+            return {path:path.read_bytes() for folder in roots for path in folder.rglob("*") if path.is_file()}
+        if release_case:
+            assert not actions
+            data, = call(uid,path,"org.freedesktop.DBus.Properties","GetAll",V("(s)",(sni,)))
+            menu,iface = data["Menu"],"com.canonical.dbusmenu"
+            _,layout = call(uid,menu,iface,"GetLayout",V("(iias)",(0,-1,["label","enabled"])))
+            retry, = [item for item,p,_ in layout[2]
+                      if p.get("label","").startswith("重新注册快捷键") and p.get("enabled",True)]
+            call(uid,menu,iface,"Event",V("(isvu)",(retry,"clicked",V("s",""),0)))
         wait(lambda:len(actions)>=2,"private GlobalShortcuts session")
         assert actions==["CreateSession","BindShortcuts"], actions
         wait(source_ready,"GTK fullscreen/maximized client geometry")
         print(f"{name} GTK geometry={geometry()} private F1 and Screenshot portals")
-        wheel()
-        key("F6")
-        assert events==released==["F6"], ("GTK input control",events,released)
+        if release_case:
+            settle(.7)
+            baseline = outputs()
+            assert all(baseline.get(p)==raw for p,raw in historical.items()), "startup changed profile"
+            assert not (Path("env/data")/"region-release-toolbar").exists()
+        else:
+            wheel()
+            key("F6")
+            assert events==released==["F6"], ("GTK input control",events,released)
         route = [("before",list(wheels))]
         expected = [("before",[-1])]
         copied = False
@@ -634,6 +684,27 @@ def exercise(name, out, host, win):
             for point in ((367,297),(640,245),(925,442)):
                 assert frame.getpixel(point)==reference.getpixel(point), (point,frame.getpixel(point))
             assert observed().count("press")==observed().count("release")==1, observed()
+            if release_case:
+                legacy = name=="release-legacy"
+                profile = (f"profile release=True text={legacy} first={'Pin' if legacy else 'Box'} "
+                           f"items=20 ask={not legacy} edit=True save=True")
+                assert profile in observed(), (profile,observed())
+                settle(.65)
+                still = snap("retained")
+                bar = (426,517,1082,540)
+                assert still.crop(bar).tobytes()==frame.crop(bar).tobytes(), "toolbar disappeared or changed"
+                assert focus_changes==[False] and not origin.is_active()
+                assert not any(item.startswith(("inactive","closed","other-window")) for item in observed()), observed()
+                assert outputs()==baseline, "release wrote a file or changed the profile"
+                key("Escape")
+                wait(lambda:"closed" in observed() and source_ready(),"release picker returned to GTK")
+                settle(.4)
+                assert focus_changes==[False,True] and events==released==["F1"], (focus_changes,events,released)
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                assert not any(item.startswith("other-window") for item in observed()), observed()
+                assert outputs()==baseline and len(registrations)==1, "cancel changed files or tray ownership"
+                return (f"F01-04 {name} private portal F1, 840x330 retained on native picker, {lights} "
+                        f"toolbar pixels, {profile}, files and clipboard unchanged, GTK restored")
             wheel()
             key("F6")
             routed = [e for e in observed() if e.startswith("wheel ")]
