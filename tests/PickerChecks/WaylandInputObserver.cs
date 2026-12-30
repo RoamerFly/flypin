@@ -32,6 +32,19 @@ internal sealed partial class RegionPicker
     private void ObserveWayland(Window host)
     {
         bool refresh = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REFRESH") == "1";
+        bool nested = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_NESTED") == "1";
+        if (nested)
+        {
+            Log($"nested cursor={guides.NestedCaptureCursor}");
+            host.PropertyChanged += (_,e) => {
+                if (e.Property == Window.TitleProperty) Log($"title {host.Title}");
+            };
+            host.AddHandler(PointerMovedEvent, (_,e) => {
+                var at=e.GetPosition(this);
+                if (Child is { IsPointerOver:true } bar && bar.Bounds.Contains(at))
+                    Log($"hover {Math.Round(at.X)} {Math.Round(at.Y)} {bar.Cursor}");
+            }, RoutingStrategies.Tunnel,true);
+        }
         if (refresh)
             host.PropertyChanged += (_,e) => {
                 if (e.Property == Window.WindowStateProperty || e.Property == TopLevel.ClientSizeProperty)
@@ -61,8 +74,8 @@ internal sealed partial class RegionPicker
                 Child is not { IsVisible: true, Bounds.Width: > 0, Bounds.Height: > 0 }) return;
             reported = box;
             Log($"toolbar {box.X},{box.Y},{box.Width},{box.Height}");
-            if (refresh)
-                foreach (var kind in new[] { RegionAction.Arrow,RegionAction.Refresh })
+            if (refresh || nested)
+                foreach (var kind in new[] { RegionAction.Arrow,nested ? RegionAction.Save : RegionAction.Refresh })
                     if (toolButtons.TryGetValue(kind,out var button) && button.IsEnabled &&
                         button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),this) is { } point)
                         Log($"button {kind} {Math.Round(point.X)} {Math.Round(point.Y)}");

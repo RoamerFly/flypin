@@ -30,11 +30,12 @@ import time
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
 THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
 RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
+NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer")
 REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
                      "refresh-missing", "refresh-focus", "refresh-late")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
-             "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS)
+             "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
@@ -83,8 +84,10 @@ def run_cases():
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
                         "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE", "XDG_CURRENT_DESKTOP", "SWAYSOCK"):
                 env.pop(key, None)
-            if name in FOCUS_SCENARIOS:
+            if name in FOCUS_SCENARIOS or name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
+            if name in NESTED_SCENARIOS:
+                env["FLYPIN_WAYLAND_NESTED"] = "1"
             if name in RELEASE_SCENARIOS:
                 env["FLYPIN_WAYLAND_RELEASE"] = "1"
             if name in REFRESH_SCENARIOS:
@@ -383,6 +386,7 @@ def exercise(name, out, host, win):
 
     traced = trace_weston(name)
     refreshing = name in REFRESH_SCENARIOS
+    nested = name in NESTED_SCENARIOS
 
     def mark(message):
         if traced:
@@ -453,7 +457,7 @@ def exercise(name, out, host, win):
             return
         _, opts = args.unpack()
         requested.append(opts["interactive"])
-        if name in FOCUS_SCENARIOS:
+        if name in FOCUS_SCENARIOS or nested:
             reference = snap("source-"+str(len(requested)))
             offered = reference
             if name=="refresh-size" and len(requested)>1:
@@ -502,11 +506,16 @@ def exercise(name, out, host, win):
     origin.connect("key-press-event",lambda _,e: events.append(Gdk.keyval_name(e.keyval)))
     clicks = []
     backdrop = (25,49,80)
-    if name in FOCUS_SCENARIOS:
+    if name in FOCUS_SCENARIOS or nested:
         release_case = name in RELEASE_SCENARIOS
         if release_case:
             historical = release_profile(name)
-        actions = bind_focus_portal(bus,root,origin,not release_case)
+        actions = [] if nested else bind_focus_portal(bus,root,origin,not release_case)
+        if name=="nested-no-pointer":
+            data = Path("env/data")
+            data.mkdir(parents=True,exist_ok=True)
+            (data/"settings.xml").write_text(
+                "<Preferences><NestedCaptureCursor>false</NestedCaptureCursor></Preferences>",encoding="utf-8")
         full = name=="focus-fullscreen"
         focus_changes,wheels,released = [],[],[]
         origin.connect("notify::is-active",lambda widget,_: focus_changes.append(widget.is_active()))
@@ -658,6 +667,75 @@ def exercise(name, out, host, win):
         text = path.read_text(encoding="utf-8")
         (out/path.name).write_text(text,encoding="utf-8")
         return text.splitlines()
+
+    def check_nested():
+        enabled = name=="nested-pointer"
+        assert "DISPLAY" not in os.environ and not clip.wait_is_image_available()
+        open_picker(1)
+        drag()
+        def button(kind):
+            _,_,xx,yy = next(s.split() for s in reversed(picker_events()) if s.startswith("button "+kind+" "))
+            return int(xx),int(yy)
+        assert f"nested cursor={enabled}" in picker_events(),picker_events()
+        ax,ay = button("Arrow")
+        xd("mousemove",x+ax,y+ay,"sleep",".15","click",1)
+        settle(.25)
+        for op in (("mousemove",x+860,y+325),("mousedown",1),("mousemove",x+680,y+325),
+                   ("mousemove",x+480,y+325),("mouseup",1)):
+            xd(*op)
+            settle(.16)
+        # Compare three stable positions inside one button. Pixels shared by
+        # both off-centre frames but different at the centre isolate Weston's
+        # actual pointer without a cursor query, theme guess or global hook.
+        cx,cy = button("Save")
+        def hover(offset):
+            xd("mousemove",x+cx+offset,y+cy+offset)
+            settle(.65)
+            return snap("hover-"+str(offset))
+        left,right,live = hover(-11),hover(11),hover(0)
+        def delta(a,b):
+            return max(abs(i-j) for i,j in zip(a,b))
+        pointer = {}
+        for xx in range(cx-25,cx+26):
+            for yy in range(cy-25,cy+26):
+                p = xx,yy
+                base = left.getpixel(p)
+                shown = live.getpixel(p)
+                if right.getpixel(p)==base and delta(base,shown)>36:
+                    pointer[p] = (base,shown)
+        assert len(pointer)>20, ("no live cursor at Save",cx,cy,len(pointer))
+        key("F1")
+        wait(lambda:any("第 1 层" in line for line in picker_events()),"local F1 created a child layer")
+        settle(.3)
+        key("ctrl+a")
+        key("ctrl+c")
+        wait(origin.is_active,"GTK restored after nested copy")
+        wait(clip.wait_is_image_available,"GTK received nested selection")
+        pix = clip.wait_for_image()
+        image = Image.open(io.BytesIO(pix.save_to_bufferv("png",[],[])[1])).convert("RGB")
+        image.save(out/"nested.png")
+        assert image.size==reference.size==SIZE and requested==[True] and not actions, (image.size,requested,actions)
+        assert picker_events().count("down F1")==1 and "F1" not in events,picker_events()
+        assert image.getpixel((367,297))==reference.getpixel((367,297))==(23,199,120)
+        assert image.getpixel((925,442))==reference.getpixel((925,442))==(247,203,75)
+        assert image.getpixel((1180,315))==live.getpixel((1180,315))!=reference.getpixel((1180,315))
+        line = sum(image.getpixel((xx,325))==live.getpixel((xx,325))==(216,74,47) for xx in range(520,820))
+        assert line>=295,("arrow",line)
+        def compare(box):
+            a,b = live.crop(box),image.crop(box)
+            return sum(delta(p,q)<=4 for p,q in zip(a.getdata(),b.getdata()))/(a.width*a.height)
+        toolbar = compare((426,517,765,540))
+        tipbox = (cx-40,cy+31,cx+40,cy+48)
+        tip = compare(tipbox)
+        colors = image.crop(tipbox).getdata()
+        assert toolbar>.90 and tip>.85 and sum(min(p)>185 for p in colors)>250 and sum(max(p)<140 for p in colors)>15, (
+            "bar or hover caption",toolbar,tip,min(colors),max(colors))
+        matches = [sum(delta(image.getpixel(p),pair[i])<=8 for p,pair in pointer.items()) for i in (0,1)]
+        detail = (f"F01-33 local F1, single interactive grant={requested}, GTK {image.size}, "
+                  f"arrow={line}/300 toolbar={toolbar:.3f} tip={tip:.3f} "
+                  f"Save={cx},{cy} enabled={enabled} cursor absent/present={matches}/{len(pointer)}")
+        assert matches[int(enabled)]>=.90*len(pointer),detail
+        return detail
 
     def check_refresh(observed,wheel,source_ready):
         def button(kind):
@@ -1379,8 +1457,8 @@ def exercise(name, out, host, win):
         mark(f"tray verified pid={expected_pid}")
         settle(.7)
         assert origin.is_active() and not requested
-        if name in FOCUS_SCENARIOS:
-            detail = check_focus()
+        if name in FOCUS_SCENARIOS or nested:
+            detail = check_nested() if nested else check_focus()
             (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
             print(f"::notice title=wayland {name}::MEASURED {detail}")
             return
@@ -1436,6 +1514,10 @@ def exercise(name, out, host, win):
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
         failure = snap("failure")
+        if nested:
+            print(f"::error title=wayland {name}::{str(exc)[:390]} requests={requested} "
+                  f"GTK={origin.is_active()} picker={picker_events()[-17:]}")
+            raise
         if refreshing:
             history = [s for s in picker_events() if s.startswith(
                 ("active","inactive","state","surface","opacity","press","release","closed","up ","wheel"))]
