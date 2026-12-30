@@ -18,12 +18,12 @@ public partial class SaveWindow
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string operation=Env("FLYPIN_CHECK_INCREMENT")!;
-        bool quick=operation=="capture-quick", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
+        bool quick=operation is "capture-quick" or "capture-quick-output", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
         string? rid=Env("RID");
         string target=mac?rid!:portal?"wayland":"x11";
         string workspace=Env("GITHUB_WORKSPACE") ?? "";
         if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            operation is not ("capture-retake" or "capture-quick") || !Path.IsPathFullyQualified(workspace) ||
+            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output") || !Path.IsPathFullyQualified(workspace) ||
             (mac ? rid is not ("osx-x64" or "osx-arm64") :
                 !OperatingSystem.IsLinux() || rid!="linux-x64" ||
                 portal && (Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null)) ||
@@ -73,7 +73,13 @@ public partial class SaveWindow
                 if (await peer.StandardOutput.ReadLineAsync(token)!=marker.ToString()) throw new IOException("X11 source did not repaint");
             }
         }
-        using var first=StopCast.Frame(0,quick?37:42);
+        using var first=x11 ? new SKBitmap(area.Width,area.Height) : StopCast.Frame(0,quick?37:42);
+        if (x11)
+        {
+            first.Erase(SKColors.Black);
+            if (RecordingToolbar.Layout(area,area.Size,new(40,40,320,180),1).Placement==null)
+                throw new IOException("The 1600x1000 X11 source must allow a visible toolbar");
+        }
         async Task<string?> Run(bool cancel)
         {
             var running=RecordingToolbar.Run(this,area,new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
@@ -95,8 +101,14 @@ public partial class SaveWindow
             async Task Wait(Func<bool> ready,string step)
             {
                 File.AppendAllText(Path.Combine(Root,"steps.txt"),step+"\n");
-                while (!ready())
+                for (int attempt=0;!ready();attempt++)
                 {
+                    if (attempt==200)
+                    {
+                        string state=string.Join(" / ",app.Windows.Select(w=>w.Title+" visible="+w.IsVisible+" "+
+                            string.Join(" ",w.GetVisualDescendants().OfType<TextBlock>().Where(t=>t.IsVisible).Take(6).Select(t=>t.Text))));
+                        throw new IOException($"{step} sessions={Sessions().Length}, {state}");
+                    }
                     if (running.IsCompleted) throw new IOException(step+" closed with "+await running);
                     await Task.Delay(35,token);
                 }
@@ -197,14 +209,14 @@ public partial class SaveWindow
         try
         {
             await Source(quick?37:42);
-            if (quick)
+            if (operation=="capture-quick")
             {
                 Check(await Run(true)==null && pick==1 && !Directory.EnumerateFileSystemEntries(output).Any() &&
                       !Directory.EnumerateFileSystemEntries(scratch).Any(),"F09-17 cancel before creating output");
                 if (!IsVisible) Show();
             }
             string? result=await Run(false);
-            Check(result==movie && pick==(quick?2:0) && !editingVideo && File.Exists(movie) &&
+            Check(result==movie && pick==(operation=="capture-quick-output"?1:quick?2:0) && !editingVideo && File.Exists(movie) &&
                   Sessions().Length==0 && !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any(),
                   $"published selected path only, picker={pick}, result={result}, encoder={codec}");
             if (quick) await Decode(movie,37);

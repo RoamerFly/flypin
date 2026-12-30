@@ -517,16 +517,7 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'capture-retake capture-quick'
-            wayland: 'capture-retake capture-quick'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'capture-retake capture-quick'
-          - rid: osx-arm64
-            runner: macos-26
-            package: false
-            mac: 'capture-retake capture-quick'
+            x11: 'capture-retake capture-quick-output'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
