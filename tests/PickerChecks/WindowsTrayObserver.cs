@@ -26,6 +26,7 @@ public partial class SaveWindow
         string? last = null;
         string? lastBinding = null;
         bool handoff = Environment.GetEnvironmentVariable("FLYPIN_TEST_HANDOFF") == "1";
+        bool focusTest = Environment.GetEnvironmentVariable("FLYPIN_TEST_SOURCE_FOCUS") == "1";
         string? lastHandoff = null;
         DispatcherTimer.Run(() =>
         {
@@ -63,9 +64,12 @@ public partial class SaveWindow
                 if (state != lastHandoff) RegionPicker.InputLog(state);
                 lastHandoff = state;
             }
-            var host = app.Windows.FirstOrDefault(w => w.IsActive && w.Title?.StartsWith("选择截图区域") == true);
+            var host = app.Windows.FirstOrDefault(w => (focusTest ? w.IsVisible : w.IsActive)
+                && w.Title?.StartsWith("选择截图区域") == true);
             var picker = host?.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
             string? value = picker?.WindowsTrayState();
+            if (focusTest && host != null && picker != null && value != null)
+                value += picker.ObserveSourceFocus(host);
             if (value != null && value != last) RegionPicker.InputLog(value);
             last = value;
             return !owner.closed;
@@ -75,6 +79,27 @@ public partial class SaveWindow
 
 internal sealed partial class RegionPicker
 {
+    private bool observingSourceFocus;
+
+    // Passive pickers are measured and interactive without ever activating.
+    // Only observe messages delivered to this test build's own picker HWND.
+    internal string ObserveSourceFocus(Window host)
+    {
+        if (!observingSourceFocus)
+        {
+            observingSourceFocus = true;
+            nint Observe(nint hwnd, uint message, nint wp, nint lp, ref bool handled)
+            {
+                if (message == 0x100 && wp == 0x75) InputLog("picker F6");
+                if (message == 0x20A) InputLog($"picker wheel={unchecked((short)(wp >> 16))}");
+                return 0;
+            }
+            Win32Properties.AddWndProcHookCallback(host, Observe);
+            host.Closed += (_, _) => Win32Properties.RemoveWndProcHookCallback(host, Observe);
+        }
+        return $" passive={passive} active={host.IsActive} onRelease={toolbarOnRelease}";
+    }
+
     internal string? WindowsTrayState()
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0) return null;

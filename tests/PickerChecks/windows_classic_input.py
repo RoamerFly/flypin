@@ -237,13 +237,24 @@ def document_rect(sw, sh):
 
 # Two opaque test windows cover the screen. The foreground one is inset to
 # exercise the normal desktop path instead of fullscreen passive commands.
-def windows(sw, sh, command):
+def windows(sw, sh, command, source_case=None):
     brushes = [g.CreateSolidBrush(r | green << 8 | b << 16) for r, green, b in colors]
     require(all(brushes), "GDI fixture brush allocation")
     painted = set()
+    source_test = source_case is not None
+    require(source_test == (command in ("maximized", "fullscreen")), "Invalid source focus fixture route")
+    source_events = []
+    origin = None
 
     @callback
     def draw(hwnd, message, wp, lp):
+        if source_test and hwnd == origin:
+            if message == 0x100 and wp in (0x70, 0x75, 0x1b):  # WM_KEYDOWN
+                source_events.append({0x70: "F1", 0x75: "F6", 0x1b: "Esc"}[wp])
+            elif message == 0x20a:
+                source_events.append(f"wheel={c.c_short(wp >> 16).value}")
+            elif message == 6 and not (wp & 0xffff):  # WM_ACTIVATE / WA_INACTIVE
+                source_events.append("deactivated")
         if message == 15:
             paint = c.create_string_buffer(160)
             dc = u.BeginPaint(ptr(hwnd), paint)
@@ -266,14 +277,18 @@ def windows(sw, sh, command):
     def create(offset):
         # The backdrop is not an alternative activation target when the picker
         # closes. Only the inset source may take focus in this test process.
-        framed = command in ("tray-fresh", "tray-legacy", "handoff")
+        framed = source_test or command in ("tray-fresh", "tray-legacy", "handoff")
         style = (0x40000 if offset else 0x08000000 | 0x80) if framed else (
             8 if offset else 8 | 0x08000000 | 0x80)
-        bounds = document_rect(sw, sh) if framed and offset else (offset, offset, sw-2*offset, sh-2*offset)
+        document = framed and offset and command != "fullscreen"
+        bounds = document_rect(sw, sh) if document else (offset, offset, sw-2*offset, sh-2*offset)
+        if offset and command == "fullscreen":
+            bounds = (0, 0, sw, sh)
         hwnd = u.CreateWindowExW(style, cls.name, "FlyPin synthetic " + ("target" if offset else "cover"),
-                                 0x00CF0000 if framed and offset else 0x80000000, *bounds, None, None, cls.instance, None)
+                                 0x00CF0000 if document else 0x80000000, *bounds, None, None, cls.instance, None)
         require(hwnd, "SCREEN UNAVAILABLE: fixture creation failed")
-        u.ShowWindow(ptr(hwnd), 5 if offset else 4)
+        show = 3 if command == "maximized" else 5  # SW_SHOWMAXIMIZED / SW_SHOW
+        u.ShowWindow(ptr(hwnd), show if offset else 4)
         u.UpdateWindow(ptr(hwnd))
         return hwnd
 
@@ -287,11 +302,15 @@ def windows(sw, sh, command):
             u.mouse_event(2, 0, 0, 0, 0)
             u.mouse_event(4, 0, 0, 0, 0)
         wait(lambda: u.GetForegroundWindow() == origin, "SCREEN UNAVAILABLE: fixture cannot take focus")
-        client = w.POINT()
-        require(u.ClientToScreen(ptr(origin), c.byref(client)) and (client.x, client.y) == (32, 32),
-                "Unexpected document client origin")
+        if not source_test:
+            client = w.POINT()
+            require(u.ClientToScreen(ptr(origin), c.byref(client)) and (client.x, client.y) == (32, 32),
+                    "Unexpected document client origin")
         settle(.35)
-        scenario(origin, back, sw, sh, command)
+        if source_test:
+            source_case(origin, back, sw, sh, command, source_events)
+        else:
+            scenario(origin, back, sw, sh, command)
     finally:
         for hwnd in (origin, back):
             u.DestroyWindow(ptr(hwnd))

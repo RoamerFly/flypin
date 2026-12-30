@@ -36,8 +36,8 @@ os.environ["RUNNER_TEMP"] = str(root)
 win.log = proof / "checks.txt"
 
 
-def state(depth=0, **expected):
-    rows = [line for line in events() if line.startswith(f"layer={depth} ")]
+def state(depth=0, since=0, **expected):
+    rows = [line for line in events()[since:] if line.startswith(f"layer={depth} ")]
     if rows:
         fields = dict(part.split("=") for part in rows[-1].split())
         if all(fields.get(key) == value for key, value in expected.items()):
@@ -48,8 +48,8 @@ def coords(data, key):
     return tuple(map(int, data[key].split(",")))
 
 
-def move(host, sw, sh, px, py):
-    focus(host)
+def move(host, sw, sh, px, py, foreground=None):
+    focus(foreground or host)
     require(u.WindowFromPoint(w.POINT(px, py)) == host, "Target lies outside picker")
     u.mouse_event(0x8001, ((px*2+1)*32768)//sw, ((py*2+1)*32768)//sh, 0, 0)
     settle(.055)
@@ -58,16 +58,19 @@ def move(host, sw, sh, px, py):
             and u.WindowFromPoint(point) == host, "Pointer missed picker target")
 
 
-def drag(host, sw, sh, start, end, first=False):
+def drag(host, sw, sh, start, end, first=False, foreground=None):
     from_event = len(events())
+    owner = foreground or host
     if first:
         require(start == (x,y), "Unexpected initial selection origin")
-        win.approach_picker(host, lambda i: move(host, sw, sh, x+width*i//12, y+height*i//12))
+        win.approach_picker(owner, lambda i: move(host, sw, sh, x+width*i//12, y+height*i//12, owner))
     else:
-        move(host, sw, sh, *start)
+        move(host, sw, sh, *start, foreground=owner)
         wait(lambda: [s for s in events() if s.startswith("hover ")][-1:] == [f"hover {start[0]},{start[1]}"],
              "drag starting pixel")
-    focus(host)
+    focus(owner)
+    require(u.WindowFromPoint(w.POINT(*start)) == host and pid(host) == win.process.pid,
+            "Picker no longer owns the drag point")
     u.mouse_event(2, 0, 0, 0, 0)
     try:
         if first:
@@ -76,7 +79,7 @@ def drag(host, sw, sh, start, end, first=False):
             settle(.1)
         require(u.GetAsyncKeyState(1) & 0x8000, "Missing left button press")
         for i in range(1, 13):
-            move(host, sw, sh, *(a + (b-a)*i//12 for a, b in zip(start, end)))
+            move(host, sw, sh, *(a + (b-a)*i//12 for a, b in zip(start, end)), foreground=owner)
     finally:
         u.mouse_event(4, 0, 0, 0, 0)
 
@@ -794,7 +797,125 @@ def tray_actions(origin, back, sw, sh, route, before):
     note("PASS F01-02 left click retains toolbar, tray menu direct copy returns exact pixels and source focus")
 
 
-def scenario(origin, back, sw, sh, route):
+def source_geometry(origin, sw, sh, full):
+    # The independent fixture owns a normal maximized document or a borderless
+    # application window whose *client*, not just the frame, fills the display.
+    require(pid(origin) == os.getpid() and u.IsWindowVisible(ptr(origin)) and not u.IsIconic(ptr(origin)),
+            "Missing external fixture")
+    pos, client = w.POINT(), w.RECT()
+    require(u.ClientToScreen(ptr(origin), c.byref(pos)) and u.GetClientRect(ptr(origin), c.byref(client)),
+            "Source client bounds unavailable")
+    style = u.GetWindowLongW(ptr(origin), -16)
+    bounds = pos.x, pos.y, client.right, client.bottom
+    if full:
+        require(style & 0x80000000 and not style & 0x00c00000 and not u.IsZoomed(ptr(origin))
+                and bounds == (0, 0, sw, sh), f"Expected a borderless screen-sized client, got {bounds}")
+    else:
+        require(style & 0x00c00000 == 0x00c00000 and u.IsZoomed(ptr(origin)) and pos.y > 0
+                and client.bottom < sh, f"Expected a maximized titled document, got {bounds}")
+    return bounds
+
+
+def toolbar_samples(host, box, sw, sh):
+    left, top, right, bottom = box
+    require(0 <= left < right <= sw and 0 <= top < bottom <= sh and
+            right-left >= 120 and bottom-top >= 20, "Missing or clipped toolbar")
+    u.GetDC.restype = ptr
+    dc = u.GetDC(None)
+    require(dc, "Missing composited display")
+    samples = []
+    try:
+        for i in range(16):
+            for j in range(4):
+                px = left + (2*i+1)*(right-left)//32
+                py = top + (2*j+1)*(bottom-top)//8
+                require(u.WindowFromPoint(w.POINT(px, py)) == host, "Picker toolbar hidden behind another window")
+                value = g.GetPixel(ptr(dc), px, py)
+                require(value >= 0, "Toolbar sample unavailable")
+                samples.append((value & 255, value >> 8 & 255, value >> 16 & 255))
+    finally:
+        u.ReleaseDC(None, ptr(dc))
+    hits = max(samples.count(theme) for theme in ((243, 248, 246), (7, 29, 32)))
+    require(hits >= 26 and len(set(samples)) > 1, f"Toolbar surface not visible ({hits}/64)")
+    return hits
+
+
+def source_focus(origin, sw, sh, route, before, source):
+    full = route == "fullscreen"
+    bounds = source_geometry(origin, sw, sh, full)
+    note(f"{route} independent source client={bounds}, display={sw}x{sh}")
+    target = (x+width//2, y+height//2)
+    selected = f"{x},{y},{width},{height}"
+    expected = dict(active=str(not full), passive=str(full), onRelease="True")
+
+    def wheel(owner, hit):
+        focus(owner)
+        point = w.POINT()
+        require(u.GetCursorPos(c.byref(point)) and (point.x, point.y) == target and
+                pid(hit) in (os.getpid(), win.process.pid) and u.WindowFromPoint(point) == hit,
+                "Unexpected wheel target")
+        u.mouse_event(0x0800, 0, 0, -120, 0)
+        settle(.2)
+
+    for trial in (1, 2):
+        focus(origin)
+        require(stage(None) and u.WindowFromPoint(w.POINT(*target)) == origin, "Source obscured before F1")
+        start = len(events())
+        source.clear()
+        press(origin, 0x70)
+
+        def measured_picker():
+            windows = win.visible()
+            if len(windows) != 1 or windows[0][1] != picker_title:
+                return None
+            handle = windows[0][0]
+            if u.GetForegroundWindow() != (origin if full else handle):
+                return None
+            if not state(since=start, **expected):
+                return None
+            if not full and "ready passive=False toolbarOnRelease=True" not in events()[start:]:
+                return None
+            return handle
+
+        host = wait(measured_picker, f"{route} measured picker {trial}", 14)
+        owner = origin if full else host
+        require(bool(u.GetWindowLongW(ptr(host), -20) & 0x08000000) == full,
+                "Unexpected picker WS_EX_NOACTIVATE")
+        drag(host, sw, sh, (x, y), (x+width, y+height), first=True, foreground=owner)
+        layout = wait(lambda: state(since=start, rect=selected, **expected), "retained selection and toolbar")
+        settle(.3)
+        require(measured_picker() == host and u.GetClipboardSequenceNumber() == before,
+                "Mouse-up changed picker, foreground or clipboard")
+        hits = toolbar_samples(host, coords(layout, "bar"), sw, sh)
+        move(host, sw, sh, *target, foreground=owner)
+        wheel(owner, host)
+        press(owner, 0x75)
+        settle(.25)
+        picker = [s[7:] for s in events()[start:] if s.startswith("picker ")]
+        note(f"{route} round {trial} passive={full} toolbar={hits}/64 picker={picker} source={source}")
+        require(picker == (["wheel=-120"] if full else ["wheel=-120", "F6"]),
+                "Unexpected picker wheel or F6 delivery")
+        expected_source = ["F6"] if full else ["deactivated"]
+        require(source == expected_source, "Source received unexpected input or lost fullscreen focus")
+        require(measured_picker() == host and state(since=start, rect=selected, **expected),
+                "Wheel or F6 dismissed the retained selection")
+        cancel(owner, origin, before)
+        require(source == expected_source and source_geometry(origin, sw, sh, full) == bounds,
+                "Esc leaked to the source, changed activation or altered the client")
+        require(sum(line.startswith("closing ") for line in events()[start:]) == 1 and
+                "editor-opened" not in events() and not any(s.startswith("save ") for s in events()),
+                "Unexpected picker count, save or editor")
+        wheel(origin, origin)
+        press(origin, 0x75)
+        settle(.2)
+        require(source == expected_source + ["wheel=-120", "F6"] and stage(None)
+                and u.GetForegroundWindow() == origin and u.GetClipboardSequenceNumber() == before,
+                f"Source did not regain isolated wheel/F6 delivery after Esc: {source}")
+        note(f"{route} round {trial} Esc restored source, wheel and F6 delivered once, clipboard unchanged")
+    note(f"PASS F01-36 {route} two F1 selections, retained toolbar, Esc, F6 and wheel ownership")
+
+
+def scenario(origin, back, sw, sh, route, source_events=None):
     # The isolated peer reserves F1 only for this cold-start test. The
     # application must report the collision and retry on its own timer.
     held = False
@@ -807,7 +928,7 @@ def scenario(origin, back, sw, sh, route):
         if route == "conflict":
             held = bool(u.RegisterHotKey(ptr(origin), 0x4311, 0x4000, 0x70))
             require(held, "F1 was already in use on the isolated desktop")
-        run_resident(origin, back, sw, sh, route, release_f1)
+        run_resident(origin, back, sw, sh, route, release_f1, source_events)
     finally:
         release_f1()
 
@@ -866,7 +987,7 @@ def handoff(origin, back, before, app, env):
     note("PASS F10-02 single image, resident tray unchanged, secondary instances exited, no save or extra editor")
 
 
-def run_resident(origin, back, sw, sh, route, release_f1):
+def run_resident(origin, back, sw, sh, route, release_f1, source_events):
     before = u.GetClipboardSequenceNumber()
     require(u.GetForegroundWindow() == origin and pid(origin) == os.getpid(), "Inactive fixture at launch")
     scratch = session / route
@@ -884,6 +1005,8 @@ def run_resident(origin, back, sw, sh, route, release_f1):
                FLYPIN_INPUT_OBSERVE="1", FLYPIN_TRAY_OBSERVE="1")
     if route == "handoff":
         env["FLYPIN_TEST_HANDOFF"] = "1"
+    if route in ("maximized", "fullscreen"):
+        env["FLYPIN_TEST_SOURCE_FOCUS"] = "1"
     proc = win.process = sp.Popen([str(app / "FlyPin.Save.exe")], cwd=app, env=env, stdin=sp.DEVNULL,
                                   stdout=sp.DEVNULL, stderr=sp.DEVNULL)
     proc.folder = app
@@ -909,6 +1032,10 @@ def run_resident(origin, back, sw, sh, route, release_f1):
             note("F01-01 retry acquired all configured keys and removed the warning")
         settle(.35, idle)
         note(f"{route} resident startup kept source active")
+        if route in ("maximized", "fullscreen"):
+            require(source_events is not None, "Missing source window input observer")
+            source_focus(origin, sw, sh, route, before, source_events)
+            return
         if route == "handoff":
             handoff(origin, back, before, app, env)
             return
@@ -942,6 +1069,8 @@ def run_resident(origin, back, sw, sh, route, release_f1):
             tray_actions(origin, back, sw, sh, route, before)
         require("editor-opened" not in events(), "Unexpected editor during tray or nested flow")
     except Exception:
+        if source_events is not None:
+            note(f"{route} source input={source_events}")
         for line in events():
             if not line.startswith(("tray ", "hover ")):
                 note(f"{route} observer {line}")
@@ -958,7 +1087,8 @@ def main():
             all((publish / f).is_file() for f in ("FlyPin.Save.exe", "FlyPin.Save.dll", "coreclr.dll", "hostfxr.dll")),
             "Fresh self-contained tray observer build required")
     routes = sys.argv[1:] or ["nested", "fresh", "legacy"]
-    require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy", "handoff"} and
+    require(set(routes) <= {"nested", "fresh", "legacy", "conflict", "tray-fresh", "tray-legacy", "handoff",
+                            "maximized", "fullscreen"} and
             len(routes) == len(set(routes)), "Unknown route")
     u.SetProcessDpiAwarenessContext(ptr(-4))
     win.desktop()
@@ -972,7 +1102,7 @@ def main():
         watchdog.daemon = True
         watchdog.start()
         try:
-            win.windows(sw, sh, route)
+            win.windows(sw, sh, route, source_case=scenario if route in ("maximized", "fullscreen") else None)
         except Exception as error:
             failed.append(route)
             note(f"FAIL {route} {error}")
