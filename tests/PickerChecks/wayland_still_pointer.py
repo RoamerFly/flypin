@@ -271,15 +271,32 @@ def seat(stack,out,mode,calls):
         import cv2
         import numpy as np
         cv2.setNumThreads(1)
-        sx,sy,ax,ay=map(int,marker("settings-ready").split())
-        sp.run(["scrot","-o",out/"settings-off.png"],env=host,check=True,timeout=4)
-        desktop=cv2.imread(str(out/"settings-off.png"))
-        patch=cv2.imread("settings.png")[9:-9,9:-9]
-        assert patch.std()>2
-        _,score,_,(bx,by)=cv2.minMaxLoc(cv2.matchTemplate(desktop,patch,cv2.TM_CCOEFF_NORMED))
-        seen=desktop[by:by+patch.shape[0],bx:bx+patch.shape[1]]
-        agreement=float(np.mean(cv2.absdiff(patch,seen).max(axis=2)<=10))
-        assert score>.76 and agreement>.8,("preferences not visible",score,agreement)
+        diagnostics=[]
+        def center(pixels):
+            h,w=pixels.shape[:2]
+            return str(pixels[h//2,w//2,::-1].tolist())
+        for phase in ("settings","maximized"):
+            if phase=="maximized":
+                Path("maximize").write_text("retry")
+            positions,state=marker(phase+"-ready").splitlines()
+            sx,sy,ax,ay=map(int,positions.split())
+            shutil.copy2(phase+".png",out)
+            screen=out/(phase+"-off.png")
+            sp.run(["scrot","-o",screen],env=host,check=True,timeout=4)
+            desktop=cv2.imread(str(screen))[y:y+1000,x:x+1600]
+            patch=cv2.imread(phase+".png")[9:-9,9:-9]
+            assert patch.std()>2,(state,"blank template",center(patch))
+            _,score,_,(left,top)=cv2.minMaxLoc(cv2.matchTemplate(desktop,patch,cv2.TM_CCOEFF_NORMED))
+            seen=desktop[top:top+patch.shape[0],left:left+patch.shape[1]]
+            agreement=float(np.mean(cv2.absdiff(patch,seen).max(axis=2)<=10))
+            diagnostics.append(f"{state} at={left-9},{top-9} scores={score:.3f}/{agreement:.3f} "
+                               f"RGB centers template={center(patch)} matched={center(seen)} desktop={center(desktop)}")
+            (out/"preferences.txt").write_text("\n".join(diagnostics))
+            if "active=True" in state and score>.76 and agreement>.8:
+                bx,by=x+left,y+top
+                break
+        else:
+            raise AssertionError(("preferences not visible",diagnostics))
         def click(cx,cy):
             tx,ty=bx-9+cx,by-9+cy
             assert x<=tx<x+1600 and y<=ty<y+1000
@@ -393,6 +410,8 @@ def seat(stack,out,mode,calls):
                 if mode=="refresh" else "types=1 cursor_mode=4, closed before picker, links 0, first hotspot 900,540, moved, grave off/on, More checked"
                 if granted else "modes=1, Screenshot only, grave ignored, no pointer option")
         detail+=", Edit click, PNG + history 244800 pixels exact, preference "+("off" if mode in ("optional","dormant") else "on")
+        if mode=="optional":
+            detail+=". "+" / ".join(diagnostics)
     (out/"checks.txt").write_text(detail+"\nPASS\n")
     print(f"::notice title=Wayland still {mode}::F01-17 Weston private portal, {detail}")
 

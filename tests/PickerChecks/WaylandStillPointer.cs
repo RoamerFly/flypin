@@ -62,12 +62,17 @@ public partial class SaveWindow
 {
     private async Task AllowStillFromSettings(CancellationToken timeout)
     {
+        // Open the real editor first. The owner of this settings dialog
+        // should be a visible workbench, not a hidden placement anchor.
+        Show();
+        while (!IsActive || ClientSize.Width<=0) await Task.Delay(35,timeout);
+        await Task.Delay(350,timeout);
         var view=new ClassicPreferences();
         new PreferenceEditor(this,view).Open("截图");
         var accepted=ShowSettingsDialog(view,this);
         while (!view.IsVisible || view.ApplyButton.Bounds.Width<=0)
             await Task.Delay(40,timeout);
-        await Task.Delay(400,timeout);
+        var content=(Control)view.Content!;
         ToggleButton Option(string name)=>view.Rows.GetVisualDescendants().OfType<ToggleButton>()
             .Single(t=>AutomationProperties.GetName(t)==name);
         var always=Option("截图默认包含鼠标指针");
@@ -80,13 +85,34 @@ public partial class SaveWindow
         view.ApplyButton.AddHandler(Button.ClickEvent,(_,_)=>applied++,RoutingStrategies.Bubble,true);
         string Center(Button button)
         {
-            var point=button.TranslatePoint(new(button.Bounds.Width/2,button.Bounds.Height/2),view)!.Value;
+            var point=button.TranslatePoint(new(button.Bounds.Width/2,button.Bounds.Height/2),content)!.Value;
             return $"{Math.Round(point.X)} {Math.Round(point.Y)}";
         }
-        using var pixels=new RenderTargetBitmap(PixelSize.FromSize(view.ClientSize,1),new Vector(96,96));
-        pixels.Render(view);
-        pixels.Save("settings.png",new PngBitmapEncoderOptions());
-        File.WriteAllText("settings-ready",$"{Center(once)} {Center(view.ApplyButton)}");
+        async Task Snapshot(string phase)
+        {
+            var start=Environment.TickCount64;
+            Size old=default;
+            for (int stable=0; stable<4 && Environment.TickCount64-start<3500;)
+            {
+                await Task.Delay(150,timeout);
+                stable=view.IsActive && view.ClientSize==old ? stable+1 : 0;
+                old=view.ClientSize;
+            }
+            var state=$"{view.WindowState} visible={view.IsVisible} active={view.IsActive} owner={IsVisible}/{IsActive} " +
+                $"client={view.ClientSize} content={content.Bounds.Size} buttons={Center(once)}/{Center(view.ApplyButton)}";
+            Console.WriteLine(state);
+            using var pixels=new RenderTargetBitmap(PixelSize.FromSize(content.Bounds.Size,1),new Vector(96,96));
+            pixels.Render(content);
+            pixels.Save(phase+".png",new PngBitmapEncoderOptions());
+            File.WriteAllText(phase+"-ready",$"{Center(once)} {Center(view.ApplyButton)}\n{state}");
+        }
+        await Snapshot("settings");
+        while (toggled==0 && !File.Exists("maximize")) await Task.Delay(35,timeout);
+        if (File.Exists("maximize"))
+        {
+            view.WindowState=WindowState.Maximized;
+            await Snapshot("maximized");
+        }
         while (toggled==0) await Task.Delay(35,timeout);
         if (once.IsChecked!=true || always.IsChecked!=false || allowStillPointer ||
             RegionToolbarSettings.Read(Portable.Data).IncludeCursor)
