@@ -456,8 +456,12 @@ def exercise(name, out, host, win):
                 wheels.append(-1)
             elif event.direction==Gdk.ScrollDirection.UP:
                 wheels.append(1)
+            elif event.direction==Gdk.ScrollDirection.SMOOTH:
+                smooth,_,dy = event.get_scroll_deltas()
+                if smooth and dy:
+                    wheels.append(-1 if dy>0 else 1)
             return True
-        panel.add_events(Gdk.EventMask.SCROLL_MASK)
+        panel.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         panel.connect("scroll-event",scroll)
         if full:
             origin.set_decorated(False)
@@ -575,12 +579,14 @@ def exercise(name, out, host, win):
         def wheel():
             xd("mousemove",x+635,y+300)
             settle(.18)
-            xd("click",5)
+            xd("mousedown",5,"sleep",".11","mouseup",5)
             settle(.25)
         wait(lambda:len(actions)>=2,"private GlobalShortcuts session")
         assert actions==["CreateSession","BindShortcuts"], actions
         wait(source_ready,"GTK fullscreen/maximized client geometry")
         print(f"{name} GTK geometry={geometry()} private F1 and Screenshot portals")
+        wheel()
+        route = [("before",list(wheels))]
         assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
         for step,command in enumerate(("Escape","Return"),1):
             wait(source_ready,"source active before F1")
@@ -619,12 +625,13 @@ def exercise(name, out, host, win):
             assert observed().count("press")==observed().count("release")==1, observed()
             wheel()
             key("F6")
-            assert not wheels and observed().count("wheel -1")==1, (observed(),wheels)
+            routed = [e for e in observed() if e.startswith("wheel ")]
+            route.append((f"picker {step}",routed,list(wheels)))
             assert events==released==(["F1","F6"] if passive else ["F1"]), (events,released)
             assert observed().count("key F6")==int(not passive) and origin.is_active()==passive, observed()
             print(f"::notice title=wayland {name} selection {step}::840x330 toolbar={lights} "
                   f"passive={passive} GTK active={origin.is_active()} GTK focus changes={focus_changes} "
-                  f"wheel=picker F6={'source' if passive else 'picker'}")
+                  f"picker={routed} GTK wheels={wheels} F6={'source' if passive else 'picker'}")
             key(command)
             wait(lambda:"closed" in observed() and source_ready(),"picker closed and GTK restored")
             settle(.28)
@@ -642,13 +649,16 @@ def exercise(name, out, host, win):
             wheel()
             for item in ("F6","Escape","Return"):
                 key(item)
-            assert events==released==["F6","Escape","Return"] and wheels==[-1] and source_ready(), (
+            route.append((f"restored {step}",list(wheels)))
+            assert events==released==["F6","Escape","Return"] and source_ready(), (
                 events,released,wheels,geometry())
             print(f"::notice title=wayland {name} restored {step}::{command} "
                   f"{'clipboard untouched' if step==1 else '277200 exact RGB pixels'} "
                   f"GTK focus changes={focus_changes} wheel={wheels} keys={events} press/release")
             snap(f"restored-{step}")
         assert len(registrations)==1 and requested==[True,True]
+        assert route==[("before",[-1]),("picker 1",["wheel -1"],[]),("restored 1",[-1]),
+                       ("picker 2",["wheel -1"],[]),("restored 2",[-1])], ("scroll delivery",route)
         return f"F01-36 {name} GTK(full,max,w,h)={geometry()} private portal F1 x2, Esc and Enter, GTK restored"
 
     def check_pin():
