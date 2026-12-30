@@ -79,6 +79,11 @@ public partial class SaveWindow
 #if CLASSIC_NATIVE
             if (testQuickRevealRequest != null) { testQuickRevealRequest(info); return; }
 #endif
+            if (OperatingSystem.IsWindows())
+            {
+                if (await Task.Run(() => WindowsQuickReveal.TrySelect(path)) || closed) return;
+                if (!File.Exists(path)) throw new IOException("文件已移动或删除。");
+            }
             using var process = System.Diagnostics.Process.Start(info);
         }
         catch (Exception error) { Report(error.Message); }
