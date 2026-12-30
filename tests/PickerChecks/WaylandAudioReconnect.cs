@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output,manual;
+    private static bool loss,x11,output,manual,quick;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -37,7 +37,8 @@ internal sealed class WaylandAudioReconnect : Application
         x11=args is ["x11-loss" or "x11-output-stop"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
-        loss=x11 || output || manual || args is ["loss"];
+        quick=args is ["quick-mix-loss"];
+        loss=x11 || output || manual || quick || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
@@ -73,7 +74,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -113,7 +114,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output,bool manual)
+        Window? page,bool output,bool manual,bool quick)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -162,7 +163,7 @@ public partial class SaveWindow
             return await RecordingToolbar.Run(this,screen,region,1,folder,x11?null:video,image,false);
         }
         T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
-        Window? Controller()=>app.Windows.SingleOrDefault(w=>w.Title=="FlyPin · 录屏" && w.IsVisible);
+        Window? Controller()=>app.Windows.SingleOrDefault(w=>w.Title==(quick?"FlyPin · 快速 MP4":"FlyPin · 录屏") && w.IsVisible);
         bool Empty()=>Controller()==null && !Directory.EnumerateDirectories(temp,".FlyPin-*").Any();
         Step(output?"enumerate two playback devices":"enumerate two microphones");
         var run=Open();
@@ -200,6 +201,25 @@ public partial class SaveWindow
         devices.SelectedIndex=2;
         Idle();
         Check(devices.SelectedItem?.ToString()=="FlyPin-Z1200" && start.IsEffectivelyEnabled,State());
+        int notices=0,editors=0;
+        bool savedOnOpen=false;
+        using var observe=quick?Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
+            if (w is VideoExportDialog) editors++;
+            if (w.Title!="快速 MP4") return;
+            notices++;
+            savedOnOpen=File.Exists(movie) && new FileInfo(movie).Length>1024;
+        },RoutingStrategies.Direct,true):null;
+        if (quick)
+        {
+            Step("select both named inputs and quick MP4");
+            Field<CheckBox>("systemAudio").IsChecked=true;
+            unused.SelectedIndex=unused.Items.Cast<object>().Select((item,i)=>(item,i))
+                .Single(pair=>pair.item.ToString()=="FlyPin-S1600").i;
+            dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+            Field<CheckBox>("quick").IsChecked=true;
+            Check(dialog.Source==3 && unused.IsEffectivelyEnabled && unused.SelectedIndex>0 &&
+                devices.SelectedIndex==2 && start.IsEffectivelyEnabled && !File.Exists(movie),State());
+        }
         if (!loss)
         {
             Step("remove selected microphone");
@@ -231,7 +251,7 @@ public partial class SaveWindow
         Step(output?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
-        var expectedAudio=output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(null,"flypin_selected");
+        var expectedAudio=output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
@@ -240,6 +260,42 @@ public partial class SaveWindow
         await VerifyDesktop(SKColors.Blue);
         string? first=null,digest=null;
         static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        if (quick)
+        {
+            Check(dialog.FastPath==movie && !File.Exists(movie) && bar.GetVisualDescendants().OfType<Button>()
+                .Any(b=>b.IsEffectivelyVisible && b.Content as string=="停止并保存"),"quick MP4 not recording");
+            // Fast save deletes the draft before the notice. Observe the worker's
+            // atomic rename to obtain the real sealed video length before cleanup.
+            var session=Directory.GetDirectories(folder,".FlyPin-*").Single();
+            var clips=new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using var watch=new FileSystemWatcher(session,"clip-*.mkv") { NotifyFilter=NotifyFilters.FileName };
+            watch.Renamed+=(_,e)=>clips.Enqueue(e.Name!);
+            watch.Created+=(_,e)=>clips.Enqueue(e.Name!);
+            watch.EnableRaisingEvents=true;
+            Step("quick mixed recording, waiting for microphone loss");
+            File.WriteAllText("selected","");
+            await Wait(()=>File.Exists("removed"));
+            Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
+            Step("automatic fast save before one notice");
+            await Wait(()=>Notice()?.ClientSize.Width>0 && !clips.IsEmpty);
+            var notice=Notice()!;
+            await Task.Delay(150,token);
+            Check(savedOnOpen && notices==1 && editors==0 && !Directory.Exists(session) &&
+                notice.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible &&
+                    t.Text=="录制设备或编码器中断。已保存仍可读取的画面和声音。"),"expected one notice after quick save, no editor");
+            var saved=Hash(movie);
+            var clip=clips.Single();
+            Check(clip.StartsWith("clip-000000-"),"unexpected sealed slot "+clip);
+            File.WriteAllText("segments.txt",Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
+            File.WriteAllText("quick-ready","");
+            await Wait(()=>File.Exists("verified"));
+            Check(Notice()==notice && Hash(movie)==saved,"notice or MP4 changed");
+            Click(notice.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="确定"));
+            Check(await run.WaitAsync(token)==movie && Notice()==null && notices==1 && editors==0 && Empty() &&
+                Directory.GetFiles(folder,"*.mp4").Single()==movie && Hash(movie)==saved,"second output or prompt");
+            Step("done");
+            return;
+        }
         string[] SealedClips(int expected)
         {
             var session=RecordingRecovery.FindAvailable(folder).Single();
