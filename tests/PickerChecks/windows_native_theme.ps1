@@ -18,6 +18,19 @@ if (-not (Test-Path -LiteralPath $assembly -PathType Leaf) -or
 }
 $null = New-Item -ItemType Directory -Path $proof
 $log = Join-Path $proof 'checks.txt'
+if ($env:FLYPIN_CAPTION_ONLY) {
+    if ($env:FLYPIN_CAPTION_ONLY -cne '1') { throw 'Unexpected caption mode' }
+    Add-Content -LiteralPath $log -Value 'F10-15 isolated caption only, no system appearance changes'
+    try {
+        $env:FLYPIN_NATIVE_THEME_CASE = $env:GITHUB_RUN_ID
+        & dotnet $assembly
+        if ($LASTEXITCODE -ne 0 -or (Get-Content -LiteralPath $log -Tail 1) -cne 'PASS') {
+            throw 'Native caption verification did not pass'
+        }
+    }
+    finally { $env:FLYPIN_NATIVE_THEME_CASE = $null }
+    return
+}
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

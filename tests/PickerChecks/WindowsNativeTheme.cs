@@ -47,13 +47,15 @@ internal sealed class WindowsNativeTheme : Application
         {
             try
             {
-                RequireDarkDesktop();
+                bool captionOnly=Environment.GetEnvironmentVariable("FLYPIN_CAPTION_ONLY")=="1";
+                if (!captionOnly) RequireDarkDesktop();
                 DesktopTheme.Initialize(this);
                 var host=new SaveWindow();
                 host.ConfigureWorkbench();
                 desktop.MainWindow=host;
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(25));
-                await host.CheckNativeTheme(this,desktop,limit.Token).WaitAsync(limit.Token);
+                if (captionOnly) await ObserveCaption(host,desktop,limit.Token).WaitAsync(limit.Token);
+                else await host.CheckNativeTheme(this,desktop,limit.Token).WaitAsync(limit.Token);
                 Evidence.Check(true,"PASS");
                 desktop.Shutdown(0);
             }
@@ -65,6 +67,42 @@ internal sealed class WindowsNativeTheme : Application
             }
         });
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private async Task ObserveCaption(SaveWindow host,IClassicDesktopStyleApplicationLifetime desktop,CancellationToken token)
+    {
+        if (WindowsCaptionTheme.Applied!=null || PlatformSettings is LookPlatformColors ||
+            Directory.EnumerateFileSystemEntries(Portable.Data).Any()) throw new IOException("Fresh caption case required");
+        var writes=new Dictionary<(nint,int),(int rgb,int hr)>();
+        WindowsCaptionTheme.Applied=(hwnd,id,color,status)=>writes[(hwnd,id)]=(color,status);
+        host.WindowStartupLocation=WindowStartupLocation.Manual;
+        host.Width=900; host.Height=590; host.Position=new(38,32);
+        nint original=0;
+        bool verified=true;
+        try
+        {
+            foreach (bool dark in new[]{true,false})
+            {
+                writes.Clear();
+                DesktopTheme.Apply(this,dark ? ThemePreference.DarkIndex : ThemePreference.LightIndex);
+                if (!host.IsVisible) host.Show();
+                host.Activate();
+                await InkUndoCase.Until(()=>host.IsActive && host.ActualThemeVariant==
+                    (dark ? ThemeVariant.Dark : ThemeVariant.Light),"active caption",token);
+                await Task.Delay(650,token);
+                var hwnd=ThemeWindowProof.Handle(host,dark);
+                if ((original!=0 && original!=hwnd) || desktop.Windows.Single(w=>w.IsVisible)!=host)
+                    throw new IOException("Expected the same single workbench HWND");
+                original=hwnd;
+                string name=dark ? "dark" : "light";
+                int bg=dark?0x201D07:0xF6F8F3,fg=dark?0xF2FAEF:0x2A2F15;
+                Evidence.Check(writes.GetValueOrDefault((hwnd,35))==(bg,0) && writes.GetValueOrDefault((hwnd,36))==(fg,0),
+                    $"F10-15 {name} DWM set caption and text S_OK, COLORREF {bg:X6}/{fg:X6}");
+                verified &= ThemeWindowProof.Caption(hwnd,name,dark,composed:true);
+            }
+            Evidence.Check(verified,"F10-15 exact composed native caption background and text colours for both themes");
+        }
+        finally { WindowsCaptionTheme.Applied=null; host.Hide(); }
     }
 
     internal void RequireDarkDesktop()
@@ -194,6 +232,11 @@ internal static class ThemeWindowProof
     [DllImport("user32")] private static extern bool GetWindowRect(nint hwnd,out Rect rect);
     [DllImport("user32")] private static extern bool ClientToScreen(nint hwnd,ref Pt point);
     [DllImport("user32")] private static extern nint GetWindowDC(nint window);
+    [DllImport("user32")] private static extern nint GetDC(nint window);
+    [DllImport("user32")] private static extern nint GetForegroundWindow();
+    [DllImport("user32")] private static extern nint WindowFromPoint(Pt point);
+    [DllImport("user32")] private static extern nint GetAncestor(nint hwnd,uint flags);
+    [DllImport("dwmapi")] private static extern int DwmFlush();
     [DllImport("user32")] private static extern int ReleaseDC(nint window,nint dc);
     [DllImport("gdi32")] private static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32")] private static extern nint CreateCompatibleBitmap(nint dc,int w,int h);
@@ -217,45 +260,85 @@ internal static class ThemeWindowProof
 
     // Only the title strip of our own process. Client screenshots above
     // are rendered separately and never used to infer system frame colours.
-    internal static void Caption(nint hwnd,string name,bool dark)
+    internal static bool Caption(nint hwnd,string name,bool dark,bool composed=false)
     {
         Pt client=default;
         if (!GetWindowRect(hwnd,out var rect) || !ClientToScreen(hwnd,ref client))
             throw new IOException("No native workbench title rectangle");
-        // GetWindowDC has the HWND origin, including the non-client area.
-        // Do not read the desktop or depend on a popup's pointer hit test.
+        // The original mode uses window-local coordinates. Only the separate
+        // foreground-only probe below may sample the composited title strip.
         int left=client.X-rect.L+28,top=10,width=284,height=client.Y-rect.T-top-2;
         if (height is <8 or >64 || left<0 || left+width>rect.R-rect.L ||
             GetWindowThreadProcessId(hwnd,out uint pid)==0 || pid!=Environment.ProcessId)
             throw new IOException($"Unexpected workbench title strip {left},{top} {width}x{height}, client {client.X},{client.Y}");
-        nint screen=GetWindowDC(hwnd), memory=CreateCompatibleDC(screen), image=CreateCompatibleBitmap(screen,width,height);
+        void ConfirmVisible()
+        {
+            if (GetForegroundWindow()!=hwnd || !GetWindowRect(hwnd,out var current) || !current.Equals(rect))
+                throw new IOException("Workbench moved or is no longer foreground");
+            for (int y=top;y<top+height;y++)
+            for (int x=left;x<left+width;x++)
+            {
+                nint hit=WindowFromPoint(new Pt { X=x,Y=y });
+                if (hit==hwnd) continue;
+                if (hit==0 || GetAncestor(hit,2)!=hwnd || GetWindowThreadProcessId(hit,out uint owner)==0 ||
+                    owner!=Environment.ProcessId) throw new IOException($"Workbench title obscured at {x},{y}");
+            }
+        }
+        if (composed)
+        {
+            left+=rect.L; top+=rect.T;
+            Marshal.ThrowExceptionForHR(DwmFlush());
+            ConfirmVisible();
+        }
+        nint screen=composed ? GetDC(0) : GetWindowDC(hwnd);
+        nint memory=CreateCompatibleDC(screen), image=CreateCompatibleBitmap(screen,width,height);
         nint previous=SelectObject(memory,image);
         try
         {
             if (screen==0 || memory==0 || image==0 || previous==0 ||
-                !BitBlt(memory,0,0,width,height,screen,left,top,0x00cc0020))
+                !BitBlt(memory,0,0,width,height,screen,left,top,composed ? 0x40cc0020 : 0x00cc0020))
                 throw new IOException("Cannot read workbench title strip");
+            if (composed) ConfirmVisible();
             using var pixels=new SKBitmap(width,height,SKColorType.Bgra8888,SKAlphaType.Opaque);
-            int background=0,foreground=0;
+            int background=0,foreground=0,nearText=0,nearest=256;
+            var colors=new Dictionary<uint,int>();
+            uint text=dark?0xF2FAEFu:0x2A2F15u;
             for (int y=0;y<height;y++)
             for (int x=0;x<width;x++)
             {
                 uint rgb=GetPixel(memory,x,y);
                 if (rgb==(dark?0x201D07:0xF6F8F3)) background++;
-                if (rgb==(dark?0xF2FAEF:0x2A2F15)) foreground++;
+                if (rgb==text) foreground++;
+                colors[rgb]=colors.GetValueOrDefault(rgb)+1;
+                int delta=Math.Max(Math.Abs((byte)rgb-(byte)text),Math.Max(
+                    Math.Abs((byte)(rgb>>8)-(byte)(text>>8)),Math.Abs((byte)(rgb>>16)-(byte)(text>>16))));
+                nearest=Math.Min(nearest,delta);
+                if (delta<=8) nearText++;
                 pixels.SetPixel(x,y,new SKColor((byte)rgb,(byte)(rgb>>8),(byte)(rgb>>16)));
             }
             using var png=pixels.Encode(SKEncodedImageFormat.Png,100);
             File.WriteAllBytes(Path.Combine(Evidence.Root,name+"-caption.png"),png.ToArray());
             File.AppendAllText(Path.Combine(Evidence.Root,"checks.txt"),
                 $"F10-15 observed {name} native title exact background={background}, text={foreground} of {width*height}\n");
+            bool confirmed=background>width*height/2 && foreground>0;
+            if (composed)
+            {
+                string dominant=string.Join(", ",colors.OrderByDescending(entry=>entry.Value).Take(4).Select(entry=>
+                    $"#{(byte)entry.Key:X2}{(byte)(entry.Key>>8):X2}{(byte)(entry.Key>>16):X2}={entry.Value}"));
+                string result=confirmed ? "exact colours confirmed" : background<=width*height/2 ?
+                    "DWM accepted colour but composed background differs" : "exact glyph colour unconfirmed";
+                File.AppendAllText(Path.Combine(Evidence.Root,"checks.txt"),
+                    $"F10-15 {name} foreground title {left},{top} {width}x{height}, top RGB {dominant}, "+
+                    $"within 8 of text={nearText}, minimum channel distance={nearest}, {result}\n");
+            }
+            return confirmed;
         }
         finally
         {
             SelectObject(memory,previous);
             DeleteObject(image);
             DeleteDC(memory);
-            ReleaseDC(hwnd,screen);
+            ReleaseDC(composed ? 0 : hwnd,screen);
         }
     }
 }

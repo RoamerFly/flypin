@@ -401,7 +401,7 @@ jobs:
           path: artifacts/parity/linux-feedback/
           retention-days: 7
   windows-theme:
-    if: contains(github.event.head_commit.message, '[windows-theme]')
+    if: contains(github.event.head_commit.message, '[windows-theme]') || contains(github.event.head_commit.message, '[windows-caption]')
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -414,6 +414,7 @@ jobs:
       - name: Verify fresh system appearance and open windows on an isolated desktop
         shell: pwsh
         env:
+          FLYPIN_CAPTION_ONLY: ${{ contains(github.event.head_commit.message, '[windows-caption]') && '1' || '' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           dotnet build prototypes/Save/FlyPin.Save.csproj -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsNativeTheme.targets" --artifacts-path "$env:RUNNER_TEMP/theme-build"
