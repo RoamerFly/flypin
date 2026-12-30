@@ -400,6 +400,38 @@ jobs:
           name: linux-feedback
           path: artifacts/parity/linux-feedback/
           retention-days: 7
+  windows-theme:
+    if: contains(github.event.head_commit.message, '[windows-theme]')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fresh system appearance and open windows on an isolated desktop
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WindowsNativeTheme.targets" --artifacts-path "$env:RUNNER_TEMP/theme-build"
+          if ($LASTEXITCODE) { throw 'Theme build failed' }
+          try {
+            & ./tests/PickerChecks/windows_native_theme.ps1
+          } finally {
+            $log="$env:RUNNER_TEMP/flypin-theme-proof/checks.txt"
+            if (Test-Path -LiteralPath $log) {
+              Write-Host ("::notice title=Windows theme::" + ((Get-Content -LiteralPath $log -Encoding UTF8) -join '%0A'))
+            }
+          }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-native-theme
+          path: ${{ runner.temp }}/flypin-theme-proof/
+          retention-days: 7
   native:
     if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:
