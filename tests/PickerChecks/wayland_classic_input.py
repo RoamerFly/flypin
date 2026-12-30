@@ -30,7 +30,7 @@ import time
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
 THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
 RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
-NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer")
+NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer","nested-away")
 REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
                      "refresh-missing", "refresh-focus", "refresh-late")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS)
@@ -669,7 +669,8 @@ def exercise(name, out, host, win):
         return text.splitlines()
 
     def check_nested():
-        enabled = name=="nested-pointer"
+        enabled = name!="nested-no-pointer"
+        away = name=="nested-away"
         assert "DISPLAY" not in os.environ and not clip.wait_is_image_available()
         open_picker(1)
         drag()
@@ -704,6 +705,13 @@ def exercise(name, out, host, win):
                 if right.getpixel(p)==base and delta(base,shown)>36:
                     pointer[p] = (base,shown)
         assert len(pointer)>20, ("no live cursor at Save",cx,cy,len(pointer))
+        if away:
+            before_exit = len(picker_events())
+            xd("mousemove",x+cx,y-10 if y>=12 else y+1015)
+            wait(lambda:"pointer left picker" in picker_events()[before_exit:],"pointer left Weston surface")
+            settle(.45)
+            outside = snap("outside")
+            assert not origin.is_active(),"pointer motion changed keyboard focus"
         key("F1")
         wait(lambda:any("第 1 层" in line for line in picker_events()),"local F1 created a child layer")
         settle(.3)
@@ -716,11 +724,10 @@ def exercise(name, out, host, win):
         image.save(out/"nested.png")
         assert image.size==reference.size==SIZE and requested==[True] and not actions, (image.size,requested,actions)
         assert picker_events().count("down F1")==1 and "F1" not in events,picker_events()
-        assert image.getpixel((367,297))==reference.getpixel((367,297))==(23,199,120)
-        assert image.getpixel((925,442))==reference.getpixel((925,442))==(247,203,75)
-        assert image.getpixel((1180,315))==live.getpixel((1180,315))!=reference.getpixel((1180,315))
+        inside = ((367,297),(925,442))
+        shade = (1180,315)
+        samples = [(p,reference.getpixel(p),live.getpixel(p),image.getpixel(p)) for p in (*inside,shade)]
         line = sum(image.getpixel((xx,325))==live.getpixel((xx,325))==(216,74,47) for xx in range(520,820))
-        assert line>=295,("arrow",line)
         def compare(box):
             a,b = live.crop(box),image.crop(box)
             return sum(delta(p,q)<=4 for p,q in zip(a.getdata(),b.getdata()))/(a.width*a.height)
@@ -728,13 +735,24 @@ def exercise(name, out, host, win):
         tipbox = (cx-40,cy+31,cx+40,cy+48)
         tip = compare(tipbox)
         colors = image.crop(tipbox).getdata()
-        assert toolbar>.90 and tip>.85 and sum(min(p)>185 for p in colors)>250 and sum(max(p)<140 for p in colors)>15, (
-            "bar or hover caption",toolbar,tip,min(colors),max(colors))
+        light,dark = sum(min(p)>185 for p in colors),sum(max(p)<140 for p in colors)
         matches = [sum(delta(image.getpixel(p),pair[i])<=8 for p,pair in pointer.items()) for i in (0,1)]
         detail = (f"F01-33 local F1, single interactive grant={requested}, GTK {image.size}, "
-                  f"arrow={line}/300 toolbar={toolbar:.3f} tip={tip:.3f} "
+                  f"arrow={line}/300 toolbar={toolbar:.3f} tip={tip:.3f} light/dark={light}/{dark} "
                   f"Save={cx},{cy} enabled={enabled} cursor absent/present={matches}/{len(pointer)}")
-        assert matches[int(enabled)]>=.90*len(pointer),detail
+        print(f"nested scene {samples}, {detail}")
+        assert [image.getpixel(p) for p in inside]==[reference.getpixel(p) for p in inside]==[
+            (23,199,120),(247,203,75)],(detail,samples)
+        assert image.getpixel(shade)==live.getpixel(shade) and delta(
+            image.getpixel(shade),reference.getpixel(shade))>12,(detail,samples)
+        assert line>=295 and toolbar>.90,detail
+        if away:
+            clear = sum(delta(image.getpixel(p),outside.getpixel(p))<=8 for p in pointer)
+            detail += f" left picker, previous pointer area cleared={clear}/{len(pointer)}"
+            assert clear>=.90*len(pointer),detail
+        else:
+            assert tip>.85 and light>250 and dark>15,detail
+            assert matches[int(enabled)]>=.90*len(pointer),detail
         return detail
 
     def check_refresh(observed,wheel,source_ready):

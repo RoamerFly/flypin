@@ -36,6 +36,7 @@ internal sealed partial class RegionPicker
         if (nested)
         {
             Log($"nested cursor={guides.NestedCaptureCursor}");
+            PointerExited += (_,_) => Log("pointer left picker");
             host.PropertyChanged += (_,e) => {
                 if (e.Property == Window.TitleProperty) Log($"title {host.Title}");
             };
