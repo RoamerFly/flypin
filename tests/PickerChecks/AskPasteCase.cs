@@ -86,7 +86,7 @@ public partial class QuestionWindow
         async Task Paste(Control target,bool insert)
         {
             int before=bypassed;
-            bool handled=insert ? KeyAt(target,Key.Insert,KeyModifiers.Shift) : KeyAt(target,Key.V,KeyModifiers.Control);
+            bool handled=insert ? KeyAt(target,Key.Insert,KeyModifiers.Shift) : KeyAt(target,Key.V,DesktopKeys.Primary);
             await InkUndoCase.Until(()=>!selecting,id+" paste",token);
             if (!handled || bypassed!=before) throw new IOException("Unrouted paste "+target.Name);
         }
@@ -112,7 +112,7 @@ public partial class QuestionWindow
                 text="蓝色";
                 await Paste(Draft,false);
                 Check(Draft.Text=="图中蓝色是什么意思？" && pending.Count==0 && textReads==1 && imageReads==1,
-                    "F08-15 Ctrl+V replaces the selected text once, got "+Draft.Text);
+                    "F08-15 primary paste replaces the selected text once, got "+Draft.Text);
                 Draft.CaretIndex=Draft.SelectionStart=Draft.SelectionEnd=4;
                 text="箭头";
                 await Paste(Draft,true);
@@ -120,7 +120,7 @@ public partial class QuestionWindow
                 Check(Draft.Text==question && textReads==2 && imageReads==2 && reply.Requests.IsEmpty,
                     "F08-15 Shift+Insert inserts plain text at caret without sending "+Draft.Text);
                 await FocusOn(SharedRules);
-                KeyAt(SharedRules,Key.V,KeyModifiers.Control);
+                KeyAt(SharedRules,Key.V,DesktopKeys.Primary);
                 Check(bypassed==1 && textReads==2 && imageReads==2 && Draft.Text==question,
                     "F08-15 rules paste remains in the rules editor");
                 await FocusOn(Draft);
@@ -138,7 +138,7 @@ public partial class QuestionWindow
                 await Paste(Reset,false);
                 Check(pending.Count==1 && RemovePasted.IsEnabled && Draft.Text==words && Draft.IsFocused &&
                     imageReads==1 && textReads==0 && reply.Requests.IsEmpty,
-                    $"F08-15 Ctrl+V outside the editors stages only a picture, pending={pending.Count} {Status.Text}");
+                    $"F08-15 primary paste outside the editors stages only a picture, pending={pending.Count} {Status.Text}");
                 var prior=Attachments.Children.Single();
                 swatch=SKColors.Teal;
                 await Paste(Draft,true);

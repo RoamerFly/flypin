@@ -191,7 +191,16 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'update-tray update-about offer-timer'
+            mac: 'bar-active bar-menu bar-hover paste-text paste-image paste-multiline paste-busy provider-youdao provider-custom provider-restart provider-remove'
+          - rid: osx-arm64
+            runner: macos-15
+            package: false
+            mac: 'bar-active bar-menu bar-hover paste-text paste-image paste-multiline paste-busy provider-youdao provider-custom provider-restart provider-remove'
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: false
+            x11: 'bar-active bar-menu bar-hover paste-text paste-image paste-multiline paste-busy provider-youdao provider-custom provider-restart provider-remove'
+            wayland: 'bar-active bar-menu bar-hover paste-text paste-image paste-multiline paste-busy provider-youdao provider-custom provider-restart provider-remove'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

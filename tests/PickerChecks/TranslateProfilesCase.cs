@@ -103,7 +103,18 @@ public partial class SaveWindow
 
     internal async Task CheckTranslateProfiles(IClassicDesktopStyleApplicationLifetime app)
     {
-        string desktop=ProfileTestDesktop.Require();
+        string desktop;
+        if (OperatingSystem.IsWindows()) desktop=ProfileTestDesktop.Require();
+        else
+        {
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") is not { Length:>0 } workspace ||
+                !Evidence.Root.StartsWith(Path.Combine(workspace,"artifacts","parity")+Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal))
+                throw new IOException("Expected a hosted parity directory for translation fixtures");
+            desktop=Environment.GetEnvironmentVariable("GITHUB_RUN_ID") ?? throw new IOException("Missing run ID");
+        }
         string home=Path.Combine(Evidence.Root,"env","data");
         if (app.MainWindow!=this || !workbench || IsVisible || canReactivate || tray!=null || registered.Count!=0 ||
             LanguageService.Vision!=null || LanguageService.Current!=new LanguageService() || Portable.Data!=home ||
