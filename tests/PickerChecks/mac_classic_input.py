@@ -21,7 +21,7 @@ def main(rid, *requested):
         raise SystemExit("Native GitHub-hosted Mac required")
     cases = requested or CASES
     focus = set(cases) <= set(FOCUS_CASES)
-    status = cases == ("status-click",)  # Real resident entry point and real desktop frame. Explicit only.
+    status = cases in (("status-click",), ("status-right",))  # Native resident entry point. Explicit only.
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
@@ -91,7 +91,8 @@ def main(rid, *requested):
                 # AppKit can treat path arguments as launch documents before
                 # managed code starts. Run the actual apphost with empty argv.
                 command = [target.with_suffix("")] if status else ["dotnet", target, name, proof, peer]
-                result = sp.run(command, timeout=45)
+                env = dict(os.environ, FLYPIN_CI_STATUS_CASE=name) if status else None
+                result = sp.run(command, env=env, timeout=45)
                 lines = (proof / "checks.txt").read_text(encoding="utf-8").splitlines()
                 if result.returncode or lines[-1:] != ["PASS"]:
                     raise RuntimeError(f"exit {result.returncode}, checks={len(lines)}")

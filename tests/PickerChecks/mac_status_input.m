@@ -72,7 +72,8 @@ int statusPoint(const char *tip, int bind, int *x, int *y) {
 
 // Observe tracking only in this application. Cancel the identified menu
 // through AppKit while its nested tracking loop runs. No item is invoked.
-void observeStatusMenu(void) {
+void observeStatusMenu(const char *directory, int sourcePID) {
+    NSString *root = [NSString stringWithUTF8String:directory];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     beginToken = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) {
@@ -83,6 +84,15 @@ void observeStatusMenu(void) {
             starts++;
             NSTimer *cancel = [NSTimer timerWithTimeInterval:0.25 repeats:NO block:^(NSTimer *timer) {
                 if (tracking == menu) {
+                    // The normal dispatcher may pause during nested menu
+                    // tracking. Save the independent source's own state
+                    // before dismissal, while the native menu is still live.
+                    pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+                    if (front == sourcePID || front == getpid()) {
+                        NSData *state = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"state"]];
+                        if (state.length > 0 && state.length < 512)
+                            [state writeToFile:[root stringByAppendingPathComponent:@"menu-state"] atomically:YES];
+                    }
                     cancelled++;
                     [menu cancelTracking];
                 }

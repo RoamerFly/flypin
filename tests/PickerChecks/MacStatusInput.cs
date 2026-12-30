@@ -18,6 +18,7 @@ namespace FlyPin.Desktop;
 internal static class MacStatusInput
 {
     internal static string Root = "", Peer = "";
+    internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
     [DllImport("libSystem.dylib")] private static extern uint geteuid();
     [STAThread]
     public static int Main(string[] args)
@@ -33,7 +34,8 @@ internal static class MacStatusInput
         if (args is ["--snap-controls"]) return global::Program.Main(args);
         // AppKit also receives raw process arguments. A DLL path or a test
         // helper argument can be delivered to the Finder document handler.
-        var root = Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-status-click");
+        if (Case is not ("status-click" or "status-right")) return 2;
+        var root = Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-" + Case);
         var peer = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer"));
         if (args.Length != 0 || Environment.GetCommandLineArgs().Length != 1 ||
             Path.GetFileName(Environment.ProcessPath) != "FlyPin.Save" ||
@@ -114,7 +116,8 @@ public partial class SaveWindow
     [DllImport("libMacStatusInput.dylib")] private static extern int statusPoint(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string tip,int bind,out int x,out int y);
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-    [DllImport("libMacStatusInput.dylib")] private static extern void observeStatusMenu();
+    [DllImport("libMacStatusInput.dylib")] private static extern void observeStatusMenu(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string directory,int sourcePid);
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacStatusInput.dylib")] private static extern void statusMenuCounts(
         out int began,out int ended,out int cancelled,int finish);
@@ -125,13 +128,15 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            Console.WriteLine($"::notice title=Mac F10-05 status-click::{text}");
+            Console.WriteLine($"::notice title=Mac F10-05 {MacStatusInput.Case}::{text}");
             File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
         }
-        MacPeer State()
+        MacPeer State(bool duringMenu=false)
         {
             if (peer.HasExited) throw new IOException($"AppKit source exited {peer.ExitCode}");
-            if (File.ReadAllText(stateFile).Split(' ').Select(int.Parse).ToArray() is not
+            var file = duringMenu ? Path.Combine(root,"menu-state") : stateFile;
+            if (!File.Exists(file)) throw new IOException("Missing native source snapshot");
+            if (File.ReadAllText(file).Split(' ').Select(int.Parse).ToArray() is not
                 [var id,var front,var lost,var down,var up,var wheel,var f6,var esc,var enter,var f1,var x,var y,var r,var b])
                 throw new IOException("Incomplete AppKit state");
             return new(id,front,lost,down,up,wheel,f6,esc,enter,f1,new PixelRect(x,y,r-x,b-y));
@@ -226,9 +231,34 @@ public partial class SaveWindow
         }
         finally { icon.ToolTipText = tip; }
         PointFor();
-        observeStatusMenu();
+        async Task VerifyRight(int expectedWindows)
+        {
+            await Click(true);
+            await Wait("native menu open and cancel",() => Menu() == (1,1,1));
+            var during = State(true);
+            Note($"tracked FlyPin NSMenu before cancel, source {during.Counts}");
+            // AppKit may hand keyboard focus to the status menu. Count one
+            // such transition only if observed during actual tracking.
+            if (during != baseline && during != (baseline with { Front=0, Lost=baseline.Lost+1 }))
+                throw new IOException("Unexpected source input or focus transition while tracking");
+            var restored = baseline with { Lost=during.Lost };
+            await Wait("menu returning to original source",() => State() == restored &&
+                MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center));
+            await Task.Delay(300,stop);
+            if (opened != expectedWindows || capturing || source != document || State() != restored ||
+                Menu() != (1,1,1) || !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center) ||
+                MacPointer.FocusGeneration() != before)
+                throw new IOException("Right click affected the session");
+            Note($"right click opened FlyPin NSMenu once, cancelTracking and end, no picker or clipboard change, source {restored.Counts}");
+        }
+        observeStatusMenu(root,peer.Id);
         try
         {
+            if (MacStatusInput.Case == "status-right")
+            {
+                await VerifyRight(0);
+                return;
+            }
             await Click(false);
             var startupTimer = Stopwatch.StartNew();
             await Wait("screencapture and picker creation",() => Menu().Item1 != 0 || Selector() != null,12);
@@ -280,13 +310,7 @@ public partial class SaveWindow
                 throw new IOException("Cancel did not leave a clean resident session");
             Note($"single Esc returned to original app and key window, unchanged clipboard, source {State().Counts}");
             await Task.Delay(480,stop);
-            await Click(true);
-            await Wait("native menu open and cancel",() => Menu() == (1,1,1));
-            await Task.Delay(300,stop);
-            if (opened != 1 || capturing || source != document || State() != baseline || Menu() != (1,1,1) ||
-                !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center) || MacPointer.FocusGeneration() != before)
-                throw new IOException("Right click affected the session");
-            Note("right click opened FlyPin NSMenu once, AppKit cancelTracking and tracking end, no picker or clipboard change");
+            await VerifyRight(1);
         }
         finally
         {
