@@ -27,7 +27,7 @@ def main(rid, route="all"):
                 f"-p:CustomAfterMicrosoftCommonTargets={tools}/MacResidentInput.targets"], check=True, timeout=480)
         clang = ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0", "-framework", "AppKit",
                  "-framework", "ApplicationServices"]
-        sp.run([*clang, "-dynamiclib", tools / "mac_status_input.m", "-o", app / "libMacStatusInput.dylib"],
+        sp.run([*clang, "-dynamiclib", tools / "mac_resident_status.m", "-o", app / "libMacStatusInput.dylib"],
                check=True, timeout=90)
         if route != "pin":
             sp.run([*clang, "-framework", "Carbon", tools / "mac_fullscreen_peer.m", "-o", app / "peer"],

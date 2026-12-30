@@ -284,9 +284,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - rid: osx-arm64
-            runner: macos-15
-            pending: 'resident-all'
           - rid: osx-x64
             runner: macos-26-intel
             pending: 'resident-all'
@@ -656,18 +653,14 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
+          - rid: osx-arm64
+            runner: macos-15
             package: false
-            wayland: 'capture-shared-narrow'
+            mac: 'capture-origin-mac-fresh capture-mac-bar-full'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
             mac: 'capture-mac-bar-full'
-          - rid: osx-arm64
-            runner: macos-26
-            package: false
-            mac: 'ink-mac-cues'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

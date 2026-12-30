@@ -61,6 +61,8 @@ public partial class SaveWindow
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacStatusInput.dylib",EntryPoint="statusPoint")]
     private static extern int ResidentStatus([MarshalAs(UnmanagedType.LPUTF8Str)] string tip,int bind,out int x,out int y);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib")] private static extern int residentBounds([Out] int[] values);
 
     private static async void ObserveResident()
     {
@@ -95,15 +97,22 @@ public partial class SaveWindow
             File.AppendAllText(Path.Combine(root,"checks.txt"),text+"\n");
             Console.WriteLine("::notice title=Mac F10-02::"+text);
         }
-        void Stable(bool bind=false)
+        string StatusBounds()
         {
-            int hit=ResidentStatus(tip,bind?1:0,out _,out _);
+            var fields=new int[8];
+            return residentBounds(fields)==0 ? "no button" :
+                $"screenMatch={fields[0]} rect={fields[1]},{fields[2]}/{fields[3]}x{fields[4]} "+
+                $"menuBase={fields[5]} screen={fields[6]}x{fields[7]}";
+        }
+        void Stable()
+        {
+            int hit=ResidentStatus(tip,0,out _,out _);
             if (hit is not (1 or 2) || tray!=icon || !icon.IsVisible ||
                 TrayIcon.GetIcons(Application.Current!) is not [var only] || only!=icon ||
                 registered.Count!=5 || !original.All(p=>registered.GetValueOrDefault(p.Key)==p.Value) ||
                 IsVisible || residentEditors!=0 || documentWindows.Count!=0 || source!=null ||
                 MacPointer.FocusGeneration()!=generation || !canReactivate)
-                throw new IOException($"Changed resident, status={hit} editor={residentEditors} bindings={registered.Count}");
+                throw new IOException($"Changed resident, status={hit} editor={residentEditors} bindings={registered.Count} "+StatusBounds());
         }
         async Task Until(string stage,Func<bool> ready,int seconds=6)
         {
@@ -144,7 +153,22 @@ public partial class SaveWindow
                 throw new IOException("Ordinary duplicate notice lost focus or changed");
             Note("Empty argv secondary exited 0, resident owns the active already-running notice");
         }
-        Stable(true);
+        // Binding precedes AppKit's final status-bar layout. Keep observing
+        // the same native button, including its ownership and real hit test.
+        int hit=ResidentStatus(tip,1,out int x,out int y);
+        string initial=StatusBounds();
+        var settling=Stopwatch.StartNew();
+        while (true)
+        {
+            await Task.Delay(110,token);
+            int next=ResidentStatus(tip,0,out int u,out int v);
+            if (hit is 1 or 2 && next is 1 or 2 && x==u && y==v) break;
+            if (settling.ElapsedMilliseconds>5000 || next is not (-7 or 1 or 2))
+                throw new IOException($"Status layout {hit}/{next}, initial {initial}, now {StatusBounds()}");
+            (hit,x,y)=(next,u,v);
+        }
+        Stable();
+        Note($"Status settled in {settling.ElapsedMilliseconds}ms, initial {initial}, now {StatusBounds()}");
         if (MacResidentInput.Route!="delay")
         {
             var file=Path.Combine(root,"中文 单图.png");

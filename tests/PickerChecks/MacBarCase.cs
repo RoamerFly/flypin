@@ -79,10 +79,20 @@ public partial class SaveWindow
             $"{step} page={page.Position}/{page.ClientSize}/{page.IsActive} bar={bar?.Position}/{bar?.IsVisible}/{bar?.IsActive} "+
             $"registered={recordingPause!=null} state={State()}{InkState()}\n");
         var samples=new Dictionary<string,List<string>>();
+        var bars=new HashSet<PixelRect>();
+        var baseline=new HashSet<PixelRect>();
+        HashSet<PixelRect>? recordingOverlays=null;
         void Sample(string phase)
         {
             if (!full) return;
-            string state=MacPointer.MacBarCoverage(page,screen);
+            string state=MacPointer.MacBarCoverage(page,screen,out var system);
+            if (phase=="before") baseline=system;
+            else
+            {
+                system.ExceptWith(baseline);
+                if (recordingOverlays==null) recordingOverlays=system;
+                else recordingOverlays.IntersectWith(system);
+            }
             if (!samples.TryGetValue(state,out var times)) samples.Add(state,times=[]);
             times.Add(phase);
             Trace(phase+" "+state);
@@ -153,6 +163,7 @@ public partial class SaveWindow
             {
                 var visible=bar ?? throw new IOException("Missing recording toolbar");
                 var box=new PixelRect(visible.PointToScreen(default),PixelSize.FromSize(visible.ClientSize,1));
+                if (full) bars.Add(new(box.X*scale,box.Y*scale,box.Width*scale,box.Height*scale));
                 var inside=new PixelRect(box.X+8,box.Y+8,box.Width-16,box.Height-16);
                 Check(visible.IsVisible && visible.Topmost && screen.Contains(box) && box.Size==new PixelSize(446,192) &&
                     (full || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside) &&
@@ -262,7 +273,7 @@ public partial class SaveWindow
                 // Keep the original all-pixel assertion. Diagnose the whole
                 // video separately so a failing edge pixel cannot hide a bar.
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                try { await DescribeMacBarError(movie,pixels,scale,limit.Token); }
+                try { await DescribeMacBarError(movie,pixels,scale,bars,recordingOverlays ?? [],limit.Token); }
                 catch (Exception cause) { Console.WriteLine("::warning title=Mac F09-09 analysis::"+cause.Message); }
                 throw;
             }
@@ -270,7 +281,8 @@ public partial class SaveWindow
         finally { page.Close(); }
     }
 
-    private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,CancellationToken token)
+    private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
+        HashSet<PixelRect> bars,HashSet<PixelRect> system,CancellationToken token)
     {
         using var decoder=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")){
             UseShellExecute=false,RedirectStandardOutput=true,
@@ -282,13 +294,24 @@ public partial class SaveWindow
             var stream=decoder.StandardOutput.BaseStream;
             int total=0,affected=0,first=0,last=0,minX=pixels.Width,minY=pixels.Height,maxX=-1,maxY=-1;
             int blue=0,green=0,peak=0,otherPeak=0;
+            int pre=0,post=0,barPeak=0;
+            bool reversed=false;
             long bad=0,outside=0;
             string color="";
             while (await stream.ReadAsync(frame.AsMemory(0,1),token)>0)
             {
                 await stream.ReadExactlyAsync(frame.AsMemory(1),token);
                 bool after=frame[1]>frame[2];
+                if (after) post++;
+                else { pre++; if (post>0) reversed=true; }
                 total++;
+                // Compare every pixel of every measured toolbar rectangle,
+                // on every frame, including the first frame after resume.
+                foreach (var bar in bars)
+                for (int row=bar.Y;row<bar.Bottom;row++)
+                for (int k=3*(row*pixels.Width+bar.X),end=k+3*bar.Width;k<end;k+=3)
+                    barPeak=Math.Max(barPeak,Math.Max(frame[k],
+                        Math.Max(after?255-frame[k+1]:frame[k+1],after?frame[k+2]:255-frame[k+2])));
                 int count=0;
                 for (int y=0,i=0;y<pixels.Height;y++)
                 for (int x=0;x<pixels.Width;x++,i+=3)
@@ -318,6 +341,15 @@ public partial class SaveWindow
             Console.WriteLine($"::notice title=Mac F09-09 strict RGB::threshold=12 affected={affected}/{total} "+
                 $"blue={blue} green={green} first={first} last={last} pixels={bad} bounds={minX},{minY}..{maxX},{maxY} "+
                 $"peak={peak} rgb={color} outside top-right 64x48pt={outside} otherPeak={otherPeak}");
+            var mismatch=new PixelRect(minX,minY,maxX-minX+1,maxY-minY+1);
+            var matched=system.Select(r=>new PixelRect(r.X*scale,r.Y*scale,r.Width*scale,r.Height*scale))
+                .Where(r=>r.Contains(mismatch)).ToArray();
+            bool clean=bars.Count>0 && barPeak<=12 && !reversed && pre>=5 && post>=5 &&
+                bars.All(r=>mismatch.Width<r.Width && mismatch.Height<r.Height && !r.Intersects(mismatch));
+            Console.WriteLine($"::notice title=Mac F09-09 toolbar only::clean={clean} threshold=12 peak={barPeak} "+
+                $"frames={pre}+{post} ordered={!reversed} bars={string.Join('/',bars)} "+
+                $"mismatch={mismatch} same system rect covers all mismatches={matched.Length>0} "+
+                $"systemPixels={string.Join('/',matched)} fullRGB=FAIL");
         }
         finally { if (!decoder.HasExited) decoder.Kill(); }
     }
@@ -325,8 +357,14 @@ public partial class SaveWindow
 
 internal static partial class MacPointer
 {
-    internal static string MacBarCoverage(Window page,PixelRect screen)
+    private static class BarWindowKeys
     {
+        internal static readonly nint OwnerName=Marshal.ReadIntPtr(
+            NativeLibrary.GetExport(NativeLibrary.Load(CG),"kCGWindowOwnerName"));
+    }
+    internal static string MacBarCoverage(Window page,PixelRect screen,out HashSet<PixelRect> system)
+    {
+        system=[];
         var source=NativeWindow(page);
         if (!MacPauseAllowed() || !page.IsVisible || source==0)
             throw new IOException("Missing screen sample");
@@ -355,9 +393,19 @@ internal static partial class MacPointer
                 var app=WithObject(objc_getClass("NSRunningApplication"),sel_registerName("runningApplicationWithProcessIdentifier:"),pid);
                 var bundle=Send(app,sel_registerName("bundleIdentifier"));
                 string? name=Marshal.PtrToStringUTF8(Send(bundle,sel_registerName("UTF8String")));
-                string kind=pid==Environment.ProcessId ? "self" :
-                    name?.StartsWith("com.apple.",StringComparison.Ordinal)==true ? name : "other";
-                owners.Add($"{kind}@{Value(WindowKeys.Layer)}"+(kind=="other"?"":$"[{frame}]"));
+                // WindowServer can have no running NSApplication. Only
+                // disclose a recognized system component or a category.
+                var owner=CFDictionaryGetValue(w,BarWindowKeys.OwnerName);
+                string? label=Marshal.PtrToStringUTF8(Send(owner,sel_registerName("UTF8String")));
+                string kind=pid==Environment.ProcessId ? "self" : label switch {
+                    "WindowServer" or "Window Server"=>"WindowServer",
+                    "ControlCenter" or "Control Center"=>"ControlCenter",
+                    "SystemUIServer" or "System UI Server"=>"SystemUIServer",
+                    "replayd" or "screencaptureui"=>label,
+                    _=>name?.StartsWith("com.apple.",StringComparison.Ordinal)==true ? name : "other"
+                };
+                if (kind is not ("self" or "other")) system.Add(frame);
+                owners.Add($"{kind}@{Value(WindowKeys.Layer)}[{frame}]");
             }
         }
         finally { CFRelease(list); }
