@@ -987,6 +987,24 @@ public partial class SaveWindow : Window
             };
         }
         string? warning = request?.Remembered == false ? "未能记住自定义截图设置。" : null;
+        async Task PublishCopy()
+        {
+            using var png = ChatImage.EncodePng(captured,captured.Width,captured.Height);
+            var bytes = png.ToArray();
+            copyWindow?.CheckFocus();
+            await PublishSelection(bytes);
+        }
+        // Finish the native Wayland offer before yielding for history I/O.
+        // An unsuccessful clipboard operation still follows the original
+        // archive path, but must never be retried automatically.
+        bool offeredEarly = copyOnly && !quick && copyWindow?.Retained == true;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? offerError = null;
+        if (offeredEarly)
+        {
+            try { await PublishCopy(); }
+            catch (Exception error) { offerError = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error); }
+            finally { copyWindow!.Dispose(); }
+        }
         if (historyPage != null) anchor = historyPage.Anchor;
         PinMark[] layers = horizontal == null && shape == null && anchor?.Shape == null &&
             marks is { Length: > 0 } && marks.All(m => m.Valid(r.Size)) ? marks : [];
@@ -1016,10 +1034,9 @@ public partial class SaveWindow : Window
         if (copyOnly || request?.Direct == true)
         {
             using (captured)
-            using (var png = ChatImage.EncodePng(captured,captured.Width,captured.Height))
             {
-                copyWindow?.CheckFocus();
-                await PublishSelection(png.ToArray());
+                offerError?.Throw();
+                if (!offeredEarly) await PublishCopy();
                 archive?.Save(ArchiveTrigger.Copy, captured);
             }
             Report("已复制截图。" + warning);

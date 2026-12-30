@@ -292,15 +292,24 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         targets = clip.wait_for_targets()[1] or []
         note(f"{name} status={client()} GTK targets={[a.name() for a in targets]}")
         wait(lambda:client(copied=True) and clip.wait_is_image_available(),"GTK image/png")
+        atom = Gdk.Atom.intern("image/png",False)
+        offered = clip.wait_for_contents(atom)
+        raw = bytes(offered.get_data() or b"") if offered else b""
+        (out/"offered.png").write_bytes(raw)
+        # A second consumer must be able to request the image independently.
         pixels = clip.wait_for_image()
-        assert pixels,"GTK did not receive a copied image"
+        note(f"GTK raw image/png bytes={len(raw)} signature={raw[:8].hex()} second pixbuf={bool(pixels)}")
+        assert raw.startswith(b"\x89PNG\r\n\x1a\n"),"GTK did not receive encoded PNG"
+        first = Image.open(io.BytesIO(raw)).convert("RGB")
+        assert pixels,"GTK second image read failed"
         actual = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
         actual.save(out/"clipboard.png")
         with Image.open(out/"source-1.png") as source:
             expected = source.convert("RGB").crop((144,144,384,324))
-        assert actual.size==(240,180) and actual.tobytes()==expected.tobytes(),actual.size
+        assert first.size==actual.size==(240,180) and first.tobytes()==actual.tobytes()==expected.tobytes(),(
+            first.size,actual.size)
         snap("returned-copy")
-        result = ("F08-14 Ctrl+C GTK 43200 exact pixels, queued=0 draft retained, private F1 and Screenshot; "
+        result = (f"F08-14 Ctrl+C GTK PNG {len(raw)} bytes and pixbuf 43200 exact pixels twice, queued=0 draft retained, private F1 and Screenshot; "
                   f"WebKit down/up={events}/{released}")
         note(result)
         assert set(events)=={"F1"} and "F1" in released and set(released)<=(

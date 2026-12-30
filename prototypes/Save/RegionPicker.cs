@@ -783,7 +783,7 @@ internal sealed partial class RegionPicker : Decorator
         {
             void RequestLayer()
             {
-                if (host.IsVisible && host.IsEnabled && !refresh.Busy && !picker.reviewingText &&
+                if (copyWindow?.Retained != true && host.IsVisible && host.IsEnabled && !refresh.Busy && !picker.reviewingText &&
                     picker.OpenMenu == null && pages?.Busy != true && !revoked.IsCancellationRequested)
                     layers.Push(picker,Accept,Display);
             }
@@ -895,6 +895,7 @@ internal sealed partial class RegionPicker : Decorator
             if (e.Key is Key.LeftAlt or Key.RightAlt) picker.SetGuideModifier(false);
         };
         host.KeyDown += async (_, e) => {
+            if (copyWindow?.Retained == true) { e.Handled = true; return; }
             if (picker.textEntry != null || picker.reviewingText) return;
             if (relocation != null)
             {
