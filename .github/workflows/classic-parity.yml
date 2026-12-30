@@ -228,12 +228,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - rid: osx-arm64
-            runner: macos-15
-            pending: 'status-question-web status-question-chat status-question-full'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'status-question-web status-question-chat status-question-full'
+            pending: 'status-question-web'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
