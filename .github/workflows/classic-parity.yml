@@ -305,16 +305,15 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'join-pages-vertical join-pages-horizontal'
-            wayland: 'join-pages-vertical join-pages-horizontal'
+            wayland: 'record-stop'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'join-pages-vertical join-pages-horizontal'
+            mac: 'record-stop'
           - rid: osx-arm64
             runner: macos-15
             package: false
-            mac: 'join-pages-vertical join-pages-horizontal'
+            mac: 'record-stop'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -439,7 +438,7 @@ jobs:
           fi
           test -x "$here/env/bin/ffmpeg"
       - name: Stage the pinned encoder for recording cleanup fixtures
-        if: "!matrix.package && (contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-'))"
+        if: "!matrix.package && (contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-') || contains(matrix.mac, 'record-stop') || contains(matrix.wayland, 'record-stop'))"
         run: |
           python3 -B - <<'PY'
           from pathlib import Path
@@ -461,6 +460,22 @@ jobs:
           verify(tool, expected)
           tool.chmod(0o755)
           PY
+      - name: Add the real recording worker and a synthetic source for the stop interaction
+        if: "!matrix.package && (contains(matrix.wayland, 'record-stop') || contains(matrix.mac, 'record-stop'))"
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          test -x "$here/env/bin/ffmpeg"
+          test ! -e "$here/env/recorder"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false \
+            -p:NuGetAudit=false "-p:Version=$FLYPIN_VERSION" -p:DebugType=None -p:DebugSymbols=false \
+            --artifacts-path "$PWD/artifacts/stop-worker" -o "$here/env/recorder"
+          test -x "$here/env/recorder/FlyPin.Recording"
+          if [[ "$RID" == linux-x64 ]]; then
+            cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
+          else
+            test ! -e "$here/env/recorder/FlyPin.Capture"
+            install -m 755 tests/PickerChecks/record_stop_frames.py "$here/env/recorder/FlyPin.Capture"
+          fi
       - name: Check outstanding Mac interactions
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
         run: |

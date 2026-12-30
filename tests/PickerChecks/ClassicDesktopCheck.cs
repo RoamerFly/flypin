@@ -169,6 +169,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "record-pens" => host.CheckRecordPens(app),
                     "repair-link" => host.CheckRepairLink(app),
                     "record-cleanup" => host.CheckRecordCleanup(app),
+                    "record-stop" => host.CheckRecordStop(app),
                     "windows-update" => host.CheckWindowsUpdate(app),
                     "mosaic-parity" => host.CheckMosaicParity(app),
                     "profile-fault" => host.CheckProfileFault(app),
