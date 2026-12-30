@@ -99,8 +99,10 @@ public partial class SaveWindow
         {
             PrepareLookPage("外观");
             host.WindowStartupLocation=view.WindowStartupLocation=WindowStartupLocation.Manual;
-            host.Position=new(38,60);
-            view.Position=new(90,135);
+            // Keep both decorated windows within the hosted 1024x768
+            // work area, with the workbench title above the settings page.
+            host.Width=900; host.Height=590; host.Position=new(20,24);
+            view.Width=800; view.Height=540; view.Position=new(140,102);
             host.Show();
             view.Show();
             ContextMenu? menu=null;
@@ -115,6 +117,11 @@ public partial class SaveWindow
                     b.Content as string=="打开图片为贴图…" && b.ContextMenu!=null);
                 host.Activate();
                 await InkUndoCase.Until(()=>host.IsActive,"native workbench activation",token);
+                // The native popup may open at the runner cursor, even over
+                // the title. Sample that strip outside the popup's lifetime.
+                await Task.Delay(400,token);
+                handles[host]=ThemeWindowProof.Handle(host,true);
+                ThemeWindowProof.Caption(handles[host],"dark",true);
                 menu=target.ContextMenu!;
                 menu.Open(target);
                 var item=menu.Items.OfType<MenuItem>().First();
@@ -145,7 +152,6 @@ public partial class SaveWindow
                         handles[window]=hwnd;
                     }
                     string name=dark?"dark":"light";
-                    ThemeWindowProof.Caption(handles[host],name,dark);
                     await Evidence.Snap(host,name+"-workbench");
                     await Evidence.Snap(view,name+"-preferences");
                     using var rendered=new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(menu.Bounds.Width),
@@ -167,6 +173,12 @@ public partial class SaveWindow
                 Evidence.Check(ThemePreference.Read(Data)==ThemePreference.LightIndex &&
                     app.RequestedThemeVariant==ThemeVariant.Light && app.ActualThemeVariant==ThemeVariant.Light,
                     "F10-15 light saved with Windows still dark, same workbench, preferences and expanded menu");
+                menu.Close();
+                host.Activate();
+                await InkUndoCase.Until(()=>!menu.IsOpen && host.IsActive,"light workbench activation",token);
+                await Task.Delay(400,token);
+                if (ThemeWindowProof.Handle(host,false)!=handles[host]) throw new IOException("Workbench replaced");
+                ThemeWindowProof.Caption(handles[host],"light",false);
             }
             finally { menu?.Close(); view.Close(); host.Hide(); }
         }
@@ -181,8 +193,7 @@ internal static class ThemeWindowProof
     [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(nint hwnd,int attribute,out int value,int size);
     [DllImport("user32")] private static extern bool GetWindowRect(nint hwnd,out Rect rect);
     [DllImport("user32")] private static extern bool ClientToScreen(nint hwnd,ref Pt point);
-    [DllImport("user32")] private static extern nint WindowFromPoint(Pt point);
-    [DllImport("user32")] private static extern nint GetDC(nint window);
+    [DllImport("user32")] private static extern nint GetWindowDC(nint window);
     [DllImport("user32")] private static extern int ReleaseDC(nint window,nint dc);
     [DllImport("gdi32")] private static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32")] private static extern nint CreateCompatibleBitmap(nint dc,int w,int h);
@@ -198,7 +209,9 @@ internal static class ThemeWindowProof
             GetWindowThreadProcessId(hwnd,out uint pid)==0 || pid!=Environment.ProcessId ||
             DwmGetWindowAttribute(hwnd,20,out int frame,sizeof(int))!=0 || (frame!=0)!=dark)
             throw new IOException("Unexpected native caption for "+window.GetType().Name);
-        Evidence.Check(true,$"F10-15 {window.GetType().Name} DWM dark attribute={frame}");
+        if (!GetWindowRect(hwnd,out var bounds)) throw new IOException("Missing native window geometry");
+        Evidence.Check(true,$"F10-15 {window.GetType().Name} DWM dark attribute={frame} "+
+            $"bounds={bounds.L},{bounds.T}..{bounds.R},{bounds.B}");
         return hwnd;
     }
 
@@ -209,12 +222,13 @@ internal static class ThemeWindowProof
         Pt client=default;
         if (!GetWindowRect(hwnd,out var rect) || !ClientToScreen(hwnd,ref client))
             throw new IOException("No native workbench title rectangle");
-        int left=client.X+28,top=rect.T+10,width=284,height=client.Y-top-2;
-        if (height is <8 or >64 || left+width>rect.R ||
-            new[]{left,left+width/2,left+width-1}.Any(x=>new[]{top,top+height-1}.Any(y=>
-                WindowFromPoint(new Pt { X=x,Y=y })!=hwnd)))
-            throw new IOException("Workbench title strip is not fully visible");
-        nint screen=GetDC(0), memory=CreateCompatibleDC(screen), image=CreateCompatibleBitmap(screen,width,height);
+        // GetWindowDC has the HWND origin, including the non-client area.
+        // Do not read the desktop or depend on a popup's pointer hit test.
+        int left=client.X-rect.L+28,top=10,width=284,height=client.Y-rect.T-top-2;
+        if (height is <8 or >64 || left<0 || left+width>rect.R-rect.L ||
+            GetWindowThreadProcessId(hwnd,out uint pid)==0 || pid!=Environment.ProcessId)
+            throw new IOException($"Unexpected workbench title strip {left},{top} {width}x{height}, client {client.X},{client.Y}");
+        nint screen=GetWindowDC(hwnd), memory=CreateCompatibleDC(screen), image=CreateCompatibleBitmap(screen,width,height);
         nint previous=SelectObject(memory,image);
         try
         {
@@ -241,7 +255,7 @@ internal static class ThemeWindowProof
             SelectObject(memory,previous);
             DeleteObject(image);
             DeleteDC(memory);
-            ReleaseDC(0,screen);
+            ReleaseDC(hwnd,screen);
         }
     }
 }
