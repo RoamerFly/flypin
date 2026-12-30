@@ -496,8 +496,10 @@ jobs:
           path: artifacts/parity/${{ matrix.rid }}/mac-feedback/
           retention-days: 7
   windows-notice:
-    if: contains(github.event.head_commit.message, '[windows-notice]')
-    runs-on: windows-2025
+    if: contains(github.event.head_commit.message, '[windows-notice]') || contains(github.event.head_commit.message, '[windows-balloon]')
+    runs-on: ${{ contains(github.event.head_commit.message, '[windows-balloon]') && 'windows-2022' || 'windows-2025' }}
+    env:
+      FLYPIN_QUICK_NOTICE: ${{ contains(github.event.head_commit.message, '[windows-balloon]') && 'native' || 'auto' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6

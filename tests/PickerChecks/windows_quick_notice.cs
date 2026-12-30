@@ -23,7 +23,7 @@ internal sealed class QuickNoticeJob : Application
     {
         static string Env(string key)=>Environment.GetEnvironmentVariable(key) ?? "";
         string temp=Env("RUNNER_TEMP");
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10,0,26100) || Env("RUNNER_OS")!="Windows" ||
+        if (!OperatingSystem.IsWindows() || Environment.OSVersion.Version.Build is not (20348 or 26100) || Env("RUNNER_OS")!="Windows" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             !ulong.TryParse(Env("GITHUB_RUN_ID"),out _) || !Path.IsPathFullyQualified(temp) ||
             args is not ["native" or "fallback"] || !Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)

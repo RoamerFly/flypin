@@ -1,4 +1,4 @@
-"""F03-20. Disposable windows-2025 only. No registration or shell settings changes."""
+"""F03-20. Disposable Windows Server 2022/2025 only. No registration or shell settings changes."""
 import ctypes as c
 from ctypes import wintypes as w
 import os
@@ -14,11 +14,11 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-require(sys.platform == "win32" and sys.getwindowsversion().build == 26100
+require(sys.platform == "win32" and sys.getwindowsversion().build in (20348, 26100)
         and sys.getwindowsversion().product_type == 3 and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
         and os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_OS") == "Windows"
         and os.getenv("GITHUB_RUN_ID", "").isdigit() and len(sys.argv) == 1,
-        "Only a fresh GitHub hosted Windows Server 2025 job is allowed")
+        "Only a fresh GitHub hosted Windows Server 2022/2025 job is allowed")
 
 import comtypes.client
 from comtypes import COMError
@@ -354,6 +354,11 @@ def main():
     automation = comtypes.client.CreateObject("Shell.Application", dynamic=True)
     mode = os.getenv("FLYPIN_QUICK_NOTICE", "auto")
     require(mode in ("auto", "native", "fallback"), "Unknown notice mode")
+    if sys.getwindowsversion().build == 20348:
+        require(mode == "native", "Only test the outstanding native balloon")
+        if context() != "accepts":
+            note("LIMITED notifications unavailable. No click or repeat of quiet-time coverage.")
+            return 2
     note("starting "+mode)
     result = run("fallback" if mode == "fallback" else "native")
     if result in ("native", "quiet-time") or mode == "fallback":
