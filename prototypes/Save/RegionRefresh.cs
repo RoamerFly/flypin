@@ -189,12 +189,21 @@ internal sealed partial class RegionPicker
         private void ShowPicker()
         {
             RestorePointer();
-            if (restoreFullscreen)
+            if (restoreFullscreen && host.IsVisible)
             {
-                restoreFullscreen = false;
-                if (host.IsVisible) host.WindowState = WindowState.FullScreen;
+                // On Weston, entering fullscreen activates the surface. A
+                // click on the source or a portal dialog must keep its focus.
+                if (host.IsActive) ResumeFullscreen(host,EventArgs.Empty);
+                else host.Activated += ResumeFullscreen;
             }
             SetOpacity(1);
+        }
+
+        private void ResumeFullscreen(object? sender, EventArgs e)
+        {
+            host.Activated -= ResumeFullscreen;
+            restoreFullscreen = false;
+            if (!disposed && host.IsVisible) host.WindowState = WindowState.FullScreen;
         }
 
         internal void Cancel()
@@ -276,6 +285,7 @@ internal sealed partial class RegionPicker
         public void Dispose()
         {
             disposed = true;
+            if (restoreFullscreen) host.Activated -= ResumeFullscreen;
             capture?.Cancel();
             latest?.Dispose();
             clean?.Dispose();

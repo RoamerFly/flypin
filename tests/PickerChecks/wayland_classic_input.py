@@ -711,8 +711,23 @@ def exercise(name, out, host, win):
                 xd("keyup","F5")
                 settle(.65)
                 assert requested==[True] and "inactive" in observed()[prior:] and "closed" not in observed()
-                return (f"F01-18 real GTK scroll y={scroll_y.get_value()}, focus changes={focus_changes}, "
-                        f"clicks={len(clicks)}, picker opacity restored, requests={requested}")
+                assert origin.is_active() and focus_changes==[False,True] and len(clicks)==2, (focus_changes,clicks)
+                assert sample(snap("focus-gtk"))==(new,new), "inactive picker covered GTK source"
+                # Explicitly return through Weston's own task switcher. The
+                # application must not activate itself to regain fullscreen.
+                xd("keydown","Super_L")
+                key("Tab")
+                xd("keyup","Super_L")
+                wait(lambda:not origin.is_active() and "active" in observed()[prior:],"user returns to picker")
+                settle(.5)
+                resumed = snap("focus-resumed")
+                assert sample(resumed)==(old,ink) and all(resumed.getpixel(p)==ink for p in line), (
+                    "selection or ink changed after focus loss",sample(resumed))
+                assert requested==[True] and "closed" not in observed()
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                return (f"F01-18 real GTK scroll y={scroll_y.get_value()}, focus={focus_changes}, "
+                        f"clicks={len(clicks)}, user switched back to original RGB={old} "
+                        f"arrow={ink} unchanged points={len(line)} requests={requested}")
             if phase=="cancel":
                 key("Escape")
                 settle(.25)

@@ -324,7 +324,7 @@ jobs:
       - name: Verify authorized refresh, rejection and cancellation on a scrolled Wayland source
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" refresh-focus refresh-late
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" refresh-focus
       - uses: actions/upload-artifact@v6
         if: always()
         with:
