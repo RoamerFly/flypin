@@ -308,16 +308,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
-            wayland: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
+            x11: 'versions-transfer versions-installed'
+            wayland: 'versions-transfer versions-installed'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
+            mac: 'versions-transfer versions-installed'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'lesson-launch-tray lesson-launch-workbench cleanup-save cleanup-discard cleanup-recover'
+            mac: 'versions-transfer versions-installed'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

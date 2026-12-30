@@ -14,7 +14,7 @@ public partial class SaveWindow
 {
     internal async Task CheckProfileFault(IClassicDesktopStyleApplicationLifetime app)
     {
-        if (!OperatingSystem.IsWindows()) ProfileTestDesktop.Require();
+        if (!OperatingSystem.IsWindows()) ProfileTestDesktop.RequireProfileDesktop();
         if (app.MainWindow!=this || !workbench || IsVisible || tray!=null ||
             registered.Count!=0 || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())

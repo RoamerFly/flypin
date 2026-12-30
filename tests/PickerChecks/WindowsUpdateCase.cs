@@ -1,5 +1,6 @@
 #if CLASSIC_NATIVE
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -29,21 +30,25 @@ public partial class SaveWindow
     {
         internal byte[] Bytes { get; } = new byte[900000];
         internal int Checks, Transfers;
-        internal string Asset => "FlyPin-Desktop-99.2.1-Windows-x64-" +
-            (route == "installed" ? "installer.exe" : "portable.zip");
+        internal string Rid => OperatingSystem.IsWindows() ? "win-x64" : RuntimeInformation.RuntimeIdentifier;
+        internal string Format => OperatingSystem.IsMacOS() ? "dmg" : OperatingSystem.IsLinux() ? "tar.gz" :
+            route == "installed" ? "nsis" : "zip";
+        internal string Asset => OperatingSystem.IsWindows() ? "FlyPin-Desktop-99.2.1-Windows-x64-" +
+            (route == "installed" ? "installer.exe" : "portable.zip") : $"FlyPin-99.2.1-{Rid}.{Format}";
         internal byte[] Manifest = [];
 
         private byte[] Catalog()
         {
             bool wrong = route == "transfer" && Checks == 2;
+            var other = Rid == "osx-arm64" ? "osx-x64" : "osx-arm64";
             string hash = Convert.ToHexStringLower(SHA256.HashData(Bytes));
             var payload = JsonSerializer.SerializeToUtf8Bytes(new {
                 schema = 2, product = "FlyPin", channel = "stable", version = "99.2.1",
                 minimumVersion = route == "installed" ? "90.0.0" : "0.0.0",
                 notes = "隔离下载演练\n保留设置、历史记录和贴图。",
                 packages = new[] { new {
-                    rid = wrong ? "osx-arm64" : "win-x64", format = route == "installed" ? "nsis" : "zip",
-                    asset = wrong ? "FlyPin-99.2.1-osx-arm64.zip" : Asset, length = Bytes.Length,
+                    rid = wrong ? other : Rid, format = wrong ? "zip" : Format,
+                    asset = wrong ? $"FlyPin-99.2.1-{other}.zip" : Asset, length = Bytes.Length,
                     sha256 = hash, expandedBytes = Bytes.Length, treeSha256 = hash
                 } }
             });
@@ -88,11 +93,13 @@ public partial class SaveWindow
 
     internal async Task CheckWindowsUpdate(IClassicDesktopStyleApplicationLifetime app)
     {
-        if (!OperatingSystem.IsWindows() || app.MainWindow!=this || !workbench || IsVisible || tray!=null ||
+        bool windows = OperatingSystem.IsWindows();
+        if (!windows) ProfileTestDesktop.RequireProfileDesktop();
+        if (app.MainWindow!=this || !workbench || IsVisible || tray!=null ||
             registered.Count!=0 || Portable.Data!=Path.Combine(Evidence.Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("An isolated Windows workbench is required.");
-        string[] all = ["transfer","migration","installed"];
+            throw new IOException("An isolated update workbench is required.");
+        string[] all = windows ? ["transfer","migration","installed"] : ["transfer","installed"];
         var routes = Environment.GetEnvironmentVariable("FLYPIN_WINDOWS_UPDATE")?.Split(',') ?? all;
         if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
             throw new ArgumentException("Unknown or repeated update route.");
@@ -103,26 +110,38 @@ public partial class SaveWindow
         foreach (var route in routes)
         {
             using var server = new UpdateServer(route,signer);
-            var local = new RepairSample(route, route == "migration" ? RepairSample.Encoder : "");
-            if (route == "installed") File.WriteAllText(local.PathOf(".flypin-desktop-install"),"test");
-            var install = ComponentInstallation.Detect(local.Root);
             bool transfer = route == "transfer";
-            string format = route == "installed" ? "nsis" : "zip";
-            string parent = Directory.CreateDirectory(Path.Combine(Evidence.Root,route,transfer ? "incoming" : "本地 下载")).FullName;
-            string saved = transfer ? parent : Path.Combine(parent,"FlyPin-99.2.1-win-x64-"+format);
-            bool Intact() => File.ReadAllText(local.PathOf("FlyPin.exe")) == "FlyPin.exe" &&
-                File.ReadAllText(local.PathOf("env/data/sentinel.txt")) == "untouched" &&
-                File.Exists(local.PathOf(RepairSample.Encoder)) == (route!="migration");
+            bool stage = windows && transfer;
+            string format = server.Format;
+            string root;
+            if (windows)
+            {
+                var local = new RepairSample(route, route == "migration" ? RepairSample.Encoder : "");
+                root = local.Root;
+                if (route == "installed") File.WriteAllText(local.PathOf(".flypin-desktop-install"),"test");
+            }
+            else
+            {
+                root = Path.Combine(Evidence.Root, route, OperatingSystem.IsMacOS() ? "FlyPin.app/Contents/MacOS" : "flypin");
+                Directory.CreateDirectory(Path.Combine(root, "env/data"));
+                File.Copy(typeof(SaveWindow).Assembly.Location, Path.Combine(root,"FlyPin.Save.dll"));
+                File.WriteAllText(Path.Combine(root,"env/data/sentinel.txt"),"untouched");
+            }
+            string original = ProfileFingerprint(root);
+            var install = ComponentInstallation.Detect(root);
+            string parent = Directory.CreateDirectory(Path.Combine(Evidence.Root,route,stage ? "incoming" : "本地 下载")).FullName;
+            string saved = stage ? parent : Path.Combine(parent,$"FlyPin-99.2.1-{server.Rid}-{format}");
+            bool Intact() => ProfileFingerprint(root)==original && File.ReadAllText(Path.Combine(root,"env/data/sentinel.txt"))=="untouched";
             async Task<UpdatePreview?> Read(string address,string kind,CancellationToken token)
             {
                 if (kind!=format || address!=UpdateTestUrl+"catalog.json") throw new IOException("Wrong platform/format");
-                var online = await LinkedPackage.CheckAsync(address,"win-x64",kind,new Version(1,0,1),trust,server,token);
-                return FlyPin.Desktop.UpdatePreview.Create(online.Catalog,online.Item,local.Root,online.DownloadAsync);
+                var online = await LinkedPackage.CheckAsync(address,server.Rid,kind,new Version(1,0,1),trust,server,token);
+                return FlyPin.Desktop.UpdatePreview.Create(online.Catalog,online.Item,root,online.DownloadAsync);
             }
 
             var failures = new List<string>();
             int folders = 0;
-            var dialog = new ClassicUpdateWindow(install,transfer ? parent : null,false,"",
+            var dialog = new ClassicUpdateWindow(install,stage ? parent : null,false,"",
                 (url,kind,token)=>url.Length==0 ? Task.FromResult<UpdatePreview?>(null) : Read(url,kind,token),
                 _=>throw new InvalidOperationException(),failures.Add,_=>throw new InvalidOperationException())
                 { PickDownloadFolder = _=>{ folders++; return Task.FromResult<string?>(parent); } };
@@ -149,7 +168,7 @@ public partial class SaveWindow
                 var link = Controls<TextBox>().Single(t=>!t.IsReadOnly && t.PlaceholderText?.Contains("https")==true);
                 link.Text = UpdateTestUrl+"catalog.json";
                 await Wait(()=>Find("检查版本")!=null,"manual check");
-                Evidence.Check(server.Checks==0 && server.Transfers==0 && install.UpdateFormats.SequenceEqual([format]),
+                Evidence.Check(server.Checks==0 && server.Transfers==0 && install.UpdateFormats.SequenceEqual(OperatingSystem.IsMacOS() ? ["dmg","zip"] : new[] {format}),
                     "F12-11 "+route+" "+install.Label+" opt-in only, format "+format);
                 Click("检查版本");
                 if (transfer)
@@ -183,10 +202,10 @@ public partial class SaveWindow
                     await Failed("摘要不符",3,3);
                     Click("重试下载");
                 }
-                await Wait(()=>Find(transfer ? "安装并重启" : "打开文件夹")!=null,"complete "+route);
-                Evidence.Check(dialog.AcceptedVersion==null && dialog.ImportedVersion==(transfer ? "99.2.1" : null) &&
+                await Wait(()=>Find(stage ? "安装并重启" : "打开文件夹")!=null,"complete "+route);
+                Evidence.Check(dialog.AcceptedVersion==null && dialog.ImportedVersion==(stage ? "99.2.1" : null) &&
                     Controls<ProgressBar>().Any(p=>p.IsEffectivelyVisible && p.Value==p.Maximum && p.Value==server.Bytes.Length) &&
-                    folders==(transfer ? 0 : 1) && server.Transfers==(transfer ? 4 : 1) && server.Checks==(transfer ? 3 : 1) &&
+                    folders==(stage ? 0 : 1) && server.Transfers==(transfer ? 4 : 1) && server.Checks==(transfer ? 3 : 1) &&
                     !failures.Any() && Intact() &&
                     File.ReadAllBytes(Path.Combine(saved,"catalog.json")).SequenceEqual(server.Manifest) &&
                     File.ReadAllBytes(Path.Combine(saved,server.Asset)).SequenceEqual(server.Bytes),

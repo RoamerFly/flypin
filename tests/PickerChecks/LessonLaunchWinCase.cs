@@ -14,7 +14,7 @@ public partial class SaveWindow
 {
     internal async Task CheckLessonLaunchWin(IClassicDesktopStyleApplicationLifetime app)
     {
-        ProfileTestDesktop.Require();
+        ProfileTestDesktop.RequireProfileDesktop();
         var route=Environment.GetEnvironmentVariable("FLYPIN_LESSON_LAUNCH_WIN");
         if (route is not ("tray" or "workbench") || !workbench || app.MainWindow!=this ||
             app.Windows.Any(w=>w.IsVisible) || tray!=null || source!=null || TestLessonPage!=null || registered.Count!=0 ||

@@ -26,7 +26,7 @@ public partial class SaveWindow
         [DllImport("user32.dll",CharSet=CharSet.Unicode)]
         private static extern bool GetUserObjectInformation(nint h,int index,out int value,int bytes,out int size);
 
-        internal static string Require()
+        internal static string RequireProfileDesktop()
         {
             if (Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType != typeof(Evidence))
                 throw new IOException("Only ClassicDesktopCheck may run this case");
@@ -46,6 +46,13 @@ public partial class SaveWindow
                     throw new IOException("Expected an isolated hosted profile on a known desktop");
                 return desktopName;
             }
+            return Require();
+        }
+
+        internal static string Require()
+        {
+            if (!OperatingSystem.IsWindows() || Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType != typeof(Evidence))
+                throw new IOException("Only the Windows ClassicDesktopCheck entry point may run this case");
             var desktop = GetThreadDesktop(GetCurrentThreadId());
             var name = new StringBuilder(256);
             if (desktop == 0 || !GetUserObjectInformation(desktop,2,name,512,out _) ||
@@ -66,7 +73,7 @@ public partial class SaveWindow
 
     internal async Task CheckProfileReturn(IClassicDesktopStyleApplicationLifetime app)
     {
-        string desktop = ProfileTestDesktop.Require();
+        string desktop = ProfileTestDesktop.RequireProfileDesktop();
         string home = Path.Combine(Evidence.Root,"env","data");
         if (app.MainWindow != this || !workbench || IsVisible || canReactivate || tray != null ||
             registered.Count != 0 || Portable.Data != home || Directory.EnumerateFileSystemEntries(home).Any())
@@ -262,7 +269,7 @@ public partial class SaveWindow
 
     private static async Task StartProfileReader(string root,string phase,CancellationToken token)
     {
-        string desktop = ProfileTestDesktop.Require();
+        string desktop = ProfileTestDesktop.RequireProfileDesktop();
         string ticket = Guid.NewGuid().ToString("N");
         string output = Path.Combine(root,ticket);
         var start = new ProcessStartInfo(Environment.ProcessPath!) {
