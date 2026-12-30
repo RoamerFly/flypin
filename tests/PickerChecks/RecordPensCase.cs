@@ -22,23 +22,25 @@ public partial class SaveWindow
     internal async Task CheckRecordPens(IClassicDesktopStyleApplicationLifetime app)
     {
         bool x11=RecordingHost.LocalX11 && !DesktopCapture.UsesPortal && !RecordingHost.Fixture;
+        bool mac=OperatingSystem.IsMacOS() && !RecordingHost.Fixture;
         if (x11) RequirePinXvfb();
-        if (!(OperatingSystem.IsWindows() || x11) || app.MainWindow!=this || !workbench || editingVideo || capturing ||
+        if (mac) MacPointer.RequireInkDesktop();
+        if (!(OperatingSystem.IsWindows() || x11 || mac) || app.MainWindow!=this || !workbench || editingVideo || capturing ||
             IsVisible || canReactivate || registered.Count!=0 || tray!=null || source!=null ||
             Portable.Data!=Path.Combine(Root,"env","data") || Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("Expected isolated Windows or Xvfb workbench");
+            throw new IOException("Expected isolated Windows, macOS or Xvfb workbench");
         string[] all=["overlay","tools"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_PENS")?.Split(',') ?? all;
-        if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length || x11 && routes.Length!=1)
+        if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length || (x11 || mac) && routes.Length!=1)
             throw new ArgumentException("Unexpected recording annotation route");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         foreach (var name in routes) await new RecordPensCase(app,timeout.Token).Run(name=="tools");
     }
 }
 
-// Windows uses routed input and a synthetic clip. The private Linux Xvfb
-// exercises real XTEST routing and records only the controlled receiver.
-internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
+// Windows uses routed input and a synthetic clip. Xvfb and macOS use
+// real desktop input and read only the controlled receiver's pixels.
+internal sealed partial class RecordPensCase(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
 {
     private const int Width=320,Height=180,Frames=33;
     private readonly PixelSize size=new(Width,Height);
@@ -47,7 +49,17 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
     private byte[]? last;
     private RecordingCueTrack? timeline;
     private Button[] buttons=[];
-    private X11Rig? x11;
+    private IInkRig? rig;
+    private interface IInkRig
+    {
+        string Input { get; }
+        MemoryStream Movie { get; }
+        Task Ready(RecordingInkBoard ink,Grid surface);
+        Task Click(Button button,string name,PixelPoint? point=null);
+        Task Drag(int x,int y,int u,int v,Func<Task> beforeRelease);
+        Task History(bool redo);
+        Task Sample(int first,byte[]? published,bool arrow=false);
+    }
 
     [DllImport("user32")] private static extern nint WindowFromPoint(long screenPoint);
     [DllImport("user32")] private static extern int GetWindowLongW(nint hwnd,int index);
@@ -80,7 +92,8 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
 
     internal async Task Run(bool tools)
     {
-        bool native=OperatingSystem.IsLinux();
+        bool mac=OperatingSystem.IsMacOS();
+        bool native=OperatingSystem.IsLinux() || mac;
         var receiver=new Button { Content="FlyPin controlled receiver",Background=Brushes.White,
             HorizontalAlignment=Avalonia.Layout.HorizontalAlignment.Stretch,
             VerticalAlignment=Avalonia.Layout.VerticalAlignment.Stretch };
@@ -89,7 +102,7 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             WindowStartupLocation=WindowStartupLocation.CenterScreen,Content=receiver,CanResize=false };
         // DesktopTheme.Hover fades the receiver to 86% on pointer entry. Match
         // its backing so the click changes opacity but not the colour reference.
-        if (native && !tools) owner.Background=Brush.Parse("#181818");
+        if (native && (!tools || mac)) owner.Background=Brush.Parse("#181818");
         var bar=new Window { Width=446,Height=192,WindowDecorations=WindowDecorations.None,Topmost=true,
             WindowStartupLocation=WindowStartupLocation.Manual,CanResize=false };
         string session=Path.Combine(Root,".FlyPin-"+Guid.NewGuid().ToString("N"));
@@ -109,16 +122,21 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             var origin=owner.PointToScreen(native ? new Point(24,24) : default);
             var region=new PixelRect(origin,size);
             bar.Position=new PixelPoint(origin.X,origin.Y+(tools ? Height+5 : 100));
-            if (native)
+            if (mac)
+            {
+                region=MacInkRig.Position(owner,bar,origin);
+                rig=new MacInkRig(owner,bar,region,token);
+            }
+            else if (native)
             {
                 var area=DesktopCapture.Displays(owner.Screens,false).Areas.Single();
                 var layout=RecordingToolbar.Layout(area,area.Size,region,owner.RenderScaling);
                 if (area!=new PixelRect(0,0,1600,1000) || owner.RenderScaling!=1 || layout.Actual!=region ||
                     layout.Placement is not {} placement) throw new IOException("X11 requires an unshared noncompact recording region");
                 bar.Position=placement;
-                x11=new X11Rig(owner,bar,region,token);
+                rig=new X11Rig(owner,bar,region,token);
             }
-            using var inline=new RecordingInlineInk(bar,region,size,owner.RenderScaling,Publish,message=>error=message);
+            using var inline=new RecordingInlineInk(bar,region,size,MacPointer.DesktopScale(owner.RenderScaling),Publish,message=>error=message);
             bar.Content=new Border { Padding=new(3,0),Child=inline.Panel };
             bar.Show();
             await InkUndoCase.Until(()=>inline.Panel.Bounds.Width>=410,"annotation toolbar",token);
@@ -143,10 +161,10 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             var canvas=(Grid)((Viewbox)layer.Content!).Child!;
             await InkUndoCase.Until(()=>canvas.Bounds.Width==Width && canvas.Bounds.Height==Height &&
                 layer.PointToScreen(default)==origin,"recording ink at original coordinates",token);
-            if (x11!=null) await x11.Ready(layer,canvas);
+            if (rig!=null) await rig.Ready(layer,canvas);
             using var mouse=native ? null : new ShapePointer(canvas,p=>new Point(p.X,p.Y));
             if (tools) await Tools(bar,mouse);
-            else if (x11!=null) await OverlayX11(x11,receiver,layer,canvas);
+            else if (rig!=null) await OverlayNative(rig,receiver,layer,canvas);
             else await Overlay(owner,receiver,bar,layer,canvas,mouse!,origin);
         }
         finally { bar.Close(); owner.Close(); }
@@ -155,16 +173,17 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
 
     private async Task Activate(string id)
     {
-        if (x11==null) { Press(id); return; }
-        await x11.Click(Find(id),id);
+        if (rig==null) { Press(id); return; }
+        await rig.Click(Find(id),id);
         if (error!=null) throw new IOException(error);
     }
 
-    private sealed class X11Rig(Window owner,Window bar,PixelRect region,CancellationToken token)
+    private sealed class X11Rig(Window owner,Window bar,PixelRect region,CancellationToken token) : IInkRig
     {
         private RecordingInkBoard layer=null!;
         private Grid canvas=null!;
-        internal readonly MemoryStream Movie=new();
+        public string Input=>"X11 XTEST";
+        public MemoryStream Movie { get; }=new();
         private Task Wait(Func<bool> ready,string step)=>InkUndoCase.Until(ready,"X11 ink "+step,token);
         private bool Stacked()=>layer.IsVisible && layer.Topmost && owner.IsVisible && bar.IsVisible &&
             owner.PointToScreen(new Point(24,24))==region.Position &&
@@ -172,7 +191,7 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             !new PixelRect(bar.PointToScreen(default),PixelSize.FromSize(bar.ClientSize,1)).Intersects(region) &&
             DesktopCapture.FixtureAbove(layer,owner,region.Position);
 
-        internal async Task Ready(RecordingInkBoard ink,Grid surface)
+        public async Task Ready(RecordingInkBoard ink,Grid surface)
         {
             layer=ink;
             canvas=surface;
@@ -194,7 +213,7 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             await Wait(()=>target.IsPointerOver && DesktopCapture.PinFixturePointer()==(at,false),"pointer at "+at);
         }
 
-        internal async Task Click(Button button,string name,PixelPoint? point=null)
+        public async Task Click(Button button,string name,PixelPoint? point=null)
         {
             var at=point ?? button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
             await Move(button,at);
@@ -212,7 +231,7 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             finally { button.Click-=Count; }
         }
 
-        internal async Task Drag(int x,int y,int u,int v,Func<Task> beforeRelease)
+        public async Task Drag(int x,int y,int u,int v,Func<Task> beforeRelease)
         {
             var start=canvas.PointToScreen(new(x,y));
             var end=canvas.PointToScreen(new(u,v));
@@ -251,7 +270,7 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             }
         }
 
-        internal async Task History(bool redo)
+        public async Task History(bool redo)
         {
             await Wait(()=>layer.IsActive || bar.IsActive,"keyboard focus in the drawing tools");
             SaveWindow.RequirePinXvfb();
@@ -259,56 +278,70 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             await Wait(()=>layer.CanRedo!=redo,redo?"Ctrl+Y":"Ctrl+Z");
         }
 
-        // A normal X11 recording already contains the composited desktop
-        // ink. Never paint the published PNG on top of these pixels.
-        internal async Task Sample(int first,byte[]? published,bool arrow=false)
-        {
-            using var marks=published==null ? null : SKBitmap.Decode(published) ?? throw new IOException("Bad ink PNG");
-            (int x,int y)[] points=arrow ? [(110,64),(259,69),(240,77),(11,11)] :
-                [(40,22),(130,22),(50,60),(160,60),(241,90),(11,11)];
-            if (!arrow && Movie.Length!=first*Width*Height*4) throw new IOException("Unexpected X11 frame number");
-            int seen=0;
-            string issue="";
-            for (int n=0;n<24;n++)
-            {
-                await Task.Delay(seen==0 ? 40 : 84,token);
-                if (!Stacked()) throw new IOException("X11 image area lost");
-                using var image=await DesktopCapture.Grab(region,false,token) ?? throw new IOException("No X11 image");
-                issue="";
-                foreach (var (x,y) in points)
-                {
-                    var ink=marks?.GetPixel(x,y) ?? SKColors.Transparent;
-                    var pixel=image.GetPixel(x,y);
-                    bool Matches(int value,int color)=>Math.Abs(value-(ink.Alpha*color+(255-ink.Alpha)*24)/255d)<=3;
-                    if (!Matches(pixel.Red,ink.Red) || !Matches(pixel.Green,ink.Green) || !Matches(pixel.Blue,ink.Blue))
-                    {
-                        issue=$"frame {first+seen} at {x},{y} actual={pixel} layer={ink}";
-                        break;
-                    }
-                }
-                if (issue.Length>0)
-                {
-                    if (seen>0) break;
-                    continue;
-                }
-                if (arrow || first==15 && seen==0)
-                {
-                    using var picture=image.Encode(SKEncodedImageFormat.Png,100);
-                    File.WriteAllBytes(Path.Combine(Root,arrow ? $"x-arrow-{first}.png" : "x-five-tools.png"),picture.ToArray());
-                }
-                if (arrow) return;
-                Movie.Write(image.GetPixelSpan());
-                if (++seen==3) return;
-            }
-            throw new IOException("Unexpected X11 composite "+issue);
-        }
+        public Task Sample(int first,byte[]? published,bool arrow=false) =>
+            ReadFrames(first,published,arrow,region,Movie,Stacked,token,false);
     }
 
-    private async Task OverlayX11(X11Rig rig,Button receiver,RecordingInkBoard layer,Grid canvas)
+    // The desktop already contains the composited ink. The published PNG
+    // is only an independent colour reference, never part of the encoding.
+    private static async Task ReadFrames(int first,byte[]? published,bool arrow,PixelRect region,MemoryStream movie,
+        Func<bool> stacked,CancellationToken token,bool mac)
     {
+        string platform=mac ? "Mac" : "X11";
+        using var marks=published==null ? null : SKBitmap.Decode(published) ?? throw new IOException("Bad ink PNG");
+        (int x,int y)[] points=arrow ? [(110,64),(259,69),(240,77),(11,11)] :
+            [(40,22),(130,22),(50,60),(160,60),(241,90),(11,11)];
+        if (!arrow && movie.Length!=first*Width*Height*4) throw new IOException("Unexpected native frame number");
+        int seen=0;
+        string issue="";
+        for (int n=0;n<24;n++)
+        {
+            await Task.Delay(seen==0 ? 40 : 84,token);
+            if (!stacked()) throw new IOException(platform+" image area lost");
+            using var image=await DesktopCapture.Grab(region,mac,token) ?? throw new IOException("No native image");
+            if (image.Width!=Width || image.Height!=Height || mac && !stacked())
+                throw new IOException($"{platform} changed area or scale, frame={image.Width}x{image.Height} region={region}");
+            issue="";
+            foreach (var (x,y) in points)
+            {
+                var ink=marks?.GetPixel(x,y) ?? SKColors.Transparent;
+                var pixel=image.GetPixel(x,y);
+                bool Matches(int value,int color)=>Math.Abs(value-(ink.Alpha*color+(255-ink.Alpha)*24)/255d)<=(mac ? 12 : 3);
+                if (!Matches(pixel.Red,ink.Red) || !Matches(pixel.Green,ink.Green) || !Matches(pixel.Blue,ink.Blue))
+                {
+                    issue=$"frame {first+seen} at {x},{y} actual={pixel} layer={ink}";
+                    break;
+                }
+            }
+            if (issue.Length>0)
+            {
+                if (seen>0) break;
+                continue;
+            }
+            if (arrow || first==15 && seen==0)
+            {
+                using var picture=image.Encode(SKEncodedImageFormat.Png,100);
+                string prefix=mac ? "mac" : "x";
+                File.WriteAllBytes(Path.Combine(Root,arrow ? $"{prefix}-arrow-{first}.png" : $"{prefix}-five-tools.png"),picture.ToArray());
+            }
+            if (arrow) return;
+            if (mac && image.ColorType!=SKColorType.Bgra8888)
+            {
+                using var bgra=image.Copy(SKColorType.Bgra8888);
+                movie.Write(bgra.GetPixelSpan());
+            }
+            else movie.Write(image.GetPixelSpan());
+            if (++seen==3) return;
+        }
+        throw new IOException($"Unexpected {platform} composite "+issue);
+    }
+
+    private async Task OverlayNative(IInkRig desktop,Button receiver,RecordingInkBoard layer,Grid canvas)
+    {
+        string input=desktop.Input;
         int clicks=0;
         receiver.Click+=(_,_)=>clicks++;
-        await rig.Drag(32,64,270,64,async ()=>
+        await desktop.Drag(32,64,270,64,async ()=>
         {
             using var visual=new RenderTargetBitmap(size,new Vector(96,96));
             visual.Render(canvas);
@@ -317,28 +350,28 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             using var guide=SKBitmap.Decode(buffer.ToArray());
             Check(last==null && guide.GetPixel(110,64).Alpha>245 && guide.GetPixel(259,69).Alpha>220 &&
                 guide.GetPixel(240,77).Alpha<=1 && guide.GetPixel(11,11).Alpha==1,
-                "F09-12 X11 native arrow drag, filled cap, no early commit");
-            await rig.Sample(0,buffer.ToArray(),true);
+                $"F09-12 {input} native arrow drag, filled cap, no early commit");
+            await desktop.Sample(0,buffer.ToArray(),true);
         });
         using var marked=SKBitmap.Decode(last ?? throw new IOException("Arrow missing"));
         Check(clicks==0 && marked.GetPixel(110,64).Alpha==255 && marked.GetPixel(259,69).Alpha>220 &&
             marked.GetPixel(240,77).Alpha==0 && marked.GetPixel(11,11).Alpha==0,
-            "F09-12 X11 arrow committed, receiver ignored ink gesture");
+            $"F09-12 {input} arrow committed, receiver ignored ink gesture");
         await Activate("ink-");
         Check(!layer.IsHitTestVisible && layer.HasMarks && canvas.Background is ISolidColorBrush { Color.A:0 },
-            "F09-12 X11 操作桌面 retains arrow and removes drawing input");
-        await rig.Sample(1,last,true);
-        await rig.Click(receiver,"underlying button",canvas.PointToScreen(new(110,64)));
+            $"F09-12 {input} 操作桌面 retains arrow and removes drawing input");
+        await desktop.Sample(1,last,true);
+        await desktop.Click(receiver,"underlying button",canvas.PointToScreen(new(110,64)));
         await InkUndoCase.Until(()=>receiver.IsPointerOver && Math.Abs(receiver.Opacity-.86)<.001,
-            "Receiver hover after X11 pass-through click",token);
-        Check(clicks==1,$"F09-12 X11 receiver hover opacity={receiver.Opacity:F2}, clicks={clicks}");
-        await rig.Sample(2,last,true);
+            "Receiver hover after pass-through click",token);
+        Check(clicks==1,$"F09-12 {input} receiver hover opacity={receiver.Opacity:F2}, clicks={clicks}");
+        await desktop.Sample(2,last,true);
         await Activate("ink-arrow");
         Check(clicks==1 && layer.IsHitTestVisible && layer.HasMarks,
-            "F09-12 XTEST clicked once through visible arrow, layer remained above receiver, drawing restored");
+            $"F09-12 {input} clicked once through visible arrow, layer remained above receiver, drawing restored");
         await Activate("ink-arrow");
         await Activate("inkClear");
-        Check(!layer.IsVisible && !layer.HasMarks && !layer.IsHitTestVisible,"F09-12 empty X11 layer hides");
+        Check(!layer.IsVisible && !layer.HasMarks && !layer.IsHitTestVisible,$"F09-12 empty {input} layer hides");
     }
 
     private async Task Overlay(Window owner,Button receiver,Window bar,RecordingInkBoard layer,
@@ -405,7 +438,15 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
         int[] widths=[3,6,12,5,3];
         (int X,int Y,int U,int V)[] lines=[(12,22,80,22),(105,22,200,22),(16,60,95,146),
             (120,60,200,146),(251,90,280,144)];
-        if (x11!=null) await x11.Sample(0,null);
+        // Retain a 320x180 movie at 2x, choosing coordinates representable
+        // by integral desktop points so that rounding is unambiguous.
+        if (OperatingSystem.IsMacOS() && bar.RenderScaling==2)
+        {
+            lines[1]=(104,22,200,22);
+            lines[2]=(16,60,96,146);
+            lines[4]=(250,90,280,144);
+        }
+        if (rig!=null) await rig.Sample(0,null);
         for (int i=0;i<names.Length;i++)
         {
             frame=(i+1)*3;
@@ -424,11 +465,11 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             Task Held()
             {
                 if (i==4) Check(last!=previous,"F09-13 number is committed on press");
-                else if (x11!=null && last!=previous) throw new IOException("Premature ink commit");
+                else if (rig!=null && last!=previous) throw new IOException("Premature ink commit");
                 onPress=last;
                 return Task.CompletedTask;
             }
-            if (x11!=null) await x11.Drag(x,y,u,v,Held);
+            if (rig!=null) await rig.Drag(x,y,u,v,Held);
             else
             {
                 mouse!.Start(x,y,u,v);
@@ -447,38 +488,39 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
                 1=>ColorAt(130,22)==colors[1] && ColorAt(191,25)==colors[1] && Math.Abs(Span(130,22)-6)<.2,
                 2=>ColorAt(50,60)==colors[2] && Math.Abs(Span(50,60)-12)<.2 && ColorAt(50,100)==0,
                 3=>ColorAt(160,60)==colors[3] && Math.Abs(Span(160,60)-5)<.2 && ColorAt(160,100)==0,
-                _=>last==onPress && ColorAt(241,90)==colors[4] && ColorAt(236,90)==0 &&
-                    ColorAt(266,90)==0 && ColorAt(280,144)==0
+                _=>last==onPress && ColorAt(x-10,90)==colors[4] && ColorAt(x-15,90)==0 &&
+                    ColorAt(x+15,90)==0 && ColorAt(280,144)==0
             };
             Check(correct && last!=previous && Find("inkUndo").IsEnabled && !Find("inkRedo").IsEnabled &&
                 Find("inkClear").IsEnabled,$"F09-13 {names[i]} geometry and colour frame {frame}");
-            if (x11!=null) await x11.Sample(frame,last);
+            if (rig!=null) await rig.Sample(frame,last);
         }
         await Snap(bar,"record-pen-controls");
         frame=18;
-        if (x11!=null) { await x11.History(false); await x11.Sample(frame,last); }
+        if (rig!=null) { await rig.History(false); await rig.Sample(frame,last); }
         else InkUndoCase.KeyPress(bar,Key.Z,KeyModifiers.Control);
-        Check(Find("inkRedo").IsEnabled,"F09-13 Ctrl+Z removes badge");
+        var mod=OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl";
+        Check(Find("inkRedo").IsEnabled,$"F09-13 {mod}+Z removes badge");
         frame=21;
-        if (x11!=null) { await x11.History(true); await x11.Sample(frame,last); }
+        if (rig!=null) { await rig.History(true); await rig.Sample(frame,last); }
         else InkUndoCase.KeyPress(bar,Key.Y,KeyModifiers.Control);
-        Check(!Find("inkRedo").IsEnabled,"F09-13 Ctrl+Y restores badge");
+        Check(!Find("inkRedo").IsEnabled,$"F09-13 {mod}+Y restores badge");
         frame=24;
         await Activate("inkClear");
-        if (x11!=null) await x11.Sample(frame,last);
+        if (rig!=null) await rig.Sample(frame,last);
         Check(!Find("inkClear").IsEnabled && Find("inkUndo").IsEnabled,"F09-13 clear is undoable");
         frame=27;
         await Activate("inkUndo");
-        if (x11!=null) await x11.Sample(frame,last);
+        if (rig!=null) await rig.Sample(frame,last);
         frame=30;
         await Activate("inkRedo");
-        if (x11!=null) await x11.Sample(frame,last);
+        if (rig!=null) await rig.Sample(frame,last);
         Check(!Find("inkClear").IsEnabled && !Find("inkRedo").IsEnabled,"F09-13 redo clear");
     }
 
     private async Task Export(string session)
     {
-        var ffmpeg=Path.Combine(AppContext.BaseDirectory,"env","bin",x11!=null ? "ffmpeg" : "ffmpeg.exe");
+        var ffmpeg=Path.Combine(AppContext.BaseDirectory,"env","bin",rig!=null ? "ffmpeg" : "ffmpeg.exe");
         if (!File.Exists(ffmpeg)) throw new IOException("Missing isolated FFmpeg");
         async Task Media(params string[] args)
         {
@@ -488,17 +530,17 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             foreach (var arg in args) info.ArgumentList.Add(arg);
             if (!await FlyPin.Core.VideoExport.Encode(info,token)) throw new IOException("Cannot process "+args[^1]);
         }
-        string format=x11!=null ? "bgra" : "gray";
+        string format=rig!=null ? "bgra" : "gray";
         string raw=Path.Combine(Root,"pen."+format),clip=Path.Combine(session,"clip-000000-0000000033.mkv");
         string movie=Path.Combine(Root,"record-pens.mp4"),rgb=Path.Combine(Root,"pen.rgb");
-        var background=x11?.Movie.ToArray() ?? new byte[Width*Height*Frames];
-        if (x11==null) Array.Fill(background,(byte)24);
+        var background=rig?.Movie.ToArray() ?? new byte[Width*Height*Frames];
+        if (rig==null) Array.Fill(background,(byte)24);
         else Check(background.Length==Width*Height*Frames*4 && timeline==null,
-            "F09-13 33 X11 desktop reads of 320x180, XTEST actions, no synthetic PNG track");
+            $"F09-13 33 {rig.Input} desktop reads of 320x180, no synthetic PNG track");
         await File.WriteAllBytesAsync(raw,background,token);
         await Media("-f","rawvideo","-pixel_format",format,"-video_size","320x180","-framerate","12","-i",raw,
             "-an","-c:v","ffv1","-pix_fmt","yuv420p",clip);
-        var draft=new RecordingDraft(session,size,Frames,false,x11==null && timeline!.HasInk);
+        var draft=new RecordingDraft(session,size,Frames,false,rig==null && timeline!.HasInk);
         await draft.Export(ffmpeg,movie,0,null,1,false,false,token);
         await Media("-i",movie,"-an","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo",rgb);
         var pixels=await File.ReadAllBytesAsync(rgb,token);

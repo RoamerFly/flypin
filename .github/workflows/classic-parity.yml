@@ -604,10 +604,14 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
+          - rid: osx-x64
+            runner: macos-26-intel
             package: false
-            x11: 'ink-x-cues'
+            mac: 'ink-mac-overlay ink-mac-tools'
+          - rid: osx-arm64
+            runner: macos-26
+            package: false
+            mac: 'ink-mac-overlay ink-mac-tools'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -738,7 +742,7 @@ jobs:
           fi
           test -x "$here/env/bin/ffmpeg"
       - name: Stage the pinned encoder for recording cleanup fixtures
-        if: "!matrix.package && (contains(matrix.x11, 'ink-x-tools') || contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-') || contains(matrix.mac, 'record-stop') || contains(matrix.wayland, 'record-stop') || contains(matrix.x11, 'capture-') || contains(matrix.wayland, 'capture-') || contains(matrix.mac, 'capture-'))"
+        if: "!matrix.package && (contains(matrix.x11, 'ink-x-tools') || contains(matrix.mac, 'ink-mac-tools') || contains(matrix.x11, 'cleanup-') || contains(matrix.wayland, 'cleanup-') || contains(matrix.mac, 'cleanup-') || contains(matrix.mac, 'record-stop') || contains(matrix.wayland, 'record-stop') || contains(matrix.x11, 'capture-') || contains(matrix.wayland, 'capture-') || contains(matrix.mac, 'capture-'))"
         run: |
           python3 -B - <<'PY'
           from pathlib import Path
