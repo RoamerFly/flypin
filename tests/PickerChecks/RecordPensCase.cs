@@ -87,6 +87,9 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
         if (native) receiver.Template=new FuncControlTemplate<Button>((_,_)=>new Border { Background=Brush.Parse("#181818") });
         var owner=new Window { Width=500,Height=322,WindowDecorations=WindowDecorations.None,Topmost=!native,
             WindowStartupLocation=WindowStartupLocation.CenterScreen,Content=receiver,CanResize=false };
+        // DesktopTheme.Hover fades the receiver to 86% on pointer entry. Match
+        // its backing so the click changes opacity but not the colour reference.
+        if (native && !tools) owner.Background=Brush.Parse("#181818");
         var bar=new Window { Width=446,Height=192,WindowDecorations=WindowDecorations.None,Topmost=true,
             WindowStartupLocation=WindowStartupLocation.Manual,CanResize=false };
         string session=Path.Combine(Root,".FlyPin-"+Guid.NewGuid().ToString("N"));
@@ -326,6 +329,9 @@ internal sealed class RecordPensCase(IClassicDesktopStyleApplicationLifetime app
             "F09-12 X11 操作桌面 retains arrow and removes drawing input");
         await rig.Sample(1,last,true);
         await rig.Click(receiver,"underlying button",canvas.PointToScreen(new(110,64)));
+        await InkUndoCase.Until(()=>receiver.IsPointerOver && Math.Abs(receiver.Opacity-.86)<.001,
+            "Receiver hover after X11 pass-through click",token);
+        Check(clicks==1,$"F09-12 X11 receiver hover opacity={receiver.Opacity:F2}, clicks={clicks}");
         await rig.Sample(2,last,true);
         await Activate("ink-arrow");
         Check(clicks==1 && layer.IsHitTestVisible && layer.HasMarks,

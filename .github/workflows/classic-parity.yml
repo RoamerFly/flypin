@@ -606,7 +606,7 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'ink-x-tools ink-x-overlay'
+            x11: 'ink-x-overlay'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
