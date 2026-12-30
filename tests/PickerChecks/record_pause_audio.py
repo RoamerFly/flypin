@@ -12,8 +12,10 @@ import time
 base = Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
 output = Path(sys.argv[-1]).resolve()
 mode = {'capture-pauses':1,'capture-pauses-mic':2,'capture-pauses-both':3,'capture-pauses-silent':0,
-        'capture-missing-pactl':4,'capture-missing-pacat':5}[output.name]
-session = output.parent / ('pa'+str(mode))
+        'capture-pauses-monitor':1,'capture-pauses-switch':3,'capture-missing-pactl':4,'capture-missing-pacat':5}[output.name]
+session = output.parent / ('pa'+str(mode)+('-'+output.name.split('-')[-1] if output.name.endswith(('-monitor','-switch')) else ''))
+paired = output.name != 'capture-pauses'
+switch = output.name == 'capture-pauses-switch'
 assert os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted' and os.getenv('GITHUB_ACTIONS') == 'true'
 assert os.getenv('FLYPIN_CHECK_INCREMENT') == output.name
 assert output.parent.name in ('x11','wayland') and output.parent.parent == base/'artifacts/parity'
@@ -45,7 +47,7 @@ def run():
         else:
             raise RuntimeError('Private audio socket did not start')
         assert sp.check_output(['pactl','get-default-sink'],env=env).strip() == b'flypin_test'
-        if mode != 1:
+        if paired:
             for params in (('load-module','module-null-sink','sink_name=flypin_mic','rate=48000'),
                            ('load-module','module-remap-source','master=flypin_mic.monitor','source_name=flypin_capture'),
                            ('set-default-source','flypin_capture'),('set-default-sink','flypin_test')):
@@ -71,10 +73,10 @@ def run():
         if result.returncode:
             sys.exit(result.returncode)
         assert player.poll() is None and daemon.poll() is None
-        if mode != 1:
+        if paired:
             assert voice.poll() is None
     tone.unlink()
-    if mode != 1:
+    if paired:
         mic.unlink()
     segments = list(map(int,(output/'segments.txt').read_text().split()))
     assert len(segments)==3 and min(segments)>=6
@@ -95,15 +97,25 @@ def run():
             maximum=max(maximum,gap)
         gaps.append(maximum)
     levels=[]
+    quiet_mic=[]
     for bit,hz in ((1,800),(2,1200)):
         wave=[cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)]
         peaks=[]
         for i in range(1,sum(segments)-1):
             at=4000*i+200
             peaks.append(int(abs(sum(x*y for x,y in zip(wave,samples[at:at+3600])))/1800))
+        if switch and bit==2:
+            start=segments[0]-1
+            end=start+segments[1]
+            quiet_mic=peaks[start:end]
+            peaks=peaks[:start]+peaks[end:]
         levels.append((min(peaks),max(peaks)))
     result=f'F09-10 mode {mode} {segments} frames, 48 kHz {len(samples)} samples, 800/1200 Hz {levels}, quiet ms {gaps}'
     result += " / " + (output/'pulse.txt').read_text().strip().replace("\n", " / ")
+    if switch:
+        result+=f", muted all {len(quiet_mic)} frames peak {max(quiet_mic)}"
+        if max(quiet_mic)>=300:
+            raise RuntimeError(result)
     if max(gaps)>10 or any((low<1000 if mode&bit else high>=300) for bit,(low,high) in zip((1,2),levels)):
         raise RuntimeError(result)
     print('::notice title='+output.parent.name+' audio cuts::'+result)

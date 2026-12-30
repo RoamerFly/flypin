@@ -19,13 +19,14 @@ public partial class SaveWindow
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string operation=Env("FLYPIN_CHECK_INCREMENT")!;
         bool quick=operation is "capture-quick" or "capture-quick-output", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
-        bool pauses=operation is "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent";
-        int audioMode=operation switch { "capture-pauses"=>1, "capture-pauses-mic"=>2, "capture-pauses-both"=>3, _=>0 };
+        bool pauses=operation is "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor";
+        int audioMode=operation switch { "capture-pauses" or "capture-pauses-monitor"=>1, "capture-pauses-mic"=>2, "capture-pauses-both" or "capture-pauses-switch"=>3, _=>0 };
+        string suffix=operation switch { "capture-pauses-switch"=>"-switch","capture-pauses-monitor"=>"-monitor",_=>"" };
         string? rid=Env("RID");
         string target=mac?rid!:portal?"wayland":"x11";
         string workspace=Env("GITHUB_WORKSPACE") ?? "";
         if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent") || !Path.IsPathFullyQualified(workspace) ||
+            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor") || !Path.IsPathFullyQualified(workspace) ||
             (mac ? rid is not ("osx-x64" or "osx-arm64") :
                 !OperatingSystem.IsLinux() || rid!="linux-x64" ||
                 portal && (Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null)) ||
@@ -37,7 +38,7 @@ public partial class SaveWindow
             RecordingHost.Fixture || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Isolated native recording session required");
-        if (pauses && (mac || Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa"+audioMode,"native") ||
+        if (pauses && (mac || Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa"+audioMode+suffix,"native") ||
             !(portal?RecordingHost.PortalAudio:RecordingHost.LocalAudio))) throw new IOException("Private Pulse source required");
         bool x11=!mac && !portal;
         var area=x11 ? new PixelRect(0,0,1600,1000) : new PixelRect(0,0,960,540);
@@ -146,6 +147,13 @@ public partial class SaveWindow
                     string[] clips=Directory.GetFiles(Sessions().Single(),"clip-*.mkv").Order().ToArray();
                     if (clips.Length!=i+1) throw new IOException("Pause did not seal a single new segment");
                     counts.Add(await Decode(clips[i],markers[i]));
+                    if (operation=="capture-pauses-switch")
+                    {
+                        var disable=i==0;
+                        Press(ButtonFor(disable?"关闭麦克风":"开启麦克风") ?? throw new IOException("Missing mic mute"));
+                        await Wait(()=>ButtonFor(disable?"开启麦克风":"关闭麦克风")!=null &&
+                            ButtonFor("继续")!=null,"switch microphone while paused");
+                    }
                     await Source(0);
                     await Task.Delay(410,token);
                     await Source(markers[i+1]);
