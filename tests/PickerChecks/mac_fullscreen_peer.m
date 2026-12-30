@@ -6,12 +6,12 @@
 
 // Calibrate one unmodified key at a time in this independent foreground app.
 // Release each Carbon binding before advancing to the next one or FlyPin.
-static UInt32 controlKey;
+static UInt32 calibrationKeyCode;
 static int controlHits;
 static OSStatus observeControl(EventHandlerCallRef next, EventRef event, void *context) {
     EventHotKeyID key;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(key),
-        NULL, &key) != noErr || key.signature != 'FCal' || key.id != controlKey) return eventNotHandledErr;
+        NULL, &key) != noErr || key.signature != 'FCal' || key.id != calibrationKeyCode) return eventNotHandledErr;
     controlHits++;
     return noErr;
 }
@@ -76,12 +76,12 @@ int main(int argc, char **argv) {
         window.hasShadow = NO;
         window.backgroundColor = NSColor.systemTealColor;
         EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
-        controlKey = full ? kVK_Escape : kVK_F1;
-        EventHotKeyID control = { 'FCal', controlKey };
+        calibrationKeyCode = full ? kVK_Escape : kVK_F1;
+        EventHotKeyID control = { 'FCal', calibrationKeyCode };
         EventHandlerRef handler;
         __block EventHotKeyRef hotkey;
         if (InstallApplicationEventHandler(observeControl, 1, &spec, NULL, &handler) != noErr ||
-            RegisterEventHotKey(controlKey, 0, control, GetApplicationEventTarget(), 0, &hotkey) != noErr) return 6;
+            RegisterEventHotKey(calibrationKeyCode, 0, control, GetApplicationEventTarget(), 0, &hotkey) != noErr) return 6;
         __block BOOL calibrating = YES;
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -106,20 +106,20 @@ int main(int argc, char **argv) {
                 window.f6, window.escapes, window.enters, window.f1, ceil(NSMinX(area)),
                 ceil(NSMaxY(display) - NSMaxY(area)), floor(NSMaxX(area)), floor(NSMaxY(display) - NSMinY(area))];
             if (![state writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(5);
-            int raw = controlKey == kVK_Escape ? window.escapes : controlKey == kVK_Return ? window.enters : window.f1;
+            int raw = calibrationKeyCode == kVK_Escape ? window.escapes : calibrationKeyCode == kVK_Return ? window.enters : window.f1;
             if (calibrating && (controlHits || raw)) {
                 if (controlHits + raw != 1 || UnregisterEventHotKey(hotkey) != noErr) exit(7);
-                NSString *marker = controlKey == kVK_Escape ? @"esc-calibration" :
-                    controlKey == kVK_Return ? @"enter-calibration" : @"f1-calibration";
+                NSString *marker = calibrationKeyCode == kVK_Escape ? @"esc-calibration" :
+                    calibrationKeyCode == kVK_Return ? @"enter-calibration" : @"f1-calibration";
                 NSString *recipient = controlHits ? @"Carbon" : @"window";
-                if (controlKey == kVK_F1 || raw) {
+                if (calibrationKeyCode == kVK_F1 || raw) {
                     if (RemoveEventHandler(handler) != noErr) exit(7);
                     calibrating = NO;
                 } else {
-                    controlKey = controlKey == kVK_Escape ? kVK_Return : kVK_F1;
+                    calibrationKeyCode = calibrationKeyCode == kVK_Escape ? kVK_Return : kVK_F1;
                     controlHits = 0;
-                    EventHotKeyID next = { 'FCal', controlKey };
-                    if (RegisterEventHotKey(controlKey, 0, next, GetApplicationEventTarget(), 0, &hotkey) != noErr)
+                    EventHotKeyID next = { 'FCal', calibrationKeyCode };
+                    if (RegisterEventHotKey(calibrationKeyCode, 0, next, GetApplicationEventTarget(), 0, &hotkey) != noErr)
                         exit(6);
                 }
                 if (![recipient writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:NULL])
