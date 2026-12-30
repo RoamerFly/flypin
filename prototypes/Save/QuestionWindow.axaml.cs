@@ -59,6 +59,8 @@ public partial class QuestionWindow : Window
     internal QuestionWindow(SaveWindow owner, SKBitmap? selection = null) : this()
     {
         editor = owner;
+        if (OperatingSystem.IsLinux() && DesktopCapture.UsesPortal)
+            WaylandProperties.SetAppId(this, "org.flypin.question");
         SaveWindow.ConfigureEditor(Draft);
         AddImageCommands();
         Draft.PastingFromClipboard += (_, e) =>

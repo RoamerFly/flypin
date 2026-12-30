@@ -71,6 +71,8 @@ def verify(ffmpeg, movie, width, height, layout=None):
 def run(mode,layout=None):
     case="F09-15" if layout else "F09-09"
     full=mode=="full"
+    narrow=mode=="narrow"
+    compact=full or narrow
     target=screen if full else tile
     x,y,width,height=target
     run_dir=win.base/("flypin-bar-"+mode)
@@ -93,6 +95,9 @@ def run(mode,layout=None):
     work=w.RECT()
     require(u.SystemParametersInfoW(0x30,0,c.byref(work),0),"Cannot read work area")
     expected=(work.right-446,work.bottom-192 if full else work.top,446,192)
+    if narrow:
+        require(work.left==work.top==0 and work.right==390 and work.bottom>=640,"Unexpected narrow workspace")
+        expected=(0,work.bottom-192,390,167)
 
     @win.callback
     def draw(hwnd,msg,wp,lp):
@@ -128,6 +133,10 @@ def run(mode,layout=None):
     def guard():
         nonlocal checks
         desktop()
+        if narrow:
+            actual_work=w.RECT()
+            require(u.SystemParametersInfoW(0x30,0,c.byref(actual_work),0) and bytes(actual_work)==bytes(work),
+                    "Narrow workspace changed during recording")
         for native,expected_rect in (locked.items() if layout else [(source,target)]):
             label="source" if native==source else "back"
             require(pid(native)==os.getpid(), f"{label} no longer a test HWND")
@@ -190,7 +199,7 @@ def run(mode,layout=None):
         def check():
             guard()
             s=row("state",since)
-            hidden=full and not paused
+            hidden=compact and not paused
             if len(s)!=4 or s[2:]!=[f"shown={not hidden}",f"f8={hidden}"]:
                 return None
             label="已暂停" if paused else "录制中"
@@ -209,7 +218,7 @@ def run(mode,layout=None):
                 return None
             names=set(buttons[2].split(","))
             required={"继续" if paused else "暂停","重录","停止并剪辑"}
-            required|={"标注"} if full else {"操作桌面","画笔","箭头","矩形","椭圆","序号"}
+            required|={"标注"} if compact else {"操作桌面","画笔","箭头","矩形","椭圆","序号"}
             if not required<=names:
                 return None
             require(u.GetWindowLongW(ptr(hwnd),-20)&8 and rect(hwnd)==expected,
@@ -221,7 +230,7 @@ def run(mode,layout=None):
         return hwnd,buttons
 
     def pause(bar,buttons):
-        if not full:
+        if not compact:
             tap(bar,position(buttons[0]))
             return
         guard()
@@ -232,7 +241,7 @@ def run(mode,layout=None):
             def owned_hit():
                 guard()
                 require(not u.IsWindowVisible(ptr(bar)) and u.WindowFromPoint(w.POINT(*point))==source,
-                        "Expected hidden controller and hit on full-screen fixture")
+                        "Expected hidden controller and hit on controlled fixture")
             owned_hit()
             u.SetForegroundWindow(ptr(source))
             settle(.1,owned_hit)
@@ -250,7 +259,7 @@ def run(mode,layout=None):
                 owned_hit()
                 u.mouse_event(2,0,0,0,0)
                 u.mouse_event(4,0,0,0,0)
-            wait(lambda: u.GetForegroundWindow()==source,"controlled full-screen page active")
+            wait(lambda: u.GetForegroundWindow()==source,"controlled page active")
             owned_hit()
         focus(source)
         press(source,0x77)  # genuine system F8 via the production hotkey
@@ -304,6 +313,9 @@ def run(mode,layout=None):
         choices=wait(lambda: row("options") if "ready=True" in row("options") and "-" not in row("options")
                      else None,"normal silent mode")
         note(f"{case} {mode} {target} {' '.join(row('hint'))}")
+        if narrow:
+            require(row("work")==[f"0,0,390,{work.bottom}"] and "notice=True" in choices,
+                    "FlyPin did not see the narrow shell workspace or F8 notice")
         since=len(events())
         tap(dialog,position(choices[0]),arm=True)
         bar,buttons=state(False,since,1)
@@ -325,7 +337,7 @@ def run(mode,layout=None):
             settle(.55,guard)
             if layout:
                 layout.check_resumed()
-        if full:
+        if compact:
             since=len(events())
             pause(bar,buttons)
             same,buttons=state(True,since,2)
@@ -336,7 +348,7 @@ def run(mode,layout=None):
         require(not row("failure") and list(output.iterdir())==[movie],"Unexpected editor failure or output")
         verify(app/"env/bin/ffmpeg.exe",movie,width,height,layout)
         note(f"{case} {mode} same native window, {checks} coverage checks")
-        require(f"notice={full}" in choices,"Incorrect F8 hint in options")
+        require(f"notice={compact}" in choices,"Incorrect F8 hint in options")
         note(f"PASS {case} {mode} no controller or pause in movie")
     finally:
         locked.clear()

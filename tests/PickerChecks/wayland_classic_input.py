@@ -10,6 +10,7 @@ Only the private GTK window's own F1 release triggers the test portal, which
 returns an actual Xvfb frame of the nested desktop. No system key grab is used.
 FLYPIN_FOCUS_ONLY=finish limits checks to Enter, clipboard and wheel delivery.
 FLYPIN_FOCUS_COMPOSITOR=weston selects Weston instead of the default Mutter.
+FLYPIN_FOCUS_COMPOSITOR=gnome runs the opt-in adapter in a private GNOME Shell 46.
 release-fresh, release-legacy and release-candidate bind F1 from the tray
 without writing a startup shortcut preference to any of the test profiles.
 refresh-* use the same observer and a scrolling GTK source on Weston.
@@ -54,7 +55,10 @@ def compositor_for(name):
         return "weston" if name in ("question-copy-weston","question-copy-hold") else "mutter"
     if name in FOCUS_SCENARIOS:
         backend = os.getenv("FLYPIN_FOCUS_COMPOSITOR","weston" if name in REFRESH_SCENARIOS else "mutter")
-        assert backend in ("mutter","weston"), backend
+        if backend=="gnome":
+            assert name in ("question-overlap","question-fullscreen","focus-fullscreen","focus-maximized")
+        else:
+            assert backend in ("mutter","weston"), backend
         return backend
     if name not in THROUGH_SCENARIOS:
         return "weston"
@@ -118,11 +122,14 @@ def run_cases():
             # for every descendant to close its copy of a pipe.
             with (out/"seat.log").open("wb") as output:
                 try:
-                    timeout = 105 if name=="record-ink" or name in REUSE_SCENARIOS else 65
+                    timeout = 105 if name=="record-ink" or name in REUSE_SCENARIOS or compositor_for(name)=="gnome" else 65
                     code = sp.run(command, env=env, cwd=app, timeout=timeout, stdout=output, stderr=sp.STDOUT).returncode
                 except sp.TimeoutExpired:
                     code = f"timeout after {timeout}s"
             log = (out/"seat.log").read_text(errors="replace")
+            if compositor_for(name)=="gnome" and (out/"gnome.log").is_file():
+                import wayland_gnome_input as gnome
+                gnome.report(out,name)
             if trace_weston(name):
                 if (out/"gtk.log").exists():
                     log += (out/"gtk.log").read_text(errors="replace")
@@ -208,7 +215,11 @@ def seat(name, out):
     host = dict(os.environ)
     socket = "flypin-test"
     backend = compositor_for(name)
-    if backend=="mutter":
+    if backend=="gnome":
+        import wayland_gnome_input as gnome
+        env = gnome.profile(host,out)
+        command = ["gnome-shell","--nested","--wayland","--no-x11","--wayland-display="+socket]
+    elif backend=="mutter":
         command = ["mutter","--nested","--wayland","--no-x11","--sm-disable","--wayland-display="+socket]
         # Standalone Mutter on an Xvfb output, without GNOME Shell or Xwayland.
         env = dict(host,MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",GSETTINGS_BACKEND="memory")
@@ -221,11 +232,11 @@ def seat(name, out):
     with (out/(backend+".log")).open("wb") as log:
         compositor = sp.Popen(command,env=env,stdout=log,stderr=sp.STDOUT)
     try:
-        for _ in range(85):
+        for _ in range(250 if backend=="gnome" else 85):
             assert compositor.poll() is None, (backend,"stopped",compositor.returncode)
             tree = sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
             win = re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s1600x1000[+-]",tree,re.M)
-            if win and (Path.home()/socket).is_socket():
+            if win and (Path.home()/socket).is_socket() and (backend!="gnome" or (out/"shell-ready").is_file()):
                 break
             time.sleep(.1)
         else:
@@ -416,7 +427,7 @@ def exercise(name, out, host, win):
     def xd(*args):
         if traced and args[0] in ("mousemove","mousedown","mouseup","key"):
             mark("Xvfb " + " ".join(map(str,args)))
-        if compositor_for(name)=="mutter" and args[0]=="mousemove":
+        if compositor_for(name) in ("mutter","gnome") and args[0]=="mousemove":
             move_on_xvfb(host,args[1],args[2])
             args = args[3:]
             if not args:

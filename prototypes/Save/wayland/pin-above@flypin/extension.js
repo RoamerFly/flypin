@@ -1,6 +1,68 @@
 import GLib from 'gi://GLib';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
+// An above window covering a new selector can prevent Mutter from giving
+// that selector its keyboard. Yield only to this chat's own capture window.
+class QuestionLayer {
+    constructor() {
+        this.chats = new Map();
+        this.selectors = new Set();
+        global.display.connectObject('window-created', (_, w) => this.watchSelector(w), this);
+        global.window_manager.connectObject('map', (_, actor) => this.watchChat(actor.meta_window), this);
+        const windows = global.get_window_actors().map(a => a.meta_window);
+        for (const w of windows) this.watchChat(w);
+        for (const w of windows) this.watchSelector(w);
+    }
+
+    watchChat(w) {
+        if (w?.get_wm_class() !== 'org.flypin.question' ||
+            w.get_title() !== 'FlyPin · 截图问答' || w.get_pid() <= 0 || this.chats.has(w)) return;
+        this.chats.set(w, false);
+        w.connectObject('unmanaged', () => this.chats.delete(w), this);
+        this.sync(w);
+    }
+
+    watchSelector(w) {
+        if (!w || this.chats.has(w) || this.selectors.has(w) ||
+            ![...this.chats.keys()].some(chat => chat.get_pid() === w.get_pid())) return;
+        this.selectors.add(w);
+        const update = () => {
+            for (const chat of this.chats.keys())
+                if (chat.get_pid() === w.get_pid()) this.sync(chat);
+        };
+        // Wayland clients can supply the title after window-created.
+        w.connectObject('notify::title', update, 'unmanaged', () => {
+            this.selectors.delete(w);
+            update();
+        }, this);
+        update();
+    }
+
+    sync(chat) {
+        const selecting = [...this.selectors].some(w => w.get_pid() === chat.get_pid() &&
+            /^选择截图区域( · 第 [0-9]+ 层)?$/.test(w.get_title() ?? ''));
+        if (!selecting && !chat.is_above()) {
+            chat.make_above();
+            this.chats.set(chat, true);
+        } else if (selecting && this.chats.get(chat)) {
+            if (chat.is_above()) chat.unmake_above();
+            this.chats.set(chat, false);
+        }
+    }
+
+    destroy() {
+        global.display.disconnectObject(this);
+        global.window_manager.disconnectObject(this);
+        for (const w of this.selectors) w.disconnectObject(this);
+        for (const [chat, raised] of this.chats) {
+            chat.disconnectObject(this);
+            if (raised && chat.is_above()) chat.unmake_above();
+        }
+        this.chats.clear();
+        this.selectors.clear();
+    }
+}
+
 export default class PinAbove extends Extension {
     enable() {
         this._pins = new Map();
@@ -52,9 +114,11 @@ export default class PinAbove extends Extension {
         };
         this._mapping = global.window_manager.connect('map', (_, actor) => apply(actor.meta_window));
         for (const actor of global.get_window_actors()) apply(actor.meta_window);
+        this._questionLayer = new QuestionLayer();
     }
 
     disable() {
+        this._questionLayer.destroy();
         global.window_manager.disconnect(this._mapping);
         for (const [window, raised] of this._pins) {
             window.disconnectObject(this);

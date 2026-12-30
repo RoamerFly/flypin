@@ -53,6 +53,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
     cv2.setNumThreads(1)
     full = name=="question-fullscreen"
     from_chat = name=="question-chat"
+    gnome = os.getenv("FLYPIN_FOCUS_COMPOSITOR")=="gnome"
     log = Path("input-events.txt")
     details = []
 
@@ -182,6 +183,15 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         settle(.28)
         assert screen_full()==full and web.has_focus()
 
+    def check_layer():
+        if not gnome:
+            return
+        expected = ("focus=page page="+("full" if full else "normal")+
+                    " id=true above=true top=true overlap=true")
+        state = out/"shell-state.txt"
+        wait(lambda:state.is_file() and state.read_text().splitlines()[-1:]==[expected],
+             "native GNOME question layer over active page")
+
     if from_chat:
         click(target(shown,"box"))
         wait(lambda:chat_active() and chat(focused=True),"native chat draft focus")
@@ -197,6 +207,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         note(f"activated WebKit y={before}->{page()} chat offset={prior}->{offset()}")
         assert page_active() and visible and offset()<prior and page()==before,(
             "F08-12 chat lost stacking over activated page",bool(visible),before,page(),prior,offset())
+        check_layer()
         return "F08-12 visible above active WebKit, chat wheel retained: "+details[-1]
 
     def check_clipboard(i):
@@ -328,9 +339,15 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
                 +("local F1" if from_chat else "private F1 portal")+"; private Screenshot")
 
     chat_wheels = 0
+    restored = 0
     for i in (1,2):
         focus_page()
         shot(i,True,i)
+        if gnome:
+            restored += int(bool(page_active()))
+            # Observe automatic restoration separately. A real page click
+            # tests whether the chat remains on top even after reactivation.
+            focus_page()
         wait(lambda:offset()>0,"scrollable conversation")
         old,prior = page(),offset()
         wheel(side,down)
@@ -343,6 +360,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
             wheel(target(visible,"view"),4)
             wait(lambda:offset()<prior,"question independently scrolled")
             assert page()==web_end
+            check_layer()
             chat_wheels += 1
         note(f"web={old}->{web_end} chat={prior}->{offset()} activePage={window.is_active()}")
     focus_page()
@@ -370,5 +388,8 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
     wait(lambda:chat(draft="edited",valid=True,queued=2),"typing after fullscreen")
     snap("typed")
     page()
+    if gnome:
+        assert chat_wheels==2,("GNOME chat obscured",chat_wheels)
     return (f"F08-16 WebKit x2 queued, page wheels=2 chat wheels={chat_wheels} typing restored, "
-            f"passive={initial_passive} initial focus kept={initial_focus} lost={lost}, private portals")
+            f"passive={initial_passive} initial focus kept={initial_focus} lost={lost}, private portals"+
+            (f" automatic page return={restored}/2" if gnome else ""))
