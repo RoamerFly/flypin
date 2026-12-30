@@ -22,7 +22,8 @@ internal sealed partial class RegionPicker
         private Bitmap? latest;
         private SKBitmap? clean, stamped;
         private ScrollPointer? pointer;
-        private bool live, disposed;
+        private bool live, disposed, passingPointer;
+        private readonly bool portal = DesktopCapture.UsesPortal;
         private CancellationTokenSource? capture;
 #if CLASSIC_NATIVE
         internal Func<CancellationToken, Task<SKBitmap?>>? ReadTestFrame { get; set; }
@@ -41,13 +42,23 @@ internal sealed partial class RegionPicker
             this.revoked = revoked;
             initial = parent.image;
             source = parent.snapPixels!;
-            if (refreshed != null && area is PixelRect desktop && !DesktopCapture.UsesPortal)
+            if (refreshed != null && area is PixelRect desktop)
             {
+                if (portal)
+                {
+                    if (host.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland" &&
+                        MatchingOutput(desktop)) parent.frameControls = this;
+                    return;
+                }
                 parent.frameControls = this;
                 pointer = SampleCursor(desktop,source);
                 if (parent.toolbar.IncludeCursor) ToggleCursor();
             }
         }
+
+        private bool MatchingOutput(PixelRect desktop) =>
+            host.Screens.All.Count == 1 && host.Screens.All[0].Bounds == desktop &&
+            parent.selectionSize == desktop.Size;
 
         private static ScrollPointer? SampleCursor(PixelRect desktop, SKBitmap frame)
         {
@@ -100,7 +111,7 @@ internal sealed partial class RegionPicker
         // backtick key and selection menu change just this captured frame.
         internal void ToggleCursor()
         {
-            if (Busy || disposed || parent.frameControls == null) return;
+            if (portal || Busy || disposed || parent.frameControls == null) return;
             try { Show(clean ?? source,pointer,!IncludesCursor); }
             catch (Exception ex)
             {
@@ -118,12 +129,40 @@ internal sealed partial class RegionPicker
             else clean = null;
         }
 
-        internal void Begin()
+        internal void Begin(bool passPointer = false)
         {
             if (disposed || Busy || parent.frameControls == null) return;
+            if (portal)
+            {
+                if (!host.IsActive || area is not PixelRect desktop || !MatchingOutput(desktop)) return;
+                // Opacity alone still consumes wheel events. Keep keyboard
+                // focus, but let the compositor route the pointer normally.
+                // A toolbar press needs its own matching pointer release.
+                if (passPointer)
+                {
+                    try
+                    {
+                        PinInput.SetPassThrough(host,true);
+                        passingPointer = true;
+                    }
+                    catch (Exception error)
+                    {
+                        parent.layerWarning = "无法预览底层窗口。" + error.Message;
+                        parent.InvalidateVisual();
+                        return;
+                    }
+                }
+            }
             live = true;
             parent.targets?.CancelControls();
             host.Opacity = 0;
+        }
+
+        private void RestorePointer()
+        {
+            if (!passingPointer) return;
+            try { PinInput.SetPassThrough(host,false); passingPointer = false; }
+            catch (Exception error) { parent.layerWarning = "无法恢复鼠标操作。" + error.Message; }
         }
 
         internal void Cancel()
@@ -132,6 +171,7 @@ internal sealed partial class RegionPicker
             live = false;
             var pending = capture;
             capture = null;
+            RestorePointer();
             host.Opacity = 1;
             pending?.Cancel();
         }
@@ -141,7 +181,9 @@ internal sealed partial class RegionPicker
             if (!live || disposed || area is not PixelRect desktop || refreshed == null) return;
             int current = generation;
             live = false;
+            RestorePointer();
             using var pending = capture = CancellationTokenSource.CreateLinkedTokenSource(revoked);
+            if (portal) pending.CancelAfter(TimeSpan.FromSeconds(90));
             var token = pending.Token;
             SKBitmap? pixels = null;
             ScrollPointer? sample = null;
@@ -149,6 +191,7 @@ internal sealed partial class RegionPicker
             {
                 await Task.Delay(100,token);
                 if (disposed || generation != current || !host.IsVisible) return;
+                if (portal && (passingPointer || !host.IsActive || !MatchingOutput(desktop))) return;
 #if CLASSIC_NATIVE
                 using var next = ReadTestFrame != null ? await ReadTestFrame(token) :
                     await DesktopCapture.Grab(desktop,false,token);
@@ -156,14 +199,19 @@ internal sealed partial class RegionPicker
                 using var next = await DesktopCapture.Grab(desktop,false,token);
 #endif
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
+                if (portal && (!host.IsActive || !MatchingOutput(desktop) || next == null)) return;
                 if (next == null || next.Width != parent.selectionSize.Width || next.Height != parent.selectionSize.Height)
                     throw new IOException("画面尺寸发生变化，请重新截图。");
                 pixels = next.Copy(SKColorType.Bgra8888) ?? throw new IOException("无法转换新画面。");
-                sample = SampleCursor(desktop,pixels);
-                var handle = host.TryGetPlatformHandle()?.Handle ?? 0;
-                if (OperatingSystem.IsMacOS()) handle = MacPointer.SnapWindowNumber(handle);
-                var controls = parent.targets?.Elements ?? parent.guides.CaptureDetectElements;
-                var targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,token,controls,handle),token);
+                SnapTargets? targets = null;
+                if (!portal)
+                {
+                    sample = SampleCursor(desktop,pixels);
+                    var handle = host.TryGetPlatformHandle()?.Handle ?? 0;
+                    if (OperatingSystem.IsMacOS()) handle = MacPointer.SnapWindowNumber(handle);
+                    var controls = parent.targets?.Elements ?? parent.guides.CaptureDetectElements;
+                    targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,token,controls,handle),token);
+                }
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
                 Show(pixels,sample,IncludesCursor);
                 parent.targets?.CancelControls();
@@ -187,6 +235,7 @@ internal sealed partial class RegionPicker
                 if (capture == pending) capture = null;
                 if (!disposed && current == generation && host.IsVisible)
                 {
+                    RestorePointer();
                     host.Opacity = 1;
                     if (parent.CanSnap && parent.hasPointer && parent.recalled == null) parent.Hover(parent.cursor);
                     parent.InvalidateVisual();

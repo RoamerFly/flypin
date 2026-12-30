@@ -870,14 +870,16 @@ internal sealed partial class RegionPicker : Decorator
             picker.targets?.CancelControls();
             done.TrySetResult(result);
         };
+        bool portalF5Held = false;
         host.Deactivated += (_, _) =>
         {
             picker.LoseSelectionFocus();
             heldCapture = null;
+            portalF5Held = false;
             if (refresh.Busy) refresh.Cancel();
         };
         host.KeyUp += (_, e) => {
-            if (e.Key == Key.F5) refresh.Finish();
+            if (e.Key == Key.F5) { portalF5Held = false; refresh.Finish(); }
             if (e.Key is Key.LeftAlt or Key.RightAlt) picker.SetGuideModifier(false);
         };
         host.KeyDown += async (_, e) => {
@@ -921,7 +923,7 @@ internal sealed partial class RegionPicker : Decorator
             }
             if (picker.Browsing && e.Key == Key.R && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
                 pages!.Leave();
-            if (e.Key == Key.OemTilde && picker.frameControls != null && e.KeyModifiers == KeyModifiers.None)
+            if (e.Key == Key.OemTilde && !DesktopCapture.UsesPortal && picker.frameControls != null && e.KeyModifiers == KeyModifiers.None)
             {
                 refresh.ToggleCursor();
                 e.Handled = true;
@@ -930,7 +932,9 @@ internal sealed partial class RegionPicker : Decorator
             if (e.Key == Key.F5 && e.KeyModifiers == KeyModifiers.None && picker.depth == 0 && picker.anchor == null && picker.moving == null &&
                 picker.ink?.Active != true && picker.frameControls != null)
             {
-                picker.frameControls.Begin();
+                // A held F5 can auto-repeat after Escape cancelled its preview.
+                if (!portalF5Held) picker.frameControls.Begin(passPointer:true);
+                portalF5Held = DesktopCapture.UsesPortal;
                 e.Handled = true;
                 return;
             }

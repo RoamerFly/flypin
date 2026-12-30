@@ -27,7 +27,8 @@ import time
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
 THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
 RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
-FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS)
+REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size", "refresh-missing", "refresh-focus")
+FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS)
 SIZE = (1600, 1000)
@@ -37,7 +38,7 @@ SOURCE = (56,74,98)
 
 def compositor_for(name):
     if name in FOCUS_SCENARIOS:
-        backend = os.getenv("FLYPIN_FOCUS_COMPOSITOR","mutter")
+        backend = os.getenv("FLYPIN_FOCUS_COMPOSITOR","weston" if name in REFRESH_SCENARIOS else "mutter")
         assert backend in ("mutter","weston"), backend
         return backend
     if name not in THROUGH_SCENARIOS:
@@ -82,6 +83,8 @@ def run_cases():
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
             if name in RELEASE_SCENARIOS:
                 env["FLYPIN_WAYLAND_RELEASE"] = "1"
+            if name in REFRESH_SCENARIOS:
+                env["FLYPIN_WAYLAND_REFRESH"] = "1"
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
@@ -375,6 +378,7 @@ def exercise(name, out, host, win):
     from PIL import Image
 
     traced = trace_weston(name)
+    refreshing = name in REFRESH_SCENARIOS
 
     def mark(message):
         if traced:
@@ -443,11 +447,19 @@ def exercise(name, out, host, win):
         requested.append(opts["interactive"])
         if name in FOCUS_SCENARIOS:
             reference = snap("source-"+str(len(requested)))
-            reference.save(image_file)
+            offered = reference
+            if name=="refresh-size" and len(requested)>1:
+                offered = reference.crop((0,0,1200,750))
+            offered.save(image_file)
         request = root+"/request/"+sender[1:].replace(".","_")+"/"+opts["handle_token"]
         reply.return_value(V("(o)", (request,)))
-        conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",
-                         V("(ua{sv})",(0,{"uri":V("s",image_file.as_uri())})))
+        status,values = 0,{"uri":V("s",image_file.as_uri())}
+        if len(requested)>1:
+            if name=="refresh-denied":
+                status,values = 1,{}
+            if name=="refresh-missing":
+                values = {}
+        conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",V("(ua{sv})",(status,values)))
 
     def prop(conn, sender, path, interface, key):
         return {"IsStatusNotifierHostRegistered":V("b",True), "ProtocolVersion":V("i",0),
@@ -475,7 +487,7 @@ def exercise(name, out, host, win):
         origin.connect("notify::is-active",lambda widget,_: focus_changes.append(widget.is_active()))
         origin.connect("key-release-event",lambda _,e: released.append(Gdk.keyval_name(e.keyval)))
         panel = Gtk.EventBox()
-        content = Gtk.Fixed()
+        content = Gtk.Layout() if refreshing else Gtk.Fixed()
         panel.add(content)
         origin.add(panel)
         def paint(widget,color):
@@ -483,12 +495,24 @@ def exercise(name, out, host, win):
             css.load_from_data(("* { background-color: "+color+"; }").encode())
             widget.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         paint(panel,"#384a62")
-        for xx,yy,color in ((310,205,"#17c778"),(815,290,"#f7cb4b")):
-            block = Gtk.EventBox()
-            block.set_size_request(185,154)
-            paint(block,color)
-            content.put(block,xx,yy)
+        if refreshing:
+            # Two stacked pages in a real GTK viewport. Only a wheel event
+            # delivered to this application advances the vertical adjustment.
+            content.set_size(1600,2048)
+            scroll_y = content.get_vadjustment()
+            for yy,color in ((0,"#384a62"),(1024,"#2abd74")):
+                page = Gtk.EventBox()
+                page.set_size_request(1600,1024)
+                paint(page,color)
+                content.put(page,0,yy)
+        else:
+            for xx,yy,color in ((310,205,"#17c778"),(815,290,"#f7cb4b")):
+                block = Gtk.EventBox()
+                block.set_size_request(185,154)
+                paint(block,color)
+                content.put(block,xx,yy)
         def scroll(_,event):
+            before = len(wheels)
             if event.direction==Gdk.ScrollDirection.DOWN:
                 wheels.append(-1)
             elif event.direction==Gdk.ScrollDirection.UP:
@@ -497,6 +521,8 @@ def exercise(name, out, host, win):
                 smooth,_,dy = event.get_scroll_deltas()
                 if smooth and dy:
                     wheels.append(-1 if dy>0 else 1)
+            if refreshing and len(wheels)>before:
+                scroll_y.set_value(1024 if wheels[-1]<0 else 0)
             return True
         panel.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
         panel.connect("scroll-event",scroll)
@@ -604,6 +630,85 @@ def exercise(name, out, host, win):
         (out/path.name).write_text(text,encoding="utf-8")
         return text.splitlines()
 
+    def check_refresh(observed,wheel,source_ready):
+        def button(kind):
+            _,_,xx,yy = next(item.split() for item in reversed(observed()) if item.startswith("button "+kind+" "))
+            return x+int(xx),y+int(yy)
+        def sample(frame):
+            return frame.getpixel((325,230)),frame.getpixel((670,325))
+        assert "button Refresh " in " ".join(observed()), observed()
+        xd("mousemove",*button("Arrow"),"sleep",".15","click",1)
+        settle(.25)
+        for op in (("mousemove",x+860,y+325),("mousedown",1),("mousemove",x+680,y+325),
+                   ("mousemove",x+480,y+325),("mouseup",1),("mousemove",x+1200,y+700)):
+            xd(*op)
+            settle(.14)
+        previous = snap("annotated")
+        old,ink = sample(previous)
+        new = (42,189,116)
+        assert old==SOURCE and ink!=old and ink!=new, ("expected an arrow",old,ink,observed())
+        line = [(i,325) for i in range(520,820) if previous.getpixel((i,325))==ink]
+        assert len(line)>250, len(line)
+        phases = {"refresh-source":("cancel","commit"),"refresh-button":("cancel","button")}.get(name,(name,))
+        for phase in phases:
+            prior = len(observed())
+            if phase=="button":
+                xd("mousemove",*button("Refresh"),"sleep",".18","mousedown",1)
+            else:
+                scroll_y.set_value(0)
+                wheels.clear()
+                settle(.22)
+                xd("keydown","F5")
+            wait(lambda:"opacity 0" in observed()[prior:],"transparent preview")
+            settle(.3)
+            if phase!="button":
+                wheel()
+            live = snap(phase+"-live")
+            assert wheels==[-1] and int(scroll_y.get_value())==1024, ("GTK wheel",wheels,scroll_y.get_value(),observed())
+            assert sample(live)==(new,new) and requested==[True], ("live view",sample(live),requested)
+            if phase=="refresh-focus":
+                xd("click",1)
+                wait(lambda:origin.is_active() and "opacity 1" in observed()[prior:],"cancel on lost focus")
+                xd("keyup","F5")
+                settle(.65)
+                assert requested==[True] and "inactive" in observed()[prior:] and "closed" not in observed()
+                return "F01-18 real GTK scroll, focus loss restored picker opacity, no second portal request"
+            if phase=="cancel":
+                key("Escape")
+                settle(.25)
+            if phase=="button":
+                xd("mouseup",1)
+            else:
+                xd("keyup","F5")
+            wait(lambda:"opacity 1" in observed()[prior:],"picker restored after "+phase)
+            settle(.5)
+            frozen = snap(phase+"-frozen")
+            assert requested==([True] if phase=="cancel" else [True,True]), (phase,requested)
+            assert not origin.is_active() and "closed" not in observed() and "inactive" not in observed(), observed()
+            accepted = phase in ("commit","button")
+            expected = new if accepted else old
+            assert sample(frozen)==(expected,ink) and all(frozen.getpixel(p)==ink for p in line), (
+                phase,"background/arrow changed",sample(frozen),expected,ink)
+            assert sum(min(p)>185 for p in frozen.crop((426,517,1082,540)).getdata())>5000
+            if phase!="cancel":
+                assert sample(reference)==(new,new), ("portal captured stale frame",sample(reference))
+            print(f"::notice title=wayland {name} {phase}::GTK wheel={wheels} y={scroll_y.get_value()} "
+                  f"live={new} frozen={expected} arrow={ink} unchanged points={len(line)} requests={len(requested)}")
+        if accepted:
+            key("ctrl+c")
+            wait(source_ready,"original GTK window restored")
+            wait(clip.wait_is_image_available,"refreshed image clipboard")
+            pixels = clip.wait_for_image()
+            result = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
+            result.save(out/"confirmed.png")
+            assert result.size==(840,330) and result.getpixel((75,60))==new, result.size
+            assert all(result.getpixel((i-250,j-170))==ink for i,j in line), "arrow missing from output"
+        else:
+            key("Escape")
+            wait(source_ready,"discard old frame")
+            assert not clip.wait_is_image_available()
+        return f"F01-18 {name} {phases}, 840x330 selection and same arrow, GTK restored"
+
     def check_focus():
         only = os.getenv("FLYPIN_FOCUS_ONLY","both")
         assert only in ("both","finish")
@@ -641,7 +746,7 @@ def exercise(name, out, host, win):
             baseline = outputs()
             assert all(baseline.get(p)==raw for p,raw in historical.items()), "startup changed profile"
             assert not (Path("env/data")/"region-release-toolbar").exists()
-        else:
+        elif not refreshing:
             wheel()
             key("F6")
             assert events==released==["F6"], ("GTK input control",events,released)
@@ -669,8 +774,9 @@ def exercise(name, out, host, win):
             assert any(line.startswith("open Avalonia.Wayland ") for line in observed()), observed()
             passive = "open Avalonia.Wayland passive=True" in observed()
             assert origin.is_active()==passive, (observed(),focus_changes)
-            assert reference.getpixel((367,297))==(23,199,120) and reference.getpixel((925,442))==(247,203,75), (
-                "missing real GTK source colours",reference.getpixel((367,297)),reference.getpixel((925,442)))
+            if not refreshing:
+                assert reference.getpixel((367,297))==(23,199,120) and reference.getpixel((925,442))==(247,203,75), (
+                    "missing real GTK source colours",reference.getpixel((367,297)),reference.getpixel((925,442)))
             snap(f"picker-{step}")
             for op in (("mousemove",x+250,y+170),("mousedown",1),("mousemove",x+670,y+330),
                        ("mousemove",x+1090,y+500),("mouseup",1)):
@@ -684,6 +790,8 @@ def exercise(name, out, host, win):
             for point in ((367,297),(640,245),(925,442)):
                 assert frame.getpixel(point)==reference.getpixel(point), (point,frame.getpixel(point))
             assert observed().count("press")==observed().count("release")==1, observed()
+            if refreshing:
+                return check_refresh(observed,wheel,source_ready)
             if release_case:
                 legacy = name=="release-legacy"
                 profile = (f"profile release=True text={legacy} first={'Pin' if legacy else 'Box'} "

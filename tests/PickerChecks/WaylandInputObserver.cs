@@ -31,6 +31,11 @@ internal sealed partial class RegionPicker
 
     private void ObserveWayland(Window host)
     {
+        bool refresh = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REFRESH") == "1";
+        if (refresh)
+            host.PropertyChanged += (_,e) => {
+                if (e.Property == OpacityProperty) Log($"opacity {host.Opacity}");
+            };
         var backend = host.PlatformImpl?.GetType().Assembly.GetName().Name;
         Log($"open {backend} passive={passive}");
         host.Activated += (_, _) => Log("active");
@@ -50,6 +55,11 @@ internal sealed partial class RegionPicker
                 Child is not { IsVisible: true, Bounds.Width: > 0, Bounds.Height: > 0 }) return;
             reported = box;
             Log($"toolbar {box.X},{box.Y},{box.Width},{box.Height}");
+            if (refresh)
+                foreach (var kind in new[] { RegionAction.Arrow,RegionAction.Refresh })
+                    if (toolButtons.TryGetValue(kind,out var button) && button.IsEnabled &&
+                        button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),this) is { } point)
+                        Log($"button {kind} {Math.Round(point.X)} {Math.Round(point.Y)}");
             if (ObserveRelease)
                 Log($"profile release={toolbarOnRelease} text={toolbar.TextButtons} " +
                     $"first={toolbar.Items[0].Action} items={toolbar.Items.Length} " +

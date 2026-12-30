@@ -458,7 +458,7 @@ internal sealed partial class RegionPicker
             more.Add(toggle);
         }
         more.Add(new Separator());
-        if ((Browsing ? browser!.Root.frameControls : frameControls) is { } cursorControls)
+        if (!DesktopCapture.UsesPortal && (Browsing ? browser!.Root.frameControls : frameControls) is { } cursorControls)
         {
             var cursorOption = new MenuItem { Header = "在截图中显示鼠标指针", ToggleType = MenuItemToggleType.CheckBox };
             menu.Opening += (_,_) =>

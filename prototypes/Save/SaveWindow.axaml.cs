@@ -801,7 +801,11 @@ public partial class SaveWindow : Window
                     action: ordinary ? value => selectedAction = value : null,
                     annotated: ordinary ? value => annotations = value : null,
                     primary: attachment != null ? RegionAction.Ask : RegionAction.Copy,
-                    refreshed: ordinary && cast == null && !DesktopCapture.UsesPortal ?
+                    // A portal grant is an image, not a screen rectangle. Only
+                    // reselect on a single unchanged, full-size output.
+                    refreshed: ordinary && cast == null && (!DesktopCapture.UsesPortal ||
+                        plan == null && attachment == null && Screens.All.Count == 1 &&
+                        Screens.All[0].Bounds == area && area.Size == size) ?
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
