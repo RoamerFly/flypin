@@ -182,7 +182,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
             wait(lambda:any(s.startswith(f"clipboard {i} ") for s in lines()),"read clipboard")
             assert f"clipboard {i} True" in lines()
 
-    def shot(i,accept,total):
+    def select(i):
         if from_chat:
             assert chat_active() and chat(focused=True)
         else:
@@ -209,6 +209,10 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
             settle(.16)
         wait(lambda:"toolbar 144,144,240,180" in picker()[start:],"240x180 question toolbar")
         snap("selection-"+str(i))
+        return before,start,chat_at
+
+    def shot(i,accept,total):
+        before,start,chat_at = select(i)
         key("Return" if accept else "Escape")
         wait(lambda:picker()[start:].count("closed")==1 and
              chat(selecting=False,queued=total,draft="same",valid=True) and
@@ -230,6 +234,34 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         note(f"{'Enter' if accept else 'Esc'} queued={total} page={window.is_active()} "
              f"draft={chat()['focused']} picker={opened[0]}")
         snap("returned-"+str(i))
+
+    if name=="question-copy":
+        import io
+        from PIL import Image
+        before,start,chat_at = select(1)
+        key("ctrl+c")
+        wait(lambda:picker()[start:].count("closed")==1 and page_active() and
+             chat(queued=0,draft="same",valid=True,selecting=False) and
+             clip.wait_is_image_available(),"explicit copy with visible conversation")
+        settle(.45)
+        assert actions==["CreateSession","BindShortcuts","F1"] and requested==[True]
+        assert picker()[start:].count("down C")==1,picker()[start:]
+        assert picker()[start:].count("press")==picker()[start:].count("release")==1
+        assert chat(queued=0,draft="same",valid=True,selecting=False) and page()==before
+        pixels = clip.wait_for_image()
+        assert pixels,"GTK did not receive a copied image"
+        actual = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
+        actual.save(out/"clipboard.png")
+        with Image.open(out/"source-1.png") as source:
+            expected = source.convert("RGB").crop((144,144,384,324))
+        assert actual.size==(240,180) and actual.tobytes()==expected.tobytes(),actual.size
+        snap("returned-copy")
+        result = ("F08-14 Ctrl+C GTK 43200 exact pixels, queued=0 draft retained, private F1 and Screenshot; "
+                  f"WebKit down/up={events}/{released}")
+        note(result)
+        assert set(events)==set(released)=={"F1"},("shortcut leaked to WebKit",events,released)
+        assert not any(s.startswith(("chat-down ","chat-up ")) for s in lines()[chat_at:])
+        return result
 
     if not full:
         shot(1,False,0)

@@ -33,7 +33,7 @@ RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
 NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer","nested-away")
 REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
                      "refresh-missing", "refresh-focus", "refresh-late")
-QUESTION_SCENARIOS = ("question-web","question-chat","question-overlap","question-fullscreen")
+QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-overlap","question-fullscreen")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
