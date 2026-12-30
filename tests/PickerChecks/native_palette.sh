@@ -37,16 +37,20 @@ case "$backend" in
     ;;
   osx-x64|osx-arm64)
     [[ $RUNNER_OS == macOS ]]
-    original=$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)
-    restore_appearance() {
-      if [[ -n $original ]]; then defaults write -g AppleInterfaceStyle -string "$original"
-      else defaults delete -g AppleInterfaceStyle; fi
-      [[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)" == "$original" ]]
+    original=$(osascript -e 'tell application "System Events" to tell appearance preferences to get dark mode' 2>&1) || {
+      printf '::error title=%s appearance::%s\n' "$backend" "$original"
+      exit 1
     }
-    trap restore_appearance EXIT
-    defaults write -g AppleInterfaceStyle -string Dark
-    [[ "$(defaults read -g AppleInterfaceStyle)" == Dark ]]
-    printf '::notice title=%s desktop::AppleInterfaceStyle=Dark, machine=%s\n' "$backend" "$(uname -m)"
+    [[ $original == true || $original == false ]]
+    set_appearance() {
+      osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"
+      [[ "$(osascript -e 'tell application "System Events" to tell appearance preferences to get dark mode')" == "$1" ]]
+    }
+    trap 'set_appearance "$original"' EXIT
+    set_appearance true
+    cocoa=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSApplication.sharedApplication.effectiveAppearance.name.js')
+    printf '::notice title=%s desktop::System Events dark mode, AppKit=%s, machine=%s\n' "$backend" "$cocoa" "$(uname -m)"
+    [[ $cocoa == *Dark* ]]
     ;;
   *) exit 2 ;;
 esac

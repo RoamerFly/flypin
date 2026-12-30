@@ -87,8 +87,17 @@ public partial class SaveWindow
             var app = Application.Current!;
             string source = app.PlatformSettings is LookPlatformColors ? "injected-dark" : "native-dark";
             if (Environment.GetEnvironmentVariable("FLYPIN_REQUIRE_SYSTEM_PALETTE") == "1")
-                Evidence.Check(source == "native-dark" && app.PlatformSettings is not null,
-                    $"F10-15 source={app.PlatformSettings?.GetType().Name}, platform={app.PlatformSettings?.GetColorValues().ThemeVariant}, actual={app.ActualThemeVariant}");
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var initial = app.PlatformSettings?.GetColorValues().ThemeVariant;
+                // XDG settings are delivered asynchronously. Use the platform
+                // value as published, leaving the application theme untouched.
+                while ((app.PlatformSettings?.GetColorValues().ThemeVariant != PlatformThemeVariant.Dark ||
+                        app.ActualThemeVariant != ThemeVariant.Dark) && clock.ElapsedMilliseconds < 4000)
+                    await Task.Delay(20,token);
+                Evidence.Check(app.PlatformSettings is not LookPlatformColors && app.PlatformSettings is not null,
+                    $"F10-15 source={app.PlatformSettings?.GetType().Name}, initial={initial}, platform={app.PlatformSettings?.GetColorValues().ThemeVariant}, actual={app.ActualThemeVariant}, elapsed={clock.ElapsedMilliseconds}ms");
+            }
             Evidence.Check(DesktopTheme.Index == ThemePreference.SystemIndex &&
                 app.RequestedThemeVariant == ThemeVariant.Default && app.ActualThemeVariant == ThemeVariant.Dark &&
                 app.PlatformSettings?.GetColorValues().ThemeVariant == PlatformThemeVariant.Dark &&
