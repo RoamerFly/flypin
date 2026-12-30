@@ -254,6 +254,11 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
+                if name=="record-ink":
+                    import wayland_ink_input as ink
+                    detail = ink.record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,observed)
+                    assert cast==expected+["Close"] and requested==[True],cast
+                    return f"{phase}, {detail}"
                 click(cx,cy)
                 wait(lambda:"options closed" in observed(),"physical Cancel closes options")
                 assert observed().count("options cancel clicked")==1,observed()

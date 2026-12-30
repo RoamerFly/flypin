@@ -67,6 +67,16 @@ internal sealed partial class RecordingInkBoard
         CancelStroke();
         drawing = next != null;
         if (next != null) tool = next.Value;
+        SetBrushStyle(argb,width);
+        // Alpha 1 keeps blank parts of a layered window hit-testable while
+        // drawing. Restore true transparency when operating the desktop.
+        board.Background = drawing ? Brush.Parse("#01000000") : Brushes.Transparent;
+        if (!drawing && !HasMarks && live?.Visible != true) { Hide(); return; }
+        ShowInline(controller);
+    }
+
+    private void SetBrushStyle(uint argb,int width)
+    {
         color = argb;
         thickness = width > 0 ? width : tool switch
         {
@@ -74,11 +84,6 @@ internal sealed partial class RecordingInkBoard
             PinTool.Arrow => DesktopTheme.ArrowWidth,
             _ => DesktopTheme.BoxWidth
         };
-        // Alpha 1 keeps blank parts of a layered window hit-testable while
-        // drawing. Restore true transparency when operating the desktop.
-        board.Background = drawing ? Brush.Parse("#01000000") : Brushes.Transparent;
-        if (!drawing && !HasMarks && live?.Visible != true) { Hide(); return; }
-        ShowInline(controller);
     }
 
     private void ShowInline(Window controller)
@@ -123,20 +128,33 @@ internal sealed class RecordingInlineInk : IDisposable
     private int selected, shade, line;
     private readonly Window bar;
     private readonly Action<string> failed;
+    private readonly bool onBoard;
     private bool blocked;
     internal Canvas Panel { get; } = new() { Height = 70, Name = "recordingInkTools" };
     internal bool Active => selected != 0;
 
     internal RecordingInlineInk(Window bar, PixelRect target, PixelSize pixels, double scale,
         Action<byte[]> publish, Action<string> failed)
+        : this(bar,new RecordingInkBoard(pixels.Width,pixels.Height,publish,target,scale),failed,false) { }
+
+    // A shared window is not a desktop rectangle. Reuse the same controls
+    // and pen settings directly on its video preview, without a new overlay.
+    internal RecordingInlineInk(RecordingInkBoard board) : this(board,board,_=>{},true) { }
+
+    private RecordingInlineInk(Window bar, RecordingInkBoard surface, Action<string> failed, bool onBoard)
     {
         this.bar = bar;
         this.failed = failed;
-        overlay = new RecordingInkBoard(pixels.Width,pixels.Height,publish,target,scale);
-        overlay.Error += failed;
-        overlay.ReturnToDesktop = () => Choose(0);
-        overlay.KeyDown += Keys;
-        bar.KeyDown += Keys;
+        this.onBoard = onBoard;
+        overlay = surface;
+        if (onBoard) selected = 1;
+        else
+        {
+            overlay.Error += failed;
+            overlay.ReturnToDesktop = () => Choose(0);
+            overlay.KeyDown += Keys;
+            bar.KeyDown += Keys;
+        }
         // Anchor each original button independently. Rounding preceding widths at
         // fractional DPI otherwise moves the last button several pixels to the right.
         Button Add(int x, int y, string id, string name, int pixels, Action action)
@@ -157,26 +175,34 @@ internal sealed class RecordingInlineInk : IDisposable
             string id = "ink-" + Modes[index]?.ToString().ToLowerInvariant();
             tools.Add(Add(index == 0 ? 0 : 97 + (index-1)*64,0,id,label,index == 0 ? 94 : 61,() => Choose(index)));
         }
-        color = Add(0,37,"inkColor","换色",82,() => { shade = (shade+1)%colors.Length; Refresh(); });
+        color = Add(0,37,"inkColor","换色",82,() => { shade = (shade+1)%colors.Length; BrushChanged(); });
         color.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
             Children = { swatch, new TextBlock { Text = "换色", VerticalAlignment = VerticalAlignment.Center } } };
-        width = Add(85,37,"inkWidth","默认粗细",92,() => { line = (line+1)%widths.Length; Refresh(); });
+        width = Add(85,37,"inkWidth","默认粗细",92,() => { line = (line+1)%widths.Length; BrushChanged(); });
         undo = Add(181,37,"inkUndo","撤销",70,() => overlay.InlineHistory(false));
         redo = Add(254,37,"inkRedo","重做",70,() => overlay.InlineHistory(true));
         clear = Add(327,37,"inkClear","清空",76,overlay.InlineClear);
         overlay.Changed += Refresh;
-        Refresh();
+        BrushChanged();
     }
 
     private void Choose(int index)
     {
-        selected = selected == index ? 0 : index;
-        Refresh();
+        if (onBoard && index == 0) { overlay.Close(); return; }
+        selected = !onBoard && selected == index ? 0 : index;
+        BrushChanged();
+    }
+
+    private void BrushChanged()
+    {
+        if (onBoard) overlay.SelectBoardBrush(Modes[selected]!.Value,colors[shade],widths[line]);
+        else Refresh();
     }
 
     private void Refresh()
     {
-        for (int i = 0; i < tools.Count; i++) tools[i].Classes.Set("accent", selected == i);
+        for (int i = 0; i < tools.Count; i++)
+            tools[i].Classes.Set("accent", selected == i && (!onBoard || !overlay.InsertingCue));
         swatch.Background = new SolidColorBrush(Color.FromUInt32(colors[shade]));
         string label = line == 0 ? "默认粗细" : $"{widths[line]} px";
         width.Content = label;
@@ -184,7 +210,7 @@ internal sealed class RecordingInlineInk : IDisposable
         undo.IsEnabled = overlay.CanUndo;
         redo.IsEnabled = overlay.CanRedo;
         clear.IsEnabled = overlay.HasMarks;
-        if (blocked) return;
+        if (blocked || onBoard) return;
         try { overlay.SelectInline(bar,Modes[selected],colors[shade],widths[line]); }
         catch (Exception e)
         {
@@ -219,6 +245,8 @@ internal sealed class RecordingInlineInk : IDisposable
 
     public void Dispose()
     {
+        overlay.Changed -= Refresh;
+        if (onBoard) return;
         bar.KeyDown -= Keys;
         overlay.ReleaseOverlay();
     }

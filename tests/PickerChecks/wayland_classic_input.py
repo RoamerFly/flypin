@@ -16,7 +16,7 @@ refresh-* use the same observer and a scrolling GTK source on Weston.
 The isolated portal returns a new frame only after a second interactive
 request. refresh-late sends that response during an explicit cancellation.
 record-* also exercise independent ScreenCast authorization and real private
-PipeWire video. These cases always stop before the recording worker starts.
+PipeWire video. Only record-ink starts the worker and exports a private MP4.
 """
 import io
 import os
@@ -37,7 +37,7 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
-RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel")
+RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
@@ -114,9 +114,10 @@ def run_cases():
             # for every descendant to close its copy of a pipe.
             with (out/"seat.log").open("wb") as output:
                 try:
-                    code = sp.run(command, env=env, cwd=app, timeout=65, stdout=output, stderr=sp.STDOUT).returncode
+                    timeout = 105 if name=="record-ink" else 65
+                    code = sp.run(command, env=env, cwd=app, timeout=timeout, stdout=output, stderr=sp.STDOUT).returncode
                 except sp.TimeoutExpired:
-                    code = "timeout after 65s"
+                    code = f"timeout after {timeout}s"
             log = (out/"seat.log").read_text(errors="replace")
             if trace_weston(name):
                 if (out/"gtk.log").exists():

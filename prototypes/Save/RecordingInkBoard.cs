@@ -82,19 +82,29 @@ internal sealed partial class RecordingInkBoard : Window
         }
         var canvas = new Border { Background = Brush.Parse("#111720"), CornerRadius = new(6),
             Child = new Viewbox { Stretch = Stretch.Uniform, Child = board } };
-        var desktop = new Button { Content = "回到桌面" };
-        desktop.Classes.Add("accent");
-        desktop.Click += (_, _) => Close();
-        back.Click += (_, _) => History(false);
-        forward.Click += (_, _) => History(true);
-        clear.Click += (_, _) => { CancelStroke(); if (marks.Length > 0) Commit([]); };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
-            Children = { back, forward, clear, desktop } };
-        var footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8,
-            Children = { status, actions } };
-        Grid.SetColumn(actions, 1);
+        Control toolbar,footer;
+        if (DesktopCapture.UsesPortal)
+        {
+            toolbar = WaylandBoardTools();
+            footer = status;
+        }
+        else
+        {
+            var desktop = new Button { Content = "回到桌面" };
+            desktop.Classes.Add("accent");
+            desktop.Click += (_, _) => Close();
+            back.Click += (_, _) => History(false);
+            forward.Click += (_, _) => History(true);
+            clear.Click += (_, _) => { CancelStroke(); if (marks.Length > 0) Commit([]); };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6,
+                Children = { back, forward, clear, desktop } };
+            footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8,
+                Children = { status, actions } };
+            Grid.SetColumn(actions, 1);
+            toolbar = Toolbar();
+        }
         Content = new Grid { RowDefinitions = new("Auto,*,Auto"), Margin = new(12), RowSpacing = 10,
-            Children = { Toolbar(), canvas, footer } };
+            Children = { toolbar, canvas, footer } };
         Grid.SetRow(canvas, 1);
         Grid.SetRow(footer, 2);
         ringTimer.Tick += (_, _) => ClearRing();
@@ -409,7 +419,7 @@ internal sealed partial class RecordingInkBoard : Window
         if (tool == PinTool.Number)
         {
             int sequence = marks.Count(m => m.Tool == PinTool.Number) + 1;
-            int radius = overlay.Width > 0 ? 14 : 12 + thickness * 2;
+            int radius = overlay.Width > 0 || sharedTools != null ? 14 : 12 + thickness * 2;
             mark = mark with { Label = new PinLabel(PinLabel.Sequence(sequence, 0), radius, 0, 0, 0, 100) };
         }
         Commit([.. marks, mark]);

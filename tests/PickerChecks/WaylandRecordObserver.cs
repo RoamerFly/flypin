@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -24,6 +25,8 @@ internal sealed partial class RegionPicker
         if (picker == null)
         {
             Log($"other-window {window.GetType().Name} {window.Title}");
+            if (window is RecordingInkBoard || window.Title=="FlyPin · 快速 MP4")
+                _ = ObserveSharedInk(window);
             return;
         }
         if (picker.mediaPrompt != null)
@@ -53,6 +56,55 @@ internal sealed partial class RegionPicker
                 $"enabled={record.IsEffectivelyEnabled} text={picker.toolbar.TextButtons} order={string.Join(',',buttons)}");
             record.AddHandler(Button.ClickEvent,(_,_) => Log("record clicked"),RoutingStrategies.Bubble,true);
         };
+    }
+
+    private static async Task ObserveSharedInk(Window window)
+    {
+        bool board = window is RecordingInkBoard;
+        string name = board ? "board" : "bar";
+        try
+        {
+            await Task.Delay(330);
+            var controls = window.GetVisualDescendants().OfType<Control>().ToArray();
+            if (!board)
+            {
+                var status = controls.OfType<TextBlock>().Single(c=>c.Name=="recordingStatus");
+                var save = controls.OfType<Button>().Single(c=>c.Name=="save");
+                for (int i=0;i<100 && window.IsVisible && (!save.IsEffectivelyEnabled ||
+                    status.Text?.StartsWith("录制中")!=true);i++) await Task.Delay(110);
+                if (!save.IsEffectivelyEnabled || !window.IsVisible || status.Text?.StartsWith("录制中")!=true)
+                    throw new IOException("Worker not ready "+status.Text);
+                await Task.Delay(180);
+            }
+            Point At(Control c,Point p) => c.TranslatePoint(p,window) ?? throw new IOException("Detached "+c.Name);
+            foreach (var button in controls.OfType<Button>().Where(b=>b.IsEffectivelyVisible))
+            {
+                string? id = board ? AutomationProperties.GetAutomationId(button)
+                    : button.Content as string=="标注" ? "draw" : button.Name;
+                if (id==null || !(board ? id.StartsWith("ink") : id is "draw" or "save")) continue;
+                var at = At(button,new Point(button.Bounds.Width/2,button.Bounds.Height/2));
+                Log($"ink button {id} {Math.Round(at.X)} {Math.Round(at.Y)} {Math.Round(button.Bounds.Width)} " +
+                    $"{Math.Round(button.Bounds.Height)} enabled={button.IsEffectivelyEnabled} active={button.Classes.Contains("accent")}");
+                button.Click += (_,_) => Log($"ink clicked {id}");
+            }
+            if (board)
+            {
+                var surface = controls.OfType<Viewbox>().Select(v=>v.Child).OfType<Grid>()
+                    .Single(g=>g.Children.Count==3 && g.Children[0] is Image && g.Children[1] is Image);
+                var first = At(surface,default);
+                var last = At(surface,new Point(surface.Bounds.Width,surface.Bounds.Height));
+                Log(FormattableString.Invariant($"ink canvas {first.X} {first.Y} {last.X} {last.Y} {surface.Bounds.Width} {surface.Bounds.Height}"));
+                window.AddHandler(KeyDownEvent,(_,e)=>Log($"ink key {e.Key}"),RoutingStrategies.Tunnel,true);
+                window.PropertyChanged += (_,e) => {
+                    if (e.Property==IsVisibleProperty && !window.IsVisible) Log("ink board hidden");
+                };
+            }
+            using var image = new RenderTargetBitmap(PixelSize.FromSize(window.ClientSize,1),new Vector(96,96));
+            image.Render(window);
+            image.Save(Path.Combine(AppContext.BaseDirectory,$"ink-{name}.png"),new PngBitmapEncoderOptions());
+            Log($"ink {name} ready");
+        }
+        catch (Exception e) { Log($"ink {name} error {e.Message}"); }
     }
 
     private static async Task ObserveRecordDialog(RecordingOptions dialog)
