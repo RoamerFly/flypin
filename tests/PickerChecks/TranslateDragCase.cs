@@ -84,11 +84,11 @@ public partial class SaveWindow
                 for (int i=0;i<55 && stable<4;i++)
                 {
                     await Task.Delay(70,token);
-                    var point=button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
+                    var observed=button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
                     bool ready=window.IsActive && window.IsVisible && button.IsEffectivelyVisible &&
                         button.IsEffectivelyEnabled && button.Bounds.Width>0;
-                    stable=ready && point==previous ? stable+1 : 0;
-                    previous=point;
+                    stable=ready && observed==previous ? stable+1 : 0;
+                    previous=observed;
                 }
                 Check(stable==4,$"F08-01 AppKit {window.Title} mapped active={window.IsActive} button={previous}");
             }

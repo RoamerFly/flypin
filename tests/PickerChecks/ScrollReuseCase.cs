@@ -29,10 +29,12 @@ public partial class SaveWindow
             ScrollPointer.SyntheticPointer!=null || Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Requires a private desktop with a fresh workbench");
+        var monitor=Screens.Primary ?? (!windows ? Screens.All.SingleOrDefault() : null) ??
+            throw new IOException($"No unambiguous private display ({Screens.All.Count} outputs)");
         if (!windows && !portal && requested is ["fixture"] && Path.GetFileName(Root)=="retake-fixture" &&
             Path.GetFileName(Path.GetDirectoryName(Root)) is "moved" or "lost")
         {
-            await BaselineWindowFixture();
+            await ShowScrollFixture(monitor.Bounds,MacPointer.DesktopScale(monitor.Scaling));
             return;
         }
         if (requested.Except(ids).Any() || requested.Distinct().Count()!=requested.Length)
@@ -41,7 +43,6 @@ public partial class SaveWindow
         if (portal) WindowSharing.IsChecked=false;
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(windows ? 14 : 30));
         var token=deadline.Token;
-        var monitor=Screens.Primary ?? throw new IOException("No private display");
         var display=monitor.Bounds;
         var work=monitor.WorkingArea.Intersect(display);
         double density=OperatingSystem.IsMacOS() ? monitor.Scaling : 1;
@@ -226,7 +227,7 @@ public partial class SaveWindow
                 var direction=controls.OfType<ComboBox>().Single(c=>c.Name=="direction");
                 var dimensions=controls.OfType<TextBlock>().Single(c=>c.Name=="dimensions");
                 var auto=controls.OfType<CheckBox>().Single(c=>c.Name=="auto");
-                var actual=CastMonitor.Map(display,pixels,target) ?? throw new IOException("Invalid target");
+                var actual=portal ? target : CastMonitor.Map(display,pixels,target) ?? throw new IOException("Invalid target");
                 var expectedY=actual.Bottom+(int)Math.Ceiling(10*MacPointer.DesktopScale(monitor.Scaling));
                 bool placement=portal ? !auto.IsEnabled && controls.OfType<Button>().Any(b=>b.Content as string=="下一帧" &&
                     b.IsEffectivelyVisible && b.IsEffectivelyEnabled) && bar.ClientSize.Width<=display.Width :
@@ -234,7 +235,7 @@ public partial class SaveWindow
                 Check(!IsVisible && !visibleDuringRead && reads==1 && WindowFor("选择截图区域")==null &&
                     direction.SelectedIndex==(across?1:0) && auto.IsChecked!=true &&
                     dimensions.Text==$"{target.Width} × {target.Height}" && placement && CurrentReviewAnchor()==anchor,
-                    $"F06-02 {id} fresh region {(portal?target:actual)}, axis={direction.SelectedIndex} size={dimensions.Text} "+
+                    $"F06-02 {id} fresh region {actual}, axis={direction.SelectedIndex} size={dimensions.Text} "+
                     (portal ? $"manual Wayland bar={bar.ClientSize}, reads={reads}, re-selected" :
                     $"bar={bar.Position} expected y={expectedY}, reads={reads}, no re-selection"));
                 bool finish=id=="moved" || portal && across;
@@ -284,6 +285,28 @@ public partial class SaveWindow
                 }
             }
         }
+    }
+
+    // Xvfb has a real output but need not designate it as primary. The
+    // Windows baseline child requires Screens.Primary and uses Windows DPI.
+    private static async Task ShowScrollFixture(PixelRect display,double units)
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var target=new Window { Title="FlyPin scroll fixture", WindowDecorations=WindowDecorations.None,
+            WindowStartupLocation=WindowStartupLocation.Manual, CanResize=false,
+            Width=360/units, Height=232/units, Position=new(display.X+80,display.Y+90),
+            Content=new TextBlock {Text="FlyPin · 长截图复用测试"} };
+        try
+        {
+            target.Show();
+            await Task.Delay(150,stop.Token);
+            File.WriteAllText(Path.Combine(Root,"ready"),"");
+            while (!File.Exists(Path.Combine(Root,"move"))) await Task.Delay(20,stop.Token);
+            var origin=target.Position;
+            target.Position=new(origin.X+176,origin.Y+120);
+            while (!File.Exists(Path.Combine(Root,"end"))) await Task.Delay(20,stop.Token);
+        }
+        finally { target.Close(); }
     }
 
     private static Process StartScrollFixture(string root)
