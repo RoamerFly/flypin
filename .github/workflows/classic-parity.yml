@@ -568,11 +568,11 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
+          - rid: osx-arm64
+            runner: macos-15
             package: false
-            x11: 'capture-pauses'
-            wayland: 'capture-pauses'
+            mac: 'legacy-horizontal translate-move'
+            mac_input: 'status-pointer status-question-web'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -942,7 +942,13 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           PENDING: ${{ matrix.mac_input }}
-        run: python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID" $PENDING
+        run: |
+          failed=0
+          for scenario in $PENDING; do
+            python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID" "$scenario" || failed=1
+            mv "artifacts/parity/$RID/mac-input.txt" "artifacts/parity/$RID/mac-input-$scenario.txt" || failed=1
+          done
+          exit "$failed"
       - name: Keep native evidence
         if: always()
         uses: actions/upload-artifact@v6

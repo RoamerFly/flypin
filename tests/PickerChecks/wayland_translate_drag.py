@@ -165,6 +165,9 @@ def run(binary,cases):
                 lines = (out/"seat.log").read_text(errors="replace").splitlines()
                 errors = [s for s in lines if "Exception" in s or "Error:" in s or
                           s.startswith(("translate ","progress ","cancel ","drag ","moved ","released "))]
+                checks = out/"work/checks.txt"
+                if checks.exists():
+                    errors.extend(s for s in checks.read_text().splitlines() if "target=" in s)
                 print(f"::error title=Wayland translate::{case} exit {code} "+" / ".join(errors+lines[-3:])[:1050])
             else:
                 detail = (out/"result.txt").read_text().strip()

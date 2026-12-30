@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 
 namespace FlyPin.Desktop;
 
@@ -19,14 +21,26 @@ internal static partial class MacPointer
         private readonly nint source;
         private readonly int pid;
         private readonly uint window;
+        private readonly QuestionWindow? question;
         private bool switched, ownedAtClose;
 
-        private SelectionFocus(nint source, int pid, uint window)
+        private SelectionFocus(nint source, int pid, uint window, QuestionWindow? question)
         {
             this.source = objc_retain(source);
             this.pid = pid;
             this.window = window;
+            this.question = question;
+            if (question != null)
+            {
+                // AppKit can give the key window back to the open question
+                // after the selector closes. Yield to any real user input.
+                question.AddHandler(InputElement.PointerPressedEvent, UserInput, RoutingStrategies.Tunnel, true);
+                question.AddHandler(InputElement.KeyDownEvent, UserInput, RoutingStrategies.Tunnel, true);
+                question.AddHandler(InputElement.TextInputEvent, UserInput, RoutingStrategies.Tunnel, true);
+            }
         }
+
+        private void UserInput(object? sender, RoutedEventArgs e) => switched = true;
 
         private static nint Front() => Send(Send(objc_getClass("NSWorkspace"),
             sel_registerName("sharedWorkspace")), sel_registerName("frontmostApplication"));
@@ -34,14 +48,14 @@ internal static partial class MacPointer
         private static nint ApplicationHandle() => Send(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
         private static uint FrontWindow(int pid) => VisibleWindows().FirstOrDefault(row => row.Value.Pid == pid).Key;
 
-        internal static SelectionFocus? Remember()
+        internal static SelectionFocus? Remember(QuestionWindow? question = null)
         {
             var app = Front();
             int pid = Pid(app);
             if (pid <= 0 || pid == Environment.ProcessId || Send(app, sel_registerName("activationPolicy")) != 0)
                 return null;
             uint window = FrontWindow(pid);
-            return window == 0 ? null : new SelectionFocus(app, pid, window);
+            return window == 0 ? null : new SelectionFocus(app, pid, window, question);
         }
 
         internal void BeforeShow(Window picker)
@@ -54,7 +68,8 @@ internal static partial class MacPointer
             };
             picker.Closing += (_, e) =>
             {
-                if (e.Cancel || switched || !picker.IsActive || Pid(Front()) != Environment.ProcessId) return;
+                if (e.Cancel || switched || !picker.IsActive || Pid(Front()) != Environment.ProcessId ||
+                    question != null && (!question.IsVisible || question.IsActive)) return;
                 var native = NativeWindow(picker);
                 ownedAtClose = native != 0 && Send(ApplicationHandle(), sel_registerName("keyWindow")) == native;
             };
@@ -65,15 +80,27 @@ internal static partial class MacPointer
             if (!ownedAtClose || switched || Flag(source, sel_registerName("isTerminated")) != 0 ||
                 Flag(source, sel_registerName("isHidden")) != 0 || FrontWindow(pid) != window) return;
             ownedAtClose = false;
+            if (question is { IsVisible:false }) return;
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
-                desktop.Windows.Any(w => w.IsVisible && w.IsActive)) return;
+                desktop.Windows.Any(w => w != question && w.IsVisible && w.IsActive)) return;
             var app = ApplicationHandle();
-            if (Send(app, sel_registerName("keyWindow")) != 0 || Send(app, sel_registerName("modalWindow")) != 0 ||
+            var key = Send(app, sel_registerName("keyWindow"));
+            if (key != 0 && (question == null || key != NativeWindow(question)) ||
+                Send(app, sel_registerName("modalWindow")) != 0 ||
                 Pid(Front()) != Environment.ProcessId) return;
             // Respect AppKit's decision. Never force activation or retry later.
             Activate(source, sel_registerName("activateWithOptions:"), 0);
         }
 
-        public void Dispose() => objc_release(source);
+        public void Dispose()
+        {
+            if (question != null)
+            {
+                question.RemoveHandler(InputElement.PointerPressedEvent, UserInput);
+                question.RemoveHandler(InputElement.KeyDownEvent, UserInput);
+                question.RemoveHandler(InputElement.TextInputEvent, UserInput);
+            }
+            objc_release(source);
+        }
     }
 }

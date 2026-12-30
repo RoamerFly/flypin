@@ -70,9 +70,7 @@ public partial class SaveWindow
                 button.Bounds.Width>0 && button.Bounds.Height>0,"visible "+button.Tag,token);
             if (platform=="wayland")
             {
-                var clientPoint=button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),window)
-                    ?? throw new IOException("Detached translation command");
-                await TranslationInput.Wayland(window,window.Title=="截图翻译" ? "cancel" : "translate",clientPoint,token);
+                await TranslationInput.Wayland(window,window.Title=="截图翻译" ? "cancel" : "translate",button,token);
                 return;
             }
             if (OperatingSystem.IsMacOS())
@@ -155,7 +153,7 @@ public partial class SaveWindow
                     Check(!progress.IsVisible && !handler.Replied && pins.Count==0,"F08-01 cancel precedes late answer");
                 }
                 else if (platform=="wayland")
-                    await TranslationInput.Wayland(progress,"progress",default,token);
+                    await TranslationInput.Wayland(progress,"progress",null,token);
                 handler.Release.TrySetResult();
                 await completion.WaitAsync(token);
                 if (route=="move")
@@ -214,7 +212,7 @@ internal sealed partial class PinWindow
             // Only the external driver measures placement and displacement.
             Check(SnapshotSize==selection.Size && !locked && TestMoveRequest==null,
                 "F08-01 native 420x186 translation pin with compositor placement");
-            await TranslationInput.Wayland(this,"drag",new Point(size.Width/2,size.Height/2),token);
+            await TranslationInput.Wayland(this,"drag",null,token);
             Check(ClientSize==size && zoom==initialZoom && Topmost && IsVisible && !locked,
                 "F08-01 native drag leaves translation pin size, zoom and topmost flag unchanged");
             return;
@@ -277,26 +275,50 @@ internal static class TranslationInput
 {
     // Supply only an application-owned rendering and client-relative target.
     // The Wayland process has no connection to the outer Xvfb display.
-    internal static async Task Wayland(Window window,string step,Point point,CancellationToken token)
+    internal static async Task Wayland(Window window,string step,Button? button,CancellationToken token)
     {
         if (!DesktopCapture.UsesPortal || window.RenderScaling!=1 ||
             window.PlatformImpl?.GetType().Assembly.GetName().Name!="Avalonia.Wayland" ||
             Environment.GetEnvironmentVariable("DISPLAY")!=null || !window.IsVisible)
             throw new IOException("Expected a native 1x Wayland test surface");
+        Point ClientPoint() => button==null ? new Point(window.ClientSize.Width/2,window.ClientSize.Height/2) :
+            button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),window)
+                ?? throw new IOException("Detached translation command");
         await Snap(window,"reference-"+step);
-        int pressed=0;
-        void Observe(object? _,Avalonia.Input.PointerPressedEventArgs e)=>pressed++;
+        // The grant starts at full size on Wayland. Wait for the toolbar to
+        // move to the supplied selection before targeting its new location.
+        var point=ClientPoint();
+        await Task.Delay(90,token);
+        if (point!=ClientPoint()) throw new IOException("Translation command still moving");
+        int pressed=0,released=0,clicked=0;
+        string source="";
+        void Observe(object? _,Avalonia.Input.PointerPressedEventArgs e)
+        {
+            pressed++;
+            source=$"{e.Source?.GetType().Name}@{e.GetPosition(window)}";
+        }
+        void Up(object? _,Avalonia.Input.PointerReleasedEventArgs e)=>released++;
+        void Click(object? _,Avalonia.Interactivity.RoutedEventArgs e)=>clicked++;
         window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent,Observe,
             Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+        window.AddHandler(Avalonia.Input.InputElement.PointerReleasedEvent,Up,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+        button?.AddHandler(Button.ClickEvent,Click,Avalonia.Interactivity.RoutingStrategies.Bubble,true);
         try
         {
             string request=Path.Combine(Root,"request-"+step);
             File.WriteAllText(request+".tmp",$"{(int)Math.Round(point.X)} {(int)Math.Round(point.Y)}");
             File.Move(request+".tmp",request);
             while (!File.Exists(Path.Combine(Root,"done-"+step))) await Task.Delay(20,token);
-            Check(pressed==(step=="progress" ? 0 : 1),$"F08-01 {step} physical presses={pressed}");
+            Check(pressed==(step=="progress" ? 0 : 1) && (button==null || released==1 && clicked==1),
+                $"F08-01 {step} target={point} actual={source} down/up/click={pressed}/{released}/{clicked}");
         }
-        finally { window.RemoveHandler(Avalonia.Input.InputElement.PointerPressedEvent,Observe); }
+        finally
+        {
+            window.RemoveHandler(Avalonia.Input.InputElement.PointerPressedEvent,Observe);
+            window.RemoveHandler(Avalonia.Input.InputElement.PointerReleasedEvent,Up);
+            button?.RemoveHandler(Button.ClickEvent,Click);
+        }
     }
 
     private const string CG="/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";

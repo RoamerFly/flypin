@@ -715,8 +715,9 @@ public partial class SaveWindow : Window
         var sourceFocus = (!restore || keepSource) && workbenchCapture && !delayed &&
             (attachment == null || questions is { IsVisible: true })
             ? WindowsSelectionFocus.Remember() : null;
-        using var macFocus = OperatingSystem.IsMacOS() && !restore && workbenchCapture && !delayed &&
-            attachment == null ? MacPointer.SelectionFocus.Remember() : null;
+        using var macFocus = OperatingSystem.IsMacOS() && (!restore || keepSource) && workbenchCapture && !delayed &&
+            (attachment == null || questions is { IsVisible:true, IsActive:false })
+            ? MacPointer.SelectionFocus.Remember(attachment == null ? null : questions) : null;
         SKBitmap? refreshedFrame = null;
         SelectionDelivery? delivery = null;
         capturing = true;
