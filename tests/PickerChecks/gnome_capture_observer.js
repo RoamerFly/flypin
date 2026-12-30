@@ -75,6 +75,7 @@ export default class CaptureObserver extends Extension {
                     owner = Number(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
                 if (owner) {
                     const roles = [];
+                    let dormant = 0;
                     for (const w of windows) {
                         const title = w.get_title() ?? '';
                         const role = title === 'FlyPin' ? 'notice' : title === '自定义截图' ? 'delay'
@@ -83,10 +84,17 @@ export default class CaptureObserver extends Extension {
                             : w === picker ? 'picker' : w.get_pid() === owner ? 'unexpected' : null;
                         if (!role) continue;
                         const rect = w.get_frame_rect();
+                        // The background workbench owns a Wayland toplevel
+                        // before it has ever mapped a buffer. Keep it in the
+                        // trace, but count any focus or size as a real window.
+                        if (current !== w && rect.width === 0 && rect.height === 0) {
+                            dormant++;
+                            continue;
+                        }
                         roles.push((w.get_pid() === owner ? '' : 'foreign-') + role +
                             (current === w ? '*' : '') + ':' + rect.width + 'x' + rect.height);
                     }
-                    state += ' resident=' + (roles.join(',') || '-');
+                    state += ' dormant=' + dormant + ' resident=' + (roles.join(',') || '-');
                 }
             }
             if (state !== previous) {
