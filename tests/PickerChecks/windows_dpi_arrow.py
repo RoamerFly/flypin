@@ -32,7 +32,7 @@ u.GetThreadDpiAwarenessContext.restype = u.GetDC.restype = ptr
 
 
 class Mode(c.Structure):
-    # DEVMODEW, keeping the device, unions and driver-owned fields intact.
+    # Public DEVMODEW layout. A driver may report a private tail as well.
     _fields_ = [("name", w.WCHAR*32), ("spec", w.WORD), ("driver", w.WORD),
                 ("size", w.WORD), ("extra", w.WORD), ("fields", w.DWORD),
                 ("settings", c.c_byte*16), ("print_fields", c.c_short*5),
@@ -55,17 +55,35 @@ class Mode(c.Structure):
     def __str__(self):
         return f"{self.width}x{self.height}/{self.bpp}bpp/{self.hz}Hz/flags={self.flags}"
 
-
-def mode(index):
-    dev = Mode()
-    dev.size = c.sizeof(dev)
-    if u.EnumDisplaySettingsW(None, w.DWORD(index), c.byref(dev)):
-        require(dev.size == 220 and not dev.extra, "Unexpected display driver data")
+    def public_mode(self):
+        # Copy only EnumDisplaySettingsW's documented mode tuple. In
+        # particular, never pass a private-data length without its bytes.
+        dev = Mode(size=c.sizeof(Mode), extra=0, fields=0x7C0000)
+        dev.width, dev.height, dev.bpp, dev.flags, dev.hz = self.key
         return dev
 
 
+def mode(index, *, report=False):
+    # Reserve bounded space for dmDriverExtra, keeping the total within
+    # a WORD. Never interpret or forward private bytes into a mode change.
+    buffer = c.create_string_buffer(0xfffc)
+    for capacity in (c.sizeof(buffer) - c.sizeof(Mode), 0):
+        dev = Mode.from_buffer(buffer)
+        c.memset(c.byref(dev), 0, c.sizeof(dev))
+        dev.size, dev.extra = c.sizeof(Mode), capacity
+        if not u.EnumDisplaySettingsW(None, w.DWORD(index), c.byref(dev)):
+            continue
+        layout = f"dmSize={dev.size} dmDriverExtra={dev.extra}"
+        if report:
+            note(f"F01-14 {'current' if index == 0xffffffff else 'listed'} {layout}")
+        require(Mode.hz.offset + c.sizeof(w.DWORD) <= dev.size <= c.sizeof(Mode)
+                and dev.size + dev.extra <= c.sizeof(buffer) and dev.width and dev.height and dev.bpp,
+                f"Invalid public display mode {layout}")
+        return dev.public_mode()
+
+
 def current():
-    dev = mode(0xffffffff)  # ENUM_CURRENT_SETTINGS
+    dev = mode(0xffffffff, report=True)  # ENUM_CURRENT_SETTINGS
     require(dev, "No active desktop mode")
     return dev
 
@@ -73,7 +91,7 @@ def current():
 def listed():
     devices = {}
     for index in range(4096):
-        dev = mode(index)
+        dev = mode(index, report=index == 0)
         if not dev:
             return devices
         devices[dev.key] = dev
@@ -83,8 +101,7 @@ def listed():
 def change(dev, *, test):
     # Pass only the five fields documented for EnumDisplaySettingsW.
     # CDS_TEST validates. Zero applies dynamically without persisting.
-    request = Mode.from_buffer_copy(dev)
-    request.fields = 0x7C0000  # BITSPerPel, PELSWIDTH, PELSHEIGHT, DISPLAYFLAGS, DISPLAYFREQUENCY
+    request = dev.public_mode()
     return u.ChangeDisplaySettingsExW(None, c.byref(request), None, 2 if test else 0, None)
 
 
