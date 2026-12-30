@@ -29,7 +29,8 @@ public partial class SaveWindow
 {
     internal static IDisposable? LookDesktopScope(Application app)
     {
-        if (Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") != "look-help" ||
+        if (Environment.GetEnvironmentVariable("FLYPIN_REQUIRE_SYSTEM_PALETTE") == "1" ||
+            Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") != "look-help" ||
             Environment.GetEnvironmentVariable("FLYPIN_LOOK_HELP")?.Split(',').Contains("look") == false ||
             app.ActualThemeVariant == ThemeVariant.Dark) return null;
         var platform = app.PlatformSettings ?? throw new IOException("Missing desktop settings");
@@ -85,6 +86,9 @@ public partial class SaveWindow
         {
             var app = Application.Current!;
             string source = app.PlatformSettings is LookPlatformColors ? "injected-dark" : "native-dark";
+            if (Environment.GetEnvironmentVariable("FLYPIN_REQUIRE_SYSTEM_PALETTE") == "1")
+                Evidence.Check(source == "native-dark" && app.PlatformSettings is not null,
+                    $"F10-15 source={app.PlatformSettings?.GetType().Name}, platform={app.PlatformSettings?.GetColorValues().ThemeVariant}, actual={app.ActualThemeVariant}");
             Evidence.Check(DesktopTheme.Index == ThemePreference.SystemIndex &&
                 app.RequestedThemeVariant == ThemeVariant.Default && app.ActualThemeVariant == ThemeVariant.Dark &&
                 app.PlatformSettings?.GetColorValues().ThemeVariant == PlatformThemeVariant.Dark &&

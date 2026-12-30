@@ -331,6 +331,49 @@ jobs:
           name: classic-wayland-input
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  native-palette:
+    if: contains(github.event.head_commit.message, '[native-palette]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            sessions: 'x11 wayland'
+          - runner: macos-26-intel
+            sessions: 'osx-x64'
+          - runner: macos-26
+            sessions: 'osx-arm64'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare desktop settings and the GTK portal
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xvfb xauth weston dbus-x11 xdg-desktop-portal-gtk xdg-desktop-portal dconf-gsettings-backend gsettings-desktop-schemas fonts-noto-cjk
+      - name: Start in native dark mode and change open windows to light
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SESSIONS: ${{ matrix.sessions }}
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          failed=0
+          for backend in $SESSIONS; do
+            bash tests/PickerChecks/native_palette.sh "$backend" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: palette-${{ matrix.runner }}
+          path: artifacts/parity/
+          retention-days: 7
   native:
     if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:
