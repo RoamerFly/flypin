@@ -565,11 +565,11 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-arm64
-            runner: macos-15
+          - rid: linux-x64
+            runner: ubuntu-24.04
             package: false
-            mac: 'legacy-horizontal translate-move'
-            mac_input: 'status-pointer status-question-web'
+            x11: 'capture-pauses'
+            wayland: 'capture-pauses'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

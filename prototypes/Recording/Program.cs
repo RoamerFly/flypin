@@ -162,6 +162,7 @@ if (selectedAudio)
 }
 bool audio = monitor || mic;
 PulseInput? microphone = null, systemSound = null;
+byte[]? pulseRemainder = null;
 bool muted = false;
 string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
 if (desktop && (restoring || !RecordingHost.LocalX11 ||
@@ -413,7 +414,7 @@ try
                 "asetpts=N/SR/TB";
             if (monitor && !windows && !mac)
             {
-                systemSound = new PulseInput(output, route, align);
+                systemSound = new PulseInput(output, route, align, previous: pulseRemainder);
                 try { await systemSound.Ready.WaitAsync(TimeSpan.FromSeconds(4)); }
                 catch (Exception e) when (e is IOException or TimeoutException)
                 {
@@ -477,7 +478,7 @@ try
             else if (mix)
                 Add("-filter_complex", $"[2:a]{center}[mic];" +
                     "[1:a][mic]amix=inputs=2:duration=first:normalize=1[mixed]", "-map", "[mixed]");
-            else if (monitor) Add("-map", "1:a:0");
+            else if (monitor) Add("-map", "1:a:0", "-shortest");
             else if (mic) Add("-map", "1:a:0", "-af", center);
             if (audio) Add("-ac", "1", "-c:a", "pcm_s16le");
             else Add("-an");
@@ -559,6 +560,16 @@ try
             int minimum = (int)(recordingTime.Elapsed.TotalSeconds * RecordingExport.Fps) - 2;
             bool endedEarly = capture.HasExited;
             bool drainPcm = false;
+            // As on Windows, close the system-only PCM input at pause and
+            // let FFmpeg drain its queue. A 'q' truncates the audio tail and
+            // the clip aligner then has to insert silence up to the cut.
+            PulseInput? finishedMonitor = microphone == null ? systemSound : null;
+            if (finishedMonitor != null)
+            {
+                systemSound = null;
+                await finishedMonitor.DisposeAsync();
+                drainPcm = true;
+            }
 #if WINDOWS_AUDIO
             // Stop accepting audio immediately. Closing this pipe, rather than
             // sending 'q', drains queued packets and lets -shortest end video
@@ -625,6 +636,7 @@ try
                 return 4; // Reopen the session to recover the untouched fragment.
             }
             await store.SealAsync(latestFrame);
+            if (finishedMonitor != null) pulseRemainder = finishedMonitor.Remainder(latestFrame);
 #if WINDOWS_AUDIO
             if (finishedAudio != null) windowsRemainder = finishedAudio.Remainder(latestFrame);
 #endif

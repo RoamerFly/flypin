@@ -220,6 +220,22 @@ public partial class SaveWindow
             await process.WaitForExitAsync(token);
             var metadata=await log;
             if (process.ExitCode!=0 || !metadata.Contains("320x180")) throw new IOException("Decode error "+metadata[^Math.Min(210,metadata.Length)..]);
+            if (pauses && wanted==null)
+            {
+                var sound=new ProcessStartInfo(ffmpeg) { UseShellExecute=false, RedirectStandardOutput=true,
+                    ArgumentList={"-nostdin","-v","error","-i",file,"-vn","-ac","1","-ar","48000","-f","s16le","pipe:1"} };
+                using var audio=Process.Start(sound) ?? throw new IOException("Missing PCM decoder");
+                using var pcm=new MemoryStream();
+                await audio.StandardOutput.BaseStream.CopyToAsync(pcm,token);
+                await audio.WaitForExitAsync(token);
+                var samples=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,short>(pcm.ToArray()).ToArray();
+                if (audio.ExitCode!=0 || samples.Length==0) throw new IOException("Invalid sealed audio");
+                int lead=Array.FindIndex(samples,s=>Math.Abs((int)s)>=400);
+                int end=Array.FindLastIndex(samples,s=>Math.Abs((int)s)>=400);
+                string detail=$"F09-10 id={expected} quiet samples {lead}/{samples.Length-end-1}";
+                Check(lead>=0,detail);
+                File.AppendAllText(Path.Combine(Root,"pulse.txt"),detail+"\n");
+            }
             var raw=data.GetBuffer();
             int frames=(int)data.Length/(320*180);
             Check(frames>=6 && frames*320*180==data.Length,"timeline frames="+frames);

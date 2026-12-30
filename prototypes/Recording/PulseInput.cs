@@ -24,6 +24,27 @@ internal sealed class PulseInput : IAsyncDisposable
     private readonly PcmClock samples = new(7 * Bytes / 2);
     private bool muted, playing;
     private int underruns;
+    private readonly byte[]? prefix;
+    private const int FrameBytes = 48000 * 2 / RecordingExport.Fps;
+    private readonly byte[] tail = new byte[FrameBytes];
+    private long submitted;
+
+    // Only carry PCM already captured before the pause. The next clip
+    // starts at the first sample not included in the sealed video frames.
+    internal byte[] Remainder(int frames)
+    {
+        long excess = submitted - (long)frames * FrameBytes;
+        return excess is > 0 and < FrameBytes ? tail[..(int)excess] : [];
+    }
+
+    private void Remember(ReadOnlySpan<byte> packet)
+    {
+        int index = (int)(submitted % FrameBytes);
+        int first = Math.Min(FrameBytes - index, packet.Length);
+        packet[..first].CopyTo(tail.AsSpan(index));
+        packet[first..].CopyTo(tail);
+        submitted += packet.Length;
+    }
 
     internal string Input => "unix:" + path;
     internal void SetMuted(bool value)
@@ -61,9 +82,10 @@ internal sealed class PulseInput : IAsyncDisposable
         }
     }
 
-    internal PulseInput(string name, MonitorRoute? route = null, string? filter = null, bool fixedMic = false)
+    internal PulseInput(string name, MonitorRoute? route = null, string? filter = null, bool fixedMic = false, byte[]? previous = null)
     {
         this.route = route;
+        prefix = previous;
         if (fixedMic) pinnedMic = new MonitorRoute(true, selectedMic: name);
         this.filter = filter;
         listener.Bind(new UnixDomainSocketEndPoint(path));
@@ -114,10 +136,13 @@ internal sealed class PulseInput : IAsyncDisposable
                     {
                         initial = false;
                         connected = true;
-                        ready.TrySetResult();
+                        if (prefix == null) ready.TrySetResult();
                         Console.Error.WriteLine(Channel + "_CONNECTED");
                     }
                     Enqueue(block);
+                    if (prefix != null && !ready.Task.IsCompleted)
+                        lock (samples)
+                            if (samples.Count >= StartBlocks * Bytes / 2) ready.TrySetResult();
                 }
             }
             catch (Exception e) when (e is EndOfStreamException or TimeoutException)
@@ -151,7 +176,18 @@ internal sealed class PulseInput : IAsyncDisposable
         // X11/Pulse initialization time must not become a microphone delay.
         using var client = await listener.AcceptAsync(token);
         using var pipe = new NetworkStream(client);
-        lock (samples) samples.Reset();
+        // On resume this new monitor was opened only after Start. Retain
+        // its jitter reserve instead of emitting another silent lead-in.
+        lock (samples)
+        {
+            if (prefix == null) samples.Reset();
+            else samples.TrimStartup(StartBlocks * Bytes / 2);
+        }
+        if (prefix is { Length: > 0 })
+        {
+            await pipe.WriteAsync(prefix, token);
+            Remember(prefix);
+        }
         var data = new byte[Bytes];
         var clock = Stopwatch.StartNew();
         long sent = 0;
@@ -165,6 +201,7 @@ internal sealed class PulseInput : IAsyncDisposable
             {
                 Next(data);
                 await pipe.WriteAsync(data, token);
+                if (route != null) Remember(data);
                 sent++;
             }
         }

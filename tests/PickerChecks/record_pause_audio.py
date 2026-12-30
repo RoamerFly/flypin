@@ -76,6 +76,7 @@ def run():
         at=4000*i+200
         peaks.append(int(abs(sum(x*y for x,y in zip(wave,samples[at:at+3600])))/1800))
     result=f'F09-10 {segments} frames, mono 48 kHz {len(samples)} samples, 800 Hz min {min(peaks)}, quiet ms {gaps}'
+    result += " / " + (output/'pulse.txt').read_text().strip().replace("\n", " / ")
     if max(gaps)>10 or min(peaks)<1000:
         raise RuntimeError(result)
     print('::notice title='+output.parent.name+' audio cuts::'+result)
