@@ -140,6 +140,35 @@ public partial class SaveWindow
                     ButtonFor("画笔")!=null && ButtonFor("箭头")!=null,
                     $"{label} {caption} {State()} at {box}");
             }
+            async Task ClickTool(string caption)
+            {
+                var host=bar ?? throw new IOException("Missing paused toolbar");
+                var tool=ButtonFor(caption) ?? throw new IOException("Missing "+caption);
+                var at=tool.PointToScreen(new(tool.Bounds.Width/2,tool.Bounds.Height/2));
+                void Guard()
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!full || recordingPause!=null || !State().StartsWith("已暂停") ||
+                        ButtonFor(caption)!=tool || TopLevel.GetTopLevel(tool)!=host ||
+                        !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) || !screen.Contains(at) ||
+                        !MacPointer.MacBarTarget(host,at))
+                        throw new IOException($"Unsafe paused toolbar target {caption} at {at}");
+                }
+                Trace("click "+caption);
+                MacPointer.InkMouse(5,at,Guard);
+                await Until(()=>tool.IsPointerOver && MacPointer.InkCursor()==at,"hover "+caption);
+                int clicks=0;
+                void Count(object? sender,RoutedEventArgs e)=>clicks++;
+                tool.Click+=Count;
+                try
+                {
+                    MacPointer.InkMouse(1,at,Guard);
+                    MacPointer.InkMouse(2,at,Guard);
+                    await Until(()=>clicks==1 && MacPointer.InkCursor()==at && tool.Classes.Contains("accent"),
+                        "single click "+caption);
+                }
+                finally { tool.Click-=Count; }
+            }
             for (int pass=0;pass<2;pass++)
             {
                 if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -167,6 +196,20 @@ public partial class SaveWindow
                 await Task.Delay(190,token);
                 Geometry("继续");
                 if (pass==1) break;
+                if (full)
+                {
+                    await ClickTool("画笔");
+                    var sample=new PixelRect(screen.Width/2-8,screen.Height/2-8,16,16);
+                    await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:true } board &&
+                        board.PointToScreen(default)==screen.Position && PixelSize.FromSize(board.ClientSize,1)==screen.Size &&
+                        MacPointer.MacPauseOwns(board,sample),"native full-screen drawing layer");
+                    Geometry("继续");
+                    await ClickTool("操作桌面");
+                    await Until(()=>Visible<RecordingInkBoard>()==null,"empty overlay gone");
+                    Geometry("继续");
+                    Check(ButtonFor("画笔")?.Classes.Contains("accent")==false,
+                        label+" native pen, foreground controls above ink, return to desktop");
+                }
                 page.Background=Brushes.Magenta;
                 await Task.Delay(460,token);
                 page.Background=Brushes.Lime;
@@ -202,6 +245,22 @@ internal static partial class MacPointer
     }
 
     [DllImport(CG,EntryPoint="CGEventGetFlags")] private static extern ulong BarEventFlags(nint evt);
+    internal static bool MacBarTarget(Window bar,PixelPoint point)
+    {
+        var window=NativeWindow(bar);
+        if (window==0 || !bar.IsActive || !bar.IsVisible) return false;
+        var number=Send(window,sel_registerName("windowNumber"));
+        var app=Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
+        var workspace=Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace"));
+        var front=Send(workspace,sel_registerName("frontmostApplication"));
+        return geteuid()!=0 && MacPauseAllowed() && CGPreflightPostEventAccess()!=0 && CanReadControls() &&
+            InkFlag(window,sel_registerName("isVisible"))!=0 &&
+            InkFlag(window,sel_registerName("ignoresMouseEvents"))==0 &&
+            GetInteger(front,sel_registerName("processIdentifier"))==Environment.ProcessId &&
+            Send(app,sel_registerName("modalWindow"))==0 && Send(app,sel_registerName("keyWindow"))==window &&
+            number>0 && ScrollWindowAt(point)==number;
+    }
+
     internal static void MacBarF8(Window page)
     {
         var app=Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));

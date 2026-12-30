@@ -30,6 +30,7 @@ internal sealed partial class RecordingInkBoard
     {
         // A full-screen stroke must not activate the surface or put it in
         // front of the recording controls, even where the windows overlap.
+        if (OperatingSystem.IsMacOS()) MacPointer.KeepRecordingControlsAbove(controller,this);
         if (!OperatingSystem.IsWindows()) return;
         var surface = TryGetPlatformHandle()?.Handle ?? 0;
         var bar = controller.TryGetPlatformHandle()?.Handle ?? 0;
@@ -93,6 +94,12 @@ internal sealed partial class RecordingInkBoard
         if (!IsVisible)
         {
             if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);
+            // On X11 the window manager stacks two topmost windows by map
+            // order. While paused, keep the overlapping controls above the
+            // ink surface without activating the latter or stealing focus.
+            if (OperatingSystem.IsLinux() && RecordingHost.LocalX11)
+                Topmost = !controller.IsVisible || !overlay.Intersects(new PixelRect(
+                    controller.Position,PixelSize.FromSize(controller.ClientSize,controller.RenderScaling)));
             Show();
             Position = overlay.Position;
             if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);

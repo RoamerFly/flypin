@@ -22,6 +22,7 @@ public partial class SaveWindow
         if (!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Path.Combine(run,"app"),
                            StringComparison.OrdinalIgnoreCase)) return;
         string movie=Path.Combine(run,"output","控制条 实录.mp4");
+        bool compact=Env("FLYPIN_RECORD_BAR") is "full" or "narrow";
         FileSystemWatcher? boundary=null;
         int trims=0;
         if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
@@ -76,6 +77,13 @@ public partial class SaveWindow
             {
                 if (board.tray is { IsVisible:true } && board.shortcut!=null) Emit("resident","ready");
                 if (boundary!=null) Emit("boundaries",Volatile.Read(ref trims).ToString());
+                if (compact)
+                {
+                    var layer=app.Windows.OfType<RecordingInkBoard>().SingleOrDefault(w=>w.IsVisible);
+                    Emit("overlay",layer==null ? "hidden" :
+                        $"{layer.TryGetPlatformHandle()?.Handle} {layer.ObservedTool()} hit={layer.IsHitTestVisible} "+
+                        $"active={layer.IsActive} marks={layer.HasMarks}");
+                }
                 foreach (var window in app.Windows.Where(w=>w.IsVisible))
                 {
                     if (window.Title=="选择截图区域")
@@ -110,6 +118,16 @@ public partial class SaveWindow
                     Emit("state",$"{hwnd} {state} shown={bar.IsVisible} f8={board.recordingPause!=null}");
                     if (bar.IsVisible)
                     {
+                        if (compact)
+                        {
+                            var panel=Element<Canvas>(bar,"recordingInkTools");
+                            Button? Tool(string caption)=>panel?.Children.OfType<Button>()
+                                .SingleOrDefault(b=>Equals(b.Content,caption));
+                            var active=panel?.Children.OfType<Button>().Where(b=>b.Classes.Contains("accent"))
+                                .Select(b=>b.Content?.ToString()).ToArray();
+                            Emit("tools",$"{PointOf(Tool("操作桌面"))} {PointOf(Tool("画笔"))} {PointOf(Tool("箭头"))} "+
+                                (active?.Length==1 ? active[0] : "-"));
+                        }
                         if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
                         {
                             string Available(string id)=>Element<Button>(bar,id) is { IsEffectivelyVisible:true } b
@@ -143,4 +161,9 @@ public partial class SaveWindow
 internal sealed partial class RegionPicker
 {
     internal string BarSourceStatus()=>$"snapped={snapHit!=null} hover={hover?.X},{hover?.Y},{hover?.Width},{hover?.Height}";
+}
+
+internal sealed partial class RecordingInkBoard
+{
+    internal string ObservedTool()=>drawing ? tool.ToString() : "-";
 }

@@ -680,7 +680,7 @@ try
             // displaces the source, and an already sealed slot is not replayed.
             var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
-                UseShellExecute = false, RedirectStandardOutput = true,
+                UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = OperatingSystem.IsWindows(),
                 ArgumentList = { "-v", "error", "-n", "-nostdin", "-progress", "pipe:1",
                     "-protocol_whitelist", "file", "-f", "matroska", "-c:v", "ffv1", "-i", store.InterruptedClip,
                     "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }

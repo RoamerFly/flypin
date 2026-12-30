@@ -175,8 +175,21 @@ def run(mode,interruption=None):
     def tap(hwnd,point,arm=False):
         def assert_target():
             desktop()
-            require(pid(hwnd) in (os.getpid(),process.pid) and u.WindowFromPoint(w.POINT(*point))==hwnd
-                    and pid(u.GetForegroundWindow()) in (os.getpid(),process.pid),"Lost controlled click target")
+            hit=u.WindowFromPoint(w.POINT(*point))
+            foreground=u.GetForegroundWindow()
+            def owner(handle):
+                if not handle:
+                    return "none"
+                if handle==hwnd:
+                    return "target"
+                if pid(handle)==os.getpid():
+                    return "fixture"
+                if pid(handle)==process.pid:
+                    return "FlyPin"
+                return "external"
+            require(pid(hwnd) in (os.getpid(),process.pid) and hit==hwnd
+                    and pid(foreground) in (os.getpid(),process.pid),
+                    f"Lost controlled click target {point} hit={owner(hit)} foreground={owner(foreground)}")
         assert_target()
         require(u.SetCursorPos(*point),"Pointer positioning")
         settle(.10)
@@ -219,7 +232,9 @@ def run(mode,interruption=None):
                 return None
             names=set(buttons[2].split(","))
             required={"继续" if paused else "暂停","重录","停止并剪辑"}
-            required|={"标注"} if compact else {"操作桌面","画笔","箭头","矩形","椭圆","序号"}
+            required|={"操作桌面","画笔","箭头","矩形","椭圆","序号"}
+            if compact:
+                required.add("提示…")
             if not required<=names:
                 return None
             require(u.GetWindowLongW(ptr(hwnd),-20)&8 and rect(hwnd)==expected,
@@ -264,6 +279,54 @@ def run(mode,interruption=None):
             owned_hit()
         focus(source)
         press(source,0x77)  # genuine system F8 via the production hotkey
+
+    def paused_ink(bar):
+        # The full-screen recording overlaps the controller. The narrow
+        # recording need not overlap it, so also check the native z-order.
+        def tools(active):
+            values=row("tools")
+            if len(values)==4 and "-" not in values and values[-1]==active:
+                return [position(p) for p in values[:3]]
+
+        def above(layer):
+            current=layer
+            for _ in range(120):
+                current=u.GetWindow(ptr(current),3)
+                if not current:
+                    return False
+                if current==bar:
+                    return True
+            return False
+
+        def overlay(tool,caption):
+            guard()
+            visible=row("overlay")
+            points=tools(caption)
+            if not points or len(visible)!=5 or visible[1:]!=[tool,"hit=True","active=False","marks=False"]:
+                return None
+            layer=int(visible[0])
+            if ((layer,"录制标注") not in win.visible() or rect(layer)!=target or
+                    not (u.GetWindowLongW(ptr(layer),-20)&0x08000000) or
+                    u.WindowFromPoint(w.POINT(120,80))!=layer):
+                return None
+            require(pid(layer)==win.process.pid and above(layer) and u.GetForegroundWindow()==bar and
+                    all(u.WindowFromPoint(w.POINT(*pt))==bar for pt in points),
+                    "Ink layer covered or activated over the recording controller")
+            return layer,points
+
+        points=wait(lambda: tools("操作桌面"),"compact controller starts in desktop mode")
+        require(row("overlay")==["hidden"] and u.WindowFromPoint(w.POINT(120,80))==source,
+                "Unexpected initial drawing surface")
+        tap(bar,points[1])
+        layer,points=wait(lambda: overlay("Pen","画笔"),"live drawing layer below pen control")
+        tap(bar,points[2])
+        same,points=wait(lambda: overlay("Arrow","箭头"),"same layer below arrow control")
+        require(same==layer,"Arrow changed drawing HWND")
+        tap(bar,points[0])
+        wait(lambda: tools("操作桌面") and row("overlay")==["hidden"] and not u.IsWindowVisible(ptr(layer))
+             and u.WindowFromPoint(w.POINT(120,80))==source, "desktop mode releases the page")
+        require("已暂停" in row("state")[1] and row("state")[0]==str(bar),"Drawing resumed recording")
+        note(f"F09-09 {mode} paused pen and arrow hit recording layer, same HWND below controller, desktop released page")
 
     try:
         back=u.CreateWindowExW(0x08000088,cls.name,"Controller background",0x80000000,*screen,
@@ -327,6 +390,8 @@ def run(mode,interruption=None):
             pause(bar,buttons)
             same,buttons=state(True,since,1)
             require(same==bar,"Pause replaced HWND")
+            if compact:
+                paused_ink(bar)
             paint(1)
             settle(.38,guard)
             paint(2)

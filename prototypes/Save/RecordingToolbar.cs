@@ -328,7 +328,9 @@ internal static class RecordingToolbar
             inline?.Dispose();
             inline = null;
             tools.Child = null;
-            bool available = cast == null && actual != null && !compact && !DesktopCapture.UsesPortal;
+            // A compact bar hides only during capture. Its paused state
+            // still needs the same tools, brush state and history as 1.0.1.
+            bool available = cast == null && actual != null && !DesktopCapture.UsesPortal;
             tools.IsVisible = available;
             draw.Content = available && !windowsPattern ? "提示…" : "标注";
             if (!available) return;
@@ -820,6 +822,9 @@ internal static class RecordingToolbar
             if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("无法访问原录制目录。");
             var info = RecordingCommand(session,target,region,true);
+            // Keep the recovery worker off the desktop just like the live
+            // worker. Its console must not take focus from Continue/Stop.
+            info.CreateNoWindow = OperatingSystem.IsWindows();
             info.ArgumentList.Insert(2,"--restore");
             info.Environment.Remove("FLYPIN_RESTORE_CAPABILITY");
             child = Process.Start(info) ?? throw new IOException("无法启动录屏恢复组件。");

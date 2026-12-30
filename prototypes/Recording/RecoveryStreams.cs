@@ -8,7 +8,7 @@ internal readonly record struct RecoveryStreams(int Width, int Height, bool HasA
     {
         var info = new ProcessStartInfo(RecorderProcess.Encoder)
         {
-            UseShellExecute = false, RedirectStandardOutput = true,
+            UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = OperatingSystem.IsWindows(),
             ArgumentList = { "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", "matroska",
                 "-i", clip, "-map", "0:v", "-map", "0:a?", "-c", "copy", "-frames:v", "1",
                 "-t", "0.1", "-f", "framecrc", "pipe:1" }

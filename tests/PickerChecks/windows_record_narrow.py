@@ -4,6 +4,7 @@ from ctypes import wintypes as w
 import os
 from pathlib import Path
 import sys
+import threading
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from windows_record_bar import check_host,run,events,win,require,note,desktop,settle,wait,pid,ptr,u,k
@@ -27,10 +28,30 @@ def work():
 
 
 def main():
-    require(len(sys.argv)==1,"No arguments expected")
+    require(sys.argv[1:] in ([],["--after-full"],["--after-full","--encoder-exit"]),
+            "Use --after-full optionally followed by --encoder-exit")
     check_host()
     before=work()
     require(before[:3]==(0,0,1024) and 640<=before[3]<=768,"Unexpected shell layout")
+    failed=[]
+    if sys.argv[1:]:
+        # Both scenarios share only the log. The narrow case starts a
+        # separate FlyPin instance with another empty app/data directory.
+        timer=threading.Timer(145,win.abort,args=("full",))
+        timer.daemon=True
+        timer.start()
+        try:
+            run("full")
+        except Exception as ex:
+            detail=[s for s in events() if s.startswith("real ")][-9:] if win.process else []
+            note(f"FAIL F09-09 full {ex} {detail}")
+            failed.append("full")
+        finally:
+            timer.cancel()
+            win.process=None
+        settle(.5)
+        check_host()
+        require(work()==before,"Initial workspace changed before narrow case")
     expected=(0,0,390,before[3])
     notice=0x8000+25
 
@@ -75,7 +96,7 @@ def main():
     except Exception as ex:
         detail=[s for s in events() if s.startswith("real ")][-9:] if win.process else []
         note(f"FAIL F09-09 narrow {ex} {detail}")
-        raise
+        failed.append("narrow")
     finally:
         # run() terminates its own FlyPin in its finally. Release this HWND
         # even if setup, activation, recording or independent decoding fails.
@@ -93,6 +114,10 @@ def main():
         settle(.35)
         require(removed and destroyed and work()==before,"Temporary appbar cleanup failed")
         note(f"F09-09 removed own appbar, destroyed HWND, verified original work area {before}")
+    if "--encoder-exit" in sys.argv[1:]:
+        from windows_encoder_exit import exercise
+        exercise(["stop","resume"])
+    require(not failed,"Controller failed "+",".join(failed))
     note("PASS")
 
 

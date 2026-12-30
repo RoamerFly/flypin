@@ -63,7 +63,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
-            python -I -B -X utf8 tests/PickerChecks/windows_encoder_exit.py stop resume
+            python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --after-full --encoder-exit
           } elseif ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_record_cue.py off on
           } elseif ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {
@@ -649,10 +649,18 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'capture-mac-bar-full ink-mac-cues'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
+            mac: 'capture-mac-bar-full ink-mac-cues'
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: false
+            x11: 'origin-x-bar-full origin-x-bar-narrow'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -915,6 +923,10 @@ jobs:
             dbus-run-session -- xvfb-run -a -s '-screen 0 390x700x24 -dpi 96 -nolisten tcp' bash -euc '
               openbox > artifacts/parity/openbox-narrow.log 2>&1 &
               for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
+              xcompmgr -n > artifacts/parity/xcompmgr-narrow.log 2>&1 &
+              compositor=$!
+              sleep .4
+              kill -0 "$compositor"
               python3 tests/PickerChecks/classic_native.py x11 origin-x-bar-narrow
             ' || narrow_failed=1
             X11_CASES="${X11_CASES/origin-x-bar-narrow/}"
@@ -923,7 +935,7 @@ jobs:
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' bash -euc '
             openbox > artifacts/parity/openbox.log 2>&1 &
             for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
-            if [[ " $X11_CASES " == *" edges-glow "* || "$X11_CASES" == *"ink-x-"* ]]; then
+            if [[ " $X11_CASES " == *" edges-glow "* || "$X11_CASES" == *"ink-x-"* || "$X11_CASES" == *"origin-x-bar-"* ]]; then
               xcompmgr -n > artifacts/parity/xcompmgr.log 2>&1 &
               compositor=$!
               sleep .4

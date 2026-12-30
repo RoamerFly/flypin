@@ -80,8 +80,7 @@ class EncoderExit:
         note("F09-15 resumed with one new segment, interrupted and repaired clips byte-identical")
 
 
-def main():
-    modes=sys.argv[1:]
+def exercise(modes):
     require(modes and set(modes)<={"stop","resume"} and len(modes)==len(set(modes)),"Choose stop/resume")
     check_host()
     failed=[]
@@ -98,8 +97,8 @@ def main():
         finally:
             timer.cancel()
     require(not failed,"Encoder abnormal exit failed "+",".join(failed))
-    note("PASS")
 
 
 if __name__=="__main__":
-    main()
+    exercise(sys.argv[1:])
+    note("PASS")

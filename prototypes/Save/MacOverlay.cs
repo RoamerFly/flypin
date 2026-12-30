@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
 using System.Runtime.InteropServices;
@@ -26,8 +27,31 @@ internal static partial class MacPointer
     [DllImport(Obj, EntryPoint = "objc_msgSend")]
     private static extern void OrderFront(nint window, nint selector);
     [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern byte OverlayVisible(nint window, nint selector);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
     private static extern void SetWindowAlpha(nint window, nint selector, double value);
     [DllImport(CG)] private static extern int CGWindowLevelForKey(int key);
+
+    internal static void KeepRecordingControlsAbove(Window controller, Window surface)
+    {
+        static PixelRect Bounds(Window window) =>
+            new(window.PointToScreen(default), PixelSize.FromSize(window.ClientSize, 1));
+        if (!OperatingSystem.IsMacOS() || controller == surface || !controller.IsVisible || !surface.IsVisible ||
+            !Bounds(controller).Intersects(Bounds(surface))) return;
+        var controls = NativeWindow(controller);
+        var ink = NativeWindow(surface);
+        var visible = sel_registerName("isVisible");
+        if (controls == 0 || ink == 0 || controls == ink ||
+            OverlayVisible(controls, visible) == 0 || OverlayVisible(ink, visible) == 0) return;
+
+        // The fullscreen canvas sits above the menu bar. A later click on
+        // the canvas must not cover the paused controls or make them key.
+        var level = sel_registerName("level");
+        var drawingLevel = Send(ink, level);
+        if (Send(controls, level) <= drawingLevel)
+            SetWindowInteger(controls, sel_registerName("setLevel:"), drawingLevel + 1);
+        OrderFront(controls, sel_registerName("orderFrontRegardless"));
+    }
 
     // Avalonia visual opacity leaves the opaque AppKit backing surface in
     // front of the source. Keep the key window in place during live refresh.

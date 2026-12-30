@@ -72,7 +72,8 @@ public partial class SaveWindow
                 Check(bar.IsVisible && bar.Topmost && screen.Intersect(box)==box &&
                     box.Size==(narrow ? new PixelSize(390,167) : new PixelSize(446,192)) &&
                     (compact || !box.Intersects(area)) && State().Contains($"{area.Width}×{area.Height}") &&
-                    ButtonFor(caption)!=null && ButtonFor("重录")!=null && ButtonFor("停止并剪辑")!=null,
+                    ButtonFor(caption)!=null && ButtonFor("重录")!=null && ButtonFor("停止并剪辑")!=null &&
+                    ButtonFor("画笔")!=null && ButtonFor("箭头")!=null && ButtonFor("操作桌面")!=null,
                     $"F09-09 {mode} {caption} {State()} {box}");
             }
             for (int pass=0;pass<2;pass++)
@@ -91,6 +92,23 @@ public partial class SaveWindow
                 await Task.Delay(150,token);
                 Geometry("继续");
                 if (pass==1) break;
+                if (compact)
+                {
+                    // Native clicks verify that the overlay cannot cover its own toolbar.
+                    foreach (string label in new[] { "画笔","箭头","操作桌面" })
+                    {
+                        var target=ButtonFor(label) ?? throw new IOException("Missing "+label);
+                        var at=target.PointToScreen(new Point(target.Bounds.Width/2,target.Bounds.Height/2));
+                        if (!screen.Contains(at)) throw new IOException("Off desktop "+at);
+                        using var click=Process.Start("/usr/bin/xdotool",$"mousemove {at.X} {at.Y} click 1")!;
+                        await click.WaitForExitAsync(token);
+                        await Task.Delay(210,token);
+                        bool drawing=label!="操作桌面";
+                        Check(click.ExitCode==0 && target.Classes.Contains("accent") &&
+                            (Visible<RecordingInkBoard>()!=null)==drawing && bar!.IsVisible,
+                            $"F09-09 {mode} native {label} hit at {at}, drawing={Visible<RecordingInkBoard>()!=null}");
+                    }
+                }
                 page.Background=Brushes.Magenta;
                 await Task.Delay(460,token);
                 page.Background=Brushes.Lime;
