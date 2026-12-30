@@ -327,15 +327,11 @@ jobs:
           path: artifacts/parity/${{ matrix.rid }}/
           retention-days: 7
   mac-corner:
-    if: contains(github.event.head_commit.message, '[mac-corner]')
+    if: contains(github.event.head_commit.message, '[mac-corner]') || contains(github.event.head_commit.message, '[corner-arm26]')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - rid: osx-x64
-            runner: macos-26-intel
-          - rid: osx-arm64
-            runner: macos-15
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[corner-arm26]') && '[{"rid":"osx-arm64","runner":"macos-26"}]' || '[{"rid":"osx-x64","runner":"macos-26-intel"},{"rid":"osx-arm64","runner":"macos-15"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
