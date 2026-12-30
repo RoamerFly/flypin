@@ -46,7 +46,19 @@ def run_cases():
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
-            result = sp.run(command, env=env, cwd=app, timeout=65, stdout=sp.PIPE, stderr=sp.STDOUT)
+            try:
+                result = sp.run(command, env=env, cwd=app, timeout=65, stdout=sp.PIPE, stderr=sp.STDOUT)
+            except sp.TimeoutExpired as error:
+                # Preserve the last completed stage even if the compositor
+                # or a native client stops servicing the private seat.
+                output = error.stdout or b""
+                (out/"seat.log").write_bytes(output)
+                log = output.decode(errors="replace")
+                print(log)
+                tail = " / ".join(log.splitlines()[-10:])[-900:]
+                print(f"::error title=wayland {name} seat::timeout after 65s {tail}")
+                failed.append(name)
+                continue
             (out/"seat.log").write_bytes(result.stdout)
             log = result.stdout.decode(errors="replace")
             print(log,end="")
@@ -384,6 +396,7 @@ def exercise(name, out, host, win):
             settle(.35)
 
         def enable(label, color, background):
+            print("opening",label,flush=True)
             source = Path.home()/(label+".png")
             size = (246,152)
             Image.new("RGB",size,color).save(source)
@@ -396,6 +409,7 @@ def exercise(name, out, host, win):
                     if forward.poll() is None:
                         forward.terminate()
             wait(lambda:set(directory.glob("*.json"))-existing,label+" pin created")
+            print("session created",label,flush=True)
             pin, = set(directory.glob("*.json"))-existing
             settle(.65)
             # A Wayland client's Position need not be its compositor origin.
@@ -412,8 +426,10 @@ def exercise(name, out, host, win):
                 wait(lambda:layout(pin)["Locked"],label+" lock to prevent drag")
                 click(point)
                 assert not clicks and not origin.is_active(), ("opaque click leaked",clicks)
+                xd("mousemove",x+4,y+8)
             key("p")
             wait(lambda:layout(pin)["Through"],label+" input region emptied")
+            print("pass-through enabled",label,bounds,flush=True)
             settle(.6)
             through = snap(label+"-passing")
             # Compare to the actual backing pixels, even when two pins overlap.
@@ -425,6 +441,9 @@ def exercise(name, out, host, win):
             print(f"::notice title=wayland {name} {label}::bounds={bounds} 100% to 50%, centre={through.getpixel(point)}")
             return pin,bounds,point,through
 
+        # Park the host cursor outside Weston's work area for pixel sampling.
+        xd("mousemove",x+4,y+8)
+        settle(.2)
         base = snap("receiver")
         panel_box = mask(base,backdrop).getbbox()
         assert panel_box and panel_box[2]-panel_box[0]>=1500 and panel_box[3]-panel_box[1]>=900, panel_box
@@ -447,6 +466,7 @@ def exercise(name, out, host, win):
         green = (56,130,100)
         handles = ImageChops.subtract(mask(passing,green),mask(behind,green))
         edge = handles.getbbox()
+        print("edge handle",edge,flush=True)
         assert edge, ("no new edge handle",bounds,mask(passing,green).getbbox())
         a,b,c,d = edge
         cx,cy = (a+c)//2,(b+d)//2
@@ -455,9 +475,13 @@ def exercise(name, out, host, win):
         settle(.5)
         hover = snap("expanded")
         changes = ImageChops.difference(hover,passing).crop((cx-80,cy-35,cx+80,cy+35)).getbbox()
+        print("hover changed",changes,flush=True)
         assert changes and changes[2]-changes[0]>120 and changes[3]-changes[1]>=20, ("edge not expanded",edge,changes)
         click((cx,cy-12 if cy<top else cy+12))
+        print("clicked edge",clicks,flush=True)
         wait(lambda:not layout(second)["Through"],"second pin restored by edge button")
+        xd("mousemove",x+4,y+8)
+        settle(.2)
         restored = snap("restored")
         assert not clicks and layout(first)["Through"] and layout(second)["Opacity"]==1, clicks
         assert mask(restored,blue).getbbox()==bounds and restored.crop(bounds).getcolors(1)==[(246*152,blue)], bounds
@@ -653,6 +677,9 @@ if __name__ == "__main__":
             and os.geteuid() and __debug__):
         sys.exit("Only for disposable GitHub-hosted Linux desktops")
     if sys.argv[1] == "--seat":
+        if sys.argv[2] in THROUGH_SCENARIOS:
+            import faulthandler
+            faulthandler.dump_traceback_later(48)
         seat(sys.argv[2],Path(sys.argv[3]))
     else:
         run_cases()
