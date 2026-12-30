@@ -8,6 +8,8 @@ Weston pass-through uses a separate supervisor for the three native processes.
 focus-fullscreen and focus-maximized use the WaylandInputObserver test build.
 Only the private GTK window's own F1 release triggers the test portal, which
 returns an actual Xvfb frame of the nested desktop. No system key grab is used.
+FLYPIN_FOCUS_ONLY=finish limits checks to Enter, clipboard and wheel delivery.
+FLYPIN_FOCUS_COMPOSITOR=weston selects Weston instead of the default Mutter.
 """
 import io
 import os
@@ -32,7 +34,9 @@ SOURCE = (56,74,98)
 
 def compositor_for(name):
     if name in FOCUS_SCENARIOS:
-        return "mutter"
+        backend = os.getenv("FLYPIN_FOCUS_COMPOSITOR","mutter")
+        assert backend in ("mutter","weston"), backend
+        return backend
     if name not in THROUGH_SCENARIOS:
         return "weston"
     backend = os.getenv("FLYPIN_THROUGH_COMPOSITOR","weston")
@@ -568,6 +572,9 @@ def exercise(name, out, host, win):
         return text.splitlines()
 
     def check_focus():
+        only = os.getenv("FLYPIN_FOCUS_ONLY","both")
+        assert only in ("both","finish")
+        commands = ("Return",) if only=="finish" else ("Escape","Return")
         def geometry():
             state = origin.get_window().get_state()
             return (bool(state & Gdk.WindowState.FULLSCREEN),bool(state & Gdk.WindowState.MAXIMIZED),
@@ -589,8 +596,10 @@ def exercise(name, out, host, win):
         key("F6")
         assert events==released==["F6"], ("GTK input control",events,released)
         route = [("before",list(wheels))]
+        expected = [("before",[-1])]
+        copied = False
         assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
-        for step,command in enumerate(("Escape","Return"),1):
+        for step,command in enumerate(commands,1):
             wait(source_ready,"source active before F1")
             xd("mousemove",x+1380,y+830)
             settle(.25)
@@ -635,7 +644,7 @@ def exercise(name, out, host, win):
                   f"840x330 toolbar={lights} "
                   f"passive={passive} GTK active={origin.is_active()} GTK focus changes={focus_changes} "
                   f"picker={routed} GTK wheels={wheels} F6={'source' if passive else 'picker'}")
-            physical = "Escape" if step==1 else "Enter"
+            physical = "Escape" if command=="Escape" else "Enter"
             xd("keydown",command)
             settle(.35)
             held = observed()
@@ -646,30 +655,37 @@ def exercise(name, out, host, win):
             settle(.28)
             assert observed().count("up "+physical)==1, observed()
             assert events==released==(["F1","F6"] if passive else ["F1"]), (events,released)
-            if step==1:
+            if command=="Escape":
                 assert not clip.wait_is_image_available() and not clip.wait_is_text_available(), "Esc changed clipboard"
             else:
+                # The picker closes before the asynchronous export completes.
+                # Keep pumping the independent Wayland selection owner.
+                for _ in range(24):
+                    if clip.wait_is_image_available():
+                        break
+                    settle(.2)
                 pixels = clip.wait_for_image()
-                assert pixels, "GTK did not receive Enter clipboard"
-                result = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
-                result.save(out/"received.png")
-                assert result.size==(840,330) and result.tobytes()==reference.crop(BOX).tobytes(), result.size
+                if pixels:
+                    result = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
+                    result.save(out/"received.png")
+                    assert result.size==(840,330) and result.tobytes()==reference.crop(BOX).tobytes(), result.size
+                    copied = True
             events.clear()
             released.clear()
             wheel()
             for item in ("F6","Escape","Return"):
                 key(item)
             route.append((f"restored {step}",list(wheels)))
+            expected.extend([(f"picker {step}",["wheel -1"],[]),(f"restored {step}",[-1])])
             assert events==released==["F6","Escape","Return"] and source_ready(), (
                 events,released,wheels,geometry())
             print(f"::notice title=wayland {name} restored {step}::{command} held until keyup, "
-                  f"{'clipboard untouched' if step==1 else '277200 exact RGB pixels'} "
+                  f"{'clipboard untouched' if command=='Escape' else '277200 exact RGB pixels' if copied else 'no PNG'} "
                   f"GTK focus changes={focus_changes} wheel={wheels} keys={events} press/release")
             snap(f"restored-{step}")
-        assert len(registrations)==1 and requested==[True,True]
-        assert route==[("before",[-1]),("picker 1",["wheel -1"],[]),("restored 1",[-1]),
-                       ("picker 2",["wheel -1"],[]),("restored 2",[-1])], ("scroll delivery",route)
-        return f"F01-36 {name} GTK(full,max,w,h)={geometry()} private portal F1 x2, Esc and Enter, GTK restored"
+        assert len(registrations)==1 and requested==[True]*len(commands)
+        assert route==expected and copied, ("scroll delivery",route,"Enter PNG",copied)
+        return f"F01-36 {compositor_for(name)} {name} GTK(full,max,w,h)={geometry()} private F1 {commands}, GTK restored"
 
     def check_pin():
         import json

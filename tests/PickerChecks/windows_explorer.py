@@ -31,7 +31,7 @@ shell = c.WinDLL("shell32")
 ole = c.WinDLL("ole32")
 u.GetAncestor.restype = u.GetWindow.restype = ptr
 phase = "preflight"
-last_selection = None
+last_selection = last_menu = None
 
 
 def step(name):
@@ -91,7 +91,7 @@ def find(root, prop, value):
     return [result.GetElement(i) for i in range(result.Length)]
 
 
-def selected(hwnd, select_focus=None):
+def selected(hwnd, select_focus=None, inspect_verbs=False):
     global last_selection
     if not explorer(hwnd) or u.GetForegroundWindow() != hwnd:
         return False
@@ -116,6 +116,13 @@ def selected(hwnd, select_focus=None):
             active = focused is not None and Path(focused.Path) == picture
             status = f"folder confirmed selected={count} exact={exact} focused={active}"
             if exact and active and explorer(hwnd) and u.GetForegroundWindow() == hwnd:
+                if inspect_verbs:
+                    try:
+                        verbs = focused.Verbs()
+                        names = [verb_name(verbs.Item(i).Name) for i in range(verbs.Count)]
+                        note(f"F10-21 Shell folder verbs={len(names)} FlyPin={names.count(label)}")
+                    except (COMError, AttributeError, TypeError, OSError):
+                        note("F10-21 optional Shell verb inventory unavailable")
                 return True
             if count == 0 and active and select_focus is not None:
                 select_focus(view, focused)
@@ -165,19 +172,50 @@ class MenuInfo(c.Structure):
     _fields_ = [("size", w.DWORD), ("box", w.RECT), ("menu", ptr), ("window", ptr), ("focus", w.DWORD)]
 
 
-def popup(owner):
+def verb_name(text):
+    return (text or "").split("\t")[0].replace("&", "").replace("\u200e", "").strip()
+
+
+def describe_menu(state):
+    global last_menu
+    if state != last_menu:
+        note("F10-21 menu " + state)
+        last_menu = state
+
+
+def file_point(owner):
+    # Prefer a physical Shift+right click on the selected file. No
+    # coordinates are inferred if the list provider lacks a clickable row.
+    try:
+        items = [item for item in find(ui.ElementFromHandle(owner), 30003, 50007)
+                 if item.CurrentProcessId == pid(owner) and item.CurrentName in (picture.name, picture.stem)
+                 and item.CurrentIsEnabled and not item.CurrentIsOffscreen]
+        if len(items) == 1:
+            box = items[0].CurrentBoundingRectangle
+            point = (box.left+box.right)//2, (box.top+box.bottom)//2
+            hit = u.WindowFromPoint(w.POINT(*point))
+            if (pid(hit) == pid(owner) and u.GetAncestor(ptr(hit), 2) == owner
+                    and box.right > box.left and box.bottom > box.top):
+                return point
+    except COMError:
+        pass
+
+
+def menu_windows(owner):
     handles = []
 
     @win.enumerator
     def collect(hwnd, _):
-        if pid(hwnd) == pid(owner) and u.IsWindowVisible(ptr(hwnd)) and kind(hwnd) == "#32768":
+        if (pid(hwnd) == pid(owner) and u.IsWindowVisible(ptr(hwnd)) and kind(hwnd) in
+                ("#32768", "Microsoft.UI.Content.PopupWindowSiteBridge", "Xaml_WindowedPopupClass")):
             handles.append(hwnd)
         return True
 
-    require(u.EnumWindows(collect, 0) and len(handles) <= 1, "Ambiguous Explorer popup")
-    if not handles:
-        return
-    hwnd = handles[0]
+    require(u.EnumWindows(collect, 0), "Cannot query Explorer menu hosts")
+    return handles
+
+
+def native_menu(hwnd):
     info = MenuInfo(c.sizeof(MenuInfo))
     if not u.GetMenuBarInfo(ptr(hwnd), -4, 0, c.byref(info)) or not info.menu:
         return
@@ -191,7 +229,7 @@ def popup(owner):
         text = c.create_unicode_buffer(160)
         if not u.GetMenuStringW(menu, index, text, len(text), 0x400):
             continue
-        entry = text.value.split("\t")[0].replace("&", "").strip()
+        entry = verb_name(text.value)
         properties |= entry in ("Properties", "属性", "属性(R)")
         if entry == label:
             box = w.RECT()
@@ -200,8 +238,51 @@ def popup(owner):
                     and box.left < box.right and box.top < box.bottom, "FlyPin command unavailable")
             points.append(((box.left+box.right)//2, (box.top+box.bottom)//2))
     require(len(points) <= 1, "Ambiguous FlyPin action")
+    describe_menu(f"native entries={count} Properties={properties} matches={len(points)}")
     if properties:
         return hwnd, count, points
+
+
+def popup(owner, expandable=None):
+    handles = menu_windows(owner)
+    native = [h for h in handles if kind(h) == "#32768"]
+    require(len(native) <= 1, "Ambiguous native Explorer menus")
+    if native:
+        result = native_menu(native[0])
+        if result:
+            return result
+    for hwnd in handles:
+        try:
+            rows = [row for row in find(ui.ElementFromHandle(hwnd), 30003, 50011)
+                    if row.CurrentProcessId == pid(owner) and not row.CurrentIsOffscreen]
+            names = [verb_name(row.CurrentName) for row in rows]
+            more = [i for i, name in enumerate(names) if name in ("Show more options", "显示更多选项")]
+            props = any(n in ("Properties", "属性", "属性(R)") for n in names)
+            describe_menu(f"UIA host={kind(hwnd)} items={len(rows)} properties={props} more={len(more)} "
+                          f"matches={names.count(label)}")
+            if more:
+                if expandable is None or expandable:
+                    return
+                require(len(more) == 1 and not native and rows[more[0]].CurrentIsEnabled
+                        and u.GetForegroundWindow() in (owner, hwnd) and explorer(owner),
+                        "Unexpected compact menu")
+                expandable.append(hwnd)
+                rows[more[0]].GetCurrentPattern(10000).QueryInterface(api.IUIAutomationInvokePattern).Invoke()
+                settle(.3)
+                return
+            if props and len(rows) >= 3:
+                points = []
+                for index, name in enumerate(names):
+                    if name == label:
+                        box = rows[index].CurrentBoundingRectangle
+                        require(rows[index].CurrentIsEnabled and box.left < box.right and box.top < box.bottom,
+                                "Inactive UIA FlyPin item")
+                        points.append(((box.left+box.right)//2, (box.top+box.bottom)//2))
+                return hwnd, len(rows), points
+        except COMError:
+            continue
+    if not handles:
+        describe_menu(f"no Explorer popup foregroundOwner={u.GetForegroundWindow() == owner}")
 
 
 def send_key(key, up=False):
@@ -211,19 +292,34 @@ def send_key(key, up=False):
 def explorer_menu(enabled):
     host = show_picture()
     win.desktop()
-    require(selected(host) and not popup(host) and all(not u.GetAsyncKeyState(k) & 0x8000
+    require(selected(host, inspect_verbs=True) and not menu_windows(host) and all(not u.GetAsyncKeyState(k) & 0x8000
             for k in (1, 2, 16, 17, 18, 0x79)), "Expected only the selected Explorer image")
-    # Shift+F10 requests Explorer's classic context menu, which contains
-    # single-image registry verbs even when the compact menu does not.
+    point = file_point(host)
+    if point:
+        require(u.SetCursorPos(*point), "Cannot approach Explorer file")
+        settle(.15)
+    note("F10-21 requesting classic menu via " + ("Shift+right click" if point else "Shift+F10"))
     send_key(0xa0)
     try:
-        settle(.06)
-        require(u.GetForegroundWindow() == host and u.GetAsyncKeyState(16) & 0x8000, "Explorer lost focus")
-        send_key(0x79)
-        send_key(0x79, True)
+        settle(.12)
+        require(selected(host) and u.GetAsyncKeyState(16) & 0x8000, "Explorer lost focus")
+        if point:
+            cursor = w.POINT()
+            require(file_point(host) == point and u.GetCursorPos(c.byref(cursor)) and (cursor.x, cursor.y) == point,
+                    "Changed file under pointer")
+            u.mouse_event(8, 0, 0, 0, 0)
+            u.mouse_event(16, 0, 0, 0, 0)
+        else:
+            send_key(0x79)
+            try:
+                settle(.1)
+            finally:
+                send_key(0x79, True)
+        settle(.2)
     finally:
         send_key(0xa0, True)
-    info = wait(lambda: popup(host), "Explorer native context menu containing Properties")
+    expanded = []
+    info = wait(lambda: popup(host, expanded), "Explorer context menu containing Properties")
     settle(.3)
     menu, count, points = info
     note(f"F10-21 actual Explorer menu entries={count} FlyPin matches={len(points)} expected={int(enabled)}")
@@ -242,7 +338,7 @@ def explorer_menu(enabled):
     cursor = w.POINT()
     win.desktop()
     require(u.GetCursorPos(c.byref(cursor)) and (cursor.x, cursor.y) == point
-            and u.WindowFromPoint(cursor) == menu and u.GetForegroundWindow() in (host, menu)
+            and u.GetAncestor(ptr(u.WindowFromPoint(cursor)), 2) == menu and u.GetForegroundWindow() in (host, menu)
             and explorer(host) and popup(host) == info, "Refusing click on changed menu")
     u.mouse_event(2, 0, 0, 0, 0)
     u.mouse_event(4, 0, 0, 0, 0)
