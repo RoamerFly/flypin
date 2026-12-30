@@ -136,14 +136,14 @@ public partial class SaveWindow
                 throw new IOException("Incomplete AppKit state");
             return new(id,front,lost,down,up,wheel,f6,esc,enter,f1,new PixelRect(x,y,r-x,b-y));
         }
-        async Task Wait(string label, Func<bool> ready)
+        async Task Wait(string label, Func<bool> ready, double seconds=6)
         {
             stage = label;
             var timer = Stopwatch.StartNew();
             while (!ready())
             {
                 if (peer.HasExited) throw new IOException($"Source exited {peer.ExitCode} at {stage}");
-                if (timer.Elapsed.TotalSeconds > 6) throw new IOException($"Timeout at {stage}");
+                if (timer.Elapsed.TotalSeconds > seconds) throw new IOException($"Timeout at {stage}");
                 await Task.Delay(35,stop);
             }
         }
@@ -178,6 +178,16 @@ public partial class SaveWindow
         using var windows = Window.WindowOpenedEvent.AddClassHandler<Window>((_,_) => opened++,
             RoutingStrategies.Direct,true);
         Window? Selector() => app.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "选择截图区域");
+        string WindowState()
+        {
+            var details = app.Windows.Select(w =>
+            {
+                var picker = w.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
+                return $"type={w.GetType().Name} pickerTitle={w.Title == "选择截图区域"} visible={w.IsVisible} " +
+                    $"active={w.IsActive} showActivated={w.ShowActivated} bounds={picker?.Bounds.Size} passive={picker?.MacPassive}";
+            });
+            return string.Join(" / ",details);
+        }
         PixelPoint PointFor(bool bind=false)
         {
             int hit = statusPoint(icon.ToolTipText!,bind ? 1 : 0,out int x,out int y);
@@ -220,12 +230,15 @@ public partial class SaveWindow
         try
         {
             await Click(false);
-            await Wait("real capture",() => Menu().Item1 != 0 || Selector() is { IsActive:true } shown &&
-                shown.GetVisualDescendants().OfType<RegionPicker>().Any(p => p.Bounds.Width >= 900) && State().Front == 0);
+            var startupTimer = Stopwatch.StartNew();
+            await Wait("screencapture and picker creation",() => Menu().Item1 != 0 || Selector() != null,12);
             if (Menu() != (0,0,0) || Selector() is not { } window || !capturing || opened != 1)
                 throw new IOException("Left click did not exclusively open a picker");
+            await Wait("picker layout",() => window.GetVisualDescendants().OfType<RegionPicker>().Any(p => p.Bounds.Width >= 900));
             var picker = window.GetVisualDescendants().OfType<RegionPicker>().Single();
             var expected = picker.StatusPixels(screen,box);
+            Note($"real frame matched, elapsed={startupTimer.ElapsedMilliseconds} ms, {WindowState()}");
+            await Wait("active picker",() => window.IsActive && State().Front == 0);
             window.AddHandler(PointerPressedEvent,(_,_) => down++,RoutingStrategies.Tunnel,true);
             window.AddHandler(PointerReleasedEvent,(_,_) => up++,RoutingStrategies.Tunnel,true);
             window.AddHandler(KeyDownEvent,(_,e) => { if (e.Key == Key.Escape) esc++; },RoutingStrategies.Tunnel,true);
@@ -278,7 +291,7 @@ public partial class SaveWindow
         finally
         {
             var counts = Menu(true);
-            Note($"stage={stage}, windows={opened}, capturing={capturing}, menu={counts}, down/up={down}/{up}, Esc={esc}, " +
+            Note($"stage={stage}, windows={opened}, {WindowState()}, capturing={capturing}, menu={counts}, down/up={down}/{up}, Esc={esc}, " +
                 $"foreground={MacPointer.MacFocusOwner(peer.Id)}" + (peer.HasExited ? "" : " " + State().Counts));
             pendingSelection?.Cancel();
             Selector()?.Close();
