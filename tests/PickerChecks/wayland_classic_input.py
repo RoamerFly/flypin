@@ -560,11 +560,19 @@ def exercise(name, out, host, win):
               f"second={left<=px<right and top<=py<bottom} RGB={passing.getpixel(target)} to {hover.getpixel(target)}")
         # Moving away must restore the narrow strip. Its former expanded
         # area must not open it again until we actually cross the strip.
+        # The newly mapped surface must see a real motion before testing
+        # pointer leave. Traverse its expanded portion before leaving it.
+        xd("mousemove",x+px,y+py)
+        settle(.3)
+        entered = expanded_bands(snap("entered"))
+        assert any(i<px<k and j<=py<l and l-j>=18 for i,j,k,l in entered), ("unreachable button",target,entered[:8])
+        xd("mousemove",x+px,y+py-48)
+        settle(.15)
         xd("mousemove",x+4,y+8)
         settle(.45)
         folded = snap("folded")
         assert mask(folded,green).getpixel((cx,cy)) and folded.getpixel(target)==passing.getpixel(target), (
-            "handle did not collapse",edge,target)
+            "handle did not collapse",edge,target,folded.getpixel((cx,cy)),folded.getpixel(target),expanded_bands(folded)[:4])
         xd("mousemove",x+px,y+py)
         settle(.35)
         assert not expanded_bands(snap("over-folded-area")), "Invisible button still intercepts hover"
