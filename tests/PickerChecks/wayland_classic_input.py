@@ -15,7 +15,7 @@ import tempfile
 import time
 
 
-SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel")
+SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel", "alt-guides")
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
@@ -235,6 +235,72 @@ def exercise(name, out, host, win):
                 assert frame.getpixel(p) == reference.getpixel(p), (p,frame.getpixel(p))
             assert frame.getpixel((1180,315)) != SOURCE, "missing shade"
 
+    def check_alt_guides(phase):
+        # Keep the pointer off the toolbar. At (850,404) the 113px lens
+        # samples solid gold, while its 11px centre border is theme mint.
+        xd("mousemove",x+850,y+404)
+        settle(.4)
+        base = snap(phase+"-base")
+        bands = [(410,402,780,407), (866,281,983,399)]
+        limits = [100,300]
+        if phase == "after":
+            # Dashed vertical centre and right edge beyond the selection.
+            bands.extend([(668,200,673,310), (1088,565,1093,770)])
+            limits.extend([25,50])
+        before = [base.crop(box).getdata() for box in bands]
+
+        def observe(label, held):
+            stop = time.monotonic()+4
+            while True:
+                settle(.16)
+                frame = snap()
+                counts = [sum(a!=b for a,b in zip(original,frame.crop(box).getdata()))
+                          for box,original in zip(bands,before)]
+                visible = all(n>limit for n,limit in zip(counts,limits))
+                if (held and visible) or (not held and not any(counts)):
+                    break
+                if time.monotonic()>stop:
+                    frame.save(out/(phase+"-"+label+".png"))
+                    raise TimeoutError((phase,label,counts,"origin active",origin.is_active()))
+            frame.save(out/(phase+"-"+label+".png"))
+            if held:
+                assert frame.getpixel((924,339)) == (247,203,75), (phase,label,"lens colour")
+                mint = frame.getpixel((919,339))
+                assert mint in ((20,104,79),(124,238,192)), (phase,label,"lens border",mint)
+                assert all(frame.getpixel(p)==mint for p in ((929,339),(924,334),(924,344))), "11x lens"
+            return counts
+
+        for mode in ("release","switch"):
+            other = None
+            xd("keydown","Alt_L")
+            try:
+                counts = observe(mode+"-held",True)
+                if mode == "switch":
+                    # Weston grants focus to a newly mapped toplevel. Use a
+                    # small undecorated GTK window to keep the picker visible.
+                    other = Gtk.Window(title="FlyPin Alt focus receiver")
+                    other.set_decorated(False)
+                    other.set_default_size(4,4)
+                    received = []
+                    other.connect("key-press-event",lambda _,event: received.append(
+                        (Gdk.keyval_name(event.keyval),bool(event.state & Gdk.ModifierType.MOD1_MASK))))
+                    other.show_all()
+                    wait(other.is_active,phase+" GTK focus while holding Alt")
+                    key("j")
+                    wait(lambda:received,phase+" GTK receives key with Alt held")
+                    assert received == [("j",True)], (phase,received)
+                    observe("away",False)
+                    assert other.is_active(), "lost GTK focus before Alt release"
+            finally:
+                xd("keyup","Alt_L")
+                if other is not None:
+                    settle(.15)
+                    other.destroy()
+            settle(.3)
+            observe(mode+"-cleared",False)
+            assert not origin.is_active(), (phase,mode,"picker lost focus")
+            print(f"::notice title=wayland Alt {phase} {mode}::changed pixels={counts}, cleared to baseline")
+
     def check_save_cancel():
         # The picker can disappear before the cold save dialog and preview
         # finish rendering. Observe the same key press until both are visible.
@@ -285,11 +351,16 @@ def exercise(name, out, host, win):
                 assert actual == text, (command,actual,text)
         else:
             open_picker(1)
+            if name == "alt-guides":
+                check_alt_guides("before")
             drag()
             if name == "save-cancel":
                 check_save_cancel()
             else:
-                if name != "direct":
+                if name == "alt-guides":
+                    check_alt_guides("after")
+                    key("ctrl+c")
+                elif name != "direct":
                     key({"tray-escape":"Escape","enter":"Return","copy":"ctrl+c"}[name])
                 verify_focus()
             if name in ("tray-escape","save-cancel"):
@@ -307,6 +378,7 @@ def exercise(name, out, host, win):
                   "direct":"F01-02 tray direct release, GTK 840x330 all pixels",
                   "copy":"F01-25 Ctrl+C, GTK 840x330 all pixels",
                   "enter":"F01-25 Enter, GTK 840x330 all pixels",
+                  "alt-guides":"F01-15 Alt release and GTK focus switch before and after drag, GTK 277200 clean pixels",
                   "save-cancel":"Ctrl+S preview and button, Escape, no PNG or clipboard changes"}[name]
         detail += ", original GTK focus and F6 restored, private portal and tray"
         (out/"checks.txt").write_text(detail+"\nPASS\n",encoding="utf-8")

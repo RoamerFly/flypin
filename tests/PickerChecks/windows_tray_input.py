@@ -231,14 +231,19 @@ def address():
     return NotifyId(c.sizeof(NotifyId), int(hwnd), int(uid))
 
 
-def icon_point():
+def icon_box():
     slot = address()
     require(slot, "Missing tray address")
     box = w.RECT()
     result = c.WinDLL("shell32").Shell_NotifyIconGetRect(c.byref(slot), c.byref(box))
     require(result == 0, f"Tray icon unavailable or in shell overflow, HRESULT={result:#x}")
     require(4 <= box.right-box.left <= 96 and 4 <= box.bottom-box.top <= 96, "Unexpected tray rectangle")
-    return (box.left+box.right)//2, (box.top+box.bottom)//2
+    return box.left, box.top, box.right, box.bottom
+
+
+def icon_point():
+    left, top, right, bottom = icon_box()
+    return (left+right)//2, (top+bottom)//2
 
 
 def tray_host(point):
@@ -254,6 +259,78 @@ def tray_host(point):
             ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
              "TopLevelWindowForOverflowXamlIsland"), "Icon is not exposed in an Explorer tray host")
     return host, shell
+
+
+def verify_tray_pixels(box, host):
+    # Some hosted Explorer builds expose only the taskbar root to UIA.
+    # Compare the actual icon (DesktopTray.InstallTray) to its embedded
+    # artwork. Only sample the shell's rectangle for our own HWND and ID,
+    # never other tray slots or a screenshot of the surrounding desktop.
+    from PIL import Image
+    left, top, right, bottom = box
+    width, height = right-left, bottom-top
+    dpi = u.GetDpiForWindow(ptr(host))
+    side = min(width, height, u.GetSystemMetricsForDpi(49, dpi))  # SM_CXSMICON
+    require(12 <= side <= 64 and box == icon_box(), "Invalid or moving tray icon bounds")
+    with Image.open(Path(__file__).resolve().parents[2] / "assets" / "flypin.png") as source:
+        reference = source.convert("RGBA").resize((32, 32), Image.Resampling.BOX)
+    u.GetDC.restype = g.CreateCompatibleDC.restype = g.CreateCompatibleBitmap.restype = g.SelectObject.restype = ptr
+    screen = u.GetDC(None)
+    require(screen, "No composited display for tray check")
+    dc = canvas = old = None
+    try:
+        dc = g.CreateCompatibleDC(ptr(screen))
+        canvas = g.CreateCompatibleBitmap(ptr(screen), width, height)
+        require(dc and canvas, "Cannot allocate isolated tray sample")
+        old = g.SelectObject(ptr(dc), ptr(canvas))
+        require(old and g.BitBlt(ptr(dc), 0, 0, width, height, ptr(screen), left, top, 0x00CC0020),
+                "Cannot sample the reported tray slot")
+        samples = {}
+
+        def pixel(px, py):
+            if (px, py) not in samples:
+                value = g.GetPixel(ptr(dc), px, py)
+                require(value >= 0, "Unavailable tray pixel")
+                samples[px, py] = (value & 255, (value >> 8) & 255, (value >> 16) & 255)
+            return samples[px, py]
+
+        # The taskbar may round its centering by one physical pixel. Match
+        # only a centered small icon, never search the desktop for a logo.
+        best = None
+        for size in range(max(12, side-1), min(width, height, side+1)+1):
+            pattern = reference.resize((size, size), Image.Resampling.BOX)
+            opaque = [(px, py, rgb[:3]) for py in range(size) for px in range(size)
+                      if (rgb := pattern.getpixel((px, py)))[3] >= 235]
+            require(len(opaque) > size*size*.70, "Unexpected embedded icon mask")
+            for dx in range(-1, 2):
+                for dy in range(-1, 2):
+                    x0, y0 = (width-size)//2+dx, (height-size)//2+dy
+                    if x0 < 0 or y0 < 0 or x0+size > width or y0+size > height:
+                        continue
+                    total = dark = bright = green = 0
+                    for px, py, expected in opaque:
+                        actual = pixel(px+x0, py+y0)
+                        total += sum(abs(a-b) for a, b in zip(actual, expected))
+                        r, gr, b = actual
+                        dark += max(expected) < 85 and r < 50 and gr > r+12 and b > r+12 and max(actual) < 100
+                        bright += min(expected) > 155 and min(actual) > 130
+                        green += expected[1]-expected[0] > 80 and gr-r > 65 and gr > 95
+                    candidate = (total/(3*len(opaque)), size, len(opaque), dark, bright, green)
+                    if best is None or candidate < best:
+                        best = candidate
+        error, size, count, dark, bright, green = best
+        note(f"Tray {width}x{height} at {dpi} dpi, logo {size}px RGB mean error {error:.2f}, "
+             f"dark={dark} bright={bright} green={green} out of {count}")
+        require(error <= 32 and dark >= count*.25 and bright >= count*.04 and green >= count*.04,
+                "Explorer did not display FlyPin artwork at its reported position, refusing click")
+    finally:
+        if old:
+            g.SelectObject(ptr(dc), ptr(old))
+        if canvas:
+            g.DeleteObject(ptr(canvas))
+        if dc:
+            g.DeleteDC(ptr(dc))
+        u.ReleaseDC(None, ptr(screen))
 
 
 def automation(body):
@@ -290,6 +367,7 @@ $element = [Windows.Automation.AutomationElement]
 
 
 def check_icon():
+    box = icon_box()
     point = icon_point()
     host, shell = tray_host(point)
     data = automation(f"""
@@ -321,13 +399,48 @@ if ($matchesAtPoint.Count -eq 1) {{
     Write-Output 'FlyPin descendant'
     exit 0
 }}
+if ($inside -and $i -eq 0 -and $items.Count -eq 0) {{
+    Write-Output 'Shell root only'
+    exit 0
+}}
 Write-Output "hitShell=$inside depth=$i exactName=$($items.Count) atPoint=$($matchesAtPoint.Count)"
 exit 3
 """)
-    require(data in ("FlyPin hit", "FlyPin descendant") and icon_point() == point and
-            tray_host(point) == (host, shell), "Accessibility did not confirm a stable FlyPin icon")
-    note(f"Shell callback and physical tray hit agree with UIA {data}")
+    require(data in ("FlyPin hit", "FlyPin descendant", "Shell root only") and
+            icon_box() == box and tray_host(point) == (host, shell), "Unstable FlyPin notification slot")
+    if data == "Shell root only":
+        verify_tray_pixels(box, host)
+    require(icon_box() == box and tray_host(point) == (host, shell), "Tray host changed after identification")
+    note(f"Confirmed FlyPin callback, shell slot and tray host, UIA {data}")
     return point
+
+
+class MenuInfo(c.Structure):
+    _fields_ = [("size", w.DWORD), ("box", w.RECT), ("menu", ptr), ("window", ptr), ("focus", w.DWORD)]
+
+
+def native_menu_points(handles):
+    for handle in handles:
+        kind = c.create_unicode_buffer(40)
+        if not u.GetClassNameW(ptr(handle), kind, len(kind)) or kind.value != "#32768":
+            continue
+        require(pid(handle) == win.process.pid, "Popup belongs to a different process")
+        info = MenuInfo(c.sizeof(MenuInfo))
+        if not u.GetMenuBarInfo(ptr(handle), -4, 0, c.byref(info)) or not info.menu:  # OBJID_CLIENT
+            continue
+        count = u.GetMenuItemCount(ptr(info.menu))
+        require(0 < count <= 100, "Unexpected native FlyPin menu")
+        for index in range(count):
+            label = c.create_unicode_buffer(128)
+            if not u.GetMenuStringW(ptr(info.menu), index, label, len(label), 0x400):  # MF_BYPOSITION
+                continue
+            if label.value.split(None, 1)[:1] != ["截图并复制"]:
+                continue
+            box = w.RECT()
+            require(not u.GetMenuState(ptr(info.menu), index, 0x400) & 3 and
+                    u.GetMenuItemRect(None, ptr(info.menu), index, c.byref(box)) and
+                    box.left < box.right and box.top < box.bottom, "Direct-copy item is not actionable")
+            yield (box.left+box.right)//2, (box.top+box.bottom)//2
 
 
 def menu_point():
@@ -335,6 +448,12 @@ def menu_point():
     # FlyPin's displayed top-level HWNDs using the exact localized command.
     handles = [h for h, _ in win.visible()]
     require(handles, "No visible FlyPin menu")
+    native = list(native_menu_points(handles))
+    if native:
+        require(len(native) == 1 and pid(u.WindowFromPoint(w.POINT(*native[0]))) == win.process.pid,
+                "Expected exactly one visible direct-copy command in FlyPin")
+        note("Identified enabled direct-copy command in FlyPin's native menu")
+        return native[0]
     data = automation(f"""
 $hits = @()
 foreach ($h in @({','.join(map(str, handles))})) {{
