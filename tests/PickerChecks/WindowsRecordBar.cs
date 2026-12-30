@@ -23,14 +23,28 @@ public partial class SaveWindow
                            StringComparison.OrdinalIgnoreCase)) return;
         string movie=Path.Combine(run,"output","控制条 实录.mp4");
         bool compact=Env("FLYPIN_RECORD_BAR") is "full" or "narrow";
-        FileSystemWatcher? boundary=null;
-        int trims=0;
+        FileSystemWatcher? boundary=null,limits=null;
+        int trims=0,tagged=0,limit=0;
         if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
         {
             boundary=new FileSystemWatcher(Path.Combine(run,"app","env"),"*.layout.mkv")
                 { IncludeSubdirectories=true, NotifyFilter=NotifyFilters.FileName };
             boundary.Created+=(_,_)=>Interlocked.Increment(ref trims);
             boundary.EnableRaisingEvents=true;
+            limits=new FileSystemWatcher(Path.Combine(run,"app","env"),"*.part.mkv")
+                { IncludeSubdirectories=true, NotifyFilter=NotifyFilters.FileName };
+            limits.Renamed+=(_,entry)=>{
+                string old=Path.GetFileName(entry.OldName)??"";
+                string name=Path.GetFileName(entry.Name)??"";
+                if (!name.Contains("-limit",StringComparison.Ordinal)) return;
+                var match=System.Text.RegularExpressions.Regex.Match(name,
+                    @"^(pending-000000-[0-9a-f]{32})-limit([0-9]{10})\.part\.mkv\z");
+                int count=match.Success && old==match.Groups[1].Value+".part.mkv" &&
+                    int.TryParse(match.Groups[2].Value,out int n) ? n : -1;
+                Interlocked.Exchange(ref limit,count);
+                Interlocked.Increment(ref tagged);
+            };
+            limits.EnableRaisingEvents=true;
         }
         var seen=new Dictionary<string,string>();
         void Emit(string name,string value)
@@ -77,6 +91,7 @@ public partial class SaveWindow
             {
                 if (board.tray is { IsVisible:true } && board.shortcut!=null) Emit("resident","ready");
                 if (boundary!=null) Emit("boundaries",Volatile.Read(ref trims).ToString());
+                if (limits!=null) Emit("limits",$"{Volatile.Read(ref tagged)} {Volatile.Read(ref limit)}");
                 if (compact)
                 {
                     var layer=app.Windows.OfType<RecordingInkBoard>().SingleOrDefault(w=>w.IsVisible);
@@ -147,6 +162,7 @@ public partial class SaveWindow
                 if (!board.capturing && board.Message.Text is { Length:>0 } status)
                     Emit("status",status.ReplaceLineEndings(" ").Replace(run,"<test>"));
                 GC.KeepAlive(boundary);
+                GC.KeepAlive(limits);
                 return true;
             }
             catch (Exception e)

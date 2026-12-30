@@ -144,23 +144,32 @@ public partial class SaveWindow
             await Find("关闭麦克风");
             await Task.Delay(1600);
         }
-        if (resize) test!.Changed = true;
-        else if (interrupt) File.WriteAllText(Path.Combine(folder, "stop"), "");
+        if (interrupt) File.WriteAllText(Path.Combine(folder, "stop"), "");
         else
         {
+            if (resize)
+            {
+                var bar = desktop.Windows.Single(w => w.Title == "FlyPin · 录屏");
+                test!.Changed = true;
+                var retry = await Find("继续");
+                if (!bar.IsVisible || !bar.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+                    t.Name == "recordingStatus" && t.Text?.StartsWith("共享尺寸已改变") == true))
+                    throw new IOException("Resize did not retain the paused controls");
+                Click(retry);
+                if (await Find("继续") != retry || RecordingRecovery.FindAvailable(folder)
+                    is not [{ Complete:2, Pending:0 }])
+                    throw new IOException("Resize lost a clip or started an unconfirmed third clip");
+            }
             Click(await Find("停止并剪辑"));
             await CheckRecordingEditor(desktop,capture,folder,limit.Token);
         }
-        try { await capture.WaitAsync(limit.Token); if (interrupt || resize) throw new IOException("Interruption ignored"); }
+        try { await capture.WaitAsync(limit.Token); if (interrupt) throw new IOException("Interruption ignored"); }
         catch (IOException e) when (interrupt && e.Message.Contains("共享已结束")) { }
-        catch (IOException e) when (resize && e.Message.Contains("尺寸已改变") && e.Message.Contains("恢复")) { }
         if (!IsVisible || desktop.Windows.Any(w => w.Title == "FlyPin · 录屏"))
             throw new IOException("Window recording did not release toolbar");
-        if (interrupt || resize)
+        if (interrupt)
         {
             var session = RecordingRecovery.FindAvailable(folder).Single();
-            if (resize && (session.Complete != 2 || session.Pending != 0))
-                throw new IOException("Resize lost the active recording segment");
             await RecordingRecovery.Export(session, false).WaitAsync(limit.Token);
         }
         if (service && audio > 0)

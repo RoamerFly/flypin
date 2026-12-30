@@ -162,7 +162,7 @@ internal sealed class RecordingDraft
             {
                 var check = new FileInfo(original.FullName);
                 if (!string.Equals(check.DirectoryName,Path.GetFullPath(directory),StringComparison.Ordinal) ||
-                    !Regex.IsMatch(check.Name,@"^pending-[0-9]{6}-[0-9a-f]{32}\.part\.mkv\z") ||
+                    !Regex.IsMatch(check.Name,@"^pending-[0-9]{6}-[0-9a-f]{32}(?:-limit[0-9]{10})?\.part\.mkv\z") ||
                     !Usable(check) || check.Length != original.Length ||
                     check.CreationTimeUtc != original.CreationTimeUtc ||
                     check.LastWriteTimeUtc != original.LastWriteTimeUtc || !known.Add(check.Name)) return;

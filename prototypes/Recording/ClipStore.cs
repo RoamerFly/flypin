@@ -12,8 +12,10 @@ internal sealed class ClipStore : IDisposable
     private readonly FileStream lease;
     private readonly List<(string Name, int Frames)> clips = new();
     private string? staging;
+    private int? stagingLimit;
     private string Prefix => FormattableString.Invariant($"pending-{Count:D6}-");
     public string? InterruptedClip { get; private set; }
+    internal int? InterruptedLimit { get; private set; }
     public int Frames { get; private set; }
     public int Count => clips.Count;
     public int Interrupted { get; }
@@ -55,10 +57,21 @@ internal sealed class ClipStore : IDisposable
                         name.StartsWith(Prefix, StringComparison.Ordinal);
                 }).ToArray();
             Interrupted = pending.Length;
-            var candidates = pending.Where(file =>
-                Regex.IsMatch(Path.GetFileName(file), "^" + Prefix + @"[0-9a-f]{32}\.part\.mkv\z") &&
-                !File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)).ToArray();
-            if (candidates.Length == 1) InterruptedClip = candidates[0];
+            if (pending.Length == 1 && !File.GetAttributes(pending[0]).HasFlag(FileAttributes.ReparsePoint))
+            {
+                // Legacy entries have no frame limit. A malformed limit
+                // cannot be treated as a legacy, unrestricted recording.
+                var found = Regex.Match(Path.GetFileName(pending[0]),
+                    "^" + Prefix + @"[0-9a-f]{32}(?:-limit([0-9]{10}))?\.part\.mkv\z");
+                if (found.Success && !found.Groups[1].Success)
+                    InterruptedClip = pending[0];
+                else if (found.Success && int.TryParse(found.Groups[1].Value,NumberStyles.None,
+                             CultureInfo.InvariantCulture,out int limit))
+                {
+                    InterruptedClip = pending[0];
+                    InterruptedLimit = limit;
+                }
+            }
         }
         catch { lease.Dispose(); throw; }
     }
@@ -92,20 +105,51 @@ internal sealed class ClipStore : IDisposable
         return staging = Path.Combine(root, repairing ? name + ".repair.mkv" : Prefix + name + ".part.mkv");
     }
 
+    internal void LimitPending(int frames)
+    {
+        const string suffix = ".part.mkv";
+        if (frames < 0 || stagingLimit.HasValue || staging == null ||
+            !staging.EndsWith(suffix,StringComparison.Ordinal))
+            throw new InvalidOperationException("无法确认当前录制片段。");
+        // Keep the boundary and the source together, including when a
+        // recovery workspace copies only the pending recording. Never
+        // replace an existing file or modify the contents of the raw take.
+        string bounded = staging[..^suffix.Length] + FormattableString.Invariant($"-limit{frames:D10}") + suffix;
+        File.Move(staging,bounded,overwrite:false);
+        staging = bounded;
+        stagingLimit = frames;
+    }
+
     public async Task SealAsync(int frames)
     {
         if (staging == null || frames <= 0) throw new InvalidOperationException("没有可保存的画面。");
+        if (stagingLimit == null) { await Commit(staging,frames); return; }
+        if (stagingLimit != frames) throw new InvalidDataException("录制片段与已确认的画面数不符。");
+        string original = staging;
+        string trimmed = Path.Combine(root,Guid.NewGuid().ToString("N")+".layout.mkv");
+        try
+        {
+            await WindowsRecordingLayout.Trim(original,trimmed,frames);
+            await Commit(trimmed,frames);
+            // Only a flushed and successfully renamed clip can replace
+            // the original. A failed seal leaves its capped slot available.
+            File.Delete(original);
+        }
+        finally { if (File.Exists(trimmed)) File.Delete(trimmed); }
+    }
+
+    private async Task Commit(string source,int frames)
+    {
         int total = checked(Frames + frames);
         var name = FormattableString.Invariant($"clip-{Count:D6}-{frames:D10}.mkv");
         // The concat demuxer must see exactly one segment worth of PCM,
         // even if the encoder was interrupted between audio and video packets.
-        string source = staging;
         string candidate = audio ? Path.Combine(root, Guid.NewGuid().ToString("N") + ".sync.mkv") : source;
         if (audio)
         {
             var info = new ProcessStartInfo(RecorderProcess.Encoder)
             {
-                UseShellExecute = false,
+                UseShellExecute = false, CreateNoWindow = OperatingSystem.IsWindows(),
                 ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-f", "matroska",
                     "-i", source, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
                     "-af", AlignAudio(frames),
@@ -128,7 +172,9 @@ internal sealed class ClipStore : IDisposable
         clips.Add((name, frames));
         Frames = total;
         staging = null;
+        stagingLimit = null;
         InterruptedClip = null;
+        InterruptedLimit = null;
         if (audio) File.Delete(source);
     }
 
@@ -148,7 +194,7 @@ internal sealed class ClipStore : IDisposable
         temporary.Add(target);
         var info = new ProcessStartInfo(RecorderProcess.Encoder)
         {
-            UseShellExecute = false, RedirectStandardOutput = true,
+            UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = OperatingSystem.IsWindows(),
             ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-progress", "pipe:1",
                 "-protocol_whitelist", "file", "-f", "matroska", "-c:v", "ffv1", "-i", Path.Combine(root, name),
                 "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }

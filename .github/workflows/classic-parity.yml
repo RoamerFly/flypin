@@ -63,7 +63,11 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
-            python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --after-full --encoder-exit
+            if ("${{ contains(github.event.head_commit.message, '[interruption]') }}" -eq 'true') {
+              python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py stop resume --encoder-exit
+            } else {
+              python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --after-full --encoder-exit
+            }
           } elseif ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_record_cue.py off on
           } elseif ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {
@@ -653,14 +657,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-arm64
-            runner: macos-15
+          - rid: linux-x64
+            runner: ubuntu-24.04
             package: false
-            mac: 'capture-origin-mac-fresh capture-mac-bar-full'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'capture-mac-bar-full'
+            wayland: 'capture-shared-resize'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

@@ -7,15 +7,13 @@ using System.Runtime.InteropServices;
 // frame count both arrive too late to identify that boundary.
 internal sealed class WindowsRecordingLayout
 {
-    private readonly string pending;
     private readonly Func<Monitor[]?> read;
     private Monitor[]? initial;
     private bool changed;
     private int reported, confirmed;
 
-    internal WindowsRecordingLayout(string pending, Func<Monitor[]?>? probe = null)
+    internal WindowsRecordingLayout(Func<Monitor[]?>? probe = null)
     {
-        this.pending = pending;
         read = probe ?? ReadMonitors;
         Observe();
     }
@@ -94,15 +92,19 @@ internal sealed class WindowsRecordingLayout
         return changed ? Math.Min(frames,confirmed) : frames;
     }
 
-    // Only called after the progress pipe has drained and the encoder has
-    // exited. An ordinary pause keeps the entire final count, as before.
-    internal async Task<int> Finish(int frames)
+    // Both the pause and the unsolicited encoder EOF paths must persist
+    // the limit before the next process can reopen this slot. Zero is a
+    // refusal to publish, never an invitation to use all available frames.
+    internal int? Finish(ClipStore store, int frames)
     {
         int keep = Retained(frames);
-        // With no confirmed picture, refuse automatic delivery but leave the
-        // pending file untouched for explicit recovery and user review.
-        if (keep == 0 || keep == frames) return keep;
-        string target = Path.Combine(Path.GetDirectoryName(pending)!, Guid.NewGuid().ToString("N")+".layout.mkv");
+        if (!changed) return null;
+        store.LimitPending(keep);
+        return keep;
+    }
+
+    internal static async Task Trim(string pending,string target,int keep)
+    {
         var info = new ProcessStartInfo(RecorderProcess.Encoder)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
@@ -122,13 +124,10 @@ internal sealed class WindowsRecordingLayout
             if (process.ExitCode != 0 || last == null || !int.TryParse(last[6..],out int actual) ||
                 actual != keep || new FileInfo(target).Length == 0)
                 throw new IOException("Cannot confirm recording boundary after display change");
-            File.Move(target,pending,overwrite:true);
-            return keep;
         }
         finally
         {
             if (!process.HasExited) { process.Kill(); process.WaitForExit(); }
-            if (File.Exists(target)) File.Delete(target);
         }
     }
 }

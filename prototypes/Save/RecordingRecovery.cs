@@ -325,6 +325,7 @@ internal static partial class RecordingRecovery
             var info = new ProcessStartInfo(RecordingToolbar.Backend)
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+                CreateNoWindow = OperatingSystem.IsWindows(),
                 ArgumentList = { work, "False", "--restore", "--region", "0", "0", dims[0], dims[1] }
             };
             token.ThrowIfCancellationRequested();
@@ -365,6 +366,8 @@ internal static partial class RecordingRecovery
                         restored = await ReadReply();
                     }
                     if (restored == "VOLUME_FULL") throw new IOException(VolumeFull);
+                    if (restored == "NO_STABLE_SCREEN")
+                        throw new IOException("屏幕布局变化前没有可确认的画面，已保留原始片段。若有完整片段，可单独导出。");
                     if (restored?.StartsWith("RECOVERED ", StringComparison.Ordinal) != true)
                         throw new IOException("中断片段恢复失败，原件已保留。请检查保存目录的可用空间和单个文件大小限制后重试。如有完整片段，也可单独导出。");
                 }

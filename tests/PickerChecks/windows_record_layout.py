@@ -155,7 +155,7 @@ class Layout:
         return buttons
 
 
-def worker(modes):
+def worker(modes,encoder_exit):
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from windows_record_bar import check_host,run,events,win,note
     check_host()
@@ -182,23 +182,29 @@ def worker(modes):
             timer.cancel()
             if not full:
                 note(f"F09-15 {mode} restored and verified {original}")
+    if encoder_exit:
+        win.process=None
+        from windows_encoder_exit import exercise
+        exercise(["stop","resume"])
     require(not failures,"Windows recording failed "+",".join(failures))
     note("PASS")
 
 
 def main():
     measuring=sys.argv[1:2]==["--measure"]
-    modes=sys.argv[2:] if measuring else sys.argv[1:]
+    args=sys.argv[2:] if measuring else sys.argv[1:]
+    encoder_exit=args[-1:]==["--encoder-exit"]
+    modes=args[:-1] if encoder_exit else args
     require(modes and set(modes)<={"full","stop","resume"} and len(set(modes))==len(modes),
             "Choose full/stop/resume")
     if measuring:
-        worker(modes)
+        worker(modes,encoder_exit)
         return
     # A hard worker exit or a timeout must not bypass host restoration.
     original,_=preflight()
     try:
-        result=sp.run([sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--measure",*modes],
-                      timeout=145*len(modes),stdin=sp.DEVNULL)
+        result=sp.run([sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--measure",*args],
+                      timeout=145*(len(modes)+(2 if encoder_exit else 0)),stdin=sp.DEVNULL)
         require(result.returncode==0,f"Display worker exit {result.returncode}")
     finally:
         restore(original)

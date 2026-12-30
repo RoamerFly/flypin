@@ -150,7 +150,7 @@ groups_45 = {
     "pin-input-x11": ("pin-input-x11","underlay"),
 }
 groups_46 = {
-    **{"capture-shared-"+mode: ("portal-bar",mode) for mode in ("standard","narrow")},
+    **{"capture-shared-"+mode: ("portal-bar",mode) for mode in ("standard","narrow","resize")},
     **{"origin-x-bar-" + case: ("x11-bar",case) for case in ("normal","full","narrow")},
     **{"origin-x-" + case: ("record-origin-x11", case) for case in ("move","closed","covered","fresh","native")},
     "scroll-input-x11": ("scroll-input-x11","wheel"),
@@ -337,7 +337,7 @@ for case in suites:
     if case=="capture-mac-missing-mic":
         peak = " / ".join(s for s in report if s.startswith("F09-06"))
     elif case.startswith(("capture-mac-bar-","origin-x-bar-","capture-shared-")):
-        peak = " / ".join(s for s in report if "F09-09" in s)
+        peak = " / ".join(s for s in report if "F09-09" in s or "F09-15" in s)
     elif case.startswith("capture-origin-mac-"):
         peak = " / ".join(s for s in report if s.startswith("F09-04"))
     elif case in ink_x or case=="ink-x-cues":

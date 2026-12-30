@@ -263,6 +263,18 @@ try
                 : await Task.WhenAny(input, transfer, progress);
             if (completed != input)
             {
+                if (windowsLayout != null)
+                {
+                    // Unexpected EOF can precede the UI's pause command.
+                    // Release the encoder's file handle before marking the
+                    // original take for the separate recovery process.
+                    await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+                    if (windowsLayout.Finish(store,latestFrame) == 0)
+                    {
+                        Console.WriteLine("NO_STABLE_SCREEN");
+                        return 4;
+                    }
+                }
                 Console.WriteLine("INTERRUPTED");
                 return 4;
             }
@@ -508,7 +520,7 @@ try
                 screen = Process.Start(source) ?? throw new IOException("Cannot start ScreenCaptureKit");
             }
             if (windows && info.ArgumentList.Contains("desktop"))
-                windowsLayout = new WindowsRecordingLayout(info.ArgumentList[^1]);
+                windowsLayout = new WindowsRecordingLayout();
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
             if (screen != null) transfer = ForwardFrames(screen, capture, macSound, camera, checked(width * height * 4));
@@ -640,20 +652,18 @@ try
             if (camera != null) { await camera.DisposeAsync(); camera = null; }
             await progress!;
             int encodedFrames = latestFrame;
-            if (windowsLayout != null && encodedFrames > 0)
+            int? screenLimit = windowsLayout?.Finish(store,encodedFrames);
+            if (screenLimit == 0)
             {
-                latestFrame = await windowsLayout.Finish(encodedFrames);
-                if (latestFrame == 0)
-                {
-                    Console.WriteLine("NO_STABLE_SCREEN");
-                    return 3;
-                }
+                Console.WriteLine("NO_STABLE_SCREEN");
+                return 3;
             }
             if (endedEarly || capture.ExitCode != 0 || encodedFrames <= 0 || encodedFrames < minimum)
             {
                 Console.WriteLine($"INTERRUPTED {latestFrame} {minimum} {capture.ExitCode}");
                 return 4; // Reopen the session to recover the untouched fragment.
             }
+            latestFrame = screenLimit ?? encodedFrames;
             await store.SealAsync(latestFrame);
             if (finishedMonitor != null) pulseRemainder = finishedMonitor.Remainder(latestFrame);
             if (finishedMic != null)
@@ -676,6 +686,11 @@ try
                 Console.WriteLine("NO_UNIQUE_FRAGMENT");
                 continue;
             }
+            if (store.InterruptedLimit == 0)
+            {
+                Console.WriteLine("NO_STABLE_SCREEN");
+                continue;
+            }
             // Rebuild into a new staging file. An interrupted repair never
             // displaces the source, and an already sealed slot is not replayed.
             var info = new ProcessStartInfo(RecorderProcess.Encoder)
@@ -689,6 +704,11 @@ try
                 foreach (var arg in new[] { "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le" })
                     info.ArgumentList.Add(arg);
             else info.ArgumentList.Add("-an");
+            if (store.InterruptedLimit is int limit)
+            {
+                info.ArgumentList.Add("-frames:v");
+                info.ArgumentList.Add(limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
             var repaired = store.Begin(repairing: true);
             info.ArgumentList.Add(repaired);
             using var repair = Process.Start(info) ?? throw new IOException("Cannot open interrupted clip");
@@ -699,6 +719,8 @@ try
                 if (repair.ExitCode != 0) throw new IOException("Cannot rebuild interrupted clip");
                 var last = (await output).Split('\n').Last(x => x.StartsWith("frame="));
                 int frames = int.Parse(last[6..]);
+                if (store.InterruptedLimit is int ceiling && frames > ceiling)
+                    throw new InvalidDataException("Recovered clip exceeded its confirmed screen frames");
                 if (command == "recover-copy" && frames > 0)
                 {
                     // The editor owns the disposable input. Never delete a recording

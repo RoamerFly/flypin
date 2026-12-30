@@ -16,20 +16,24 @@ public partial class SaveWindow
     private sealed class BarStream : IRecordingCast
     {
         internal volatile int Phase;
+        internal int Reads;
         public CastMonitor? Monitor => null;
         public bool HideRecordingControls => false;
         public CancellationToken Revoked => CancellationToken.None;
         public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
         internal SKBitmap Sample()
         {
-            var bmp=new SKBitmap(800,500,SKColorType.Bgra8888,SKAlphaType.Opaque);
-            bmp.Erase(Phase switch { 0=>SKColors.Blue,1=>SKColors.Magenta,_=>SKColors.Lime });
+            int phase = Phase;
+            var bmp=new SKBitmap(phase==3 ? 720 : 800,phase==4 ? 450 : 500,
+                SKColorType.Bgra8888,SKAlphaType.Opaque);
+            bmp.Erase(phase switch { 0=>SKColors.Blue,2=>SKColors.Lime,_=>SKColors.Magenta });
             return bmp;
         }
         public Task<SKBitmap?> Read(bool first,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
-            return Task.FromResult<SKBitmap?>(Sample());
+            Interlocked.Increment(ref Reads);
+            return Task.FromResult<SKBitmap?>(Phase==5 ? null : Sample());
         }
     }
 
@@ -37,8 +41,8 @@ public partial class SaveWindow
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         var mode=Env("FLYPIN_PORTAL_BAR");
-        bool narrow=mode=="narrow";
-        if (mode is not ("standard" or "narrow") || !OperatingSystem.IsLinux() || !HasWaylandWindow ||
+        bool narrow=mode=="narrow", resize=mode=="resize";
+        if (mode is not ("standard" or "narrow" or "resize") || !OperatingSystem.IsLinux() || !HasWaylandWindow ||
             !DesktopCapture.UsesPortal || Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("GITHUB_WORKSPACE") is not { } workspace ||
@@ -90,10 +94,40 @@ public partial class SaveWindow
             b.Content as string==caption && b.IsEffectivelyEnabled && Fits(bar,b));
         void Press(string caption) => (Command(caption) ?? throw new IOException("Unreachable "+caption))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        bool PausedForSize()=>bar==Controller() && State().StartsWith("共享尺寸已改变") &&
+            Command("继续")!=null && Command("停止并剪辑")!=null && Command("重录")==null;
+        void Sealed(int count)
+        {
+            var entry=RecordingRecovery.FindAvailable(Root).Single();
+            if (entry.Complete!=count || entry.Pending!=0 || !PausedForSize())
+                throw new IOException($"Resize failed at {count}: {entry}, {State()}");
+        }
         for (int i=0;i<2;i++)
         {
             await Until(()=>State().StartsWith("录制中") && Command("暂停")!=null,"visible controls");
             await Task.Delay(1280,token);
+            if (resize)
+            {
+                // The old crop fits both smaller frames. Never silently use it.
+                sourceStream.Phase=i==0 ? 3 : 4;
+                await Until(PausedForSize,"same toolbar after source resized "+State());
+                Sealed(i+1);
+                if (i==1) break;
+                foreach (var phase in new[] { 3,5 })
+                {
+                    sourceStream.Phase=phase;
+                    int reads=Volatile.Read(ref sourceStream.Reads);
+                    Press("继续");
+                    await Until(()=>Volatile.Read(ref sourceStream.Reads)>reads && PausedForSize(),"retry rejected");
+                    Sealed(1);
+                }
+                sourceStream.Phase=2;
+                await Task.Delay(550,token);
+                Sealed(1);
+                Check(PausedForSize(),"F09-15 same bar, width mismatch and missing frame refused, restored size stayed paused");
+                Press("继续");
+                continue;
+            }
             Check(bar==Controller() && bar.ClientSize==(narrow?new Size(390,167):new Size(446,192)) &&
                 State().Contains("320×128") && State().Contains(':') && Command("标注")!=null &&
                 Command("重录")!=null && Command("停止并剪辑")!=null,
@@ -111,7 +145,8 @@ public partial class SaveWindow
         await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
         await Task.Delay(420,token);
         await Visible<VideoExportDialog>()!.Export(movie);
-        Check(await run.WaitAsync(token)==movie && File.Exists(movie),"F09-09 export from editor");
+        Check(await run.WaitAsync(token)==movie && File.Exists(movie),resize
+            ? "F09-15 explicit resume, height changed, two sealed clips open in editor and export" : "F09-09 export from editor");
         await VerifyBarPixels(movie,"Weston "+mode,crop,token);
     }
 }

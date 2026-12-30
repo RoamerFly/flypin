@@ -8,6 +8,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="WindowsLayoutBoundary.cs" />
+    <Compile Include="WindowsLayoutRepair.cs" />
+    <Compile Include="../../RecordingExport.cs" />
+    <Compile Include="../../prototypes/Recording/ClipStore.cs" />
+    <Compile Include="../../prototypes/Recording/RecoveryStreams.cs" />
     <Compile Include="../../prototypes/Recording/WindowsRecordingLayout.cs" />
     <Compile Include="../../prototypes/Recording/RecorderProcess.cs" />
     <Compile Include="../../prototypes/Recording/CameraDevices.cs" />

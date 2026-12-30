@@ -415,7 +415,8 @@ def run(mode,interruption=None):
         verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
         if layout:
             require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
-            note("F09-15 observed one interrupted segment remux, no ordinary-pause remux")
+            require(row("limits")==["1",str(interruption.first_frames)],"Pending frame limit did not match sealed clip")
+            note(f"F09-15 observed one durable limit={interruption.first_frames}, one remux, no ordinary-pause remux")
         note(f"{case} {mode} same native window, {checks} coverage checks")
         require(f"notice={compact}" in choices,"Incorrect F8 hint in options")
         note(f"PASS {case} {mode} no controller or pause in movie")

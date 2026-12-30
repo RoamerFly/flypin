@@ -8,6 +8,8 @@ namespace FlyPin.Desktop;
 // Keep the portal descriptor in the editor. The encoder only receives the crop.
 internal sealed class WindowRecording : IAsyncDisposable
 {
+    internal sealed class SizeChanged() : IOException("共享窗口尺寸已改变，请重新选择录制区域。") { }
+
     private readonly IRecordingCast cast;
     private readonly Action resized;
     private readonly PixelRect crop;
@@ -57,7 +59,7 @@ internal sealed class WindowRecording : IAsyncDisposable
         if (frame.Width != size.Width || frame.Height != size.Height ||
             frame.ColorType != SKColorType.Bgra8888 || crop.X < 0 || crop.Y < 0 ||
             crop.Right > size.Width || crop.Bottom > size.Height)
-            throw new IOException("共享窗口尺寸已改变，请重新选择录制区域。");
+            throw new SizeChanged();
         int length = crop.Width * 4;
         lock (pixels)
             for (int i = 0; i < crop.Height; i++)
@@ -82,13 +84,16 @@ internal sealed class WindowRecording : IAsyncDisposable
 
     // Pause closes the old socket, but the old feed may still be finishing
     // its last read. Validate the current crop before the encoder opens a file.
-    internal async Task PrepareClip()
+    internal async Task PrepareClip(bool requireFreshSize)
     {
         var cancel = stop.Token;
         await reader.WaitAsync(cancel);
         try
         {
             using var current = await cast.Read(false, cancel);
+            // After a resize, the last valid pixels belong to the sealed
+            // segment only. Never use that cache to start a new one.
+            if (requireFreshSize && !cast.HideRecordingControls && current == null) throw new SizeChanged();
             var bound = cast as WindowCast;
             if (current != null || !cast.HideRecordingControls) bound?.VerifyRecordingCrop(current);
             if (current != null) Copy(current, pixels);
@@ -100,6 +105,7 @@ internal sealed class WindowRecording : IAsyncDisposable
                 // A static monitor may never send another frame.
                 await Task.Delay(500, cancel);
                 using var fresh = await cast.Read(false, cancel);
+                if (requireFreshSize && fresh == null) throw new SizeChanged();
                 if (fresh != null || current == null) bound?.VerifyRecordingCrop(fresh);
                 if (fresh != null) Copy(fresh, pixels);
             }

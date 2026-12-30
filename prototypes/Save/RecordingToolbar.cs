@@ -389,13 +389,26 @@ internal static class RecordingToolbar
             message => { showClicks = false; Hint(message); });
         resizeCallback = StopForResize;
         frame.Dispose();
+        bool CanWaitForSize() => DesktopCapture.UsesPortal && fastPath == null && clock.SealedCount > 0 &&
+            cast != null && !cast.Revoked.IsCancellationRequested;
         void StopForResize()
         {
             if (completed.Task.IsCompleted || sealedRecording) return;
             resized = true;
             if (busy) return;
-            if (recording) Handle(false);
-            else Failed("共享画面尺寸已改变，请重新选择录制区域。");
+            if (recording) { Handle(false); return; }
+            if (!CanWaitForSize()) { Failed("共享画面尺寸已改变，请重新选择录制区域。"); return; }
+            if (compact && !bar.IsVisible)
+            {
+                owner.PauseSharedScreen = null;
+                pauseRequested = false;
+                bar.Show();
+                bar.Activate();
+            }
+            retake.IsEnabled = draw.IsEnabled = false;
+            toggle.Content = "继续";
+            Display();
+            Hint("请恢复同一共享画面的原尺寸，再点继续。也可停止并剪辑已录片段。");
         }
         void LayoutChanged(object? sender, EventArgs args) => OnLayout(!SameLayout());
         void OnLayout(bool lost)
@@ -426,7 +439,8 @@ internal static class RecordingToolbar
         }
         void Display()
         {
-            status.Text = !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
+            status.Text = !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
+                !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
                 !recording && layoutInterrupted ? "屏幕布局已恢复 · 点继续录制，或停止并剪辑" :
                 !recording && pausedForInput ? (child == null ? "所选音源不可用 · 重连后点继续，也可停止并剪辑" : audioNotice) :
@@ -482,7 +496,7 @@ internal static class RecordingToolbar
             if (state == "PAUSED" && OperatingSystem.IsWindows() && reply == "NO_STABLE_SCREEN")
             {
                 await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
-                throw new IOException("屏幕布局已变化，本段没有可确认的画面。原始片段已保留，恢复后请核对画面。");
+                throw new IOException("屏幕布局已变化，本段没有可确认的画面。原始片段已保留，若有完整片段，可单独导出。");
             }
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);
@@ -777,9 +791,23 @@ internal static class RecordingToolbar
             if (routing) { routing = false; UpdateAudio(); }
             if (feed != null)
             {
-                try { await feed.PrepareClip(); }
+                bool verifyingSize = resized;
+                try { await feed.PrepareClip(verifyingSize); }
+                catch (WindowRecording.SizeChanged) when (CanWaitForSize())
+                {
+                    resized = true;
+                    return;
+                }
                 catch (IOException error) { Failed(error.Message); return; }
-                if (completed.Task.IsCompleted) return;
+                if (completed.Task.IsCompleted || resized && !verifyingSize) return;
+                if (verifyingSize)
+                {
+                    // Only an explicit retry can reach this point. The same
+                    // live grant just yielded the original size and crop.
+                    resized = false;
+                    retake.IsEnabled = draw.IsEnabled = true;
+                    SetMode();
+                }
             }
             if (!await RecheckBound()) return;
             // Worker startup and anchor validation are asynchronous. Never
@@ -910,7 +938,7 @@ internal static class RecordingToolbar
                 if (discard) completed.TrySetResult(null);
                 return;
             }
-            if (resized) return;
+            if (resized && !(discard && CanWaitForSize())) return;
             bool resume = recording;
             bool saveOnCancel = recording && lossPending && fastPath != null;
             if (recording) await Pause();
@@ -918,13 +946,13 @@ internal static class RecordingToolbar
                 ? fastPath != null ? "放弃本次快速录制？" : "放弃本次录制及所有片段？"
                 : "从头录制并放弃前面的片段？";
             bool accepted = await RecordingRetake.Confirm(bar,discard ? "退出录屏" : "重新录制",question,discard ? "放弃录制" : "重录");
-            if (completed.Task.IsCompleted || resized) return;
+            if (completed.Task.IsCompleted || resized && !(discard && CanWaitForSize())) return;
             if (!accepted)
             {
                 // Cancel keeps this take. A failed quick capture has no
                 // resume button, so finish the recovered take as usual.
                 if (saveOnCancel || ((encoderLost || layoutInterrupted) && fastPath != null)) await FinishAndReport(true);
-                else if (resume && !pausedForInput && !layoutInterrupted && !layoutLost) await Start();
+                else if (resume && !resized && !pausedForInput && !layoutInterrupted && !layoutLost) await Start();
                 return;
             }
             if (!discard && (layoutLost || !SameLayout())) { OnLayout(true); return; }
@@ -1042,7 +1070,7 @@ internal static class RecordingToolbar
                 if (recording && !layoutInterrupted && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
                 sound.IsEnabled = source >= 2 && child != null && !encoderLost;
                 if (resized && !completed.Task.IsCompleted)
-                    Dispatcher.UIThread.Post(StopForResize);
+                    Dispatcher.UIThread.Post(() => { if (resized) StopForResize(); });
                 else if (recording && (pauseRequested || lossPending || layoutInterrupted) && !completed.Task.IsCompleted)
                     Dispatcher.UIThread.Post(() => { if (recording && (pauseRequested || lossPending || layoutInterrupted)) Handle(false); });
                 else if (drawAfterPause && !recording && !completed.Task.IsCompleted) OpenBoard();
