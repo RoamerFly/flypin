@@ -27,7 +27,20 @@ internal static class PinInput
         (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "")
             .Split(':').Contains("GNOME", StringComparer.OrdinalIgnoreCase);
 
-    internal static void SetPassThrough(Window pin, bool enabled)
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XRectangle
+    {
+        internal short X,Y;
+        internal ushort Width,Height;
+    }
+    [DllImport("libXext.so.6",EntryPoint="XShapeCombineRectangles")]
+    private static extern void SubtractRectangle(nint display,nint window,int kind,int x,int y,
+        ref XRectangle rectangle,int count,int operation,int ordering);
+
+    // Some X11 window managers raise a screen-sized drawing surface above
+    // every other topmost window. Cut both the visible and hit-test area
+    // of the controls out of that surface. Restore the full area on resume.
+    internal static void SetPassThrough(Window pin, bool enabled, Avalonia.PixelRect? cutout = null)
     {
         var native = pin.TryGetPlatformHandle();
         var handle = native?.Handle ?? 0;
@@ -60,6 +73,16 @@ internal static class PinInput
             {
                 if (XShapeQueryExtension(display, out _, out _) == 0)
                     throw new IOException("当前 X11 不支持 Shape。");
+                if (cutout is { } box)
+                {
+                    const int bounding=0, subtract=3;
+                    XShapeCombineMask(display,handle,bounding,0,0,0,0);
+                    if (box.Width>0 && box.Height>0)
+                    {
+                        var rect=new XRectangle { Width=checked((ushort)box.Width),Height=checked((ushort)box.Height) };
+                        SubtractRectangle(display,handle,bounding,box.X,box.Y,ref rect,1,subtract,0);
+                    }
+                }
                 if (enabled) XShapeCombineRectangles(display, handle, 2, 0, 0, 0, 0, 0, 0);
                 else XShapeCombineMask(display, handle, 2, 0, 0, 0, 0);
             }

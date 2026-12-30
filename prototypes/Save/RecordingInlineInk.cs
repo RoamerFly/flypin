@@ -94,12 +94,6 @@ internal sealed partial class RecordingInkBoard
         if (!IsVisible)
         {
             if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);
-            // On X11 the window manager stacks two topmost windows by map
-            // order. While paused, keep the overlapping controls above the
-            // ink surface without activating the latter or stealing focus.
-            if (OperatingSystem.IsLinux() && RecordingHost.LocalX11)
-                Topmost = !controller.IsVisible || !overlay.Intersects(new PixelRect(
-                    controller.Position,PixelSize.FromSize(controller.ClientSize,controller.RenderScaling)));
             Show();
             Position = overlay.Position;
             if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(this, picker: true);
@@ -111,10 +105,26 @@ internal sealed partial class RecordingInkBoard
         }
         try
         {
-            PinInput.SetPassThrough(this, !drawing);
+            SetOverlayInput(controller);
             if (opening) KeepControllerAccessible(controller);
         }
         catch { Hide(); throw; }
+    }
+
+    private bool clippedToController;
+    internal void SetOverlayInput(Window controller)
+    {
+        PixelRect? clip=null;
+        if (OperatingSystem.IsLinux() && RecordingHost.LocalX11)
+        {
+            var bounds=new PixelRect(controller.Position,PixelSize.FromSize(controller.ClientSize,controller.RenderScaling));
+            var box=controller.IsVisible ? overlay.Intersect(bounds) : default;
+            if (box.Width>0 && box.Height>0)
+                clip=new PixelRect(box.X-overlay.X,box.Y-overlay.Y,box.Width,box.Height);
+            else if (clippedToController) clip=default(PixelRect);
+        }
+        PinInput.SetPassThrough(this,!drawing,clip);
+        clippedToController=clip is { Width:>0 };
     }
 
     internal void InlineHistory(bool redo) => History(redo);
@@ -161,6 +171,7 @@ internal sealed class RecordingInlineInk : IDisposable
             overlay.ReturnToDesktop = () => Choose(0);
             overlay.KeyDown += Keys;
             bar.KeyDown += Keys;
+            if (OperatingSystem.IsLinux() && RecordingHost.LocalX11) bar.PositionChanged += Moved;
         }
         // Anchor each original button independently. Rounding preceding widths at
         // fractional DPI otherwise moves the last button several pixels to the right.
@@ -229,6 +240,13 @@ internal sealed class RecordingInlineInk : IDisposable
         }
     }
 
+    private void Moved(object? sender, PixelPointEventArgs args)
+    {
+        if (!overlay.IsVisible || blocked || !bar.IsVisible) return;
+        try { overlay.SetOverlayInput(bar); }
+        catch (Exception e) { overlay.Hide(); failed(e.Message); }
+    }
+
     private void Keys(object? sender, KeyEventArgs e)
     {
         if (blocked) return;
@@ -255,6 +273,7 @@ internal sealed class RecordingInlineInk : IDisposable
         overlay.Changed -= Refresh;
         if (onBoard) return;
         bar.KeyDown -= Keys;
+        bar.PositionChanged -= Moved;
         overlay.ReleaseOverlay();
     }
 }

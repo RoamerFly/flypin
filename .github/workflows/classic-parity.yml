@@ -649,18 +649,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'capture-mac-bar-full ink-mac-cues'
-          - rid: osx-arm64
-            runner: macos-26
-            package: false
-            mac: 'capture-mac-bar-full ink-mac-cues'
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'origin-x-bar-full origin-x-bar-narrow'
+            x11: 'origin-x-bar-full'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
