@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
@@ -17,6 +18,8 @@ internal sealed partial class RegionPicker
         Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) =>
         {
             TopmostObservation.Attach(window);
+            if (window.Title=="FlyPin 滚动截图" && Environment.GetEnvironmentVariable("FLYPIN_WATCH_LONG")=="1")
+                ObserveLong(window);
             if (window is SaveWindow editor && editor.Title == "保存图片")
             {
                 editor.ObserveSaveInput();
@@ -31,6 +34,27 @@ internal sealed partial class RegionPicker
 
     internal static void InputLog(string line) =>
         File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "input-events.txt"), line + "\n");
+
+    private static void ObserveLong(Window bar)
+    {
+        string? previous=null;
+        void Read(object? sender,EventArgs args)
+        {
+            if (!bar.IsVisible) return;
+            var controls=bar.GetVisualDescendants().OfType<Control>().ToArray();
+            if (controls.OfType<TextBlock>().FirstOrDefault(b=>b.Name=="dimensions") is not { Bounds.Width:>0 } size ||
+                controls.OfType<Button>().FirstOrDefault(b=>b.Name=="copyLong") is not { Bounds.Width:>0 } copy) return;
+            static PixelPoint Center(Control b)=>b.PointToScreen(new Point(b.Bounds.Width/2,b.Bounds.Height/2));
+            var label=Center(size);
+            var button=Center(copy);
+            var state=$"long {size.Text?.Replace(" ","")} {label.X},{label.Y} {button.X},{button.Y} ready={copy.IsEffectivelyEnabled}";
+            if (previous!=state) InputLog(previous=state);
+        }
+        bar.LayoutUpdated+=Read;
+        bar.PositionChanged+=Read;
+        bar.Closed+=(_,_)=>InputLog("long closed");
+        Read(null,EventArgs.Empty);
+    }
 
     private void ObserveInput(Window host)
     {
