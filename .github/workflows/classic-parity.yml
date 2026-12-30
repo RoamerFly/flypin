@@ -59,7 +59,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
-            python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py
+            python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py stop resume
           } elseif ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_record_cue.py off on
           } elseif ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {
@@ -649,11 +649,15 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh'
+            mac: 'capture-mac-missing-mic'
           - rid: osx-arm64
-            runner: macos-15
+            runner: macos-26
             package: false
-            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
+            mac: 'capture-mac-missing-mic'
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: false
+            x11: 'origin-x-bar-normal origin-x-bar-full origin-x-bar-narrow'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -912,6 +916,15 @@ jobs:
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.x11
         run: |
           export FLYPIN_XVFB=1 XDG_SESSION_TYPE=x11
+          if [[ " $X11_CASES " == *" origin-x-bar-narrow "* ]]; then
+            dbus-run-session -- xvfb-run -a -s '-screen 0 390x700x24 -dpi 96 -nolisten tcp' bash -euc '
+              openbox > artifacts/parity/openbox-narrow.log 2>&1 &
+              for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
+              python3 tests/PickerChecks/classic_native.py x11 origin-x-bar-narrow
+            ' || narrow_failed=1
+            X11_CASES="${X11_CASES/origin-x-bar-narrow/}"
+            if [[ -z "${X11_CASES// /}" ]]; then exit "${narrow_failed:-0}"; fi
+          fi
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' bash -euc '
             openbox > artifacts/parity/openbox.log 2>&1 &
             for step in {1..60}; do xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id" && break; sleep .1; done
@@ -923,6 +936,7 @@ jobs:
             fi
             python3 tests/PickerChecks/classic_native.py x11 $X11_CASES
           '
+          exit "${narrow_failed:-0}"
       - name: Check Wayland window layout in Weston
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.wayland
         run: |

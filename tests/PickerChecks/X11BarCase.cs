@@ -1,0 +1,146 @@
+#if CLASSIC_NATIVE
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.VisualTree;
+using System.Diagnostics;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    internal async Task CheckX11Bar(IClassicDesktopStyleApplicationLifetime app)
+    {
+        RequirePinXvfb();
+        string mode = Environment.GetEnvironmentVariable("FLYPIN_X11_BAR") ?? "";
+        bool narrow = mode=="narrow", compact = mode!="normal";
+        var screen = DesktopCapture.Displays(Screens,false).Areas.Single();
+        if (mode is not ("normal" or "full" or "narrow") || app.MainWindow!=this || IsVisible ||
+            !RecordingHost.LocalX11 || DesktopCapture.UsesPortal ||
+            screen!=(narrow ? new PixelRect(0,0,390,700) : new PixelRect(0,0,1600,1000)))
+            throw new IOException("Unexpected recording desktop: "+screen);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(29));
+        var token = timeout.Token;
+        var area = mode=="full" ? screen : new PixelRect(50,60,narrow ? 260 : 320,128);
+        var movie = Path.Combine(Root,"toolbar.mp4");
+        var page = new Window { Title="FlyPin Xvfb background", WindowDecorations=WindowDecorations.None,
+            WindowStartupLocation=WindowStartupLocation.Manual, Position=screen.Position,
+            Width=screen.Width, Height=screen.Height, Background=Brushes.Blue };
+        page.Show();
+        try
+        {
+            await Task.Delay(400,token);
+            var preview = await DesktopCapture.Grab(screen,false,token) ?? throw new IOException("Missing desktop");
+            var run = RecordingToolbar.Run(this,screen,area,1,Root,null,preview,false);
+            Window? bar = null;
+            string State() => bar?.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(c=>c.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
+            async Task Until(Func<bool> ready,string step)
+            {
+                while (!ready())
+                {
+                    if (run.IsCompleted) throw new IOException(step+": early finish "+await run);
+                    if (token.IsCancellationRequested) throw new IOException(step+" "+State()+" "+Message.Text);
+                    await Task.Delay(40);
+                }
+            }
+            T? Visible<T>() where T:Window => app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
+            await Until(()=>Visible<RecordingOptions>()?.ClientSize.Width>0,"options");
+            var dialog = Visible<RecordingOptions>()!;
+            dialog.UpdateLayout();
+            T Field<T>(string name) where T:Control => dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+            Field<CheckBox>("quick").IsChecked=false;
+            Field<CheckBox>("inputCues").IsChecked=false;
+            var notice=Field<TextBlock>("deviceNotice").Text ?? "";
+            Check(dialog.Source==0 && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled,
+                $"F09-09 {mode} silent start {screen} {notice}");
+            Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(()=> (bar=app.Windows.FirstOrDefault(w=>w.Title=="FlyPin · 录屏"))!=null,"controller");
+            Button? ButtonFor(string caption)=>bar!.GetVisualDescendants().OfType<Button>()
+                .FirstOrDefault(b=>b.Content as string==caption && b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
+            void Press(string caption)
+            {
+                var button=ButtonFor(caption) ?? throw new IOException("Missing "+caption+" in "+State());
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            void Geometry(string caption)
+            {
+                var box=new PixelRect(bar!.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));
+                Check(bar.IsVisible && bar.Topmost && screen.Intersect(box)==box &&
+                    box.Size==(narrow ? new PixelSize(390,167) : new PixelSize(446,192)) &&
+                    (compact || !box.Intersects(area)) && State().Contains($"{area.Width}×{area.Height}") &&
+                    ButtonFor(caption)!=null && ButtonFor("重录")!=null && ButtonFor("停止并剪辑")!=null,
+                    $"F09-09 {mode} {caption} {State()} {box}");
+            }
+            for (int pass=0;pass<2;pass++)
+            {
+                await Until(()=>State().StartsWith("录制中") && (compact ? !bar!.IsVisible && recordingPause!=null :
+                    ButtonFor("暂停")!=null),"running");
+                await Task.Delay(1150,token);
+                if (compact)
+                {
+                    using var key=Process.Start("/usr/bin/xdotool","key F8")!;
+                    await key.WaitForExitAsync(token);
+                    if (key.ExitCode!=0) throw new IOException("F8 failed");
+                }
+                else { Geometry("暂停"); Press("暂停"); }
+                await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
+                await Task.Delay(150,token);
+                Geometry("继续");
+                if (pass==1) break;
+                page.Background=Brushes.Magenta;
+                await Task.Delay(460,token);
+                page.Background=Brushes.Lime;
+                await Task.Delay(320,token);
+                Press("继续");
+            }
+            Press("停止并剪辑");
+            await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
+            var editor=Visible<VideoExportDialog>()!;
+            await Task.Delay(360,token);
+            await editor.Export(movie);
+            Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
+                "F09-09 "+mode+" final export");
+            await VerifyBarPixels(movie,mode,area,token);
+            Check(!compact || notice.Contains("F8"),"F09-09 compact notice: "+notice);
+        }
+        finally { page.Close(); }
+    }
+
+    private static async Task VerifyBarPixels(string movie,string mode,PixelRect area,CancellationToken token)
+    {
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+        {
+            UseShellExecute=false, RedirectStandardOutput=true,
+            ArgumentList={"-nostdin","-v","error","-i",movie,"-map","0:v:0","-threads","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
+        };
+        using var decoder=Process.Start(info)!;
+        int blue=0,green=0,peak=0;
+        try
+        {
+            var frame=new byte[area.Width*area.Height*3];
+            var stream=decoder.StandardOutput.BaseStream;
+            while (await stream.ReadAsync(frame.AsMemory(0,1),token)>0)
+            {
+                await stream.ReadExactlyAsync(frame.AsMemory(1),token);
+                bool after=frame[1]>frame[2];
+                if (!after && green>0) throw new IOException("Reversed recording");
+                if (after) green++; else blue++;
+                for (int i=0;i<frame.Length;i+=3)
+                {
+                    int error=Math.Max(frame[i],Math.Max(after?255-frame[i+1]:frame[i+1],after?frame[i+2]:255-frame[i+2]));
+                    peak=Math.Max(peak,error);
+                    if (error>12) throw new IOException($"F09-09 {mode} contamination frame {blue+green} pixel {i/3}, RGB {frame[i]}/{frame[i+1]}/{frame[i+2]}");
+                }
+            }
+            await decoder.WaitForExitAsync(token);
+            Check(decoder.ExitCode==0 && blue>=5 && green>=5,
+                $"F09-09 {mode} blue={blue} green={green} peak={peak}, no bar or pause pixels");
+        }
+        finally { if (!decoder.HasExited) decoder.Kill(); }
+    }
+}
+#endif

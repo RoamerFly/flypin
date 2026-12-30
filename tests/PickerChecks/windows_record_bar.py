@@ -51,7 +51,7 @@ def verify(ffmpeg, movie, width, height, layout=None):
         bands=frame.getextrema()
         delta,phase=min((max(abs(value-channel) for bounds,channel in zip(bands,color) for value in bounds),i)
                         for i,color in enumerate(palette))
-        require(delta<=20 and phase!=1, f"Overlay or paused source at frame {index}, phase={phase}, error={delta}")
+        require(delta<=20 and phase!=1, f"Overlay or paused source at frame {index}, phase={phase}, error={delta}, RGB={bands}")
         worst=max(worst,delta)
         if not order or order[-1]!=phase:
             order.append(phase)
@@ -347,6 +347,9 @@ def run(mode,layout=None):
         wait(lambda: row("complete")==["saved","f8=False"] and row("export")==["True"],"export",35)
         require(not row("failure") and list(output.iterdir())==[movie],"Unexpected editor failure or output")
         verify(app/"env/bin/ffmpeg.exe",movie,width,height,layout)
+        if layout:
+            require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
+            note("F09-15 observed one interrupted segment remux, no ordinary-pause remux")
         note(f"{case} {mode} same native window, {checks} coverage checks")
         require(f"notice={compact}" in choices,"Incorrect F8 hint in options")
         note(f"PASS {case} {mode} no controller or pause in movie")

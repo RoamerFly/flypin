@@ -21,6 +21,15 @@ public partial class SaveWindow
         if (!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Path.Combine(run,"app"),
                            StringComparison.OrdinalIgnoreCase)) return;
         string movie=Path.Combine(run,"output","控制条 实录.mp4");
+        FileSystemWatcher? boundary=null;
+        int trims=0;
+        if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
+        {
+            boundary=new FileSystemWatcher(Path.Combine(run,"app","env"),"*.layout.mkv")
+                { IncludeSubdirectories=true, NotifyFilter=NotifyFilters.FileName };
+            boundary.Created+=(_,_)=>Interlocked.Increment(ref trims);
+            boundary.EnableRaisingEvents=true;
+        }
         var seen=new Dictionary<string,string>();
         void Emit(string name,string value)
         {
@@ -65,6 +74,7 @@ public partial class SaveWindow
             try
             {
                 if (board.tray is { IsVisible:true } && board.shortcut!=null) Emit("resident","ready");
+                if (boundary!=null) Emit("boundaries",Volatile.Read(ref trims).ToString());
                 foreach (var window in app.Windows.Where(w=>w.IsVisible))
                 {
                     if (window.Title=="选择截图区域")
@@ -117,6 +127,7 @@ public partial class SaveWindow
                     Emit("complete",$"saved f8={board.recordingPause!=null}");
                 if (!board.capturing && board.Message.Text is { Length:>0 } status)
                     Emit("status",status.ReplaceLineEndings(" ").Replace(run,"<test>"));
+                GC.KeepAlive(boundary);
                 return true;
             }
             catch (Exception e)

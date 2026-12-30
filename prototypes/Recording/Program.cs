@@ -230,12 +230,17 @@ Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}{capab
 Process? capture = null;
 Task? progress = null;
 int latestFrame = 0;
+WindowsRecordingLayout? windowsLayout = null;
 var recordingTime = new Stopwatch();
 async Task Drain(Process p)
 {
     while (await p.StandardOutput.ReadLineAsync() is string line)
         if (line.StartsWith("frame="))
-            Volatile.Write(ref latestFrame, int.Parse(line[6..]));
+        {
+            int count = int.Parse(line[6..]);
+            windowsLayout?.Progress(count);
+            Volatile.Write(ref latestFrame,count);
+        }
 }
 var temporary = new List<string>();
 var route = new MonitorRoute(desktop || window != null, selection.Output);
@@ -494,6 +499,8 @@ try
                 if (monitor) source.ArgumentList.Add("--monitor");
                 screen = Process.Start(source) ?? throw new IOException("Cannot start ScreenCaptureKit");
             }
+            if (windows && info.ArgumentList.Contains("desktop"))
+                windowsLayout = new WindowsRecordingLayout(info.ArgumentList[^1]);
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
             if (screen != null) transfer = ForwardFrames(screen, capture, macSound, camera, checked(width * height * 4));
@@ -509,6 +516,7 @@ try
                 if (line.StartsWith("frame="))
                 {
                     latestFrame = int.Parse(line[6..]);
+                    windowsLayout?.Progress(latestFrame);
                     break;
                 }
             }
@@ -623,7 +631,17 @@ try
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
             if (camera != null) { await camera.DisposeAsync(); camera = null; }
             await progress!;
-            if (endedEarly || capture.ExitCode != 0 || latestFrame <= 0 || latestFrame < minimum)
+            int encodedFrames = latestFrame;
+            if (windowsLayout != null && encodedFrames > 0)
+            {
+                latestFrame = await windowsLayout.Finish(encodedFrames);
+                if (latestFrame == 0)
+                {
+                    Console.WriteLine("NO_STABLE_SCREEN");
+                    return 3;
+                }
+            }
+            if (endedEarly || capture.ExitCode != 0 || encodedFrames <= 0 || encodedFrames < minimum)
             {
                 Console.WriteLine($"INTERRUPTED {latestFrame} {minimum} {capture.ExitCode}");
                 return 4; // Reopen the session to recover the untouched fragment.
@@ -636,7 +654,8 @@ try
                 if (muted) Array.Clear(microphoneRemainder);
             }
 #if WINDOWS_AUDIO
-            if (finishedAudio != null) windowsRemainder = finishedAudio.Remainder(latestFrame);
+            if (finishedAudio != null) windowsRemainder = latestFrame == encodedFrames
+                ? finishedAudio.Remainder(latestFrame) : new WindowsAudio.Tail([],null);
 #endif
             capture.Dispose();
             capture = null;

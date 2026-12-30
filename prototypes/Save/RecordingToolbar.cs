@@ -141,7 +141,9 @@ internal static class RecordingToolbar
         {
             RecordingAudioDevice[] devices = [];
             string? queryProblem = null;
-            if (hasAudio && !audioMissing && !windowsPattern && !fixture && !RecordingHost.Fixture)
+            // macOS lists microphones only. ScreenCaptureKit supplies system
+            // sound independently, even without the microphone helper.
+            if (hasAudio && !audioMissing && !micMissing && !windowsPattern && !fixture && !RecordingHost.Fixture)
             {
                 try { devices = await RecordingAudioPicker.Query(); }
                 catch (IOException error) { queryProblem = error.Message; }
@@ -456,6 +458,12 @@ internal static class RecordingToolbar
             if (state == "PAUSED" &&
                 (reply == "INTERRUPTED" || reply?.StartsWith("INTERRUPTED ",StringComparison.Ordinal) == true))
                 return "INTERRUPTED";
+            if (state == "PAUSED" && OperatingSystem.IsWindows() && reply == "NO_STABLE_SCREEN")
+            {
+                await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+                if (clock.SealedCount == 0) RecordingDraft.Cleanup(session,ink.Timeline,repaired);
+                throw new IOException("屏幕布局已变化，本段没有可确认的画面，请重新选择录屏区域。");
+            }
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);
             if (reply == "NO_MAC_MEDIA")

@@ -487,6 +487,10 @@ internal sealed class RecordingOptions : Window
 
     private void Notice(string value)
     {
+        // Keep a way back to the hidden controller even when the Linux
+        // audio service is unavailable or an audio refresh fails.
+        if (restoredHint != null && value != restoredHint)
+            value = (restoredHint.Contains("F8") ? "按 F8 暂停 · " : "重新打开 FlyPin 可暂停 · ") + value;
         hint.Text = value;
         ToolTip.SetTip(hint,value);
     }
@@ -532,7 +536,8 @@ internal sealed class RecordingOptions : Window
                 mic.IsEnabled=issue==null || mic.IsChecked==true;
                 normalHint=restoredHint ?? DefaultHint;
             }
-            if (!camerasOnly && (serviceProblem==null || serviceProblem.Tool=="pacat") && (system.IsEnabled || mic.IsEnabled))
+            if (!camerasOnly && (serviceProblem==null || serviceProblem.Tool=="pacat") && (system.IsEnabled || mic.IsEnabled) &&
+                (!OperatingSystem.IsMacOS() || availability.Audio==null))
             {
                 try
                 {

@@ -89,6 +89,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RecordPathWorkerCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordOriginX11Case.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacRecordOrigin.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacMissingMic.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScrollInputX11Case.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScrollPlacementCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)FlatOutputCase.cs" />
@@ -124,6 +125,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)DeviceChoiceCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RepairReturnCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)X11CueCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)X11BarCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordPensCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacRecordPens.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RepairLinkCase.cs" />

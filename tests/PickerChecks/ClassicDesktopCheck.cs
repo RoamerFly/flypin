@@ -134,8 +134,10 @@ internal sealed class ClassicDesktopCheck : Application
                     "record-path-worker" => host.CheckRecordPathWorker(app),
 #endif
                     "ink-x-cues" => host.CheckX11Cues(app),
+                    "x11-bar" => host.CheckX11Bar(app),
                     "record-origin-x11" => host.CheckRecordOriginX11(app),
                     "record-origin-mac" => host.CheckMacRecordOrigin(app),
+                    "mac-missing-mic" => host.CheckMacMissingMic(app),
                     "scroll-input-x11" => host.CheckScrollInputX11(app),
                     "scroll-placement" => host.CheckScrollPlacement(app),
                     "flat-output" => host.CheckFlatOutput(app),
