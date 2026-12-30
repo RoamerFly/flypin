@@ -115,8 +115,17 @@ internal static partial class MacPointer
         if (target != number) throw new IOException("Unexpected window at click target");
     }
 
+    // PixelRect.Contains includes the far edge. A viewport with width W
+    // has pixel offsets 0..W-1, matching the native Windows and X11 tests.
+    internal static bool ContainsHotspot(PixelRect target, PixelPoint at) =>
+        at.X >= target.X && at.X < target.Right && at.Y >= target.Y && at.Y < target.Bottom;
+
     internal static (PixelPoint, SKBitmap)? Read(PixelRect target, int desktopWidth, PixelRect? area)
+        => Read(target, desktopWidth, area, out _);
+
+    internal static (PixelPoint, SKBitmap)? Read(PixelRect target, int desktopWidth, PixelRect? area, out PixelPoint hotspotOffset)
     {
+        hotspotOffset = default;
         // CGEvent positions and AppKit hotspots are points. The screencapture
         // bitmap uses pixels local to the selected display, including Retina scaling.
         var evt = CGEventCreate(0);
@@ -127,7 +136,7 @@ internal static partial class MacPointer
         point.Y -= area?.Y ?? 0;
         double scale = desktopWidth / (area is { } bounds ? (double)bounds.Width : CGDisplayBounds(CGMainDisplayID()).Size.X);
         int Px(double value) => (int)Math.Round(value * scale);
-        if (!target.Contains(new PixelPoint(Px(point.X), Px(point.Y)))) return null;
+        if (!ContainsHotspot(target,new PixelPoint(Px(point.X), Px(point.Y)))) return null;
         var cursorClass = objc_getClass("NSCursor");
         var selector = sel_registerName("currentSystemCursor");
         if (Responds(cursorClass, sel_registerName("respondsToSelector:"), selector) == 0) return null;
@@ -149,6 +158,9 @@ internal static partial class MacPointer
         if (ctx == 0) { bitmap.Dispose(); return null; }
         CGContextDrawImage(ctx, new Bounds { Size = new Pair { X = w, Y = h } }, cgImage);
         CGContextRelease(ctx);
-        return (new PixelPoint(Px(point.X - hotspot.X) - target.X, Px(point.Y - hotspot.Y) - target.Y), bitmap);
+        int left = Px(point.X - hotspot.X), top = Px(point.Y - hotspot.Y);
+        // Keep rounding identical to the drawn origin, including fractional hotspots on Retina.
+        hotspotOffset = new PixelPoint(Px(point.X) - left, Px(point.Y) - top);
+        return (new PixelPoint(left - target.X, top - target.Y), bitmap);
     }
 }

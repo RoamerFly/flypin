@@ -323,6 +323,32 @@ jobs:
           name: classic-mac-input-${{ matrix.rid }}
           path: artifacts/parity/${{ matrix.rid }}/
           retention-days: 7
+  x11-pointer:
+    if: contains(github.event.head_commit.message, '[x11-pointer]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the X11 scroll capture application
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xauth x11-utils xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk libxfixes3
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/x11-pointer" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11ScrollPointer.targets"
+      - name: Inspect the last matched cursor after reverse trimming and regrowth
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: /usr/bin/python3 -Bu tests/PickerChecks/x11_scroll_pointer.py "$PWD/artifacts/x11-pointer/bin/FlyPin.Save/release" inside outside
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: x11-scroll-pointer
+          path: artifacts/parity/x11/scroll-pointer-*/
+          retention-days: 7
   x11-question:
     if: contains(github.event.head_commit.message, '[x11-question]')
     runs-on: ubuntu-24.04

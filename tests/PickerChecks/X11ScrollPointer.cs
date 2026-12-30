@@ -1,0 +1,58 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace FlyPin.Desktop;
+
+// Read placement and visible dimensions only. The GTK peer supplies all
+// input and independently decodes the real clipboard, including the cursor.
+public partial class SaveWindow
+{
+    static SaveWindow()
+    {
+        if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("FLYPIN_XVFB")!="1" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!=null) return;
+        string? last=null;
+        void Note(string text)
+        {
+            if (text==last) return;
+            last=text;
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"scroll-state.txt"),text+"\n");
+        }
+        static PixelPoint Center(Control c)=>c.PointToScreen(new(c.Bounds.Width/2,c.Bounds.Height/2));
+        DispatcherTimer.Run(() =>
+        {
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
+                app.MainWindow is not SaveWindow owner || owner.shortcut==null || owner.tray is not { IsVisible:true })
+                return true;
+            if (app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="FlyPin 滚动截图") is { } bar)
+            {
+                var controls=bar.GetVisualDescendants().OfType<Control>().ToArray();
+                if (controls.OfType<TextBlock>().FirstOrDefault(t=>t.Name=="dimensions") is { Bounds.Width:>0 } size &&
+                    controls.OfType<Button>().FirstOrDefault(b=>b.Name=="copyLong") is
+                        { IsEffectivelyVisible:true,IsEffectivelyEnabled:true,Bounds.Width:>0 } copy)
+                {
+                    var label=Center(size);
+                    var button=Center(copy);
+                    Note($"long {size.Text?.Replace(" ","")} {label.X} {label.Y} {button.X} {button.Y} {bar.IsActive}");
+                }
+            }
+            else if (app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="选择截图区域") is { } window)
+            {
+                var picker=window.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
+                if (picker is { Bounds.Width:>0 }) Note(picker.ScrollInputState());
+            }
+            else Note("resident");
+            return !owner.closed;
+        },TimeSpan.FromMilliseconds(45));
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal string ScrollInputState() => CanChooseAction && !anchor.HasValue && recalled is { } box
+        ? $"toolbar {box.X} {box.Y} {box.Width} {box.Height}" : "picker";
+}

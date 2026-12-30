@@ -10,6 +10,7 @@ internal sealed class ScrollPointer : IDisposable
 {
     private bool horizontal;
     private PixelPoint position;
+    private PixelPoint hotspotOffset;
     private SKBitmap? image;
     private readonly bool finalCanvas;
     private nint sourceCursor, ownedCursor;
@@ -62,9 +63,11 @@ internal sealed class ScrollPointer : IDisposable
             position = new PixelPoint(at.X-target.X,at.Y-target.Y) + Shift(origin);
             return;
         }
+        PixelPoint hotspot = default;
         var sample = OperatingSystem.IsWindows() ? DesktopCapture.WindowsPointer(target, frame, true, !allowPartial)
-            : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area) : XPointer.Read(target);
-        RememberSample(origin,prepended,documentLength,sample);
+            : OperatingSystem.IsMacOS() ? MacPointer.Read(target, desktopWidth, area, out hotspot)
+            : XPointer.Read(target, out hotspot);
+        RememberSample(origin,prepended,documentLength,sample,hotspot);
     }
 
     private PixelPoint Shift(int n) => horizontal ? new PixelPoint(n, 0) : new PixelPoint(0, n);
@@ -75,15 +78,20 @@ internal sealed class ScrollPointer : IDisposable
         position += Shift(prepended);
         // Never bring a pointer on a removed row back when the user
         // scrolls forward again after trimming the trailing edge.
-        if ((horizontal ? position.X : position.Y) >= documentLength) Clear();
+        // Native Windows positions are already hotspots. AppKit and XFixes
+        // supply a bitmap origin that can still be above the deleted row.
+        var hotspot = position + hotspotOffset;
+        if ((horizontal ? hotspot.X : hotspot.Y) >= documentLength) Clear();
     }
 
-    internal void RememberSample(int origin,int prepended,int documentLength,(PixelPoint Position,SKBitmap Image)? sample)
+    internal void RememberSample(int origin,int prepended,int documentLength,(PixelPoint Position,SKBitmap Image)? sample,
+        PixelPoint hotspot = default)
     {
         Advance(prepended,documentLength);
         if (sample == null) return;
         Clear();
         (position, image) = sample.Value;
+        hotspotOffset = hotspot;
         position += Shift(origin);
     }
 
@@ -102,7 +110,9 @@ internal sealed class ScrollPointer : IDisposable
             }
             return;
         }
-        if (image == null || !allowPartial && (position.X < 0 || position.Y < 0 ||
+        // LongCapture.DrawPointer requests a whole cursor on the stitched
+        // canvas. A live refresh can still clip it at the screen edge.
+        if (image == null || (finalCanvas || !allowPartial) && (position.X < 0 || position.Y < 0 ||
             position.X + image.Width > output.Width || position.Y + image.Height > output.Height)) return;
         using var canvas = new SKCanvas(output);
         canvas.DrawBitmap(image, position.X, position.Y);
@@ -112,12 +122,13 @@ internal sealed class ScrollPointer : IDisposable
     {
         image?.Dispose();
         image = null;
+        hotspotOffset = default;
         if (ownedCursor != 0) DestroyIcon(ownedCursor);
         ownedCursor = sourceCursor = 0;
     }
     public void Dispose() => Clear();
 
-    internal static (PixelPoint, SKBitmap)? ReadX11(PixelRect target) => XPointer.Read(target);
+    internal static (PixelPoint, SKBitmap)? ReadX11(PixelRect target) => XPointer.Read(target,out _);
 
     private static class XPointer
     {
@@ -136,8 +147,9 @@ internal sealed class ScrollPointer : IDisposable
         [DllImport("libXfixes.so.3")] private static extern nint XFixesGetCursorImage(nint display);
         [DllImport("libXfixes.so.3")] private static extern int XFixesQueryExtension(nint display, out int evt, out int error);
 
-        internal static (PixelPoint, SKBitmap)? Read(PixelRect target)
+        internal static (PixelPoint, SKBitmap)? Read(PixelRect target,out PixelPoint hotspot)
         {
+            hotspot = default;
             var display = XOpenDisplay(0);
             if (display == 0) return null;
             nint data = 0;
@@ -154,6 +166,7 @@ internal sealed class ScrollPointer : IDisposable
                 var pixels = MemoryMarshal.Cast<byte, uint>(bitmap.GetPixelSpan());
                 for (int i = 0; i < pixels.Length; i++)
                     pixels[i] = unchecked((uint)Marshal.ReadIntPtr(cursor.Pixels, i * IntPtr.Size));
+                hotspot = new PixelPoint(cursor.HotX,cursor.HotY);
                 return (new PixelPoint(cursor.X - target.X - cursor.HotX, cursor.Y - target.Y - cursor.HotY), bitmap);
             }
             finally
