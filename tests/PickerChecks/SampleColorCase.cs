@@ -17,10 +17,32 @@ internal sealed partial class RegionPicker
     internal static async Task CheckSampleColor(IClassicDesktopStyleApplicationLifetime app)
     {
         string name=Environment.GetEnvironmentVariable("FLYPIN_SAMPLE_COLOR") ?? "";
-        if (name is not ("hex" or "rgb" or "nudge" or "guide") || app.Windows.Any(w=>w.IsVisible) ||
+        if (name is not ("hex" or "rgb" or "nudge" or "guide" or "boundary") || app.Windows.Any(w=>w.IsVisible) ||
             Portable.Data!=Path.Combine(Root,"env","data")) throw new IOException("Require isolated sample case");
         using var frame=new SKBitmap(1200,800,SKColorType.Bgra8888,SKAlphaType.Premul);
         frame.Erase(new SKColor(40,61,117));
+        if (name=="boundary")
+        {
+            using var image=new Bitmap(new MemoryStream(EditorInkRenderer.Png(frame)));
+            var picker=new RegionPicker(image,_=>throw new IOException("Unexpected capture"));
+            var size=new PixelSize(1600,1000);
+            foreach (double scale in new[]{1.25,1.5,1.75,2.0})
+            {
+                var boundsForScale=new Rect(0,0,size.Width/scale,size.Height/scale);
+                for (int x=0;x<size.Width;x++)
+                {
+                    int y=x%size.Height;
+                    picker.cursor=new Point(x/scale,y/scale);
+                    if (picker.SamplePoint(boundsForScale,size)!=new PixelPoint(x,y))
+                        throw new IOException($"Pixel boundary {x},{y} at {scale}");
+                    picker.cursor=new Point((x+.999999)/scale,(y+.999999)/scale);
+                    if (picker.SamplePoint(boundsForScale,size)!=new PixelPoint(x,y))
+                        throw new IOException($"Fraction rounded up at {x},{y} at {scale}");
+                }
+                Check(true,$"F01-14 {scale} exact and just-inside positions on both axes");
+            }
+            return;
+        }
         for(int x=194;x<=206;x++)
         for(int y=134;y<=146;y++) frame.SetPixel(x,y,new SKColor((byte)(x-185),(byte)(y+41),227));
         if (name=="nudge")

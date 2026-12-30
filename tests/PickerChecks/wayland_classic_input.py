@@ -112,6 +112,7 @@ def exercise(name, out, host, win):
         history.parent.mkdir(parents=True)
         history.write_text(f"<ImageSaveHistory><LastFolder>{exports}</LastFolder>"
                            "<LastFormat>.png</LastFormat></ImageSaveHistory>",encoding="utf-8")
+        original_history = history.read_bytes()
     initial_images = set(Path.home().rglob("*.png"))
     requested = []
     registrations = []
@@ -235,16 +236,35 @@ def exercise(name, out, host, win):
             assert frame.getpixel((1180,315)) != SOURCE, "missing shade"
 
     def check_save_cancel():
+        # The picker can disappear before the cold save dialog and preview
+        # finish rendering. Observe the same key press until both are visible.
+        # Never resend Ctrl+S: the next press could save an actual file.
+        started = time.monotonic()
         key("ctrl+s")
-        settle(1)
-        frame = snap("save")
-        colors = {rgb:n for n,rgb in frame.getcolors(1600*1000)}
-        accent = max(colors.get((20,104,79),0), colors.get((124,238,192),0))
-        assert accent > 5000 and colors.get(SOURCE,0) > 25000, ("save button or preview",accent,colors.get(SOURCE))
-        assert not origin.is_active()
+        samples = []
+        while True:
+            settle(.24)
+            frame = snap()
+            colors = {rgb:n for n,rgb in frame.getcolors(frame.width*frame.height)}
+            accent = max(colors.get((20,104,79),0), colors.get((124,238,192),0))
+            preview = colors.get(SOURCE,0)
+            patches = (colors.get((23,199,120),0), colors.get((247,203,75),0))
+            elapsed = time.monotonic()-started
+            state = (round(elapsed,2),accent,preview,*patches,origin.is_active())
+            samples.append(state)
+            print("save elapsed, button, preview, green, yellow, GTK active", *state)
+            if accent > 5000 and preview > 25000 and min(patches) > 1000 and not origin.is_active():
+                frame.save(out/"save.png")
+                break
+            if elapsed > 12:
+                top = sorted(colors, key=colors.get, reverse=True)[:4]
+                archives = len(list(Path("env/data/history").glob("*.flypin")))
+                raise TimeoutError(("save never rendered",samples[0],state,top,"archives",archives,events))
         key("Escape")
         verify_focus()
+        assert history.read_bytes() == original_history, "cancel changed the remembered export destination"
         assert not list(exports.iterdir()) and set(Path.home().rglob("*.png")) == initial_images, "unexpected export"
+        print(f"::notice title=wayland save appearance::first={samples[0]} ready={samples[-1]}")
 
     try:
         wait(origin.is_active,"GTK focus before startup")

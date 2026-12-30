@@ -54,9 +54,16 @@ internal sealed partial class RegionPicker
 
     // Drag edges may round to a boundary. The colour, lens and keyboard
     // cursor must always use the pixel containing the pointer instead.
-    private PixelPoint SamplePoint(Rect area, PixelSize size) =>
-        new(Math.Clamp((int)Math.Floor((cursor.X - area.X) * size.Width / area.Width), 0, size.Width - 1),
-            Math.Clamp((int)Math.Floor((cursor.Y - area.Y) * size.Height / area.Height), 0, size.Height - 1));
+    private PixelPoint SamplePoint(Rect area, PixelSize size)
+    {
+        // At 125%, X11 reports 661 px as 528.8 DIP. Converting it back can
+        // yield 660.9999999999999. Correct only floating-point roundoff,
+        // keeping fractional positions in the pixel under the pointer.
+        static int Index(double value, int length) =>
+            Math.Clamp((int)Math.Floor(Math.BitIncrement(Math.BitIncrement(value))), 0, length - 1);
+        return new(Index((cursor.X - area.X) * size.Width / area.Width, size.Width),
+            Index((cursor.Y - area.Y) * size.Height / area.Height, size.Height));
+    }
     private string? CursorColor(bool rgb = false)
     {
         var area = ContentRect();

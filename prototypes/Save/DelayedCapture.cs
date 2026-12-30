@@ -206,7 +206,20 @@ internal static class DelayedCapture
         start.Click += (_,_) => Accept(false);
         copy.Click += (_,_) => Accept(true);
         cancel.Click += (_,_) => dialog.Close();
-        dialog.Opened += (_,_) => placement.Focus();
+        dialog.Opened += (_,_) =>
+        {
+            placement.Focus();
+            // A forwarded --capture-custom request has no active workbench.
+            // Ask the X11 WM for focus once the modal has actually mapped.
+            if (OperatingSystem.IsLinux() && !portal &&
+                dialog.Owner is Window { ShowActivated: false, Opacity: 0 })
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (dialog.IsVisible && dialog.IsEnabled && !dialog.IsActive &&
+                        !token.IsCancellationRequested && !dialog.OwnedWindows.Any(w => w.IsVisible))
+                        dialog.Activate();
+                }, DispatcherPriority.Background);
+        };
         using var stop = token.Register(() => Dispatcher.UIThread.Post(() => {
             if (dialog.IsVisible) dialog.Close();
         }));

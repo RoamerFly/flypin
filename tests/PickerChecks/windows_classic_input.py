@@ -320,6 +320,27 @@ def image_check(sequence, command):
     note(f"PASS {command} exact RGB {width}x{height} SHA256 {sha256(expected).hexdigest()}")
 
 
+def approach_picker(picker, move):
+    # A cold Avalonia view may not yet receive pointer events at the instant
+    # the HWND first becomes active. Approach the target without pressing
+    # any buttons until the picker itself acknowledges an actual move.
+    count = 0
+    def tracking():
+        nonlocal count
+        focus(picker)
+        require(not (u.GetAsyncKeyState(1) & 0x8000), "Unexpected drag before the trial")
+        i = -1 - count % 2
+        count += 1
+        move(i)
+        return any(line.startswith("hover ") for line in events()[first:])
+    first = len(events())
+    wait(tracking, "picker receiving pointer movement")
+    note(f"Picker tracking after {count} approach moves")
+    move(0)
+    wait(lambda: [s for s in events()[first:] if s.startswith("hover ")][-1:] == [f"hover {x},{y}"],
+         "application hit the starting pixel")
+
+
 def scenario(origin, back, sw, sh, command):
     before = u.GetClipboardSequenceNumber()
     observe = trace(origin, back, before)
@@ -363,11 +384,7 @@ def scenario(origin, back, sw, sh, command):
         # A foreground HWND and a measured control can precede hit testing
         # on the cold first frame. Require a real move in from a different
         # point, then check for a drag anchor before moving with the button.
-        move(-1)
-        wait(lambda: f"hover {x-width//12},{y-height//12}" in events(), "picker receiving pointer movement")
-        move(0)
-        wait(lambda: [s for s in events() if s.startswith("hover ")][-1:] == [f"hover {x},{y}"],
-             "application hit the starting pixel")
+        approach_picker(picker, move)
         focus(picker)
         u.mouse_event(2, 0, 0, 0, 0)
         try:

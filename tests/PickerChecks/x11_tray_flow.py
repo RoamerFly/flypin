@@ -16,9 +16,9 @@ if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT"
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 scenario = sys.argv[2] if len(sys.argv) == 3 else "tray-host"
-picker_scenarios = ("tray-escape", "color-copy", "cursor-125", "cursor-200",
+picker_scenarios = ("tray-escape", "color-copy", "cursor-125", "cursor-200", "cursor-125-right",
                     "frozen-pointer", "refresh-source", "alt-guides",
-                    "startup-conflict", "legacy-conflict", "repeat-launch")
+                    "startup-conflict", "legacy-conflict", "repeat-launch", "repeat-delay", "tray-switches")
 assert scenario in ("tray-host", "fullscreen", "maximized", "fullscreen-keys", "classic-save", *picker_scenarios)
 out = Path("artifacts/parity/x11", scenario).resolve()
 out.mkdir(parents=True)
@@ -373,6 +373,89 @@ def tray_labels():
     return [p["label"] for _,p,_ in layout[2] if p.get("visible",True) and p.get("label")]
 
 
+def tray_click(label):
+    _, layout = call(uid, menu, menu_interface, "GetLayout", V("(iias)", (0, -1, ["label","enabled"])))
+    action, = [i for i,p,_ in layout[2] if p.get("label") == label and p.get("enabled",True)]
+    call(uid, menu, menu_interface, "Event", V("(isvu)", (action, "clicked", V("s",""), 0)))
+    settle(.35)
+
+
+def tray_switches():
+    keys = []
+    window.bind("<KeyPress-F1>", lambda _:keys.append("F1"))
+    disable = "禁用全局快捷键"
+    pause = "全屏时暂停快捷键"
+    data = binary.parent/"env/data"
+    prefs = "FlyPin 设置"
+    def normal_key():
+        keys.clear()
+        assert xd("getactivewindow") == origin
+        xd("key","F1")
+        wait(lambda:keys,"ordinary F1 reaches external application")
+        settle(.65)
+        assert keys == ["F1"] and not selector() and not visible_window("FlyPin · 截图与复拍")
+    def stored(global_state,pause_state):
+        assert (data/"global-f1").read_bytes() == global_state
+        assert (data/"pause-fullscreen").read_bytes() == pause_state
+    tray_click(disable)
+    tray_click(pause)
+    stored(b"0",b"1")
+    normal_key()
+    log_step("F10-08 disabled and paused via tray while hidden, F1 reached source")
+    tray_click("配置…")
+    wait(lambda:visible_window(prefs),"preferences dialog")
+    xid = visible_window(prefs).split()[0]
+    # Seventh navigation button, 38 DIP stride below the title.
+    xd("mousemove","--window",xid,86,306,"sleep",".1","click",1,"mousemove",50,100)
+    settle(.4)
+
+    def rails(label):
+        # Both switches are 54x27. Count their actual green/neutral fills
+        # independently from persisted state and from the tray checkboxes.
+        snap = screenshot(label)
+        geo = observe("xwininfo","-id",xid)
+        def coordinate(axis):
+            return int(next(line.split(":")[1] for line in geo.splitlines()
+                            if "Absolute upper-left "+axis in line))
+        x,y = coordinate("X"),coordinate("Y")
+        state = []
+        for dy in (126,192):
+            pixels = list(snap.crop((x+711,y+dy-20,x+802,y+dy+20)).getdata())
+            off = pixels.count((69,99,92))
+            on = max(pixels.count((20,104,79)),pixels.count((124,238,192)))
+            assert max(off,on)>530 and min(off,on)<100, (label,dy,off,on,x,y)
+            state.append(on>off)
+        log_step("F10-08 settings",label,state)
+        return state
+
+    assert rails("paused") == [False,True]
+    tray_click(disable)
+    assert rails("enabled") == [True,True]
+    tray_click(pause)
+    assert rails("unpaused") == [True,False]
+    tray_click(pause)
+    assert rails("restored") == [True,True]
+    xd("key","Escape")
+    wait(lambda:not visible_window(prefs),"cancel settings")
+    stored(b"1",b"1")
+    xd("windowactivate",origin)
+    def fullscreen(enable):
+        sp.run(["wmctrl","-i","-r",hex(int(origin)),"-b",("add" if enable else "remove")+",fullscreen"],
+               check=True, timeout=4)
+        wait(lambda:("_NET_WM_STATE_FULLSCREEN" in observe("xprop","-id",origin,"_NET_WM_STATE")) == enable,
+             "external fullscreen state")
+        settle(.85)
+    fullscreen(True)
+    normal_key()
+    fullscreen(False)
+    start_picker()
+    xd("key","Escape")
+    finish_picker()
+    assert keys == ["F1"]
+    stored(b"1",b"1")
+    log_step("F10-08 fullscreen F1 at source, normal F1 resumed after fullscreen, choices retained")
+
+
 def reserve_f1():
     # Own exactly one unmapped chord on the disposable Xvfb before FlyPin
     # starts. Closing the X connection releases the conflict atomically.
@@ -434,29 +517,35 @@ def repeat_launch():
         handle = visible_window(title).split()[0]
         assert int(xd("getwindowpid",handle)) == proc.pid, ("wrong window owner",title)
 
-    forward()
-    only_resident("FlyPin")
-    screenshot("already-running")
-    source = out/"中文 单图.png"
-    rgb = (82,213,105)
-    Image.new("RGB",(204,122),rgb).save(source)
-    forward("--pin-file",source)
-    only_resident("FlyPin 贴图")
-    assert not visible_window("FlyPin"), "launch notice survived handoff"
-    pin = screenshot("image-pin")
-    assert sum(pixel == rgb for pixel in pin.getdata()) == 204*122, "forwarded image differs"
-    log_step("F10-02 same resident",proc.pid,"received plain launch notice, then 204x122 image pin")
+    if scenario == "repeat-launch":
+        forward()
+        only_resident("FlyPin")
+        screenshot("already-running")
+        source = out/"中文 单图.png"
+        rgb = (82,213,105)
+        Image.new("RGB",(204,122),rgb).save(source)
+        forward("--pin-file",source)
+        only_resident("FlyPin 贴图")
+        assert not visible_window("FlyPin"), "launch notice survived handoff"
+        pin = screenshot("image-pin")
+        assert sum(pixel == rgb for pixel in pin.getdata()) == 204*122, "forwarded image differs"
+        log_step("F10-02 same resident",proc.pid,"received plain launch notice, then 204x122 image pin")
     forward("--capture-custom")
     only_resident("自定义截图")
     screenshot("delay")
+    target = str(int(visible_window("自定义截图").split()[0],16))
+    log_step("F10-02 delay owner",proc.pid,"target",target,"active",xd("getactivewindow"))
+    wait(lambda:xd("getactivewindow") == target,"forwarded delay has focus")
     xd("key","Escape")
     wait(lambda:not visible_window("自定义截图"),"delay cancelled")
     xd("windowactivate",origin)
     start_picker()
     xd("key","Escape")
     finish_picker()
-    assert len(set(registered)) == 1 and visible_window("FlyPin 贴图")
-    log_step("F10-02 forwarded delay, no save, one tray item and single F1 release, pin retained")
+    assert len(set(registered)) == 1
+    if scenario == "repeat-launch":
+        assert visible_window("FlyPin 贴图")
+    log_step("F10-02 forwarded delay, no save, one tray item and single F1 release")
 
 
 def tray_escape():
@@ -512,6 +601,8 @@ def cursor_steps():
     source = screenshot("source")
     assert source.getpixel((x,y)) == (102,114,227)
     for key, dx, dy in (("w",0,-1), ("a",-1,0), ("s",0,1), ("d",1,0)):
+        if scenario == "cursor-125-right" and key != "d":
+            continue
         start_picker()
         xd("mousemove", x-35, y-20, "sleep", ".1", "mousemove", x, y)
         settle(.16)
@@ -532,7 +623,8 @@ def cursor_steps():
         rect = ImageChops.difference(before.crop(box), lens.crop(box)).getbbox()
         assert rect and all(abs(n-113*scale) <= 4 for n in (rect[2]-rect[0],rect[3]-rect[1])), (scale, rect)
         color = source.getpixel(actual)
-        assert lens.getpixel((px+round(74*scale), py-round(65*scale))) == color, (key, color)
+        center = lens.getpixel((px+round(74*scale), py-round(65*scale)))
+        assert center == color, (key,"lens",center,"source",color)
         text = copy_color("c", "#%02X%02X%02X" % color)
         log_step("F01-14", scale, key, "magnifier", rect, "pixel and clipboard", text)
 
@@ -706,10 +798,10 @@ try:
             if scenario in picker_scenarios:
                 stage = scenario
                 test = {"tray-escape":tray_escape, "color-copy":color_copy,
-                        "cursor-125":cursor_steps, "cursor-200":cursor_steps,
+                        "cursor-125":cursor_steps, "cursor-200":cursor_steps, "cursor-125-right":cursor_steps,
                         "frozen-pointer":frozen_pointer, "alt-guides":alt_guides,
                         "startup-conflict":startup_conflict, "legacy-conflict":startup_conflict,
-                        "repeat-launch":repeat_launch,
+                        "repeat-launch":repeat_launch, "repeat-delay":repeat_launch, "tray-switches":tray_switches,
                         "refresh-source":refresh_source}[scenario]
                 test()
                 log_step("PASS")
