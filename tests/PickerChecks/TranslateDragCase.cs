@@ -1,5 +1,7 @@
 #if CLASSIC_NATIVE
 using System.Net;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -41,7 +43,8 @@ public partial class SaveWindow
 
     internal async Task CheckTranslateDrag(IClassicDesktopStyleApplicationLifetime app)
     {
-        ProfileTestDesktop.Require();
+        var platform=ProfileTestDesktop.RequireProfileDesktop();
+        if (platform=="wayland") throw new IOException("Use the Wayland compositor driver");
         if (app.MainWindow!=this || !workbench || IsVisible || canReactivate || capturing || tray!=null ||
             registered.Count!=0 || pins.Count!=0 || source!=null || testCaptureSource!=null ||
             testCaptureOutput!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
@@ -62,6 +65,11 @@ public partial class SaveWindow
             await InkUndoCase.Until(()=>button.IsEffectivelyVisible && button.IsEffectivelyEnabled &&
                 button.Bounds.Width>0 && button.Bounds.Height>0,"visible "+button.Tag,token);
             var at=button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2));
+            if (!OperatingSystem.IsWindows())
+            {
+                await TranslationInput.Act(window,at,false,token);
+                return;
+            }
             var origin=window.PointToScreen(default);
             int point=(at.X-origin.X) | ((at.Y-origin.Y)<<16);
             RegionPicker.ReleasePost(window,0x200,0,point);
@@ -110,7 +118,7 @@ public partial class SaveWindow
                 Check(!window.IsVisible && !IsVisible && !completion.IsCompleted && handler.Ready.Task.IsCompleted &&
                     handler.Requests==1 && pins.Count==0 && progress.Topmost &&
                     app.Windows.Where(w=>w.IsVisible && w.Opacity>0).SequenceEqual([progress]),
-                    $"F08-01 {route} one HWND click on 翻译 submits the selected pixels in French with only progress visible");
+                    $"F08-01 {route} one native click on 翻译 submits the selected pixels in French with only progress visible");
                 if (route=="cancel")
                 {
                     var stop=progress.GetVisualDescendants().OfType<Button>().Single(b=>AutomationProperties.GetName(b)=="取消翻译");
@@ -173,6 +181,19 @@ internal sealed partial class PinWindow
             SnapshotSize==selection.Size && TestMoveRequest==null,
             $"F08-01 draggable translated content starts at selection {selection} actual={start} scale={scale}");
         int cx=(int)Math.Round(size.Width*scale/2),cy=(int)Math.Round(size.Height*scale/2);
+        if (!OperatingSystem.IsWindows())
+        {
+            var center=new PixelPoint(origin.X+cx,origin.Y+cy);
+            await TranslationInput.Act(this,center,true,token);
+            var moved=this.PointToScreen(default);
+            // The compositor may start tracking after its drag threshold.
+            Check(moved.X-origin.X is >=48 and <=74 && moved.Y-origin.Y is >=28 and <=44 &&
+                ClientSize==size && zoom==initialZoom && Topmost && IsVisible && !locked,
+                $"F08-01 native translated pin drag 72x42, {origin} -> {moved}, size retained");
+            await Task.Delay(210,token);
+            Check(this.PointToScreen(default)==moved,"F08-01 translated pin stable after native release");
+            return;
+        }
         async Task Send(uint command,int button,int x=0,int y=0)
         {
             RegionPicker.ReleasePost(this,command,button,(cx+x)|((cy+y)<<16));
@@ -203,6 +224,77 @@ internal sealed partial class PinWindow
         await Send(0x202,0,52,12);
         Check(locked && this.PointToScreen(default)==target && resizing==null && ClientSize==size &&
             IsVisible && Topmost,"F08-01 locked translated card rejects native drag");
+    }
+}
+// Only enabled in a transient, hosted Mac or private Xvfb desktop. The
+// native drag can start a nested AppKit loop, so finish it on a worker.
+internal static class TranslationInput
+{
+    private const string CG="/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+    [StructLayout(LayoutKind.Sequential)] private struct PointD { public double X,Y; }
+    [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source,uint type,PointD at,uint button);
+    [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint e,uint field,long value);
+    [DllImport(CG)] private static extern void CGEventPost(uint tap,nint e);
+    [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
+    private static extern void CFRelease(nint e);
+
+    internal static async Task Act(Window window,PixelPoint start,bool drag,CancellationToken token)
+    {
+        if (OperatingSystem.IsWindows() || DesktopCapture.UsesPortal || !window.IsVisible ||
+            !new PixelRect(window.PointToScreen(default),PixelSize.FromSize(window.ClientSize,window.RenderScaling)).Contains(start))
+            throw new IOException("Expected a point in the hosted window");
+        var scale=window.RenderScaling;
+        if (OperatingSystem.IsMacOS())
+        {
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" || scale!=1 ||
+                window.Screens.All.Count!=1)
+                throw new IOException("Expected a single 1x hosted Mac display");
+            await Task.Run(() => {
+                var at=new PointD { X=start.X,Y=start.Y };
+                void Post(uint kind)
+                {
+                    var ev=CGEventCreateMouseEvent(0,kind,at,0);
+                    if (ev==0) throw new IOException("CGEvent unavailable");
+                    try
+                    {
+                        if (kind!=5) CGEventSetIntegerValueField(ev,1,1);
+                        CGEventPost(0,ev);
+                    }
+                    finally { CFRelease(ev); }
+                }
+                Post(5);
+                Thread.Sleep(115);
+                Post(1);
+                try
+                {
+                    Thread.Sleep(150);
+                    if (drag) for (int i=1;i<=6;i++)
+                    {
+                        at.X=start.X+12*i;
+                        at.Y=start.Y+7*i;
+                        Post(6);
+                        Thread.Sleep(70);
+                    }
+                }
+                finally { Post(2); }
+            },token);
+        }
+        else
+        {
+            SaveWindow.RequirePinXvfb();
+            var process=new ProcessStartInfo("/usr/bin/xdotool"){UseShellExecute=false,
+                ArgumentList={"mousemove",start.X.ToString(),start.Y.ToString(),"sleep","0.12","mousedown","1","sleep","0.15"}};
+            if (drag) for(int i=1;i<=6;i++)
+                foreach (var arg in new[]{"mousemove",(start.X+12*i).ToString(),(start.Y+7*i).ToString(),"sleep","0.07"})
+                    process.ArgumentList.Add(arg);
+            process.ArgumentList.Add("mouseup");
+            process.ArgumentList.Add("1");
+            using var tool=Process.Start(process) ?? throw new IOException("Missing XTEST");
+            await tool.WaitForExitAsync(token);
+            if (tool.ExitCode!=0) throw new IOException("XTEST failed");
+        }
+        await Task.Delay(155,token);
     }
 }
 #endif

@@ -142,6 +142,19 @@ public partial class SaveWindow
                 Evidence.Check(!chat.IsVisible && IsVisible && Kept(),"F10-04 question X leaves original image and floating pin editable");
                 return;
             }
+            if (wayland)
+            {
+                // Mapping a toplevel and receiving keyboard focus are
+                // separate events. Wait for the question to actually own
+                // focus before using the SNI item to return to the editor.
+                chat.Activated+=(_,_)=>Console.WriteLine("focus question");
+                chat.Closed+=(_,_)=>Console.WriteLine("focus question closed");
+                Activated+=(_,_)=>Console.WriteLine("focus workbench");
+                Deactivated+=(_,_)=>Console.WriteLine("focus workbench lost");
+                await Until(()=>chat.IsActive && !IsActive,"question acquired focus");
+                File.WriteAllText(Marker("focus-menu"),"打开工作台");
+                await Until(()=>IsActive && !chat.IsActive && chat.IsVisible,"workbench reclaimed focus from question");
+            }
             await CaptionClose(this,"workbench");
             await Until(()=>!IsVisible,"caption close to tray");
             Evidence.Check(Kept() && chat.IsVisible && chat.Draft.Text=="待追问内容" &&

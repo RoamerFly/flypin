@@ -71,7 +71,8 @@ def exercise(case,out,win,outer):
                 return
             assert case=="exit",method
             if method=="Close":
-                assert active==(sender,path) and len(offered)==6 and "exit-menu" in steps, (active,sender,path)
+                assert active==(sender,path) and len(offered)==6, (active,sender,path)
+                assert "exit-menu" in steps,("session closed before tray exit",steps)
                 offered.clear()
                 active = None
                 events.append("Close")
@@ -119,7 +120,7 @@ def exercise(case,out,win,outer):
 
     steps = []
     expected = {"dialogs":["close-save","close-question"],"optout":["close-workbench"],
-                "exit":["close-workbench","open-menu","exit-menu"]}[case]
+                "exit":["focus-menu","close-workbench","open-menu","exit-menu"]}[case]
     assert "DISPLAY" not in os.environ
     app = sp.Popen(["./FlyPin.Save",work])
     try:
@@ -143,7 +144,7 @@ def exercise(case,out,win,outer):
                                env=outer,timeout=4,check=True)
                     else:
                         assert len(offered)==6 and len(clients)==1 and active, (events,offered)
-                        command("打开工作台" if step=="open-menu" else "退出 FlyPin")
+                        command("退出 FlyPin" if step=="exit-menu" else "打开工作台")
             time.sleep(.015)
         for filename in ("checks.txt","error.txt"):
             source = work/filename
@@ -218,7 +219,7 @@ def run(binary,cases):
             if code:
                 failed.append(case)
                 lines = (out/"seat.log").read_text(errors="replace").splitlines()
-                reasons = [s for s in lines if "Exception" in s or "Error:" in s or s.startswith("events ")]
+                reasons = [s for s in lines if "Exception" in s or "Error:" in s or s.startswith(("events ","focus "))]
                 print(f"::error title=Wayland residence::{case} {code} "+" / ".join(reasons+lines[-3:])[:1050])
             else:
                 checks = (out/"checks.txt").read_text(encoding="utf-8").splitlines()

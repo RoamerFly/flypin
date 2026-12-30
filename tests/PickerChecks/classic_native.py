@@ -131,6 +131,7 @@ groups_43 = {
     **{"states-" + case: ("toolbar-states", case) for case in ("day","night","history","nested","masked")},
 }
 groups_44 = {
+    **{"translate-"+mode: ("translate-drag",mode) for mode in ("move","cancel")},
     "legacy-horizontal": ("question-media","legacy-horizontal"),
     "plain-key": ("question-media","plain-key"),
     "plain-click": ("question-media","plain-click"),
@@ -304,6 +305,8 @@ for case in suites:
     peak = next((item for item in report if "export_peak_bytes=" in item), "")
     if case in ("capture-retake","capture-quick","capture-quick-output"):
         peak = " / ".join(s for s in report if s.startswith(("decoded ", "F09-17 H264", "F09-17 cancel","F09-11 old take")))
+    if case in ("translate-move","translate-cancel"):
+        peak = " / ".join(s for s in report if "F08-01" in s)
     if case == "legacy-horizontal":
         peak = " / ".join(s for s in report if "F01-29 legacy horizontal" in s)
     if case.startswith("residence-"):
