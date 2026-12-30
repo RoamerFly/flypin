@@ -40,7 +40,7 @@ QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-c
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
-RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink",*REUSE_SCENARIOS)
+RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
@@ -112,6 +112,8 @@ def run_cases():
             if name in RECORD_SCENARIOS:
                 import wayland_record_input as recorder
                 recorder.prepare(binary,app,env)
+            if name=="record-monitor":
+                env["FLYPIN_WAYLAND_MONITOR"] = "1"
             if name in REUSE_SCENARIOS:
                 env["FLYPIN_WAYLAND_REUSE"] = "1"
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
@@ -122,7 +124,7 @@ def run_cases():
             # for every descendant to close its copy of a pipe.
             with (out/"seat.log").open("wb") as output:
                 try:
-                    timeout = 105 if name=="record-ink" or name in REUSE_SCENARIOS or compositor_for(name)=="gnome" else 65
+                    timeout = 105 if name in ("record-ink","record-monitor") or name in REUSE_SCENARIOS or compositor_for(name)=="gnome" else 65
                     code = sp.run(command, env=env, cwd=app, timeout=timeout, stdout=output, stderr=sp.STDOUT).returncode
                 except sp.TimeoutExpired:
                     code = f"timeout after {timeout}s"

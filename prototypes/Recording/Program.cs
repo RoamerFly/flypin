@@ -240,6 +240,9 @@ async Task Drain(Process p)
             int count = int.Parse(line[6..]);
             windowsLayout?.Progress(count);
             Volatile.Write(ref latestFrame,count);
+#if FLYPIN_WINDOWS_ENCODER_EXIT
+            WindowsEncoderExit.OnProgress(p,count);
+#endif
         }
 }
 var temporary = new List<string>();

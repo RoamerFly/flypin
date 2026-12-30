@@ -29,7 +29,7 @@ def rect(hwnd):
     return bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top
 
 
-def verify(ffmpeg, movie, width, height, layout=None):
+def verify(ffmpeg, movie, width, height, interruption=None):
     # Keep raw pixels in memory. Only aggregate metrics leave this runner.
     result=sp.run([str(ffmpeg),"-nostdin","-hide_banner","-protocol_whitelist","file","-i",str(movie),
                    "-map","0:v:0","-an","-frames:v","128","-fps_mode","passthrough",
@@ -56,20 +56,21 @@ def verify(ffmpeg, movie, width, height, layout=None):
         if not order or order[-1]!=phase:
             order.append(phase)
         counts[phase]+=1
-    case="F09-15" if layout else "F09-09"
+    case="F09-15" if interruption else "F09-09"
     note(f"{case} H264 {width}x{height} frames={n} first/paused/second={counts} "
          f"checked {n*width*height} pixels, max RGB error={worst}")
-    if layout:
-        require(counts[0]==layout.first_frames and not layout.session.exists(),
+    if interruption:
+        require(counts[0]==interruption.first_frames and not interruption.session.exists(),
                 "First segment changed at export or session not released")
-    if layout and not layout.resume:
-        require(order==[0] and counts[0]>=6, "Unexpected extra frames after layout loss")
+    if interruption and not interruption.resume:
+        require(order==[0] and counts[0]>=6, "Unexpected extra frames after interruption")
     else:
         require(order==[0,2] and min(counts[0],counts[2])>=6, "Missing or unordered real segments")
 
 
-def run(mode,layout=None):
-    case="F09-15" if layout else "F09-09"
+def run(mode,interruption=None):
+    layout=mode in ("layout-stop","layout-resume")
+    case="F09-15" if interruption else "F09-09"
     full=mode=="full"
     narrow=mode=="narrow"
     compact=full or narrow
@@ -319,8 +320,8 @@ def run(mode,layout=None):
         since=len(events())
         tap(dialog,position(choices[0]),arm=True)
         bar,buttons=state(False,since,1)
-        if layout:
-            buttons=layout.interrupt(app,bar,guard,paint)
+        if interruption:
+            buttons=interruption.interrupt(app,bar,guard,paint)
         else:
             since=len(events())
             pause(bar,buttons)
@@ -329,14 +330,14 @@ def run(mode,layout=None):
             paint(1)
             settle(.38,guard)
             paint(2)
-        if not layout or layout.resume:
+        if not interruption or interruption.resume:
             since=len(events())
             tap(bar,position(buttons[0]))
             same,buttons=state(False,since,2)
             require(same==bar,"Resume replaced HWND")
             settle(.55,guard)
-            if layout:
-                layout.check_resumed()
+            if interruption:
+                interruption.check_resumed()
         if compact:
             since=len(events())
             pause(bar,buttons)
@@ -346,7 +347,7 @@ def run(mode,layout=None):
         wait(lambda: row("editing")==["opened"],"actual video editor",20)
         wait(lambda: row("complete")==["saved","f8=False"] and row("export")==["True"],"export",35)
         require(not row("failure") and list(output.iterdir())==[movie],"Unexpected editor failure or output")
-        verify(app/"env/bin/ffmpeg.exe",movie,width,height,layout)
+        verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
         if layout:
             require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
             note("F09-15 observed one interrupted segment remux, no ordinary-pause remux")

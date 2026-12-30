@@ -14,7 +14,8 @@ public partial class SaveWindow
     static SaveWindow()
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full" or "narrow" or "layout-stop" or "layout-resume") ||
+        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full" or "narrow" or
+            "layout-stop" or "layout-resume" or "encoder-stop" or "encoder-resume") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));

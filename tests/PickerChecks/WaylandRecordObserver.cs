@@ -26,7 +26,9 @@ internal sealed partial class RegionPicker
         if (picker == null)
         {
             Log($"other-window {window.GetType().Name} {window.Title}");
-            if (window is RecordingInkBoard || window.Title=="FlyPin · 快速 MP4")
+            if (window.Title=="FlyPin · 快速 MP4" && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR")=="1")
+                _ = ObserveSharedMonitor(window);
+            else if (window is RecordingInkBoard || window.Title=="FlyPin · 快速 MP4")
                 _ = ObserveSharedInk(window);
             return;
         }
@@ -111,6 +113,46 @@ internal sealed partial class RegionPicker
         catch (Exception e) { Log($"workbench error {e.Message}"); }
     }
 
+    private static readonly HashSet<Window> MonitorControllers = [];
+    private static async Task ObserveSharedMonitor(Window window)
+    {
+        if (!MonitorControllers.Add(window)) return;
+        try
+        {
+            if (MonitorControllers.Count!=1) throw new IOException("Controller replaced");
+            bool closed=false;
+            window.Closed+=(_,_)=>closed=true;
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: SaveWindow owner })
+                throw new IOException("Missing recording owner");
+            int resumed=0,paused=0;
+            while (!closed)
+            {
+                await Task.Delay(75);
+                if (closed) break;
+                var controls=window.GetVisualDescendants().OfType<Control>().ToArray();
+                string state=controls.OfType<TextBlock>().FirstOrDefault(b=>b.Name=="recordingStatus")?.Text ?? "";
+                if (!window.IsVisible && owner.PauseSharedScreen!=null && state.StartsWith("录制中") && resumed==paused)
+                    Log($"monitor hidden {++resumed} {state}");
+                if (resumed!=paused+1 || !window.IsVisible || owner.PauseSharedScreen!=null || !state.StartsWith("已暂停"))
+                    continue;
+                var buttons=controls.OfType<Button>().Where(b=>b.IsEffectivelyVisible && b.IsEffectivelyEnabled).ToArray();
+                if (window.ClientSize!=new Size(446,192) || !window.Topmost) throw new IOException($"Controller {window.ClientSize}");
+                foreach (var (id,title) in new[] { ("pause","继续"),("save","停止并保存") })
+                {
+                    var b=buttons.Single(c=>c.Name==id && c.Content as string==title);
+                    var at=b.TranslatePoint(new Point(b.Bounds.Width/2,b.Bounds.Height/2),window)!.Value;
+                    Log($"monitor action {id} {Math.Round(at.X)} {Math.Round(at.Y)}");
+                }
+                await Task.Delay(180);
+                using var image=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
+                image.Render(window);
+                image.Save(Path.Combine(AppContext.BaseDirectory,"ink-bar.png"),new PngBitmapEncoderOptions());
+                Log($"monitor paused {++paused} {state}");
+            }
+        }
+        catch(Exception e) { Log("monitor error "+e.Message); }
+    }
+
     private static async Task ObserveSharedInk(Window window)
     {
         bool board = window is RecordingInkBoard;
@@ -183,6 +225,8 @@ internal sealed partial class RegionPicker
             }
             var point = cancel.TranslatePoint(new Point(cancel.Bounds.Width/2,cancel.Bounds.Height/2),dialog)
                 ?? throw new IOException("Detached cancel");
+            if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR")=="1")
+                Log("monitor hint "+Field<TextBlock>("deviceNotice").Text);
             bool defaults = dialog.Source==0 && dialog.Camera==null && dialog.Corner==0 && !dialog.Clicks &&
                 dialog.FastPath==null && !Field<ComboBox>("cameraDevice").IsVisible &&
                 !Field<ComboBox>("cameraCorner").IsEnabled &&

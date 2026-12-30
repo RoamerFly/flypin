@@ -461,8 +461,7 @@ internal static class RecordingToolbar
             if (state == "PAUSED" && OperatingSystem.IsWindows() && reply == "NO_STABLE_SCREEN")
             {
                 await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
-                if (clock.SealedCount == 0) RecordingDraft.Cleanup(session,ink.Timeline,repaired);
-                throw new IOException("屏幕布局已变化，本段没有可确认的画面，请重新选择录屏区域。");
+                throw new IOException("屏幕布局已变化，本段没有可确认的画面。原始片段已保留，恢复后请核对画面。");
             }
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);

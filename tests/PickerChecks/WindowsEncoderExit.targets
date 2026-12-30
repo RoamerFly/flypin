@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)WindowsRecordBar.targets" />
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Recording'">
+    <DefineConstants>$(DefineConstants);FLYPIN_WINDOWS_ENCODER_EXIT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Recording'">
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsEncoderExit.cs" />
+  </ItemGroup>
+</Project>
