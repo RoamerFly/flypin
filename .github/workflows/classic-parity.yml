@@ -601,18 +601,9 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
           - rid: osx-arm64
-            runner: macos-26
+            runner: macos-15
             package: false
-            mac: "ask-session ask-restart ask-compat ask-denied"
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: "ask-session ask-restart ask-compat ask-denied"
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: false
-            x11: 'delay-cancel delay-direct ask-session ask-restart ask-compat ask-denied'
-            wayland: 'ask-session ask-restart ask-compat ask-denied'
+            mac: "delay-cancel delay-direct delay-staged delay-negative"
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

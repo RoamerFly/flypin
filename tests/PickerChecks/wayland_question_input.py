@@ -199,10 +199,12 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         return "F08-12 visible above active WebKit, chat wheel retained: "+details[-1]
 
     def check_clipboard(i):
-        if window.is_active():
+        # Weston may deactivate the selector before it restores the page.
+        # Query the current selection only from the actual focused client.
+        wait(lambda:page_active() or chat_active(),"restored clipboard owner")
+        if page_active():
             assert clip.wait_for_text()==marker
         else:
-            wait(chat_active,"chat owns clipboard focus")
             Path("read-clipboard-"+str(i)).touch(exist_ok=False)
             wait(lambda:any(s.startswith(f"clipboard {i} ") for s in lines()),"read clipboard")
             assert f"clipboard {i} True" in lines()
