@@ -175,7 +175,7 @@ def startup(origin, back, source_events):
     return wait(stable, "registered tray, no visible FlyPin windows and stable initial source focus", 12)
 
 
-def open_picker(origin, trace, slot):
+def open_picker(origin, trace, slot, sw, sh):
     def address():
         require(winforms(slot.hwnd) and not u.IsWindowVisible(ptr(slot.hwnd)),
                 "WinForms callback disappeared or changed owner")
@@ -190,23 +190,49 @@ def open_picker(origin, trace, slot):
         step("tray-click")
         trace("before tray click")
         require(win.stage(None), "Unexpected WinForms window before the tray click")
-        tray.click(point, pid(u.GetShellWindow()), icon=True)
+        _, explorer = tray.tray_host(point)
+        tray.click(point, explorer, icon=True)
     finally:
         tray.address = previous
-    step("picker-activation")
+    step("picker-visible")
     trace("after tray click")
 
-    def activated():
+    def visible():
         trace("waiting for picker")
-        return win.stage(PICKER)
+        host = selector(sw, sh)
+        if host and permitted_foreground(host, explorer) and u.WindowFromPoint(w.POINT(x, y)) == host:
+            return host
 
-    return wait(activated, "foreground WinForms picker after a single tray click", 14)
+    host = wait(visible, "sole full-screen WinForms picker over the confirmed Explorer tray", 14)
+    # FullscreenCapture.cs sets WS_EX_NOACTIVATE only for a passive
+    # selector. Explorer retaining foreground alone does not imply this.
+    passive = bool(u.GetWindowLongW(ptr(host), -20) & 0x08000000)
+    note(f"X101 selector WS_EX_NOACTIVATE={passive} initiallyActive={u.GetForegroundWindow() == host}")
+    return host, explorer
 
 
 def bounds(hwnd):
     box = w.RECT()
     if u.GetWindowRect(ptr(hwnd), c.byref(box)):
         return box.left, box.top, box.right - box.left, box.bottom - box.top
+
+
+def selector(sw, sh):
+    views = win.visible()
+    if len(views) != 1 or views[0][1] != PICKER:
+        return None
+    host = views[0][0]
+    client, origin = w.RECT(), w.POINT()
+    if (winforms(host) and u.IsWindowEnabled(ptr(host)) and u.GetWindowLongW(ptr(host), -20) & 8
+            and bounds(host) == (0, 0, sw, sh) and u.GetClientRect(ptr(host), c.byref(client))
+            and (client.left, client.top, client.right, client.bottom) == (0, 0, sw, sh)
+            and u.ClientToScreen(ptr(host), c.byref(origin)) and (origin.x, origin.y) == (0, 0)):
+        return host
+
+
+def permitted_foreground(host, explorer):
+    fg = u.GetForegroundWindow()
+    return fg == host or (explorer and pid(fg) == explorer == pid(u.GetShellWindow()))
 
 
 def toolbar(host):
@@ -248,28 +274,44 @@ def selection_pixels(host):
         u.ReleaseDC(ptr(host), ptr(dc))
 
 
-def select(host, sw, sh, before):
+def select(host, explorer, sw, sh, before, trace):
+    def guard(px, py, check_cursor=True):
+        win.desktop()
+        cursor = w.POINT()
+        require(selector(sw, sh) == host and permitted_foreground(host, explorer)
+                and (not check_cursor or u.GetCursorPos(c.byref(cursor)) and (cursor.x, cursor.y) == (px, py))
+                and u.WindowFromPoint(w.POINT(px, py)) == host,
+                "Pointer, foreground or picker identity changed during drag")
+
+    def move(px, py):
+        guard(px, py, check_cursor=False)
+        u.mouse_event(0x8001, ((px*2+1)*32768)//sw, ((py*2+1)*32768)//sh, 0, 0)
+        settle(.055)
+        guard(px, py)
+
     step("selection-drag")
     settle(.3)
-    require(win.stage(PICKER) == host and winforms(host) and bounds(host) == (0, 0, sw, sh)
-            and u.GetWindowLongW(ptr(host), -20) & 8 and not toolbar(host),
-            "Expected an empty topmost WinForms selector covering the display")
-    tray.move(host, sw, sh, x, y)
-    win.focus(host)
-    require(u.WindowFromPoint(w.POINT(x, y)) == host and not u.GetAsyncKeyState(1) & 0x8000,
-            "Picker no longer owns the drag point or left button already down")
+    require(not toolbar(host) and not u.GetAsyncKeyState(1) & 0x8000, "Unexpected toolbar or left button down")
+    move(x, y)
+    trace("before picker down")
+    guard(x, y)
     u.mouse_event(2, 0, 0, 0, 0)
     try:
         settle(.1)
+        trace("after picker down")
+        note(f"X101 picker activeAfterDown={u.GetForegroundWindow() == host}")
+        guard(x, y)
         require(u.GetAsyncKeyState(1) & 0x8000, "Missing left button press")
         for i in range(1, 13):
-            tray.move(host, sw, sh, x + width*i//12, y + height*i//12)
+            move(x + width*i//12, y + height*i//12)
     finally:
         u.mouse_event(4, 0, 0, 0, 0)
+    trace("after picker up")
     step("selection-toolbar")
     wait(lambda: toolbar(host), "WinForms selection panel with 18 default buttons")
     settle(.25)
-    require(win.stage(PICKER) == host and toolbar(host) and u.GetClipboardSequenceNumber() == before,
+    trace("retained picker")
+    require(selector(sw, sh) == host and toolbar(host) and u.GetClipboardSequenceNumber() == before,
             "Mouse-up must retain this selector and toolbar without copying")
     step("selection-colors")
     selection_pixels(host)
@@ -279,8 +321,10 @@ def select(host, sw, sh, before):
 def measure(origin, back, host, before, trace, source_events):
     step("picker-Esc")
     trace("before tray Esc")
-    require(win.stage(PICKER) == host and winforms(host) and not u.GetAsyncKeyState(0x1b) & 0x8000,
-            "Picker lost focus or Esc already held")
+    if win.stage(PICKER) != host:
+        note(f"X101 picker inactive after drag EscSent=0 clipboardChanged={u.GetClipboardSequenceNumber() != before}")
+        raise RuntimeError("Picker did not take foreground after drag, refusing keyboard input")
+    require(winforms(host) and not u.GetAsyncKeyState(0x1b) & 0x8000, "Picker identity changed or Esc already held")
     require("deactivated" in source_events and "blur" in source_events,
             "Source never relinquished foreground and keyboard focus")
     win.press(host, 0x1b)
@@ -352,9 +396,9 @@ def scenario(origin, back, sw, sh, route, source_events):
         settle(.25)
         tray.topmost_fixture(origin, back, sw, sh)
         require(win.stage(None) and not source_events, "Unstable source before tray measurement")
-        host = open_picker(origin, trace, slot)
+        host, explorer = open_picker(origin, trace, slot, sw, sh)
         trace("selector")
-        select(host, sw, sh, before)
+        select(host, explorer, sw, sh, before, trace)
         measure(origin, back, host, before, trace, source_events)
     finally:
         note("X101 source events=" + (",".join(source_events) or "none"))
