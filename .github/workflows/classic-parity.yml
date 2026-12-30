@@ -268,7 +268,7 @@ jobs:
           retention-days: 7
   wayland-input:
     if: contains(github.event.head_commit.message, '[wayland-input]')
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v6
@@ -280,14 +280,12 @@ jobs:
       - name: Prepare a nested Wayland compositor and a GTK application
         run: |
           sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6
-          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
-      - name: Separate hover and pointer delivery on a supervised Weston seat
-        if: always() && !cancelled()
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk mutter dbus-x11 libgl1-mesa-dri libxtst6
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets"
+      - name: Measure keyboard and pointer focus on separate GTK fullscreen and maximized windows
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          FLYPIN_THROUGH_COMPOSITOR: weston
-        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" through-leave through-click
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen focus-maximized
       - uses: actions/upload-artifact@v6
         if: always()
         with:

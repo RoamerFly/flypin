@@ -5,6 +5,9 @@ frame, and the tray host uses StatusNotifierItem. This does not test grants
 from a real user's desktop or claim access to an actual display.
 Pass FLYPIN_THROUGH_COMPOSITOR=mutter to run pass-through on nested Mutter.
 Weston pass-through uses a separate supervisor for the three native processes.
+focus-fullscreen and focus-maximized use the WaylandInputObserver test build.
+Only the private GTK window's own F1 release triggers the test portal, which
+returns an actual Xvfb frame of the nested desktop. No system key grab is used.
 """
 import io
 import os
@@ -19,14 +22,17 @@ import time
 
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
 THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
+FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized")
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
-             "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS)
+             "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
 
 
 def compositor_for(name):
+    if name in FOCUS_SCENARIOS:
+        return "mutter"
     if name not in THROUGH_SCENARIOS:
         return "weston"
     backend = os.getenv("FLYPIN_THROUGH_COMPOSITOR","weston")
@@ -65,6 +71,8 @@ def run_cases():
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
                         "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE", "XDG_CURRENT_DESKTOP", "SWAYSOCK"):
                 env.pop(key, None)
+            if name in FOCUS_SCENARIOS:
+                env["FLYPIN_WAYLAND_OBSERVE"] = "1"
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
@@ -256,6 +264,75 @@ def set_uri_clipboard(files):
     return supply,cleared,responses
 
 
+def bind_focus_portal(bus, root, origin):
+    # The fixture can see key events in its own active GTK window only.
+    # FlyPin must request and bind its normal portal session before F1.
+    from gi.repository import Gio, GLib, Gdk
+    V = GLib.Variant
+    iface = "org.freedesktop.portal.GlobalShortcuts"
+    node = Gio.DBusNodeInfo.new_for_xml(f"""<node>
+      <interface name="{iface}">
+        <method name="CreateSession">
+          <arg type="a{{sv}}" direction="in"/><arg type="o" direction="out"/>
+        </method>
+        <method name="BindShortcuts">
+          <arg type="o" direction="in"/><arg type="a(sa{{sv}})" direction="in"/>
+          <arg type="s" direction="in"/><arg type="a{{sv}}" direction="in"/>
+          <arg type="o" direction="out"/>
+        </method>
+      </interface>
+      <interface name="org.freedesktop.portal.Session"><method name="Close"/></interface>
+    </node>""")
+    client = session = None
+    actions = []
+
+    def receive(conn,sender,path,interface,method,args,reply):
+        nonlocal client,session
+        try:
+            if method=="Close":
+                assert client==sender and session==path
+                actions.append(method)
+                reply.return_value(V("()",()))
+                return
+            prefix = sender[1:].replace(".","_")+"/"
+            values = args.unpack()
+            options = values[-1]
+            request = root+"/request/"+prefix+options["handle_token"]
+            if method=="CreateSession":
+                assert not actions
+                client = sender
+                session = root+"/session/"+prefix+options["session_handle_token"]
+                conn.register_object(session,node.interfaces[1],receive)
+                result = {"session_handle":V("s",session)}
+            else:
+                handle,offered,_,_ = values
+                assert method=="BindShortcuts" and client==sender and session==handle
+                capture = dict(offered)["capture"]
+                assert capture["preferred_trigger"]=="F1", capture
+                result = {"shortcuts":V("a(sa{sv})",[("capture",{
+                    "description":V("s",capture["description"]), "trigger_description":V("s","F1")})])}
+            actions.append(method)
+            reply.return_value(V("(o)",(request,)))
+            conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",V("(ua{sv})",(0,result)))
+        except Exception as error:
+            actions.append(repr(error))
+            reply.return_dbus_error("org.freedesktop.portal.Error.InvalidArgument",str(error))
+
+    def release(widget,event):
+        if event.keyval==Gdk.KEY_F1 and widget.is_active() and "BindShortcuts" in actions:
+            actions.append("F1")
+            bus.emit_signal(client,root,iface,"Activated",
+                            V("(osta{sv})",(session,"capture",GLib.get_monotonic_time()//1000,{})))
+        return False
+
+    bus.register_object(root,node.interfaces[0],receive)
+    origin.connect("key-release-event",release)
+    data = Path("env/data")
+    data.mkdir(parents=True,exist_ok=True)
+    (data/"wayland-shortcuts-on-start").write_bytes(b"1")
+    return actions
+
+
 def exercise(name, out, host, win):
     import gi
     gi.require_version("Gdk", "3.0")
@@ -322,6 +399,7 @@ def exercise(name, out, host, win):
         return bus.call_sync(dest,path,interface,method,args,None,0,4000,None).unpack()
 
     def receive(conn, sender, obj, interface, method, args, reply):
+        nonlocal reference
         if method == "RegisterStatusNotifierItem":
             item, = args.unpack()
             registrations.append((sender,item) if item.startswith("/") else (item,"/StatusNotifierItem"))
@@ -329,6 +407,9 @@ def exercise(name, out, host, win):
             return
         _, opts = args.unpack()
         requested.append(opts["interactive"])
+        if name in FOCUS_SCENARIOS:
+            reference = snap("source-"+str(len(requested)))
+            reference.save(image_file)
         request = root+"/request/"+sender[1:].replace(".","_")+"/"+opts["handle_token"]
         reply.return_value(V("(o)", (request,)))
         conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",
@@ -350,6 +431,40 @@ def exercise(name, out, host, win):
     origin.connect("key-press-event",lambda _,e: events.append(Gdk.keyval_name(e.keyval)))
     clicks = []
     backdrop = (25,49,80)
+    if name in FOCUS_SCENARIOS:
+        actions = bind_focus_portal(bus,root,origin)
+        full = name=="focus-fullscreen"
+        focus_changes,wheels,released = [],[],[]
+        origin.connect("notify::is-active",lambda widget,_: focus_changes.append(widget.is_active()))
+        origin.connect("key-release-event",lambda _,e: released.append(Gdk.keyval_name(e.keyval)))
+        panel = Gtk.EventBox()
+        content = Gtk.Fixed()
+        panel.add(content)
+        origin.add(panel)
+        def paint(widget,color):
+            css = Gtk.CssProvider()
+            css.load_from_data(("* { background-color: "+color+"; }").encode())
+            widget.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        paint(panel,"#384a62")
+        for xx,yy,color in ((310,205,"#17c778"),(815,290,"#f7cb4b")):
+            block = Gtk.EventBox()
+            block.set_size_request(185,154)
+            paint(block,color)
+            content.put(block,xx,yy)
+        def scroll(_,event):
+            if event.direction==Gdk.ScrollDirection.DOWN:
+                wheels.append(-1)
+            elif event.direction==Gdk.ScrollDirection.UP:
+                wheels.append(1)
+            return True
+        panel.add_events(Gdk.EventMask.SCROLL_MASK)
+        panel.connect("scroll-event",scroll)
+        if full:
+            origin.set_decorated(False)
+            origin.fullscreen()
+        else:
+            origin.set_titlebar(Gtk.HeaderBar(title="FlyPin GTK document",show_close_button=True))
+            origin.maximize()
     if name in THROUGH_SCENARIOS:
         # Every click is sent to the nested compositor, never directly to
         # either client. The receiver reports its own surface coordinates.
@@ -439,6 +554,102 @@ def exercise(name, out, host, win):
             for p in ((367,297),(640,245),(925,442)):
                 assert frame.getpixel(p) == reference.getpixel(p), (p,frame.getpixel(p))
             assert frame.getpixel((1180,315)) != SOURCE, "missing shade"
+
+    def picker_events():
+        path = Path("wayland-input.txt")
+        if not path.is_file():
+            return []
+        text = path.read_text(encoding="utf-8")
+        (out/path.name).write_text(text,encoding="utf-8")
+        return text.splitlines()
+
+    def check_focus():
+        def geometry():
+            state = origin.get_window().get_state()
+            return (bool(state & Gdk.WindowState.FULLSCREEN),bool(state & Gdk.WindowState.MAXIMIZED),
+                    panel.get_allocated_width(),panel.get_allocated_height())
+        def source_ready():
+            fullscreen,maximized,width,height = geometry()
+            return origin.is_active() and width==1600 and (
+                fullscreen and height==1000 if full else not fullscreen and maximized and 850<height<1000)
+        def wheel():
+            xd("mousemove",x+635,y+300)
+            settle(.18)
+            xd("click",5)
+            settle(.25)
+        wait(lambda:len(actions)>=2,"private GlobalShortcuts session")
+        assert actions==["CreateSession","BindShortcuts"], actions
+        wait(source_ready,"GTK fullscreen/maximized client geometry")
+        print(f"{name} GTK geometry={geometry()} private F1 and Screenshot portals")
+        assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+        for step,command in enumerate(("Escape","Return"),1):
+            wait(source_ready,"source active before F1")
+            xd("mousemove",x+1380,y+830)
+            settle(.25)
+            events.clear()
+            released.clear()
+            wheels.clear()
+            focus_changes.clear()
+            start = len(picker_events())
+            def observed():
+                return picker_events()[start:]
+            key("F1")
+            wait(lambda:len(requested)==step and any(line.startswith("open ") for line in observed()),
+                 "source F1 -> private shortcuts portal -> screenshot -> native picker",14)
+            settle(.9)
+            assert requested==[True]*step and actions==["CreateSession","BindShortcuts"]+["F1"]*step, actions
+            assert events==released==["F1"] and not wheels, (events,released,wheels)
+            assert any(line.startswith("open Avalonia.Wayland ") for line in observed()), observed()
+            passive = "open Avalonia.Wayland passive=True" in observed()
+            assert origin.is_active()==passive, (observed(),focus_changes)
+            assert reference.getpixel((367,297))==(23,199,120) and reference.getpixel((925,442))==(247,203,75), (
+                "missing real GTK source colours",reference.getpixel((367,297)),reference.getpixel((925,442)))
+            snap(f"picker-{step}")
+            for op in (("mousemove",x+250,y+170),("mousedown",1),("mousemove",x+670,y+330),
+                       ("mousemove",x+1090,y+500),("mouseup",1)):
+                xd(*op)
+                settle(.18)
+            wait(lambda:"toolbar 250,170,840,330" in observed(),"840x330 selection and toolbar")
+            settle(.38)
+            frame = snap(f"drag-{step}")
+            lights = sum(min(p)>185 for p in frame.crop((426,517,1082,540)).getdata())
+            assert lights>5000 and frame.getpixel((1180,315))!=reference.getpixel((1180,315)), lights
+            for point in ((367,297),(640,245),(925,442)):
+                assert frame.getpixel(point)==reference.getpixel(point), (point,frame.getpixel(point))
+            assert observed().count("press")==observed().count("release")==1, observed()
+            wheel()
+            key("F6")
+            assert not wheels and observed().count("wheel -1")==1, (observed(),wheels)
+            assert events==released==(["F1","F6"] if passive else ["F1"]), (events,released)
+            assert observed().count("key F6")==int(not passive) and origin.is_active()==passive, observed()
+            print(f"::notice title=wayland {name} selection {step}::840x330 toolbar={lights} "
+                  f"passive={passive} GTK active={origin.is_active()} GTK focus changes={focus_changes} "
+                  f"wheel=picker F6={'source' if passive else 'picker'}")
+            key(command)
+            wait(lambda:"closed" in observed() and source_ready(),"picker closed and GTK restored")
+            settle(.28)
+            assert events==released==(["F1","F6"] if passive else ["F1"]), (events,released)
+            if step==1:
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available(), "Esc changed clipboard"
+            else:
+                pixels = clip.wait_for_image()
+                assert pixels, "GTK did not receive Enter clipboard"
+                result = Image.open(io.BytesIO(pixels.save_to_bufferv("png",[],[])[1])).convert("RGB")
+                result.save(out/"received.png")
+                assert result.size==(840,330) and result.tobytes()==reference.crop(BOX).tobytes(), result.size
+            events.clear()
+            released.clear()
+            wheel()
+            for item in ("F6","Escape","Return"):
+                key(item)
+            assert events==released==["F6","Escape","Return"] and wheels==[-1] and source_ready(), (
+                events,released,wheels,geometry())
+            print(f"::notice title=wayland {name} restored {step}::{command} "
+                  f"{'clipboard untouched' if step==1 else '277200 exact RGB pixels'} "
+                  f"GTK focus changes={focus_changes} wheel={wheels} keys={events} press/release")
+            snap(f"restored-{step}")
+        assert len(registrations)==1 and requested==[True,True]
+        return f"F01-36 {name} GTK(full,max,w,h)={geometry()} private portal F1 x2, Esc and Enter, GTK restored"
 
     def check_pin():
         import json
@@ -880,6 +1091,11 @@ def exercise(name, out, host, win):
         mark(f"tray verified pid={expected_pid}")
         settle(.7)
         assert origin.is_active() and not requested
+        if name in FOCUS_SCENARIOS:
+            detail = check_focus()
+            (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
+            print(f"::notice title=wayland {name}::MEASURED {detail}")
+            return
         if name in PIN_SCENARIOS or name in THROUGH_SCENARIOS:
             detail = check_pin() if name in PIN_SCENARIOS else check_through()
             assert not requested and len(registrations)==1
@@ -932,6 +1148,11 @@ def exercise(name, out, host, win):
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
         failure = snap("failure")
+        if name in FOCUS_SCENARIOS:
+            print(f"::notice title=wayland {name} failure::portal={actions} requests={requested} "
+                  f"GTK={origin.is_active()} state={origin.get_window().get_state()} "
+                  f"client={panel.get_allocated_width(),panel.get_allocated_height()} changes={focus_changes} "
+                  f"keys={events}/{released} wheels={wheels} picker={picker_events()[-18:]}")
         if name in ("alt-guides","alt-export"):
             archives = len(list(Path("env/data/history").glob("*.flypin")))
             print(f"::notice title=wayland Alt failure::archives={archives} selector={failure.getpixel((367,297))} GTK={origin.is_active()}")
