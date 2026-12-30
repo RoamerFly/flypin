@@ -3,6 +3,7 @@
 Only the two private null sinks and remapped sources below are loaded. The
 non-default source returns under a new index and label, with the same ID.
 The x11-loss mode captures a real Xvfb surface instead of generated frames.
+The paused-loss mode manually pauses before unplug and tries Continue twice.
 """
 from contextlib import ExitStack
 from pathlib import Path
@@ -33,7 +34,7 @@ def levels(samples,frames):
     return peaks
 
 
-def verify_loss(movie,samples,frames,segments):
+def verify_loss(movie,samples,frames,segments,manual=False):
     before,after=segments
     assert min(segments)>=12 and frames==before+after,(segments,frames)
     video=sp.check_output(["ffmpeg","-v","error","-nostdin","-protocol_whitelist","file","-i",movie,
@@ -63,10 +64,14 @@ def verify_loss(movie,samples,frames,segments):
             f"800Hz max {max(unwanted)} at {unwanted.index(max(unwanted))*400}, "
             f"1200Hz segments {tails}, active {left}/{right}, {len(unwanted)} overlapping windows")
     assert max(unwanted)<300 and min(left[0],right[0])>=1000,report
+    if manual:
+        # Removal was wholly inside the pause. Both active clips must
+        # retain the selected tone across all complete interior frames.
+        assert min(pair[0] for pair in tails)>=1000,report
     return report
 
 
-def decode(movie,segments=None):
+def decode(movie,segments=None,manual=False):
     streams=json.loads(sp.check_output(["ffprobe","-v","error","-show_streams","-of","json",movie],
                                        timeout=6))["streams"]
     assert len(streams)==2,"expected a single video and a single audio track"
@@ -80,14 +85,42 @@ def decode(movie,segments=None):
     samples=array.array("h",pcm)
     assert abs(len(samples)-4000*frames)<2400,(len(samples),frames)
     if segments:
-        return verify_loss(movie,samples,frames,segments)
+        return verify_loss(movie,samples,frames,segments,manual)
     peaks=levels(samples,frames)
     report=f"{frames} frames, 48 kHz {len(samples)} samples, per-frame 800/1200 Hz min-max {peaks}"
     assert peaks[0][1]<300 and peaks[1][0]>=1000,report
     return report
 
 
-def seat(stack,out,loss,x11,output):
+def watch_sealed(stack,clip):
+    # Watch the private session and its parent. A final listing alone cannot
+    # distinguish no recording from a substitute clip created and deleted.
+    import ctypes as ct
+    import struct
+    libc=ct.CDLL(None,use_errno=True)
+    fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+    assert fd>=0,ct.get_errno()
+    stack.callback(os.close,fd)
+    for folder in (clip.parent,clip.parent.parent):
+        assert libc.inotify_add_watch(fd,os.fsencode(folder),0x100|0x80|0x400|0x800)>=0,ct.get_errno()
+
+    def verify():
+        while True:
+            try:
+                data=os.read(fd,16384)
+            except BlockingIOError:
+                return
+            at=0
+            while at<len(data):
+                _,mask,_,length=struct.unpack_from("iIII",data,at)
+                name=data[at+16:at+16+length].rstrip(b"\0")
+                assert not (mask & (0x4000|0x8000|0x400|0x800)),("session watch lost",mask)
+                assert not name.endswith(b".mkv") and not name.startswith(b".FlyPin-"),"new clip or session during failed retry"
+                at+=16+length
+    return verify
+
+
+def seat(stack,out,loss,x11,output,manual):
     default_source="tone800.monitor" if output else "flypin_default"
     selected_source="tone1200.monitor" if output else "flypin_selected"
     kind="output monitor" if output else "microphone"
@@ -198,7 +231,7 @@ def seat(stack,out,loss,x11,output):
         raw.write_bytes(wave.tobytes()*hz*60)
         players.append(play(hz))
     time.sleep(.7)
-    mode="x11-loss" if x11 else "output-loss" if output else "loss"
+    mode="x11-loss" if x11 else "output-loss" if output else "paused-loss" if manual else "loss"
     app=launch("app","./FlyPin.Save",*([mode] if loss else []))
     wait(Path("selected").is_file,"select named "+kind,18)
     if loss:
@@ -212,6 +245,14 @@ def seat(stack,out,loss,x11,output):
         assert len(list(Path("env/temp").glob(".FlyPin-*/pending-*.part.mkv")))==1,"no active clip"
     else:
         assert not routes(),"premature capture"
+    if manual:
+        Path("request-pause").touch()
+        wait(lambda:Path("manual-paused").is_file() and Path("manual-paused").stat().st_size>0,"user Pause before unplug")
+        clip,=Path("env/temp").glob(".FlyPin-*/clip-*.mkv")
+        assert clip.name==Path("manual-paused").read_text() and not list(clip.parent.glob("*.part.mkv"))
+        assert not routes() and sources()==initial,"selected microphone not cleanly released on Pause"
+        unchanged=watch_sealed(stack,clip)
+        witness_before=guard.stat().st_size//2
     if output:
         assert playback()==sorted(s[2] for s in initial.values()),"incorrect playback routes"
         # Stop only the 1200 Hz writer before unplug, so the server cannot
@@ -230,27 +271,32 @@ def seat(stack,out,loss,x11,output):
     if loss:
         seen=[]
         def paused():
-            if Path("paused").is_file():
+            if Path("paused").is_file() and Path("paused").stat().st_size>0:
                 return True
             path=routes()
             if not seen or seen[-1]!=path:
                 seen.append(path)
             return False
-        wait(paused,"automatic pause after "+kind+" loss")
+        wait(paused,"Continue refused after unplug" if manual else "automatic pause after "+kind+" loss")
         elapsed=round((time.monotonic()-detached)*1000)
         assert not routes() and witness.poll() is None,"audio stream did not release"
         first=Path("paused").read_text()
         assert len(list(Path("env/temp").glob(".FlyPin-*/"+first)))==1,"missing retained first clip"
         assert not list(Path("env/temp").glob(".FlyPin-*/*.part.mkv")),"unsealed first clip"
+        if manual:
+            assert first==clip.name and not any(seen),("substitute route during retry",seen)
+            unchanged()
     else:
         wait(Path("rejected").is_file,"reject missing mic")
         assert not routes() and not list(Path("env/temp").glob(".FlyPin-*")),"recorded with substitute"
-    if output:
+    if output or manual:
         time.sleep(.4)
         witness_absent=guard.stat().st_size//2
-        assert witness_absent>=witness_before+12000,"default monitor stalled at removal"
-        assert sources()=={default_source:initial[default_source]} and playback()==[initial[default_source][2]]
-        assert not routes(),"unexpected recording while sink absent"
+        assert witness_absent>=witness_before+12000,"default source stalled at removal"
+        assert sources()=={default_source:initial[default_source]}
+        if output:
+            assert playback()==[initial[default_source][2]]
+        assert not routes(),"unexpected recording while selected source absent"
     assert endpoint("FlyPin-A1200")!=selected
     restored=sources()
     assert restored[default_source]==initial[default_source] and restored[selected_source][1]=="FlyPin-A1200"
@@ -265,7 +311,11 @@ def seat(stack,out,loss,x11,output):
         print(f"::notice title=Wayland F09-15 sinks::tone1200 sink index {initial[selected_source][2]} to "
               f"{restored[selected_source][2]}, monitor {old} to {new}, default sink {initial[default_source][2]} "
               f"monitor {initial[default_source][0]}, no capture before explicit resume.")
-    if loss:
+    if manual:
+        print(f"::notice title=Wayland F09-15 paused::User Pause before unplug, then Continue rejected. "
+              f"Selected input unavailable, Continue and Stop still enabled. Retained {first}, "
+              f"route samples {seen}, same named endpoint {old} to {new}, default {initial[default_source][0]}.")
+    elif loss:
         print(f"::notice title={platform} F09-15 unplug::Auto-paused with {kind} loss notice in {elapsed} ms, "
               f"Continue and Stop available, {first} sealed. Named source {old} to {new}, "
               f"default index {initial[default_source][0]}, route samples after unplug {seen}.")
@@ -273,6 +323,11 @@ def seat(stack,out,loss,x11,output):
         print(f"::notice title=Wayland F09-07 unplug::Two virtual mics. Start rejected with disconnect notice, "
               f"same options, no recording. Same endpoint ID reloaded, Pulse index {old} to {new}.")
     Path("restored").touch()
+    if manual:
+        wait(Path("retry-ready").is_file,"same toolbar stays paused after reconnect")
+        assert not routes() and sources()==restored,"unexpected automatic retry"
+        unchanged()
+        Path("retry-now").touch()
     wait(Path("recording").is_file,"explicit start and "+kind+" stream",18)
     assert routes()==[new],routes()
 
@@ -297,20 +352,21 @@ def seat(stack,out,loss,x11,output):
     assert len(samples)>=24000,("default source samples",len(samples))
     control=levels(samples,len(samples)//4000)
     assert control[0][1]>=1000 and control[1][1]<300,("default route not distinct",control)
-    if output:
+    if output or manual:
         windows=[samples[witness_before-12000:witness_before],samples[witness_before:witness_absent],
                  samples[-16000:-4000]]
         evidence=[levels(block,len(block)//4000) for block in windows]
         assert all(primary[0]>=1000 and other[1]<300 for primary,other in evidence),("default playback interrupted",evidence)
-        assert playback()==sorted(s[2] for s in restored.values()),"resumed playback moved"
-        print(f"::notice title=Wayland F09-15 default output::Before, absent, after 800/1200 Hz controls {evidence}")
+        if output:
+            assert playback()==sorted(s[2] for s in restored.values()),"resumed playback moved"
+        print(f"::notice title=Wayland F09-15 default {kind}::Before, absent, after 800/1200 Hz controls {evidence}")
     assert sources()==restored and routes()==[new],"active "+kind+" route changed"
     Path("verified").touch()
     code=app.wait(timeout=24)
     if Path("named.mp4").is_file():
         movie=shutil.copy2("named.mp4",out/"named.mp4")
         segments=tuple(map(int,Path("segments.txt").read_text().split())) if loss else None
-        report=decode(movie,segments)
+        report=decode(movie,segments,manual)
         print(f"::notice title={platform} "+("F09-15" if loss else "F09-07")+" MP4::"+report)
     else:
         raise AssertionError(("no MP4",code))
@@ -320,7 +376,8 @@ def seat(stack,out,loss,x11,output):
     if loss:
         assert all(index==old for route in seen for index in route),("stream moved after unplug",seen)
         frames="Xvfb 1600x1000 local x11grab, 320x128 actual crop" if x11 else "synthetic frames"
-        text=(f"Live unplug, same paused controller, first clip hash unchanged, explicit Continue with same ID, "
+        event="Paused unplug, Continue rejected without creating any new MKV or session" if manual else "Live unplug"
+        text=(f"{event}, same paused controller, first clip hash unchanged, explicit Continue with same ID, "
               f"two sealed clips, default 800 Hz control {control[0]}, {report}. "
               f"Routed UI controls, private virtual {kind} and {frames}.")
     else:
@@ -331,8 +388,8 @@ def seat(stack,out,loss,x11,output):
     print(f"::notice title={platform} "+("F09-15" if loss else "F09-07")+" reconnect::"+text)
 
 
-def supervise(binary,loss,x11,output):
-    name="x11-audio-loss" if x11 else "output-loss" if output else "audio-loss" if loss else "audio-reconnect"
+def supervise(binary,loss,x11,output,manual):
+    name="x11-audio-loss" if x11 else "output-loss" if output else "paused-loss" if manual else "audio-loss" if loss else "audio-reconnect"
     out=Path.cwd()/"artifacts/parity/wayland-input"/name
     out.mkdir(parents=True)
     worker=binary.parent.parent/"FlyPin.Recording/release"
@@ -358,7 +415,7 @@ def supervise(binary,loss,x11,output):
             auth.touch(mode=0o600,exist_ok=False)
             command=["xvfb-run","-a","-f",auth,"-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",*command,"x11-loss"]
         elif loss:
-            command.append("output-loss" if output else "loss")
+            command.append("output-loss" if output else "paused-loss" if manual else "loss")
         try:
             sp.run(command,
                    cwd=app,env=env,check=True,timeout=80)
@@ -374,15 +431,16 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
     x11=sys.argv[-1]=="x11-loss"
     output=sys.argv[-1]=="output-loss"
-    loss=x11 or output or sys.argv[-1]=="loss"
+    manual=sys.argv[-1]=="paused-loss"
+    loss=x11 or output or manual or sys.argv[-1]=="loss"
     try:
         if len(sys.argv)==2+int(loss):
-            supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11,output)
+            supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11,output,manual)
         else:
             assert len(sys.argv)==3+int(loss) and sys.argv[1]=="--seat"
             out=Path(sys.argv[2])
             with ExitStack() as stack:
-                seat(stack,out,loss,x11,output)
+                seat(stack,out,loss,x11,output,manual)
     except Exception as error:
         detail=""
         if sys.argv[1]=="--seat":

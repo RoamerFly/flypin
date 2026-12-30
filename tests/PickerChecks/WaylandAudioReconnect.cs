@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output;
+    private static bool loss,x11,output,manual;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -36,7 +36,8 @@ internal sealed class WaylandAudioReconnect : Application
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         x11=args is ["x11-loss"];
         output=args is ["output-loss"];
-        loss=x11 || output || args is ["loss"];
+        manual=args is ["paused-loss"];
+        loss=x11 || output || manual || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
@@ -72,7 +73,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -112,7 +113,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output)
+        Window? page,bool output,bool manual)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -248,39 +249,70 @@ public partial class SaveWindow
         }
         if (loss)
         {
-            Step("detach during recording");
-            File.WriteAllText("selected","");
-            await Wait(()=>File.Exists("removed"));
             string Status()=>bar.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus").Text ?? "";
             Button Command(string name)=>bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name==name);
             bool HasCommand(string name,string label)=>Command(name) is { IsEffectivelyVisible:true, IsEffectivelyEnabled:true }
                 && Command(name).Content as string==label;
-            const string paused="音频设备中断 · 重连后点继续，也可停止并剪辑";
+            string paused=manual?"所选音源不可用 · 重连后点继续，也可停止并剪辑":"音频设备中断 · 重连后点继续，也可停止并剪辑";
+            Step(manual?"request manual pause before removal":"detach during recording");
+            File.WriteAllText("selected","");
+            if (manual)
+            {
+                await Wait(()=>File.Exists("request-pause"));
+                Check(Controller()==bar && Recording() && HasCommand("pause","暂停"),"not recording before pause");
+                Step("manually pause and preserve first clip");
+                Click(Command("pause"));
+                await Wait(()=>Status().StartsWith("已暂停") && HasCommand("pause","继续"));
+                video.Phase=1;
+                first=SealedClips(1).Single();
+                digest=Hash(first);
+                File.WriteAllText("manual-paused",Path.GetFileName(first));
+            }
+            await Wait(()=>File.Exists("removed"));
+            if (manual)
+            {
+                Check(Controller()==bar && Status().StartsWith("已暂停") && HasCommand("pause","继续") &&
+                    HasCommand("stop","停止并剪辑") && SealedClips(1).Single()==first && Hash(first!)==digest,
+                    "first clip or manual pause lost before failed resume");
+                Step("Continue with the selected microphone absent");
+                Click(Command("pause"));
+            }
             string? previous=null;
             await Wait(()=>
             {
                 var current=Status();
-                if (previous!=current) Step("await automatic pause, current "+(previous=current));
+                if (previous!=current) Step((manual?"unavailable on Continue, current ":"await automatic pause, current ")+(previous=current));
+                if (manual && Recording()) throw new IOException("recording resumed while selected microphone was absent");
                 return current==paused && HasCommand("pause","继续");
             });
-            video.Phase=1;
-            if (page!=null) page.Background=Brushes.Magenta;
-            first=SealedClips(1).Single();
-            digest=Hash(first);
+            if (!manual)
+            {
+                video.Phase=1;
+                if (page!=null) page.Background=Brushes.Magenta;
+                first=SealedClips(1).Single();
+                digest=Hash(first);
+            }
             void CheckPaused()
             {
                 Check(Controller()==bar && Status()==paused && HasCommand("pause","继续") && HasCommand("stop","停止并剪辑") &&
                     bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
-                        b.Content as string==(output?"系统声断开":"麦克风断开") && b.Classes.Contains("audioWarning")) &&
-                    Visible<RecordingOptions>()==null && SealedClips(1).Single()==first && Hash(first)==digest,
+                        b.Content as string==(manual?"音源不可用":output?"系统声断开":"麦克风断开") && b.Classes.Contains("audioWarning") &&
+                        (!manual || ToolTip.GetTip(b) as string==paused)) &&
+                    Visible<RecordingOptions>()==null && SealedClips(1).Single()==first && Hash(first!)==digest,
                     "did not retain paused toolbar and original take "+Status());
             }
             CheckPaused();
-            Step("verify automatic pause and frozen first clip");
+            Step(manual?"verify failed retry and preserved clip":"verify automatic pause and frozen first clip");
             File.WriteAllText("paused",Path.GetFileName(first));
             await Wait(()=>File.Exists("restored"));
             await Task.Delay(600,token);
             CheckPaused();
+            if (manual)
+            {
+                File.WriteAllText("retry-ready","");
+                await Wait(()=>File.Exists("retry-now"));
+                CheckPaused();
+            }
             await VerifyDesktop(SKColors.Magenta);
             Step("explicit resume with retained ID");
             video.Phase=2;
@@ -296,7 +328,7 @@ public partial class SaveWindow
             await Wait(()=>Recording() && (x11 || Volatile.Read(ref video.Reads)>=reads+3));
             await VerifyDesktop(SKColors.Lime);
             Check(Controller()==bar && HasCommand("pause","暂停") && !bar.GetVisualDescendants().OfType<Button>()
-                .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")) && Hash(first)==digest,
+                .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")) && Hash(first!)==digest,
                 "lost first clip, controller or selected audio during resume");
         }
         Step("inspect active capture route");
