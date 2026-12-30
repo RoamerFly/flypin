@@ -173,6 +173,10 @@ def trace(origin, back, sequence):
                 return "cover"
             if pid(hwnd) == process.pid:
                 return "FlyPin." + app.get(hwnd, "hidden")
+            if pid(hwnd) == pid(u.GetShellWindow()):
+                return "Explorer"
+            if pid(hwnd) == os.getpid():
+                return "fixture.other"
             return "external"
 
         point = w.POINT()
@@ -223,6 +227,14 @@ class WindowClass(c.Structure):
                 ("menu", w.LPCWSTR), ("name", w.LPCWSTR)]
 
 
+# A normal framed document must participate in the system activation order.
+# Keep its client origin at (32,32) so the same pixel oracle applies.
+def document_rect(sw, sh):
+    box = w.RECT(32, 32, sw-32, sh-32)
+    require(u.AdjustWindowRectEx(c.byref(box), 0x00CF0000, False, 0x40000), "Cannot size test document")
+    return box.left, box.top, box.right-box.left, box.bottom-box.top
+
+
 # Two opaque test windows cover the screen. The foreground one is inset to
 # exercise the normal desktop path instead of fullscreen passive commands.
 def windows(sw, sh, command):
@@ -254,9 +266,12 @@ def windows(sw, sh, command):
     def create(offset):
         # The backdrop is not an alternative activation target when the picker
         # closes. Only the inset source may take focus in this test process.
-        style = 8 if offset else 8 | 0x08000000 | 0x80  # TOPMOST / NOACTIVATE / TOOLWINDOW
-        hwnd = u.CreateWindowExW(style, cls.name, "FlyPin synthetic " + ("target" if offset else "cover"), 0x80000000,
-                                 offset, offset, sw-2*offset, sh-2*offset, None, None, cls.instance, None)
+        framed = command in ("tray-fresh", "tray-legacy", "handoff")
+        style = (0x40000 if offset else 0x08000000 | 0x80) if framed else (
+            8 if offset else 8 | 0x08000000 | 0x80)
+        bounds = document_rect(sw, sh) if framed and offset else (offset, offset, sw-2*offset, sh-2*offset)
+        hwnd = u.CreateWindowExW(style, cls.name, "FlyPin synthetic " + ("target" if offset else "cover"),
+                                 0x00CF0000 if framed and offset else 0x80000000, *bounds, None, None, cls.instance, None)
         require(hwnd, "SCREEN UNAVAILABLE: fixture creation failed")
         u.ShowWindow(ptr(hwnd), 5 if offset else 4)
         u.UpdateWindow(ptr(hwnd))
@@ -272,6 +287,9 @@ def windows(sw, sh, command):
             u.mouse_event(2, 0, 0, 0, 0)
             u.mouse_event(4, 0, 0, 0, 0)
         wait(lambda: u.GetForegroundWindow() == origin, "SCREEN UNAVAILABLE: fixture cannot take focus")
+        client = w.POINT()
+        require(u.ClientToScreen(ptr(origin), c.byref(client)) and (client.x, client.y) == (32, 32),
+                "Unexpected document client origin")
         settle(.35)
         scenario(origin, back, sw, sh, command)
     finally:

@@ -38,6 +38,7 @@ public partial class SaveWindow
                 image.GetPixel(600,240) == SKColors.White, "F01-25 ScreenCaptureKit sampled the isolated source only");
             int frames = 0;
             var region = new PixelRect(x + 140, y + 100, 520, 240);
+            string initial = MacPointer.FixtureFocus(pid), closing = "none", afterClose = "none";
             Window? Selector() => app.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "选择截图区域");
             testCaptureSource = (area, token) =>
             {
@@ -66,6 +67,8 @@ public partial class SaveWindow
                         $"visible={Selector()?.IsVisible} active={Selector()?.IsActive} source={MacPointer.SourceIsFront(pid, number)}");
                 }
                 var window = Selector()!;
+                window.Closing += (_, e) => { if (!e.Cancel) closing = MacPointer.FixtureFocus(pid); };
+                window.Closed += (_, _) => afterClose = MacPointer.FixtureFocus(pid);
                 var picker = window.GetVisualDescendants().OfType<RegionPicker>().Single();
                 await picker.MacDeliver(window, region, name, stop);
                 await InkUndoCase.Until(() => !capturing && !window.IsVisible, "Native copy did not finish", stop);
@@ -95,6 +98,7 @@ public partial class SaveWindow
             }
             finally
             {
+                Console.WriteLine($"::notice title=Mac focus {name}::start={initial} closing={closing} closed={afterClose} final={MacPointer.FixtureFocus(pid)}");
                 pendingSelection?.Cancel();
                 Selector()?.Close();
                 testCaptureSource = null;
@@ -190,6 +194,14 @@ internal static partial class MacPointer
 
     private static int FrontPid() => GetInteger(Send(Send(objc_getClass("NSWorkspace"),
         sel_registerName("sharedWorkspace")), sel_registerName("frontmostApplication")), sel_registerName("processIdentifier"));
+
+    internal static string FixtureFocus(int source)
+    {
+        int pid = FrontPid();
+        string foreground = pid <= 0 ? "none" : pid == source || pid == Environment.ProcessId ? "test" : "other";
+        var app = Send(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+        return $"{foreground}(source={pid == source},active={pid == Environment.ProcessId},key={Send(app, sel_registerName("keyWindow")) != 0})";
+    }
 
     internal static bool SourceIsFront(int pid, int window) => pid > 0 && window > 0 && FrontPid() == pid &&
         VisibleWindows().TryGetValue((uint)window, out var owner) && owner.Pid == pid && owner.W == 800 && owner.H == 480;

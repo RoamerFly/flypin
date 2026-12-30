@@ -676,7 +676,8 @@ internal sealed partial class RegionPicker : Decorator
         ReviewAnchor? confirmation = null, Action<RegionAction>? action = null, string? mediaPrompt = null,
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
-        WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null)
+        WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
+        MacPointer.SelectionFocus? macFocus = null)
     {
         if (mediaPrompt != null && initial == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -1042,6 +1043,7 @@ internal sealed partial class RegionPicker : Decorator
         // return target as a normal capture. BeforeShow never activates it,
         // and Restore only acts if the picker owned focus when it closed.
         sourceFocus?.BeforeShow(host);
+        if (!keepFocus) macFocus?.BeforeShow(host);
         host.Show();
         bool AcceptsCommands() => picker.passive && !picker.reviewingText &&
             picker.textEntry == null && !revoked.IsCancellationRequested;

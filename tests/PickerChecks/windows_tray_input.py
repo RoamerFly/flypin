@@ -739,9 +739,13 @@ def release(host, sw, sh, before, text):
     return layout
 
 
-def cancel(host, origin, before):
+def cancel(host, origin, before, trace=None):
     press(host, 0x1b)
-    wait(lambda: stage(None) and u.GetForegroundWindow() == origin, "one Esc returns to the original source")
+    def returned():
+        if trace:
+            trace("after tray Esc")
+        return stage(None) and u.GetForegroundWindow() == origin
+    wait(returned, "one Esc returns to the original source")
     settle(.3)
     require(stage(None) and u.GetClipboardSequenceNumber() == before and u.GetForegroundWindow() == origin,
             "Esc changed clipboard, lost focus or showed a document")
@@ -754,18 +758,23 @@ def tray_actions(origin, back, sw, sh, route, before):
     area = w.RECT()
     require(u.SystemParametersInfoW(48, 0, c.byref(area), 0) and area.left == area.top == 0
             and area.right == sw and y + height + 32 < area.bottom < sh, "Expected a bottom taskbar")
+    trace = win.trace(origin, back, before)
     for window, pad in ((back, 0), (origin, 32)):
-        require(u.SetWindowPos(ptr(window), None, pad, pad, sw-2*pad, area.bottom-2*pad, 0x14),
+        bounds = win.document_rect(sw, area.bottom) if pad and u.GetWindowLongW(ptr(window), -20) & 0x40000 else (
+            pad, pad, sw-2*pad, area.bottom-2*pad)
+        require(u.SetWindowPos(ptr(window), None, *bounds, 0x14),
                 "Cannot uncover taskbar")
     settle(.25)
     focus(origin)
     point = check_icon(origin)
+    trace("before tray click")
     require(stage(None), "FlyPin opened a window before the click")
     start = len(events())
     click(point, pid(u.GetShellWindow()), icon=True)
+    trace("after tray click")
     host = selector(start)
     release(host, sw, sh, before, route == "legacy")
-    cancel(host, origin, before)
+    cancel(host, origin, before, trace)
     note(f"PASS F10-05 {route} actual tray click, retained toolbar and one Esc restored source")
     note(f"PASS F10-01 {route} cold start and clickable tray without showing an editor")
     if route != "fresh":

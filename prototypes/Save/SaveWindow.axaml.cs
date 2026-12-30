@@ -715,6 +715,8 @@ public partial class SaveWindow : Window
         var sourceFocus = (!restore || keepSource) && workbenchCapture && !delayed &&
             (attachment == null || questions is { IsVisible: true })
             ? WindowsSelectionFocus.Remember() : null;
+        using var macFocus = OperatingSystem.IsMacOS() && !restore && workbenchCapture && !delayed &&
+            !copyOnly && attachment == null ? MacPointer.SelectionFocus.Remember() : null;
         SKBitmap? refreshedFrame = null;
         SelectionDelivery? delivery = null;
         capturing = true;
@@ -803,7 +805,7 @@ public partial class SaveWindow : Window
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
-                    isRecording: () => selectedAction == RegionAction.Record)
+                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
@@ -822,6 +824,8 @@ public partial class SaveWindow : Window
                 }
                 if (!exitAfterSelection && !quick && selectedAction is null or RegionAction.Copy)
                     sourceFocus?.Restore();
+                if (!exitAfterSelection && !quick && region.HasValue && selectedAction is null or RegionAction.Copy)
+                    macFocus?.Restore();
                 if (region is PixelRect mediaBox && selectedAction is RegionAction media &&
                     RegionToolbarSettings.RequiresMedia(media))
                 {
