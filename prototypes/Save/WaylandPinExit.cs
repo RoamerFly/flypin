@@ -10,7 +10,7 @@ namespace FlyPin.Desktop;
 
 internal sealed partial class PinWindow
 {
-    private Popup? portalExit;
+    private Popup? portalExit, portalExitAction;
 
     // Keep the pin's input region empty. A separate non-modal popup sits
     // against its upper edge, or below it if the compositor flips the popup.
@@ -29,29 +29,45 @@ internal sealed partial class PinWindow
                 PopupPositionerConstraintAdjustment.SlideX,
             IsLightDismissEnabled = false, Focusable = false, Child = done
         };
-        portalExit = popup;
-        // Resizing a mapped xdg popup can paint a larger button while the
-        // compositor still hit-tests only the original strip. Remap with
-        // its final size so the edge anchor and input geometry agree. Keep
-        // the collapsed surface small so it cannot block the area above it.
-        void Resize(bool expand)
-        {
-            int height = expand ? 34 : 10;
-            if (!popup.IsOpen || done.Height == height) return;
-            Dispatcher.UIThread.Post(() => {
-                if (popup != portalExit || !popup.IsOpen || done.Height == height ||
-                    done.IsPointerOver != expand) return;
-                popup.IsOpen = false;
-                done.Content = expand ? "退出鼠标穿透" : handle;
-                done.Height = height;
-                RefreshPortalExit();
-            },DispatcherPriority.Background);
-        }
-        done.PointerEntered += (_,_) => Resize(true);
-        done.PointerExited += (_,_) => Resize(false);
-        done.Click += (_,_) => {
-            if (popup == portalExit && !IsHitTestVisible) ExitPassThrough();
+        // Keep the strip mapped while the pointer is stationary over it.
+        // Replacing it on enter can lose the matching leave on Mutter. A
+        // second surface covers only the additional 24 pixels, so it cannot
+        // intercept input above the strip while folded.
+        var action = new Button { Width = 156, MinHeight = 0, Height = 24, Focusable = false,
+            Padding = new(0), HorizontalContentAlignment = HorizontalAlignment.Center, Content = "退出鼠标穿透" };
+        var extension = new Popup {
+            PlacementTarget = done, Placement = PlacementMode.TopEdgeAlignedLeft,
+            PlacementConstraintAdjustment = popup.PlacementConstraintAdjustment,
+            IsLightDismissEnabled = false, Focusable = false, Child = action
         };
+        portalExit = popup;
+        portalExitAction = extension;
+
+        done.PointerEntered += (_,_) =>
+        {
+            Dispatcher.UIThread.Post(() => {
+                if (popup != portalExit || !popup.IsOpen || !done.IsPointerOver || extension.IsOpen) return;
+                try { extension.IsOpen = true; }
+                catch (Exception error) { System.Diagnostics.Debug.WriteLine(error.Message); }
+            },DispatcherPriority.Background);
+        };
+        void FoldOnLeave()
+        {
+            // As in 1.0.1, allow a pointer transition between the two parts
+            // of the bar before deciding whether the user has left it.
+            DispatcherTimer.RunOnce(() => {
+                if (popup == portalExit && !done.IsPointerOver && !action.IsPointerOver)
+                    extension.IsOpen = false;
+            },TimeSpan.FromMilliseconds(130));
+        }
+        done.PointerExited += (_,_) => FoldOnLeave();
+        action.PointerExited += (_,_) => FoldOnLeave();
+        void Restore()
+        {
+            if (popup == portalExit && !IsHitTestVisible) ExitPassThrough();
+        }
+        done.Click += (_,_) => Restore();
+        action.Click += (_,_) => Restore();
         PropertyChanged += PortalExitState;
         RefreshPortalExit();
     }
@@ -66,7 +82,12 @@ internal sealed partial class PinWindow
     {
         if (portalExit is not { } popup) return;
         bool Visible() => !exiting && IsVisible && WindowState != WindowState.Minimized && !IsHitTestVisible;
-        if (!Visible()) { popup.IsOpen = false; return; }
+        if (!Visible())
+        {
+            if (portalExitAction != null) portalExitAction.IsOpen = false;
+            popup.IsOpen = false;
+            return;
+        }
         // A menu that requested pass-through must finish closing before the
         // compositor receives a request for another popup on this surface.
         Dispatcher.UIThread.Post(() => {
@@ -89,6 +110,14 @@ internal sealed partial class PinWindow
         PropertyChanged -= PortalExitState;
         var popup = portalExit;
         portalExit = null;
+        // Unmap the nested action before its parent xdg_popup.
+        if (portalExitAction is { } extension)
+        {
+            portalExitAction = null;
+            extension.IsOpen = false;
+            extension.Child = null;
+            extension.PlacementTarget = null;
+        }
         if (popup == null) return;
         popup.IsOpen = false;
         popup.Child = null;
