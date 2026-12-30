@@ -1,13 +1,53 @@
-// Hosted nested GNOME only. Observe native focus and stacking independently
-// of the app. Never raise, activate, resize or move a client window.
+// Hosted headless GNOME only. Use Mutter's virtual seat, never direct
+// widget events. Do not raise, activate, resize or move any client.
+import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class CaptureObserver extends Extension {
+    async _drive(command) {
+        const [op, a, b] = command;
+        const now = GLib.get_monotonic_time();
+        if (op === 'move' && a >= 0 && a < 1600 && b >= 0 && b < 1000) {
+            this._pointer.notify_absolute_motion(now, a, b);
+        } else if (op === 'button') {
+            this._pointer.notify_button(now, 1, a ? Clutter.ButtonState.PRESSED : Clutter.ButtonState.RELEASED);
+        } else if (op === 'wheel' && [4,5].includes(a)) {
+            // Mutter's nested X11 backend converts these into UNKNOWN axis
+            // events, which it then discards for Wayland clients. Use a real
+            // virtual wheel on the private native backend instead.
+            this._pointer.notify_discrete_scroll(now, a === 5 ? Clutter.ScrollDirection.DOWN :
+                Clutter.ScrollDirection.UP, Clutter.ScrollSource.WHEEL);
+        } else if (op === 'key' && ['F1','F6','F11','Escape','Home','Return','z'].includes(a)) {
+            this._keyboard.notify_keyval(now, Clutter['KEY_' + a],
+                b ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+        } else if (op === 'screen') {
+            const file = Gio.File.new_for_path(GLib.get_home_dir() + '/weston-frame.png');
+            const stream = file.replace(null, false, Gio.FileCreateFlags.PRIVATE, null);
+            try {
+                const shot = new Shell.Screenshot();
+                await shot.screenshot(false, stream);
+            } finally {
+                stream.close(null);
+            }
+        } else {
+            throw new Error('Unsupported command');
+        }
+    }
+
     enable() {
         const root = GLib.getenv('FLYPIN_CAPTURE_OBSERVER');
-        if (!root || GLib.getenv('RUNNER_ENVIRONMENT') !== 'github-hosted') return;
+        const home = GLib.get_home_dir();
+        if (!root || GLib.getenv('RUNNER_ENVIRONMENT') !== 'github-hosted' ||
+            GLib.getenv('GITHUB_ACTIONS') !== 'true' || GLib.getenv('DISPLAY') ||
+            home !== GLib.getenv('XDG_RUNTIME_DIR') || GLib.path_get_dirname(home) !== GLib.getenv('RUNNER_TEMP') ||
+            !GLib.path_get_basename(home).startsWith('flypin-weston-')) return;
+        const seat = Clutter.get_default_backend().get_default_seat();
+        this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+        this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
         const observe = () => {
             const windows = global.get_window_actors().map(a => a.meta_window);
@@ -34,7 +74,7 @@ export default class CaptureObserver extends Extension {
             }
         };
         global.display.connectObject('notify::focus-window', observe, this);
-        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 18, () => {
             if (!ready) {
                 if (Main.layoutManager._startingUp) return GLib.SOURCE_CONTINUE;
                 if (Main.overview.visible) {
@@ -45,6 +85,14 @@ export default class CaptureObserver extends Extension {
                 ready = true;
             }
             observe();
+            const path = home + '/command';
+            if (GLib.file_test(path, GLib.FileTest.EXISTS)) {
+                const command = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
+                GLib.unlink(path);
+                this._drive(command).then(
+                    () => GLib.file_set_contents(home + '/answer', 'ok'),
+                    err => GLib.file_set_contents(home + '/answer', String(err)));
+            }
             return GLib.SOURCE_CONTINUE;
         });
     }
@@ -52,5 +100,7 @@ export default class CaptureObserver extends Extension {
     disable() {
         global.display.disconnectObject(this);
         if (this._timer) GLib.Source.remove(this._timer);
+        this._pointer = null;
+        this._keyboard = null;
     }
 }

@@ -1,8 +1,10 @@
 """Private GNOME Shell profile for the existing hosted Wayland seat."""
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess as sp
+import time
 
 
 def profile(host, out):
@@ -33,8 +35,63 @@ lock-enabled=false
 """)
     sp.run(["glib-compile-schemas",schemas],check=True)
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME",GSETTINGS_BACKEND="memory")
-    return dict(os.environ,MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",GSETTINGS_SCHEMA_DIR=str(schemas),
-                FLYPIN_CAPTURE_OBSERVER=str(out))
+    env = dict(os.environ,GSETTINGS_SCHEMA_DIR=str(schemas),FLYPIN_CAPTURE_OBSERVER=str(out))
+    env.pop("DISPLAY")
+    return env
+
+
+def send(*command):
+    # This mailbox belongs to a single disposable headless compositor.
+    assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted" and "DISPLAY" not in os.environ
+    assert os.environ["WAYLAND_DISPLAY"]=="flypin-test" and Path.home().parent==Path(os.environ["RUNNER_TEMP"])
+    pending,ready,done = (Path.home()/n for n in ("next-command","command","answer"))
+    assert not ready.exists() and not done.exists()
+    pending.write_text(json.dumps(command))
+    pending.replace(ready)
+    stop = time.monotonic()+4
+    while not done.is_file():
+        if time.monotonic()>stop:
+            raise TimeoutError(("GNOME virtual seat",command))
+        time.sleep(.008)
+    status = done.read_text()
+    done.unlink()
+    assert status=="ok",(command,status)
+
+
+def drive(*args):
+    while args:
+        op,*args = args
+        if op=="mousemove":
+            send("move",args.pop(0),args.pop(0))
+        elif op=="sleep":
+            time.sleep(float(args.pop(0)))
+        elif op=="click":
+            button = args.pop(0)
+            if button==1:
+                send("button",True)
+                time.sleep(.09)
+                send("button",False)
+            else:
+                assert button in (4,5)
+                send("wheel",button)
+        elif op in ("mousedown","mouseup"):
+            button = args.pop(0)
+            if button==1:
+                send("button",op=="mousedown")
+            else:
+                assert button in (4,5)
+                if op=="mousedown":
+                    send("wheel",button)
+        elif op in ("keydown","keyup"):
+            send("key",args.pop(0),op=="keydown")
+        elif op=="key":
+            assert args.pop(0)=="--delay"
+            delay,key = args.pop(0),args.pop(0)
+            send("key",key,True)
+            time.sleep(delay/1000)
+            send("key",key,False)
+        else:
+            raise AssertionError(op)
 
 
 def report(out, name):

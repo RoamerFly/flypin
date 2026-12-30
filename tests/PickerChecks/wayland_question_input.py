@@ -369,7 +369,7 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
     wait(lambda:not screen_full(),"leave fullscreen")
     settle(.6)
     visible = locate("after-F11")
-    if not visible:
+    if not visible and not gnome:
         # Weston uses Super+Tab, as in the pre-existing focus-loss test.
         if os.getenv("FLYPIN_FOCUS_COMPOSITOR")=="weston":
             xd("keydown","Super_L")

@@ -218,7 +218,8 @@ def seat(name, out):
     if backend=="gnome":
         import wayland_gnome_input as gnome
         env = gnome.profile(host,out)
-        command = ["gnome-shell","--nested","--wayland","--no-x11","--wayland-display="+socket]
+        command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60","--wayland",
+                   "--no-x11","--wayland-display="+socket]
     elif backend=="mutter":
         command = ["mutter","--nested","--wayland","--no-x11","--sm-disable","--wayland-display="+socket]
         # Standalone Mutter on an Xvfb output, without GNOME Shell or Xwayland.
@@ -234,12 +235,22 @@ def seat(name, out):
     try:
         for _ in range(250 if backend=="gnome" else 85):
             assert compositor.poll() is None, (backend,"stopped",compositor.returncode)
+            if backend=="gnome":
+                if (Path.home()/socket).is_socket() and (out/"shell-ready").is_file():
+                    os.environ.pop("DISPLAY")
+                    os.environ["WAYLAND_DISPLAY"] = socket
+                    exercise(name,out,{},None)
+                    return
+                time.sleep(.1)
+                continue
             tree = sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
             win = re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s1600x1000[+-]",tree,re.M)
-            if win and (Path.home()/socket).is_socket() and (backend!="gnome" or (out/"shell-ready").is_file()):
+            if win and (Path.home()/socket).is_socket():
                 break
             time.sleep(.1)
         else:
+            if backend=="gnome":
+                raise RuntimeError("Missing headless GNOME ready signal or socket")
             raise RuntimeError(("Missing compositor X11 window or socket",backend,tree[-400:]))
         (out/"host.txt").write_text(tree,encoding="utf-8")
         time.sleep(.5)
@@ -419,25 +430,34 @@ def exercise(name, out, host, win):
     nested = name in NESTED_SCENARIOS
     question = name in QUESTION_SCENARIOS
     recording = name in RECORD_SCENARIOS
+    headless = compositor_for(name)=="gnome"
+    if headless:
+        import wayland_gnome_input as gnome
+        assert win is None and not host
 
     def mark(message):
         if traced:
             record(out,message)
 
     def xd(*args):
+        if headless:
+            return gnome.drive(*args)
         if traced and args[0] in ("mousemove","mousedown","mouseup","key"):
             mark("Xvfb " + " ".join(map(str,args)))
-        if compositor_for(name) in ("mutter","gnome") and args[0]=="mousemove":
+        if compositor_for(name)=="mutter" and args[0]=="mousemove":
             move_on_xvfb(host,args[1],args[2])
             args = args[3:]
             if not args:
                 return
         return sp.check_output(["xdotool", *map(str,args)], env=host, text=True, timeout=4).strip()
 
-    geo = dict(line.split("=") for line in xd("getwindowgeometry", "--shell", win).splitlines())
-    assert (int(geo["WIDTH"]),int(geo["HEIGHT"])) == SIZE, geo
-    x, y = int(geo["X"]), int(geo["Y"])
-    xd("windowfocus",win)
+    if headless:
+        x,y = 0,0
+    else:
+        geo = dict(line.split("=") for line in xd("getwindowgeometry", "--shell", win).splitlines())
+        assert (int(geo["WIDTH"]),int(geo["HEIGHT"])) == SIZE, geo
+        x, y = int(geo["X"]), int(geo["Y"])
+        xd("windowfocus",win)
     xd("mousemove",x+1250,y+855,"click",1)
     assert "DISPLAY" not in os.environ and "Wayland" in Gdk.Display.get_default().__gtype__.name
     reference = Image.new("RGB", SIZE, SOURCE)
@@ -629,8 +649,13 @@ def exercise(name, out, host, win):
     def snap(label=None):
         # Ubuntu builds of PIL need not include the optional XCB extension.
         capture = Path.home()/"weston-frame.png"
-        sp.run(["scrot","-o",str(capture)],env=host,timeout=4,check=True)
+        if headless:
+            gnome.send("screen")
+        else:
+            sp.run(["scrot","-o",str(capture)],env=host,timeout=4,check=True)
         with Image.open(capture) as desktop:
+            if headless:
+                assert desktop.size==SIZE,desktop.size
             screen = desktop.crop((x,y,x+1600,y+1000)).convert("RGB")
         capture.unlink()
         if label:
