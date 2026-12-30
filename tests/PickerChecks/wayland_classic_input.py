@@ -499,6 +499,9 @@ def exercise(name, out, host, win):
             # Two stacked pages in a real GTK viewport. Only a wheel event
             # delivered to this application advances the vertical adjustment.
             panel.set_above_child(True)
+            panel.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
+            for edge in ("button-press-event","button-release-event"):
+                panel.connect(edge,lambda _,e: clicks.append((str(e.type),e.button)))
             content.set_size(1600,2048)
             scroll_y = content.get_vadjustment()
             for yy,color in ((0,"#384a62"),(1024,"#2abd74")):
@@ -665,7 +668,7 @@ def exercise(name, out, host, win):
             if phase!="button":
                 wheel()
             live = snap(phase+"-live")
-            routed = [item for item in observed()[prior:] if item.startswith(("opacity","wheel","inactive","surface"))]
+            routed = [item for item in observed()[prior:] if item.startswith(("opacity","wheel","inactive","surface","state"))]
             print(f"::notice title=wayland {name} live {phase}::GTK wheel={wheels} scroll={scroll_y.get_value()} "
                   f"source and arrow RGB={sample(live)} picker events={routed} outside={live.getpixel((1250,750))}")
             assert wheels==[-1] and int(scroll_y.get_value())==1024, ("GTK wheel",wheels,scroll_y.get_value(),routed)
@@ -688,6 +691,7 @@ def exercise(name, out, host, win):
             settle(.5)
             frozen = snap(phase+"-frozen")
             assert requested==([True] if phase=="cancel" else [True,True]), (phase,requested)
+            assert not clicks, ("stray GTK mouse button",clicks)
             assert not origin.is_active() and "closed" not in observed() and "inactive" not in observed(), observed()
             accepted = phase in ("commit","button")
             expected = new if accepted else old

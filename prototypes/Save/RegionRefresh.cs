@@ -22,7 +22,7 @@ internal sealed partial class RegionPicker
         private Bitmap? latest;
         private SKBitmap? clean, stamped;
         private ScrollPointer? pointer;
-        private bool live, disposed, passingPointer;
+        private bool live, disposed, passingPointer, restoreFullscreen;
         private readonly bool portal = DesktopCapture.UsesPortal;
         private CancellationTokenSource? capture;
 #if CLASSIC_NATIVE
@@ -169,6 +169,14 @@ internal sealed partial class RegionPicker
             live = true;
             parent.targets?.CancelControls();
             SetOpacity(0);
+            if (portal && host.WindowState == WindowState.FullScreen)
+            {
+                // Weston places an opaque, input-capturing curtain immediately
+                // beneath a fullscreen surface. Leave that layer only while
+                // invisible. The capture/selection stays in output pixels.
+                restoreFullscreen = true;
+                host.WindowState = WindowState.Maximized;
+            }
         }
 
         private void RestorePointer()
@@ -178,14 +186,24 @@ internal sealed partial class RegionPicker
             catch (Exception error) { parent.layerWarning = "无法恢复鼠标操作。" + error.Message; }
         }
 
+        private void ShowPicker()
+        {
+            RestorePointer();
+            if (restoreFullscreen)
+            {
+                restoreFullscreen = false;
+                if (host.IsVisible) host.WindowState = WindowState.FullScreen;
+            }
+            SetOpacity(1);
+        }
+
         internal void Cancel()
         {
             generation++;
             live = false;
             var pending = capture;
             capture = null;
-            RestorePointer();
-            SetOpacity(1);
+            ShowPicker();
             pending?.Cancel();
         }
 
@@ -248,8 +266,7 @@ internal sealed partial class RegionPicker
                 if (capture == pending) capture = null;
                 if (!disposed && current == generation && host.IsVisible)
                 {
-                    RestorePointer();
-                    SetOpacity(1);
+                    ShowPicker();
                     if (parent.CanSnap && parent.hasPointer && parent.recalled == null) parent.Hover(parent.cursor);
                     parent.InvalidateVisual();
                 }
