@@ -498,6 +498,7 @@ def exercise(name, out, host, win):
         if refreshing:
             # Two stacked pages in a real GTK viewport. Only a wheel event
             # delivered to this application advances the vertical adjustment.
+            panel.set_above_child(True)
             content.set_size(1600,2048)
             scroll_y = content.get_vadjustment()
             for yy,color in ((0,"#384a62"),(1024,"#2abd74")):
@@ -664,7 +665,10 @@ def exercise(name, out, host, win):
             if phase!="button":
                 wheel()
             live = snap(phase+"-live")
-            assert wheels==[-1] and int(scroll_y.get_value())==1024, ("GTK wheel",wheels,scroll_y.get_value(),observed())
+            routed = [item for item in observed()[prior:] if item.startswith(("opacity","wheel","inactive"))]
+            print(f"::notice title=wayland {name} live {phase}::GTK wheel={wheels} scroll={scroll_y.get_value()} "
+                  f"source and arrow RGB={sample(live)} picker events={routed} outside={live.getpixel((1250,750))}")
+            assert wheels==[-1] and int(scroll_y.get_value())==1024, ("GTK wheel",wheels,scroll_y.get_value(),routed)
             assert sample(live)==(new,new) and requested==[True], ("live view",sample(live),requested)
             if phase=="refresh-focus":
                 xd("click",1)
@@ -746,7 +750,15 @@ def exercise(name, out, host, win):
             baseline = outputs()
             assert all(baseline.get(p)==raw for p,raw in historical.items()), "startup changed profile"
             assert not (Path("env/data")/"region-release-toolbar").exists()
-        elif not refreshing:
+        elif refreshing:
+            wheel()
+            control = snap("gtk-scroll-control")
+            print(f"::notice title=wayland {name} control::GTK wheel={wheels} Y={scroll_y.get_value()} "
+                  f"range={scroll_y.get_upper()} page={scroll_y.get_page_size()} RGB={control.getpixel((325,230))}")
+            assert wheels==[-1] and scroll_y.get_value()==1024 and control.getpixel((325,230))==(42,189,116)
+            scroll_y.set_value(0)
+            settle(.35)
+        else:
             wheel()
             key("F6")
             assert events==released==["F6"], ("GTK input control",events,released)
