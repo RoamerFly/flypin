@@ -586,6 +586,8 @@ def exercise(name, out, host, win):
         wait(source_ready,"GTK fullscreen/maximized client geometry")
         print(f"{name} GTK geometry={geometry()} private F1 and Screenshot portals")
         wheel()
+        key("F6")
+        assert events==released==["F6"], ("GTK input control",events,released)
         route = [("before",list(wheels))]
         assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
         for step,command in enumerate(("Escape","Return"),1):
@@ -629,12 +631,20 @@ def exercise(name, out, host, win):
             route.append((f"picker {step}",routed,list(wheels)))
             assert events==released==(["F1","F6"] if passive else ["F1"]), (events,released)
             assert observed().count("key F6")==int(not passive) and origin.is_active()==passive, observed()
-            print(f"::notice title=wayland {name} selection {step}::840x330 toolbar={lights} "
+            print(f"::notice title=wayland {name} selection {step}::GTK control F6=1/1 wheel={route[0][1]} "
+                  f"840x330 toolbar={lights} "
                   f"passive={passive} GTK active={origin.is_active()} GTK focus changes={focus_changes} "
                   f"picker={routed} GTK wheels={wheels} F6={'source' if passive else 'picker'}")
-            key(command)
+            physical = "Escape" if step==1 else "Enter"
+            xd("keydown",command)
+            settle(.35)
+            held = observed()
+            xd("keyup",command)
+            assert "down "+physical in held and "closed" not in held and "inactive" not in held, (
+                "picker closed before physical release",held)
             wait(lambda:"closed" in observed() and source_ready(),"picker closed and GTK restored")
             settle(.28)
+            assert observed().count("up "+physical)==1, observed()
             assert events==released==(["F1","F6"] if passive else ["F1"]), (events,released)
             if step==1:
                 assert not clip.wait_is_image_available() and not clip.wait_is_text_available(), "Esc changed clipboard"
@@ -652,7 +662,7 @@ def exercise(name, out, host, win):
             route.append((f"restored {step}",list(wheels)))
             assert events==released==["F6","Escape","Return"] and source_ready(), (
                 events,released,wheels,geometry())
-            print(f"::notice title=wayland {name} restored {step}::{command} "
+            print(f"::notice title=wayland {name} restored {step}::{command} held until keyup, "
                   f"{'clipboard untouched' if step==1 else '277200 exact RGB pixels'} "
                   f"GTK focus changes={focus_changes} wheel={wheels} keys={events} press/release")
             snap(f"restored-{step}")

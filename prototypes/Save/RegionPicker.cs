@@ -829,6 +829,9 @@ internal sealed partial class RegionPicker : Decorator
             else { picker.ReleasePreview(); layers!.Pop(Display); }
         }
         picker.cancelSelection = CancelSelection;
+        var waitForRelease = action != null && relocation == null && DesktopCapture.UsesPortal &&
+            host.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland"
+            ? WaylandExitKeys(host, () => picker, CancelSelection, revoked) : null;
         void Display(RegionPicker value)
         {
             picker.targets?.CancelControls();
@@ -968,6 +971,7 @@ internal sealed partial class RegionPicker : Decorator
                 e.Handled = true;
                 return;
             }
+            if (waitForRelease?.Invoke(e) == true) { e.Handled = true; return; }
             if (e.Key == Key.Escape)
             {
                 e.Handled = true;

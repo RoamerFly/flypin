@@ -91,7 +91,7 @@ def find(root, prop, value):
     return [result.GetElement(i) for i in range(result.Length)]
 
 
-def selected(hwnd):
+def selected(hwnd, select_focus=None):
     global last_selection
     if not explorer(hwnd) or u.GetForegroundWindow() != hwnd:
         return False
@@ -117,6 +117,8 @@ def selected(hwnd):
             status = f"folder confirmed selected={count} exact={exact} focused={active}"
             if exact and active and explorer(hwnd) and u.GetForegroundWindow() == hwnd:
                 return True
+            if count == 0 and active and select_focus is not None:
+                select_focus(view, focused)
     except (COMError, AttributeError, TypeError, OSError) as error:
         status += f" {type(error).__name__} code={getattr(error, 'hresult', None)}"
     if last_selection != status:
@@ -137,7 +139,24 @@ def show_picture():
         ole.CoTaskMemFree(item)
     host = wait(lambda: (h if explorer(h := u.GetForegroundWindow()) else None),
                 "Explorer foreground for our unique Chinese fixture folder", 12)
-    wait(lambda: selected(host), "one focused selected Chinese PNG in Explorer", 10)
+    attempted = False
+
+    def select_focus(view, item):
+        # Server 2025 sometimes focuses the requested PIDL with an empty
+        # selection. Select just that verified file, then query the shell
+        # afresh. Neither the call nor focus alone qualifies as selection.
+        nonlocal attempted
+        if attempted:
+            return
+        win.desktop()
+        require(explorer(host) and u.GetForegroundWindow() == host and Path(item.Path) == picture
+                and Path(view.Folder.Self.Path) == folder and view.SelectedItems().Count == 0,
+                "Explorer selection changed during setup")
+        attempted = True
+        note("F10-21 selecting the verified focused item in the empty Explorer selection")
+        view.SelectItem(item, 1 | 4 | 8 | 16)  # SELECT | DESELECTOTHERS | ENSUREVISIBLE | FOCUSED
+
+    wait(lambda: selected(host, select_focus), "one focused selected Chinese PNG in Explorer", 10)
     note("F10-21 Explorer opened exact PIDL, single selected focused item with Chinese name and spaces")
     return host
 

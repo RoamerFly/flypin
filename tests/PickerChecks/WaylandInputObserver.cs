@@ -36,6 +36,8 @@ internal sealed partial class RegionPicker
             if (e.Delta.Y != 0) Log($"wheel {Math.Sign(e.Delta.Y)}");
         }, RoutingStrategies.Tunnel, true);
         host.AddHandler(KeyDownEvent, (_, e) => Log($"key {e.Key}"), RoutingStrategies.Tunnel, true);
+        host.AddHandler(KeyDownEvent, (_, e) => Log($"down {e.PhysicalKey}"), RoutingStrategies.Tunnel, true);
+        host.AddHandler(KeyUpEvent, (_, e) => Log($"up {e.PhysicalKey}"), RoutingStrategies.Tunnel, true);
         PixelRect? reported = null;
         LayoutUpdated += (_, _) => {
             if (recalled is not { } box || reported == box || !CanChooseAction ||
