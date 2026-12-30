@@ -11,7 +11,19 @@ public partial class SaveWindow
 {
     internal async Task CheckTrayResidence(IClassicDesktopStyleApplicationLifetime app)
     {
-        ProfileTestDesktop.Require();
+        bool windows=OperatingSystem.IsWindows();
+        if (windows) ProfileTestDesktop.Require();
+        else
+        {
+            static string? Read(string key)=>Environment.GetEnvironmentVariable(key);
+            if (Read("GITHUB_ACTIONS")!="true" || Read("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                Read("FLYPIN_CHECK_INCREMENT")!="tray-residence" || DesktopCapture.UsesPortal ||
+                Read("GITHUB_WORKSPACE") is not { Length:>0 } workspace ||
+                OperatingSystem.IsMacOS() && (Read("RID") is not ("osx-x64" or "osx-arm64") ||
+                    Path.GetDirectoryName(Evidence.Root)!=Path.Combine(workspace,"artifacts","parity",Read("RID")!)))
+                throw new IOException("Requires a fresh macOS runner or a private Xvfb");
+            if (!OperatingSystem.IsMacOS()) RequirePinXvfb();
+        }
         if (app.MainWindow!=this || !workbench || IsVisible || canReactivate || capturing || tray!=null ||
             registered.Count!=0 || bindings.Count!=0 || portalKeys!=null || testCaptureTray!=null ||
             Portable.Data!=Path.Combine(Evidence.Root,"env","data") || Directory.EnumerateFileSystemEntries(Portable.Data).Any())
@@ -19,13 +31,18 @@ public partial class SaveWindow
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token=deadline.Token;
         Task Until(Func<bool> check,string step) => InkUndoCase.Until(check,step,token);
-        static void CaptionClose(Window target) => RegionPicker.ReleasePost(target,0x112,0xf060,0);
+        void CaptionClose(Window target)
+        {
+            if (windows) RegionPicker.ReleasePost(target,0x112,0xf060,0);
+            else Evidence.Check(true,"native close "+target.GetType().Name+" "+ScrollOwnerNative.CloseOwned(target));
+        }
         var route=Environment.GetEnvironmentVariable("FLYPIN_TRAY_RESIDENCE");
         if (route is not ("dialogs" or "exit" or "optout")) throw new ArgumentException("Unrecognised close command");
         if (route=="optout") CloseToTrayPreference.Write(Portable.Data,false);
         string[] profile = Enumerable.Range(11,6).Select(n=>"Ctrl+Alt+Shift+F"+n).ToArray();
         // F12 is a reserved debugger hotkey.
         profile[1]="Ctrl+Alt+Shift+F10";
+        if (!windows) profile=Enumerable.Range(1,6).Select(n=>"Ctrl+Alt+Shift+"+n).ToArray();
         var expected=ShortcutProfile.Parse(profile);
         if (route=="exit")
         {
@@ -35,11 +52,16 @@ public partial class SaveWindow
             bindShortcut=(window,key,act)=>expected.ContainsKey(key) && key.Mods==7 ?
                 GlobalShortcut.Bind(window,key,act) : throw new IOException("Unexpected non-test key");
             SetupShortcut(true,false);
-            Evidence.Check(registered.Count==6, "F10-04 six separate private Win32 test bindings");
+            Evidence.Check(registered.Count==6, "F10-04 six separate test bindings, "+(windows?"Win32":OperatingSystem.IsMacOS()?"Carbon":"X11"));
         }
-        var menu=BuildClassicTrayMenu();
-        testCaptureTray=true;
         canReactivate=true;
+        if (windows) testCaptureTray=true;
+        else
+        {
+            InstallTray();
+            Evidence.Check(tray?.IsVisible==true && await CanReturnToTray(),"F10-04 active tray for current profile");
+        }
+        var menu=windows?BuildClassicTrayMenu():tray!.Menu!;
         using var pixels=new SKBitmap(272,147,SKColorType.Bgra8888,SKAlphaType.Premul);
         pixels.Erase(SKColors.CornflowerBlue);
         LoadSelection(pixels,null,[],null,null);
@@ -96,7 +118,7 @@ public partial class SaveWindow
             try
             {
                 foreach(var key in expected.Keys) acquired.Add(GlobalShortcut.Bind(probe,key,()=>{}));
-                Evidence.Check(source==null && registered.Count==0 && acquired.Count==6 && !fullscreenTimer.IsEnabled,
+                Evidence.Check(source==null && registered.Count==0 && acquired.Count==6 && !fullscreenTimer.IsEnabled && (windows || tray==null),
                     "F10-04 exit menu closes workbench, pin, question, all six native registrations can be reclaimed");
             }
             finally { foreach(var binding in acquired) binding.Dispose(); probe.Close(); }

@@ -46,6 +46,12 @@ public partial class SaveWindow
         {
             if (!modal.IsVisible || modal.Owner!=owner || !owner.OwnedWindows.Contains(modal))
                 throw new IOException("Detached scroll child");
+            return CloseOwned(modal);
+        }
+
+        internal static string CloseOwned(Window modal)
+        {
+            if (!modal.IsVisible) throw new IOException("Close target not mapped");
             if (DesktopCapture.UsesPortal)
             {
                 modal.Close();

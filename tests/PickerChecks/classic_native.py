@@ -74,6 +74,7 @@ groups_39 = {
     "language-look": ("workbench-language", "look"),
     "language-translation": ("workbench-language", "translation"),
     "language-formula": ("workbench-language", "formula"),
+    **{"residence-"+part: ("tray-residence",part) for part in ("dialogs","exit","optout")},
     "language-layout": ("workbench-language", "layout"),
     "language-drag": ("workbench-language", "drag"),
     "board-divider": ("workbench-layout", "divider,repeat"),
@@ -274,7 +275,10 @@ for case in suites:
         env["FLYPIN_TIFF_CASE"] = str(Path("artifacts/tiff-fixture").resolve(strict=True))
     probe = None
     try:
-        probe = subprocess.run(["dotnet", str(target), str(directory)], timeout=325 if case=="ocr-seams" else 51, env=env)
+        command = ["dotnet", str(target), str(directory)]
+        if display == "x11" and case.startswith("residence-"):
+            command = ["/usr/bin/python3", "-IBu", str(Path(__file__).with_name("tray_residence.py")), *command]
+        probe = subprocess.run(command, timeout=325 if case=="ocr-seams" else 51, env=env)
         report = (directory / "checks.txt").read_text(encoding="utf-8").splitlines()
         if probe.returncode != 0 or report[-1:] != ["PASS"]:
             raise RuntimeError("probe returned " + str(probe.returncode))
@@ -299,6 +303,8 @@ for case in suites:
     peak = next((item for item in report if "export_peak_bytes=" in item), "")
     if case in ("capture-retake","capture-quick","capture-quick-output"):
         peak = " / ".join(s for s in report if s.startswith(("decoded ", "F09-17 H264", "F09-17 cancel","F09-11 old take")))
+    if case.startswith("residence-"):
+        peak = " / ".join(s for s in report if s.startswith(("native close", "F10-04")))
     if case == "ocr-seams":
         lines = (directory / "summary.txt").read_text(encoding="utf-8").splitlines()
         if len(lines) != 5 or not all("exact=True" in line for line in lines[:4]) or lines[-1] != "Blank, cancel and cleanup PASS":

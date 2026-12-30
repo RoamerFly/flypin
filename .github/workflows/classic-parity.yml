@@ -517,7 +517,15 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'capture-retake capture-quick-output'
+            x11: 'residence-dialogs residence-exit residence-optout'
+          - rid: osx-arm64
+            runner: macos-26
+            package: false
+            mac: 'residence-dialogs residence-exit residence-optout'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'residence-dialogs residence-exit residence-optout'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
