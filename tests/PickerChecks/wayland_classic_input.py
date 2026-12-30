@@ -46,26 +46,28 @@ def run_cases():
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
                        "--seat", name, out]
-            try:
-                result = sp.run(command, env=env, cwd=app, timeout=65, stdout=sp.PIPE, stderr=sp.STDOUT)
-            except sp.TimeoutExpired as error:
-                # Preserve the last completed stage even if the compositor
-                # or a native client stops servicing the private seat.
-                output = error.stdout or b""
-                (out/"seat.log").write_bytes(output)
-                log = output.decode(errors="replace")
-                print(log)
-                tail = " / ".join(log.splitlines()[-10:])[-900:]
-                print(f"::error title=wayland {name} seat::timeout after 65s {tail}")
-                failed.append(name)
-                continue
-            (out/"seat.log").write_bytes(result.stdout)
-            log = result.stdout.decode(errors="replace")
+            # A compositor helper can retain its inherited stderr after the
+            # display exits. A file preserves the first error without waiting
+            # for every descendant to close its copy of a pipe.
+            with (out/"seat.log").open("wb") as output:
+                try:
+                    code = sp.run(command, env=env, cwd=app, timeout=65, stdout=output, stderr=sp.STDOUT).returncode
+                except sp.TimeoutExpired:
+                    code = "timeout after 65s"
+            log = (out/"seat.log").read_text(errors="replace")
             print(log,end="")
-            if result.returncode:
+            if code:
+                if name in THROUGH_SCENARIOS:
+                    for part in ("seat","weston","flypin"):
+                        path = out/(part+".log")
+                        if path.exists():
+                            lines = [s for s in path.read_text(errors="replace").splitlines()
+                                     if "still attached" not in s and "::notice" not in s]
+                            detail = " / ".join(lines[-12:])[-900:]
+                            print(f"::notice title=wayland {name} {part}::{detail}")
                 if "::error title=wayland " not in log:
-                    details = " / ".join(log.strip().splitlines()[-8:])[-820:]
-                    print(f"::error title=wayland {name} seat::exit={result.returncode} {details}")
+                    details = " / ".join(s for s in log.splitlines() if "still attached" not in s)[-820:]
+                    print(f"::error title=wayland {name} seat::exit={code} {details}")
                 failed.append(name)
     if failed:
         raise SystemExit("Failed Wayland cases: " + " ".join(failed))
@@ -77,7 +79,8 @@ def seat(name, out):
     assert "xvfb-run." in os.environ["XAUTHORITY"] and os.environ["DISPLAY"].startswith(":")
     host = dict(os.environ)
     socket = "flypin-test"
-    weston = sp.Popen(["weston", "--backend=x11-backend.so", "--width=1600", "--height=1000",
+    renderer = ["--renderer=pixman"] if name in THROUGH_SCENARIOS else []
+    weston = sp.Popen(["weston", "--backend=x11-backend.so", *renderer, "--width=1600", "--height=1000",
                        "--socket="+socket, "--idle-time=0", "--no-config", "--log="+str(out/"weston.log")])
     try:
         for _ in range(85):
@@ -593,7 +596,11 @@ def exercise(name, out, host, win):
 
     try:
         wait(origin.is_active,"GTK focus before startup")
-        app = sp.Popen(["./FlyPin.Save"])
+        if name in THROUGH_SCENARIOS:
+            with (out/"flypin.log").open("wb") as output:
+                app = sp.Popen(["./FlyPin.Save"],stdout=output,stderr=sp.STDOUT)
+        else:
+            app = sp.Popen(["./FlyPin.Save"])
         wait(lambda:registrations,"Wayland tray registration",14)
         uid,path = registrations[-1]
         assert call(dbus,"/org/freedesktop/DBus",dbus,"GetConnectionUnixProcessID",V("(s)",(uid,))) == (app.pid,)
