@@ -168,7 +168,8 @@ def seat(name, out):
         env = dict(host,MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",GSETTINGS_BACKEND="memory")
     else:
         renderer = ["--renderer=pixman"] if name in THROUGH_SCENARIOS else []
-        command = ["weston","--backend=x11-backend.so",*renderer,"--width=1600","--height=1000",
+        x11 = "x11" if trace_weston(name) else "x11-backend.so"
+        command = ["weston","--backend="+x11,*renderer,"--width=1600","--height=1000",
                    "--socket="+socket,"--idle-time=0","--no-config"]
         env = host
     with (out/(backend+".log")).open("wb") as log:
@@ -560,6 +561,18 @@ def exercise(name, out, host, win):
             # Locate the entire opaque image on the host before touching it.
             opaque = mask(snap(label+"-opaque"),color)
             bounds = opaque.getbbox()
+            if traced:
+                # On a cold desktop the auto-pin record precedes the first
+                # painted frame and Weston can report focus a frame later.
+                for frame in range(12):
+                    count = opaque.histogram()[255]
+                    if not origin.is_active() and count==size[0]*size[1]:
+                        break
+                    if frame in (0,5,11):
+                        mark(f"{label} awaiting presentation: {count} pixels, GTK active={origin.is_active()}")
+                    settle(.2)
+                    opaque = mask(snap(label+"-opaque"),color)
+                    bounds = opaque.getbbox()
             assert bounds and opaque.histogram()[255]==size[0]*size[1], (label,"missing image",bounds)
             left,top,right,bottom = bounds
             assert (right-left,bottom-top)==size and not origin.is_active(), (label,bounds,events)
