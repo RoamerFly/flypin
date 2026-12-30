@@ -52,13 +52,13 @@ def run(t):
     full = mode=="fullscreen"
     page = base / "page.html"
     page.write_text("""<!DOCTYPE html><meta charset=utf-8>
-a http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-le>body{height:15000px;background:repeating-linear-gradient(#97c1eb 0 100px,#49759a 100px 200px);}</style>
-FlyPin local lesson</h1><script>
-enter=0,esc=0;
-tion update(){document.title='TOKEN-'+Math.round(scrollY)+'-'+enter+'-'+esc;}
-ventListener('keydown',e=>{if(e.key==='Enter') enter++; if(e.key==='Escape') esc++;update()});
-ventListener('scroll',update);update()</script>""".replace("TOKEN",marker), encoding="utf8")
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>body{height:15000px;background:repeating-linear-gradient(#97c1eb 0 100px,#49759a 100px 200px);}</style>
+<h1>FlyPin local lesson</h1><script>
+let enter=0,esc=0;
+function update(){document.title='TOKEN-'+Math.round(scrollY)+'-'+enter+'-'+esc;}
+addEventListener('keydown',e=>{if(e.key==='Enter') enter++; if(e.key==='Escape') esc++;update()});
+addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), encoding="utf8")
     args = [chrome, "--user-data-dir="+str(base/"chrome"), "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-sync",
             "--disable-extensions", "--disable-gpu", "--disable-dev-shm-usage",
