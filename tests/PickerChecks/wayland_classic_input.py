@@ -16,8 +16,9 @@ import time
 
 
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
+THROUGH_SCENARIOS = ("through-click", "through-edge")
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
-             "alt-guides", "alt-export", *PIN_SCENARIOS)
+             "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
@@ -202,6 +203,20 @@ def exercise(name, out, host, win):
     origin.set_default_size(1090,700)
     events = []
     origin.connect("key-press-event",lambda _,e: events.append(Gdk.keyval_name(e.keyval)))
+    clicks = []
+    backdrop = (25,49,80)
+    if name in THROUGH_SCENARIOS:
+        # Every click is sent to the nested compositor, never directly to
+        # either client. The receiver reports its own surface coordinates.
+        origin.set_decorated(False)
+        panel = Gtk.EventBox()
+        style = Gtk.CssProvider()
+        style.load_from_data(b"* { background-color: #193150; }")
+        panel.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        panel.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        panel.connect("button-press-event",lambda _,e:clicks.append((e.button,round(e.x),round(e.y))))
+        origin.add(panel)
+        origin.maximize()
     origin.show_all()
     clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
     clipboard_owner = []
@@ -351,6 +366,103 @@ def exercise(name, out, host, win):
             assert len(responses)>=2 and all(responses), ("GTK URI transfer",responses)
         return f"F04-29 GTK {kind} → {title}, visible pin, content and session verified"
 
+    def check_through():
+        import json
+        from PIL import ImageChops
+        directory = Path("env/data/auto-pins")
+
+        def mask(frame, rgb):
+            delta = ImageChops.difference(frame,Image.new("RGB",frame.size,rgb))
+            r,g,b = delta.split()
+            return ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda n:255 if n==0 else 0)
+
+        def layout(pin):
+            return json.loads(pin.read_bytes())
+
+        def click(point):
+            xd("mousemove",x+point[0],y+point[1],"sleep",".18","mousedown",1,"sleep",".12","mouseup",1)
+            settle(.35)
+
+        def enable(label, color, background):
+            source = Path.home()/(label+".png")
+            size = (246,152)
+            Image.new("RGB",size,color).save(source)
+            existing = set(directory.glob("*.json"))
+            with sp.Popen(["./FlyPin.Save","--pin-file",source]) as forward:
+                try:
+                    wait(lambda:forward.poll() is not None,label+" forwarded")
+                    assert forward.returncode == 0, (label,forward.returncode)
+                finally:
+                    if forward.poll() is None:
+                        forward.terminate()
+            wait(lambda:set(directory.glob("*.json"))-existing,label+" pin created")
+            pin, = set(directory.glob("*.json"))-existing
+            settle(.65)
+            # A Wayland client's Position need not be its compositor origin.
+            # Locate the entire opaque image on the host before touching it.
+            opaque = mask(snap(label+"-opaque"),color)
+            bounds = opaque.getbbox()
+            assert bounds and opaque.histogram()[255]==size[0]*size[1], (label,"missing image",bounds)
+            left,top,right,bottom = bounds
+            assert (right-left,bottom-top)==size and not origin.is_active(), (label,bounds,events)
+            point = (left+size[0]//2,top+size[1]//2)
+            assert not layout(pin)["Through"] and layout(pin)["Opacity"]==1
+            if name=="through-click":
+                key("l")
+                wait(lambda:layout(pin)["Locked"],label+" lock to prevent drag")
+                click(point)
+                assert not clicks and not origin.is_active(), ("opaque click leaked",clicks)
+            key("p")
+            wait(lambda:layout(pin)["Through"],label+" input region emptied")
+            settle(.6)
+            through = snap(label+"-passing")
+            # Compare to the actual backing pixels, even when two pins overlap.
+            samples = [(left+dx,top+dy) for dx in (40,123,206) for dy in (32,76,120)]
+            for at in samples:
+                expected = tuple((a+b)/2 for a,b in zip(color,background.getpixel(at)))
+                actual = through.getpixel(at)
+                assert all(abs(a-b)<=3 for a,b in zip(expected,actual)), (label,"50% opacity",at,expected,actual)
+            print(f"::notice title=wayland {name} {label}::bounds={bounds} 100% to 50%, centre={through.getpixel(point)}")
+            return pin,bounds,point,through
+
+        base = snap("receiver")
+        panel_box = mask(base,backdrop).getbbox()
+        assert panel_box and panel_box[2]-panel_box[0]>=1500 and panel_box[3]-panel_box[1]>=900, panel_box
+        first,_,spot,behind = enable("red",(240,40,60),base)
+        if name=="through-click":
+            assert base.getpixel(spot)==backdrop, ("outside receiver",spot)
+            click(spot)
+            wait(lambda:clicks,"independent GTK receives click through visible pin")
+            expected = (1,spot[0]-panel_box[0],spot[1]-panel_box[1])
+            assert clicks==[expected] and layout(first)["Through"], (spot,clicks,expected)
+            snap("gtk-received")
+            return f"F04-15 same Weston point {spot}, opaque blocked, 50% passed once to GTK {clicks}"
+
+        blue = (45,124,245)
+        second,bounds,_,passing = enable("blue",blue,behind)
+        assert layout(first)["Through"] and len(list(directory.glob("*.json")))==2
+        left,top,right,bottom = bounds
+        # Weston may place the non-grabbing edge popup above or below the
+        # second image. Isolate its 42x4 handle from the first pin's handle.
+        green = (56,130,100)
+        handles = ImageChops.subtract(mask(passing,green),mask(behind,green))
+        edge = handles.getbbox()
+        assert edge, ("no new edge handle",bounds,mask(passing,green).getbbox())
+        a,b,c,d = edge
+        cx,cy = (a+c)//2,(b+d)//2
+        assert 38<=c-a<=43 and 3<=d-b<=5 and left<=cx<right and min(abs(cy-top),abs(cy-bottom))<=30, (edge,bounds)
+        xd("mousemove",x+cx,y+cy)
+        settle(.5)
+        hover = snap("expanded")
+        changes = ImageChops.difference(hover,passing).crop((cx-80,cy-35,cx+80,cy+35)).getbbox()
+        assert changes and changes[2]-changes[0]>120 and changes[3]-changes[1]>=20, ("edge not expanded",edge,changes)
+        click((cx,cy-12 if cy<top else cy+12))
+        wait(lambda:not layout(second)["Through"],"second pin restored by edge button")
+        restored = snap("restored")
+        assert not clicks and layout(first)["Through"] and layout(second)["Opacity"]==1, clicks
+        assert mask(restored,blue).getbbox()==bounds and restored.crop(bounds).getcolors(1)==[(246*152,blue)], bounds
+        return f"F04-15 edge {edge} expanded, only second pin restored at {bounds} with full opacity"
+
     def check_alt_guides(phase):
         # Keep the pointer off the toolbar. At (850,404) the 113px lens
         # samples solid gold, while its 11px centre border is theme mint.
@@ -463,8 +575,9 @@ def exercise(name, out, host, win):
         assert call(dbus,"/org/freedesktop/DBus",dbus,"GetConnectionUnixProcessID",V("(s)",(uid,))) == (app.pid,)
         settle(.7)
         assert origin.is_active() and not requested
-        if name in PIN_SCENARIOS:
-            detail = check_pin()
+        if name in PIN_SCENARIOS or name in THROUGH_SCENARIOS:
+            detail = check_pin() if name in PIN_SCENARIOS else check_through()
+            assert not requested and len(registrations)==1
             (out/"checks.txt").write_text(detail+"\nPASS\n",encoding="utf-8")
             print(f"::notice title=wayland {name}::PASS {detail}")
             return
@@ -521,6 +634,9 @@ def exercise(name, out, host, win):
             transfers = clipboard_owner[-1][-1] if clipboard_owner else []
             parts = [p.suffix for p in Path("env/data/auto-pins").glob("*")]
             print(f"::notice title=wayland {name} failure::URI transfers={transfers} files={parts} GTK={origin.is_active()}")
+        if name in THROUGH_SCENARIOS:
+            colors = sorted(failure.getcolors(failure.width*failure.height),reverse=True)[:4]
+            print(f"::notice title=wayland {name} failure::GTK={origin.is_active()} clicks={clicks} keys={events} colours={colors}")
         print(f"::error title=wayland {name}::{str(exc)[:350]}")
         raise
     finally:
