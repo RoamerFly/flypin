@@ -20,6 +20,7 @@ internal static class MacStatusInput
     internal static string Root = "", Peer = "";
     internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
     internal static bool Conflict => Case == "status-conflict";
+    internal static bool Copy => Case == "status-copy";
     internal static bool Startup => Conflict || Case is "status-fresh" or "status-legacy";
     private static Process? coldSource;
     internal static string? BeforeStartup;
@@ -42,7 +43,7 @@ internal static class MacStatusInput
         if (args is ["--snap-controls"]) return global::Program.Main(args);
         // AppKit also receives raw process arguments. A DLL path or a test
         // helper argument can be delivered to the Finder document handler.
-        if (!Startup && Case is not ("status-click" or "status-right")) return 2;
+        if (!Startup && !Copy && Case is not ("status-click" or "status-right")) return 2;
         var root = Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-" + Case);
         var peer = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer"));
         if (args.Length != 0 || Environment.GetCommandLineArgs().Length != 1 ||
@@ -148,6 +149,11 @@ public partial class SaveWindow
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
     [DllImport("libMacStatusInput.dylib")] private static extern void statusMenuCounts(
         out int began,out int ended,out int cancelled,int finish);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib")] private static extern int statusCopyStage();
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacStatusInput.dylib")] private static extern int statusCopiedPNG(
+        nint generation,[Out] byte[] png,int capacity);
 
     internal async Task TestStatusClick(IClassicDesktopStyleApplicationLifetime app, Process peer, string root,
         CancellationToken stop)
@@ -155,7 +161,8 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            var feature = MacStatusInput.Conflict ? "F01-01" : MacStatusInput.Startup ? "F10-01" : "F10-05";
+            var feature = MacStatusInput.Copy ? "F01-02" : MacStatusInput.Conflict ? "F01-01" :
+                MacStatusInput.Startup ? "F10-01" : "F10-05";
             Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
             File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
         }
@@ -330,6 +337,11 @@ public partial class SaveWindow
             Note($"right click opened FlyPin NSMenu once, cancelTracking and end, no picker or clipboard change, source {restored.Counts}");
         }
         observeStatusMenu(root,peer.Id);
+        bool direct = MacStatusInput.Copy;
+        int commands = 0;
+        var copy = direct ? icon.Menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == "截图并复制") : null;
+        void ObserveCopy(object? sender,EventArgs args) => commands++;
+        if (copy != null) copy.Click += ObserveCopy;
         try
         {
             if (MacStatusInput.Case == "status-right")
@@ -347,13 +359,24 @@ public partial class SaveWindow
                     $"registered F1, PauseFullscreen={PauseFullscreen.IsChecked}, workbench opens={editorOpens}");
                 SystemF1();
             }
+            else if (direct)
+            {
+                await Click(true);
+                await Wait("native copy command",() => Menu().Item2 == 1 && (commands == 1 || Menu().Item3 != 0));
+                if (Menu() != (1,1,0) || commands != 1 || statusCopyStage() != 2)
+                    throw new IOException($"No native direct-copy click, AX stage={statusCopyStage()}, commands={commands}, menu={Menu()}");
+                var during = State(true);
+                if (during != baseline && during != (baseline with { Front=0,Lost=1 }))
+                    throw new IOException("Unexpected source activity during copy menu");
+                Note($"system click on FlyPin AX menu item, command once, tracking source {during.Counts}");
+            }
             else await Click(false);
             var startupTimer = Stopwatch.StartNew();
-            await Wait("screencapture and picker creation",() => Menu().Item1 != 0 || Selector() != null ||
+            await Wait("screencapture and picker creation",() => !direct && Menu().Item1 != 0 || Selector() != null ||
                 cold && State().F1 != 0,12);
             if (cold && State().F1 != 0) throw new IOException("Raw F1 reached source instead of resident FlyPin");
-            if (Menu() != (0,0,0) || Selector() is not { } window || !capturing || opened != 1)
-                throw new IOException("Expected exactly one ordinary picker");
+            if (Menu() != (direct ? (1,1,0) : (0,0,0)) || Selector() is not { } window || !capturing || opened != 1)
+                throw new IOException("Expected exactly one picker");
             await Wait("picker layout",() => window.GetVisualDescendants().OfType<RegionPicker>().Any(p => p.Bounds.Width >= 900));
             var picker = window.GetVisualDescendants().OfType<RegionPicker>().Single();
             var expected = picker.StatusPixels(screen,box);
@@ -364,6 +387,7 @@ public partial class SaveWindow
             window.AddHandler(KeyDownEvent,(_,e) => { if (e.Key == Key.Escape) esc++; },RoutingStrategies.Tunnel,true);
             await Task.Delay(320,stop);
             var inactive = baseline with { Front=0,Lost=1 };
+            if (direct && State(true).Lost == 1 && State().Lost == 2) inactive = inactive with { Lost=2 };
             void Guard(PixelPoint point)
             {
                 stop.ThrowIfCancellationRequested();
@@ -383,6 +407,9 @@ public partial class SaveWindow
             else
             {
                 stage = "drag";
+                var reference = direct ? picker.DirectPixels(expected) : null;
+                bool toolbarSeen = false;
+                if (direct) picker.LayoutUpdated += (_,_) => toolbarSeen |= !picker.DirectMode;
                 var end = new PixelPoint(box.Right,box.Bottom);
                 Mouse(5,box.Position);
                 await Task.Delay(130,stop);
@@ -396,6 +423,33 @@ public partial class SaveWindow
                     await Task.Delay(100,stop);
                 }
                 finally { Mouse(2,end); }
+                if (direct)
+                {
+                    await Wait("automatic copy on release",() => !capturing && !window.IsVisible &&
+                        !app.Windows.Any(w => w.IsVisible) && MacPointer.FocusGeneration() != before);
+                    if (down != 1 || up != 1 || esc != 0 || toolbarSeen || commands != 1 || opened != 1 ||
+                        editorOpens != 0 || source != document || !Message.Text!.StartsWith("已复制截图。",StringComparison.Ordinal))
+                        throw new IOException("Copy did not complete on the first release without a toolbar");
+                    var generation = MacPointer.FocusGeneration();
+                    var png = new byte[4 * 1024 * 1024];
+                    int size = statusCopiedPNG(generation,png,png.Length);
+                    if (size <= 0) throw new IOException($"No stable native PNG/TIFF, stage={size}");
+                    using var image = SkiaSharp.SKBitmap.Decode(png.AsSpan(0,size));
+                    if (image == null || image.Width != expected.Width || image.Height != expected.Height ||
+                        !image.Pixels.AsSpan().SequenceEqual(reference))
+                        throw new IOException($"Pasteboard pixel mismatch, expected {expected.Size}, actual {image?.Width}x{image?.Height}");
+                    Note($"real drag {expected}, no toolbar, NSPasteboard single image and all {reference!.Length} pixels matched, " +
+                        $"foreground={MacPointer.MacFocusOwner(peer.Id)} source {State().Counts}");
+                    var original = inactive with { Front=1 };
+                    await Wait("direct-copy returning to original key window",() => State() == original &&
+                        MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center));
+                    await Task.Delay(400,stop);
+                    if (State() != original || opened != 1 || commands != 1 || Menu() != (1,1,0) ||
+                        MacPointer.FocusGeneration() != generation || !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center))
+                        throw new IOException("Duplicate direct-copy delivery or source did not retain focus");
+                    Note($"direct copy returned to the same application and key window, no extra input, source {original.Counts}");
+                    return;
+                }
                 await Task.Delay(420,stop);
                 Guard(center);
                 if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
@@ -423,8 +477,10 @@ public partial class SaveWindow
         }
         finally
         {
+            if (copy != null) copy.Click -= ObserveCopy;
             var counts = Menu(true);
-            Note($"stage={stage}, windows={opened}, {WindowState()}, capturing={capturing}, menu={counts}, down/up={down}/{up}, Esc={esc}, " +
+            Note($"stage={stage}, windows={opened}, {WindowState()}, capturing={capturing}, menu={counts}, " +
+                (direct ? $"copyStage={statusCopyStage()} command={commands}, " : "") + $"down/up={down}/{up}, Esc={esc}, " +
                 $"foreground={MacPointer.MacFocusOwner(peer.Id)}" + (peer.HasExited ? "" : " " + State().Counts));
             pendingSelection?.Cancel();
             Selector()?.Close();
@@ -435,6 +491,22 @@ public partial class SaveWindow
 internal sealed partial class RegionPicker
 {
     internal bool StatusFirstLayer => depth == 0 && !Browsing && recalled == null;
+    internal bool DirectMode => !toolbarOnRelease && regionAction == null && Child is not { IsEffectivelyVisible:true };
+    internal SkiaSharp.SKColor[] DirectPixels(PixelRect area)
+    {
+        if (!StatusFirstLayer || !DirectMode || snapPixels == null) throw new IOException("Not a direct-copy picker");
+        var pixels = new SkiaSharp.SKColor[area.Width * area.Height];
+        int marked = 0;
+        for (int y = 0; y < area.Height; y++)
+            for (int x = 0; x < area.Width; x++)
+            {
+                var color = snapPixels.GetPixel(area.X+x,area.Y+y);
+                pixels[y*area.Width+x] = color;
+                if (color.Red > 180 && color.Green < 100 && color.Blue < 80) marked++;
+            }
+        if (marked < 1000) throw new IOException("Missing asymmetric source marker");
+        return pixels;
+    }
     internal PixelRect StatusPixels(PixelRect screen,PixelRect box)
     {
         var scale = selectionSize.Width / screen.Width;

@@ -95,6 +95,16 @@ int main(int argc, char **argv) {
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:38];
         dispatch_async(dispatch_get_main_queue(), ^{
             [window setFrame:expected display:YES];
+            if (status && [env[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-copy"]) {
+                // Distinguish a wrong crop, scale or flipped bitmap from
+                // the requested source area without using desktop fixtures.
+                NSView *content = window.contentView;
+                NSBox *mark = [[NSBox alloc] initWithFrame:NSMakeRect(180,NSHeight(content.bounds)-150,90,40)];
+                mark.boxType = NSBoxCustom;
+                mark.borderWidth = 0;
+                mark.fillColor = [NSColor colorWithSRGBRed:0.91 green:0.25 blue:0.09 alpha:1];
+                [content addSubview:mark];
+            }
             [window makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:YES];
         });

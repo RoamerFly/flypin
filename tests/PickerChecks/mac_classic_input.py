@@ -27,7 +27,7 @@ def main(rid, *requested):
     if cases == ("status-startup",):
         cases = STARTUP_CASES
     focus = set(cases) <= set(FOCUS_CASES)
-    status = cases in (("status-click",), ("status-right",), ("status-conflict",)) or set(cases) <= set(STARTUP_CASES)
+    status = cases in (("status-click",), ("status-right",), ("status-conflict",), ("status-copy",)) or set(cases) <= set(STARTUP_CASES)
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]

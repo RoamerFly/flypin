@@ -70,10 +70,92 @@ int statusPoint(const char *tip, int bind, int *x, int *y) {
     return ownStatusHit(*x, *y) ? 2 : -9;
 }
 
-// Observe tracking only in this application. Cancel the identified menu
-// through AppKit while its nested tracking loop runs. No item is invoked.
+static int copyStage;
+int statusCopyStage(void) { return copyStage; }
+
+// The NSMenuItem must belong to FlyPin's own currently tracked menu. Use
+// its accessibility frame, then independently hit-test the screen position
+// for the same application, menu-item role and exact title before posting.
+static BOOL copyPoint(NSMenu *menu, int sourcePID, CGPoint *point) {
+    pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    NSMenuItem *item = [menu itemWithTitle:@"截图并复制"];
+    if (!bound || menu != tracking || !tracking || NSApp.modalWindow || !NSThread.isMainThread ||
+        (front != getpid() && front != sourcePID) || NSScreen.screens.count != 1 || !AXIsProcessTrusted() ||
+        !CGPreflightPostEventAccess() || !CGPreflightScreenCaptureAccess() ||
+        item.menu != menu || item.hidden || !item.enabled || item.submenu) { copyStage = -1; return NO; }
+    NSRect display = NSScreen.screens.firstObject.frame;
+    NSRect frame = [item accessibilityFrame];
+    if (!NSContainsRect(display, frame) || NSWidth(frame) < 40 || NSHeight(frame) < 12 || NSHeight(frame) > 64)
+        { copyStage = -2; return NO; }
+    *point = CGPointMake(floor(NSMidX(frame)),floor(NSMaxY(display) - NSMidY(frame)));
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    if (!system) { copyStage = -3; return NO; }
+    AXUIElementRef hit = NULL;
+    AXUIElementSetMessagingTimeout(system, 0.3);
+    AXError result = AXUIElementCopyElementAtPosition(system,point->x,point->y,&hit);
+    CFRelease(system);
+    if (!hit) { copyStage = -4; return NO; }
+    pid_t owner = 0;
+    CFTypeRef role = NULL, title = NULL;
+    BOOL same = result == kAXErrorSuccess && AXUIElementGetPid(hit,&owner) == kAXErrorSuccess && owner == getpid();
+    if (!same) copyStage = -5;
+    else if (AXUIElementCopyAttributeValue(hit,kAXRoleAttribute,&role) != kAXErrorSuccess ||
+            !role || !CFEqual(role,kAXMenuItemRole)) { copyStage = -6; same = NO; }
+    else if (AXUIElementCopyAttributeValue(hit,kAXTitleAttribute,&title) != kAXErrorSuccess ||
+            !title || !CFEqual(title,(__bridge CFStringRef)item.title)) { copyStage = -7; same = NO; }
+    if (title) CFRelease(title);
+    if (role) CFRelease(role);
+    CFRelease(hit);
+    return same;
+}
+
+static void afterTrackingDelay(double delay, void (^action)(void)) {
+    NSTimer *timer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) { action(); }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSEventTrackingRunLoopMode];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSDefaultRunLoopMode];
+}
+
+static BOOL postCopyMouse(CGEventType type, NSMenu *menu, int sourcePID) {
+    CGPoint point;
+    if (!copyPoint(menu,sourcePID,&point)) return NO;
+    if (type != kCGEventMouseMoved) {
+        CGEventRef current = CGEventCreate(NULL);
+        BOOL valid = current && CGPointEqualToPoint(CGEventGetLocation(current),point) &&
+            menu.highlightedItem == [menu itemWithTitle:@"截图并复制"];
+        if (current) CFRelease(current);
+        if (!valid) { copyStage = -8; return NO; }
+    }
+    CGEventRef event = CGEventCreateMouseEvent(NULL,type,point,kCGMouseButtonLeft);
+    if (!event) { copyStage = -9; return NO; }
+    CGEventSetFlags(event,0);
+    if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(event,kCGMouseEventClickState,1);
+    CGEventPost(kCGHIDEventTap,event);
+    CFRelease(event);
+    return YES;
+}
+
+// Only return the just-published bitmap, never arbitrary pasteboard text,
+// files or a prior generation. The harness compares pixels in memory.
+int statusCopiedPNG(NSInteger generation, unsigned char *output, int capacity) {
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    if (board.changeCount != generation || board.pasteboardItems.count != 1) return -1;
+    NSData *png = [board dataForType:NSPasteboardTypePNG];
+    if (!png) {
+        NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+        if (!tiff) return -2;
+        NSBitmapImageRep *bitmap = [NSBitmapImageRep imageRepWithData:tiff];
+        png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    }
+    if (!png.length || png.length > capacity || board.changeCount != generation) return -3;
+    [png getBytes:output length:png.length];
+    return (int)png.length;
+}
+
+// Observe tracking only in this application. Only the explicit copy case
+// posts a mouse click into the menu, never a direct action invocation.
 void observeStatusMenu(const char *directory, int sourcePID) {
     NSString *root = [NSString stringWithUTF8String:directory];
+    BOOL copy = [NSProcessInfo.processInfo.environment[@"FLYPIN_CI_STATUS_CASE"] isEqual:@"status-copy"];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     beginToken = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) {
@@ -82,7 +164,7 @@ void observeStatusMenu(const char *directory, int sourcePID) {
                 ![menu itemWithTitle:@"退出 FlyPin"]) return;
             tracking = menu;
             starts++;
-            NSTimer *cancel = [NSTimer timerWithTimeInterval:0.25 repeats:NO block:^(NSTimer *timer) {
+            afterTrackingDelay(0.25,^{
                 if (tracking == menu) {
                     // The normal dispatcher may pause during nested menu
                     // tracking. Save the independent source's own state
@@ -93,12 +175,22 @@ void observeStatusMenu(const char *directory, int sourcePID) {
                         if (state.length > 0 && state.length < 512)
                             [state writeToFile:[root stringByAppendingPathComponent:@"menu-state"] atomically:YES];
                     }
+                    if (copy && starts == 1 && postCopyMouse(kCGEventMouseMoved,menu,sourcePID)) {
+                        copyStage = 1;
+                        afterTrackingDelay(0.18,^{
+                            if (tracking != menu) return;
+                            if (postCopyMouse(kCGEventLeftMouseDown,menu,sourcePID) &&
+                                postCopyMouse(kCGEventLeftMouseUp,menu,sourcePID)) copyStage = 2;
+                        });
+                        afterTrackingDelay(1.8,^{
+                            if (tracking == menu) { cancelled++; [menu cancelTracking]; }
+                        });
+                        return;
+                    }
                     cancelled++;
                     [menu cancelTracking];
                 }
-            }];
-            [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSEventTrackingRunLoopMode];
-            [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSDefaultRunLoopMode];
+            });
         }];
     endToken = [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil
         usingBlock:^(NSNotification *n) {
