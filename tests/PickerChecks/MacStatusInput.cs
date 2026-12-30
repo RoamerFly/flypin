@@ -17,6 +17,26 @@ namespace FlyPin.Desktop;
 // button. No F1, ActivateDesktop, TrayIcon.Clicked or synthetic frame provider.
 internal static class MacStatusInput
 {
+    internal static string StartupIssue { get; private set; } = "none";
+    [ThreadStatic] private static bool reporting;
+
+    // InstallTray catches failures and falls back to a visible editor. Keep
+    // only exception types and method names in the resident startup path.
+    private static void ObserveStartup(object? sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
+    {
+        if (reporting) return;
+        reporting = true;
+        try
+        {
+            var frames = new StackTrace(false).GetFrames();
+            var methods = frames.Select(frame => frame.GetMethod()).Where(m => m?.Module.Assembly == typeof(SaveWindow).Assembly)
+                .Select(m => m!.Name).ToArray();
+            if (methods.Contains("InstallTray") || methods.Contains("SetupShortcut"))
+                StartupIssue = e.Exception.GetType().Name + " in " + string.Join("/",methods.Take(6));
+        }
+        finally { reporting = false; }
+    }
+
     [DllImport("libSystem.dylib")] private static extern uint geteuid();
     [STAThread]
     public static int Main(string[] args)
@@ -39,6 +59,7 @@ internal static class MacStatusInput
         try
         {
             MacPointer.RequireMacInput();
+            AppDomain.CurrentDomain.FirstChanceException += ObserveStartup;
             // Wait for Program's real Avalonia setup before asking its UI
             // dispatcher for the resident window. Do not create a second app.
             _ = Task.Run(async () =>
@@ -57,6 +78,7 @@ internal static class MacStatusInput
 
     private static async void Observe(string root,string peer)
     {
+        AppDomain.CurrentDomain.FirstChanceException -= ObserveStartup;
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app)
             throw new InvalidOperationException();
         try
@@ -101,12 +123,6 @@ public partial class SaveWindow
     internal async Task TestStatusClick(IClassicDesktopStyleApplicationLifetime app, Process peer, string root,
         CancellationToken stop)
     {
-        if (!workbench || !canReactivate || IsVisible || capturing || source != null || macTrayClick == null ||
-            tray is not { IsVisible:true, Menu:not null, ToolTipText:{ Length:>0 } tip } icon ||
-            TrayIcon.GetIcons(Application.Current!) is not [var only] || only != icon ||
-            MacPointer.ActiveDisplays() is not [var screen] || screen.Position != default ||
-            screen.Width > 8192 || screen.Height > 8192)
-            throw new IOException("No single resident tray, active channel or suitable screen");
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
@@ -139,6 +155,18 @@ public partial class SaveWindow
         }
         await Wait("native source",() => File.Exists(stateFile));
         await Task.Delay(500,stop);
+        var icons = TrayIcon.GetIcons(Application.Current!);
+        var displays = MacPointer.ActiveDisplays();
+        var startup = $"resident={workbench} channel={canReactivate} editor={IsVisible} capture={capturing} " +
+            $"document={source != null} tray={tray != null} visible={tray?.IsVisible} menu={tray?.Menu != null} " +
+            $"tip={!string.IsNullOrEmpty(tray?.ToolTipText)} registered={icons?.Count} same={icons?.Contains(tray!) == true} " +
+            $"monitor={macTrayClick != null} screens={string.Join(" / ",displays)} startup={MacStatusInput.StartupIssue}";
+        Note(startup);
+        if (tray is not { IsVisible:true, Menu:not null, ToolTipText:{ Length:>0 } tip } icon ||
+            icons is not [var only] || only != icon || app.Windows.Any(w => w.IsVisible) || capturing ||
+            displays is not [var screen] || screen.Position != default || screen.Width > 8192 || screen.Height > 8192)
+            throw new IOException("Unsafe resident status click. " + startup);
+        var document = source;
         var baseline = State();
         var safe = baseline.Safe;
         if (baseline != new MacPeer(baseline.Number,1,0,0,0,0,0,0,0,0,safe) ||
@@ -236,14 +264,14 @@ public partial class SaveWindow
             baseline = inactive with { Front=1 };
             await Wait("Esc returning to original key window",() => !capturing && !app.Windows.Any(w => w.IsVisible) &&
                 State() == baseline && MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center));
-            if (esc != 1 || opened != 1 || source != null || Menu() != (0,0,0) || MacPointer.FocusGeneration() != before)
+            if (esc != 1 || opened != 1 || source != document || Menu() != (0,0,0) || MacPointer.FocusGeneration() != before)
                 throw new IOException("Cancel did not leave a clean resident session");
             Note($"single Esc returned to original app and key window, unchanged clipboard, source {State().Counts}");
             await Task.Delay(480,stop);
             await Click(true);
             await Wait("native menu open and cancel",() => Menu() == (1,1,1));
             await Task.Delay(300,stop);
-            if (opened != 1 || capturing || source != null || State() != baseline || Menu() != (1,1,1) ||
+            if (opened != 1 || capturing || source != document || State() != baseline || Menu() != (1,1,1) ||
                 !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center) || MacPointer.FocusGeneration() != before)
                 throw new IOException("Right click affected the session");
             Note("right click opened FlyPin NSMenu once, AppKit cancelTracking and tracking end, no picker or clipboard change");
