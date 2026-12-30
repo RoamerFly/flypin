@@ -3,6 +3,7 @@
 Success here means the anomaly was reproduced on the input. It never
 turns X247's full-frame RGB failure into a pass.
 """
+from collections import Counter
 import hashlib
 import json
 import os
@@ -11,6 +12,50 @@ import platform
 import subprocess as sp
 import sys
 import tempfile
+
+
+def spatial(rid,frames,layer,colors):
+    phases=("blue","green")
+    samples=[r["spatial"] for r in frames]
+    centers=[Counter(tuple(r["spatial"]["centerRGB"]) for r in frames if r["phase"]==p)
+             for p in phases]
+    uneven=[(r["phase"],r["n"],r["spatial"]["centerDifferent"]) for r in frames
+            if r["spatial"]["centerDifferent"]]
+    print(f"::notice title={rid} F09-09 raw center::16x16 RGB x {len(frames)} frames. "
+          f"Blue, green RGB frame counts {[dict(c) for c in centers]}. Nonuniform frames {uneven}.")
+    if uneven:
+        raise RuntimeError("No single central RGB reference. "+str(uneven))
+    for i,counts in enumerate(centers):
+        for red,g,b in counts:
+            assert all(0<=v<=255 for v in (red,g,b))
+            if (g<=max(red,b) if i else b<=max(red,g)):
+                raise RuntimeError("Unexpected phase color "+str(counts))
+    bad=[r for r in frames if r["spatial"]["bad"]]
+    affected=[sum(r["phase"]==p for r in bad) for p in phases]
+    overlap=[sum(r["spatial"]["insideX247"] for r in bad if r["phase"]==p) for p in phases]
+    bounds=[op(r["spatial"]["box"][n] for r in bad) for n,op in enumerate((min,min,max,max))] if bad else []
+    def total(name):
+        return sum(s[name] for s in samples)
+    def peak(name):
+        return max(s[name] for s in samples)
+    def covered(r):
+        # A matching WindowServer layer must enclose all the anomalous
+        # pixels on this frame, not just intersect their union over time.
+        x,y,w,h,_=layer
+        left,top,right,bottom=r["spatial"]["box"]
+        return layer in r["layers"] and x<=left<=right<x+w and y<=top<=bottom<y+h
+    same=sum(covered(r) for r in bad)
+    assert all((s["bad"]>0)==(s["peak"]>12) and (s["barBad"]>0)==(s["barPeak"]>12)
+               and 0<=s["insideX247"]<=s["cornerBad"]<=s["bad"] for s in samples)
+    result=(f"Raw RGB spatial delta to same-frame center >12, affected={affected}/{colors}, "
+            f"bad={total('bad')} bounds={bounds} peak={peak('peak')} upperRight64x48={total('cornerBad')} "
+            f"outsideCornerPeak={peak('outsideCornerPeak')} toolbarBad={total('barBad')} toolbarPeak={peak('barPeak')} "
+            f"WindowServer={same}/{len(bad)} frames uncovered={total('uncovered')}px "
+            f"insideX247 blue/green={overlap} outsideX247Peak={peak('outsidePeak')}. X247 strict RGB FAIL.")
+    print(f"::notice title={rid} F09-09 spatial::{result}")
+    if (min(affected)<1 or min(overlap)<1 or same!=len(bad) or total("uncovered") or
+            total("cornerBad")!=total("bad") or peak("outsideCornerPeak")>12 or peak("barPeak")>12):
+        raise RuntimeError("Spatial localization inconclusive. "+result)
 
 
 def compare(rid,rows):
@@ -51,16 +96,16 @@ def compare(rid,rows):
     print(f"::notice title={rid} X247 layers::WindowServer xywh/level {layer}: before,between,resume,after {before}, "
           f"during {min(layers)}..{max(layers)}, matches {same}/{len(bad)} affected frames. "
           f"Private backing 4x3072px peak {max(r['backingPeak'] for r in checks)}. No second display capture.")
-    rgb="FAIL" if bad else "PASS"
+    rgb="FAIL" if bad else "no exceedances on this sample"
     result=(f"X247 MP4 {old}. Independent ScreenCaptureKit raw BGRA 12fps, no toolbar or encoder. "
             f"Strict RGB {rgb} threshold=12 affected={affected}/{colors} bad={wrong} bounds={bounds} peak={peak} "
             f"inside X247={overlap}/{wrong} outsidePeak={outside} toolbarRectPeak={bar} "
             f"outside WindowServer={uncovered} X247 full RGB still FAIL")
     print(f"::notice title={rid} F09-09 reference::{result}")
-    if (min(affected)<1 or same!=len(bad) or uncovered or overlap!=wrong or outside>12 or bar>12):
-        raise RuntimeError("X247 input-side attribution inconclusive. "+result)
-    print(f"::notice title={rid} F09-09 diagnosis::Reproduced on unencoded display input in both colors. "
-          "System-layer overlap only. Does not identify the specific indicator or clear full-screen RGB.")
+    spatial(rid,frames,layer,colors)
+    print(f"::notice title={rid} F09-09 diagnosis::Localized spatial variation to the upper right "
+          "on both unencoded colors within the X247 WindowServer layer. No color correction. "
+          "Specific indicator unknown. X247 strict RGB FAIL.")
 
 
 def main(rid):

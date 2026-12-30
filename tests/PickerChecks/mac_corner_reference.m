@@ -4,6 +4,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #include <errno.h>
 #include <math.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static void checkCorner(BOOL condition,NSString *why) {
@@ -140,7 +141,51 @@ static void reference(ReferenceSurface *page,NSString *phase,BOOL green) {
         phase,peak,minAlpha,actual,oldPeak,legacy]);
 }
 
+// Independent spatial measurement. No conversion, fitted color or excluded
+// pixels: the original stream is also compared against pure blue/green below.
+static NSDictionary *spatial(const uint8_t *frame,NSArray *layers) {
+    int cx=width/2,cy=height/2;
+    const uint8_t *center=frame+4*(cy*width+cx);
+    int different=0;
+    for (int y=cy-8;y<cy+8;y++) for (int x=cx-8;x<cx+8;x++) {
+        const uint8_t *p=frame+4*(y*width+x);
+        if (p[0]!=center[0] || p[1]!=center[1] || p[2]!=center[2]) different++;
+    }
+    int bad=0,left=width,top=height,right=-1,bottom=-1,peak=0,hit=0,other=0;
+    int corner=0,away=0,bar=0,barBad=0,uncovered=0;
+    int barY=width==1920?798:517;
+    int from=width==1920?0:4,to=width==1920?16:12;
+    const uint8_t *p=frame;
+    for (int y=0;y<height;y++) for (int x=0;x<width;x++,p+=4) {
+        int error=MAX(abs(p[2]-center[2]),MAX(abs(p[1]-center[1]),abs(p[0]-center[0])));
+        peak=MAX(peak,error);
+        BOOL inCorner=x>=width-64 && y<48;
+        BOOL inBar=x>=width-446 && y>=barY && y<barY+192;
+        BOOL prior=x>=width-12 && x<width-4 && y>=from && y<to;
+        if (!inCorner) away=MAX(away,error);
+        if (inBar) bar=MAX(bar,error);
+        if (!prior) other=MAX(other,error);
+        if (error<=12) continue;
+        bad++;
+        if (inCorner) corner++;
+        if (inBar) barBad++;
+        if (prior) hit++;
+        left=MIN(x,left); right=MAX(x,right); top=MIN(y,top); bottom=MAX(y,bottom);
+        BOOL covered=NO;
+        for (NSArray *r in layers) {
+            double a=[r[0] doubleValue],b=[r[1] doubleValue];
+            if (x>=a && y>=b && x<a+[r[2] doubleValue] && y<b+[r[3] doubleValue]) { covered=YES; break; }
+        }
+        if (!covered) uncovered++;
+    }
+    return @{@"centerRGB":@[@(center[2]),@(center[1]),@(center[0])],@"centerDifferent":@(different),
+             @"bad":@(bad),@"peak":@(peak),@"box":bad?@[@(left),@(top),@(right),@(bottom)]:@[],
+             @"cornerBad":@(corner),@"outsideCornerPeak":@(away),@"barPeak":@(bar),@"barBad":@(barBad),
+             @"uncovered":@(uncovered),@"insideX247":@(hit),@"outsidePeak":@(other)};
+}
+
 static void measure(const uint8_t *bgra,NSString *phase,int n,BOOL green,NSArray *layers) {
+    NSDictionary *relative=spatial(bgra,layers);
     int affected=0,left=width,top=height,right=-1,bottom=-1,peak=0,other=0,bar=0,hit=0,uncovered=0;
     int barY=width==1920?798:517;
     int from=width==1920?0:4,to=width==1920?16:12;
@@ -163,7 +208,7 @@ static void measure(const uint8_t *bgra,NSString *phase,int n,BOOL green,NSArray
     }
     report(@{@"phase":phase,@"n":@(n),@"layers":layers,@"bad":@(affected),@"peak":@(peak),
              @"box":affected?@[@(left),@(top),@(right),@(bottom)]:@[],@"insideX247":@(hit),
-             @"outsidePeak":@(other),@"barPeak":@(bar),@"uncovered":@(uncovered)});
+             @"outsidePeak":@(other),@"barPeak":@(bar),@"uncovered":@(uncovered),@"spatial":relative});
 }
 
 static void sample(NSString *capture,BOOL green) {
