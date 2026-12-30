@@ -286,7 +286,10 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-15
-            pending: 'status-through'
+            pending: 'resident-all'
+          - rid: osx-x64
+            runner: macos-26-intel
+            pending: 'resident-all'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -306,7 +309,11 @@ jobs:
           PENDING: ${{ matrix.pending }}
         run: |
           echo "::notice title=$RID runtime::uname=$(uname -m) python=$(python3 -c 'import platform; print(platform.machine())') dotnet=$(dotnet --version)"
-          python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID" $PENDING
+          if [[ "$PENDING" == resident* ]]; then
+            python3 -I -B -u tests/PickerChecks/mac_resident_input.py "$RID" "${PENDING#resident-}"
+          else
+            python3 -I -B -u tests/PickerChecks/mac_classic_input.py "$RID" $PENDING
+          fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:

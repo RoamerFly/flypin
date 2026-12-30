@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <StartupObject>FlyPin.Desktop.MacResidentInput</StartupObject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <!-- Only the existing native key guards. Keep the production capture path. -->
+    <Compile Include="$(MSBuildThisFileDirectory)MacFullscreenInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacResidentInput.cs" />
+  </ItemGroup>
+</Project>
