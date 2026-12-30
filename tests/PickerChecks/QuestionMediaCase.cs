@@ -29,7 +29,7 @@ public partial class SaveWindow
         if (legacy)
         {
             if (routes.Length!=1) throw new IOException("Requires fresh preferences");
-            ProfileTestDesktop.Require();
+            ProfileTestDesktop.RequireProfileDesktop();
             File.WriteAllText(Path.Combine(Portable.Data,"settings.xml"),
                 "<Preferences><LongHorizontal>true</LongHorizontal><LongIncludeCursor>false</LongIncludeCursor></Preferences>");
             routes=["plain-key"];

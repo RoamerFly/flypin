@@ -514,7 +514,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'residence-optout'
+            x11: 'legacy-horizontal'
+            wayland: 'legacy-horizontal'
+          - rid: osx-arm64
+            runner: macos-15
+            package: false
+            mac: 'legacy-horizontal'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'legacy-horizontal'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
