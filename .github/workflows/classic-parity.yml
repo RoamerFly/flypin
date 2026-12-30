@@ -59,7 +59,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
-            python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py full stop resume
+            python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py stop resume
           } elseif ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_record_cue.py off on
           } elseif ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {

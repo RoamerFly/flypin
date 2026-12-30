@@ -85,12 +85,30 @@ def run(mode,layout=None):
     phase=0
     painted={}
     checks=0
+    locked={}
+    shifts=[]
+    class WindowPos(c.Structure):
+        _fields_=[("hwnd",ptr),("after",ptr),("x",c.c_int),("y",c.c_int),
+                  ("cx",c.c_int),("cy",c.c_int),("flags",w.UINT)]
     work=w.RECT()
     require(u.SystemParametersInfoW(0x30,0,c.byref(work),0),"Cannot read work area")
     expected=(work.right-446,work.bottom-192 if full else work.top,446,192)
 
     @win.callback
     def draw(hwnd,msg,wp,lp):
+        if msg==0x46 and lp and hwnd in locked:  # WM_WINDOWPOSCHANGING
+            # Windows recenters popups when the hosted display changes size.
+            # Keep only our own GDI surfaces at their original pixel bounds.
+            # Do not move, intercept, or resize FlyPin's controller.
+            pos=WindowPos.from_address(lp)
+            a,b,cw,ch=locked[hwnd]
+            proposed=((a,b) if pos.flags&2 else (pos.x,pos.y)) + (
+                      (cw,ch) if pos.flags&1 else (pos.cx,pos.cy))
+            if proposed!=locked[hwnd]:
+                shifts.append(("source" if hwnd==source else "back",proposed,locked[hwnd]))
+                pos.flags|=3  # SWP_NOSIZE | SWP_NOMOVE
+            if pos.after==ptr(-2).value:
+                pos.flags|=4  # SWP_NOZORDER on an attempted demotion
         if msg==15:
             ps=c.create_string_buffer(160)
             dc=u.BeginPaint(ptr(hwnd),ps)
@@ -110,8 +128,17 @@ def run(mode,layout=None):
     def guard():
         nonlocal checks
         desktop()
-        require(pid(source)==os.getpid() and rect(source)==target and u.IsWindowVisible(ptr(source))
-                and u.GetWindowLongW(ptr(source),-20)&8, "Opaque topmost test page lost")
+        for native,expected_rect in (locked.items() if layout else [(source,target)]):
+            label="source" if native==source else "back"
+            require(pid(native)==os.getpid(), f"{label} no longer a test HWND")
+            actual=rect(native)
+            require(actual==expected_rect, f"{label} moved {expected_rect} -> {actual}")
+            require(u.IsWindowVisible(ptr(native)), f"{label} no longer visible")
+            require(u.GetWindowLongW(ptr(native),-20)&8, f"{label} no longer topmost")
+        if layout:
+            require(all(u.WindowFromPoint(w.POINT(a,b))==source
+                        for a in (x,x+width//2,x+width-1) for b in (y,y+height//2,y+height-1)),
+                    "Recording area no longer hits the exact source window")
         # Inspect only ownership and bounds of windows above our page.
         # Treat even transparent or non-activating foreign overlays as unsafe.
         hwnd=source
@@ -149,7 +176,12 @@ def run(mode,layout=None):
         if arm:
             # Before the recorder starts, immediately raise our own opaque
             # page. Never manipulate another process's window or z-order.
+            if layout:
+                pad=(0,0,400,192)
+                require(u.SetWindowPos(ptr(back),ptr(-1),*pad,0x10),"Cannot prepare backing surface")
             require(u.SetWindowPos(ptr(source),ptr(-1),*target,0x10),"Cannot cover recording area")
+            if layout:
+                locked.update({source:target,back:pad})
             paint(0)
         else:
             settle(.15)
@@ -307,6 +339,9 @@ def run(mode,layout=None):
         require(f"notice={full}" in choices,"Incorrect F8 hint in options")
         note(f"PASS {case} {mode} no controller or pause in movie")
     finally:
+        locked.clear()
+        if layout:
+            note(f"F09-15 {mode} rejected {len(shifts)} system reposition requests on fixture only {shifts[:4]}")
         if process:
             if process.poll() is None:
                 process.terminate()
