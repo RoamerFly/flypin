@@ -140,12 +140,18 @@ public partial class SaveWindow
             stage=$"hover exit at {at}";
             Mouse(5,bar,at);
             await Task.Delay(400,stop);
-            if (!bar.IsVisible || !button.IsPointerOver || !button.IsEffectivelyEnabled)
-                throw new IOException($"Bar visible={bar.IsVisible}, over={bar.IsPointerOver}/{button.IsPointerOver}");
+            // An inactive app may never receive mouse-enter. Require the
+            // actual cursor, unchanged button center and AppKit hit instead.
+            MacPointer.Displays(out var cursor);
+            if (!bar.IsVisible || !button.IsEffectivelyVisible || !button.IsEffectivelyEnabled || cursor!=at ||
+                button.PointToScreen(new Point(button.Bounds.Width/2,button.Bounds.Height/2))!=at)
+                throw new IOException($"Bar visible={bar.IsVisible}, cursor={cursor} over={bar.IsPointerOver}/{button.IsPointerOver}");
+            int exits=0;
+            button.Click+=(_,_) => exits++;
             stage="exit current pin";
             Mouse(1,bar,at);
             Mouse(2,bar,at);
-            await Wait(() => pair[0].IsHitTestVisible && !bar.IsVisible);
+            await Wait(() => exits==1 && pair[0].IsHitTestVisible && !bar.IsVisible);
             CheckPair(false,true);
             await Press(0,false);
             await Press(1,true);

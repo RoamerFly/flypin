@@ -78,9 +78,11 @@ internal sealed partial class PinWindow
         int inset = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? InsetPixels(scale) : 0;
         bool hit = cursor is { } p && new PixelRect(Position.X+inset, Position.Y+inset,
             Math.Max(0,size.Width-2*inset), Math.Max(0,size.Height-2*inset)).Contains(p);
-        bool overBar = OperatingSystem.IsWindows()
+        // The click-through recipient can remain frontmost on macOS.
+        // Its inactive recovery bar may get no Avalonia pointer-enter.
+        bool overBar = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
             ? cursor is { } at && exitBar is { IsVisible:true } bar &&
-                new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling)).Contains(at)
+                new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,MacPointer.DesktopScale(bar.RenderScaling))).Contains(at)
             : exitBar?.IsPointerOver == true;
         if (!hit && dragOffset == null && !overBar) { exitBar?.Hide(); return; }
         if (exitBar == null) CreateExitBar();

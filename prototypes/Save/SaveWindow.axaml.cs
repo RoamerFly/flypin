@@ -788,6 +788,8 @@ public partial class SaveWindow : Window
                 LivePinTarget? snapWindow = null;
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;
+                using var copyWindow = ordinary && DesktopCapture.UsesPortal && !PinInput.IsGnomeWayland(this)
+                    ? new WaylandCopyWindow(() => selectedAction == RegionAction.Copy, selection.Token) : null;
                 refreshedFrame?.Dispose();
                 refreshedFrame = null;
                 var region = request?.Direct == true ? initial :
@@ -810,7 +812,7 @@ public partial class SaveWindow : Window
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
-                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus)
+                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus, copyWindow:copyWindow)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
@@ -878,7 +880,8 @@ public partial class SaveWindow : Window
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
-                            historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor);
+                            historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor,
+                            copyWindow:copyWindow);
                         if (!closed && !selection.IsCancellationRequested && selectedAction is { } chosen)
                             completed?.Invoke(chosen);
                     }
@@ -936,7 +939,8 @@ public partial class SaveWindow : Window
         RegionSpace? space = null, CaptureShape? shape = null, DelayedCapture.Request? request = null, bool copyOnly = false, bool nested = false, bool quick = false,
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
         RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null,
-        ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null)
+        ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null,
+        WaylandCopyWindow? copyWindow = null)
     {
         if (record)
         {
@@ -1014,6 +1018,7 @@ public partial class SaveWindow : Window
             using (captured)
             using (var png = ChatImage.EncodePng(captured,captured.Width,captured.Height))
             {
+                copyWindow?.CheckFocus();
                 await PublishSelection(png.ToArray());
                 archive?.Save(ArchiveTrigger.Copy, captured);
             }

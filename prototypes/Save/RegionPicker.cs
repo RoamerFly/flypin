@@ -677,7 +677,7 @@ internal sealed partial class RegionPicker : Decorator
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
         WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
-        MacPointer.SelectionFocus? macFocus = null)
+        MacPointer.SelectionFocus? macFocus = null, WaylandCopyWindow? copyWindow = null)
     {
         if (mediaPrompt != null && initial == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -733,12 +733,24 @@ internal sealed partial class RegionPicker : Decorator
         }
         var done = new TaskCompletionSource<PixelRect?>(TaskCreationOptions.RunContinuationsAsynchronously);
         PixelRect? result = null;
-        void Accept(PixelRect rect) { result = rect; host.Close(); }
+        Func<bool>? retainCopyWindow = null;
+        void Accept(PixelRect rect)
+        {
+            if (copyWindow?.Retained == true) return;
+            result = rect;
+            if (retainCopyWindow?.Invoke() == true) done.TrySetResult(result);
+            else host.Close();
+        }
         var picker = new RegionPicker(image, Accept) { Focusable = true, history = history, picked = picked,
             targets = targets, snapPixels = pixels, regionAction = action, guides = settings,
             guideWarning = unavailable, mouseSettings = mouse, toolbar = buttons, toolbarOnRelease = showToolbar,
             physicalBounds = desktop, origin = desktop?.Position ?? default, primary = primary, layerKeyLabel = layers?.Label, selectionToken = revoked,
             combinedDisplay = combined, mediaPrompt = mediaPrompt, relocation = relocation };
+        if (copyWindow != null)
+        {
+            copyWindow.Observe(host);
+            retainCopyWindow = () => picker.depth == 0 && !picker.Browsing && copyWindow.Retain(host);
+        }
         if (combined)
             picker.monitorAreas = OperatingSystem.IsMacOS()
                 ? MacPointer.ActiveDisplays().Select(m => MacPointer.DisplayPixels(display,picker.selectionSize,m)).ToArray()
@@ -1098,6 +1110,9 @@ internal sealed partial class RegionPicker : Decorator
             picked?.Invoke(picker.shape);
             annotated?.Invoke(picker.ink?.InRegion(choice.Value) ?? []);
         }
+        // The source bitmap is about to be disposed. Only the native
+        // keyboard surface is needed until the clipboard offer is sent.
+        if (copyWindow?.Retained == true) host.Content = null;
         return choice;
     }
 }
