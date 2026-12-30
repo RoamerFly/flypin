@@ -12,6 +12,9 @@ FLYPIN_FOCUS_ONLY=finish limits checks to Enter, clipboard and wheel delivery.
 FLYPIN_FOCUS_COMPOSITOR=weston selects Weston instead of the default Mutter.
 release-fresh, release-legacy and release-candidate bind F1 from the tray
 without writing a startup shortcut preference to any of the test profiles.
+refresh-* use the same observer and a scrolling GTK source on Weston.
+The isolated portal returns a new frame only after a second interactive
+request. refresh-late sends that response during an explicit cancellation.
 """
 import io
 import os
@@ -27,7 +30,8 @@ import time
 PIN_SCENARIOS = ("pin-alpha", "pin-file", "pin-multi", "pin-folder", "pin-text", "pin-color")
 THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
 RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
-REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size", "refresh-missing", "refresh-focus")
+REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
+                     "refresh-missing", "refresh-focus", "refresh-late")
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS)
@@ -415,6 +419,8 @@ def exercise(name, out, host, win):
         original_history = history.read_bytes()
     initial_images = set(Path.home().rglob("*.png"))
     requested = []
+    late = []
+    preview = []
     registrations = []
     V = GLib.Variant
     root = "/org/freedesktop/portal/desktop"
@@ -431,7 +437,9 @@ def exercise(name, out, host, win):
     <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
     <property name="ProtocolVersion" type="i" access="read"/>
     <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
-    </interface></node>""")
+    </interface>
+    <interface name="org.freedesktop.portal.Request"><method name="Close"/></interface>
+    </node>""")
 
     def call(dest, path, interface, method, args):
         return bus.call_sync(dest,path,interface,method,args,None,0,4000,None).unpack()
@@ -452,8 +460,25 @@ def exercise(name, out, host, win):
                 offered = reference.crop((0,0,1200,750))
             offered.save(image_file)
         request = root+"/request/"+sender[1:].replace(".","_")+"/"+opts["handle_token"]
-        reply.return_value(V("(o)", (request,)))
         status,values = 0,{"uri":V("s",image_file.as_uri())}
+        if name=="refresh-late" and len(requested)==2:
+            def close(connection,client,path,iface,command,_,ack):
+                if client!=sender or path!=request or command!="Close" or late!=["pending"]:
+                    late.append("wrong Close")
+                    ack.return_dbus_error("org.freedesktop.portal.Error.InvalidArgument","unexpected Close")
+                    return
+                # The screenshot has just completed when the user cancels.
+                # Send it before acknowledging Close while the caller still
+                # has its request connection, so this is a genuine race.
+                late.append("Close")
+                connection.emit_signal(sender,request,iface,"Response",V("(ua{sv})",(0,values)))
+                late.append("late success")
+                ack.return_value(V("()",()))
+            conn.register_object(request,xml.interfaces[2],close)
+            late.append("pending")
+            reply.return_value(V("(o)", (request,)))
+            return
+        reply.return_value(V("(o)", (request,)))
         if len(requested)>1:
             if name=="refresh-denied":
                 status,values = 1,{}
@@ -669,17 +694,25 @@ def exercise(name, out, host, win):
                 wheel()
             live = snap(phase+"-live")
             routed = [item for item in observed()[prior:] if item.startswith(("opacity","wheel","inactive","surface","state"))]
-            print(f"::notice title=wayland {name} live {phase}::GTK wheel={wheels} scroll={scroll_y.get_value()} "
-                  f"source and arrow RGB={sample(live)} picker events={routed} outside={live.getpixel((1250,750))}")
+            preview.append(f"{phase} GTK wheel={wheels} scroll={scroll_y.get_value()} "
+                           f"RGB={sample(live)} picker={routed} outside={live.getpixel((1250,750))}")
+            print(preview[-1])
             assert wheels==[-1] and int(scroll_y.get_value())==1024, ("GTK wheel",wheels,scroll_y.get_value(),routed)
             assert sample(live)==(new,new) and requested==[True], ("live view",sample(live),requested)
             if phase=="refresh-focus":
-                xd("click",1)
+                for action in ("mousedown","mouseup"):
+                    xd(action,1)
+                    settle(.18)
+                    frame = snap("focus-"+action)
+                    preview.append(f"{action} active={origin.is_active()} changes={focus_changes} "
+                                   f"clicks={len(clicks)} RGB={sample(frame)}")
+                    print(preview[-1])
                 wait(lambda:origin.is_active() and "opacity 1" in observed()[prior:],"cancel on lost focus")
                 xd("keyup","F5")
                 settle(.65)
                 assert requested==[True] and "inactive" in observed()[prior:] and "closed" not in observed()
-                return "F01-18 real GTK scroll, focus loss restored picker opacity, no second portal request"
+                return (f"F01-18 real GTK scroll y={scroll_y.get_value()}, focus changes={focus_changes}, "
+                        f"clicks={len(clicks)}, picker opacity restored, requests={requested}")
             if phase=="cancel":
                 key("Escape")
                 settle(.25)
@@ -687,6 +720,14 @@ def exercise(name, out, host, win):
                 xd("mouseup",1)
             else:
                 xd("keyup","F5")
+            if phase=="refresh-late":
+                wait(lambda:late==["pending"],"second interactive request is pending")
+                settle(.25)
+                assert requested==[True,True] and "opacity 1" not in observed()[prior:], (requested,late)
+                key("Escape")
+                wait(lambda:len(late)>=3,"cancelled portal request closed by FlyPin")
+                assert late==["pending","Close","late success"], late
+                print(f"F5 released, Esc while awaiting grant, {late}")
             wait(lambda:"opacity 1" in observed()[prior:],"picker restored after "+phase)
             settle(.5)
             frozen = snap(phase+"-frozen")
@@ -700,7 +741,7 @@ def exercise(name, out, host, win):
             assert sum(min(p)>185 for p in frozen.crop((426,517,1082,540)).getdata())>5000
             if phase!="cancel":
                 assert sample(reference)==(new,new), ("portal captured stale frame",sample(reference))
-            print(f"::notice title=wayland {name} {phase}::GTK wheel={wheels} y={scroll_y.get_value()} "
+            print(f"{phase} GTK wheel={wheels} y={scroll_y.get_value()} "
                   f"live={new} frozen={expected} arrow={ink} unchanged points={len(line)} requests={len(requested)}")
         assert events==released==["F1"] and not clicks, ("GTK before copy",events,released,clicks)
         assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
@@ -713,10 +754,10 @@ def exercise(name, out, host, win):
         assert result.size==(840,330) and result.getpixel((75,60))==expected, (result.size,expected)
         assert all(result.getpixel((i-250,j-170))==ink for i,j in line), "arrow missing from output"
         settle(.3)
-        print(f"::notice title=wayland {name} output::Ctrl+C {result.size} RGB={expected} arrow={len(line)} "
-              f"GTK keys={events}/{released} clicks={clicks} focus={focus_changes}")
         assert events==released==["F1"] and not clicks, ("GTK after copy",events,released,clicks)
-        return f"F01-18 {name} {phases}, 840x330 selection and same arrow, GTK restored"
+        return (f"F01-18 {name} {phases} GTK wheel={wheels} y={scroll_y.get_value()} live={new} "
+                f"frozen and Ctrl+C {result.size} RGB={expected} arrow={ink} unchanged points={len(line)} "
+                f"requests={requested} late={late} GTK keys={events}/{released} clicks={clicks} focus={focus_changes}")
 
     def check_focus():
         only = os.getenv("FLYPIN_FOCUS_ONLY","both")
@@ -758,7 +799,7 @@ def exercise(name, out, host, win):
         elif refreshing:
             wheel()
             control = snap("gtk-scroll-control")
-            print(f"::notice title=wayland {name} control::GTK wheel={wheels} Y={scroll_y.get_value()} "
+            print(f"control GTK wheel={wheels} Y={scroll_y.get_value()} "
                   f"range={scroll_y.get_upper()} page={scroll_y.get_page_size()} RGB={control.getpixel((325,230))}")
             assert wheels==[-1] and scroll_y.get_value()==1024 and control.getpixel((325,230))==(42,189,116)
             scroll_y.set_value(0)
@@ -1380,6 +1421,13 @@ def exercise(name, out, host, win):
         print(f"::notice title=wayland {name}::PASS {detail}")
     except Exception as exc:
         failure = snap("failure")
+        if refreshing:
+            history = [s for s in picker_events() if s.startswith(
+                ("active","inactive","state","surface","opacity","press","release","closed","up ","wheel"))]
+            print(f"::error title=wayland {name}::{type(exc).__name__} {str(exc)[:230]} "
+                  f"GTK active={origin.is_active()} changes={focus_changes} keys={events}/{released} "
+                  f"clicks={clicks} requests={requested} late={late} picker={history[-18:]} preview={preview[-3:]}")
+            raise
         if name in FOCUS_SCENARIOS:
             print(f"::notice title=wayland {name} failure::portal={actions} requests={requested} "
                   f"GTK={origin.is_active()} state={origin.get_window().get_state()} "
