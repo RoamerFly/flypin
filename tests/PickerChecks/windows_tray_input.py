@@ -61,11 +61,12 @@ def move(host, sw, sh, px, py):
 def drag(host, sw, sh, start, end, first=False):
     from_event = len(events())
     if first:
-        move(host, sw, sh, x-40, y-20)
-        wait(lambda: f"hover {x-40},{y-20}" in events()[from_event:], "picker receiving movement")
-    move(host, sw, sh, *start)
-    wait(lambda: [s for s in events() if s.startswith("hover ")][-1:] == [f"hover {start[0]},{start[1]}"],
-         "drag starting pixel")
+        require(start == (x,y), "Unexpected initial selection origin")
+        win.approach_picker(host, lambda i: move(host, sw, sh, x+width*i//12, y+height*i//12))
+    else:
+        move(host, sw, sh, *start)
+        wait(lambda: [s for s in events() if s.startswith("hover ")][-1:] == [f"hover {start[0]},{start[1]}"],
+             "drag starting pixel")
     focus(host)
     u.mouse_event(2, 0, 0, 0, 0)
     try:
@@ -240,11 +241,35 @@ def icon_point():
     return (box.left+box.right)//2, (box.top+box.bottom)//2
 
 
+def tray_host(point):
+    # GetShellWindow identifies Explorer's desktop, not the taskbar HWND.
+    # Validate the actual hit and restrict accessibility lookup to its root.
+    shell = pid(u.GetShellWindow())
+    hit = u.WindowFromPoint(w.POINT(*point))
+    u.GetAncestor.restype = ptr
+    host = u.GetAncestor(ptr(hit), 2)  # GA_ROOT
+    kind = c.create_unicode_buffer(80)
+    require(shell and host and pid(hit) == pid(host) == shell and
+            u.GetClassNameW(ptr(host), kind, len(kind)) and kind.value in
+            ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
+             "TopLevelWindowForOverflowXamlIsland"), "Icon is not exposed in an Explorer tray host")
+    return host, shell
+
+
 def automation(body):
-    # Query only a point already resolved by Shell_NotifyIconGetRect, or a
-    # top-level menu owned by the tested process. Never enumerate other items.
+    # The child Windows PowerShell process does not inherit Python's DPI
+    # context. UIA and Shell_NotifyIconGetRect must agree on physical pixels.
     command = """
 $ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FlyPinDpi {
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+}
+'@
+if ([FlyPinDpi]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero) {exit 6}
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 $tree = [Windows.Automation.TreeScope]
 $element = [Windows.Automation.AutomationElement]
@@ -255,8 +280,10 @@ $element = [Windows.Automation.AutomationElement]
                   creationflags=sp.CREATE_NO_WINDOW, stdout=sp.PIPE, stderr=sp.DEVNULL) as helper:
         try:
             wait(lambda: helper.poll() is not None, "Windows accessibility query", 12)
-            require(helper.returncode == 0, f"No unique accessible FlyPin control, exit {helper.returncode}")
-            return helper.stdout.read().decode("ascii").strip()
+            detail = helper.stdout.read().decode("ascii", errors="replace").strip()
+            require(helper.returncode == 0,
+                    f"No unique accessible FlyPin control, exit {helper.returncode} {detail[:170]}")
+            return detail
         finally:
             if helper.poll() is None:
                 helper.kill()
@@ -264,23 +291,42 @@ $element = [Windows.Automation.AutomationElement]
 
 def check_icon():
     point = icon_point()
-    shell = pid(u.GetShellWindow())
-    require(shell and pid(u.WindowFromPoint(w.POINT(*point))) == shell, "Tray rectangle is not exposed")
+    host, shell = tray_host(point)
     data = automation(f"""
 $p = [Windows.Point]::new({point[0]}, {point[1]})
+$name = 'FlyPin · 截图与复拍'
+$root = $element::FromHandle([IntPtr]{host})
+if ($root.Current.ProcessId -ne {shell}) {{exit 2}}
+function Test-FlyPinIcon($candidate) {{
+    $v = $candidate.Current
+    return ($v.ProcessId -eq {shell} -and $v.Name -ceq $name -and $v.IsEnabled -and
+            !$v.IsOffscreen -and $v.BoundingRectangle.Contains($p))
+}}
 $e = $element::FromPoint($p)
-for ($i=0; $i -lt 5 -and $null -ne $e; $i++) {{
-    $v = $e.Current
-    if ($v.ProcessId -ne {shell}) {{exit 2}}
-    if ($v.Name -eq 'FlyPin · 截图与复拍' -and $v.IsEnabled -and !$v.IsOffscreen -and $v.BoundingRectangle.Contains($p)) {{
-        Write-Output 'FlyPin'
+$inside = $null -ne $e -and $e.Current.ProcessId -eq {shell}
+for ($i=0; $i -lt 12 -and $null -ne $e; $i++) {{
+    if ($e.Current.ProcessId -ne {shell} -or $e.Equals($root)) {{break}}
+    if (Test-FlyPinIcon $e) {{
+        Write-Output 'FlyPin hit'
         exit 0
     }}
     $e = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($e)
 }}
+# FromPoint can stop at the XAML host rather than the actual icon.
+# Query just our exact name under that taskbar and require one live hit.
+$filter = [Windows.Automation.PropertyCondition]::new($element::NameProperty, $name)
+$items = $root.FindAll($tree::Descendants, $filter)
+$matchesAtPoint = @($items | Where-Object {{ Test-FlyPinIcon $_ }})
+if ($matchesAtPoint.Count -eq 1) {{
+    Write-Output 'FlyPin descendant'
+    exit 0
+}}
+Write-Output "hitShell=$inside depth=$i exactName=$($items.Count) atPoint=$($matchesAtPoint.Count)"
 exit 3
 """)
-    require(data == "FlyPin", "Accessibility did not confirm this FlyPin icon")
+    require(data in ("FlyPin hit", "FlyPin descendant") and icon_point() == point and
+            tray_host(point) == (host, shell), "Accessibility did not confirm a stable FlyPin icon")
+    note(f"Shell callback and physical tray hit agree with UIA {data}")
     return point
 
 
@@ -297,7 +343,8 @@ foreach ($h in @({','.join(map(str, handles))})) {{
     foreach ($e in $top.FindAll($tree::Descendants,[Windows.Automation.Condition]::TrueCondition)) {{
         $v = $e.Current
         if ($v.ProcessId -eq {win.process.pid} -and $v.Name -match '^截图并复制(\\s|$)' -and
-            $v.IsEnabled -and !$v.IsOffscreen -and $v.BoundingRectangle.Width -gt 0) {{
+            $v.IsEnabled -and !$v.IsOffscreen -and $v.BoundingRectangle.Width -gt 0 -and
+            $v.BoundingRectangle.Height -gt 0) {{
             $r = $v.BoundingRectangle
             $hits += ('{{0}},{{1}}' -f [int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2))
         }}
@@ -306,7 +353,10 @@ foreach ($h in @({','.join(map(str, handles))})) {{
 if (($hits | Select-Object -Unique | Measure-Object).Count -ne 1) {{exit 5}}
 Write-Output $hits[0]
 """)
-    return tuple(map(int, data.split(",")))
+    point = tuple(map(int, data.split(",")))
+    require(len(point) == 2 and pid(u.WindowFromPoint(w.POINT(*point))) == win.process.pid,
+            "Direct-copy item does not hit the FlyPin menu")
+    return point
 
 
 def click(point, expected_pid, right=False, icon=False):
@@ -315,7 +365,8 @@ def click(point, expected_pid, right=False, icon=False):
     settle(.12)
     current = w.POINT()
     require(u.GetCursorPos(c.byref(current)) and (current.x, current.y) == point and
-            pid(u.WindowFromPoint(current)) == expected_pid and (not icon or icon_point() == point),
+            pid(u.WindowFromPoint(current)) == expected_pid and
+            (not icon or (icon_point() == point and tray_host(point)[1] == expected_pid)),
             "Tray target moved, refusing click")
     u.mouse_event(8 if right else 2, 0, 0, 0, 0)
     u.mouse_event(16 if right else 4, 0, 0, 0, 0)

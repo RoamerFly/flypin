@@ -48,18 +48,23 @@ int main(int argc, char **argv) {
             return [png writeToFile:value atomically:YES] ? 0 : 5;
         }
         if ([op isEqual:@"check-files"]) {
-            // A new process must still see the file URLs after the sender has
-            // exited. Check order as well as count, without logging any paths.
+            // Verify using a separate reader. Use both the raw typed URLs
+            // and AppKit's list, without logging any clipboard content.
             NSArray *expected = [value componentsSeparatedByString:@"\n"];
             NSArray *items = [board pasteboardItems];
             NSArray *urls = [board readObjectsForClasses:@[NSURL.class]
                 options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
-            NSUInteger typed = 0;
-            for (NSPasteboardItem *item in items)
-                if ([item stringForType:NSPasteboardTypeFileURL].length > 0) typed++;
-            printf("AppKit expected=%lu items=%lu file-url=%lu read=%lu\n",
+            NSUInteger typed = 0, exact = 0;
+            for (NSPasteboardItem *item in items) {
+                NSString *value = [item stringForType:NSPasteboardTypeFileURL];
+                if (!value.length) continue;
+                NSURL *url = [NSURL URLWithString:value];
+                if (url.isFileURL && typed < expected.count && [url.path isEqual:expected[typed]]) exact++;
+                typed++;
+            }
+            printf("::notice title=AppKit URL reader::expected=%lu items=%lu typed=%lu exact=%lu read=%lu\n",
                 (unsigned long)expected.count, (unsigned long)items.count,
-                (unsigned long)typed, (unsigned long)urls.count);
+                (unsigned long)typed, (unsigned long)exact, (unsigned long)urls.count);
             if (urls.count != expected.count) return (int)(10 + MIN(urls.count, 3));
             for (NSUInteger i = 0; i < urls.count; i++)
                 if (![[urls[i] path] isEqual:expected[i]]) return 14;
@@ -73,12 +78,12 @@ int main(int argc, char **argv) {
             NSImage *image = [[NSImage alloc] initWithContentsOfFile:value];
             if (image) written = [board writeObjects:@[image]];
         } else if ([op isEqual:@"file"] || [op isEqual:@"multi"] || [op isEqual:@"folder"] ||
-                   [op isEqual:@"explicit-files"]) {
+                   [op isEqual:@"live-files"]) {
             NSMutableArray *files = [NSMutableArray array];
             for (NSString *path in [value componentsSeparatedByString:@"\n"]) {
                 if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return 6;
                 NSURL *url = [NSURL fileURLWithPath:path];
-                if ([op isEqual:@"explicit-files"]) {
+                if ([op isEqual:@"live-files"]) {
                     NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
                     if (![item setString:url.absoluteString forType:NSPasteboardTypeFileURL]) return 6;
                     [files addObject:item];
@@ -87,6 +92,18 @@ int main(int argc, char **argv) {
                 }
             }
             written = [board writeObjects:files];
+            if (written && [op isEqual:@"live-files"]) {
+                // Like Finder, remain available while the other processes
+                // request the items. Never republish after the handshake.
+                NSInteger change = board.changeCount;
+                if (![@"active" writeToFile:@"active" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) return 9;
+                NSDate *end = [NSDate dateWithTimeIntervalSinceNow:18];
+                while (![[NSFileManager defaultManager] fileExistsAtPath:@"return"]) {
+                    if (end.timeIntervalSinceNow <= 0) return 8;
+                    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                }
+                if (board.changeCount != change) return 10;
+            }
         }
         return written ? 0 : 7;
     }

@@ -76,7 +76,7 @@ internal sealed class MacClassicInput : Application
             try
             {
                 await InkUndoCase.Until(() => File.Exists(Path.Combine(directory, "active")),
-                    "Independent AppKit window did not become key", stop);
+                    $"Independent AppKit {operation} not ready", stop);
                 await observe();
             }
             finally { File.WriteAllText(Path.Combine(directory, "return"), "return"); }
@@ -141,7 +141,8 @@ public partial class SaveWindow
             File.WriteAllBytes(png, EditorInkRenderer.Png(image));
         }
         if (name == "multi") File.WriteAllText(text, "FlyPin");
-        // The sender exits before the application opens the system transfer.
+        // First try the sender-exited case. If the OS no longer exposes all
+        // URLs to another native reader, test them with a live sender.
         await MacClassicInput.AppKit(name is "text" or "color" ? "write-text" : name,
             files != null ? string.Join("\n", files) : name == "alpha" ? png : words, stop);
         if (files == null) await PasteFromClipboard().WaitAsync(stop);
@@ -161,14 +162,20 @@ public partial class SaveWindow
         string note = $"NSURL={Explain(native)}";
         if (native != 0)
         {
-            // A promised URL may not outlive its sender. In that case only,
-            // publish concrete public.file-url strings and verify them from
-            // another AppKit process before testing FlyPin's clipboard code.
-            await MacClassicInput.AppKit("explicit-files", payload, stop);
-            int explicitResult = await MacClassicInput.AppKit("check-files", payload, stop);
-            note += $" explicit={Explain(explicitResult)}";
-            if (explicitResult != 0) throw new IOException("No usable native fixture: " + note);
+            await MacClassicInput.AppKit("live-files", payload, stop, async () =>
+            {
+                int live = await MacClassicInput.AppKit("check-files", payload, stop);
+                note += $" live={Explain(live)}";
+                if (live != 0) throw new IOException("No usable native fixture: " + note);
+                await VerifyFileTransfer(name, files, note, stop);
+            });
+            return;
         }
+        await VerifyFileTransfer(name, files, note, stop);
+    }
+
+    private async Task VerifyFileTransfer(string name, string[] files, string note, CancellationToken stop)
+    {
         Check(true, $"F04-29 {name} AppKit observer {note}, {files.Length} files in order");
         try
         {
@@ -190,7 +197,8 @@ public partial class SaveWindow
                     try
                     {
                         var paths = items.Select(i => i.TryGetLocalPath()).OfType<string>().ToArray();
-                        observed = $"items={items.Length} paths={paths.Length} exact={paths.SequenceEqual(files)}";
+                        bool normalized = paths.Select(Path.TrimEndingDirectorySeparator).SequenceEqual(files);
+                        observed = $"items={items.Length} paths={paths.Length} exact={paths.SequenceEqual(files)} trim={normalized}";
                     }
                     finally { foreach (var item in items) item.Dispose(); }
                 }

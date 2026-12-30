@@ -800,6 +800,11 @@ public partial class SaveWindow
             {
                 paths = items.Select(i => i.TryGetLocalPath()).OfType<string>()
                     .Where(Path.IsPathFullyQualified).ToArray();
+                // NSURL directory paths may retain a trailing slash. A file
+                // card needs the directory's own name, not an empty leaf.
+                if (OperatingSystem.IsMacOS())
+                    for (int i=0; i<paths.Length; i++)
+                        paths[i] = Path.TrimEndingDirectorySeparator(paths[i]);
             }
             finally { foreach (var item in items) item.Dispose(); }
         }
