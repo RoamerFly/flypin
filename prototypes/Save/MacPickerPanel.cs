@@ -26,6 +26,48 @@ internal static partial class MacPointer
         [DllImport(Obj,EntryPoint="objc_msgSend")]
         private static extern byte ReadFlag(nint instance,nint selector);
 
+        // AvnView asks its panel to become key, even when the Avalonia
+        // picker itself isn't focusable. Override eligibility on a new panel
+        // class only. The view and all normal AppKit classes stay untouched.
+        private static class PassivePanel
+        {
+            [DllImport(Obj)] private static extern nint objc_allocateClassPair(nint parent,string name,nuint extra);
+            [DllImport(Obj)] private static extern void objc_registerClassPair(nint panel);
+            [DllImport(Obj)] private static extern void objc_disposeClassPair(nint panel);
+            [DllImport(Obj)] private static extern nint class_getInstanceMethod(nint type,nint selector);
+            [DllImport(Obj)] private static extern nint method_getTypeEncoding(nint method);
+            [DllImport(Obj)] private static extern byte class_addMethod(nint type,nint selector,nint method,nint encoding);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            private delegate byte Eligibility(nint self,nint command);
+            // Registered ObjC classes and the callback they reference have
+            // process lifetime. Keep the delegate rooted for all picker runs.
+            private static readonly Eligibility Never = static (_,_) => 0;
+            internal static readonly nint Type = Create();
+
+            private static nint Create()
+            {
+                var parent = objc_getClass("NSPanel");
+                if (parent == 0) return 0;
+                var implementation = Marshal.GetFunctionPointerForDelegate(Never);
+                var type = objc_allocateClassPair(parent,"FlyPinPassivePickerPanel",0);
+                if (type == 0) return 0;
+                foreach (string name in new[] { "canBecomeKeyWindow", "canBecomeMainWindow" })
+                {
+                    var selector = sel_registerName(name);
+                    var inherited = class_getInstanceMethod(parent,selector);
+                    // AppKit's BOOL encoding differs on Intel and Apple Silicon.
+                    var encoding = inherited == 0 ? 0 : method_getTypeEncoding(inherited);
+                    if (encoding == 0 || class_addMethod(type,selector,implementation,encoding) == 0)
+                    {
+                        objc_disposeClassPair(type);
+                        return 0;
+                    }
+                }
+                objc_registerClassPair(type);
+                return type;
+            }
+        }
+
         private readonly FullscreenSource source;
         private readonly nint original, container, drawing;
         private nint panel;
@@ -50,8 +92,7 @@ internal static partial class MacPointer
             var original = handle.NSWindow;
             var view = handle.NSView;
             ObservePickerPanel("native handles");
-            if (original == 0 || view == 0 || Send(view,sel_registerName("window")) != original ||
-                ReadFlag(view,sel_registerName("needsPanelToBecomeKey")) != 0) return null;
+            if (original == 0 || view == 0 || Send(view,sel_registerName("window")) != original) return null;
             var container = Send(view,sel_registerName("superview"));
             var root = Send(original,sel_registerName("contentView"));
             ObservePickerPanel("original hierarchy");
@@ -62,8 +103,9 @@ internal static partial class MacPointer
                 Origin = new Pair { X = display.X, Y = CGDisplayBounds(CGMainDisplayID()).Size.Y - display.Bottom },
                 Size = new Pair { X = display.Width, Y = display.Height }
             };
-            ObservePickerPanel("allocating");
-            var panel = InitPanel(Send(objc_getClass("NSPanel"),sel_registerName("alloc")),
+            ObservePickerPanel($"panel class={PassivePanel.Type != 0}");
+            if (PassivePanel.Type == 0) return null;
+            var panel = InitPanel(Send(PassivePanel.Type,sel_registerName("alloc")),
                 sel_registerName("initWithContentRect:styleMask:backing:defer:"),frame,NonactivatingPanel,Buffered,0);
             if (panel == 0) return null;
             var scope = new PickerPanel(source,original,container,view,panel);
@@ -71,6 +113,8 @@ internal static partial class MacPointer
             try
             {
                 SetFlag(panel,sel_registerName("setReleasedWhenClosed:"),0);
+                if (ReadFlag(panel,sel_registerName("canBecomeKeyWindow")) != 0 ||
+                    ReadFlag(panel,sel_registerName("canBecomeMainWindow")) != 0) return null;
                 SetFlag(panel,sel_registerName("setHidesOnDeactivate:"),0);
                 SetFlag(panel,sel_registerName("setBecomesKeyOnlyIfNeeded:"),1);
                 SetFlag(panel,sel_registerName("setAcceptsMouseMovedEvents:"),1);

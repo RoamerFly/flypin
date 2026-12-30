@@ -372,6 +372,7 @@ internal static partial class MacPointer
             $"window={Type(actual)} original={Type(original)} same={actual==original} " +
             $"visible={CanKey(actual,sel_registerName("isVisible"))}/{CanKey(original,sel_registerName("isVisible"))} " +
             $"needsKey={CanKey(view,sel_registerName("needsPanelToBecomeKey"))} " +
+            $"canKey={CanKey(actual,sel_registerName("canBecomeKeyWindow"))} canMain={CanKey(actual,sel_registerName("canBecomeMainWindow"))} " +
             $"key={CanKey(actual,sel_registerName("isKeyWindow"))} mask={Send(actual,sel_registerName("styleMask"))} " +
             $"own={WithObject(app,sel_registerName("windowWithWindowNumber:"),Send(actual,sel_registerName("windowNumber"))) == actual}";
     }
@@ -390,6 +391,7 @@ internal static partial class MacPointer
             Responds(actual,sel_registerName("isKindOfClass:"),objc_getClass("NSPanel")) == 0 ||
             (Send(actual,sel_registerName("styleMask")) & (1 << 7)) == 0 ||
             CanKey(actual,sel_registerName("isVisible")) == 0 || CanKey(original,sel_registerName("isVisible")) != 0 ||
+            CanKey(actual,sel_registerName("canBecomeKeyWindow")) != 0 || CanKey(actual,sel_registerName("canBecomeMainWindow")) != 0 ||
             CanKey(actual,sel_registerName("isKeyWindow")) != 0 || CanKey(actual,sel_registerName("becomesKeyOnlyIfNeeded")) == 0)
             return 0;
         var app = Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
