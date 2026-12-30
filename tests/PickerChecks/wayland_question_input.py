@@ -1,5 +1,6 @@
 """A local WebKit page and a native FlyPin chat on the driver's private seat."""
 from pathlib import Path
+import os
 import re
 
 
@@ -236,10 +237,10 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
             settle(.16)
         wait(lambda:"toolbar 144,144,240,180" in picker()[start:],"240x180 question toolbar")
         snap("selection-"+str(i))
-        return before,start,chat_at
+        return before,start,chat_at,opened[0]
 
     def shot(i,accept,total):
-        before,start,chat_at = select(i)
+        before,start,chat_at,opened = select(i)
         key("Return" if accept else "Escape")
         wait(lambda:picker()[start:].count("closed")==1 and
              chat(selecting=False,queued=total,draft="same",valid=True) and
@@ -259,13 +260,13 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
         assert picker()[start:].count("press")==picker()[start:].count("release")==1
         check_clipboard(i)
         note(f"{'Enter' if accept else 'Esc'} queued={total} page={window.is_active()} "
-             f"draft={chat()['focused']} picker={opened[0]}")
+             f"draft={chat()['focused']} picker={opened}")
         snap("returned-"+str(i))
 
     if name.startswith("question-copy"):
         import io
         from PIL import Image
-        before,start,chat_at = select(1)
+        before,start,chat_at,_ = select(1)
         held = name=="question-copy-hold"
         if held or name=="question-copy-weston":
             xd("keydown","Control_L","keydown","c")
@@ -339,7 +340,15 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
     settle(.6)
     visible = locate("after-F11")
     if not visible:
-        key("alt+Tab")
+        # Weston uses Super+Tab, as in the pre-existing focus-loss test.
+        if os.getenv("FLYPIN_FOCUS_COMPOSITOR")=="weston":
+            xd("keydown","Super_L")
+            try:
+                key("Tab")
+            finally:
+                xd("keyup","Super_L")
+        else:
+            key("alt+Tab")
         settle(.5)
         visible = locate("after-user-switch")
     assert visible,"chat still obscured after exiting fullscreen"
