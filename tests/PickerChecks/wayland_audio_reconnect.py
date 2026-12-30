@@ -2,6 +2,7 @@
 
 Only the two private null sinks and remapped sources below are loaded. The
 non-default source returns under a new index and label, with the same ID.
+The x11-loss mode captures a real Xvfb surface instead of generated frames.
 """
 from contextlib import ExitStack
 from pathlib import Path
@@ -86,13 +87,26 @@ def decode(movie,segments=None):
     return report
 
 
-def seat(stack,out,loss):
+def seat(stack,out,loss,x11):
+    platform="X11" if x11 else "Wayland"
     home=Path.home()
     assert home==Path(os.environ["XDG_RUNTIME_DIR"]) and home.parent==Path(os.environ["RUNNER_TEMP"])
-    assert home.name.startswith("flypin-audio-") and Path.cwd()==home/"FlyPin" and "DISPLAY" not in os.environ
+    assert home.name.startswith("flypin-audio-") and Path.cwd()==home/"FlyPin"
     socket=home/"pulse/native"
     assert os.environ["PULSE_SERVER"]=="unix:"+str(socket) and not socket.exists()
-    assert os.environ["WAYLAND_DISPLAY"]=="flypin-audio" and not (home/"flypin-audio").exists()
+    if x11:
+        display=os.environ["DISPLAY"]
+        auth=os.environ["XAUTHORITY"]
+        assert "WAYLAND_DISPLAY" not in os.environ and display.startswith(":") and display[1:].isdecimal()
+        assert Path(auth)==home/"x11.auth" and Path(auth).is_file() and os.environ["XDG_SESSION_TYPE"]=="x11"
+        server=Path("/proc")/str(int(Path("/tmp/.X"+display[1:]+"-lock").read_text()))
+        args=(server/"cmdline").read_text().split("\0")
+        pairs=list(zip(args,args[1:]))
+        assert (server/"comm").read_text().strip()=="Xvfb" and display in args
+        assert ("-auth",auth) in pairs and ("-nolisten","tcp") in pairs
+    else:
+        assert "DISPLAY" not in os.environ and os.environ["WAYLAND_DISPLAY"]=="flypin-audio"
+        assert not (home/"flypin-audio").exists()
 
     def launch(name,*cmd):
         log=stack.enter_context((out/(name+".log")).open("wb"))
@@ -108,13 +122,14 @@ def seat(stack,out,loss):
         stack.callback(stop)
         return p
 
-    weston=launch("weston","weston","--backend=headless-backend.so","--socket=flypin-audio",
-                  "--width=1600","--height=1000","--idle-time=0")
+    desktop=launch("openbox","openbox","--sm-disable") if x11 else launch(
+        "weston","weston","--backend=headless-backend.so","--socket=flypin-audio",
+        "--width=1600","--height=1000","--idle-time=0")
     pulse=launch("pulse","pulseaudio","-n","--daemonize=no","--exit-idle-time=-1","--use-pid-file=no",
                  "-L","module-null-sink sink_name=tone800 rate=48000",
                  "-L","module-null-sink sink_name=tone1200 rate=48000",
                  "-L","module-native-protocol-unix socket="+str(socket))
-    players=[weston,pulse]
+    players=[desktop,pulse]
     app=None
 
     def wait(test,label,seconds=12):
@@ -124,7 +139,7 @@ def seat(stack,out,loss):
                 app is None or app.poll() is None),label
             time.sleep(.05)
 
-    wait(lambda:socket.is_socket() and (home/"flypin-audio").is_socket(),"private Pulse/Weston")
+    wait(lambda:socket.is_socket() and (x11 or (home/"flypin-audio").is_socket()),"private Pulse/"+platform)
 
     def ctl(*cmd):
         return sp.check_output(["pactl",*cmd],text=True,timeout=4).strip()
@@ -156,7 +171,7 @@ def seat(stack,out,loss):
         players.append(launch(str(hz),"pacat","--playback","--raw","--format=s16le","--channels=1","--rate=48000",
                               "--latency-msec=70",f"--device=tone{hz}",raw))
     time.sleep(.7)
-    app=launch("app","./FlyPin.Save",*(["loss"] if loss else []))
+    app=launch("app","./FlyPin.Save",*(["x11-loss" if x11 else "loss"] if loss else []))
     wait(Path("selected").is_file,"select named mic",18)
     if loss:
         # Keep the independent default input live throughout the unplug.
@@ -197,7 +212,7 @@ def seat(stack,out,loss):
     old,new=initial["flypin_selected"][0],restored["flypin_selected"][0]
     assert old!=new,(old,new)
     if loss:
-        print(f"::notice title=Wayland F09-15 unplug::Auto-paused with microphone loss notice in {elapsed} ms, "
+        print(f"::notice title={platform} F09-15 unplug::Auto-paused with microphone loss notice in {elapsed} ms, "
               f"Continue and Stop available, {first} sealed. Named source {old} to {new}, "
               f"default index {initial['flypin_default'][0]}, route samples after unplug {seen}.")
     else:
@@ -235,7 +250,7 @@ def seat(stack,out,loss):
         movie=shutil.copy2("named.mp4",out/"named.mp4")
         segments=tuple(map(int,Path("segments.txt").read_text().split())) if loss else None
         report=decode(movie,segments)
-        print("::notice title=Wayland "+("F09-15" if loss else "F09-07")+" MP4::"+report)
+        print(f"::notice title={platform} "+("F09-15" if loss else "F09-07")+" MP4::"+report)
     else:
         raise AssertionError(("no MP4",code))
     assert code==0,("export and reopen",code)
@@ -243,19 +258,20 @@ def seat(stack,out,loss):
     assert all(p.poll() is None for p in players)
     if loss:
         assert all(index==old for route in seen for index in route),("stream moved after unplug",seen)
+        frames="Xvfb 1600x1000 local x11grab, 320x128 actual crop" if x11 else "synthetic frames"
         text=(f"Live unplug, same paused controller, first clip hash unchanged, explicit Continue with same ID, "
               f"two sealed clips, default 800 Hz control {control[0]}, {report}. "
-              "Routed UI controls, private virtual microphones and synthetic frames.")
+              f"Routed UI controls, private virtual microphones and {frames}.")
     else:
         text=(f"Real options on Weston, routed control events, Refresh restored ID at changed position 2 to 1, "
               f"explicit Start only, default 800 Hz control peak {control[0][1]}, {report}, "
               "next take defaults. Synthetic video and private virtual microphones.")
     (out/"result.txt").write_text(text+"\n")
-    print("::notice title=Wayland "+("F09-15" if loss else "F09-07")+" reconnect::"+text)
+    print(f"::notice title={platform} "+("F09-15" if loss else "F09-07")+" reconnect::"+text)
 
 
-def supervise(binary,loss):
-    out=Path.cwd()/"artifacts/parity/wayland-input"/("audio-loss" if loss else "audio-reconnect")
+def supervise(binary,loss,x11):
+    out=Path.cwd()/"artifacts/parity/wayland-input"/("x11-audio-loss" if x11 else "audio-loss" if loss else "audio-reconnect")
     out.mkdir(parents=True)
     worker=binary.parent.parent/"FlyPin.Recording/release"
     with tempfile.TemporaryDirectory(prefix="flypin-audio-",dir=os.environ["RUNNER_TEMP"]) as temp:
@@ -266,14 +282,23 @@ def supervise(binary,loss):
         shutil.copy2(shutil.which("ffmpeg"),app/"env/bin/ffmpeg")
         pulse=Path(temp)/"pulse"
         pulse.mkdir(mode=0o700)
-        env={k:v for k,v in os.environ.items() if k not in ("DISPLAY","SWAYSOCK") and not
+        env={k:v for k,v in os.environ.items() if k not in ("DISPLAY","XAUTHORITY","SWAYSOCK") and not
              k.startswith(("PULSE_","DBUS_","XDG_","WAYLAND_","FLYPIN_","PIPEWIRE_"))}
         env.update(HOME=temp,TMPDIR=temp,XDG_RUNTIME_DIR=temp,XDG_CONFIG_HOME=temp+"/config",XDG_DATA_HOME=temp+"/data",
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
+        command=["dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",out]
+        if x11:
+            env.pop("WAYLAND_DISPLAY")
+            env["XDG_SESSION_TYPE"]="x11"
+            auth=Path(temp)/"x11.auth"
+            auth.touch(mode=0o600,exist_ok=False)
+            command=["xvfb-run","-a","-f",auth,"-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",*command,"x11-loss"]
+        elif loss:
+            command.append("loss")
         try:
-            sp.run(["dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",out,*(["loss"] if loss else [])],
+            sp.run(command,
                    cwd=app,env=env,check=True,timeout=80)
         finally:
             for name in ("step.txt","failure.txt","segments.txt"):
@@ -285,22 +310,25 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    loss=sys.argv[-1]=="loss"
+    x11=sys.argv[-1]=="x11-loss"
+    loss=x11 or sys.argv[-1]=="loss"
     try:
         if len(sys.argv)==2+int(loss):
-            supervise(Path(sys.argv[1]).resolve(strict=True),loss)
+            supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11)
         else:
             assert len(sys.argv)==3+int(loss) and sys.argv[1]=="--seat"
             out=Path(sys.argv[2])
             with ExitStack() as stack:
-                seat(stack,out,loss)
+                seat(stack,out,loss,x11)
     except Exception as error:
         detail=""
         if sys.argv[1]=="--seat":
             detail=" / ".join(p.read_text(errors="replace")[:360] for p in (
-                Path("step.txt"),Path("failure.txt"),out/"app.log",out/"pulse.log",out/"weston.log") if p.is_file())
+                Path("step.txt"),Path("failure.txt"),out/"app.log",out/"pulse.log",
+                out/("openbox.log" if x11 else "weston.log")) if p.is_file())
         elif isinstance(error,sp.CalledProcessError):
             sys.exit(error.returncode)
         case="F09-15" if loss else "F09-07"
-        print(f"::error title=Wayland {case}::{type(error).__name__} {error} {detail}".replace("\n"," / ")[:1050])
+        platform="X11" if x11 else "Wayland"
+        print(f"::error title={platform} {case}::{type(error).__name__} {error} {detail}".replace("\n"," / ")[:1050])
         raise

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -14,22 +15,39 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss;
+    private static bool loss,x11;
+    private static bool VirtualDisplay(string home)
+    {
+        var display=Environment.GetEnvironmentVariable("DISPLAY");
+        var auth=Path.Combine(home,"x11.auth");
+        if (!RecordingHost.LocalAudio || DesktopCapture.UsesPortal ||
+            Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")!="x11" ||
+            Environment.GetEnvironmentVariable("XAUTHORITY")!=auth || !File.Exists(auth) ||
+            display==null || !System.Text.RegularExpressions.Regex.IsMatch(display,@"^:[1-9]\d{1,4}$") ||
+            !int.TryParse(File.ReadAllText("/tmp/.X"+display[1..]+"-lock").Trim(),out int pid) || pid<2 ||
+            File.ReadAllText($"/proc/{pid}/comm").Trim()!="Xvfb") return false;
+        var args=File.ReadAllText($"/proc/{pid}/cmdline").Split('\0');
+        return args.Contains(display) && args.Zip(args.Skip(1)).Contains(("-auth",auth)) &&
+            args.Zip(args.Skip(1)).Contains(("-nolisten","tcp"));
+    }
     [STAThread]
     public static int Main(string[] args)
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
-        loss=args is ["loss"];
+        x11=args is ["x11-loss"];
+        loss=x11 || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
             home!=Env("XDG_RUNTIME_DIR") || Env("PULSE_SERVER")!="unix:"+home+"/pulse/native" ||
-            Env("WAYLAND_DISPLAY")!="flypin-audio" || Env("DISPLAY")!=null ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
             Directory.GetCurrentDirectory()!=Path.Combine(home,"FlyPin") || RecordingHost.Fixture ||
-            !RecordingHost.PortalAudio || !DesktopCapture.UsesPortal || Directory.Exists("env/data")) return 2;
-        return AppBuilder.Configure<WaylandAudioReconnect>().UsePlatformDetect().UseWayland()
-            .StartWithClassicDesktopLifetime([]);
+            Directory.Exists("env/data") || (x11 ? !VirtualDisplay(home) :
+                Env("WAYLAND_DISPLAY")!="flypin-audio" || Env("DISPLAY")!=null ||
+                !RecordingHost.PortalAudio || !DesktopCapture.UsesPortal)) return 2;
+        var builder=AppBuilder.Configure<WaylandAudioReconnect>().UsePlatformDetect();
+        if (!x11) builder.UseWayland();
+        return builder.StartWithClassicDesktopLifetime([]);
     }
 
     public override void Initialize()=>Styles.Add(new FluentTheme());
@@ -45,7 +63,16 @@ internal sealed class WaylandAudioReconnect : Application
                 var owner=new SaveWindow();
                 app.MainWindow=owner;
                 using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(48));
-                await owner.CheckAudioReconnect(app,timeout.Token,loss);
+                Window? page=null;
+                if (x11)
+                {
+                    page=new Window { Title="FlyPin Xvfb microphone source",WindowDecorations=WindowDecorations.None,
+                        WindowStartupLocation=WindowStartupLocation.Manual,Position=new PixelPoint(0,0),
+                        Width=1600,Height=1000,Background=Brushes.Blue };
+                    page.Show();
+                }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page); }
+                finally { page?.Close(); }
                 app.Shutdown(0);
             }
             catch (Exception error)
@@ -83,7 +110,7 @@ public partial class SaveWindow
         }
     }
 
-    internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss)
+    internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,Window? page)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -96,11 +123,30 @@ public partial class SaveWindow
                 "unavailable "+button.Name);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
-        Step("Wayland profile");
+        bool x11=page!=null;
+        Step(x11?"X11 profile":"Wayland profile");
         var folder=Directory.GetCurrentDirectory();
-        Check(HasWaylandWindow && !IsVisible && !capturing && tray==null &&
+        Check(HasWaylandWindow!=x11 && !IsVisible && !capturing && tray==null &&
             Portable.Data==Path.Combine(folder,"env","data") && !Directory.EnumerateFileSystemEntries(Portable.Data).Any(),
             "expected an empty isolated profile");
+        var screen=x11?DesktopCapture.Displays(Screens,false).Areas.Single():new PixelRect(0,0,400,240);
+        var region=x11?new PixelRect(50,60,320,128):new PixelRect(32,32,320,128);
+        async Task VerifyDesktop(SKColor expected)
+        {
+            if (page==null) return;
+            Check(screen==new PixelRect(0,0,1600,1000) && page.IsVisible && page.RenderScaling==1 &&
+                page.PlatformImpl?.GetType().Assembly.GetName().Name=="Avalonia.X11" &&
+                new PixelRect(page.PointToScreen(default),PixelSize.FromSize(page.ClientSize,1)).Contains(region),
+                "not the private 1600x1000 X11 capture source");
+            using var crop=await DesktopCapture.Grab(region,false,token) ?? throw new IOException("missing X11 preview");
+            for (int y=0;y<region.Height;y++) for (int x=0;x<region.Width;x++)
+                if (crop.GetPixel(x,y)!=expected) throw new IOException($"X11 crop {x},{y} expected {expected}");
+        }
+        if (x11)
+        {
+            await Task.Delay(450,token);
+            await VerifyDesktop(SKColors.Blue);
+        }
         var movie=Path.Combine(folder,"named.mp4");
         var temp=Portable.Workspace("temp");
         await using var video=new ReconnectVideo { Phase=loss ? 0 : 2 };
@@ -108,8 +154,9 @@ public partial class SaveWindow
         {
             // The recorder consumes the initial image when capturing starts.
             // Every separate invocation must supply its own fresh frame.
-            using var image=video.Frame();
-            return await RecordingToolbar.Run(this,new(0,0,400,240),new(32,32,320,128),1,folder,video,image,false);
+            using var image=x11 ? await DesktopCapture.Grab(screen,false,token) ??
+                throw new IOException("missing X11 desktop") : video.Frame();
+            return await RecordingToolbar.Run(this,screen,region,1,folder,x11?null:video,image,false);
         }
         T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
         Window? Controller()=>app.Windows.SingleOrDefault(w=>w.Title=="FlyPin · 录屏" && w.IsVisible);
@@ -183,7 +230,8 @@ public partial class SaveWindow
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
             t.Text?.Replace(" ","").StartsWith("录制中")==true);
-        await Wait(()=>Recording() && video.Reads>=3);
+        await Wait(()=>Recording() && (x11 || video.Reads>=3));
+        await VerifyDesktop(SKColors.Blue);
         string? first=null,digest=null;
         static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
         string[] SealedClips(int expected)
@@ -211,6 +259,7 @@ public partial class SaveWindow
                 return current==paused && HasCommand("pause","继续");
             });
             video.Phase=1;
+            if (page!=null) page.Background=Brushes.Magenta;
             first=SealedClips(1).Single();
             digest=Hash(first);
             void CheckPaused()
@@ -227,11 +276,20 @@ public partial class SaveWindow
             await Wait(()=>File.Exists("restored"));
             await Task.Delay(600,token);
             CheckPaused();
+            await VerifyDesktop(SKColors.Magenta);
             Step("explicit resume with retained ID");
             video.Phase=2;
+            if (page!=null)
+            {
+                page.Background=Brushes.Lime;
+                await Task.Delay(320,token);
+                await VerifyDesktop(SKColors.Lime);
+                CheckPaused();
+            }
             int reads=Volatile.Read(ref video.Reads);
             Click(Command("pause"));
-            await Wait(()=>Recording() && Volatile.Read(ref video.Reads)>=reads+3);
+            await Wait(()=>Recording() && (x11 || Volatile.Read(ref video.Reads)>=reads+3));
+            await VerifyDesktop(SKColors.Lime);
             Check(Controller()==bar && HasCommand("pause","暂停") && !bar.GetVisualDescendants().OfType<Button>()
                 .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")) && Hash(first)==digest,
                 "lost first clip, controller or selected microphone during resume");
