@@ -82,22 +82,62 @@ static NSArray *coverage(void) {
     return layers;
 }
 
-static void reference(ReferenceSurface *page,NSString *phase) {
-    // Cache just this view to verify the solid drawing under the system
-    // layers. A second display capture would change the condition under test.
+static int rgbError(const uint8_t *bgra,BOOL green) {
+    return MAX(bgra[2],MAX(green?bgra[0]:255-bgra[0],green?255-bgra[1]:bgra[1]));
+}
+
+static void reference(ReferenceSurface *page,NSString *phase,BOOL green) {
+    checkCorner(window.contentView==page && page.green==green && !page.isFlipped &&
+                NSEqualRects(page.bounds,NSMakeRect(0,0,width,height)),@"wrong private source");
+    // Draw the actual view's upper-right corner into a known sRGB BGRA8
+    // context. Never start a second screen capture or sample the compositor.
     NSRect area=NSMakeRect(width-64,height-48,64,48);
+    CGColorSpaceRef srgb=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx=CGBitmapContextCreate(NULL,64,48,8,64*4,srgb,
+        kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(srgb);
+    checkCorner(ctx!=NULL,@"missing sRGB reference context");
+    CGContextClearRect(ctx,CGRectMake(0,0,64,48));
+    CGContextTranslateCTM(ctx,-area.origin.x,-area.origin.y);
+    NSGraphicsContext *target=[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+    checkCorner(target!=nil,@"missing view rendering context");
+    [page displayRectIgnoringOpacity:area inContext:target];
+    CGContextFlush(ctx);
+    const uint8_t *pixels=CGBitmapContextGetData(ctx);
+    checkCorner(pixels!=NULL && CGBitmapContextGetBytesPerRow(ctx)==64*4,@"reference bitmap layout");
+
+    // Keep X265's cache/color-conversion path as paired evidence. Neither
+    // its display profile nor NSColor conversion defines our BGRA bytes.
     NSBitmapImageRep *cache=[page bitmapImageRepForCachingDisplayInRect:area];
     [page cacheDisplayInRect:area toBitmapImageRep:cache];
     checkCorner(cache.pixelsWide==64 && cache.pixelsHigh==48,@"reference layout");
-    int peak=0;
+    int peak=-1,oldPeak=-1,minAlpha=255;
+    NSArray *actual=nil,*legacy=nil;
     for (int y=0;y<48;y++) for (int x=0;x<64;x++) {
+        const uint8_t *p=pixels+4*(64*y+x);
+        int error=rgbError(p,green);
+        minAlpha=MIN(minAlpha,p[3]);
+        if (error>peak) {
+            peak=error;
+            actual=@[@(p[0]),@(p[1]),@(p[2]),@(p[3]),@(x),@(y)];
+        }
         NSColor *c=[[cache colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
         checkCorner(c && c.alphaComponent>.99,@"missing private reference pixels");
-        peak=MAX(peak,(int)lround(255*MAX(c.redComponent,MAX(fabs(c.greenComponent-page.green),
-                                                    fabs(c.blueComponent-!page.green)))));
+        int converted=(int)lround(255*MAX(c.redComponent,MAX(fabs(c.greenComponent-green),
+                                                    fabs(c.blueComponent-!green))));
+        if (converted>oldPeak) {
+            oldPeak=converted;
+            legacy=@[@(lround(255*c.redComponent)),@(lround(255*c.greenComponent)),
+                     @(lround(255*c.blueComponent)),@(x),@(y)];
+        }
     }
-    report(@{@"phase":phase,@"layers":coverage(),@"backingPeak":@(peak)});
-    checkCorner(peak<=12,@"private backing did not match");
+    CGContextRelease(ctx);
+    report(@{@"phase":phase,@"layers":coverage(),@"backingPeak":@(peak),@"minAlpha":@(minAlpha),
+             @"bgraXY":actual,@"cachePeak":@(oldPeak),@"cacheRGBXY":legacy,
+             @"cacheProfile":cache.colorSpace.localizedName?:@"unknown"});
+    checkCorner(peak<=12 && minAlpha==255,[NSString stringWithFormat:
+        @"%@ private backing did not match, peak=%d alpha=%d BGRA+xy=%@ cachePeak=%d RGB+xy=%@",
+        phase,peak,minAlpha,actual,oldPeak,legacy]);
 }
 
 static void measure(const uint8_t *bgra,NSString *phase,int n,BOOL green,NSArray *layers) {
@@ -105,7 +145,7 @@ static void measure(const uint8_t *bgra,NSString *phase,int n,BOOL green,NSArray
     int barY=width==1920?798:517;
     int from=width==1920?0:4,to=width==1920?16:12;
     for (int y=0;y<height;y++) for (int x=0;x<width;x++,bgra+=4) {
-        int error=MAX(bgra[2],MAX(green?bgra[0]:255-bgra[0],green?255-bgra[1]:bgra[1]));
+        int error=rgbError(bgra,green);
         peak=MAX(peak,error);
         if (x>=width-446 && y>=barY && y<barY+192) bar=MAX(bar,error);
         BOOL prior=x>=width-12 && x<width-4 && y>=from && y<to;
@@ -190,18 +230,18 @@ int main(int argc,char **argv) {
         [window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         settle(.8);
-        reference(page,@"before");
+        reference(page,@"before",NO);
         sample(capture,NO);
         settle(.45);
-        reference(page,@"between");
+        reference(page,@"between",NO);
         page.green=YES;
         [page setNeedsDisplay:YES];
         [window display];
         settle(.45);
-        reference(page,@"resume");
+        reference(page,@"resume",YES);
         sample(capture,YES);
         settle(1.2);
-        reference(page,@"after");
+        reference(page,@"after",YES);
         [window orderOut:nil];
     }
     return 0;

@@ -21,6 +21,15 @@ def compare(rid,rows):
     checks=[r for r in rows if "n" not in r]
     assert [r["phase"] for r in checks]==["before","between","resume","after"]
     assert max(r["backingPeak"] for r in checks)<=12
+    for r in checks:
+        b,g,red,a,x,y=r["bgraXY"]
+        green=r["phase"] in ("resume","after")
+        assert 0<=x<64 and 0<=y<48 and r["minAlpha"]==a==255
+        assert max(red,abs(g-255*green),abs(b-255*(not green)))==r["backingPeak"]
+    print(f"::notice title={rid} X265 reference::View sRGB BGRA peaks {[r['backingPeak'] for r in checks]}, "
+          f"blue/green BGRA+xy {[r['bgraXY'] for r in checks[::2]]}. "
+          f"NSBitmapImageRep {checks[0]['cacheProfile']} converted RGB peaks {[r['cachePeak'] for r in checks]}, "
+          f"blue/green RGB+xy {[r['cacheRGBXY'] for r in checks[::2]]}")
     colors=[sum(r["phase"]==color for r in frames) for color in ("blue","green")]
     assert colors[0]>=(16 if intel else 18) and colors[1]>=17,colors
     assert [r["phase"] for r in frames]==["blue"]*colors[0]+["green"]*colors[1]
@@ -83,7 +92,8 @@ def main(rid):
         observed=sp.run([binary,capture],cwd=temp,stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.PIPE,text=True,timeout=32)
     (output/"raw-stats.jsonl").write_text(observed.stdout)
     if observed.returncode:
-        raise RuntimeError(f"AppKit reference {observed.returncode} "+observed.stderr[-580:])
+        last=observed.stdout.splitlines()[-1:] or ["no measurements"]
+        raise RuntimeError(f"AppKit reference {observed.returncode} {observed.stderr[-360:]} last={last[0][:380]}")
     compare(rid,[json.loads(line) for line in observed.stdout.splitlines()])
 
 
