@@ -19,11 +19,12 @@ public partial class SaveWindow
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string operation=Env("FLYPIN_CHECK_INCREMENT")!;
         bool quick=operation is "capture-quick" or "capture-quick-output", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
+        bool pauses=operation=="capture-pauses";
         string? rid=Env("RID");
         string target=mac?rid!:portal?"wayland":"x11";
         string workspace=Env("GITHUB_WORKSPACE") ?? "";
         if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output") || !Path.IsPathFullyQualified(workspace) ||
+            operation is not ("capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses") || !Path.IsPathFullyQualified(workspace) ||
             (mac ? rid is not ("osx-x64" or "osx-arm64") :
                 !OperatingSystem.IsLinux() || rid!="linux-x64" ||
                 portal && (Env("WAYLAND_DISPLAY")!="flypin-check" || Env("DISPLAY")!=null)) ||
@@ -35,6 +36,8 @@ public partial class SaveWindow
             RecordingHost.Fixture || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Isolated native recording session required");
+        if (pauses && (mac || Env("PULSE_SERVER")!="unix:"+Path.Combine(Path.GetDirectoryName(Root)!,"pa","native") ||
+            !(portal?RecordingHost.PortalAudio:RecordingHost.LocalAudio))) throw new IOException("Private Pulse source required");
         bool x11=!mac && !portal;
         var area=x11 ? new PixelRect(0,0,1600,1000) : new PixelRect(0,0,960,540);
         if (x11)
@@ -83,7 +86,7 @@ public partial class SaveWindow
         async Task<string?> Run(bool cancel)
         {
             var running=RecordingToolbar.Run(this,area,new(40,40,320,180),1,output,cast,first,false,v=>codec=v);
-            var options=await ChooseRecordingFixture(app,running,0,0,0,token);
+            var options=await ChooseRecordingFixture(app,running,pauses?1:0,0,0,token);
             options.ChooseQuickPath=()=>{
                 if (!options.IsVisible || Sessions().Length!=0 || File.Exists(movie))
                     throw new IOException("Output path requested after the worker started");
@@ -123,6 +126,43 @@ public partial class SaveWindow
                     stage+" pending segment, no output");
             }
             await Live("start");
+            if (pauses)
+            {
+                var counts=new List<int>();
+                int[] markers=[42,37,18];
+                for (int i=0;i<2;i++)
+                {
+                    Press(ButtonFor("暂停") ?? throw new IOException("Missing pause"));
+                    await Wait(()=>ButtonFor("继续")!=null &&
+                        Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text?.StartsWith("已暂停")==true),
+                        "pause "+i);
+                    string[] clips=Directory.GetFiles(Sessions().Single(),"clip-*.mkv").Order().ToArray();
+                    if (clips.Length!=i+1) throw new IOException("Pause did not seal a single new segment");
+                    counts.Add(await Decode(clips[i],markers[i]));
+                    await Source(0);
+                    await Task.Delay(410,token);
+                    await Source(markers[i+1]);
+                    if (ButtonFor("继续")==null || Directory.GetFiles(Sessions().Single(),"pending-*.part.mkv").Length!=0)
+                        throw new IOException("Capture active while paused");
+                    Press(ButtonFor("继续")!);
+                    await Live("resume "+i);
+                }
+                Press(ButtonFor(stop)!);
+                VideoExportDialog? Cut()=>app.Windows.OfType<VideoExportDialog>().SingleOrDefault(w=>w.IsVisible);
+                await Wait(()=>Cut()!=null,"edit three segments");
+                var cutter=Cut()!;
+                await cutter.ClipReady(token);
+                string[] all=Directory.GetFiles(Sessions().Single(),"clip-*.mkv").Order().ToArray();
+                if (all.Length!=3) throw new IOException("Expected three segments");
+                counts.Add(await Decode(all[2],markers[2]));
+                await cutter.Export(movie).WaitAsync(token);
+                if (cutter.LastExport!=movie) throw new IOException("Pause output missing");
+                int[] wanted=markers.SelectMany((m,i)=>Enumerable.Repeat(m,counts[i])).ToArray();
+                await Decode(movie,-1,wanted);
+                Check(true,"F09-10 decoded markers 42/37/18 without paused frames: "+string.Join("+",counts));
+                await File.WriteAllTextAsync(Path.Combine(Root,"segments.txt"),string.Join(" ",counts),token);
+                return await running.WaitAsync(token);
+            }
             if (!quick)
             {
                 string old=Sessions().Single();
@@ -167,7 +207,7 @@ public partial class SaveWindow
             }
             return await running.WaitAsync(token);
         }
-        async Task<int> Decode(string file,int expected)
+        async Task<int> Decode(string file,int expected,int[]? wanted=null)
         {
             var info=new ProcessStartInfo(ffmpeg) { UseShellExecute=false,RedirectStandardError=true,
                 RedirectStandardOutput=true,ArgumentList={"-nostdin","-v","info","-protocol_whitelist","file","-i",file,
@@ -183,11 +223,13 @@ public partial class SaveWindow
             var raw=data.GetBuffer();
             int frames=(int)data.Length/(320*180);
             Check(frames>=6 && frames*320*180==data.Length,"timeline frames="+frames);
+            if (wanted!=null && wanted.Length!=frames) throw new IOException("Frame count mismatch "+frames+" vs "+wanted.Length);
             for (int n=0;n<frames;n++)
             for (int bit=0;bit<6;bit++)
             {
                 int x=(2*bit+1)*320/12;
                 int value=raw[(n*180+90)*320+x];
+                if (wanted!=null) expected=wanted[n];
                 if (((expected>>bit)&1)==1 ? value<180 : value>70)
                     throw new IOException($"Frame {n}/{frames} stripe {bit} level {value}, expected ID {expected}");
             }
@@ -202,7 +244,7 @@ public partial class SaveWindow
                     $"F09-17 H264 label={codec} tag={tag} metadata="+
                     string.Join(" / ",metadata.Split('\n').Where(s=>s.Contains("encoder")).Take(3)));
             }
-            Check(true,$"decoded {Path.GetFileName(file)} {frames} frames all ID={expected}");
+            Check(true,$"decoded {Path.GetFileName(file)} {frames} frames "+(wanted==null?$"all ID={expected}":"all markers matched"));
             return frames;
         }
         Show();
