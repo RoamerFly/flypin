@@ -1,4 +1,5 @@
 #if CLASSIC_NATIVE
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Avalonia;
@@ -77,6 +78,15 @@ public partial class SaveWindow
         void Trace(string step)=>File.AppendAllText(Path.Combine(Root,"steps.txt"),
             $"{step} page={page.Position}/{page.ClientSize}/{page.IsActive} bar={bar?.Position}/{bar?.IsVisible}/{bar?.IsActive} "+
             $"registered={recordingPause!=null} state={State()}{InkState()}\n");
+        var samples=new Dictionary<string,List<string>>();
+        void Sample(string phase)
+        {
+            if (!full) return;
+            string state=MacPointer.MacBarCoverage(page,screen);
+            if (!samples.TryGetValue(state,out var times)) samples.Add(state,times=[]);
+            times.Add(phase);
+            Trace(phase+" "+state);
+        }
         page.Show();
         try
         {
@@ -85,6 +95,7 @@ public partial class SaveWindow
             await Task.Delay(450,token);
             Trace("source");
             if (!OwnsSource()) throw new IOException("Recording source must cover the complete original rectangle");
+            Sample("before");
             using var preview=await DesktopCapture.Grab(area,true,token) ?? throw new IOException("Missing source");
             if (!OwnsSource() || preview.Width!=pixels.Width || preview.Height!=pixels.Height)
                 throw new IOException("Recording source dimensions changed");
@@ -192,7 +203,17 @@ public partial class SaveWindow
                 await Until(()=>State().StartsWith("录制中") && OwnsSource() &&
                     (full ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor("暂停")!=null),
                     "recording "+pass);
-                await Task.Delay(1150,token);
+                if (full)
+                {
+                    var elapsed=Stopwatch.StartNew();
+                    foreach (int ms in new[]{0,190,620,1100})
+                    {
+                        await Task.Delay(Math.Max(0,ms-(int)elapsed.ElapsedMilliseconds),token);
+                        Sample($"{pass}@{ms}");
+                    }
+                    await Task.Delay(Math.Max(0,1150-(int)elapsed.ElapsedMilliseconds),token);
+                }
+                else await Task.Delay(1150,token);
                 if (full)
                 {
                     if (bar!.IsVisible || recordingPause==null || !OwnsSource()) throw new IOException("F8 route changed");
@@ -233,14 +254,117 @@ public partial class SaveWindow
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
                 label+" final silent MP4"+(full?", two real F8 events released":""));
-            await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
+            foreach (var (state,phases) in samples)
+                Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
+            try { await VerifyBarPixels(movie,"Mac "+mode,pixels,token); }
+            catch (IOException error) when (full && error.Message.Contains("contamination frame"))
+            {
+                // Keep the original all-pixel assertion. Diagnose the whole
+                // video separately so a failing edge pixel cannot hide a bar.
+                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                try { await DescribeMacBarError(movie,pixels,scale,limit.Token); }
+                catch (Exception cause) { Console.WriteLine("::warning title=Mac F09-09 analysis::"+cause.Message); }
+                throw;
+            }
         }
         finally { page.Close(); }
+    }
+
+    private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,CancellationToken token)
+    {
+        using var decoder=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")){
+            UseShellExecute=false,RedirectStandardOutput=true,
+            ArgumentList={"-nostdin","-v","error","-i",movie,"-map","0:v:0","-threads","1","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
+        }) ?? throw new IOException("No diagnostic decoder");
+        try
+        {
+            var frame=new byte[pixels.Width*pixels.Height*3];
+            var stream=decoder.StandardOutput.BaseStream;
+            int total=0,affected=0,first=0,last=0,minX=pixels.Width,minY=pixels.Height,maxX=-1,maxY=-1;
+            int blue=0,green=0,peak=0,otherPeak=0;
+            long bad=0,outside=0;
+            string color="";
+            while (await stream.ReadAsync(frame.AsMemory(0,1),token)>0)
+            {
+                await stream.ReadExactlyAsync(frame.AsMemory(1),token);
+                bool after=frame[1]>frame[2];
+                total++;
+                int count=0;
+                for (int y=0,i=0;y<pixels.Height;y++)
+                for (int x=0;x<pixels.Width;x++,i+=3)
+                {
+                    int error=Math.Max(frame[i],Math.Max(after?255-frame[i+1]:frame[i+1],after?frame[i+2]:255-frame[i+2]));
+                    bool corner=x>=pixels.Width-64*scale && y<48*scale;
+                    if (!corner) otherPeak=Math.Max(otherPeak,error);
+                    if (error<=12) continue;
+                    minX=Math.Min(minX,x); maxX=Math.Max(maxX,x);
+                    minY=Math.Min(minY,y); maxY=Math.Max(maxY,y);
+                    if (error>peak)
+                    {
+                        peak=error;
+                        color=$"{frame[i]}/{frame[i+1]}/{frame[i+2]}@{x},{y}";
+                    }
+                    if (!corner) outside++;
+                    count++;
+                }
+                if (count==0) continue;
+                if (first==0) first=total;
+                last=total;
+                if (after) green++; else blue++;
+                affected++; bad+=count;
+            }
+            await decoder.WaitForExitAsync(token);
+            if (decoder.ExitCode!=0) throw new IOException("Incomplete diagnostic decode");
+            Console.WriteLine($"::notice title=Mac F09-09 strict RGB::threshold=12 affected={affected}/{total} "+
+                $"blue={blue} green={green} first={first} last={last} pixels={bad} bounds={minX},{minY}..{maxX},{maxY} "+
+                $"peak={peak} rgb={color} outside top-right 64x48pt={outside} otherPeak={otherPeak}");
+        }
+        finally { if (!decoder.HasExited) decoder.Kill(); }
     }
 }
 
 internal static partial class MacPointer
 {
+    internal static string MacBarCoverage(Window page,PixelRect screen)
+    {
+        var source=NativeWindow(page);
+        if (!MacPauseAllowed() || !page.IsVisible || source==0)
+            throw new IOException("Missing screen sample");
+        var number=Send(source,sel_registerName("windowNumber"));
+        var corner=new PixelRect(screen.Right-64,screen.Y,64,48);
+        var samples=new PixelPoint[]{new(screen.Right-12,4),new(screen.Right-12,10),new(screen.Right-8,8),
+            new(screen.Right-22,14),new(screen.Right-48,24),new(24,6),new(screen.Right/2,screen.Bottom/2)};
+        var hits=string.Concat(samples.Select(p=>ScrollWindowAt(p)==number ? "1":"0"));
+        var owners=new List<string>();
+        var list=CGWindowListCopyWindowInfo(1|16,0);
+        if (list==0) throw new IOException("No active window list");
+        bool found=false;
+        try
+        {
+            var integer=sel_registerName("intValue");
+            for (nint i=0;i<CFArrayGetCount(list);i++)
+            {
+                var w=CFArrayGetValueAtIndex(list,i);
+                int Value(nint key)=>GetInteger(CFDictionaryGetValue(w,key),integer);
+                if (Value(WindowKeys.Number)==number) { found=true; break; }
+                var bounds=CFDictionaryGetValue(w,WindowKeys.Frame);
+                if (bounds==0 || CGRectMakeWithDictionaryRepresentation(bounds,out var box)==0) continue;
+                var frame=new PixelRect((int)box.Origin.X,(int)box.Origin.Y,(int)box.Size.X,(int)box.Size.Y);
+                if (!frame.Intersects(corner)) continue;
+                int pid=Value(WindowKeys.Owner);
+                var app=WithObject(objc_getClass("NSRunningApplication"),sel_registerName("runningApplicationWithProcessIdentifier:"),pid);
+                var bundle=Send(app,sel_registerName("bundleIdentifier"));
+                string? name=Marshal.PtrToStringUTF8(Send(bundle,sel_registerName("UTF8String")));
+                string kind=pid==Environment.ProcessId ? "self" :
+                    name?.StartsWith("com.apple.",StringComparison.Ordinal)==true ? name : "other";
+                owners.Add($"{kind}@{Value(WindowKeys.Layer)}"+(kind=="other"?"":$"[{frame}]"));
+            }
+        }
+        finally { CFRelease(list); }
+        return $"source={found} level={Send(source,sel_registerName("level"))} ownHits={hits} "+
+            $"cornerAbove={string.Join('/',owners.Take(4))} count={owners.Count} cursor={InkCursor()}";
+    }
+
     // Cover the menu and Dock only with our own temporary test image while
     // the recorder is already hidden. Never change the controller or OS UI.
     internal static void MacBarBackdrop(Window page,PixelRect screen,bool cover)

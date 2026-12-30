@@ -659,7 +659,15 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            wayland: 'capture-shared-standard capture-shared-narrow'
+            wayland: 'capture-shared-narrow'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'capture-mac-bar-full'
+          - rid: osx-arm64
+            runner: macos-26
+            package: false
+            mac: 'ink-mac-cues'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -960,13 +968,18 @@ jobs:
               for step in {1..90}; do
                 win=$(xdotool search --onlyvisible --name "Weston" 2>/dev/null | head -1)
                 if test -z "$win"; then
-                  win=$(xwininfo -root -tree | sed -nE "s/^ +([0-9a-fx]+) .*1600x1000[+-].*/\\1/p" | head -1)
+                  win=$(xwininfo -root -tree | sed -nE "s/^ +([0-9a-fx]+) .*${width}x1000[+-].*/\\1/p" | head -1)
                 fi
                 if test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win"; then break; fi
                 sleep .1
               done
               xwininfo -root -tree > artifacts/parity/weston-host-$suite.txt
-              test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win" || { cat artifacts/parity/weston-host-$suite.txt; exit 1; }
+              test -S "$XDG_RUNTIME_DIR/flypin-check" && test -n "$win" || {
+                echo "::error title=wayland $suite::Missing Weston host of width $width $(tail -3 artifacts/parity/weston-$suite.log | tr "\n" " ")"
+                cat artifacts/parity/weston-host-$suite.txt
+                exit 1
+              }
+              echo "::notice title=wayland $suite::Weston ready width=$width, host=$win"
               xdotool windowfocus "$win" mousemove --window "$win" $((width * 4 / 5)) 870 click 1
               unset DISPLAY
               export WAYLAND_DISPLAY=flypin-check XDG_SESSION_TYPE=wayland
