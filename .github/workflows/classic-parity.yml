@@ -568,8 +568,8 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'capture-pauses-both capture-pauses-mic capture-pauses-silent'
-            wayland: 'capture-pauses-both capture-pauses-mic capture-pauses-silent'
+            x11: 'capture-missing-pactl capture-missing-pacat'
+            wayland: 'capture-missing-pactl capture-missing-pacat'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -614,7 +614,7 @@ jobs:
           fi
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xclip xauth x11-utils xvfb weston dbus-daemon scrot wmctrl python3-gi python3-tk python3-pil fonts-noto-cjk xcompmgr
       - name: Prepare private audio clock for the two-pause export
-        if: contains(matrix.x11, 'capture-pauses') || contains(matrix.wayland, 'capture-pauses')
+        if: contains(matrix.x11, 'capture-pauses') || contains(matrix.wayland, 'capture-pauses') || contains(matrix.x11, 'capture-missing-') || contains(matrix.wayland, 'capture-missing-')
         run: sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pulseaudio pulseaudio-utils
       - name: Build isolated interaction target
         if: always() && !cancelled() && (matrix.x11 || matrix.wayland || matrix.mac)

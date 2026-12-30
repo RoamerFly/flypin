@@ -11,7 +11,8 @@ import time
 
 base = Path(os.environ['GITHUB_WORKSPACE']).resolve(strict=True)
 output = Path(sys.argv[-1]).resolve()
-mode = {'capture-pauses':1,'capture-pauses-mic':2,'capture-pauses-both':3,'capture-pauses-silent':0}[output.name]
+mode = {'capture-pauses':1,'capture-pauses-mic':2,'capture-pauses-both':3,'capture-pauses-silent':0,
+        'capture-missing-pactl':4,'capture-missing-pacat':5}[output.name]
 session = output.parent / ('pa'+str(mode))
 assert os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted' and os.getenv('GITHUB_ACTIONS') == 'true'
 assert os.getenv('FLYPIN_CHECK_INCREMENT') == output.name
@@ -50,6 +51,11 @@ def run():
                            ('set-default-source','flypin_capture'),('set-default-sink','flypin_test')):
                 sp.run(['pactl',*params],env=env,check=True)
             assert sp.check_output(['pactl','get-default-source'],env=env).strip() == b'flypin_capture'
+            if mode in (4,5):
+                result = sp.run(sys.argv[1:],env=env,timeout=38)
+                if result.returncode or daemon.poll() is not None:
+                    sys.exit(result.returncode or 1)
+                return
             mic = session/'mic.raw'
             mic.write_bytes(array.array('h',(round(8400*math.sin(math.tau*1200*n/48000)) for n in range(40))).tobytes()*1200*46)
             voice=start('pacat','--playback','--raw','--format=s16le','--channels=1','--rate=48000',
@@ -81,7 +87,6 @@ def run():
     samples = array.array('h',data)
     assert abs(len(samples)-4000*sum(segments)) < 2400, (segments,len(samples))
     gaps = []
-    peaks = []
     for cut in (segments[0],sum(segments[:2])):
         gap=maximum=0
         for start in range(4000*cut-4800,4000*cut+4800,240):
