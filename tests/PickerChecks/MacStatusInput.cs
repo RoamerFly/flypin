@@ -235,9 +235,27 @@ public partial class SaveWindow
         static string[] Files() => Directory.EnumerateFiles(Portable.Data,"*",SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal).Select(file => file + "|" + Convert.ToBase64String(File.ReadAllBytes(file))).ToArray();
         var originalFiles = release ? Files() : [];
-        if (cold && (File.ReadAllText(stateFile) != MacStatusInput.BeforeStartup || baseline.Front != 1 || baseline.Lost != 0))
+        if (MacStatusInput.Through)
+        {
+            // F04-15 starts with a click, not with a cold-launch assertion.
+            // Record any startup focus changes independently. Never activate
+            // the peer again, or allow a different receiver or prior input.
+            var original = MacStatusInput.BeforeStartup!.Split(' ');
+            int id = int.Parse(original[0]);
+            var stable = Stopwatch.StartNew();
+            await Wait("stable original pin receiver",() =>
+            {
+                var now = State();
+                if (now != baseline || now.Front != 1 || MacPointer.MacFocusOwner(peer.Id) != "source")
+                    stable.Restart();
+                baseline = now;
+                return now.Number == id && stable.ElapsedMilliseconds >= 450;
+            });
+            Note($"pre-pin startup source lost={original[2]} to {baseline.Lost}, stable foreground {baseline.Counts}");
+        }
+        else if (cold && (File.ReadAllText(stateFile) != MacStatusInput.BeforeStartup || baseline.Front != 1 || baseline.Lost != 0))
             throw new IOException($"Cold start changed original foreground source, {baseline.Counts} owner={MacPointer.MacFocusOwner(peer.Id)}");
-        if (baseline != new MacPeer(baseline.Number,1,0,0,0,0,0,0,0,0,safe) ||
+        if (baseline != new MacPeer(baseline.Number,1,MacStatusInput.Through ? baseline.Lost : 0,0,0,0,0,0,0,0,safe) ||
             baseline.Number <= 0 || !screen.Contains(safe) || safe.Width < 800 || safe.Height < 460)
             throw new IOException("Unstable source or insufficient content area");
         var box = new PixelRect(safe.X + (MacStatusInput.Nested ? 200 : 104),safe.Y + 60,520,240);
