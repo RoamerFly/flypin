@@ -69,7 +69,10 @@ internal sealed partial class RegionPicker
                 // Like 1.0.1 CreateSelector, freeze the pointer before rendering
                 // the parent, including when the pointer is over its toolbar.
                 using var pointer = parent.guides.NestedCaptureCursor && canvas.physicalBounds is PixelRect desktop
-                    ? (readPointer ?? DesktopCapture.ReadLayerPointer)(desktop,size) : null;
+                    ? readPointer == null && DesktopCapture.UsesPortal
+                        ? parent.WaylandLayerPointer(area,size)
+                        : (readPointer ?? DesktopCapture.ReadLayerPointer)(desktop,size)
+                    : null;
                 surface = new RenderTargetBitmap(size,new Vector(96,96));
                 using (var dc = surface.CreateDrawingContext())
                 using (dc.PushTransform(Matrix.CreateTranslation(-area.X,-area.Y) *

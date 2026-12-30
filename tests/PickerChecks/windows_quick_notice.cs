@@ -135,6 +135,10 @@ public partial class SaveWindow
                 if (popup.TryGetPlatformHandle() is not { HandleDescriptor:"HWND",Handle:var hwnd } ||
                     !locate.IsEffectivelyEnabled || locate.Bounds.Width<80 || locate.Bounds.Height<25)
                     throw new IOException("No live locate button");
+                locate.AddHandler(Button.ClickEvent,(_,_)=>QuickNoticeJob.Log(
+                    $"button click closed={!popup.IsVisible} reveal-error={Message.Text!="已保存："+path}"),
+                    RoutingStrategies.Bubble,true);
+                popup.Closed+=(_,_)=>QuickNoticeJob.Log("button popup closed");
                 QuickNoticeJob.Log($"popup {hwnd} {center.X} {center.Y}");
             }
             else throw new IOException("No verifiable native or product notice");

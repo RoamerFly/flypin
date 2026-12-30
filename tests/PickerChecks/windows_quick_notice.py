@@ -116,6 +116,7 @@ def context():
         except OSError:
             settings.append(key+"=unavailable")
     note("read-only " + " ".join(settings))
+    return state_name
 
 
 class NotifyId(c.Structure):
@@ -196,30 +197,49 @@ def click(point, hwnd, verified):
     require(verified() and u.GetCursorPos(c.byref(cursor)) and (cursor.x, cursor.y) == point
             and hit(point, hwnd), "Notice changed before click")
     u.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(.065)
     u.mouse_event(4, 0, 0, 0, 0)
 
 
-def selected(file):
+def selected(file, observations=None):
     # Observe Explorer's actual view. Never set focus or select an item.
+    def record(message):
+        if observations is not None and message not in observations and len(observations) < 16:
+            observations.add(message)
+            note(message)
     try:
         windows = automation.Windows()
-        for i in range(windows.Count):
+        count = windows.Count
+        foreground = u.GetForegroundWindow()
+        record(f"Shell views={count}, foreground Explorer={kind(foreground)=='CabinetWClass'}")
+    except (COMError, AttributeError, OSError, TypeError) as error:
+        record("Shell enumeration "+type(error).__name__)
+        return
+    for i in range(count):
+        try:
             browser = windows.Item(i)
             if not browser:
                 continue
             hwnd = int(browser.HWND)
-            if kind(hwnd) != "CabinetWClass" or not shell_host(hwnd) or not u.IsWindowVisible(ptr(hwnd)):
+            recognized = kind(hwnd) == "CabinetWClass" and shell_host(hwnd)
+            visible = bool(u.IsWindowVisible(ptr(hwnd)))
+            record(f"Explorer view={i} shell-host={recognized} visible={visible} foreground={foreground==hwnd}")
+            if not recognized or not visible:
                 continue
             view = browser.Document
             if Path(view.Folder.Self.Path) != file.parent:
+                record("Explorer window present, awaiting exact quick-save directory")
                 continue
             items = view.SelectedItems()
+            n = items.Count
+            exact = n == 1 and Path(items.Item(0).Path) == file
             focus = view.FocusedItem
-            if (items.Count == 1 and Path(items.Item(0).Path) == file and focus is not None
-                    and Path(focus.Path) == file and file.is_file()):
+            active = focus is not None and Path(focus.Path) == file
+            record(f"Explorer folder confirmed selected={n} exact={exact} focused={active}")
+            if exact and active and file.is_file():
                 return hwnd
-    except (COMError, AttributeError, OSError, TypeError):
-        pass
+        except (COMError, AttributeError, OSError, TypeError) as error:
+            record(f"Shell view={i} {type(error).__name__} code={getattr(error, 'hresult', None)}")
 
 
 def run(mode):
@@ -257,7 +277,7 @@ def run(mode):
             slot = NotifyId(c.sizeof(NotifyId), int(hwnd), int(uid))
             wait(lambda: icon(slot, actor), "own shell icon")
             note("FlyPin PID, notification HWND, icon ID and Shell_NotifyIconGetRect agree")
-            context()
+            state = context()
         else:
             require(first == "no-tray", "Unexpected tray on fallback")
         (route / "save").touch()
@@ -293,11 +313,19 @@ def run(mode):
                 return (actor.poll() is None and pid(hwnd) == actor.pid
                         and u.GetWindowTextW(ptr(hwnd), text, len(text)) and text.value == title)
             wait(lambda: current() and hit(point, hwnd), "own application notice", 1.8)
+            time.sleep(.2)
             click(point, hwnd, current)
-            result = "fallback"
-        window = wait(lambda: selected(file), "Explorer exact selection and focus", 11)
+            wait(lambda: event("button click"), "actual locate button click", 3)
+            require(event("button popup closed") and event("button click closed=True reveal-error=False"),
+                    "Product did not close its own notice or Explorer launch failed")
+            result = "quiet-time" if mode == "native" and state == "quiet-time" else "fallback"
+        observations = set()
+        window = wait(lambda: selected(file, observations), "Explorer exact selection and focus", 11)
         time.sleep(.2)
         require(selected(file) == window, "Explorer selection changed")
+        if result == "quiet-time":
+            require(not event("shell "), "Quiet-time delivery also attempted a balloon")
+            note("QUIET-TIME single non-activating FlyPin notice; native balloon suppressed, not verified")
         note(f"PASS {result} click -> Explorer exact folder, one selected and focused Chinese path "
              f"with spaces/comma, distinct from decoy, foreground={u.GetForegroundWindow()==window}")
         return result
@@ -311,7 +339,7 @@ def run(mode):
             actor.wait(timeout=3)
         reader.join(timeout=1)
         note(mode+" callback trace "+", ".join(row for row in events if row.startswith(
-            ("shell ", "native accepted", "error ", "finished "))))
+            ("shell ", "native accepted", "button ", "error ", "finished "))))
         require(actor.returncode == 0 and event("finished "), "Quick notice actor did not complete cleanly")
 
 
@@ -328,7 +356,7 @@ def main():
     require(mode in ("auto", "native", "fallback"), "Unknown notice mode")
     note("starting "+mode)
     result = run("fallback" if mode == "fallback" else "native")
-    if result == "native" or mode == "fallback":
+    if result in ("native", "quiet-time") or mode == "fallback":
         return 0
     note("LIMITED native notification not verified; shell acceptance alone is not a visible balloon")
     if result == "limited" and mode == "auto":

@@ -510,7 +510,7 @@ def exercise(name, out, host, win):
         release_case = name in RELEASE_SCENARIOS
         if release_case:
             historical = release_profile(name)
-        actions = [] if nested else bind_focus_portal(bus,root,origin,not release_case)
+        actions = [] if nested and name!="nested-away" else bind_focus_portal(bus,root,origin,not release_case)
         if name=="nested-no-pointer":
             data = Path("env/data")
             data.mkdir(parents=True,exist_ok=True)
@@ -672,7 +672,13 @@ def exercise(name, out, host, win):
         enabled = name!="nested-no-pointer"
         away = name=="nested-away"
         assert "DISPLAY" not in os.environ and not clip.wait_is_image_available()
-        open_picker(1)
+        if away:
+            wait(lambda:actions==["CreateSession","BindShortcuts"],"private shortcut binding")
+            key("F1")
+            wait(lambda:requested==[True] and not origin.is_active(),"GTK F1 opened picker")
+            settle(.9)
+        else:
+            open_picker(1)
         drag()
         def button(kind):
             _,_,xx,yy = next(s.split() for s in reversed(picker_events()) if s.startswith("button "+kind+" "))
@@ -689,6 +695,10 @@ def exercise(name, out, host, win):
         # both off-centre frames but different at the centre isolate Weston's
         # actual pointer without a cursor query, theme guess or global hook.
         cx,cy = button("Save")
+        if away:
+            xd("mousemove",x+1200,y+700)
+            settle(.4)
+            outside = snap("unhovered")
         def hover(offset):
             xd("mousemove",x+cx+offset,y+cy+offset)
             settle(.65)
@@ -705,15 +715,23 @@ def exercise(name, out, host, win):
                 if right.getpixel(p)==base and delta(base,shown)>36:
                     pointer[p] = (base,shown)
         assert len(pointer)>20, ("no live cursor at Save",cx,cy,len(pointer))
+        def switch():
+            xd("keydown","Super_L")
+            key("Tab")
+            xd("keyup","Super_L")
         if away:
             before_exit = len(picker_events())
-            xd("mousemove",x+cx,y-10 if y>=12 else y+1015)
-            wait(lambda:"pointer left picker" in picker_events()[before_exit:],"pointer left Weston surface")
+            switch()
+            wait(lambda:origin.is_active() and "pointer left picker" in picker_events()[before_exit:],
+                 "pointer and focus left picker surface")
             settle(.45)
-            outside = snap("outside")
-            assert not origin.is_active(),"pointer motion changed keyboard focus"
+            assert snap("outside").getpixel((cx,cy))==SOURCE,"GTK did not cover former hover position"
         key("F1")
-        wait(lambda:any("第 1 层" in line for line in picker_events()),"local F1 created a child layer")
+        wait(lambda:any("第 1 层" in line for line in picker_events()),"F1 created a child layer")
+        if away:
+            assert origin.is_active() and actions==["CreateSession","BindShortcuts","F1","F1"],actions
+            switch()
+            wait(lambda:not origin.is_active(),"user returned to child")
         settle(.3)
         key("ctrl+a")
         key("ctrl+c")
@@ -722,8 +740,11 @@ def exercise(name, out, host, win):
         pix = clip.wait_for_image()
         image = Image.open(io.BytesIO(pix.save_to_bufferv("png",[],[])[1])).convert("RGB")
         image.save(out/"nested.png")
-        assert image.size==reference.size==SIZE and requested==[True] and not actions, (image.size,requested,actions)
-        assert picker_events().count("down F1")==1 and "F1" not in events,picker_events()
+        assert image.size==reference.size==SIZE and requested==[True], (image.size,requested,actions)
+        if away:
+            assert events.count("F1")==2 and "down F1" not in picker_events(), (events,picker_events())
+        else:
+            assert not actions and picker_events().count("down F1")==1 and "F1" not in events,picker_events()
         inside = ((367,297),(925,442))
         shade = (1180,315)
         samples = [(p,reference.getpixel(p),live.getpixel(p),image.getpixel(p)) for p in (*inside,shade)]
@@ -737,14 +758,16 @@ def exercise(name, out, host, win):
         colors = image.crop(tipbox).getdata()
         light,dark = sum(min(p)>185 for p in colors),sum(max(p)<140 for p in colors)
         matches = [sum(delta(image.getpixel(p),pair[i])<=8 for p,pair in pointer.items()) for i in (0,1)]
-        detail = (f"F01-33 local F1, single interactive grant={requested}, GTK {image.size}, "
+        detail = (f"F01-33 {'GTK F1 twice' if away else 'local F1'}, single interactive grant={requested}, GTK {image.size}, "
                   f"arrow={line}/300 toolbar={toolbar:.3f} tip={tip:.3f} light/dark={light}/{dark} "
                   f"Save={cx},{cy} enabled={enabled} cursor absent/present={matches}/{len(pointer)}")
         print(f"nested scene {samples}, {detail}")
         assert [image.getpixel(p) for p in inside]==[reference.getpixel(p) for p in inside]==[
             (23,199,120),(247,203,75)],(detail,samples)
-        assert image.getpixel(shade)==live.getpixel(shade) and delta(
-            image.getpixel(shade),reference.getpixel(shade))>12,(detail,samples)
+        # GPU compositing and the offscreen premultiplied overlay round the
+        # green channel in opposite directions. Check the exact exported RGB.
+        assert image.getpixel(shade)==(42,56,74) and reference.getpixel(shade)==SOURCE and delta(
+            image.getpixel(shade),live.getpixel(shade))<=1,(detail,samples)
         assert line>=295 and toolbar>.90,detail
         if away:
             clear = sum(delta(image.getpixel(p),outside.getpixel(p))<=8 for p in pointer)

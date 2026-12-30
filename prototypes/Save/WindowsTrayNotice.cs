@@ -11,6 +11,7 @@ internal sealed partial class WindowsTrayNotice : IDisposable
 {
     private const uint TrayMessage=0x800;
     private const int BalloonHide=0x403, BalloonTimeout=0x404, BalloonClick=0x405;
+    private const int QuietTime=6; // QUNS_QUIET_TIME on a new or upgraded desktop
     private const uint Modify=1, Info=0x10, InformationIcon=1;
     private const nuint Listener=1;
     private static readonly SubclassProc callback=Receive;
@@ -79,6 +80,10 @@ internal sealed partial class WindowsTrayNotice : IDisposable
 #if CLASSIC_NATIVE
             var address=TestAddress;
 #else
+            // During initial Windows quiet time, Shell_NotifyIcon can report
+            // success and immediately expire the balloon. Let QuickSaved
+            // show its single non-activating confirmation instead.
+            if (SHQueryUserNotificationState(out var state)==0 && state==QuietTime) return null;
             var address=icon is { IsVisible:true } ? Address(icon) : null;
 #endif
             if (address is not { } slot || slot.Window==0 ||
@@ -159,6 +164,8 @@ internal sealed partial class WindowsTrayNotice : IDisposable
     [DllImport("comctl32")] private static extern nint DefSubclassProc(nint hwnd,uint message,nuint w,nint l);
     [DllImport("shell32",ExactSpelling=true,CharSet=CharSet.Unicode)]
     private static extern bool Shell_NotifyIconW(uint action,ref IconData icon);
+    [DllImport("shell32",ExactSpelling=true)]
+    private static extern int SHQueryUserNotificationState(out int state);
 
 #if CLASSIC_NATIVE
     private static (nint Window,uint Id)? TestAddress;
