@@ -846,7 +846,16 @@ def source_focus(origin, sw, sh, route, before, source):
     note(f"{route} independent source client={bounds}, display={sw}x{sh}")
     target = (x+width//2, y+height//2)
     selected = f"{x},{y},{width},{height}"
-    expected = dict(active=str(not full), passive=str(full), onRelease="True")
+    expected = dict(passive=str(full), onRelease="True")
+    # Avalonia can flag a clicked passive window as active. Measure the
+    # foreground and the independent source thread's native keyboard focus.
+    if full:
+        u.GetActiveWindow.restype = u.GetFocus.restype = ptr
+    else:
+        expected["active"] = "True"
+
+    def source_focused():
+        return u.GetForegroundWindow() == u.GetActiveWindow() == u.GetFocus() == origin
 
     def wheel(owner, hit):
         focus(owner)
@@ -869,7 +878,7 @@ def source_focus(origin, sw, sh, route, before, source):
             if len(windows) != 1 or windows[0][1] != picker_title:
                 return None
             handle = windows[0][0]
-            if u.GetForegroundWindow() != (origin if full else handle):
+            if not (source_focused() if full else u.GetForegroundWindow() == handle):
                 return None
             if not state(since=start, **expected):
                 return None
@@ -884,6 +893,10 @@ def source_focus(origin, sw, sh, route, before, source):
         drag(host, sw, sh, (x, y), (x+width, y+height), first=True, foreground=owner)
         layout = wait(lambda: state(since=start, rect=selected, **expected), "retained selection and toolbar")
         settle(.3)
+        if full:
+            note(f"fullscreen round {trial} Avalonia active={layout['active']} "
+                 f"source foreground={u.GetForegroundWindow() == origin} "
+                 f"active={u.GetActiveWindow() == origin} focus={u.GetFocus() == origin}")
         require(measured_picker() == host and u.GetClipboardSequenceNumber() == before,
                 "Mouse-up changed picker, foreground or clipboard")
         hits = toolbar_samples(host, coords(layout, "bar"), sw, sh)
@@ -900,6 +913,8 @@ def source_focus(origin, sw, sh, route, before, source):
         require(measured_picker() == host and state(since=start, rect=selected, **expected),
                 "Wheel or F6 dismissed the retained selection")
         cancel(owner, origin, before)
+        if full:
+            require(source_focused(), "Esc changed fullscreen keyboard focus")
         require(source == expected_source and source_geometry(origin, sw, sh, full) == bounds,
                 "Esc leaked to the source, changed activation or altered the client")
         require(sum(line.startswith("closing ") for line in events()[start:]) == 1 and
