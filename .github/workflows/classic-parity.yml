@@ -196,11 +196,11 @@ jobs:
       matrix:
         include:
           - rid: osx-arm64
-            runner: macos-15
-            pending: 'status-copy'
+            runner: macos-26
+            pending: 'status-conflict'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'status-copy'
+            pending: 'status-conflict'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

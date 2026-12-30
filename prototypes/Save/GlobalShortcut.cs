@@ -14,7 +14,7 @@ internal abstract class GlobalShortcut : IDisposable
 #else
         if (OperatingSystem.IsWindows()) return new WindowsShortcut(window, pressed);
 #endif
-        if (OperatingSystem.IsMacOS()) return new MacShortcut(pressed);
+        if (OperatingSystem.IsMacOS()) return new MacShortcut(pressed, exclusive:true);
         if (DesktopCapture.UsesPortal)
             throw new NotSupportedException("请在桌面快捷键中绑定 FlyPin.Save --capture。");
         return new XShortcut(pressed);
@@ -29,7 +29,8 @@ internal abstract class GlobalShortcut : IDisposable
         if (OperatingSystem.IsMacOS() ? mac == ShortcutBinding.NoMacKey : x == 0)
             throw new PlatformNotSupportedException($"当前桌面不支持 {binding}，请更换快捷键。");
         if (OperatingSystem.IsMacOS())
-            return new MacShortcut(pressed,mac,((m & 1) << 11) | ((m & 2) << 11) | ((m & 4) << 7) | ((m & 8) << 5));
+            return new MacShortcut(pressed,mac,((m & 1) << 11) | ((m & 2) << 11) | ((m & 4) << 7) | ((m & 8) << 5),
+                exclusive:true);
         if (DesktopCapture.UsesPortal) throw new PlatformNotSupportedException();
         return new XShortcut(pressed,x,(ushort)(((m & 1) << 3) | ((m & 2) << 1) | ((m & 4) >> 2) | ((m & 8) << 3)));
     }
@@ -123,7 +124,7 @@ internal abstract class GlobalShortcut : IDisposable
         private readonly Handler callback;
         private readonly nint handler, key;
 
-        internal MacShortcut(Action pressed, uint code = 0x7a, uint modifiers = 0)
+        internal MacShortcut(Action pressed, uint code = 0x7a, uint modifiers = 0, bool exclusive = false)
         {
             var target = GetApplicationEventTarget();
             var spec = new Pair { First = 0x6b657962, Second = 5 }; // keyb, kEventHotKeyPressed
@@ -140,7 +141,11 @@ internal abstract class GlobalShortcut : IDisposable
                 if (code is 0x35 or 0x24) MacPointer.PickerCommandStatus("handler",code,installed);
                 throw Conflict();
             }
-            int status = RegisterEventHotKey(code, modifiers, id, target, 0, out key);
+            // Carbon accepts nonexclusive registrations even while another
+            // app owns a key exclusively. Request exclusion for configured
+            // shortcuts so an unavailable chord enters the normal retry path.
+            const uint kEventHotKeyExclusive = 1u << 0;
+            int status = RegisterEventHotKey(code, modifiers, id, target, exclusive ? kEventHotKeyExclusive : 0, out key);
             if (code is 0x35 or 0x24) MacPointer.PickerCommandStatus("bind",code,status);
             if (status != 0)
             {
