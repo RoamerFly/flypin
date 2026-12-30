@@ -665,7 +665,7 @@ def exercise(name, out, host, win):
             if phase!="button":
                 wheel()
             live = snap(phase+"-live")
-            routed = [item for item in observed()[prior:] if item.startswith(("opacity","wheel","inactive"))]
+            routed = [item for item in observed()[prior:] if item.startswith(("opacity","wheel","inactive","surface"))]
             print(f"::notice title=wayland {name} live {phase}::GTK wheel={wheels} scroll={scroll_y.get_value()} "
                   f"source and arrow RGB={sample(live)} picker events={routed} outside={live.getpixel((1250,750))}")
             assert wheels==[-1] and int(scroll_y.get_value())==1024, ("GTK wheel",wheels,scroll_y.get_value(),routed)

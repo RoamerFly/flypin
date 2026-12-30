@@ -34,7 +34,11 @@ internal sealed partial class RegionPicker
         bool refresh = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REFRESH") == "1";
         if (refresh)
             host.PropertyChanged += (_,e) => {
-                if (e.Property == OpacityProperty) Log($"opacity {host.Opacity}");
+                if (e.Property == OpacityProperty)
+                {
+                    Log($"surface {host.ActualTransparencyLevel} {host.WindowState} {host.ClientSize}");
+                    Log($"opacity {host.Opacity}");
+                }
             };
         var backend = host.PlatformImpl?.GetType().Assembly.GetName().Name;
         Log($"open {backend} passive={passive}");

@@ -50,7 +50,8 @@ internal sealed class ClassicDesktopCheck : Application
                 host.ConfigureWorkbench();
                 app.MainWindow = host;
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
-                var suite = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT") switch
+                var operation = Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT");
+                var suite = operation switch
                 {
                     "picker-detail" => host.CheckPickerDetail(app),
                     "pin-editor-keys" => host.CheckPinEditorKeys(app),
@@ -170,6 +171,9 @@ internal sealed class ClassicDesktopCheck : Application
                     "repair-link" => host.CheckRepairLink(app),
                     "record-cleanup" => host.CheckRecordCleanup(app),
                     "record-stop" => host.CheckRecordStop(app),
+                    "ocr-seams" => OcrLongChecks.Run(Path.Combine(
+                        Environment.GetEnvironmentVariable("FLYPIN_TABLE_FIXTURES") ??
+                            throw new IOException("Missing isolated OCR sample folder"), "12.png"),Root),
                     "windows-update" => host.CheckWindowsUpdate(app),
                     "mosaic-parity" => host.CheckMosaicParity(app),
                     "profile-fault" => host.CheckProfileFault(app),
@@ -277,7 +281,7 @@ internal sealed class ClassicDesktopCheck : Application
                     null or "base" => host.CheckClassic(app),
                     _ => throw new ArgumentException("Unknown interaction suite")
                 };
-                await suite.WaitAsync(TimeSpan.FromSeconds(35));
+                await suite.WaitAsync(TimeSpan.FromSeconds(operation=="ocr-seams" ? 310 : 35));
                 File.AppendAllText(Path.Combine(Root,"checks.txt"), "PASS\n");
                 app.Shutdown(0);
             }

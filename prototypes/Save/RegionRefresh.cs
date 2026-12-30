@@ -47,7 +47,14 @@ internal sealed partial class RegionPicker
                 if (portal)
                 {
                     if (host.PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland" &&
-                        MatchingOutput(desktop)) parent.frameControls = this;
+                        MatchingOutput(desktop))
+                    {
+                        // Request an alpha surface before the first configure.
+                        // Opacity alone can leave an opaque black background.
+                        host.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+                        host.Background = Avalonia.Media.Brushes.Transparent;
+                        parent.frameControls = this;
+                    }
                     return;
                 }
                 parent.frameControls = this;

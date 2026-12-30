@@ -305,15 +305,16 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            wayland: 'record-stop'
+            x11: 'ocr-seams'
+            wayland: 'ocr-seams'
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'record-stop'
+            mac: 'ocr-seams'
           - rid: osx-arm64
             runner: macos-15
             package: false
-            mac: 'record-stop'
+            mac: 'ocr-seams'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -400,7 +401,7 @@ jobs:
           test -x "$here/env/bin/ffmpeg"
           test -x "$here/env/bin/flypin-capture-guard"
       - name: Stage only pinned OCR dependencies on test-only jobs
-        if: matrix.table_ocr && !matrix.package
+        if: (matrix.table_ocr || contains(matrix.mac, 'ocr-seams') || contains(matrix.x11, 'ocr-seams') || contains(matrix.wayland, 'ocr-seams')) && !matrix.package
         run: |
           here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
           python3 -Bu scripts/ci/fetch_desktop.py "$RID" artifacts/ocr-inputs --ocr-only
