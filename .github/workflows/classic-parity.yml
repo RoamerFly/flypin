@@ -41,11 +41,13 @@ jobs:
       - name: Run the selected isolated Windows input check
         if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 6
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          if ("${{ contains(github.event.head_commit.message, '[dpi]') }}" -eq 'true') {
+          if ("${{ contains(github.event.head_commit.message, '[scale-125]') }}" -eq 'true') {
+            python -I -B -X utf8 tests/PickerChecks/windows_scale_125.py
+          } elseif ("${{ contains(github.event.head_commit.message, '[dpi]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_dpi_arrow.py
           } else {
             python -I -B -X utf8 tests/PickerChecks/windows_classic_input.py save
