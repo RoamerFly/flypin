@@ -28,7 +28,7 @@ internal sealed class MacFullscreenInput : Application
     {
         var workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? "";
         var temp = Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? "";
-        if (args.Length != 3 || args[0] is not ("fullscreen" or "maximized") ||
+        if (args.Length != 3 || args[0] is not ("fullscreen" or "maximized" or "fullscreen-exit") ||
             !OperatingSystem.IsMacOS() || geteuid() == 0 ||
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
@@ -61,7 +61,7 @@ internal sealed class MacFullscreenInput : Application
                 using var proc = Process.Start(new ProcessStartInfo(peer) {
                     WorkingDirectory = root, UseShellExecute = false, ArgumentList = { name }
                 }) ?? throw new IOException("No AppKit peer");
-                try { await host.TestMacFocus(app, proc, root, name == "fullscreen", timeout.Token); }
+                try { await host.TestMacFocus(app, proc, root, name, timeout.Token); }
                 finally { File.WriteAllText(Path.Combine(root,"return"),"done"); }
                 await proc.WaitForExitAsync(timeout.Token);
                 if (proc.ExitCode != 0 || app.Windows.Any(w => w.IsVisible)) throw new IOException("Incomplete cleanup");
@@ -93,9 +93,9 @@ public partial class SaveWindow
     }
 
     internal async Task TestMacFocus(IClassicDesktopStyleApplicationLifetime app, Process peer,
-        string root, bool full, CancellationToken stop)
+        string root, string name, CancellationToken stop)
     {
-        string name = full ? "fullscreen" : "maximized";
+        bool full = name != "maximized", leave = name == "fullscreen-exit", left = false;
         if (!workbench || canReactivate || IsVisible || capturing || source != null || tray != null ||
             registered.Count != 0 || Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             MacPointer.ActiveDisplays() is not [var screen] || screen.Position != default ||
@@ -147,7 +147,7 @@ public partial class SaveWindow
             bool sourceFront = full || pickerWindow == null;
             if (state.Number != baseline.Number || state.Safe != safe || !safe.Contains(point) ||
                 state.Front != (sourceFront ? 1 : 0) || full && state.Lost != 0 ||
-                Selector() != pickerWindow || !MacPointer.SafeMacTarget(peer.Id,baseline.Number,full,pickerWindow,point))
+                Selector() != pickerWindow || !MacPointer.SafeMacTarget(peer.Id,baseline.Number,full,pickerWindow,point,left))
                 throw new IOException($"Unsafe input target at {stage}, stopped before posting");
         }
         void Key(ushort code) => MacPointer.MacFocusKey(code,() => Guard(center));
@@ -298,22 +298,57 @@ public partial class SaveWindow
                 pickerWindow.UpdateLayout();
                 if (down != 1 || up != 1 || !picker.MacRetained(box,full))
                     throw new IOException("Drag did not retain exact selection and toolbar");
+                if (leave)
+                {
+                    stage = "source leaves fullscreen with retained selection";
+                    Guard(center);
+                    if (direct != 0 || f1 != 1 || frames != 1 || State() != baseline)
+                        throw new IOException("Expected one real F1 and undisturbed source before resizing");
+                    File.WriteAllText(Path.Combine(root,"leave-fullscreen"),"resize");
+                    await Wait(() => File.Exists(Path.Combine(root,"left-fullscreen")) &&
+                        !picker.MacPassive && pickerWindow.ShowActivated && picker.MacRetained(box,false) &&
+                        State() == baseline && MacPointer.SafeMacTarget(peer.Id,baseline.Number,true,pickerWindow,center,true),
+                        "return to original nonactivated picker after source resize");
+                    left = true;
+                    Guard(center);
+                    Note($"real F1, retained drag={box}, same source now windowed, original picker restored " +
+                        $"without activation, source {State().Counts}");
+                }
                 stage = "picker wheel and F6";
-                MacPointer.BeginPickerF6(pickerWindow,full);
+                MacPointer.BeginPickerF6(pickerWindow,full && !left);
                 int nativeDown, nativeUp, wrong;
                 try { await WheelAndF6(); }
                 finally { MacPointer.endPickerF6(out nativeDown,out nativeUp,out wrong); }
                 Guard(center);
                 var expected = full ? baseline with { F6=baseline.F6+1 } :
                     baseline with { Front=0, Lost=baseline.Lost+1 };
-                Note($"round={round} F1={f1} direct={direct} frame={frames} passive={full} drag={box} toolbar visible, " +
+                Note($"round={round} F1={f1} direct={direct} frame={frames} passive={picker.MacPassive} drag={box} toolbar visible, " +
                     $"picker wheel={wheel} AppKit F6={nativeDown}/{nativeUp} wrong={wrong} " +
                     $"Avalonia F6={f6} active={pickerWindow.IsActive}, source {State().Counts}");
                 // F01-36 measures the actual keyboard owner. A framework can
                 // consume F6 before routing KeyDown to the window.
                 if (State() != expected || wheel != 1 || nativeDown != (full ? 0 : 1) || nativeUp != nativeDown ||
-                    wrong != 0 || f6 > nativeDown || !picker.MacRetained(box,full) || MacPointer.FocusGeneration() != before)
+                    wrong != 0 || f6 > nativeDown || !picker.MacRetained(box,full && !left) || MacPointer.FocusGeneration() != before)
                     throw new IOException("Unexpected wheel or F6 owner");
+                if (left)
+                {
+                    stage = "released commands with picker still visible";
+                    Key(53);
+                    expected = expected with { Esc=expected.Esc+1 };
+                    await Wait(() => State() == expected,"windowed source receives Esc");
+                    Key(36);
+                    expected = expected with { Enter=expected.Enter+1 };
+                    await Wait(() => State() == expected,"windowed source receives Enter");
+                    Guard(center);
+                    if (!capturing || !picker.MacRetained(box,false) || copies != 0 || esc != 0 || enter != 0 ||
+                        MacPointer.FocusGeneration() != before) throw new IOException("Resized picker consumed a source command");
+                    Note($"original picker still visible, no clipboard change, source received F6, Esc and Enter, {expected.Counts}");
+                    pickerWindow.Close();
+                    await Wait(() => !capturing && !pickerWindow.IsVisible,"closing restored picker");
+                    if (!returned || State() != expected || copies != 0 || MacPointer.FocusGeneration() != before)
+                        throw new IOException("Restored picker cleanup changed the source or clipboard");
+                    return;
+                }
                 bool copy = full && round == 2;
                 stage = copy ? "Enter" : "Esc";
                 Key(copy ? (ushort)36 : (ushort)53);
@@ -454,7 +489,7 @@ internal static partial class MacPointer
         return pid <= 0 ? "none" : pid == source ? "source" : pid == Environment.ProcessId ? "picker-app" : "other";
     }
 
-    internal static bool SafeMacTarget(int source,int number,bool full,Window? picker,PixelPoint point)
+    internal static bool SafeMacTarget(int source,int number,bool full,Window? picker,PixelPoint point,bool left=false)
     {
         RequireMacInput();
         bool sourceFront = picker == null || full;
@@ -462,7 +497,11 @@ internal static partial class MacPointer
             owner.Pid != source || ActiveDisplays() is not [var area] || !area.Contains(point) ||
             MacFocusOwner(source) != (sourceFront ? "source" : "picker-app")) return false;
         var app = Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
-        var window = picker == null ? 0 : PickerInputWindow(picker,full);
+        var window = picker == null ? 0 : PickerInputWindow(picker,full && !left);
+        if (left && (!full || picker == null || window == 0 || !PickerViewReturned(picker) ||
+            picker.IsActive || CanKey(window,sel_registerName("isVisible")) == 0 ||
+            CanKey(window,sel_registerName("isKeyWindow")) != 0 || CanKey(window,sel_registerName("canBecomeKeyWindow")) == 0))
+            return false;
         // A mouse press can set Avalonia IsActive on a passive window. The
         // source confirms NSApp.isActive and keyWindow on each state update.
         // Retain the independent NSWorkspace, window owner and hit tests here.
@@ -470,7 +509,7 @@ internal static partial class MacPointer
             (!picker.IsVisible || window == 0 || picker.Title != "选择截图区域")) return false;
         if (sourceFront)
         {
-            FullscreenSource? expected = full ? new FullscreenSource(source,number) : null;
+            FullscreenSource? expected = full && !left ? new FullscreenSource(source,number) : null;
             if (FullscreenTarget() != expected) return false;
         }
         else if (picker?.IsActive != true || Send(app,sel_registerName("keyWindow")) != window) return false;

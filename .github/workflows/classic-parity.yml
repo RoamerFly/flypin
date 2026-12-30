@@ -130,10 +130,10 @@ jobs:
         include:
           - rid: osx-arm64
             runner: macos-26
-            pending: 'fullscreen'
+            pending: 'fullscreen-exit'
           - rid: osx-x64
             runner: macos-26-intel
-            pending: 'fullscreen'
+            pending: 'fullscreen-exit'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:

@@ -58,7 +58,8 @@ int main(int argc, char **argv) {
         if (argc != 2 || geteuid() == 0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"]) return 2;
         NSString *name = [NSString stringWithUTF8String:argv[1]];
-        BOOL full = [name isEqual:@"fullscreen"];
+        BOOL leave = [name isEqual:@"fullscreen-exit"];
+        BOOL full = leave || [name isEqual:@"fullscreen"];
         if (!full && ![name isEqual:@"maximized"]) return 2;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -66,8 +67,8 @@ int main(int argc, char **argv) {
         NSRect display = screen.frame, work = screen.visibleFrame;
         if (NSScreen.screens.count != 1 || !NSEqualPoints(display.origin, NSZeroPoint) ||
             !NSContainsRect(display, work) || work.size.width < 900 || work.size.height < 560 ||
-            (!full && NSEqualRects(display, work))) return 3;
-        NSRect expected = full ? display : work;
+            ((!full || leave) && NSEqualRects(display, work))) return 3;
+        __block NSRect expected = full ? display : work;
         NSWindowStyleMask style = full ? NSWindowStyleMaskBorderless :
             (NSWindowStyleMaskTitled | NSWindowStyleMaskResizable);
         FocusSource *window = [[FocusSource alloc] initWithContentRect:NSMakeRect(90,90,400,300)
@@ -95,6 +96,14 @@ int main(int argc, char **argv) {
             BOOL front = NSApp.isActive && window.isKeyWindow && NSApp.keyWindow == window &&
                 NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid();
             if (!window.ready && !front) return;
+            if (leave && NSEqualRects(expected, display) &&
+                [NSFileManager.defaultManager fileExistsAtPath:@"leave-fullscreen"]) {
+                if (!front || window.losses || calibrating) exit(10);
+                // Only resize this source window. Keep the same app and
+                // window number, and never reactivate it to get a pass.
+                expected = work;
+                [window setFrame:expected display:YES];
+            }
             if (!NSEqualRects(window.frame, expected) || !NSEqualRects(screen.frame, display) ||
                 !NSEqualRects(screen.visibleFrame, work) || !window.isVisible) exit(4);
             window.ready = YES;
@@ -106,6 +115,10 @@ int main(int argc, char **argv) {
                 window.f6, window.escapes, window.enters, window.f1, ceil(NSMinX(area)),
                 ceil(NSMaxY(display) - NSMaxY(area)), floor(NSMaxX(area)), floor(NSMaxY(display) - NSMinY(area))];
             if (![state writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:NULL]) exit(5);
+            if (leave && NSEqualRects(expected, work) &&
+                ![NSFileManager.defaultManager fileExistsAtPath:@"left-fullscreen"] &&
+                ![@"resized" writeToFile:@"left-fullscreen" atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+                exit(5);
             int raw = calibrationKeyCode == kVK_Escape ? window.escapes : calibrationKeyCode == kVK_Return ? window.enters : window.f1;
             if (calibrating && (controlHits || raw)) {
                 if (controlHits + raw != 1 || UnregisterEventHotKey(hotkey) != noErr) exit(7);

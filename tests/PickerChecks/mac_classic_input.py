@@ -10,7 +10,7 @@ import time
 
 CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation",
          "tray-sync", "tray-pause", "native-copy", "native-enter")
-FOCUS_CASES = ("fullscreen", "maximized")  # Explicit only, with the production Carbon command listener.
+FOCUS_CASES = ("fullscreen", "maximized", "fullscreen-exit")  # Explicit only, with the production Carbon listener.
 
 
 def main(rid, *requested):
