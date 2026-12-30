@@ -13,12 +13,19 @@ using Avalonia.VisualTree;
 
 namespace FlyPin.Desktop;
 
-// F10-05. The only entry to capture is a CGEvent click on the real AppKit
-// button. No F1, ActivateDesktop, TrayIcon.Clicked or synthetic frame provider.
+// F10-05 clicks the real status button. F10-01 starts from an active peer
+// and presses F1 only. Neither path dispatches an action or replaces capture.
 internal static class MacStatusInput
 {
     internal static string Root = "", Peer = "";
     internal static string Case = Environment.GetEnvironmentVariable("FLYPIN_CI_STATUS_CASE") ?? "";
+    internal static bool Startup => Case is "status-fresh" or "status-legacy";
+    private static Process? coldSource;
+    internal static string? BeforeStartup;
+    private static Process Source() => Process.Start(new ProcessStartInfo(Peer) {
+        WorkingDirectory = Root, UseShellExecute = false, ArgumentList = { "status-click" }
+    }) ?? throw new IOException("No AppKit source");
+
     [DllImport("libSystem.dylib")] private static extern uint geteuid();
     [STAThread]
     public static int Main(string[] args)
@@ -34,7 +41,7 @@ internal static class MacStatusInput
         if (args is ["--snap-controls"]) return global::Program.Main(args);
         // AppKit also receives raw process arguments. A DLL path or a test
         // helper argument can be delivered to the Finder document handler.
-        if (Case is not ("status-click" or "status-right")) return 2;
+        if (!Startup && Case is not ("status-click" or "status-right")) return 2;
         var root = Path.Combine(workspace,"artifacts","parity",RuntimeInformation.RuntimeIdentifier,"mac-" + Case);
         var peer = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../peer"));
         if (args.Length != 0 || Environment.GetCommandLineArgs().Length != 1 ||
@@ -42,15 +49,32 @@ internal static class MacStatusInput
             Directory.Exists(root) || !File.Exists(peer) ||
             !peer.StartsWith(Path.TrimEndingDirectorySeparator(temp) + "/", StringComparison.Ordinal) ||
             Portable.Data != Path.Combine(AppContext.BaseDirectory,"env","data") ||
-            Directory.Exists(Portable.Data) && Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             typeof(MacStatusInput).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
                 .Cast<System.Reflection.AssemblyMetadataAttribute>().Any(a => a.Key == "FlyPinStartupCatalog")) return 2;
+        var files = Directory.Exists(Portable.Data) ? Directory.GetFileSystemEntries(Portable.Data) : [];
+        if (Case == "status-legacy" ? files.Length != 1 || files[0] != Path.Combine(Portable.Data,"settings.xml")
+            : files.Length != 0) return 2;
         Root = root;
         Peer = peer;
         Directory.CreateDirectory(root);
         try
         {
             MacPointer.RequireMacInput();
+            if (Startup)
+            {
+                // The external foreground app must already own its key window
+                // when Program.Main starts. It never reactivates itself.
+                coldSource = Source();
+                var state = Path.Combine(root,"state");
+                var timer = Stopwatch.StartNew();
+                while (!File.Exists(state))
+                {
+                    if (coldSource.HasExited || timer.Elapsed.TotalSeconds > 5)
+                        throw new IOException("AppKit source not ready for cold launch");
+                    Thread.Sleep(40);
+                }
+                BeforeStartup = File.ReadAllText(state);
+            }
             return global::Program.Main(args);
         }
         catch (Exception error)
@@ -58,9 +82,13 @@ internal static class MacStatusInput
             File.WriteAllText(Path.Combine(root,"error.txt"),error.ToString());
             return 1;
         }
+        finally
+        {
+            if (coldSource != null) File.WriteAllText(Path.Combine(root,"return"),"done");
+        }
     }
 
-    internal static async void Observe(string root,string peer)
+    internal static async void Observe(string root)
     {
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app)
             throw new InvalidOperationException();
@@ -69,9 +97,7 @@ internal static class MacStatusInput
             if (app.MainWindow is not SaveWindow host || app.ShutdownMode != ShutdownMode.OnExplicitShutdown)
                 throw new IOException("Missing resident window");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
-            using var process = Process.Start(new ProcessStartInfo(peer) {
-                WorkingDirectory = root, UseShellExecute = false, ArgumentList = { "status-click" }
-            }) ?? throw new IOException("No AppKit source");
+            using var process = coldSource ?? Source();
             try { await host.TestStatusClick(app,process,root,timeout.Token); }
             finally { File.WriteAllText(Path.Combine(root,"return"),"done"); }
             await process.WaitForExitAsync(timeout.Token);
@@ -108,7 +134,7 @@ public partial class SaveWindow
         },RoutingStrategies.Direct,true);
         // Observe only after ordinary startup. The source and the observer
         // must not cause AppKit activation or an editor show during setup.
-        DispatcherTimer.RunOnce(() => MacStatusInput.Observe(MacStatusInput.Root,MacStatusInput.Peer),
+        DispatcherTimer.RunOnce(() => MacStatusInput.Observe(MacStatusInput.Root),
             TimeSpan.FromMilliseconds(800),DispatcherPriority.Background);
     }
 
@@ -128,7 +154,8 @@ public partial class SaveWindow
         string stateFile = Path.Combine(root,"state"), stage = "startup";
         void Note(string text)
         {
-            Console.WriteLine($"::notice title=Mac F10-05 {MacStatusInput.Case}::{text}");
+            var feature = MacStatusInput.Startup ? "F10-01" : "F10-05";
+            Console.WriteLine($"::notice title=Mac {feature} {MacStatusInput.Case}::{text}");
             File.AppendAllText(Path.Combine(root,"checks.txt"),text + "\n");
         }
         MacPeer State(bool duringMenu=false)
@@ -173,6 +200,9 @@ public partial class SaveWindow
         var document = source;
         var baseline = State();
         var safe = baseline.Safe;
+        bool cold = MacStatusInput.Startup;
+        if (cold && (File.ReadAllText(stateFile) != MacStatusInput.BeforeStartup || baseline.Front != 1 || baseline.Lost != 0))
+            throw new IOException($"Cold start changed original foreground source, {baseline.Counts} owner={MacPointer.MacFocusOwner(peer.Id)}");
         if (baseline != new MacPeer(baseline.Number,1,0,0,0,0,0,0,0,0,safe) ||
             baseline.Number <= 0 || !screen.Contains(safe) || safe.Width < 800 || safe.Height < 460)
             throw new IOException("Unstable source or insufficient content area");
@@ -230,7 +260,16 @@ public partial class SaveWindow
             PointFor(true);
         }
         finally { icon.ToolTipText = tip; }
-        PointFor();
+        var button = PointFor();
+        bool ProfileMatches()
+        {
+            bool legacy = MacStatusInput.Case == "status-legacy";
+            return workbench && canReactivate && macTrayClick != null && editorOpens == 0 && !IsVisible &&
+                GlobalF1.IsChecked == true && PauseFullscreen.IsChecked == legacy &&
+                shortcut != null && bindings.GetValueOrDefault(new ShortcutBinding("F1",0),-1) == 0 &&
+                (!legacy || HistorySettings.LegacyValue(Portable.Data,"CaptureTextButtons") == "true") &&
+                !File.Exists(Path.Combine(Portable.Data,ShortcutProfile.FileName));
+        }
         async Task VerifyRight(int expectedWindows)
         {
             await Click(true);
@@ -259,11 +298,29 @@ public partial class SaveWindow
                 await VerifyRight(0);
                 return;
             }
-            await Click(false);
+            if (cold)
+            {
+                stage = "cold F1";
+                if (!ProfileMatches()) throw new IOException($"Bad startup state, enabled={GlobalF1.IsChecked}, " +
+                    $"pause={PauseFullscreen.IsChecked}, F1 registered={shortcut != null}");
+                Note($"cold startup preserved foreground, native icon={button}, hit={(owner == 1 ? "window" : "own AX role")}, " +
+                    $"registered F1, PauseFullscreen={PauseFullscreen.IsChecked}, workbench opens={editorOpens}");
+                MacPointer.MacFocusKey(122,() =>
+                {
+                    stop.ThrowIfCancellationRequested();
+                    if (tray != icon || !icon.IsVisible || editorOpens != 0 || opened != 0 || capturing ||
+                        app.Windows.Any(w => w.IsVisible) || State() != baseline ||
+                        !MacPointer.SafeMacTarget(peer.Id,baseline.Number,false,null,center))
+                        throw new IOException("Unsafe or changed cold F1 target");
+                });
+            }
+            else await Click(false);
             var startupTimer = Stopwatch.StartNew();
-            await Wait("screencapture and picker creation",() => Menu().Item1 != 0 || Selector() != null,12);
+            await Wait("screencapture and picker creation",() => Menu().Item1 != 0 || Selector() != null ||
+                cold && State().F1 != 0,12);
+            if (cold && State().F1 != 0) throw new IOException("Raw F1 reached source instead of resident FlyPin");
             if (Menu() != (0,0,0) || Selector() is not { } window || !capturing || opened != 1)
-                throw new IOException("Left click did not exclusively open a picker");
+                throw new IOException("Expected exactly one ordinary picker");
             await Wait("picker layout",() => window.GetVisualDescendants().OfType<RegionPicker>().Any(p => p.Bounds.Width >= 900));
             var picker = window.GetVisualDescendants().OfType<RegionPicker>().Single();
             var expected = picker.StatusPixels(screen,box);
@@ -282,25 +339,35 @@ public partial class SaveWindow
                     throw new IOException("Unsafe picker input target at " + stage);
             }
             void Mouse(uint type,PixelPoint point) => MacPointer.MacFocusMouse(type,point,() => Guard(point));
-            stage = "drag";
-            var end = new PixelPoint(box.Right,box.Bottom);
-            Mouse(5,box.Position);
-            await Task.Delay(130,stop);
-            Mouse(1,box.Position);
-            try
+            if (cold)
             {
-                await Task.Delay(90,stop);
-                Mouse(6,center);
-                await Task.Delay(90,stop);
-                Mouse(6,end);
-                await Task.Delay(100,stop);
+                Guard(center);
+                if (down != 0 || up != 0 || editorOpens != 0 || !capturing || picker.MacPassive)
+                    throw new IOException("F1 picker did not open directly");
+                Note($"single system F1 opened active selector with real source marker, no clicks, source {State().Counts}");
             }
-            finally { Mouse(2,end); }
-            await Task.Delay(420,stop);
-            Guard(center);
-            if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
-                MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
-            Note($"real screencapture matched source, picker drag {expected}, down/up=1/1, retained toolbar visible, source {State().Counts}");
+            else
+            {
+                stage = "drag";
+                var end = new PixelPoint(box.Right,box.Bottom);
+                Mouse(5,box.Position);
+                await Task.Delay(130,stop);
+                Mouse(1,box.Position);
+                try
+                {
+                    await Task.Delay(90,stop);
+                    Mouse(6,center);
+                    await Task.Delay(90,stop);
+                    Mouse(6,end);
+                    await Task.Delay(100,stop);
+                }
+                finally { Mouse(2,end); }
+                await Task.Delay(420,stop);
+                Guard(center);
+                if (!capturing || down != 1 || up != 1 || !picker.StatusToolbar(expected) ||
+                    MacPointer.FocusGeneration() != before) throw new IOException("No exact retained selection and toolbar");
+                Note($"real screencapture matched source, picker drag {expected}, down/up=1/1, retained toolbar visible, source {State().Counts}");
+            }
             stage = "Esc";
             MacPointer.MacFocusKey(53,() => Guard(center));
             baseline = inactive with { Front=1 };
@@ -310,6 +377,14 @@ public partial class SaveWindow
                 throw new IOException("Cancel did not leave a clean resident session");
             Note($"single Esc returned to original app and key window, unchanged clipboard, source {State().Counts}");
             await Task.Delay(480,stop);
+            if (cold)
+            {
+                if (tray != icon || !icon.IsVisible || PointFor() != button || !ProfileMatches() ||
+                    opened != 1 || State() != baseline || MacPointer.FocusGeneration() != before)
+                    throw new IOException("Cold session did not settle back in the original state");
+                Note("unique menu-bar button and F1 retained, profile honored, workbench opens=0");
+                return;
+            }
             await VerifyRight(1);
         }
         finally

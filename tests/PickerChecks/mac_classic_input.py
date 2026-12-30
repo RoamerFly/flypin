@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -11,6 +12,9 @@ import time
 CASES = ("hex", "rgb", "alpha", "file", "multi", "folder", "text", "color", "alt", "translation",
          "tray-sync", "tray-pause", "native-copy", "native-enter")
 FOCUS_CASES = ("fullscreen", "maximized", "fullscreen-exit")  # Explicit only, with the production Carbon listener.
+STARTUP_CASES = ("status-fresh", "status-legacy")
+LEGACY_STATUS = (b"<Preferences><Hotkeys>true</Hotkeys><CaptureKey>F1</CaptureKey>"
+                 b"<PauseFullscreen>true</PauseFullscreen><CaptureTextButtons>true</CaptureTextButtons></Preferences>")
 
 
 def main(rid, *requested):
@@ -20,8 +24,10 @@ def main(rid, *requested):
             sp.run(["sysctl", "-in", "sysctl.proc_translated"], stdout=sp.PIPE).stdout.strip() == b"1"):
         raise SystemExit("Native GitHub-hosted Mac required")
     cases = requested or CASES
+    if cases == ("status-startup",):
+        cases = STARTUP_CASES
     focus = set(cases) <= set(FOCUS_CASES)
-    status = cases in (("status-click",), ("status-right",))  # Native resident entry point. Explicit only.
+    status = cases in (("status-click",), ("status-right",)) or set(cases) <= set(STARTUP_CASES)
     if len(cases) != len(set(cases)) or not (focus or status or set(cases) <= set(CASES)):
         raise SystemExit("Unknown or repeated case")
     root = Path(__file__).resolve().parents[2]
@@ -91,11 +97,21 @@ def main(rid, *requested):
                 # AppKit can treat path arguments as launch documents before
                 # managed code starts. Run the actual apphost with empty argv.
                 command = [target.with_suffix("")] if status else ["dotnet", target, name, proof, peer]
+                if name in STARTUP_CASES:
+                    # Cold starts never share the app, profile, activation scope or native observer.
+                    app = shutil.copytree(target.parent, work / name / "bin/FlyPin.Save/release")
+                    command = [app / "FlyPin.Save"]
+                    legacy = app / "env/data/settings.xml"
+                    if name == "status-legacy":
+                        legacy.parent.mkdir(parents=True, exist_ok=True)
+                        legacy.write_bytes(LEGACY_STATUS)
                 env = dict(os.environ, FLYPIN_CI_STATUS_CASE=name) if status else None
                 result = sp.run(command, env=env, timeout=45)
                 lines = (proof / "checks.txt").read_text(encoding="utf-8").splitlines()
                 if result.returncode or lines[-1:] != ["PASS"]:
                     raise RuntimeError(f"exit {result.returncode}, checks={len(lines)}")
+                if name == "status-legacy" and legacy.read_bytes() != LEGACY_STATUS:
+                    raise RuntimeError("Legacy XML changed on exit")
             except (OSError, RuntimeError, sp.TimeoutExpired) as exc:
                 error = proof / "error.txt"
                 reason = str(exc)
