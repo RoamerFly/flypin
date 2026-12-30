@@ -366,52 +366,99 @@ $element = [Windows.Automation.AutomationElement]
                 helper.kill()
 
 
-def check_icon():
+def tray_nodes(ui, host, shell, point):
+    """Use native UIA3 for XAML islands. Only query the two known controls."""
+    root = ui.ElementFromHandle(host)
+    require(root and root.CurrentProcessId == shell, "Unexpected taskbar accessibility owner")
+    x, y = point
+
+    def matching(prop, value):
+        condition = ui.CreatePropertyCondition(prop, value)
+        items = root.FindAll(4, condition)  # TreeScope_Descendants
+        result = []
+        for i in range(items.Length):
+            item = items.GetElement(i)
+            box = item.CurrentBoundingRectangle
+            if (item.CurrentProcessId == shell and item.CurrentIsEnabled and not item.CurrentIsOffscreen
+                    and box.left <= x < box.right and box.top <= y < box.bottom
+                    and box.right-box.left <= 96 and box.bottom-box.top <= 96):
+                result.append(item)
+        return result
+
+    # UIA_NamePropertyId, UIA_ClassNamePropertyId
+    icons = matching(30005, "FlyPin · 截图与复拍")
+    chevrons = matching(30012, "SystemTray.ChevronIconView")
+    if not chevrons:
+        for name in ("Show hidden icons", "显示隐藏的图标"):
+            chevrons.extend(item for item in matching(30005, name)
+                            if item.CurrentControlType == 50000)  # UIA_ButtonControlTypeId
+    note(f"UIA3 at Shell notification slot: FlyPin={len(icons)} chevron={len(chevrons)}")
+    require(len(icons)+len(chevrons) <= 1, "Ambiguous notification slot")
+    return icons, chevrons
+
+
+def expand_tray(api, item):
+    # Invoke the identified Explorer control by its UIA pattern, never by
+    # coordinates or an unscoped keyboard shortcut. Do not click other icons.
+    from comtypes import COMError
+    for code, interface in ((10000, api.IUIAutomationInvokePattern),
+                            (10015, api.IUIAutomationTogglePattern),
+                            (10005, api.IUIAutomationExpandCollapsePattern)):
+        try:
+            pattern = item.GetCurrentPattern(code)
+        except COMError:
+            continue
+        if not pattern:
+            continue
+        control = pattern.QueryInterface(interface)
+        if code == 10000:
+            control.Invoke()
+        elif code == 10015:
+            require(control.CurrentToggleState == 0, "Tray overflow already open")
+            control.Toggle()
+        else:
+            require(control.CurrentExpandCollapseState == 0, "Tray overflow not collapsed")
+            control.Expand()
+        note("Opened identified Explorer hidden-icons control through UIA3")
+        return
+    raise RuntimeError("No action pattern for the confirmed hidden-icons control")
+
+
+def check_icon(origin):
+    # Windows PowerShell's managed UIA client can see only the Explorer
+    # root on recent runners. Use native UIA for the taskbar XAML subtree.
+    import comtypes.client
+    api = comtypes.client.GetModule("UIAutomationCore.dll")
+    ui = comtypes.client.CreateObject(api.CUIAutomation, interface=api.IUIAutomation)
+    focus(origin)
     box = icon_box()
     point = icon_point()
     host, shell = tray_host(point)
-    data = automation(f"""
-$p = [Windows.Point]::new({point[0]}, {point[1]})
-$name = 'FlyPin · 截图与复拍'
-$root = $element::FromHandle([IntPtr]{host})
-if ($root.Current.ProcessId -ne {shell}) {{exit 2}}
-function Test-FlyPinIcon($candidate) {{
-    $v = $candidate.Current
-    return ($v.ProcessId -eq {shell} -and $v.Name -ceq $name -and $v.IsEnabled -and
-            !$v.IsOffscreen -and $v.BoundingRectangle.Contains($p))
-}}
-$e = $element::FromPoint($p)
-$inside = $null -ne $e -and $e.Current.ProcessId -eq {shell}
-for ($i=0; $i -lt 12 -and $null -ne $e; $i++) {{
-    if ($e.Current.ProcessId -ne {shell} -or $e.Equals($root)) {{break}}
-    if (Test-FlyPinIcon $e) {{
-        Write-Output 'FlyPin hit'
-        exit 0
-    }}
-    $e = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($e)
-}}
-# FromPoint can stop at the XAML host rather than the actual icon.
-# Query just our exact name under that taskbar and require one live hit.
-$filter = [Windows.Automation.PropertyCondition]::new($element::NameProperty, $name)
-$items = $root.FindAll($tree::Descendants, $filter)
-$matchesAtPoint = @($items | Where-Object {{ Test-FlyPinIcon $_ }})
-if ($matchesAtPoint.Count -eq 1) {{
-    Write-Output 'FlyPin descendant'
-    exit 0
-}}
-if ($inside -and $i -eq 0 -and $items.Count -eq 0) {{
-    Write-Output 'Shell root only'
-    exit 0
-}}
-Write-Output "hitShell=$inside depth=$i exactName=$($items.Count) atPoint=$($matchesAtPoint.Count)"
-exit 3
-""")
-    require(data in ("FlyPin hit", "FlyPin descendant", "Shell root only") and
-            icon_box() == box and tray_host(point) == (host, shell), "Unstable FlyPin notification slot")
-    if data == "Shell root only":
+    icons, chevrons = tray_nodes(ui, host, shell, point)
+    require(icon_box() == box and tray_host(point) == (host, shell), "Unstable FlyPin notification slot")
+    expanded = bool(chevrons)
+    if expanded:
+        focus(origin)
+        expand_tray(api, chevrons[0])
+        wait(lambda: icon_box() != box, "Shell to expose FlyPin's own notification rectangle")
+        settle(.35)
+        box = icon_box()
+        point = icon_point()
+        overflow, owner = tray_host(point)
+        kind = c.create_unicode_buffer(80)
+        require(owner == shell and u.GetClassNameW(ptr(overflow), kind, len(kind)) and
+                kind.value in ("NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"),
+                "Expected FlyPin in Explorer's visible overflow")
+        icons, chevrons = tray_nodes(ui, overflow, shell, point)
+        require(not chevrons, "Shell still reports the overflow chevron")
+        require(u.GetForegroundWindow() in (origin, host, overflow), "Unexpected foreground after opening tray")
+        host = overflow
+    else:
+        focus(origin)
+    if not icons:
         verify_tray_pixels(box, host)
     require(icon_box() == box and tray_host(point) == (host, shell), "Tray host changed after identification")
-    note(f"Confirmed FlyPin callback, shell slot and tray host, UIA {data}")
+    note(f"Confirmed FlyPin callback, shell slot and tray host, identification={'UIA3' if icons else 'artwork'}")
     return point
 
 
@@ -526,8 +573,8 @@ def tray_actions(origin, back, sw, sh, route, before):
                 "Cannot uncover taskbar")
     settle(.25)
     focus(origin)
-    point = check_icon()
-    require(u.GetForegroundWindow() == origin and stage(None), "Unexpected foreground change")
+    point = check_icon(origin)
+    require(stage(None), "FlyPin opened a window before the click")
     start = len(events())
     click(point, pid(u.GetShellWindow()), icon=True)
     host = selector(start)
@@ -537,8 +584,8 @@ def tray_actions(origin, back, sw, sh, route, before):
     note(f"PASS F10-01 {route} cold start, F1 and clickable tray without showing an editor")
     if route != "fresh":
         return
-    point = check_icon()
-    focus(origin)
+    point = check_icon(origin)
+    require(stage(None), "FlyPin opened a window before the menu click")
     start = len(events())
     click(point, pid(u.GetShellWindow()), right=True, icon=True)
     wait(lambda: win.visible(), "FlyPin-owned menu")
@@ -553,6 +600,24 @@ def tray_actions(origin, back, sw, sh, route, before):
 
 
 def scenario(origin, back, sw, sh, route):
+    # The isolated peer reserves F1 only for this cold-start test. The
+    # application must report the collision and retry on its own timer.
+    held = False
+    def release_f1():
+        nonlocal held
+        if held:
+            require(u.UnregisterHotKey(ptr(origin), 0x4311), "Could not release synthetic F1")
+            held = False
+    try:
+        if route == "conflict":
+            held = bool(u.RegisterHotKey(ptr(origin), 0x4311, 0x4000, 0x70))
+            require(held, "F1 was already in use on the isolated desktop")
+        run_resident(origin, back, sw, sh, route, release_f1)
+    finally:
+        release_f1()
+
+
+def run_resident(origin, back, sw, sh, route, release_f1):
     before = u.GetClipboardSequenceNumber()
     require(u.GetForegroundWindow() == origin and pid(origin) == os.getpid(), "Inactive fixture at launch")
     scratch = session / route
@@ -574,6 +639,21 @@ def scenario(origin, back, sw, sh, route):
             require(stage(None) and u.GetForegroundWindow() == origin and "editor-opened" not in events(),
                     "Cold startup disturbed source or briefly opened an editor")
         wait(lambda: (idle(), "resident" in events())[1], "resident startup", 12)
+        if route == "conflict":
+            wait(lambda: any(s.startswith("F1 registered=False warning=True retry=True ") for s in events()),
+                 "visible F1 conflict notice in resident tray and automatic retry")
+            wait(address, "resident tray with registered callbacks")
+            note("F01-01 conflicting F1 reported in the tray while external fixture held it")
+            idle()
+            release_f1()
+            def rebound():
+                current = [s for s in events() if s.startswith("F1 registered=")]
+                if not current or not current[-1].startswith("F1 registered=True warning=False "):
+                    return False
+                registered, configured = map(int, current[-1].split("all=")[1].split("/"))
+                return registered == configured and registered > 0
+            wait(rebound, "automatic F1 rebind after releasing the other application", 9)
+            note("F01-01 retry acquired all configured keys and removed the warning")
         settle(.35, idle)
         note(f"{route} resident startup kept source active")
         for px, py in ((0, 0), (sw-1, 0), (0, sh-1), (sw-1, sh-1), (x, y), (x+width, y+height)):
@@ -582,7 +662,15 @@ def scenario(origin, back, sw, sh, route):
         start = len(events())
         press(origin, 0x70)
         host = selector(start)
-        if route == "nested":
+        if route == "conflict":
+            wait(lambda: state(text="False"), "fresh profile after rebind")
+            cancel(host, origin, before)
+            lines = events()[start:]
+            require(sum(line.startswith("ready ") for line in lines) == 1 and
+                    not any(line.startswith("layer=") and not line.startswith("layer=0 ") for line in lines),
+                    "One key must produce exactly one picker and no nested capture")
+            note("PASS F01-01 after conflict, one real F1 opened one selection and Esc returned to source")
+        elif route == "nested":
             nested(host, origin, sw, sh, before, release(host, sw, sh, before, False))
         else:
             wait(lambda: state(text=str(route == "legacy")), "expected toolbar preference after cold start")
@@ -609,7 +697,7 @@ def main():
             all((publish / f).is_file() for f in ("FlyPin.Save.exe", "FlyPin.Save.dll", "coreclr.dll", "hostfxr.dll")),
             "Fresh self-contained tray observer build required")
     routes = sys.argv[1:] or ["nested", "fresh", "legacy"]
-    require(set(routes) <= {"nested", "fresh", "legacy"} and len(routes) == len(set(routes)), "Unknown route")
+    require(set(routes) <= {"nested", "fresh", "legacy", "conflict"} and len(routes) == len(set(routes)), "Unknown route")
     u.SetProcessDpiAwarenessContext(ptr(-4))
     win.desktop()
     sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)

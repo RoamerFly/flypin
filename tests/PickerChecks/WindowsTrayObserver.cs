@@ -24,6 +24,7 @@ public partial class SaveWindow
         bool ready = false;
         bool reported = false;
         string? last = null;
+        string? lastBinding = null;
         DispatcherTimer.Run(() =>
         {
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
@@ -37,6 +38,15 @@ public partial class SaveWindow
             {
                 reported = true;
                 RegionPicker.InputLog($"tray {slot.Window} {slot.Id}");
+            }
+            if (owner.tray?.Menu is { } menu)
+            {
+                bool warning = menu.Items.OfType<NativeMenuItem>().Any(item => item.IsVisible && !item.IsEnabled &&
+                    item.Header?.Contains("F1 已被占用，可从托盘操作", StringComparison.Ordinal) == true);
+                string binding = $"F1 registered={owner.shortcut != null} warning={warning} " +
+                    $"retry={owner.fullscreenTimer.IsEnabled} all={owner.registered.Count}/{owner.bindings.Count}";
+                if (binding != lastBinding) RegionPicker.InputLog(binding);
+                lastBinding = binding;
             }
             var host = app.Windows.FirstOrDefault(w => w.IsActive && w.Title?.StartsWith("选择截图区域") == true);
             var picker = host?.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
