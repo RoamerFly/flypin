@@ -724,8 +724,12 @@ def exercise(name, out, host, win):
             switch()
             wait(lambda:origin.is_active() and "pointer left picker" in picker_events()[before_exit:],
                  "pointer and focus left picker surface")
+            # The newly focused GTK surface now draws its own cursor at the
+            # old button centre. Move it away before sampling that pixel.
+            xd("mousemove",x+1390,y+775)
             settle(.45)
-            assert snap("outside").getpixel((cx,cy))==SOURCE,"GTK did not cover former hover position"
+            covered = snap("outside").getpixel((cx,cy))
+            assert covered==SOURCE,("GTK did not cover former hover position",covered)
         key("F1")
         wait(lambda:any("第 1 层" in line for line in picker_events()),"F1 created a child layer")
         if away:
