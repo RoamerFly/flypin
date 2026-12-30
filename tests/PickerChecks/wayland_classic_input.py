@@ -1,8 +1,9 @@
-"""Run production FlyPin and a separate GTK client on a private Weston seat.
+"""Run production FlyPin and a separate GTK client on a private Wayland seat.
 
-Only Weston sees the host Xvfb. The screenshot portal returns a generated
+Only the compositor and test driver see Xvfb. The screenshot portal returns a generated
 frame, and the tray host uses StatusNotifierItem. This does not test grants
 from a real user's desktop or claim access to an actual display.
+Pass FLYPIN_THROUGH_COMPOSITOR=mutter to run pass-through on nested Mutter.
 """
 import io
 import os
@@ -24,6 +25,14 @@ BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
 
 
+def compositor_for(name):
+    if name not in THROUGH_SCENARIOS:
+        return "weston"
+    backend = os.getenv("FLYPIN_THROUGH_COMPOSITOR","weston")
+    assert backend in ("weston","mutter"), backend
+    return backend
+
+
 def run_cases():
     binary = Path(sys.argv[1]).resolve(strict=True)
     cases = sys.argv[2:]
@@ -41,7 +50,8 @@ def run_cases():
                        XDG_DATA_HOME=temp+"/data", XDG_CACHE_HOME=temp+"/cache", GDK_BACKEND="wayland",
                        XDG_SESSION_TYPE="wayland", GTK_USE_PORTAL="0", NO_AT_BRIDGE="1",
                        LIBGL_ALWAYS_SOFTWARE="1", LANG="C.UTF-8")
-            for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS"):
+            for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS",
+                        "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE", "XDG_CURRENT_DESKTOP", "SWAYSOCK"):
                 env.pop(key, None)
             command = ["xvfb-run", "-a", "-s", "-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
                        "dbus-run-session", "--", sys.executable, "-Bu", Path(__file__).resolve(),
@@ -58,7 +68,7 @@ def run_cases():
             print(log,end="")
             if code:
                 if name in THROUGH_SCENARIOS:
-                    for part in ("seat","weston","flypin"):
+                    for part in ("seat",compositor_for(name),"flypin"):
                         path = out/(part+".log")
                         if path.exists():
                             lines = [s for s in path.read_text(errors="replace").splitlines()
@@ -79,28 +89,56 @@ def seat(name, out):
     assert "xvfb-run." in os.environ["XAUTHORITY"] and os.environ["DISPLAY"].startswith(":")
     host = dict(os.environ)
     socket = "flypin-test"
-    renderer = ["--renderer=pixman"] if name in THROUGH_SCENARIOS else []
-    weston = sp.Popen(["weston", "--backend=x11-backend.so", *renderer, "--width=1600", "--height=1000",
-                       "--socket="+socket, "--idle-time=0", "--no-config", "--log="+str(out/"weston.log")])
+    backend = compositor_for(name)
+    if backend=="mutter":
+        command = ["mutter","--nested","--wayland","--no-x11","--sm-disable","--wayland-display="+socket]
+        # Standalone Mutter on an Xvfb output, without GNOME Shell or Xwayland.
+        env = dict(host,MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",GSETTINGS_BACKEND="memory")
+    else:
+        renderer = ["--renderer=pixman"] if name in THROUGH_SCENARIOS else []
+        command = ["weston","--backend=x11-backend.so",*renderer,"--width=1600","--height=1000",
+                   "--socket="+socket,"--idle-time=0","--no-config"]
+        env = host
+    with (out/(backend+".log")).open("wb") as log:
+        compositor = sp.Popen(command,env=env,stdout=log,stderr=sp.STDOUT)
     try:
         for _ in range(85):
-            assert weston.poll() is None, "Weston stopped"
+            assert compositor.poll() is None, (backend,"stopped",compositor.returncode)
             tree = sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
             win = re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s1600x1000[+-]",tree,re.M)
             if win and (Path.home()/socket).is_socket():
                 break
             time.sleep(.1)
         else:
-            raise RuntimeError(("Missing Weston X11 window or socket",tree[-400:]))
+            raise RuntimeError(("Missing compositor X11 window or socket",backend,tree[-400:]))
         (out/"host.txt").write_text(tree,encoding="utf-8")
         time.sleep(.5)
         os.environ.pop("DISPLAY")
         os.environ["WAYLAND_DISPLAY"] = socket
         exercise(name, out, host, win[0])
     finally:
-        if weston.poll() is None:
-            weston.terminate()
-            weston.wait(timeout=6)
+        if compositor.poll() is None:
+            compositor.terminate()
+            compositor.wait(timeout=6)
+
+
+def move_on_xvfb(host, x, y):
+    # Nested Mutter listens for XI2 motion, which XWarpPointer may not deliver.
+    import ctypes as ct
+    assert host["DISPLAY"].startswith(":") and "xvfb-run." in host["XAUTHORITY"]
+    xlib, xtest = ct.CDLL("libX11.so.6"),ct.CDLL("libXtst.so.6")
+    xlib.XOpenDisplay.argtypes = [ct.c_char_p]
+    xlib.XOpenDisplay.restype = ct.c_void_p
+    xlib.XSync.argtypes = [ct.c_void_p,ct.c_int]
+    xlib.XCloseDisplay.argtypes = [ct.c_void_p]
+    xtest.XTestFakeMotionEvent.argtypes = [ct.c_void_p,ct.c_int,ct.c_int,ct.c_int,ct.c_ulong]
+    display = xlib.XOpenDisplay(host["DISPLAY"].encode())
+    assert display, "private Xvfb unavailable"
+    try:
+        assert xtest.XTestFakeMotionEvent(display,0,x,y,0)
+        xlib.XSync(display,0)
+    finally:
+        xlib.XCloseDisplay(display)
 
 
 def set_uri_clipboard(files):
@@ -150,12 +188,18 @@ def exercise(name, out, host, win):
     from PIL import Image
 
     def xd(*args):
+        if compositor_for(name)=="mutter" and args[0]=="mousemove":
+            move_on_xvfb(host,args[1],args[2])
+            args = args[3:]
+            if not args:
+                return
         return sp.check_output(["xdotool", *map(str,args)], env=host, text=True, timeout=4).strip()
 
     geo = dict(line.split("=") for line in xd("getwindowgeometry", "--shell", win).splitlines())
     assert (int(geo["WIDTH"]),int(geo["HEIGHT"])) == SIZE, geo
     x, y = int(geo["X"]), int(geo["Y"])
-    xd("windowfocus", win, "mousemove", x+1250, y+855, "click", 1)
+    xd("windowfocus",win)
+    xd("mousemove",x+1250,y+855,"click",1)
     assert "DISPLAY" not in os.environ and "Wayland" in Gdk.Display.get_default().__gtype__.name
     reference = Image.new("RGB", SIZE, SOURCE)
     reference.paste("#17c778", (316,218,428,405))
@@ -444,7 +488,7 @@ def exercise(name, out, host, win):
             print(f"::notice title=wayland {name} {label}::bounds={bounds} 100% to 50%, centre={through.getpixel(point)}")
             return pin,bounds,point,through
 
-        # Park the host cursor outside Weston's work area for pixel sampling.
+        # Park the host cursor clear of the pins for pixel sampling.
         xd("mousemove",x+4,y+8)
         settle(.2)
         base = snap("receiver")
@@ -458,13 +502,13 @@ def exercise(name, out, host, win):
             expected = (1,spot[0]-panel_box[0],spot[1]-panel_box[1])
             assert clicks==[expected] and layout(first)["Through"], (spot,clicks,expected)
             snap("gtk-received")
-            return f"F04-15 same Weston point {spot}, opaque blocked, 50% passed once to GTK {clicks}"
+            return f"F04-15 same {compositor_for(name)} point {spot}, opaque blocked, 50% passed once to GTK {clicks}"
 
         blue = (45,124,245)
         second,bounds,_,passing = enable("blue",blue,behind)
         assert layout(first)["Through"] and len(list(directory.glob("*.json")))==2
         left,top,right,bottom = bounds
-        # Weston may place the non-grabbing edge popup above or below the
+        # The compositor may place the non-grabbing popup above or below the
         # second image. Isolate its 42x4 handle from the first pin's handle.
         green = (56,130,100)
         handles = ImageChops.subtract(mask(passing,green),mask(behind,green))
@@ -488,7 +532,7 @@ def exercise(name, out, host, win):
         restored = snap("restored")
         assert not clicks and layout(first)["Through"] and layout(second)["Opacity"]==1, clicks
         assert mask(restored,blue).getbbox()==bounds and restored.crop(bounds).getcolors(1)==[(246*152,blue)], bounds
-        return f"F04-15 edge {edge} expanded, only second pin restored at {bounds} with full opacity"
+        return f"F04-15 {compositor_for(name)} edge {edge} expanded, only second pin restored at {bounds} with full opacity"
 
     def check_alt_guides(phase):
         # Keep the pointer off the toolbar. At (850,404) the 113px lens
