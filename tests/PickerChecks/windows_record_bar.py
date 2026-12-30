@@ -1,0 +1,316 @@
+"""F09-09. Real recording on the disposable, opaque Windows Actions fixture only."""
+import ctypes as c
+from ctypes import wintypes as w
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess as sp
+import sys
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import windows_classic_input as win  # enforces hosted Windows Actions
+from windows_classic_input import (u, g, k, ptr, wait, require, note, desktop, settle, stage,
+                                   pid, events, focus, press)
+from windows_record_origin import row, position, click, W, H, original
+from PIL import Image
+
+screen = (0,0,1024,768)
+tile = (*original,W,H)
+palette = [(42,93,176), (214,54,188), (42,170,109)]
+u.GetWindow.restype = ptr
+
+
+def rect(hwnd):
+    bounds=w.RECT()
+    require(u.GetWindowRect(ptr(hwnd),c.byref(bounds)), "Cannot measure test window")
+    return bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top
+
+
+def verify(ffmpeg, movie, width, height):
+    # Keep raw pixels in memory. Only aggregate metrics leave this runner.
+    result=sp.run([str(ffmpeg),"-nostdin","-hide_banner","-protocol_whitelist","file","-i",str(movie),
+                   "-map","0:v:0","-an","-frames:v","128","-fps_mode","passthrough",
+                   "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],cwd=movie.parent,stdin=sp.DEVNULL,
+                  capture_output=True,timeout=30)
+    info=result.stderr.decode("utf-8","replace").split("Output #")[0]
+    require(result.returncode==0 and re.search(rf"Video: h264[^\n]*\b{width}x{height}\b",info)
+            and "Audio:" not in info, "Expected silent H264 at the original dimensions")
+    size=width*height*3
+    n,rest=divmod(len(result.stdout),size)
+    require(12<=n<128 and rest==0, f"Unexpected frame count {n}")
+    order=[]
+    counts=[0,0,0]
+    worst=0
+    for index in range(n):
+        frame=Image.frombytes("RGB",(width,height),result.stdout[index*size:(index+1)*size])
+        # Source is a solid color. RGB extrema cover every decoded pixel,
+        # including the toolbar's old position, from the very first frame.
+        bands=frame.getextrema()
+        delta,phase=min((max(abs(value-channel) for bounds,channel in zip(bands,color) for value in bounds),i)
+                        for i,color in enumerate(palette))
+        require(delta<=20 and phase!=1, f"Overlay or paused source at frame {index}, phase={phase}, error={delta}")
+        worst=max(worst,delta)
+        if not order or order[-1]!=phase:
+            order.append(phase)
+        counts[phase]+=1
+    note(f"F09-09 H264 {width}x{height} frames={n} first/paused/second={counts} "
+         f"checked {n*width*height} pixels, max RGB error={worst}")
+    require(order==[0,2] and min(counts[0],counts[2])>=6, "Missing or unordered real segments")
+
+
+def run(mode):
+    full=mode=="full"
+    target=screen if full else tile
+    x,y,width,height=target
+    run_dir=win.base/("flypin-bar-"+mode)
+    run_dir.mkdir()
+    app=shutil.copytree(win.publish,run_dir/"app")
+    output=run_dir/"output"
+    output.mkdir()
+    movie=output/"控制条 实录.mp4"
+    brushes=[g.CreateSolidBrush(r|green<<8|b<<16) for r,green,b in palette]
+    require(all(brushes),"No brushes")
+    back=source=process=win.process=None
+    phase=0
+    painted={}
+    checks=0
+    work=w.RECT()
+    require(u.SystemParametersInfoW(0x30,0,c.byref(work),0),"Cannot read work area")
+    expected=(work.right-446,work.bottom-192 if full else work.top,446,192)
+
+    @win.callback
+    def draw(hwnd,msg,wp,lp):
+        if msg==15:
+            ps=c.create_string_buffer(160)
+            dc=u.BeginPaint(ptr(hwnd),ps)
+            try:
+                active=phase if hwnd==source else 0
+                if u.FillRect(ptr(dc),c.byref(w.RECT(*screen)),ptr(brushes[active])):
+                    painted[hwnd]=active
+            finally:
+                u.EndPaint(ptr(hwnd),ps)
+            return 0
+        return u.DefWindowProcW(ptr(hwnd),msg,w.WPARAM(wp),w.LPARAM(lp))
+
+    cls=win.WindowClass(0,draw,0,0,k.GetModuleHandleW(None),None,u.LoadCursorW(None,32512),
+                        None,None,"FlyPinRecordingBar-"+mode)
+    require(u.RegisterClassW(c.byref(cls)), "Cannot register test page")
+
+    def guard():
+        nonlocal checks
+        desktop()
+        require(pid(source)==os.getpid() and rect(source)==target and u.IsWindowVisible(ptr(source))
+                and u.GetWindowLongW(ptr(source),-20)&8, "Opaque topmost test page lost")
+        # Inspect only ownership and bounds of windows above our page.
+        # Treat even transparent or non-activating foreign overlays as unsafe.
+        hwnd=source
+        for _ in range(120):
+            hwnd=u.GetWindow(ptr(hwnd),3)  # GW_HWNDPREV
+            if not hwnd:
+                break
+            if not u.IsWindowVisible(ptr(hwnd)) or pid(hwnd) in (os.getpid(),process.pid):
+                continue
+            a,b,cw,ch=rect(hwnd)
+            require(not (cw>0 and ch>0 and a<x+width and b<y+height and a+cw>x and b+ch>y),
+                    "External window above controlled recording surface")
+        else:
+            raise RuntimeError("Unstable stacking order")
+        checks+=1
+
+    def paint(code):
+        nonlocal phase
+        phase=code
+        require(u.InvalidateRect(ptr(source),None,False) and u.UpdateWindow(ptr(source)) and
+                painted.get(source)==phase, "Source paint failed")
+        settle(.3,guard)
+
+    def tap(hwnd,point,arm=False):
+        def assert_target():
+            desktop()
+            require(pid(hwnd) in (os.getpid(),process.pid) and u.WindowFromPoint(w.POINT(*point))==hwnd
+                    and pid(u.GetForegroundWindow()) in (os.getpid(),process.pid),"Lost controlled click target")
+        assert_target()
+        require(u.SetCursorPos(*point),"Pointer positioning")
+        settle(.10)
+        assert_target()
+        u.mouse_event(2,0,0,0,0)
+        u.mouse_event(4,0,0,0,0)
+        if arm:
+            # Before the recorder starts, immediately raise our own opaque
+            # page. Never manipulate another process's window or z-order.
+            require(u.SetWindowPos(ptr(source),ptr(-1),*target,0x10),"Cannot cover recording area")
+            paint(0)
+        else:
+            settle(.15)
+
+    def state(paused,since,minimum):
+        def check():
+            guard()
+            s=row("state",since)
+            hidden=full and not paused
+            if len(s)!=4 or s[2:]!=[f"shown={not hidden}",f"f8={hidden}"]:
+                return None
+            label="已暂停" if paused else "录制中"
+            match=re.fullmatch(label+rf"00:00:(\d\d){width}×{height}",s[1])
+            if not match or int(match.group(1))<minimum:
+                return None
+            hwnd=int(s[0])
+            if pid(hwnd)!=process.pid or bool(u.IsWindowVisible(ptr(hwnd)))==hidden:
+                return None
+            if hidden:
+                return hwnd,[]
+            if (hwnd,"FlyPin · 录屏") not in win.visible():
+                return None
+            buttons=row("buttons")
+            if len(buttons)!=3 or "-" in buttons[:2]:
+                return None
+            names=set(buttons[2].split(","))
+            required={"继续" if paused else "暂停","重录","停止并剪辑"}
+            required|={"标注"} if full else {"操作桌面","画笔","箭头","矩形","椭圆","序号"}
+            if not required<=names:
+                return None
+            require(u.GetWindowLongW(ptr(hwnd),-20)&8 and rect(hwnd)==expected,
+                    f"Unexpected controller at {rect(hwnd)} expected {expected}")
+            return hwnd,buttons
+        hwnd,buttons=wait(check,"paused controller" if paused else "live controller",22)
+        note(f"F09-09 {mode} {' '.join(row('state')[1:])} "+
+             (f"topmost {rect(hwnd)} {buttons[2]}" if buttons else "native controller hidden"))
+        return hwnd,buttons
+
+    def pause(bar,buttons):
+        if not full:
+            tap(bar,position(buttons[0]))
+            return
+        guard()
+        if u.GetForegroundWindow()!=source:
+            tap(source,(120,80))
+        focus(source)
+        press(source,0x77)  # genuine system F8 via the production hotkey
+
+    try:
+        back=u.CreateWindowExW(0x08000088,cls.name,"Controller background",0x80000000,*screen,
+                               None,None,cls.instance,None)
+        source=u.CreateWindowExW(0x40008,cls.name,"Controller page",0x80000000,*tile,
+                                 None,None,cls.instance,None)
+        require(back and source,"Missing test pages")
+        for handle,show in ((back,4),(source,5)):
+            u.ShowWindow(ptr(handle),show)
+            u.UpdateWindow(ptr(handle))
+        wait(lambda: {source,back}<=painted.keys(),"painted background")
+        env={key:os.environ[key] for key in ("SystemRoot","WINDIR","SystemDrive","COMSPEC","RUNNER_TEMP",
+             "GITHUB_ACTIONS","GITHUB_RUN_ID","RUNNER_ENVIRONMENT","RUNNER_OS") if key in os.environ}
+        env.update(TEMP=str(run_dir),TMP=str(run_dir),USERPROFILE=str(run_dir),APPDATA=str(run_dir),
+                   LOCALAPPDATA=str(run_dir),PATH=str(Path(env["SystemRoot"])/"System32"),
+                   DOTNET_EnableDiagnostics="0",FLYPIN_INPUT_OBSERVE="1",FLYPIN_RECORD_BAR=mode)
+        process=win.process=sp.Popen([str(app/win.exe.name)],cwd=app,env=env,stdin=sp.DEVNULL,
+                                     stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+        process.folder=app
+        wait(lambda: row("resident")==["ready"] and stage(None),"isolated tray app",16)
+        settle(.45)
+        require(all(u.WindowFromPoint(w.POINT(a,b))==back for a in (0,1023) for b in (0,767)) and
+                u.WindowFromPoint(w.POINT(114,80))==source and u.SetCursorPos(114,80),"Backdrop covered")
+        if u.GetForegroundWindow()!=source:
+            desktop()
+            u.mouse_event(2,0,0,0,0)
+            u.mouse_event(4,0,0,0,0)
+        wait(lambda: u.GetForegroundWindow()==source,"active test page")
+        press(source,0x70)
+        picker=wait(lambda: stage(win.picker_title),"F1 selection",12)
+        wait(lambda: any(s.startswith("ready ") for s in events()),"selection active")
+        if full:
+            press(picker,ord("A"),ctrl=True)
+        else:
+            for a in (105,114):
+                focus(picker)
+                require(u.WindowFromPoint(w.POINT(a,80))==picker and u.SetCursorPos(a,80),"Page hover")
+                settle(.14)
+            wait(lambda: "hover=34,24,320,128" in row("picker"),"exact window")
+            click(picker,(114,80))
+        wait(lambda: f"toolbar {x},{y},{width},{height}" in events() and
+             f"snapped={not full}" in row("picker"),"expected recording selection")
+        for hwnd in (back,source):
+            require(u.SetWindowPos(ptr(hwnd),ptr(-2),0,0,0,0,0x13),"Lowering owned selection fixture")
+        press(picker,ord("G"))
+        dialog=wait(lambda: next((h for h,name in win.visible() if name=="录制选项" and
+                                 u.GetForegroundWindow()==h),None),"recording options",16)
+        choices=wait(lambda: row("options") if "ready=True" in row("options") and "-" not in row("options")
+                     else None,"normal silent mode")
+        note(f"F09-09 {mode} {target} {' '.join(row('hint'))}")
+        since=len(events())
+        tap(dialog,position(choices[0]),arm=True)
+        bar,buttons=state(False,since,1)
+        since=len(events())
+        pause(bar,buttons)
+        same,buttons=state(True,since,1)
+        require(same==bar,"Pause replaced HWND")
+        paint(1)
+        settle(.38,guard)
+        paint(2)
+        since=len(events())
+        tap(bar,position(buttons[0]))
+        same,buttons=state(False,since,2)
+        require(same==bar,"Resume replaced HWND")
+        settle(.55,guard)
+        if full:
+            since=len(events())
+            pause(bar,buttons)
+            same,buttons=state(True,since,2)
+            require(same==bar,"Second F8 replaced HWND")
+        tap(bar,position(buttons[1]))
+        wait(lambda: row("editing")==["opened"],"actual video editor",20)
+        wait(lambda: row("complete")==["saved","f8=False"] and row("export")==["True"],"export",35)
+        require(not row("failure") and list(output.iterdir())==[movie],"Unexpected editor failure or output")
+        verify(app/"env/bin/ffmpeg.exe",movie,width,height)
+        note(f"F09-09 {mode} same native window, two segments, {checks} coverage checks")
+        require(f"notice={full}" in choices,"Incorrect F8 hint in options")
+        note(f"PASS F09-09 {mode} no controller or pause in movie")
+    finally:
+        if process:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=5)
+        for hwnd in (source,back):
+            if hwnd:
+                u.DestroyWindow(ptr(hwnd))
+        u.UnregisterClassW(cls.name,ptr(cls.instance))
+        for brush in brushes:
+            g.DeleteObject(ptr(brush))
+
+
+def main():
+    modes=sys.argv[1:]
+    require(modes and set(modes)<={"standard","full"} and len(modes)==len(set(modes)), "Choose standard/full")
+    require(win.exe.resolve(strict=True)==win.exe and not (win.publish/"env/data").exists() and
+            (win.publish/"env/recorder/FlyPin.Recording.exe").is_file(),"Fresh Windows publish required")
+    with (win.publish/"env/bin/ffmpeg.exe").open("rb") as f:
+        require(hashlib.file_digest(f,"sha256").hexdigest()=="09948d4cdd0650da6ff5a87577469f2a218dc2615ae379f8f734d24c49de0f73",
+                "Unexpected FFmpeg executable")
+    u.SetProcessDpiAwarenessContext(ptr(-4))
+    desktop()
+    require(tuple(u.GetSystemMetrics(i) for i in (0,1,80))==(1024,768,1),"Expected single 1024x768 host")
+    failed=[]
+    for mode in modes:
+        watchdog=threading.Timer(145,win.abort,args=(mode,))
+        watchdog.daemon=True
+        watchdog.start()
+        try:
+            run(mode)
+        except Exception as exc:
+            detail=[s for s in events() if s.startswith("real ")][-8:] if win.process else []
+            note(f"FAIL F09-09 {mode} {exc} {detail}")
+            failed.append(mode)
+        finally:
+            watchdog.cancel()
+    require(not failed,"F09-09 failed "+",".join(failed))
+
+
+if __name__=="__main__":
+    try:
+        main()
+        note("PASS")
+    except Exception as exc:
+        note("FAIL "+str(exc))
+        raise

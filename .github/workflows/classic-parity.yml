@@ -37,9 +37,9 @@ jobs:
         if: contains(github.event.head_commit.message, '[windows-input]')
         shell: pwsh
         run: |
-          if ("${{ contains(github.event.head_commit.message, '[record-origin]') || contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
+          if ("${{ contains(github.event.head_commit.message, '[record-origin]') || contains(github.event.head_commit.message, '[record-cues]') || contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
             $here="$env:RUNNER_TEMP/flypin-input-publish"
-            $observer = if ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') { 'WindowsRecordCue.targets' } else { 'WindowsRecordOrigin.targets' }
+            $observer = if ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') { 'WindowsRecordCue.targets' } elseif ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') { 'WindowsRecordBar.targets' } else { 'WindowsRecordOrigin.targets' }
             dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/$observer" -o $here
             if ($LASTEXITCODE) {exit $LASTEXITCODE}
             dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false -o "$here/env/recorder"
@@ -58,7 +58,9 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          if ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
+          if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
+            python -I -B -X utf8 tests/PickerChecks/windows_record_bar.py standard full
+          } elseif ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_record_cue.py off on
           } elseif ("${{ contains(github.event.head_commit.message, '[record-origin]') }}" -eq 'true') {
             python -I -B -X utf8 tests/PickerChecks/windows_record_origin.py move closed covered fresh

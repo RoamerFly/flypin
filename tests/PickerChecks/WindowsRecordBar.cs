@@ -1,0 +1,122 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+namespace FlyPin.Desktop;
+
+// Only observe the running production controller, including its hidden
+// clock. Save through the real editor to a fixed, isolated destination.
+public partial class SaveWindow
+{
+    static SaveWindow()
+    {
+        string? Env(string name)=>Environment.GetEnvironmentVariable(name);
+        if (!OperatingSystem.IsWindows() || Env("FLYPIN_RECORD_BAR") is not ("standard" or "full") ||
+            Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
+            Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
+        string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
+        if (!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),Path.Combine(run,"app"),
+                           StringComparison.OrdinalIgnoreCase)) return;
+        string movie=Path.Combine(run,"output","控制条 实录.mp4");
+        var seen=new Dictionary<string,string>();
+        void Emit(string name,string value)
+        {
+            if (seen.TryGetValue(name,out var last) && last==value) return;
+            RegionPicker.InputLog($"real {name} {value}");
+            seen[name]=value;
+        }
+        static string PointOf(Control? c)
+        {
+            if (c is not { IsEffectivelyVisible:true, IsEffectivelyEnabled:true, Bounds.Width:>0, Bounds.Height:>0 })
+                return "-";
+            var p=c.PointToScreen(new Point(c.Bounds.Width/2,c.Bounds.Height/2));
+            return $"{p.X},{p.Y}";
+        }
+        static T? Element<T>(Window w,string name) where T:Control =>
+            w.GetVisualDescendants().OfType<T>().SingleOrDefault(b=>b.Name==name);
+        bool exporting=false;
+        async Task Export(VideoExportDialog editor)
+        {
+            try
+            {
+                await Task.Delay(360);
+                if (!editor.IsVisible || !Directory.Exists(Path.GetDirectoryName(movie)) || File.Exists(movie))
+                    throw new IOException("Expected isolated video editor");
+                Emit("editing","opened");
+                await editor.Export(movie);
+                Emit("export",(editor.LastExport==movie).ToString());
+            }
+            catch (Exception ex) { Emit("failure",ex.Message); }
+        }
+        Window? bar=null;
+        TextBlock? clock=null;
+        Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
+            if (w.Title!="FlyPin · 录屏") return;
+            if (bar!=null && bar!=w) Emit("failure","controller replaced");
+            bar=w;
+            clock=Element<TextBlock>(w,"recordingStatus");
+        },RoutingStrategies.Direct | RoutingStrategies.Bubble);
+        DispatcherTimer.Run(()=>{
+            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
+                app.MainWindow is not SaveWindow board) return true;
+            try
+            {
+                if (board.tray is { IsVisible:true } && board.shortcut!=null) Emit("resident","ready");
+                foreach (var window in app.Windows.Where(w=>w.IsVisible))
+                {
+                    if (window.Title=="选择截图区域")
+                    {
+                        var picker=window.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
+                        if (picker!=null) Emit("picker",picker.BarSourceStatus());
+                    }
+                    else if (window is RecordingOptions options)
+                    {
+                        var hint=Element<TextBlock>(options,"deviceNotice");
+                        Emit("options",$"{PointOf(Element<Button>(options,"start"))} "+
+                            $"ready={options.Source==0 && options.Camera==null && !options.Clicks &&
+                                Element<CheckBox>(options,"quick")?.IsChecked==false} "+
+                            $"notice={hint?.Text?.Contains("按 F8 暂停并调出控制条")==true && PointOf(hint)!="-"}");
+                        Emit("hint",hint?.Text?.ReplaceLineEndings(" ")??"-");
+                    }
+                    else if (window is VideoExportDialog editor && !exporting)
+                    {
+                        exporting=true;
+                        _=Export(editor);
+                    }
+                }
+                if (bar!=null && bar.TryGetPlatformHandle() is { Handle:var hwnd } && hwnd!=0)
+                {
+                    clock??=Element<TextBlock>(bar,"recordingStatus");
+                    string state=clock?.Text?.Replace(" ","")??"-";
+                    Emit("state",$"{hwnd} {state} shown={bar.IsVisible} f8={board.recordingPause!=null}");
+                    if (bar.IsVisible)
+                    {
+                        var buttons=bar.GetVisualDescendants().OfType<Button>()
+                            .Where(b=>b.Content is string && PointOf(b)!="-").ToArray();
+                        string Action(string id)=>PointOf(buttons.SingleOrDefault(b=>b.Name==id));
+                        Emit("buttons",$"{Action("pause")} {Action("stop")} "+
+                            string.Join(",",buttons.Select(b=>(string)b.Content!)));
+                    }
+                }
+                if (!board.capturing && board.lastRecording==movie)
+                    Emit("complete",$"saved f8={board.recordingPause!=null}");
+                if (!board.capturing && board.Message.Text is { Length:>0 } status)
+                    Emit("status",status.ReplaceLineEndings(" ").Replace(run,"<test>"));
+                return true;
+            }
+            catch (Exception e)
+            {
+                Emit("failure",e.GetType().Name+" "+e.Message.ReplaceLineEndings(" "));
+                return false;
+            }
+        },TimeSpan.FromMilliseconds(40));
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal string BarSourceStatus()=>$"snapped={snapHit!=null} hover={hover?.X},{hover?.Y},{hover?.Width},{hover?.Height}";
+}
