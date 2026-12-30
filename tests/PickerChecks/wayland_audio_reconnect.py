@@ -156,11 +156,16 @@ def seat(stack,out):
     assert control[0][1]>=1000 and control[1][1]<300,("default route not distinct",control)
     assert sources()==restored and routes()==[new],"active microphone route changed"
     Path("verified").touch()
-    assert app.wait(timeout=24)==0,"export and reopen"
+    code=app.wait(timeout=24)
+    if Path("named.mp4").is_file():
+        movie=shutil.copy2("named.mp4",out/"named.mp4")
+        report=decode(movie)
+        print("::notice title=Wayland F09-07 MP4::"+report)
+    else:
+        raise AssertionError(("no MP4",code))
+    assert code==0,("export and reopen",code)
     assert Path("step.txt").read_text()=="done" and not routes() and sources()==restored,"mic not released"
     assert all(p.poll() is None for p in players)
-    movie=shutil.copy2("named.mp4",out/"named.mp4")
-    report=decode(movie)
     text=(f"Real options on Weston, routed control events, Refresh restored ID at changed position 2 to 1, "
           f"explicit Start only, default 800 Hz control peak {control[0][1]}, {report}, "
           "next take defaults. Synthetic video and private virtual microphones.")
@@ -210,7 +215,7 @@ if __name__=="__main__":
     except Exception as error:
         detail=""
         if sys.argv[1]=="--seat":
-            detail=" / ".join(p.read_text(errors="replace")[-340:] for p in (
+            detail=" / ".join(p.read_text(errors="replace")[:360] for p in (
                 Path("step.txt"),Path("failure.txt"),out/"app.log",out/"pulse.log",out/"weston.log") if p.is_file())
         elif isinstance(error,sp.CalledProcessError):
             sys.exit(error.returncode)

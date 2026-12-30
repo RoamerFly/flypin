@@ -100,8 +100,13 @@ public partial class SaveWindow
         var movie=Path.Combine(folder,"named.mp4");
         var temp=Portable.Workspace("temp");
         await using var video=new ReconnectVideo();
-        using var image=ReconnectVideo.Frame();
-        Task<string?> Open()=>RecordingToolbar.Run(this,new(0,0,400,240),new(32,32,320,128),1,folder,video,image,false);
+        async Task<string?> Open()
+        {
+            // The recorder consumes the initial image when capturing starts.
+            // Every separate invocation must supply its own fresh frame.
+            using var image=ReconnectVideo.Frame();
+            return await RecordingToolbar.Run(this,new(0,0,400,240),new(32,32,320,128),1,folder,video,image,false);
+        }
         T? Visible<T>() where T:Window=>app.Windows.OfType<T>().SingleOrDefault(w=>w.IsVisible);
         Window? Controller()=>app.Windows.SingleOrDefault(w=>w.Title=="FlyPin · 录屏" && w.IsVisible);
         bool Empty()=>Controller()==null && !Directory.EnumerateDirectories(temp,".FlyPin-*").Any();
@@ -191,7 +196,9 @@ public partial class SaveWindow
         dialog=Visible<RecordingOptions>()!;
         var next=Field<ComboBox>("microphoneDevice");
         Check(old!=dialog && dialog.Source==0 && !next.IsEffectivelyEnabled && next.SelectedIndex==0 &&
-            next.SelectedItem?.ToString()=="默认麦克风" && next.ItemCount==3 && Empty(),"selection leaked across takes");
+            next.SelectedItem?.ToString()=="默认麦克风" && next.ItemCount==3 && Empty(),
+            $"selection leaked across takes {dialog.Source} {next.SelectedIndex}/{next.ItemCount} {next.SelectedItem}");
+        Step("cancel new recording");
         Click(Field<Button>("cancel"));
         Check(await run.WaitAsync(token)==null && Empty(),"cancel started another take");
         Step("done");
