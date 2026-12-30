@@ -56,7 +56,7 @@ internal sealed class WindowsPickerCommands : IDisposable
             scope.escape=scope.Bind(Key.Escape);
             scope.enter=scope.Bind(Key.Enter);
             picker.Closed+=scope.Close;
-            if (OperatingSystem.IsMacOS()) picker.Activated+=scope.Close;
+            if (OperatingSystem.IsMacOS()) picker.Activated+=scope.Check;
             scope.timer.Tick+=scope.Check;
             scope.timer.Start();
             return scope;
@@ -70,12 +70,11 @@ internal sealed class WindowsPickerCommands : IDisposable
         catch { scope.Dispose(); throw; }
     }
 
-    // A click on a WS_EX_NOACTIVATE picker can set Avalonia's IsActive
-    // while Windows still sends keyboard input to the fullscreen source.
-    // On Windows, sourceIsCurrent checks the original foreground HWND.
+    // Clicking the passive picker can set Avalonia's IsActive even while
+    // the original fullscreen app still owns keyboard input. Use its native
+    // foreground HWND on Windows or frontmost app and window ID on macOS.
     private bool Active() => !disposed && picker.IsVisible && picker.IsEffectivelyEnabled &&
-        picker.WindowState!=WindowState.Minimized && (OperatingSystem.IsWindows() || !picker.IsActive) &&
-        ready() && sourceIsCurrent();
+        picker.WindowState!=WindowState.Minimized && ready() && sourceIsCurrent();
 
     private IDisposable Bind(Key key)
     {
@@ -103,7 +102,7 @@ internal sealed class WindowsPickerCommands : IDisposable
         timer.Stop();
         timer.Tick-=Check;
         picker.Closed-=Close;
-        if (OperatingSystem.IsMacOS()) picker.Activated-=Close;
+        if (OperatingSystem.IsMacOS()) picker.Activated-=Check;
         enter?.Dispose();
         escape?.Dispose();
     }

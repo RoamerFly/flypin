@@ -71,6 +71,11 @@ def main(rid, *requested):
                          f"-p:CustomAfterMicrosoftCommonTargets={root}/tests/PickerChecks/{targets}", *options],
               timeout=480)
         target = work / "checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
+        if focus:
+            build("Local picker observer", ["xcrun", "clang", "-fobjc-arc", "-mmacosx-version-min=14.0",
+                   "-dynamiclib", "-framework", "AppKit", "-framework", "Carbon",
+                   "tests/PickerChecks/mac_picker_input.m", "-o", target.parent / "libMacPickerInput.dylib"],
+                  timeout=120)
         for name in cases:
             proof = evidence / ("mac-" + name)
             try:

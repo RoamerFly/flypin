@@ -266,14 +266,21 @@ public partial class SaveWindow
                 if (down != 1 || up != 1 || !picker.MacRetained(box,full))
                     throw new IOException("Drag did not retain exact selection and toolbar");
                 stage = "picker wheel and F6";
-                await WheelAndF6();
+                MacPointer.BeginPickerF6(pickerWindow);
+                int nativeDown, nativeUp, wrong;
+                try { await WheelAndF6(); }
+                finally { MacPointer.endPickerF6(out nativeDown,out nativeUp,out wrong); }
                 Guard(center);
                 var expected = full ? baseline with { F6=baseline.F6+1 } :
                     baseline with { Front=0, Lost=baseline.Lost+1 };
-                if (State() != expected || wheel != 1 || f6 != (full ? 0 : 1) || !picker.MacRetained(box,full) ||
-                    MacPointer.FocusGeneration() != before) throw new IOException("Unexpected wheel or F6 owner");
                 Note($"round={round} F1={f1} direct={direct} frame={frames} passive={full} drag={box} toolbar visible, " +
-                    $"picker wheel={wheel} F6={f6}, source {State().Counts}");
+                    $"picker wheel={wheel} AppKit F6={nativeDown}/{nativeUp} wrong={wrong} " +
+                    $"Avalonia F6={f6} active={pickerWindow.IsActive}, source {State().Counts}");
+                // F01-36 measures the actual keyboard owner. A framework can
+                // consume F6 before routing KeyDown to the window.
+                if (State() != expected || wheel != 1 || nativeDown != (full ? 0 : 1) || nativeUp != nativeDown ||
+                    wrong != 0 || f6 > nativeDown || !picker.MacRetained(box,full) || MacPointer.FocusGeneration() != before)
+                    throw new IOException("Unexpected wheel or F6 owner");
                 bool copy = full && round == 2;
                 stage = copy ? "Enter" : "Esc";
                 Key(copy ? (ushort)36 : (ushort)53);
@@ -324,6 +331,15 @@ internal sealed partial class RegionPicker
 
 internal static partial class MacPointer
 {
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacPickerInput.dylib")] private static extern int beginPickerF6(nint window);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+    [DllImport("libMacPickerInput.dylib")] internal static extern void endPickerF6(out int down,out int up,out int wrong);
+    internal static void BeginPickerF6(Window picker)
+    {
+        if (beginPickerF6(NativeWindow(picker)) != 1) throw new IOException("Cannot observe local picker F6 delivery");
+    }
+
     [DllImport(CG)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, byte down);
     [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, Pair point, uint button);
     [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint evt, uint field, long value);
@@ -357,14 +373,17 @@ internal static partial class MacPointer
             MacFocusOwner(source) != (sourceFront ? "source" : "picker-app")) return false;
         var app = Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
         var window = picker == null ? 0 : NativeWindow(picker);
+        // A mouse press can set Avalonia IsActive on a passive window. The
+        // source confirms NSApp.isActive and keyWindow on each state update.
+        // Retain the independent NSWorkspace, window owner and hit tests here.
         if (Send(app,sel_registerName("modalWindow")) != 0 || picker != null &&
-            (!picker.IsVisible || window == 0 || picker.IsActive == full || picker.Title != "选择截图区域")) return false;
+            (!picker.IsVisible || window == 0 || picker.Title != "选择截图区域")) return false;
         if (sourceFront)
         {
             FullscreenSource? expected = full ? new FullscreenSource(source,number) : null;
             if (FullscreenTarget() != expected) return false;
         }
-        else if (Send(app,sel_registerName("keyWindow")) != window) return false;
+        else if (picker?.IsActive != true || Send(app,sel_registerName("keyWindow")) != window) return false;
         nint expectedWindow = picker == null ? number : Send(window,sel_registerName("windowNumber"));
         var target = AtPoint(objc_getClass("NSWindow"),
             sel_registerName("windowNumberAtPoint:belowWindowWithWindowNumber:"),
