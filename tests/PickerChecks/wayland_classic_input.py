@@ -4,6 +4,7 @@ Only the compositor and test driver see Xvfb. The screenshot portal returns a ge
 frame, and the tray host uses StatusNotifierItem. This does not test grants
 from a real user's desktop or claim access to an actual display.
 Pass FLYPIN_THROUGH_COMPOSITOR=mutter to run pass-through on nested Mutter.
+Weston pass-through uses a separate supervisor for the three native processes.
 """
 import io
 import os
@@ -31,6 +32,17 @@ def compositor_for(name):
     backend = os.getenv("FLYPIN_THROUGH_COMPOSITOR","weston")
     assert backend in ("weston","mutter"), backend
     return backend
+
+
+def trace_weston(name):
+    return name in THROUGH_SCENARIOS and compositor_for(name)=="weston"
+
+
+def record(out, message):
+    # Shared monotonic clock for the driver and the supervisor. Preserve
+    # each line even if GTK exits from its display error handler.
+    with (out/"timeline.log").open("a",encoding="utf-8") as log:
+        log.write(f"{time.monotonic():.3f} {message}\n")
 
 
 def run_cases():
@@ -65,10 +77,17 @@ def run_cases():
                 except sp.TimeoutExpired:
                     code = "timeout after 65s"
             log = (out/"seat.log").read_text(errors="replace")
+            if trace_weston(name):
+                if (out/"gtk.log").exists():
+                    log += (out/"gtk.log").read_text(errors="replace")
+                if (out/"timeline.log").exists():
+                    timeline = (out/"timeline.log").read_text(encoding="utf-8").splitlines()
+                    for i in range(0,len(timeline),10):
+                        print(f"::notice title=wayland {name} timeline {i//10+1}::" + " / ".join(timeline[i:i+10]))
             print(log,end="")
             if code:
                 if name in THROUGH_SCENARIOS:
-                    for part in ("seat",compositor_for(name),"flypin"):
+                    for part in ("seat",compositor_for(name),"flypin","gtk"):
                         path = out/(part+".log")
                         if path.exists():
                             lines = [s for s in path.read_text(errors="replace").splitlines()
@@ -83,10 +102,63 @@ def run_cases():
         raise SystemExit("Failed Wayland cases: " + " ".join(failed))
 
 
-def seat(name, out):
+def supervise_weston(name, out, host, win, compositor):
+    # GTK may terminate its process directly on a display error. Keep the
+    # compositor, GTK driver and resident FlyPin as siblings so that the
+    # driver exiting cannot tear down Xvfb before its peers are observed.
+    import signal
+    assert trace_weston(name) and "DISPLAY" not in os.environ
+    ready,pid = Path.home()/"gtk-ready",Path.home()/"flypin-pid"
+    version = sp.check_output(["weston","--version"],text=True,timeout=3).strip()
+    record(out,f"{version} pid={compositor.pid} ready")
+    command = [sys.executable,"-Bu",Path(__file__).resolve(),"--weston-client",name,out,win]
+    with (out/"gtk.log").open("wb") as output:
+        client = sp.Popen(command,env=dict(host,WAYLAND_DISPLAY="flypin-test"),stdout=output,stderr=sp.STDOUT)
+    children = {"weston":compositor,"gtk":client}
+    deadline = time.monotonic()+43
+    previous = None
+    finishing = None
+    try:
+        while True:
+            if ready.exists() and "flypin" not in children and client.poll() is None:
+                with (out/"flypin.log").open("wb") as output:
+                    flypin = sp.Popen(["./FlyPin.Save"],stdout=output,stderr=sp.STDOUT)
+                children["flypin"] = flypin
+                ready.write_text(str(flypin.pid),encoding="ascii")
+                ready.replace(pid)
+            state = {key:process.poll() for key,process in children.items()}
+            if state != previous:
+                def status(code):
+                    if code is None:
+                        return "running"
+                    return str(code) if code>=0 else f"{code}({signal.Signals(-code).name})"
+                record(out," ".join(f"{key}[{children[key].pid}]={status(code)}" for key,code in state.items()))
+                previous = state
+            if finishing is None and any(code is not None for code in state.values()):
+                finishing = time.monotonic()+.8
+            if finishing is not None and time.monotonic()>=finishing:
+                break
+            if time.monotonic()>=deadline:
+                raise TimeoutError(("Weston clients",state))
+            time.sleep(.01)
+        assert state=={"weston":None,"gtk":0,"flypin":None}, ("before cleanup",state)
+    finally:
+        record(out,"observation ended, supervisor cleanup begins")
+        for key in ("gtk","flypin"):
+            child = children.get(key)
+            if child is not None and child.poll() is None:
+                child.terminate()
+                child.wait(timeout=4)
+
+
+def assert_private_host(name):
     assert name in SCENARIOS and Path.cwd() == Path.home()/"FlyPin"
     assert Path.home().name.startswith("flypin-weston-") and Path.home().parent == Path(os.environ["RUNNER_TEMP"])
     assert "xvfb-run." in os.environ["XAUTHORITY"] and os.environ["DISPLAY"].startswith(":")
+
+
+def seat(name, out):
+    assert_private_host(name)
     host = dict(os.environ)
     socket = "flypin-test"
     backend = compositor_for(name)
@@ -115,7 +187,10 @@ def seat(name, out):
         time.sleep(.5)
         os.environ.pop("DISPLAY")
         os.environ["WAYLAND_DISPLAY"] = socket
-        exercise(name, out, host, win[0])
+        if trace_weston(name):
+            supervise_weston(name,out,host,win[0],compositor)
+        else:
+            exercise(name, out, host, win[0])
     finally:
         if compositor.poll() is None:
             compositor.terminate()
@@ -187,7 +262,15 @@ def exercise(name, out, host, win):
     from gi.repository import Gio, Gdk, GLib, Gtk
     from PIL import Image
 
+    traced = trace_weston(name)
+
+    def mark(message):
+        if traced:
+            record(out,message)
+
     def xd(*args):
+        if traced and args[0] in ("mousemove","mousedown","mouseup","key"):
+            mark("Xvfb " + " ".join(map(str,args)))
         if compositor_for(name)=="mutter" and args[0]=="mousemove":
             move_on_xvfb(host,args[1],args[2])
             args = args[3:]
@@ -259,6 +342,8 @@ def exercise(name, out, host, win):
     bus.register_object(root,xml.interfaces[0],receive)
     bus.register_object("/StatusNotifierWatcher",xml.interfaces[1],receive,prop)
     origin = Gtk.Window(title="FlyPin isolated input receiver")
+    if traced:
+        origin.connect("notify::is-active",lambda window,_: mark(f"GTK active={window.is_active()}"))
     origin.set_default_size(1090,700)
     events = []
     origin.connect("key-press-event",lambda _,e: events.append(Gdk.keyval_name(e.keyval)))
@@ -273,7 +358,10 @@ def exercise(name, out, host, win):
         style.load_from_data(b"* { background-color: #193150; }")
         panel.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         panel.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        panel.connect("button-press-event",lambda _,e:clicks.append((e.button,round(e.x),round(e.y))))
+        def received(_,e):
+            clicks.append((e.button,round(e.x),round(e.y)))
+            mark(f"GTK received {clicks[-1]}")
+        panel.connect("button-press-event",received)
         origin.add(panel)
         origin.maximize()
     origin.show_all()
@@ -439,10 +527,19 @@ def exercise(name, out, host, win):
             return json.loads(pin.read_bytes())
 
         def click(point):
-            xd("mousemove",x+point[0],y+point[1],"sleep",".18","mousedown",1,"sleep",".12","mouseup",1)
+            if traced:
+                xd("mousemove",x+point[0],y+point[1])
+                settle(.18)
+                xd("mousedown",1)
+                settle(.12)
+                xd("mouseup",1)
+            else:
+                xd("mousemove",x+point[0],y+point[1],"sleep",".18","mousedown",1,"sleep",".12","mouseup",1)
             settle(.35)
+            mark(f"click complete, GTK={clicks}")
 
         def enable(label, color, background):
+            mark("opening "+label)
             print("opening",label,flush=True)
             source = Path.home()/(label+".png")
             size = (246,152)
@@ -468,6 +565,7 @@ def exercise(name, out, host, win):
             assert (right-left,bottom-top)==size and not origin.is_active(), (label,bounds,events)
             point = (left+size[0]//2,top+size[1]//2)
             assert not layout(pin)["Through"] and layout(pin)["Opacity"]==1
+            mark(f"{label} opaque at {bounds}")
             if name=="through-click":
                 key("l")
                 wait(lambda:layout(pin)["Locked"],label+" lock to prevent drag")
@@ -476,6 +574,7 @@ def exercise(name, out, host, win):
                 xd("mousemove",x+4,y+8)
             key("p")
             wait(lambda:layout(pin)["Through"],label+" input region emptied")
+            mark(f"{label} saved Through=true")
             print("pass-through enabled",label,bounds,flush=True)
             settle(.6)
             through = snap(label+"-passing")
@@ -486,6 +585,7 @@ def exercise(name, out, host, win):
                 actual = through.getpixel(at)
                 assert all(abs(a-b)<=3 for a,b in zip(expected,actual)), (label,"50% opacity",at,expected,actual)
             print(f"::notice title=wayland {name} {label}::bounds={bounds} 100% to 50%, centre={through.getpixel(point)}")
+            mark(f"{label} confirmed 50%")
             return pin,bounds,point,through
 
         # Park the host cursor clear of the pins for pixel sampling.
@@ -749,14 +849,22 @@ def exercise(name, out, host, win):
 
     try:
         wait(origin.is_active,"GTK focus before startup")
-        if name in THROUGH_SCENARIOS:
+        if traced:
+            mark("GTK ready for resident")
+            (Path.home()/"gtk-ready").touch()
+            resident = Path.home()/"flypin-pid"
+            wait(resident.is_file,"supervisor started FlyPin")
+            resident_pid = int(resident.read_text(encoding="ascii"))
+        elif name in THROUGH_SCENARIOS:
             with (out/"flypin.log").open("wb") as output:
                 app = sp.Popen(["./FlyPin.Save"],stdout=output,stderr=sp.STDOUT)
         else:
             app = sp.Popen(["./FlyPin.Save"])
         wait(lambda:registrations,"Wayland tray registration",14)
         uid,path = registrations[-1]
-        assert call(dbus,"/org/freedesktop/DBus",dbus,"GetConnectionUnixProcessID",V("(s)",(uid,))) == (app.pid,)
+        expected_pid = resident_pid if traced else app.pid
+        assert call(dbus,"/org/freedesktop/DBus",dbus,"GetConnectionUnixProcessID",V("(s)",(uid,))) == (expected_pid,)
+        mark(f"tray verified pid={expected_pid}")
         settle(.7)
         assert origin.is_active() and not requested
         if name in PIN_SCENARIOS or name in THROUGH_SCENARIOS:
@@ -836,8 +944,14 @@ if __name__ == "__main__":
     if not (os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.geteuid() and __debug__):
         sys.exit("Only for disposable GitHub-hosted Linux desktops")
-    if sys.argv[1] == "--seat":
-        if sys.argv[2] in THROUGH_SCENARIOS:
+    if sys.argv[1] == "--weston-client":
+        assert_private_host(sys.argv[2])
+        assert trace_weston(sys.argv[2]) and os.environ["WAYLAND_DISPLAY"]=="flypin-test"
+        host = dict(os.environ)
+        os.environ.pop("DISPLAY")
+        exercise(sys.argv[2],Path(sys.argv[3]),host,sys.argv[4])
+    elif sys.argv[1] == "--seat":
+        if sys.argv[2] in THROUGH_SCENARIOS and not trace_weston(sys.argv[2]):
             import faulthandler
             faulthandler.dump_traceback_later(48)
         seat(sys.argv[2],Path(sys.argv[3]))
