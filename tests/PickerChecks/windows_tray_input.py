@@ -912,11 +912,18 @@ def source_focus(origin, sw, sh, route, before, source):
         require(source == expected_source, "Source received unexpected input or lost fullscreen focus")
         require(measured_picker() == host and state(since=start, rect=selected, **expected),
                 "Wheel or F6 dismissed the retained selection")
-        cancel(owner, origin, before)
+        copy = full and trial == 2
+        if copy:
+            press(owner, 0x0d)
+            wait(lambda: stage(None) and source_focused(), "Enter closes the passive picker")
+            win.image_check(before, "fullscreen Enter")
+            before = u.GetClipboardSequenceNumber()
+        else:
+            cancel(owner, origin, before)
         if full:
-            require(source_focused(), "Esc changed fullscreen keyboard focus")
+            require(source_focused(), "Picker command changed fullscreen keyboard focus")
         require(source == expected_source and source_geometry(origin, sw, sh, full) == bounds,
-                "Esc leaked to the source, changed activation or altered the client")
+                "Picker command leaked to the source, changed activation or altered the client")
         require(sum(line.startswith("closing ") for line in events()[start:]) == 1 and
                 "editor-opened" not in events() and not any(s.startswith("save ") for s in events()),
                 "Unexpected picker count, save or editor")
@@ -926,7 +933,19 @@ def source_focus(origin, sw, sh, route, before, source):
         require(source == expected_source + ["wheel=-120", "F6"] and stage(None)
                 and u.GetForegroundWindow() == origin and u.GetClipboardSequenceNumber() == before,
                 f"Source did not regain isolated wheel/F6 delivery after Esc: {source}")
-        note(f"{route} round {trial} Esc restored source, wheel and F6 delivered once, clipboard unchanged")
+        if full:
+            # The independent source only logs these keys. Both must be
+            # available again as soon as the picker closes.
+            press(origin, 0x1b)
+            press(origin, 0x0d)
+            settle(.2)
+            require(source == expected_source + ["wheel=-120", "F6", "Esc", "Enter"] and
+                    source_focused() and stage(None) and u.GetClipboardSequenceNumber() == before,
+                    f"Temporary commands were not released: {source}")
+            note(f"fullscreen round {trial} {'Enter copied' if copy else 'Esc cancelled'}, "
+                 "source retained focus and regained wheel, F6, Esc and Enter")
+        else:
+            note(f"{route} round {trial} Esc restored source, wheel and F6 delivered once, clipboard unchanged")
     note(f"PASS F01-36 {route} two F1 selections, retained toolbar, Esc, F6 and wheel ownership")
 
 

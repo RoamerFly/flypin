@@ -70,8 +70,12 @@ internal sealed class WindowsPickerCommands : IDisposable
         catch { scope.Dispose(); throw; }
     }
 
+    // A click on a WS_EX_NOACTIVATE picker can set Avalonia's IsActive
+    // while Windows still sends keyboard input to the fullscreen source.
+    // On Windows, sourceIsCurrent checks the original foreground HWND.
     private bool Active() => !disposed && picker.IsVisible && picker.IsEffectivelyEnabled &&
-        picker.WindowState!=WindowState.Minimized && !picker.IsActive && ready() && sourceIsCurrent();
+        picker.WindowState!=WindowState.Minimized && (OperatingSystem.IsWindows() || !picker.IsActive) &&
+        ready() && sourceIsCurrent();
 
     private IDisposable Bind(Key key)
     {

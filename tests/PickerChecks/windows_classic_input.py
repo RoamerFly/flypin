@@ -249,8 +249,8 @@ def windows(sw, sh, command, source_case=None):
     @callback
     def draw(hwnd, message, wp, lp):
         if source_test and hwnd == origin:
-            if message == 0x100 and wp in (0x70, 0x75, 0x1b):  # WM_KEYDOWN
-                source_events.append({0x70: "F1", 0x75: "F6", 0x1b: "Esc"}[wp])
+            if message == 0x100 and wp in (0x70, 0x75, 0x1b, 0x0d):  # WM_KEYDOWN
+                source_events.append({0x70: "F1", 0x75: "F6", 0x1b: "Esc", 0x0d: "Enter"}[wp])
             elif message == 0x20a:
                 source_events.append(f"wheel={c.c_short(wp >> 16).value}")
             elif message == 6 and not (wp & 0xffff):  # WM_ACTIVATE / WA_INACTIVE
@@ -260,7 +260,8 @@ def windows(sw, sh, command, source_case=None):
             dc = u.BeginPaint(ptr(hwnd), paint)
             ok = bool(dc)
             for index, brush in enumerate(brushes):
-                cx, cy = x - 32 + width//2, y - 32 + height//2
+                offset = 0 if command == "fullscreen" else 32
+                cx, cy = x - offset + width//2, y - offset + height//2
                 rect = w.RECT(cx if index & 1 else 0, cy if index & 2 else 0,
                               sw if index & 1 else cx, sh if index & 2 else cy)
                 ok = ok and bool(u.FillRect(ptr(dc), c.byref(rect), ptr(brush)))
