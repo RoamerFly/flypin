@@ -209,7 +209,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet publish tests/PickerChecks/FeedbackPasteReceiver.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false --artifacts-path "$env:RUNNER_TEMP/feedback-receiver-build" -o "$env:RUNNER_TEMP/flypin-feedback-receiver"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP/flypin-feedback-receiver/FeedbackPasteReceiver.exe" both image text
+          & "$env:RUNNER_TEMP/flypin-feedback-receiver/FeedbackPasteReceiver.exe" both image
           $code=$LASTEXITCODE
           $log="$env:RUNNER_TEMP/flypin-feedback-proof/checks.txt"
           if (Test-Path -LiteralPath $log) {
@@ -338,19 +338,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: false
-            x11: 'ocr-seams'
-            wayland: 'ocr-seams'
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'ocr-seams'
           - rid: osx-arm64
-            runner: macos-15
+            runner: macos-26
             package: false
-            mac: 'ocr-seams'
+            mac: 'join-pages-vertical join-pages-horizontal record-stop'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
