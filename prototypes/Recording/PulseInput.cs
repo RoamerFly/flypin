@@ -90,8 +90,11 @@ internal sealed class PulseInput : IAsyncDisposable
         this.filter = filter;
         listener.Bind(new UnixDomainSocketEndPoint(path));
         listener.Listen(1);
-        var input = fixedMic
-            ? Task.Factory.StartNew(() => ReadPinned(name,stop.Token),stop.Token,
+        // Named sources cannot be allowed to follow the default. Keep both
+        // on the same 48 kHz PCM clock. Only the default monitor consumes
+        // FFmpeg Pulse packet timestamps and tracks output route changes.
+        var input = fixedMic || route?.Fixed == true
+            ? Task.Factory.StartNew(() => ReadPinned(route == null ? name : name + ".monitor",stop.Token),stop.Token,
                 TaskCreationOptions.LongRunning,TaskScheduler.Default)
             : Read(name,stop.Token);
         pump = Task.WhenAll(input, Feed(stop.Token));
@@ -101,14 +104,14 @@ internal sealed class PulseInput : IAsyncDisposable
     {
         try
         {
-            PinnedMicrophone.Read(name,Bytes,block =>
+            PinnedPulseSource.Read(name,Bytes,block =>
             {
                 Enqueue(block);
                 if (ready.Task.IsCompleted) return;
                 lock (samples)
                 {
                     if (prefix != null && !muted && samples.Count < StartBlocks * Bytes / 2) return;
-                    if (ready.TrySetResult()) Console.Error.WriteLine("MIC_CONNECTED");
+                    if (ready.TrySetResult()) Console.Error.WriteLine(Channel + "_CONNECTED");
                 }
             },token);
         }
@@ -119,8 +122,8 @@ internal sealed class PulseInput : IAsyncDisposable
             lock (samples) { samples.Reset(); playing = false; }
             // No automatic substitute. The UI seals this segment and
             // only an explicit Continue may open the selected ID again.
-            if (!ready.TrySetException(new IOException("无法打开所选麦克风。",error)))
-                Console.Error.WriteLine("MIC_DISCONNECTED");
+            if (!ready.TrySetException(new IOException(route == null ? "无法打开所选麦克风。" : "无法打开所选播放设备。",error)))
+                Console.Error.WriteLine(Channel + "_DISCONNECTED");
         }
     }
 

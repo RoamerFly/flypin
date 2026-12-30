@@ -8,6 +8,7 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
 {
     private readonly string streamName = "flypin-" + Guid.NewGuid().ToString("N");
     internal string Stream => streamName;
+    internal bool Fixed => desktop && selectedOutput != null;
 
     private static async Task<string> Query(params string[] args)
     {
@@ -94,7 +95,7 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
 
     internal async Task<string> DefaultOutput()
     {
-        if (desktop && selectedOutput != null) return selectedOutput;
+        if (Fixed) return selectedOutput!;
         var target = await Query("get-default-sink");
         if (string.IsNullOrWhiteSpace(target) || target.Any(char.IsControl) ||
             (!desktop && target is not ("flypin_test" or "flypin_second")))
@@ -106,40 +107,14 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
     internal async Task Watch(Process encoder, string previous, CancellationToken stop)
     {
         bool retrying = false;
-        string? pinnedSource = desktop && selectedOutput != null ? selectedOutput + ".monitor" : null;
         const string channel = "MONITOR";
-        bool pinned = pinnedSource != null;
-        int? sourceIndex = null;
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(pinned ? 750 : 200));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
         try
         {
             while (await timer.WaitForNextTickAsync(stop))
             {
                 try
                 {
-                    if (pinned)
-                    {
-                        // A server may move a stream on default changes or unplug.
-                        // Inspect only this encoder's stream. Re-open the selected
-                        // source if moved instead of using a different input.
-                        var current = await Current(encoder.Id);
-                        if (current.Source != sourceIndex)
-                        {
-                            using var list = JsonDocument.Parse(await Query("-f", "json", "list", "sources"));
-                            bool matched = list.RootElement.EnumerateArray().Any(s =>
-                                s.GetProperty("index").GetInt32() == current.Source &&
-                                s.GetProperty("name").GetString() == pinnedSource);
-                            if (!matched)
-                            {
-                                if (!stop.IsCancellationRequested && !encoder.HasExited) encoder.Kill();
-                                return;
-                            }
-                            sourceIndex = current.Source;
-                        }
-                        if (retrying) Console.Error.WriteLine(channel + "_CONNECTED");
-                        retrying = false;
-                        continue;
-                    }
                     string target = await DefaultOutput();
                     if (stop.IsCancellationRequested || (target == previous && !retrying)) continue;
                     await Move(encoder, target);

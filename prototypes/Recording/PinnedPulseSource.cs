@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
 // A Pulse server may move an ordinary recording to its default source as
-// soon as a microphone disappears. Checking the route afterwards is too
+// soon as a device disappears. Checking the route afterwards is too
 // late: samples from a different device can already be in the mixer.
-internal static class PinnedMicrophone
+internal static class PinnedPulseSource
 {
     private const string Pulse = "libpulse.so.0";
     private const uint NoAutoSpawn = 1, DontMove = 0x0200, AdjustLatency = 0x2000;
@@ -44,7 +44,7 @@ internal static class PinnedMicrophone
         long deadline = Environment.TickCount64 + 3000;
         static void Require(bool ok)
         {
-            if (!ok) throw new IOException("指定的麦克风已断开或不可用。");
+            if (!ok) throw new IOException("指定的音频设备已断开或不可用。");
         }
         void Dispatch()
         {
