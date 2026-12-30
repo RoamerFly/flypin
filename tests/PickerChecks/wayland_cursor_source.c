@@ -90,7 +90,14 @@ static void set_cursor(struct spa_meta_cursor *cursor,int x,int y,int mode)
     bitmap->offset=sizeof(*bitmap);
     uint8_t *p=(void *)(bitmap+1);
     for (int j=0;j<ICON;j++) for (int i=0;i<ICON;i++,p+=4) {
-        if (i==HOT || j==HOT) memset(p,255,4);
+        if (i==HOT || j==HOT) {
+            memset(p,255,4);
+#ifdef FLYPIN_TEST_MONITOR
+            // A fresh F5 grant carries a different shape bitmap at its new
+            // position. Reusing only the old sprite must fail pixel checks.
+            if (x==1030 && y==495) { p[0]=56; p[1]=190; }
+#endif
+        }
         else if (abs(i-HOT)==1 || abs(j-HOT)==1) p[3]=255;
     }
 }

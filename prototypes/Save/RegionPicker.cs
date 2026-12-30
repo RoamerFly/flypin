@@ -680,7 +680,7 @@ internal sealed partial class RegionPicker : Decorator
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
         WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
-        MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null, PortalCursor? frozenCursor = null)
+        MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null, WindowCast.StillGrant? frozenCursor = null)
     {
         if (mediaPrompt != null && initial == null && reframeRecording == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -884,7 +884,7 @@ internal sealed partial class RegionPicker : Decorator
             picker.LoseSelectionFocus();
             heldCapture = null;
             portalF5Held = false;
-            if (refresh.Busy) refresh.Cancel();
+            if (refresh.Busy && !refresh.AwaitingGrant) refresh.Cancel();
         };
         host.KeyUp += (_, e) => {
             if (e.Key == Key.F5) { portalF5Held = false; refresh.Finish(); }

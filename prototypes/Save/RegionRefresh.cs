@@ -31,10 +31,14 @@ internal sealed partial class RegionPicker
         private int generation;
         internal bool Busy => live || capture != null;
         internal bool IncludesCursor { get; private set; }
+        private readonly bool usesStill;
+        private bool wantsCursor;
+        internal bool AwaitingGrant { get; private set; }
+        internal bool HasCursorMenu => !portal || usesStill;
         internal bool CanToggleCursor => !portal || pointer != null;
 
         internal FrameRefresh(Window host, RegionPicker parent, PixelRect? area,
-            Action<SKBitmap>? refreshed, CancellationToken revoked, PortalCursor? frozenCursor = null)
+            Action<SKBitmap>? refreshed, CancellationToken revoked, WindowCast.StillGrant? frozenCursor = null)
         {
             this.host = host;
             this.parent = parent;
@@ -55,8 +59,10 @@ internal sealed partial class RegionPicker
                         host.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
                         host.Background = Avalonia.Media.Brushes.Transparent;
                         parent.frameControls = this;
-                        pointer = FromGrant(frozenCursor,source);
-                        if (parent.toolbar.IncludeCursor && pointer != null) ToggleCursor();
+                        usesStill = frozenCursor != null;
+                        wantsCursor = parent.toolbar.IncludeCursor;
+                        pointer = FromGrant(frozenCursor?.Cursor,source);
+                        if (wantsCursor && pointer != null) ToggleCursor();
                     }
                     return;
                 }
@@ -130,7 +136,11 @@ internal sealed partial class RegionPicker
         internal void ToggleCursor()
         {
             if (!CanToggleCursor || Busy || disposed || parent.frameControls == null) return;
-            try { Show(clean ?? source,pointer,!IncludesCursor); }
+            try
+            {
+                Show(clean ?? source,pointer,!IncludesCursor);
+                wantsCursor = IncludesCursor;
+            }
             catch (Exception ex)
             {
                 parent.layerWarning = ex.Message;
@@ -223,8 +233,22 @@ internal sealed partial class RegionPicker
             live = false;
             var pending = capture;
             capture = null;
+            AwaitingGrant = false;
             ShowPicker();
             pending?.Cancel();
+        }
+
+        private async Task WaitForPicker(CancellationToken token)
+        {
+            // Never pull focus away from an unrelated app. Give the
+            // compositor a moment to restore it after the system dialog.
+            if (host.IsActive) return;
+            var active = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Activated(object? sender, EventArgs args) => active.TrySetResult();
+            host.Activated += Activated;
+            try { await active.Task.WaitAsync(TimeSpan.FromSeconds(2),token); }
+            catch (TimeoutException) { }
+            finally { host.Activated -= Activated; }
         }
 
         internal async void Finish()
@@ -243,15 +267,18 @@ internal sealed partial class RegionPicker
                 await Task.Delay(100,token);
                 if (disposed || generation != current || !host.IsVisible) return;
                 if (portal && (passingPointer || !host.IsActive || !MatchingOutput(desktop))) return;
-                PortalCursor? frozen = null;
+                WindowCast.StillGrant? frozen = null;
+                AwaitingGrant = usesStill && WindowCast.WantsStillPointer();
                 using var next =
 #if CLASSIC_NATIVE
                     ReadTestFrame != null ? await ReadTestFrame(token) :
 #endif
-                    portal && pointer != null && WindowCast.WantsStillPointer()
+                    AwaitingGrant
                         ? await WindowCast.CaptureStill(token, value => frozen = value)
                     : await DesktopCapture.Grab(desktop,false,token);
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
+                if (AwaitingGrant && next != null) await WaitForPicker(token);
+                if (disposed || generation != current || token.IsCancellationRequested || !host.IsVisible) return;
                 if (portal && (!host.IsActive || !MatchingOutput(desktop) || next == null)) return;
                 if (next == null || next.Width != parent.selectionSize.Width || next.Height != parent.selectionSize.Height)
                     throw new IOException("画面尺寸发生变化，请重新截图。");
@@ -265,9 +292,9 @@ internal sealed partial class RegionPicker
                     var controls = parent.targets?.Elements ?? parent.guides.CaptureDetectElements;
                     targets = await Task.Run(() => SnapTargets.Read(desktop,parent.selectionSize,token,controls,handle),token);
                 }
-                else sample = FromGrant(frozen,pixels);
+                else sample = FromGrant(frozen?.Cursor,pixels);
                 if (disposed || generation != current || revoked.IsCancellationRequested || !host.IsVisible) return;
-                Show(pixels,sample,IncludesCursor && (!portal || sample != null));
+                Show(pixels,sample,portal ? wantsCursor && sample != null : IncludesCursor);
                 parent.targets?.CancelControls();
                 parent.targets = targets;
                 parent.snapHit = null;
@@ -286,7 +313,7 @@ internal sealed partial class RegionPicker
                 pixels?.Dispose();
                 // Esc permits a new refresh immediately. A late response from
                 // the cancelled read must not reveal the new live view.
-                if (capture == pending) capture = null;
+                if (capture == pending) { capture = null; AwaitingGrant = false; }
                 if (!disposed && current == generation && host.IsVisible)
                 {
                     ShowPicker();

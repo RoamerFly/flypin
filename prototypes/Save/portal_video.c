@@ -40,7 +40,7 @@ static void state(void *data, enum pw_stream_state old,
 
 static void format(void *data, uint32_t id, const struct spa_pod *param) {
     struct capture *c = data;
-    if (id != SPA_PARAM_Format) return;
+    if (id != SPA_PARAM_Format || (c->first_only && c->latest)) return;
     free(c->latest);
     c->latest = NULL;
     cursor_clear(&c->sprite);

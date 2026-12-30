@@ -149,18 +149,30 @@ internal sealed partial class WindowCast : IRecordingCast
         catch (Exception) { return false; } // A damaged setting must not prompt for screen sharing.
     }
 
+    // A hidden pointer is different from an image-only grant. Refresh may
+    // receive a pointer again even when the initial frame did not.
+    internal sealed record StillGrant(PortalCursor? Cursor);
+
     // A single-display still uses one short-lived grant. Falling back to
     // Screenshot is allowed only before any permission request is made.
-    internal static async Task<SKBitmap?> CaptureStill(CancellationToken cancel, Action<PortalCursor?> sample)
+    internal static async Task<SKBitmap?> CaptureStill(CancellationToken cancel, Action<StillGrant> sample)
     {
         await using var cast = new WindowCast();
         await cast.connection.ConnectAsync().AsTask().WaitAsync(cancel);
         if (!await cast.CanReadCursor(still:true,cancel))
             return await ScreenshotPortal.Capture(cancel);
-        if (!await cast.Start(cancel, null, allowMonitor:true, scroll:false, still:true)) return null;
-        var frame = await cast.Read(true,cancel);
-        sample(cast.monitorReader?.Cursor);
-        return frame;
+        try
+        {
+            if (!await cast.Start(cancel, null, allowMonitor:true, scroll:false, still:true)) return null;
+            var frame = await cast.Read(true,cancel);
+            sample(new StillGrant(cast.monitorReader?.Cursor));
+            return frame;
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested && cast.Revoked.IsCancellationRequested)
+        {
+            // Some portals close the session before replying to Start.
+            return null;
+        }
     }
 
     private async Task<bool> CanReadCursor(bool still, CancellationToken cancel)

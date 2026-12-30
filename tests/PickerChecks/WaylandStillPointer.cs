@@ -15,7 +15,7 @@ internal sealed class WaylandStillPointer : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["still" or "cancel" or "unsupported"] ||
+        if (!OperatingSystem.IsLinux() || args is not ["still" or "cancel" or "unsupported" or "refresh" or "closed" or "revealed"] ||
             Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("HOME") is not { } home || Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") ||
             !Path.GetFileName(home).StartsWith("flypin-still-") || home!=Env("XDG_RUNTIME_DIR") ||
@@ -74,16 +74,16 @@ public partial class SaveWindow
         await Capture(cancel:timeout,completed:completed.Add).WaitAsync(timeout);
         if (!RegionToolbarSettings.Read(Portable.Data).IncludeCursor)
             throw new IOException("The saved cursor preference changed");
-        if (mode=="cancel")
+        if (mode is "cancel" or "closed")
         {
-            if (opened!=0 || source!=null || completed.Count!=0 || capturing)
+            if (opened!=0 || source!=null || completed.Count!=0 || capturing || Message.Text?.Contains("超时")==true)
                 throw new IOException("A cancelled request opened the picker or changed the editor");
             return;
         }
-        if (opened!=1 || released!=(mode=="still") || picker==null || completed is not [RegionAction.Edit] ||
+        if (opened!=1 || released!=(mode!="unsupported") || picker==null || completed is not [RegionAction.Edit] ||
             source is not { Width:680,Height:360 } || capturing)
             throw new IOException($"Wrong picker delivery {opened}, closed at open={released}, action={string.Join(',',completed)}");
-        picker.CheckStillInput(mode=="still");
+        picker.CheckStillInput(mode);
         Folder.Text=Environment.CurrentDirectory;
         Stem.Text="still";
         Format.SelectedIndex=0;
@@ -94,14 +94,30 @@ public partial class SaveWindow
 
 internal sealed partial class RegionPicker
 {
-    private int stillKeys,stillOpens,stillEdits;
+    private int stillKeys,stillOpens,stillEdits,stillRefresh;
     private bool stillMoved;
     internal void ObserveStill(Window host)
     {
         if (host.PlatformImpl?.GetType().Assembly.GetName().Name!="Avalonia.Wayland")
             throw new IOException("Expected native Wayland");
+        host.Deactivated+=(_,_)=>
+        {
+            if (stillRefresh==1) File.WriteAllText("inactive",host.Opacity==0 ? "hidden" : "visible");
+        };
+        host.Activated+=(_,_)=>
+        {
+            if (stillRefresh==1 && File.Exists("inactive")) File.WriteAllText("active","resumed");
+        };
+        host.PropertyChanged+=(_,e)=>
+        {
+            if (e.Property!=OpacityProperty || stillRefresh!=1) return;
+            if (host.Opacity==0) File.WriteAllText("live","F5");
+            if (host.Opacity==1) File.WriteAllText("frozen",
+                $"{host.IsActive} {frameControls?.IncludesCursor} {File.Exists("session-closed-2")} {recalled}");
+        };
         host.AddHandler(KeyDownEvent,(_,e)=>
         {
+            if (e.Key==Key.F5 && !File.Exists("live")) stillRefresh++;
             if (e.Key!=Key.OemTilde) return;
             int count=++stillKeys;
             Dispatcher.UIThread.Post(()=>File.WriteAllText("grave-"+count,(frameControls?.IncludesCursor==true).ToString()));
@@ -128,9 +144,9 @@ internal sealed partial class RegionPicker
             {
                 stillOpens++;
                 var option=moreMenu.ItemsSource?.OfType<MenuItem>().SingleOrDefault(i=>i.Header?.ToString()=="在截图中显示鼠标指针");
-                File.WriteAllText("menu",option==null ? "absent" : $"{option.IsChecked} {option.IsEnabled} {option.IsVisible}");
+                File.WriteAllText("menu-"+stillOpens,option==null ? "absent" : $"{option.IsChecked} {option.IsEnabled} {option.IsVisible}");
             };
-            moreMenu.Closed+=(_,_)=>File.WriteAllText("dismissed","ok");
+            moreMenu.Closed+=(_,_)=>File.WriteAllText("dismissed-"+stillOpens,"ok");
             string Center(Button button)
             {
                 var point=button.TranslatePoint(new(button.Bounds.Width/2,button.Bounds.Height/2),host)!.Value;
@@ -139,9 +155,10 @@ internal sealed partial class RegionPicker
             File.WriteAllText("buttons",$"{box.X} {box.Y} {box.Width} {box.Height} {Center(more)} {Center(edit)}");
         };
     }
-    internal void CheckStillInput(bool enabled)
+    internal void CheckStillInput(string mode)
     {
-        if (!stillMoved || stillKeys!=(enabled?2:1) || stillOpens!=1 || stillEdits!=1)
+        if (!stillMoved || stillKeys!=(mode=="unsupported"?1:2) || stillOpens!=(mode=="revealed"?2:1) || stillEdits!=1 ||
+            stillRefresh!=(mode is "refresh" or "revealed"?1:0))
             throw new IOException($"Unexpected physical inputs {stillMoved} {stillKeys}/{stillOpens}/{stillEdits}");
     }
 }

@@ -19,7 +19,7 @@ from wayland_record_input import active_links,pipewire_snapshot
 
 
 def launch(binary,provider,cases):
-    assert cases and set(cases)<={"still","cancel","unsupported"} and len(cases)==len(set(cases))
+    assert cases and set(cases)<={"still","cancel","unsupported","refresh","closed","revealed"} and len(cases)==len(set(cases))
     native=binary/"env/bin/libflypin-portal.so"
     assert native.is_file() and (binary/"FlyPin.Save").is_file()
     failed=[]
@@ -50,7 +50,8 @@ def launch(binary,provider,cases):
         raise SystemExit("Failed private still seats "+str(failed))
 
 
-def portal(bus,node,serial,mode,calls):
+def portal(bus,grants,mode,calls,pending):
+    refresh=mode in ("refresh","revealed")
     root="/org/freedesktop/portal/desktop"
     V=GLib.Variant
     schema=Gio.DBusNodeInfo.new_for_xml("""<node>
@@ -66,8 +67,13 @@ def portal(bus,node,serial,mode,calls):
     <interface name="org.freedesktop.portal.Screenshot"><method name="Screenshot">
       <arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/>
     </method></interface>
+    <interface name="org.freedesktop.portal.Request"><method name="Close"/></interface>
     </node>""")
     client=session=None
+    def streams(index):
+        node,serial=grants[index]
+        return {"streams":V("a(ua{sv})",[(node,{"source_type":V("u",1),"pipewire-serial":V("t",serial),
+                    "position":V("(ii)",(0,0)),"size":V("(ii)",(1600,1000))})])}
     def prop(conn,sender,path,interface,key):
         calls.append(key)
         return V("u",{"AvailableCursorModes":1 if mode=="unsupported" else 5,"AvailableSourceTypes":1}[key])
@@ -78,7 +84,8 @@ def portal(bus,node,serial,mode,calls):
         try:
             if method=="Close":
                 assert sender==client and path==session
-                Path("session-closed").write_text("closed")
+                Path("session-closed" if calls.count("Close")==1 else "session-closed-2").write_text("closed")
+                client=session=None
                 reply.return_value(V("()",()))
                 return
             args=args.unpack()
@@ -86,7 +93,7 @@ def portal(bus,node,serial,mode,calls):
             if method not in ("CreateSession","Screenshot"):
                 assert sender==client and args[0]==session
             if method=="OpenPipeWireRemote":
-                assert mode=="still" and calls[-2]=="Start"
+                assert (mode=="still" or refresh) and calls[-2]=="Start"
                 with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as remote:
                     remote.connect(str(Path.home()/"pipewire-0"))
                     fds=Gio.UnixFDList.new()
@@ -98,7 +105,7 @@ def portal(bus,node,serial,mode,calls):
             result={}
             status=0
             if method=="CreateSession":
-                assert mode!="unsupported" and session is None
+                assert mode!="unsupported" and session is None and calls.count(method)<=(2 if refresh else 1)
                 client=sender
                 session=root+"/session/"+owner+opts["session_handle_token"]
                 conn.register_object(session,schema.interfaces[1],receive)
@@ -109,9 +116,26 @@ def portal(bus,node,serial,mode,calls):
             elif method=="Start":
                 if mode=="cancel":
                     status=1
+                elif mode=="closed":
+                    def close(connection,who,where,_,command,arguments,ack):
+                        if who!=client or where!=request or command!="Close":
+                            calls.append("unexpected request")
+                        calls.append("Request.Close")
+                        ack.return_value(V("()",()))
+                    conn.register_object(request,schema.interfaces[3],close)
+                    reply.return_value(V("(o)",(request,)))
+                    # No Request.Response is sent. Closed alone must terminate
+                    # the outstanding Start request well before its deadline.
+                    calls.append("Closed")
+                    conn.emit_signal(sender,session,"org.freedesktop.portal.Session","Closed",V("(a{sv})",({},)))
+                    return
+                elif refresh and calls.count("Start")==2:
+                    reply.return_value(V("(o)",(request,)))
+                    pending.append(lambda:conn.emit_signal(sender,request,"org.freedesktop.portal.Request",
+                                                          "Response",V("(ua{sv})",(0,streams(1)))))
+                    return
                 else:
-                    result["streams"]=V("a(ua{sv})",[(node,{"source_type":V("u",1),"pipewire-serial":V("t",serial),
-                        "position":V("(ii)",(0,0)),"size":V("(ii)",(1600,1000))})])
+                    result=streams(0)
             elif method=="Screenshot":
                 assert mode=="unsupported" and opts["interactive"] and session is None
                 result["uri"]=V("s",(Path.home()/"image.png").as_uri())
@@ -180,36 +204,46 @@ def seat(stack,out,mode,calls):
         GLib.Variant("(su)",("org.freedesktop.portal.Desktop",4)),None,Gio.DBusCallFlags.NONE,2500,None).unpack()==(1,)
     base=Image.frombytes("RGB",(1600,1000),random.Random(1017).randbytes(1600*1000*3))
     base.putpixel((800,444),(11,42,191))
-    stamped=base.copy()
-    for j in range(-9,10):
-        for i in range(-9,10):
-            gap=min(abs(i),abs(j))
-            if gap<2:
-                stamped.putpixel((900+i,540+j),(255,255,255) if gap==0 else (0,0,0))
-    node=serial=None
-    granted=mode=="still"
+    def stamp(page,px,py,color):
+        stamped=page.copy()
+        for j in range(-9,10):
+            for i in range(-9,10):
+                gap=min(abs(i),abs(j))
+                if gap<2:
+                    stamped.putpixel((px+i,py+j),color if gap==0 else (0,0,0))
+        return stamped
+    stamped=stamp(base,900,540,(255,255,255))
+    grants=[]
+    pending=[]
+    refresh=mode in ("refresh","revealed")
+    granted=mode=="still" or refresh
+    visible=granted and mode!="revealed"
+    def source(label,px,py,shape=1):
+        data=home/(label+".bgrx")
+        state=home/(label+".txt")
+        data.write_bytes(base.tobytes("raw","BGRX"))
+        state.write_text(f"0 {px} {py} {shape}\n")
+        start(label,[home/"provider",data,state])
+        sources=[]
+        def connected():
+            sources[:]=[n for n in pipewire_snapshot() if n["type"]=="PipeWire:Interface:Node" and
+                        n["id"] not in [entry[0] for entry in grants] and
+                        n["info"]["props"].get("media.class")=="Video/Source"]
+            return bool(sources)
+        wait(connected,"private PipeWire monitor")
+        provider,=sources
+        grants.append((provider["id"],int(provider["info"]["props"]["object.serial"])))
     if granted:
-        (home/"page.bgrx").write_bytes(base.tobytes("raw","BGRX"))
-        (home/"state.txt").write_text("0 900 540 1\n")
         start("pipewire",["pipewire"])
         wait((home/"pipewire-0").is_socket,"private PipeWire")
         start("wireplumber",["wireplumber"])
         time.sleep(.7)
-        start("source",[home/"provider",home/"page.bgrx",home/"state.txt"])
-        sources=[]
-        def connected():
-            sources[:]=[n for n in pipewire_snapshot() if n["type"]=="PipeWire:Interface:Node" and
-                        n["info"]["props"].get("media.class")=="Video/Source"]
-            return bool(sources)
-        wait(connected,"private PipeWire monitor")
-        source,=sources
-        node=source["id"]
-        serial=int(source["info"]["props"]["object.serial"])
+        source("source",900,540,1 if visible else -1)
     elif mode=="unsupported":
         base.save(home/"image.png")
-    portal(bus,node,serial,mode,calls)
+    portal(bus,grants,mode,calls,pending)
     app=start("app",["./FlyPin.Save",mode])
-    def check_calls():
+    def check_calls(times=1):
         properties=["AvailableCursorModes","AvailableSourceTypes"]
         if mode=="unsupported":
             assert calls in ([properties[0],"Screenshot"],properties+["Screenshot"]),calls
@@ -217,31 +251,84 @@ def seat(stack,out,mode,calls):
             expected=properties+["CreateSession","SelectSources","Start"]
             if granted:
                 expected.append("OpenPipeWireRemote")
-            assert calls==expected+["Close"],calls
+            elif mode=="closed":
+                expected.extend(["Closed","Request.Close"])
+            assert calls==(expected+["Close"])*times,calls
     def snap(label,active):
         time.sleep(.28)
         path=out/(label+".png")
         sp.run(["scrot","-o",path],env=host,check=True,timeout=4)
         with Image.open(path) as image:
-            area=(879,519,922,562)
-            seen=image.crop((x+879,y+519,x+922,y+562)).convert("RGB")
+            area=(879,474,1052,562)
+            seen=image.crop((x+879,y+474,x+1052,y+562)).convert("RGB")
         diff=ImageChops.difference(seen,(stamped if active else base).crop(area)).getbbox()
         assert not diff,(label,"picker pointer patch",diff)
 
-    if mode!="cancel":
-        assert marker("picker")==str(granted),"initial pointer"
+    if mode not in ("cancel","closed"):
+        assert marker("picker")==str(visible),"initial pointer"
         check_calls()
         if granted:
-            assert active_links(node)==0,"picker opened with stream attached"
-            assert "frame=0 row=0 x=900 y=540 mode=1 video=6400000" in (out/"source.log").read_text()
+            assert active_links(grants[0][0])==0,"picker opened with stream attached"
+            assert f"frame=0 row=0 x=900 y=540 mode={1 if visible else -1} video=6400000" in (out/"source.log").read_text()
         time.sleep(.6)
         xd("mousemove",x+610,y+370,"sleep",".15","mousedown",1,"sleep",".18","mousemove",x+890,y+590,
            "sleep",".12","mousemove",x+1290,y+730,"sleep",".16","mouseup",1)
         coords=list(map(int,marker("buttons").split()))
         assert coords[:4]==[610,370,680,360] and len(coords)==8,coords
         mx,my,ex,ey=coords[4:]
+        def more(index,expect):
+            xd("mousemove",x+mx,y+my,"sleep",".15","click",1)
+            menu=marker(f"menu-{index}")
+            assert menu==expect,menu
+            time.sleep(.28)
+            sp.run(["scrot","-o",out/f"more-{index}.png"],env=host,check=True,timeout=4)
+            xd("key","--delay",95,"Escape")
+            marker(f"dismissed-{index}")
+            time.sleep(.24)
         xd("mousemove",x+1120,y+570)
-        snap("initial",granted)
+        snap("initial",visible)
+        if mode=="revealed":
+            more(1,"False False False")
+            xd("mousemove",x+1120,y+570)
+        if refresh:
+            import gi
+            gi.require_version("Gtk","3.0")
+            os.environ["GDK_BACKEND"]="wayland"
+            from gi.repository import Gtk
+            before=(out/"source.log").read_bytes()
+            xd("keydown","F5")
+            assert marker("live")=="F5"
+            time.sleep(.3)
+            xd("keyup","F5")
+            wait(lambda:len(pending)==1,"second Start")
+            dialog=Gtk.Window(title="Private test grant")
+            dialog.set_default_size(400,180)
+            button=Gtk.Button(label="Allow one test frame")
+            approved=[]
+            button.connect("clicked",lambda *_:approved.append(dialog.is_active()))
+            dialog.add(button)
+            dialog.show_all()
+            button.grab_focus()
+            wait(lambda:dialog.is_active() and button.has_focus(),"GTK permission prompt")
+            assert marker("inactive")=="hidden"
+            sp.run(["scrot","-o",out/"prompt.png"],env=host,check=True,timeout=4)
+            xd("key","--delay",105,"space")
+            wait(lambda:approved==[True],"physical permission button")
+            base=Image.frombytes("RGB",(1600,1000),random.Random(5017).randbytes(1600*1000*3))
+            base.putpixel((800,444),(58,209,144))
+            stamped=stamp(base,1030,495,(255,190,56))
+            source("second",1030,495)
+            assert dialog.is_active() and not Path("active").exists(),"picker stole focus before consent"
+            pending.pop()()
+            dialog.destroy()
+            assert marker("active")=="resumed"
+            frozen=marker("frozen")
+            assert frozen.startswith("True True True "),("unexpected restore",frozen)
+            check_calls(2)
+            assert all(active_links(n)==0 for n,_ in grants)
+            assert before==(out/"source.log").read_bytes(),"original stream resumed"
+            assert "frame=0 row=0 x=1030 y=495 mode=1 video=6400000" in (out/"second.log").read_text()
+            snap("refreshed",True)
         xd("key","--delay",95,"grave")
         assert marker("grave-1")=="False"
         snap("off",False)
@@ -249,21 +336,16 @@ def seat(stack,out,mode,calls):
             xd("key","--delay",95,"grave")
             assert marker("grave-2")=="True"
             snap("on",True)
-        xd("mousemove",x+mx,y+my,"sleep",".15","click",1)
-        menu=marker("menu")
-        assert menu==("True True True" if granted else "absent"),menu
-        time.sleep(.28)
-        sp.run(["scrot","-o",out/"more.png"],env=host,check=True,timeout=4)
-        xd("key","--delay",95,"Escape")
-        marker("dismissed")
-        xd("sleep",".24","mousemove",x+ex,y+ey,"sleep",".2","click",1)
+        more(2 if mode=="revealed" else 1,"True True True" if granted else "absent")
+        xd("mousemove",x+ex,y+ey,"sleep",".2","click",1)
     wait(lambda:app.poll() is not None,"capture completed",15)
     assert app.returncode==0,app.returncode
-    check_calls()
+    check_calls(2 if refresh else 1)
     records=list(Path("env/data/history").glob("*.flypin"))
-    if mode=="cancel":
+    if mode in ("cancel","closed"):
         assert not records and not Path("still.png").exists() and not Path("picker").exists()
-        detail="Start cancelled, one session closed, no remote, Screenshot, picker, PNG or history"
+        reason="Session.Closed while awaiting Start, Request.Close" if mode=="closed" else "Start cancelled"
+        detail=reason+", one session closed, no remote, Screenshot, picker, PNG or history"
     else:
         reference=(stamped if granted else base).crop((610,370,1290,730))
         reference.save(out/"expected.png")
@@ -278,7 +360,9 @@ def seat(stack,out,mode,calls):
         assert archive.name.endswith("--自动截图.flypin")
         with ZipFile(archive) as z:
             same(io.BytesIO(z.read("baseline.png")),"archive")
-        detail=("types=1 cursor_mode=4, closed before picker, links 0, first hotspot 900,540, moved, grave off/on, More checked"
+        detail=("hidden pointer, More hidden, GTK prompt took focus, F5 independent grant, gold 1030,495, More checked, grave off/on"
+                if mode=="revealed" else "F5 GTK prompt took focus, physical Space, picker regained focus, independent grants both closed, white 900,540 to gold 1030,495, grave off/on"
+                if mode=="refresh" else "types=1 cursor_mode=4, closed before picker, links 0, first hotspot 900,540, moved, grave off/on, More checked"
                 if granted else "modes=1, Screenshot only, grave ignored, no pointer option")
         detail+=", Edit click, PNG + history 244800 pixels exact, preference on"
     (out/"checks.txt").write_text(detail+"\nPASS\n")
@@ -298,6 +382,6 @@ if __name__=="__main__":
                 seat(stack,out,mode,calls)
         except Exception as error:
             log=" / ".join(p.read_text(errors="replace")[:510] for p in (
-                out/"source.log",out/"app.log") if p.exists())
+                out/"source.log",out/"second.log",out/"app.log") if p.exists())
             print(f"::error title=Wayland still {mode}::{error} calls={calls} {log}".replace("\n"," / ")[:1070])
             raise

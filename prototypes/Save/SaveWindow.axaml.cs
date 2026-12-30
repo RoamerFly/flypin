@@ -771,7 +771,7 @@ public partial class SaveWindow : Window
                 if (review != null) await review.CheckWindow(displays, false, timeout.Token);
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;
-                PortalCursor? frozenCursor = null;
+                WindowCast.StillGrant? frozenCursor = null;
                 bool still = ordinary && DesktopCapture.UsesPortal && cast == null && plan == null &&
                     attachment == null && Screens.All.Count == 1 && Screens.All[0].Bounds == area &&
                     WindowCast.WantsStillPointer();
