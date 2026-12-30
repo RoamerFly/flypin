@@ -301,10 +301,19 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - rid: linux-x64
+            runner: ubuntu-24.04
+            package: false
+            x11: 'migration-paths migration-cancel migration-restart profile-fault'
+            wayland: 'migration-paths migration-cancel migration-restart profile-fault'
+          - rid: osx-x64
+            runner: macos-26-intel
+            package: false
+            mac: 'migration-paths migration-cancel migration-restart profile-fault'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'bar-captions'
+            mac: 'migration-paths migration-cancel migration-restart profile-fault'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

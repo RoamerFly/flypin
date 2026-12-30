@@ -14,10 +14,11 @@ public partial class SaveWindow
 {
     internal async Task CheckProfileFault(IClassicDesktopStyleApplicationLifetime app)
     {
-        if (!OperatingSystem.IsWindows() || app.MainWindow!=this || !workbench || IsVisible || tray!=null ||
+        if (!OperatingSystem.IsWindows()) ProfileTestDesktop.Require();
+        if (app.MainWindow!=this || !workbench || IsVisible || tray!=null ||
             registered.Count!=0 || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("An isolated fresh Windows profile is required.");
+            throw new IOException("An isolated fresh profile is required.");
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(18));
         Task Wait(Func<bool> ready,string name) => InkUndoCase.Until(ready,name,limit.Token);
         var profile = new ProfileTransfer(Portable.Data);
@@ -35,18 +36,20 @@ public partial class SaveWindow
         string applying = Path.Combine(imports,"applying");
         string old = Directory.CreateDirectory(Path.Combine(imports,File.ReadAllText(pending),"old")).FullName;
         string backup = Path.Combine(old,"theme.txt");
-        // Reproduce the precise on-disk state after the first swap but before
-        // the commit marker. Hold the original open without delete sharing.
+        // Unix permits renaming open files. Interrupt just after backup and
+        // occupy the destination with an empty directory in this fixture.
         File.Move(pending,applying);
         File.Move(original,backup);
-        File.Move(staged,original);
-        using (var held = File.Open(backup, FileMode.Open, FileAccess.Read, FileShare.Read))
+        bool windows = OperatingSystem.IsWindows();
+        if (windows) File.Move(staged,original);
+        else Directory.CreateDirectory(original);
+        using (var held = windows ? File.Open(backup, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
         {
             string message;
-            try { new ProfileTransfer(Portable.Data).Activate(); throw new InvalidOperationException("Expected locked backup"); }
+            try { new ProfileTransfer(Portable.Data).Activate(); throw new InvalidOperationException("Expected blocked restore"); }
             catch (IOException error) { message = "迁移未完成。" + error.Message; }
             Check(profile.RecoveryRequired && File.ReadAllText(backup)=="dark" && File.ReadAllText(staged)=="light" &&
-                File.ReadAllText(preserved)=="原有本地文件","F12-07 interrupted swap and locked backup retain both copies and marker");
+                File.ReadAllText(preserved)=="原有本地文件","F12-07 interrupted swap and blocked restore retain both copies and marker");
             byte[]? bytes = null;
             SKBitmap? view = null;
             var recovery = new ProfileRecoveryWindow(message,imports)
@@ -98,6 +101,7 @@ public partial class SaveWindow
             }
             finally { recovery.Close(); view?.Dispose(); }
         }
+        if (!windows) Directory.Delete(original,recursive:false);
         var retry = new ProfileTransfer(Portable.Data);
         string? result = retry.Activate();
         Check(result?.Contains("已恢复导入前的资料")==true && !retry.RecoveryRequired && !retry.Pending &&

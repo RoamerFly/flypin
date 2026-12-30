@@ -28,8 +28,24 @@ public partial class SaveWindow
 
         internal static string Require()
         {
-            if (!OperatingSystem.IsWindows() || Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType != typeof(Evidence))
-                throw new IOException("Only the Windows ClassicDesktopCheck entry point may run this case");
+            if (Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType != typeof(Evidence))
+                throw new IOException("Only ClassicDesktopCheck may run this case");
+            if (!OperatingSystem.IsWindows())
+            {
+                string? Env(string key) => Environment.GetEnvironmentVariable(key);
+                var workspace = Env("GITHUB_WORKSPACE");
+                var desktopName = OperatingSystem.IsMacOS() ? RuntimeInformation.RuntimeIdentifier :
+                    OperatingSystem.IsLinux() && Env("WAYLAND_DISPLAY") == "flypin-check" && string.IsNullOrEmpty(Env("DISPLAY")) ?
+                    "wayland" : OperatingSystem.IsLinux() && Env("FLYPIN_XVFB") == "1" && Env("DISPLAY")?.StartsWith(':') == true ?
+                    "x11" : null;
+                if (desktopName is not ("x11" or "wayland" or "osx-arm64" or "osx-x64") ||
+                    Env("GITHUB_ACTIONS") != "true" || Env("RUNNER_ENVIRONMENT") != "github-hosted" ||
+                    !Path.IsPathFullyQualified(workspace ?? "") ||
+                    !Evidence.Root.StartsWith(Path.Combine(workspace!, "artifacts", "parity", desktopName) +
+                        Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    throw new IOException("Expected an isolated hosted profile on a known desktop");
+                return desktopName;
+            }
             var desktop = GetThreadDesktop(GetCurrentThreadId());
             var name = new StringBuilder(256);
             if (desktop == 0 || !GetUserObjectInformation(desktop,2,name,512,out _) ||
