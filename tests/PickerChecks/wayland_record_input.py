@@ -99,7 +99,7 @@ def stream(stack,out,wait,settle,source=None):
     def ready():
         for p in (server,manager,video):
             assert p.poll() is None,(p.args[0],p.returncode,(out/(p.args[0]+".log")).read_text()[-220:])
-        nodes[:] = [n["id"] for n in json.loads(sp.check_output(["pw-dump"],timeout=4))
+        nodes[:] = [n["id"] for n in pipewire_snapshot()
                     if n["type"]=="PipeWire:Interface:Node" and
                     n["info"]["props"].get("media.class")=="Video/Source"]
         return bool(nodes)
@@ -108,11 +108,28 @@ def stream(stack,out,wait,settle,source=None):
     return node
 
 
+def pipewire_snapshot():
+    # A link can disappear during pw-dump. If the tool outputs multiple
+    # batches, request a fresh, single snapshot. Never merge graph epochs.
+    import time
+    for attempt in range(4):
+        data=sp.check_output(["pw-dump"],timeout=4)
+        try:
+            entries=json.loads(data)
+        except json.JSONDecodeError as error:
+            if error.msg!="Extra data" or attempt==3:
+                raise
+            time.sleep(.08)
+            continue
+        assert isinstance(entries,list)
+        return entries
+
+
 def active_links(node):
     # Count only outgoing links of this fixture's live synthetic source.
     # A terminated provider must not count as a successful client detach.
     assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
-    entries=json.loads(sp.check_output(["pw-dump"],timeout=4))
+    entries=pipewire_snapshot()
     assert any(n["id"]==node and n["type"]=="PipeWire:Interface:Node" and
                n["info"]["props"].get("media.class")=="Video/Source" for n in entries),"provider disappeared"
     return sum(int(n["info"]["output-node-id"])==node for n in entries if n["type"]=="PipeWire:Interface:Link")
@@ -171,6 +188,13 @@ def bind_cast(bus,root,calls,node):
                 else:
                     kind = 1 if os.getenv("FLYPIN_WAYLAND_MONITOR")=="1" else 2
                     metadata = {"source_type":V("u",kind)}
+                    if os.getenv("FLYPIN_WAYLAND_NATIVE_PAUSED")=="1":
+                        assert kind==1
+                        provider,=[n for n in pipewire_snapshot()
+                                   if n["id"]==node and n["type"]=="PipeWire:Interface:Node"]
+                        serial=int(provider["info"]["props"]["object.serial"])
+                        assert serial>0
+                        metadata["pipewire-serial"]=V("t",serial)
                     if os.getenv("FLYPIN_WAYLAND_MONITOR_INK")=="1":
                         assert kind==1
                         metadata.update(position=V("(ii)",(0,0)),size=V("(ii)",(1600,1000)))
@@ -238,7 +262,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         reuse = os.getenv("FLYPIN_WAYLAND_REUSE")=="1"
         if not reuse:
             source = None
-            if name in ("record-monitor","record-gnome-ink","record-revoked","record-revoked-quick"):
+            if name in ("record-monitor","record-gnome-ink","record-revoked","record-revoked-quick","record-revoked-paused"):
                 from PIL import Image
                 from wayland_reuse_input import Source
                 source=Source(Image.new("RGB",(800,500),"lime"))
@@ -305,12 +329,17 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
-                if name in ("record-revoked","record-revoked-quick"):
+                if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
                     from wayland_record_revoked import check_revoked
+                    paused=name=="record-revoked-paused"
+                    def pause():
+                        wait(lambda:origin.is_active(),"GTK receiver ready for physical pause shortcut")
+                        key("F1")
+                        wait(lambda:actions.count("F1")==2,"GTK sent F1 to the pause binding")
                     detail=check_revoked(name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
-                                         cx,cy,move,click,wait,settle,snap,observed)
+                                         cx,cy,move,click,wait,settle,snap,observed,pause if paused else None)
                     assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
-                    assert actions==["CreateSession","BindShortcuts","F1"],actions
+                    assert actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if paused else []),actions
                     return detail
                 if name in ("record-monitor","record-gnome-ink"):
                     from wayland_monitor_input import check_monitor

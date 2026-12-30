@@ -165,7 +165,23 @@ internal sealed partial class RegionPicker
                 }
                 if (part=="controller")
                 {
-                    if (previous!="running" || !state.StartsWith("共享已结束",StringComparison.Ordinal) ||
+                    if (previous=="running" && state.StartsWith("已暂停",StringComparison.Ordinal) &&
+                        Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_NATIVE_PAUSED")=="1" &&
+                        owner.PauseSharedScreen==null && buttons.Any(b=>b.Name=="pause" && b.IsEffectivelyEnabled))
+                    {
+                        if (!PortalMonitor.Available || window.ClientSize!=new Size(446,192) ||
+                            !Caption("继续").IsEffectivelyEnabled || !Caption("重录").IsEffectivelyEnabled ||
+                            !Caption("停止并剪辑").IsEffectivelyEnabled)
+                            throw new IOException("Missing native monitor reader or paused controls");
+                        await Task.Delay(200);
+                        using var pausedImage=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
+                        pausedImage.Render(window);
+                        pausedImage.Save(Path.Combine(AppContext.BaseDirectory,"ink-sealed.png"),new PngBitmapEncoderOptions());
+                        Log("revoked native paused "+state);
+                        previous="paused";
+                        continue;
+                    }
+                    if (previous is not ("running" or "paused") || !state.StartsWith("共享已结束",StringComparison.Ordinal) ||
                         buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled)) continue;
                     if (state!="共享已结束，可停止并剪辑已录片段。" || !HasText(state) || owner.PauseSharedScreen!=null ||
                         window.ClientSize!=new Size(446,192) || !window.Topmost ||

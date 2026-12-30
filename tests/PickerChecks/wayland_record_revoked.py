@@ -30,7 +30,16 @@ def verify(out,movie,expected):
     return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
 
 
-def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed):
+def timestamps(path,count):
+    report=json.loads(sp.check_output(["ffprobe","-v","error","-select_streams","v:0",
+        "-show_entries","frame=best_effort_timestamp_time","-of","json",path],timeout=8))
+    pts=np.array([float(frame["best_effort_timestamp_time"]) for frame in report["frames"]])
+    # Matroska timestamps use milliseconds, MP4 can be more precise.
+    assert len(pts)==count and np.max(np.abs(pts-np.arange(count)/12))<.001,pts
+    return pts
+
+
+def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed,pause=None):
     assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
     assert Path.cwd()==Path.home()/"FlyPin" and os.getenv("FLYPIN_WAYLAND_REVOCATION")=="1"
     movie=Path.home()/("撤回快速.mp4" if quick else "撤回剪辑.mp4")
@@ -74,8 +83,27 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
     assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
     linked=active_links(node)
     assert linked==1,("unexpected live connections",linked)
-    # The stream is intentionally still producing frames. Session.Closed,
-    # not EOF, the pause shortcut or a closed provider, must end the take.
+    if pause:
+        assert not quick and Path("env/bin/libflypin-portal.so").is_file()
+        pause()
+        wait(lambda:any(s.startswith("revoked native paused ") for s in lines()),"real F1 paused controller")
+        move(1430,840)
+        settle(.25)
+        locate(out,"sealed","paused-before-revocation",snap,settle)
+        # Native monitor availability plus one remote excludes the GStreamer
+        # fallback, which requires its own second OpenPipeWireRemote call.
+        assert cast.count("OpenPipeWireRemote")==1 and cast[-1]=="OpenPipeWireRemote"
+        sealed,=session.glob("*.mkv")
+        count=int(re.fullmatch(r"clip-000000-(\d{10})\.mkv",sealed.name).group(1))
+        assert count>=8 and any(f"已暂停   00:00:{count//12:02d}" in s for s in lines()),lines()
+        original=sealed.read_bytes()
+        modified=sealed.stat().st_mtime_ns
+        pts=timestamps(sealed,count)
+        source.update(Image.new("RGB",source.size,"blue"))
+        wait(lambda:source.sent>=2,"still live while paused")
+        assert active_links(node)==1 and not chooser and not movie.exists()
+    # The source stays alive. Session.Closed must end the active take or
+    # leave the existing, paused take intact and prevent another segment.
     revoke()
     bus.flush_sync(None)
     source.update(Image.new("RGB",source.size,"magenta"))
@@ -97,6 +125,9 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         clip,=session.glob("*.mkv")
         expected=int(re.fullmatch(r"clip-000000-(\d{10})\.mkv",clip.name).group(1))
         assert expected>=8 and not chooser and not movie.exists()
+        if pause:
+            assert (clip==sealed and expected==count and clip.stat().st_mtime_ns==modified and
+                    clip.read_bytes()==original and np.array_equal(pts,timestamps(clip,count)))
         stamp=clip.stat()
         for button in ("resume","restart"):
             press(bar,button,False)
@@ -113,6 +144,8 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         press(again,"stop")
         editor=surface("editor")
         assert not movie.exists() and not chooser
+        if pause:
+            assert sealed.stat().st_mtime_ns==modified and sealed.read_bytes()==original
         press(editor,"export")
         wait(lambda:emitted("editor closed"),"recording exported from editor",22)
         result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
@@ -120,5 +153,9 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
          "recording session released",15)
     assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
     assert active_links(node)==0,"grant reconnected"
-    return (f"F09-15 private Weston Session.Closed during capture, {result}, {verify(out,movie,expected)}, "
+    phase="during capture"
+    if pause:
+        assert np.max(np.abs(pts-timestamps(movie,count)))<.001
+        phase="while F1 paused, native libflypin-portal.so + serial, original bytes, mtime and PTS preserved"
+    return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected)}, "
             f"links {linked}/0/0, provider writes after revoke={source.sent}, grant released")

@@ -41,7 +41,7 @@ QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-c
 RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
-REVOKE_SCENARIOS = ("record-revoked","record-revoked-quick")
+REVOKE_SCENARIOS = ("record-revoked","record-revoked-quick","record-revoked-paused")
 RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",*REVOKE_SCENARIOS,
                     "record-gnome-ink",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
@@ -98,7 +98,7 @@ def run_cases():
         with tempfile.TemporaryDirectory(prefix="flypin-weston-", dir=os.environ["RUNNER_TEMP"]) as temp:
             home = Path(temp)
             app = home/"FlyPin"
-            shutil.copytree(binary, app, ignore=shutil.ignore_patterns("env"))
+            shutil.copytree(binary, app, ignore=shutil.ignore_patterns("env","libflypin-portal.so"))
             env = dict(os.environ, HOME=temp, XDG_RUNTIME_DIR=temp, XDG_CONFIG_HOME=temp+"/config",
                        XDG_DATA_HOME=temp+"/data", XDG_CACHE_HOME=temp+"/cache", GDK_BACKEND="wayland",
                        XDG_SESSION_TYPE="wayland", GTK_USE_PORTAL="0", NO_AT_BRIDGE="1",
@@ -124,6 +124,11 @@ def run_cases():
                 env["FLYPIN_WAYLAND_MONITOR"] = "1"
             if name in REVOKE_SCENARIOS:
                 env["FLYPIN_WAYLAND_REVOCATION"] = "1"
+            if name=="record-revoked-paused":
+                library=binary/"libflypin-portal.so"
+                assert library.is_file() and not library.is_symlink() and library.stat().st_size>0
+                shutil.copy2(library,app/"env/bin"/library.name)
+                env["FLYPIN_WAYLAND_NATIVE_PAUSED"]="1"
             if name=="record-gnome-ink":
                 env["FLYPIN_WAYLAND_MONITOR_INK"] = "1"
             if name in REUSE_SCENARIOS:
