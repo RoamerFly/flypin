@@ -136,6 +136,12 @@ internal sealed partial class RegionPicker
             else clean = null;
         }
 
+        private void SetOpacity(double value)
+        {
+            if (OperatingSystem.IsMacOS()) MacPointer.SetPickerOpacity(host, value);
+            host.Opacity = value;
+        }
+
         internal void Begin(bool passPointer = false)
         {
             if (disposed || Busy || parent.frameControls == null) return;
@@ -162,7 +168,7 @@ internal sealed partial class RegionPicker
             }
             live = true;
             parent.targets?.CancelControls();
-            host.Opacity = 0;
+            SetOpacity(0);
         }
 
         private void RestorePointer()
@@ -179,7 +185,7 @@ internal sealed partial class RegionPicker
             var pending = capture;
             capture = null;
             RestorePointer();
-            host.Opacity = 1;
+            SetOpacity(1);
             pending?.Cancel();
         }
 
@@ -243,7 +249,7 @@ internal sealed partial class RegionPicker
                 if (!disposed && current == generation && host.IsVisible)
                 {
                     RestorePointer();
-                    host.Opacity = 1;
+                    SetOpacity(1);
                     if (parent.CanSnap && parent.hasPointer && parent.recalled == null) parent.Hover(parent.cursor);
                     parent.InvalidateVisual();
                 }

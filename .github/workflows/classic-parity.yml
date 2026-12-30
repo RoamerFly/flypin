@@ -195,8 +195,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - rid: osx-arm64
-            runner: macos-15
+          - rid: osx-x64
+            runner: macos-26-intel
             pending: 'status-refresh'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15

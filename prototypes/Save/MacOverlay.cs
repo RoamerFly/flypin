@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Platform;
 using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
@@ -24,7 +25,23 @@ internal static partial class MacPointer
     private static extern void SetWindowInteger(nint window, nint selector, nint value);
     [DllImport(Obj, EntryPoint = "objc_msgSend")]
     private static extern void OrderFront(nint window, nint selector);
+    [DllImport(Obj, EntryPoint = "objc_msgSend")]
+    private static extern void SetWindowAlpha(nint window, nint selector, double value);
     [DllImport(CG)] private static extern int CGWindowLevelForKey(int key);
+
+    // Avalonia visual opacity leaves the opaque AppKit backing surface in
+    // front of the source. Keep the key window in place during live refresh.
+    internal static void SetPickerOpacity(Window host, double value)
+    {
+        if (host.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle) return;
+        var original = handle.NSWindow;
+        var drawing = Send(handle.NSView,sel_registerName("window"));
+        var selector = sel_registerName("setAlphaValue:");
+        if (original != 0) SetWindowAlpha(original,selector,value);
+        // A passive picker draws in a temporary panel. Its view may return
+        // to the original NSWindow before the pending refresh is finished.
+        if (drawing != 0 && drawing != original) SetWindowAlpha(drawing,selector,value);
+    }
 
     private const int JoinAll = 1, MoveToActive = 2, Primary = 1 << 7, Auxiliary = 1 << 8, None = 1 << 9;
     private const int SpaceMask = JoinAll | MoveToActive | Primary | Auxiliary | None;
