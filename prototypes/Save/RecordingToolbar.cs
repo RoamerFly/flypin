@@ -154,6 +154,8 @@ internal static class RecordingToolbar
         string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
         string[] modes = ["", "--monitor", "--mic", "--mix"];
         string? compactNotice = !compact ? null : monitor ? "录制时隐藏工具栏，重新打开 FlyPin 或用截图快捷键暂停。" :
+            OperatingSystem.IsWindows() && !windowsPattern && DesktopWindowPrivacy.Supported ?
+            "若控制条自动隐藏，按 F8 暂停并调出控制条。" :
             "录制时隐藏工具栏，按 F8 暂停并调出控制条。";
         string? notice = issue?.Notice ?? (!hasAudio && OperatingSystem.IsLinux() ? "仅录画面 · 音频服务不可用" :
             audioMissing ? "录音组件缺失或损坏 · 可修复或静音录制" : micMissing ? "麦克风组件不可用 · 仍可录系统声" : compactNotice);
@@ -355,8 +357,7 @@ internal static class RecordingToolbar
             inline?.Dispose();
             inline = null;
             tools.Child = null;
-            // A compact bar hides only during capture. Its paused state
-            // still needs the same tools, brush state and history as 1.0.1.
+            // Keep the tools, brush state and history across hidden periods.
             bool available = monitorLayer != null || cast == null && actual != null && !DesktopCapture.UsesPortal;
             tools.IsVisible = available;
             draw.Content = available && !windowsPattern ? "提示…" : "标注";
@@ -380,6 +381,7 @@ internal static class RecordingToolbar
         void PresentCue(PixelPoint? point, bool right, string? command)
         {
             if (!recording || busy || layoutLost || completed.Task.IsCompleted) return;
+            if (point is { } click && windowsControls?.IsControllerClick(click)==true) return;
             if (cast == null && !DesktopCapture.UsesPortal && !RecordingHost.Fixture &&
                 !windowsPattern && actual is { } bounds)
             {
@@ -458,6 +460,7 @@ internal static class RecordingToolbar
         }
         timer.Tick += (_, _) =>
         {
+            if (recording && compact && OperatingSystem.IsWindows()) windowsControls?.GuardProtection(bar);
             if (!busy && child?.HasExited == true)
             {
                 if (recording && child.ExitCode == 4) Handle(false);
@@ -836,6 +839,10 @@ internal static class RecordingToolbar
                 return;
             }
             windowsControls?.CheckBeforeRecording(bar);
+            // Only after validating the source without any overlapping HWND.
+            // F8 remains registered for the entire segment, visible or hidden.
+            if (compact && OperatingSystem.IsWindows() && !windowsPattern && pauseKey!=null)
+                windowsControls?.RevealProtected(bar);
             if (source != 0)
                 Volatile.Write(ref audioSegment,new object());
             startingSegment = true;
@@ -844,6 +851,7 @@ internal static class RecordingToolbar
             finally { startingSegment = false; }
             if (reply == "NO_INPUT")
             {
+                windowsControls?.ReleaseProtection(bar);
                 await AudioStillMissing();
                 if (layoutLost) OnLayout(true);
                 return;
@@ -913,6 +921,7 @@ internal static class RecordingToolbar
             }
             else clock.Pause(reply);
             recording = false;
+            windowsControls?.ReleaseProtection(bar);
             ink.Timeline.Pause(clock.Frame);
             if (compact)
             {

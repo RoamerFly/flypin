@@ -1,12 +1,14 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
 
 // 1.0.1 ControlsOutside tries the four corners of each screen's working
-// area. Only the hidden/paused compact controller may overlap the recording.
+// area. A compact controller can overlap a live recording only if Windows
+// reliably excludes that HWND from the desktop image.
 internal sealed class RecordingControlsWin(PixelRect work, PixelRect target, PixelPoint home, bool compact, double scale)
 {
     private bool displaced;
@@ -105,6 +107,72 @@ internal sealed class RecordingControlsWin(PixelRect work, PixelRect target, Pix
     [DllImport("user32")] private static extern bool GetWindowRect(nint hwnd, out Bounds rect);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32")] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
+    [DllImport("user32")] private static extern nint GetAncestor(nint hwnd,uint flags);
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint hwnd,out uint process);
+    [DllImport("user32")] private static extern bool SetWindowDisplayAffinity(nint hwnd,uint affinity);
+    [DllImport("user32")] private static extern bool GetWindowDisplayAffinity(nint hwnd,out uint affinity);
+    [DllImport("dwmapi")] private static extern int DwmIsCompositionEnabled(out bool enabled);
+    [DllImport("dwmapi")] private static extern int DwmFlush();
+
+    private nint excluded;
+    private static bool HasExclusion(nint hwnd) =>
+        GetWindowDisplayAffinity(hwnd,out uint value) && value==CapturePrivacy.ExcludeFromCapture;
+
+    // The F8 route is already live and the two source checks have both
+    // run with this bar hidden. Never switch the app-wide privacy setting.
+    internal void RevealProtected(Window bar)
+    {
+        if (!compact || !DesktopWindowPrivacy.Supported || bar.IsVisible || displaced ||
+            bar.TryGetPlatformHandle() is not { Handle:var hwnd } || hwnd==0 ||
+            IsWindowVisible(hwnd) || GetAncestor(hwnd,2)!=hwnd ||
+            GetWindowThreadProcessId(hwnd,out uint pid)==0 || pid!=Environment.ProcessId) return;
+        try
+        {
+            if (DwmIsCompositionEnabled(out bool enabled)!=0 || !enabled ||
+                !SetWindowDisplayAffinity(hwnd,CapturePrivacy.ExcludeFromCapture)) return;
+            excluded=hwnd;
+            // A previously enabled and now disabled privacy hook can reset
+            // affinity on WM_WINDOWPOSCHANGING. Exercise it while still hidden.
+            if (!SetWindowPos(hwnd,0,0,0,0,0,0x17) || !HasExclusion(hwnd))
+            {
+                ReleaseProtection(bar);
+                return;
+            }
+            // Tooltips otherwise get separate native windows, outside the
+            // protection of the recording controller. Keep them in its HWND.
+            foreach (var control in bar.GetVisualDescendants().OfType<Control>())
+                if (ToolTip.GetTip(control)!=null) ToolTip.SetShouldUseOverlayLayer(control,true);
+            bar.Show();
+            if (bar.TryGetPlatformHandle()?.Handle==hwnd && IsWindowVisible(hwnd) &&
+                Outer(hwnd) is { } box && Allowed(box) && DwmFlush()==0 && HasExclusion(hwnd)) return;
+        }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
+        {
+            // F8 remains available even when composition is unavailable.
+        }
+        if (bar.IsVisible) bar.Hide();
+        ReleaseProtection(bar);
+    }
+
+    internal void GuardProtection(Window bar)
+    {
+        if (excluded==0 || (bar.TryGetPlatformHandle()?.Handle==excluded && HasExclusion(excluded))) return;
+        bar.Hide();
+        ReleaseProtection(bar);
+    }
+
+    internal bool IsControllerClick(PixelPoint point) =>
+        excluded!=0 && Outer(excluded) is { } box &&
+        target.X+point.X>=box.X && target.X+point.X<box.Right &&
+        target.Y+point.Y>=box.Y && target.Y+point.Y<box.Bottom;
+
+    // Release only when hidden or the worker has sealed this segment.
+    // Closing the bar also disposes its HWND and native display affinity.
+    internal void ReleaseProtection(Window bar)
+    {
+        if (excluded!=0 && bar.TryGetPlatformHandle()?.Handle==excluded) CapturePrivacy.Apply(excluded);
+        excluded=0;
+    }
 
     private static PixelRect? Outer(nint handle) => GetWindowRect(handle,out var box) &&
         box.Right > box.Left && box.Bottom > box.Top

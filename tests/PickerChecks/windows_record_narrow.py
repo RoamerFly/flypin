@@ -28,30 +28,42 @@ def work():
 
 
 def main():
-    require(sys.argv[1:] in ([],["--after-full"],["--after-full","--encoder-exit"]),
-            "Use --after-full optionally followed by --encoder-exit")
+    if sys.argv[1:2]==["--visible"]:
+        cases=["full","private-full","fallback-full","narrow","fallback-narrow"]
+        selected=sys.argv[2:] or cases
+        require(set(selected)<=set(cases) and len(selected)==len(set(selected)),"Invalid controller cases")
+    else:
+        require(sys.argv[1:] in ([],["--after-full"],["--after-full","--encoder-exit"]),
+                "Use --visible [cases] or --after-full optionally followed by --encoder-exit")
+        selected=["full","narrow"] if sys.argv[1:] else ["narrow"]
     check_host()
     before=work()
     require(before[:3]==(0,0,1024) and 640<=before[3]<=768,"Unexpected shell layout")
     failed=[]
-    if sys.argv[1:]:
-        # Both scenarios share only the log. The narrow case starts a
-        # separate FlyPin instance with another empty app/data directory.
-        timer=threading.Timer(145,win.abort,args=("full",))
+    def exercise_bar(mode):
+        # Each scenario has a new process and isolated app/data directory.
+        timer=threading.Timer(145,win.abort,args=(mode,))
         timer.daemon=True
         timer.start()
         try:
-            run("full")
+            run(mode)
         except Exception as ex:
             detail=[s for s in events() if s.startswith("real ")][-9:] if win.process else []
-            note(f"FAIL F09-09 full {ex} {detail}")
-            failed.append("full")
+            note(f"FAIL F09-09 {mode} {ex} {detail}")
+            failed.append(mode)
         finally:
             timer.cancel()
             win.process=None
         settle(.5)
         check_host()
+    for mode in selected:
+        if mode.endswith("full"):
+            exercise_bar(mode)
         require(work()==before,"Initial workspace changed before narrow case")
+    if not any(mode.endswith("narrow") for mode in selected):
+        require(not failed,"Controller failed "+",".join(failed))
+        note("PASS")
+        return
     expected=(0,0,390,before[3])
     notice=0x8000+25
 
@@ -92,7 +104,9 @@ def main():
         settle(.4)
         require(work()==expected and pid(hwnd)==os.getpid(),"Unstable workspace")
         note(f"F09-09 temporary appbar: display 1024x768, work {before} -> {work()}")
-        run("narrow")
+        for mode in selected:
+            if mode.endswith("narrow"):
+                exercise_bar(mode)
     except Exception as ex:
         detail=[s for s in events() if s.startswith("real ")][-9:] if win.process else []
         note(f"FAIL F09-09 narrow {ex} {detail}")

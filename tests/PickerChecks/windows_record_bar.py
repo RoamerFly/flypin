@@ -71,15 +71,20 @@ def verify(ffmpeg, movie, width, height, interruption=None):
 def run(mode,interruption=None):
     layout=mode in ("layout-stop","layout-resume")
     case="F09-15" if interruption else "F09-09"
-    probe=mode=="probe-exclude"
-    full=mode=="full" or probe
-    narrow=mode=="narrow"
+    full=mode.endswith("full")
+    narrow=mode.endswith("narrow")
+    fallback=mode.startswith("fallback-")
+    privacy=mode=="private-full"
     compact=full or narrow
     target=screen if full else tile
     x,y,width,height=target
     run_dir=win.base/("flypin-bar-"+mode)
     run_dir.mkdir()
     app=shutil.copytree(win.publish,run_dir/"app")
+    preference=app/"env/data/capture-privacy"
+    if privacy:
+        preference.parent.mkdir()
+        preference.write_bytes(b"1")
     output=run_dir/"output"
     output.mkdir()
     movie=output/"控制条 实录.mp4"
@@ -214,9 +219,9 @@ def run(mode,interruption=None):
         def check():
             guard()
             s=row("state",since)
-            if probe and row("failure"):
+            if compact and row("failure"):
                 raise RuntimeError(" ".join(row("failure")))
-            hidden=compact and not probe and not paused
+            hidden=fallback and not paused
             if len(s)!=4 or s[2:]!=[f"shown={not hidden}",f"f8={compact and not paused}"]:
                 return None
             label="已暂停" if paused else "录制中"
@@ -246,19 +251,35 @@ def run(mode,interruption=None):
         hwnd,buttons=wait(check,"paused controller" if paused else "live controller",22)
         note(f"{case} {mode} {' '.join(row('state')[1:])} "+
              (f"topmost {rect(hwnd)} {buttons[2]}" if buttons else "native controller hidden"))
-        if probe and not paused:
+        if compact:
+            affinity="0x11" if privacy or (not paused and not fallback) else "0x0"
+            protection=[str(hwnd),f"affinity={affinity}",f"global={privacy}",f"hook={fallback}"]
+            require(row("protection")==protection, f"Unexpected protection {row('protection')}, expected {protection}")
+            note(f"{case} {mode} {' '.join(protection[1:])}")
+        if compact and not fallback and not paused:
             def exposed():
                 guard()
-                require(row("probe")==[str(hwnd),f"segment={minimum}","affinity=0x11","global=False"]
+                require(row("protection")==protection
                         and not row("failure") and u.IsWindowVisible(ptr(hwnd)) and rect(hwnd)==expected
                         and all(u.WindowFromPoint(w.POINT(*position(p)))==hwnd for p in buttons[:2]),
                         "Excluded controller not exposed above the real source")
             settle(.7,exposed)
-            note(f"{case} {mode} real pause/stop hit, {' '.join(row('probe')[1:])}")
+            note(f"{case} {mode} real pause/stop hit on live controller")
+            if mode=="full" and minimum==1:
+                tip=row("tip")
+                require(tip and tip[0]!="-" and "local=True" in tip,"Expected in-window tooltip")
+                pos=position(tip[0])
+                require(u.WindowFromPoint(w.POINT(*pos))==hwnd and u.SetCursorPos(*pos),"Cannot hover own hint")
+                def opened():
+                    guard()
+                    return row("tip")==[tip[0],"local=True","open=True"]
+                wait(opened,"actual tooltip opened inside protected controller",4)
+                settle(.45,guard)
+                note(f"{case} {mode} real tooltip open inside protected controller")
         return hwnd,buttons
 
     def pause(bar,buttons):
-        if not compact or probe:
+        if not fallback:
             tap(bar,position(buttons[0]))
             return
         guard()
@@ -402,7 +423,7 @@ def run(mode,interruption=None):
             pause(bar,buttons)
             same,buttons=state(True,since,1)
             require(same==bar,"Pause replaced HWND")
-            if compact and not probe:
+            if compact:
                 paused_ink(bar)
             paint(1)
             settle(.38,guard)
@@ -417,13 +438,23 @@ def run(mode,interruption=None):
                 interruption.check_resumed()
         if compact:
             since=len(events())
-            pause(bar,buttons)
+            if mode=="fallback-narrow":
+                guard()
+                (run_dir/"request-tray-pause").touch(exist_ok=False)
+                wait(lambda: row("tray")==["primary-callback"],"primary tray callback reached")
+                note(f"{case} {mode} actual primary tray callback (no shell click during recording)")
+            else:
+                pause(bar,buttons)
             same,buttons=state(True,since,2)
             require(same==bar,"Second pause replaced HWND")
         tap(bar,position(buttons[1]))
         wait(lambda: row("editing")==["opened"],"actual video editor",20)
         wait(lambda: row("complete")==["saved","f8=False"] and row("export")==["True"],"export",35)
         require(not row("failure") and list(output.iterdir())==[movie],"Unexpected editor failure or output")
+        if compact:
+            require((preference.read_bytes()==b"1" if privacy else not preference.exists()) and
+                    not u.IsWindow(ptr(bar)), "Privacy preference changed or controller survived export")
+            note(f"{case} {mode} privacy preference unchanged, original HWND destroyed, F8 released")
         verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
         if layout:
             require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
@@ -461,8 +492,8 @@ def check_host():
 
 def main():
     modes=sys.argv[1:]
-    require(modes and set(modes)<={"standard","full","probe-exclude"} and len(modes)==len(set(modes)),
-            "Choose standard/full/probe-exclude")
+    require(modes and set(modes)<={"standard","full","private-full","fallback-full"} and len(modes)==len(set(modes)),
+            "Choose standard/full/private-full/fallback-full")
     check_host()
     failed=[]
     for mode in modes:

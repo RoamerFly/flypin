@@ -11,7 +11,17 @@ public partial class SaveWindow
     private IDisposable? macTrayClick;
     private static DesktopAction TrayPrimaryAction => DesktopAction.Capture;
 
-    private void PrimaryTrayClick() => DispatchTray(() => ActivateDesktop(TrayPrimaryAction), true);
+    private void PrimaryTrayClick()
+    {
+        if (OperatingSystem.IsWindows() && recordingPause is { } pause)
+        {
+            Dispatcher.UIThread.Post(() => {
+                if (!closed && !trayExitPending && recordingPause==pause) pause.Press();
+            });
+            return;
+        }
+        DispatchTray(() => ActivateDesktop(TrayPrimaryAction), true);
+    }
 
     internal void InstallTray()
     {
