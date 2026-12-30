@@ -568,8 +568,8 @@ jobs:
           - rid: linux-x64
             runner: ubuntu-24.04
             package: false
-            x11: 'capture-missing-pactl capture-missing-pacat'
-            wayland: 'capture-missing-pactl capture-missing-pacat'
+            x11: 'capture-pauses-mic capture-pauses-both'
+            wayland: 'capture-pauses-mic capture-pauses-both'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

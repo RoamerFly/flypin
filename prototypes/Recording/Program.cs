@@ -162,7 +162,7 @@ if (selectedAudio)
 }
 bool audio = monitor || mic;
 PulseInput? microphone = null, systemSound = null;
-byte[]? pulseRemainder = null;
+byte[]? pulseRemainder = null, microphoneRemainder = null;
 bool muted = false;
 string display = Environment.GetEnvironmentVariable("DISPLAY") ?? "";
 if (desktop && (restoring || !RecordingHost.LocalX11 ||
@@ -414,7 +414,9 @@ try
                 "asetpts=N/SR/TB";
             if (monitor && !windows && !mac)
             {
+                if (store.Frames > 0) pulseRemainder ??= [];
                 systemSound = new PulseInput(output, route, align, previous: pulseRemainder);
+                pulseRemainder = null;
                 try { await systemSound.Ready.WaitAsync(TimeSpan.FromSeconds(4)); }
                 catch (Exception e) when (e is IOException or TimeoutException)
                 {
@@ -427,11 +429,13 @@ try
             }
             if (mic && !windows && !mac)
             {
-                microphone = new PulseInput(microphoneName!, fixedMic: selection.Mic != null);
+                if (store.Frames > 0) microphoneRemainder ??= [];
+                microphone = new PulseInput(microphoneName!, fixedMic: selection.Mic != null, previous: microphoneRemainder);
+                microphoneRemainder = null;
                 microphone.SetMuted(muted);
                 // A cold Pulse source can take longer than one mixer buffer to
                 // produce its first samples. Do not start with a silent selected mic.
-                if (selection.Mic != null)
+                if (selection.Mic != null || store.Frames > 0 && !muted)
                 {
                     try { await microphone.Ready.WaitAsync(TimeSpan.FromSeconds(4)); }
                     catch (Exception e) when (e is IOException or TimeoutException)
@@ -467,19 +471,14 @@ try
             }
             else Add("-map", "0:v:0", "-vf", timeline + "," + pad);
 
-            // A screen change between samples first appears in the next frame.
-            // Align continuous audio to the centre of this sampling interval.
-            // Apply only to live capture, never on repair, concatenation or export.
-            string center = $"adelay={48000 / (2 * RecordingExport.Fps)}S:all=1";
             if (mac && audio) Add("-map", "1:a:0");
             else if (windows && audio) Add("-map", "1:a:0", "-shortest");
-            // The monitor PCM queue already contributes two 20 ms blocks.
-            // Apply the additional half-frame delay only to the microphone.
+            // Both Linux sources have the same two-block jitter reserve.
+            // Another half frame of delay on the mic creates a gap at cuts.
             else if (mix)
-                Add("-filter_complex", $"[2:a]{center}[mic];" +
-                    "[1:a][mic]amix=inputs=2:duration=first:normalize=1[mixed]", "-map", "[mixed]");
-            else if (monitor) Add("-map", "1:a:0", "-shortest");
-            else if (mic) Add("-map", "1:a:0", "-af", center);
+                Add("-filter_complex", "[1:a][2:a]amix=inputs=2:duration=shortest:normalize=1[mixed]",
+                    "-map", "[mixed]", "-shortest");
+            else if (monitor || mic) Add("-map", "1:a:0", "-shortest");
             if (audio) Add("-ac", "1", "-c:a", "pcm_s16le");
             else Add("-an");
             Add("-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
@@ -546,6 +545,7 @@ try
             muted = command == "mute";
             macMic?.SetMuted(muted);
             microphone?.SetMuted(muted);
+            if (muted && microphoneRemainder != null) Array.Clear(microphoneRemainder);
 #if WINDOWS_AUDIO
             windowsAudio?.SetMuted(muted);
             // Do not replay a queued portion of the previous microphone mix
@@ -560,14 +560,17 @@ try
             int minimum = (int)(recordingTime.Elapsed.TotalSeconds * RecordingExport.Fps) - 2;
             bool endedEarly = capture.HasExited;
             bool drainPcm = false;
-            // As on Windows, close the system-only PCM input at pause and
+            // As on Windows, close the active PCM inputs at pause and
             // let FFmpeg drain its queue. A 'q' truncates the audio tail and
             // the clip aligner then has to insert silence up to the cut.
-            PulseInput? finishedMonitor = microphone == null ? systemSound : null;
-            if (finishedMonitor != null)
+            PulseInput? finishedMonitor = systemSound, finishedMic = microphone;
+            if (finishedMonitor != null || finishedMic != null)
             {
-                systemSound = null;
-                await finishedMonitor.DisposeAsync();
+                systemSound = microphone = null;
+                // Signal both before awaiting either device's shutdown.
+                var outputStop = finishedMonitor?.DisposeAsync().AsTask() ?? Task.CompletedTask;
+                var inputStop = finishedMic?.DisposeAsync().AsTask() ?? Task.CompletedTask;
+                await Task.WhenAll(outputStop, inputStop);
                 drainPcm = true;
             }
 #if WINDOWS_AUDIO
@@ -618,16 +621,6 @@ try
                 catch (IOException) { endedEarly = true; }
             }
             await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
-            if (systemSound != null)
-            {
-                await systemSound.DisposeAsync();
-                systemSound = null;
-            }
-            if (microphone != null)
-            {
-                await microphone.DisposeAsync();
-                microphone = null;
-            }
             if (camera != null) { await camera.DisposeAsync(); camera = null; }
             await progress!;
             if (endedEarly || capture.ExitCode != 0 || latestFrame <= 0 || latestFrame < minimum)
@@ -637,6 +630,11 @@ try
             }
             await store.SealAsync(latestFrame);
             if (finishedMonitor != null) pulseRemainder = finishedMonitor.Remainder(latestFrame);
+            if (finishedMic != null)
+            {
+                microphoneRemainder = finishedMic.Remainder(latestFrame);
+                if (muted) Array.Clear(microphoneRemainder);
+            }
 #if WINDOWS_AUDIO
             if (finishedAudio != null) windowsRemainder = finishedAudio.Remainder(latestFrame);
 #endif

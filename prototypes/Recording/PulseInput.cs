@@ -34,6 +34,8 @@ internal sealed class PulseInput : IAsyncDisposable
     internal byte[] Remainder(int frames)
     {
         long excess = submitted - (long)frames * FrameBytes;
+        if (excess < 0 || excess >= FrameBytes)
+            Console.Error.WriteLine($"{Channel}_CUT_SAMPLE_OFFSET {excess / 2}");
         return excess is > 0 and < FrameBytes ? tail[..(int)excess] : [];
     }
 
@@ -142,7 +144,7 @@ internal sealed class PulseInput : IAsyncDisposable
                     Enqueue(block);
                     if (prefix != null && !ready.Task.IsCompleted)
                         lock (samples)
-                            if (samples.Count >= StartBlocks * Bytes / 2) ready.TrySetResult();
+                            if (muted || samples.Count >= StartBlocks * Bytes / 2) ready.TrySetResult();
                 }
             }
             catch (Exception e) when (e is EndOfStreamException or TimeoutException)
@@ -176,7 +178,7 @@ internal sealed class PulseInput : IAsyncDisposable
         // X11/Pulse initialization time must not become a microphone delay.
         using var client = await listener.AcceptAsync(token);
         using var pipe = new NetworkStream(client);
-        // On resume this new monitor was opened only after Start. Retain
+        // On resume this new input was opened only after Start. Retain
         // its jitter reserve instead of emitting another silent lead-in.
         lock (samples)
         {
@@ -201,7 +203,7 @@ internal sealed class PulseInput : IAsyncDisposable
             {
                 Next(data);
                 await pipe.WriteAsync(data, token);
-                if (route != null) Remember(data);
+                Remember(data);
                 sent++;
             }
         }
