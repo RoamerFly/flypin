@@ -232,7 +232,7 @@ jobs:
       - name: Exercise global F1 from Chrome and the offline transcript
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          PENDING: 'question-web question-chat question-fullscreen'
+          PENDING: 'question-fullscreen'
           FLYPIN_XVFB: '1'
           XDG_SESSION_TYPE: x11
         run: |

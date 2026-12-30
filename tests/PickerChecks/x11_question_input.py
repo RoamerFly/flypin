@@ -149,6 +149,41 @@ addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), 
                 def offset():
                     return int(chat()["offset"])
 
+                def hit(key, expected_owner):
+                    point_xy = point(key)
+                    t.xd("mousemove",*point_xy)
+                    t.settle(.22)
+                    # XQueryPointer identifies the child under the pointer at
+                    # each tree level, including an Openbox decoration frame.
+                    import ctypes as c
+                    x = c.CDLL("libX11.so.6")
+                    x.XOpenDisplay.restype = c.c_void_p
+                    x.XDefaultRootWindow.restype = c.c_ulong
+                    display = c.c_void_p(x.XOpenDisplay(None))
+                    assert display
+                    try:
+                        root, child = c.c_ulong(), c.c_ulong()
+                        px, py, local_x, local_y = (c.c_int() for _ in range(4))
+                        flags = c.c_uint()
+                        window = x.XDefaultRootWindow(display)
+                        path = []
+                        while window and len(path)<12:
+                            path.append(str(window))
+                            assert x.XQueryPointer(display,c.c_ulong(window),c.byref(root),c.byref(child),
+                                c.byref(px),c.byref(py),c.byref(local_x),c.byref(local_y),c.byref(flags))
+                            window = child.value
+                        assert (px.value,py.value)==point_xy
+                    finally:
+                        x.XCloseDisplay(display)
+                    target = "panel" if panel in path else "web" if web in path else "other"
+                    summary = f"{key} at {point_xy} hit={target}, activeChrome={active()==web}, y={page_y()}, offset={offset()}"
+                    t.log_step(summary)
+                    if target != expected_owner:
+                        stack = t.observe("xprop","-root","_NET_CLIENT_LIST_STACKING")
+                        order = ["panel" if str(int(h,16))==panel else "web" for h in re.findall(r"0x[a-fA-F0-9]+",stack)
+                                 if str(int(h,16)) in (panel,web)]
+                        raise RuntimeError(f"{summary}, bottom-up={order}")
+
                 for count in (1,2):
                     shot(True,count)
                     t.wait(lambda: offset()>0, "scrollable transcript")
@@ -159,7 +194,8 @@ addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), 
                     web_end=page_y()
                     assert offset()==prior_chat, "page wheel moved chat"
                     verify(web)
-                    t.xd("mousemove",*point("view"),"click",4)
+                    hit("view","panel")
+                    t.xd("click",4)
                     t.wait(lambda: offset()<prior_chat,"chat wheel")
                     t.settle(.35)
                     verify(web)
@@ -169,7 +205,8 @@ addEventListener('scroll',update);update()</script>""".replace("TOKEN",marker), 
                 t.xd("key","F11")
                 t.wait(lambda: windowed() and chat(passive=False,queued=2), "exit F11, chat editable")
                 t.settle(.3)
-                t.xd("mousemove",*point("box"),"click",1)
+                hit("box","panel")
+                t.xd("click",1)
                 t.wait(lambda: active()==panel and chat(focused=True), "draft keyboard focus")
                 t.xd("key","z")
                 t.wait(lambda: chat(draft="edited",valid=True,queued=2), "typed z in draft")
