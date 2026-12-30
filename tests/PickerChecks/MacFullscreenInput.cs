@@ -188,6 +188,21 @@ public partial class SaveWindow
             baseline = baseline with { Down=1, Up=1, Wheel=1, F6=1 };
             await Wait(() => State() == baseline,"independent click, wheel, F6");
             Note($"CGEvent calibration received by independent AppKit source, screen={screen} safe={safe} {baseline.Counts}");
+            if (full)
+            {
+                foreach (var (code,label) in new[] { (53,"esc"), (36,"enter") })
+                {
+                    stage = "foreground " + label + " control";
+                    await Task.Delay(130,stop);
+                    Key((ushort)code);
+                    string marker = Path.Combine(root,label+"-calibration");
+                    await Wait(() => File.Exists(marker),stage);
+                    string receiver = File.ReadAllText(marker);
+                    Note($"independent {label} recipient={receiver} {MacPointer.CommandFlags}, control unregistered");
+                    if (receiver != "Carbon" || State() != baseline)
+                        throw new IOException($"Independent unmodified {label} control failed, {MacPointer.CommandFlags}");
+                }
+            }
             stage = "foreground F1 control";
             Key(122);
             var recipient = Path.Combine(root,"f1-calibration");
@@ -333,7 +348,7 @@ public partial class SaveWindow
         }
         finally
         {
-            if (full) Note($"temporary commands {MacPointer.PickerCommandsLog()} flags=0x{MacPointer.PickerCommandFlags:X}");
+            if (full) Note($"temporary commands {MacPointer.PickerCommandsLog()} {MacPointer.CommandFlags}");
             string owner = peer.HasExited ? "exited" : State().Counts + " " + MacPointer.MacFocusOwner(peer.Id);
             Note($"round={Math.Min(round,2)} stage={stage} source {owner}, F1={f1} direct={direct} frames={frames} copies={copies} " +
                 $"picker active={pickerWindow?.IsActive} down/up={down}/{up} wheel={wheel} F6={f6} Esc={esc} Enter={enter}");
@@ -418,6 +433,7 @@ internal static partial class MacPointer
     [DllImport(CG)] private static extern nint CGEventCreateMouseEvent(nint source, uint type, Pair point, uint button);
     [DllImport(CG)] private static extern void CGEventSetIntegerValueField(nint evt, uint field, long value);
     [DllImport(CG)] private static extern ulong CGEventGetFlags(nint evt);
+    [DllImport(CG)] private static extern uint CGEventGetType(nint evt);
     [DllImport(CG)] private static extern void CGEventPost(uint tap, nint evt);
 
     internal static void RequireMacInput()
@@ -466,7 +482,7 @@ internal static partial class MacPointer
     }
 
     internal static ulong F1Flags { get; private set; }
-    internal static ulong PickerCommandFlags { get; private set; }
+    internal static string CommandFlags { get; private set; } = "";
 
     private static void PostChecked(nint evt, Action guard, ushort key = 0)
     {
@@ -480,7 +496,16 @@ internal static partial class MacPointer
                 var flags = CGEventGetFlags(evt);
                 if ((flags & 0x1F0000) != 0) throw new IOException("Unexpected keyboard modifiers");
                 if (key == 122) F1Flags = flags;
-                if (key is 53 or 36) PickerCommandFlags = flags;
+                if (key is 53 or 36)
+                {
+                    // A preceding function key can leave secondaryFn on a new
+                    // CGEvent. The temporary bindings are plain Esc and Return.
+                    const ulong secondaryFn = 1UL << 23;
+                    CGEventSetFlags(evt,flags & ~secondaryFn);
+                    var sent = CGEventGetFlags(evt);
+                    if (sent != (flags & ~secondaryFn)) throw new IOException("Unexpected command modifiers");
+                    if (CGEventGetType(evt) == 10) CommandFlags = $"key={key} raw=0x{flags:X} posted=0x{sent:X}";
+                }
             }
             guard();
             CGEventPost(0,evt);
