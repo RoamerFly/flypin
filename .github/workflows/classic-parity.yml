@@ -42,7 +42,11 @@ jobs:
             $observer = if ("${{ contains(github.event.head_commit.message, '[record-cues]') }}" -eq 'true') { 'WindowsRecordCue.targets' } elseif ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') { 'WindowsEncoderExit.targets' } else { 'WindowsRecordOrigin.targets' }
             dotnet publish prototypes/Save/FlyPin.Save.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:Version=$env:FLYPIN_VERSION" "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/$observer" -o $here
             if ($LASTEXITCODE) {exit $LASTEXITCODE}
-            dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/$observer" -o "$here/env/recorder"
+            $workerOptions = @()
+            if ($observer -eq 'WindowsEncoderExit.targets') {
+              $workerOptions += "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/$observer"
+            }
+            dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r win-x64 --self-contained true -p:NuGetAudit=false @workerOptions -o "$here/env/recorder"
             if ($LASTEXITCODE) {exit $LASTEXITCODE}
             Copy-Item -LiteralPath ./install-recording.ps1 -Destination "$here/install-recording.ps1"
             & "$here/install-recording.ps1"
@@ -652,14 +656,10 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - rid: osx-x64
-            runner: macos-26-intel
-            package: false
-            mac: 'capture-mac-bar-normal capture-mac-bar-full'
           - rid: osx-arm64
             runner: macos-26
             package: false
-            mac: 'capture-mac-bar-normal capture-mac-bar-full'
+            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
