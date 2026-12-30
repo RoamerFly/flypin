@@ -120,6 +120,39 @@ public partial class SaveWindow
         Func<bool>? canCapture = null, CancellationToken cancel = default) =>
         WithDialogCapture(dialog, canCapture, cancel, () => ShowResultDialog<T>(dialog, owner));
 
+    internal bool WaylandTrayDialog => OperatingSystem.IsLinux() && workbench && !IsVisible && HasWaylandWindow;
+
+    // With no visible owner, Mutter can map the 1x1 anchor *after* the
+    // dialog and give it the keyboard. These two tray commands supply their
+    // own result, so neither needs a second toplevel on native Wayland.
+    internal Task<T> ShowWaylandTrayDialog<T>(Window dialog, Func<T> result,
+        Func<bool>? canCapture = null, CancellationToken cancel = default) =>
+        WithDialogCapture(dialog, canCapture, cancel, async () =>
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            dialog.Closed += (_,_) => done.TrySetResult();
+            // Let a combo box dismiss its own popup first. If Escape is
+            // for the dialog, consume both edges before returning to GTK.
+            bool escape = false;
+            dialog.KeyDown += (_,e) =>
+            {
+                if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
+                e.Handled = escape = true;
+            };
+            dialog.Deactivated += (_,_) => escape = false;
+            dialog.AddHandler(InputElement.KeyUpEvent, (_,e) =>
+            {
+                if (!escape || e.Key != Key.Escape) return;
+                escape = false;
+                e.Handled = true;
+                if (dialog.IsVisible && dialog.IsActive) dialog.Close();
+            }, RoutingStrategies.Tunnel, true);
+            dialog.Show();
+            await done.Task;
+            return result();
+        });
+
     private async Task<T> WithDialogCapture<T>(Window dialog, Func<bool>? canCapture,
         CancellationToken cancel, Func<Task<T>> show)
     {

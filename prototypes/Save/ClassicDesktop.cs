@@ -293,9 +293,14 @@ public partial class SaveWindow
         ok.IsDefault = true;
         dialog.Content = new StackPanel { Margin = new Thickness(18), Spacing = 18,
             Children = { ClassicText(message), ok } };
-        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
+        bool standalone = repeat && WaylandTrayDialog;
+        if (!standalone) dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
         if (repeat) launchNotice = (dialog, new(TaskCreationOptions.RunContinuationsAsynchronously));
-        try { await ShowSettingsDialog(dialog, this); }
+        try
+        {
+            if (standalone) await ShowWaylandTrayDialog(dialog, () => false);
+            else await ShowSettingsDialog(dialog, this);
+        }
         catch (Exception error) { if (!closed) Report(error.Message); }
         finally
         {

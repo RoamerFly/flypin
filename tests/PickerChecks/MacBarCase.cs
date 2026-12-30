@@ -57,16 +57,26 @@ public partial class SaveWindow
             WindowStartupLocation=WindowStartupLocation.Manual,Position=area.Position,
             Width=area.Width,Height=area.Height,CanResize=false,Background=Brushes.Blue };
         Window? bar=null;
+        string? inkOpened=null;
         using var observer=Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
             if (w.Title=="FlyPin · 录屏") bar??=w;
+            if (full && w is RecordingInkBoard) inkOpened=$"{w.Position}/{w.ClientSize}";
         },RoutingStrategies.Direct,true);
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
             .FirstOrDefault(t=>t.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
         bool OwnsSource()=>page.IsVisible && page.PointToScreen(default)==area.Position &&
             PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area);
+        string InkState()
+        {
+            if (!full || inkOpened==null) return "";
+            var layer=app.Windows.OfType<RecordingInkBoard>().FirstOrDefault(w=>w.IsVisible);
+            return layer==null ? $" opened={inkOpened} ink=hidden" :
+                $" opened={inkOpened} ink={layer.PointToScreen(default)}/{layer.ClientSize} input={layer.IsHitTestVisible} "+
+                MacPointer.MacBarLayer(layer,bar,screen);
+        }
         void Trace(string step)=>File.AppendAllText(Path.Combine(Root,"steps.txt"),
-            $"{step} page={page.Position}/{page.ClientSize}/{page.IsActive} bar={bar?.Position}/{bar?.IsVisible} "+
-            $"registered={recordingPause!=null} state={State()}\n");
+            $"{step} page={page.Position}/{page.ClientSize}/{page.IsActive} bar={bar?.Position}/{bar?.IsVisible}/{bar?.IsActive} "+
+            $"registered={recordingPause!=null} state={State()}{InkState()}\n");
         page.Show();
         try
         {
@@ -204,6 +214,7 @@ public partial class SaveWindow
                         board.PointToScreen(default)==screen.Position && PixelSize.FromSize(board.ClientSize,1)==screen.Size &&
                         MacPointer.MacPauseOwns(board,sample),"native full-screen drawing layer");
                     Geometry("继续");
+                    Check(Visible<RecordingInkBoard>()?.MacRecordingArea==screen,label+" full-size layer"+InkState());
                     await ClickTool("操作桌面");
                     await Until(()=>Visible<RecordingInkBoard>()==null,"empty overlay gone");
                     Geometry("继续");
@@ -245,6 +256,33 @@ internal static partial class MacPointer
     }
 
     [DllImport(CG,EntryPoint="CGEventGetFlags")] private static extern ulong BarEventFlags(nint evt);
+    internal static string MacBarLayer(Window board,Window? bar,PixelRect screen)
+    {
+        var ink=NativeWindow(board);
+        var controls=bar==null ? 0 : NativeWindow(bar);
+        if (ink==0 || controls==0) return "missing native window";
+        var number=Send(ink,sel_registerName("windowNumber"));
+        var level=sel_registerName("level");
+        string frame="unknown";
+        var list=number>0 ? CGWindowListCopyWindowInfo(8,(uint)number) : 0;
+        if (list!=0)
+        {
+            try
+            {
+                if (CFArrayGetCount(list)==1)
+                {
+                    var bounds=CFDictionaryGetValue(CFArrayGetValueAtIndex(list,0),WindowKeys.Frame);
+                    if (bounds!=0 && CGRectMakeWithDictionaryRepresentation(bounds,out var r)!=0)
+                        frame=$"{r.Origin.X},{r.Origin.Y}/{r.Size.X}x{r.Size.Y}";
+                }
+            }
+            finally { CFRelease(list); }
+        }
+        var center=ScrollWindowAt(new(screen.Width/2,screen.Height/2));
+        return $"native={frame} levels={Send(controls,level)}/{Send(ink,level)} "+
+            $"center={center==number} passThrough={InkFlag(ink,sel_registerName("ignoresMouseEvents"))}";
+    }
+
     internal static bool MacBarTarget(Window bar,PixelPoint point)
     {
         var window=NativeWindow(bar);

@@ -90,6 +90,14 @@ internal static partial class MacPointer
         }
         if (!host.ShowActivated && host.IsVisible && host.Topmost)
             OrderFront(window, sel_registerName("orderFrontRegardless"));
+        // The initial Avalonia size can be constrained to the work area.
+        // Restore a full-display recording canvas in screen points after
+        // ordering it in, before stacking the paused controls above it.
+        if (picker && host.IsVisible && host is RecordingInkBoard board &&
+            board.MacRecordingArea is { Width: > 0, Height: > 0 } area &&
+            new PixelRect(host.PointToScreen(default), PixelSize.FromSize(host.ClientSize, 1)) != area &&
+            ActiveDisplays().Contains(area))
+            CoverDisplay(host, area);
         return behavior & SpaceMask;
     }
 
@@ -100,6 +108,11 @@ internal static partial class MacPointer
         var behavior = Send(window, sel_registerName("collectionBehavior"));
         SetWindowInteger(window, sel_registerName("setCollectionBehavior:"), (behavior & ~SpaceMask) | original);
     }
+}
+
+internal sealed partial class RecordingInkBoard
+{
+    internal PixelRect MacRecordingArea => overlay;
 }
 
 internal sealed partial class PinWindow

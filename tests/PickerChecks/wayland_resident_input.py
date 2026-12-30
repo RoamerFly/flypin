@@ -5,7 +5,7 @@ import subprocess as sp
 
 
 def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
-    from gi.repository import GLib
+    from gi.repository import GLib, Gdk
     from PIL import Image
     assert os.environ["WAYLAND_DISPLAY"]=="flypin-test" and "DISPLAY" not in os.environ
     assert Path.home().parent==Path(os.environ["RUNNER_TEMP"]) and Path.cwd()==Path.home()/"FlyPin"
@@ -45,7 +45,9 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         return uid,menu,iface,exit_id
 
     lost = []
+    released = []
     origin.connect("notify::is-active",lambda w,_:lost.append(not w.is_active()))
+    origin.connect("key-release-event",lambda _,e:released.append(Gdk.keyval_name(e.keyval)))
     settle(.5)
     crop = (120,198,1470,902)
     before = snap("origin").crop(crop)
@@ -64,6 +66,7 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             assert events==["F1"] and current()=="-" and origin.is_active(),(events,states())
         assert snap("resident").crop(crop).tobytes()==before.tobytes(),"cold start changed foreground"
         events.clear()
+        released.clear()
         other = sp.Popen(["./FlyPin.Save",*args])
         try:
             wait(lambda:other.poll() is not None,"second process exited",12)
@@ -90,11 +93,17 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
                 "wrong forwarded image",x,y,len(xs))
             extra = "204x122 exact 24888 RGB pixels, original PNG retained"
         else:
-            key("Escape")
+            import wayland_gnome_input as gnome
+            gnome.drive("keydown","Escape")
+            try:
+                settle(.35)
+                assert current()==mapped and not origin.is_active(),("released too early",states())
+            finally:
+                gnome.drive("keyup","Escape")
             wait(lambda:current()=="-" and origin.is_active(),"Esc returned keyboard to GTK")
             key("F6")
-            assert events==["F6"],("unexpected GTK presses",events)
-            extra = "Esc restored GTK and F6"
+            assert events==released==["F6"],("unexpected GTK keys",events,released)
+            extra = "held Esc restored GTK on release, only F6 down/up"
         assert all(s=="-" or s.split(":")[0].rstrip("*")==role and "," not in s for s in states()),states()
         assert not Path("env/data/wayland-shortcuts-on-start").exists()
         uid,menu,iface,exit_id = tray()

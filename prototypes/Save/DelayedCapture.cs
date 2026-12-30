@@ -152,9 +152,11 @@ internal static class DelayedCapture
         var cancel = MakeButton("取消","cancelCustomCapture",86);
         var copy = MakeButton("直接复制","copyCustomCapture",98);
         var start = MakeButton("开始截图","beginCustomCapture",114,true);
+        bool standalone = owner.WaylandTrayDialog;
+        Request? accepted = null;
         cancel.Height = copy.Height = start.Height = 34;
         start.IsDefault = true;
-        cancel.IsCancel = true;
+        cancel.IsCancel = !standalone;
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Spacing = 8, Children = { cancel,copy,start } };
         Place(footer,0,6,3);
@@ -199,7 +201,9 @@ internal static class DelayedCapture
                 bool saved = true;
                 try { plan.Write(Portable.Data); }
                 catch (Exception) { saved = false; }
-                dialog.Close(new Request(plan,direct,saved));
+                var request = new Request(plan,direct,saved);
+                if (standalone) { accepted = request; dialog.Close(); }
+                else dialog.Close(request);
             }
             catch (Exception error) { Problem(error.Message); }
         }
@@ -223,6 +227,9 @@ internal static class DelayedCapture
         using var stop = token.Register(() => Dispatcher.UIThread.Post(() => {
             if (dialog.IsVisible) dialog.Close();
         }));
+        if (standalone)
+            return await owner.ShowWaylandTrayDialog(dialog, () => token.IsCancellationRequested ? null : accepted,
+                () => status.IsVisible, token);
         return await owner.ShowCapturableDialog<Request?>(dialog,owner,() => status.IsVisible,token);
     }
 

@@ -119,13 +119,28 @@ public partial class SaveWindow
             int other=0;
             if (route=="fresh")
             {
+                // On a 1024-point display the workbench spans almost the
+                // whole desktop. Leave room for the second NSWindow's
+                // 24-point border without hiding or minimizing this one.
+                PixelRect Workbench()=>new(this.PointToScreen(default),PixelSize.FromSize(ClientSize,1));
+                var home=Position;
+                int shift=Workbench().Right-(fresh.X-40);
+                if (shift>0)
+                {
+                    Position=new PixelPoint(home.X-shift,home.Y);
+                    await Until(()=>IsVisible && Workbench().Right<=fresh.X-24 &&
+                        Workbench().Intersect(work) is { Width:>=400, Height:>=300 },"make room for second source");
+                }
+                Trace($"visible workbench={Workbench()} second={fresh}");
                 other=(await Change("new")).New;
                 using var later=await Sample(other,fresh);
-                Check(other!=first.Old && Match(later.GetPixel(20,20),0x2266bb),"Distinct current window");
+                Check(IsVisible && !Workbench().Intersects(fresh) && other!=first.Old &&
+                    Match(later.GetPixel(20,20),0x2266bb),"Distinct current window");
                 InvokeShortcut(0);
                 Window? Picker()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
                 await Until(()=>Picker()?.ClientSize.Width>300,"current selection");
                 var host=Picker()!;
+                if (shift>0 && !IsVisible) Position=home;
                 await Task.Delay(190,token);
                 host.GetVisualDescendants().OfType<RegionPicker>().Single()
                     .CompleteQuestionSelection(host,"plain-record-key",Pixels(fresh));
