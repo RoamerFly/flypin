@@ -49,6 +49,8 @@ export default class CaptureObserver extends Extension {
         this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
+        const resident = GLib.path_get_basename(root).startsWith('resident-');
+        let owner = null;
         const observe = () => {
             const windows = global.get_window_actors().map(a => a.meta_window);
             const page = windows.find(w => ['FlyPin isolated input receiver', 'FlyPin GTK document'].includes(w.get_title()));
@@ -67,6 +69,26 @@ export default class CaptureObserver extends Extension {
                     ' above=' + chat.is_above() + ' top=' + (order[1] === chat) + ' overlap=' + overlap;
             }
             if (picker) state += ' selector';
+            if (resident) {
+                const path = home + '/resident-owner';
+                if (!owner && GLib.file_test(path, GLib.FileTest.EXISTS))
+                    owner = Number(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
+                if (owner) {
+                    const roles = [];
+                    for (const w of windows) {
+                        const title = w.get_title() ?? '';
+                        const role = title === 'FlyPin' ? 'notice' : title === '自定义截图' ? 'delay'
+                            : title.startsWith('FlyPin 贴图') ? 'pin' : title.includes('保存图片') ? 'save'
+                            : title === 'FlyPin · 截图与复拍' ? 'workbench'
+                            : w === picker ? 'picker' : w.get_pid() === owner ? 'unexpected' : null;
+                        if (!role) continue;
+                        const rect = w.get_frame_rect();
+                        roles.push((w.get_pid() === owner ? '' : 'foreign-') + role +
+                            (current === w ? '*' : '') + ':' + rect.width + 'x' + rect.height);
+                    }
+                    state += ' resident=' + (roles.join(',') || '-');
+                }
+            }
             if (state !== previous) {
                 previous = state;
                 log += state + '\n';

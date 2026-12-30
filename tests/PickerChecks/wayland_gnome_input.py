@@ -7,7 +7,7 @@ import subprocess as sp
 import time
 
 
-def profile(host, out):
+def profile(host, out, resident=False):
     home = Path.home()
     assert host["RUNNER_ENVIRONMENT"]=="github-hosted" and host["GITHUB_ACTIONS"]=="true"
     assert home.parent==Path(host["RUNNER_TEMP"]) and home.name.startswith("flypin-weston-")
@@ -16,7 +16,8 @@ def profile(host, out):
     extensions = home/"data/gnome-shell/extensions"
     extensions.mkdir(parents=True)
     adapter = Path(__file__).resolve().parents[2]/"prototypes/Save/wayland/pin-above@flypin"
-    shutil.copytree(adapter,extensions/adapter.name)
+    if not resident:
+        shutil.copytree(adapter,extensions/adapter.name)
     observer = extensions/"capture-observer@flypin"
     observer.mkdir()
     (observer/"metadata.json").write_text('{"uuid":"capture-observer@flypin","name":"Capture observer",'
@@ -24,8 +25,9 @@ def profile(host, out):
     shutil.copyfile(Path(__file__).with_name("gnome_capture_observer.js"),observer/"extension.js")
     schemas = home/"schemas"
     shutil.copytree("/usr/share/glib-2.0/schemas",schemas)
-    (schemas/"99_flypin.gschema.override").write_text("""[org.gnome.shell]
-enabled-extensions=['pin-above@flypin','capture-observer@flypin']
+    enabled = ["capture-observer@flypin"] if resident else [adapter.name,"capture-observer@flypin"]
+    (schemas/"99_flypin.gschema.override").write_text(f"""[org.gnome.shell]
+enabled-extensions={enabled}
 disable-user-extensions=false
 welcome-dialog-last-shown-version='99.0'
 [org.gnome.desktop.interface]

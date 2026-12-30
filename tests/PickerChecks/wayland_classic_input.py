@@ -38,12 +38,13 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
+RESIDENT_SCENARIOS = ("resident-duplicate","resident-image","resident-delay")
 REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
                    "record-dry","record-still")
 RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink","record-monitor",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
-SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel",
+SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel", *RESIDENT_SCENARIOS,
              "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
@@ -51,6 +52,9 @@ SOURCE = (56,74,98)
 
 
 def compositor_for(name):
+    if name in RESIDENT_SCENARIOS:
+        assert os.getenv("FLYPIN_FOCUS_COMPOSITOR")=="gnome"
+        return "gnome"
     if name.startswith("question-copy"):
         return "weston" if name in ("question-copy-weston","question-copy-hold") else "mutter"
     if name in FOCUS_SCENARIOS:
@@ -219,7 +223,7 @@ def seat(name, out):
     backend = compositor_for(name)
     if backend=="gnome":
         import wayland_gnome_input as gnome
-        env = gnome.profile(host,out)
+        env = gnome.profile(host,out,resident=name in RESIDENT_SCENARIOS)
         command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60","--wayland",
                    "--no-x11","--wayland-display="+socket]
     elif backend=="mutter":
@@ -432,6 +436,7 @@ def exercise(name, out, host, win):
     nested = name in NESTED_SCENARIOS
     question = name in QUESTION_SCENARIOS
     recording = name in RECORD_SCENARIOS
+    handoff = name in RESIDENT_SCENARIOS
     headless = compositor_for(name)=="gnome"
     if headless:
         import wayland_gnome_input as gnome
@@ -466,7 +471,8 @@ def exercise(name, out, host, win):
     reference.paste("#17c778", (316,218,428,405))
     reference.paste("#f7cb4b", (825,305,988,484))
     image_file = out/"portal.png"
-    reference.save(image_file)
+    if not handoff:
+        reference.save(image_file)
     exports = Path.home()/"Export"
     if name == "save-cancel":
         exports.mkdir()
@@ -548,11 +554,17 @@ def exercise(name, out, host, win):
         return {"IsStatusNotifierHostRegistered":V("b",True), "ProtocolVersion":V("i",0),
                 "RegisteredStatusNotifierItems":V("as",[s+p for s,p in registrations])}[key]
 
-    for service in ("org.freedesktop.portal.Desktop", watcher):
+    # The default handoff path needs a tray host only. Do not claim a
+    # desktop portal name, provide screenshots or simulate shortcut grants.
+    for service in ((watcher,) if handoff else ("org.freedesktop.portal.Desktop", watcher)):
         assert call(dbus,"/org/freedesktop/DBus",dbus,"RequestName",V("(su)",(service,4))) == (1,)
-    bus.register_object(root,xml.interfaces[0],receive)
+    if not handoff:
+        bus.register_object(root,xml.interfaces[0],receive)
     bus.register_object("/StatusNotifierWatcher",xml.interfaces[1],receive,prop)
     origin = Gtk.Window(title="FlyPin isolated input receiver")
+    if handoff:
+        origin.set_decorated(False)
+        origin.maximize()
     if traced:
         origin.connect("notify::is-active",lambda window,_: mark(f"GTK active={window.is_active()}"))
     origin.set_default_size(1090,700)
@@ -1548,6 +1560,12 @@ def exercise(name, out, host, win):
     cast = []
     try:
         wait(origin.is_active,"GTK focus before startup")
+        if handoff:
+            import wayland_resident_input as resident_input
+            detail = resident_input.run(name,out,origin,registrations,events,call,key,wait,settle,snap)
+            (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
+            print(f"::notice title=wayland {name}::MEASURED {detail}")
+            return
         if traced:
             mark("GTK ready for resident")
             (Path.home()/"gtk-ready").touch()
