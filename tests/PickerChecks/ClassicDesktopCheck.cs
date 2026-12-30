@@ -135,6 +135,7 @@ internal sealed class ClassicDesktopCheck : Application
 #endif
                     "ink-x-cues" => host.CheckX11Cues(app),
                     "record-origin-x11" => host.CheckRecordOriginX11(app),
+                    "record-origin-mac" => host.CheckMacRecordOrigin(app),
                     "scroll-input-x11" => host.CheckScrollInputX11(app),
                     "scroll-placement" => host.CheckScrollPlacement(app),
                     "flat-output" => host.CheckFlatOutput(app),

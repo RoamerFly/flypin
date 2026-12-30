@@ -37,7 +37,8 @@ REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refr
                      "refresh-missing", "refresh-focus", "refresh-late")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
-REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw")
+REUSE_SCENARIOS = ("record-reuse","record-moved","record-gone","record-size","record-stale","record-redraw",
+                   "record-dry","record-still")
 RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel","record-ink",*REUSE_SCENARIOS)
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)

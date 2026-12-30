@@ -31,7 +31,7 @@ class Source:
         self.sent = 0
 
     def feed(self,stack,pipe):
-        stop = threading.Event()
+        self.stop = stop = threading.Event()
         def pump():
             try:
                 while not stop.is_set():
@@ -99,13 +99,14 @@ def test(name,out,bus,root,cast,requested,stack,check,move,xd,key,click,wait,set
     move(1380,830)
     settle(.5)
     snap("new-source")
-    initial = name in ("record-reuse","record-stale","record-redraw")
+    initial = name in ("record-reuse","record-stale","record-redraw","record-dry","record-still")
     dimensions = f"{picture.width}x{picture.height}"
     state = "250,170,840,330 custom=True toolbar=False" if initial else "empty reselect=True"
     assert f"grant initial {dimensions} {state}" in observed(),observed()[-5:]
-    if name=="record-redraw":
+    redraw = name in ("record-redraw","record-still")
+    if redraw:
         key("r")
-    if not initial or name=="record-redraw":
+    if not initial or redraw:
         key("Return")
         settle(.4)
         assert f"grant Return {dimensions} empty reselect=True" in observed(),observed()[-7:]
@@ -136,6 +137,12 @@ def test(name,out,bus,root,cast,requested,stack,check,move,xd,key,click,wait,set
     x,y,u,v = chosen
     assert f"grant Return {dimensions} {x},{y},{u-x},{v-y} custom=True toolbar=False" in observed(),observed()[-9:]
     cx,cy,_ = options(out,observed,snap,wait,settle)
+    if name in ("record-dry","record-still"):
+        source.stop.set()
+        settle(.7)
+        sent = source.sent
+        settle(.45)
+        assert source.sent==sent and sent>4
     if name in ("record-stale","record-redraw"):
         picture = Image.new("RGB",old.size,"#1c66c8")
         picture.paste("#ef662d",(314,225,451,396))
@@ -148,10 +155,13 @@ def test(name,out,bus,root,cast,requested,stack,check,move,xd,key,click,wait,set
     click(cx+143,cy)
     wait(lambda:chooser,"private MP4 chooser")
     assert chooser==["SaveFile"],chooser
-    if name=="record-stale":
+    if name in ("record-stale","record-dry"):
         wait(lambda:"Close" in cast and "workbench restored selection=True" in observed(),"stale selection cancelled")
         wait(lambda:"workbench redraw advised" in observed(),"manual redraw guidance")
         assert cast==expected+["Close"] and "ink bar ready" not in observed() and not movie.exists()
+        if name=="record-dry":
+            opened = check(workbench=True,allow_staging=True)
+            return f"F09-04 no fresh frames, redraw advised, idle executable opens={opened}, no clip or movie"
         check(workbench=True)
         return "F09-04 source changed during options, worker blocked, same document and redraw guidance, no movie"
     wait(lambda:"ink bar ready" in observed(),"recording toolbar",21)
@@ -165,4 +175,4 @@ def test(name,out,bus,root,cast,requested,stack,check,move,xd,key,click,wait,set
     wait(lambda:movie.exists() and "Close" in cast,"MP4 and release",25)
     assert cast==expected+["Close"] and requested==[True]
     result = decode(out,movie,picture.crop(chosen))
-    return f"F09-04 private ScreenCast, suggested={initial}, confirmed={chosen}, {result}"
+    return f"F09-04 private ScreenCast, suggested={initial}, redraw={redraw}, confirmed={chosen}, {result}"

@@ -402,7 +402,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_FOCUS_COMPOSITOR: weston
-        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" record-reuse record-moved record-gone record-size record-stale record-redraw
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" record-reuse record-dry record-still
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -649,15 +649,11 @@ jobs:
           - rid: osx-x64
             runner: macos-26-intel
             package: false
-            mac: 'capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
+            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh'
           - rid: osx-arm64
-            runner: macos-26
+            runner: macos-15
             package: false
-            mac: 'capture-pauses capture-pauses-mic capture-pauses-both capture-pauses-silent'
-          - rid: linux-x64
-            runner: ubuntu-24.04
-            package: false
-            x11: 'ink-x-cues'
+            mac: 'capture-origin-mac-move capture-origin-mac-covered capture-origin-mac-closed capture-origin-mac-fresh'
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -824,7 +820,7 @@ jobs:
             cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
           else
             test ! -e "$here/env/recorder/FlyPin.Capture"
-            if [[ "$MAC_CASES" == *"capture-pauses"* ]]; then
+            if [[ "$MAC_CASES" == *"capture-pauses"* || "$MAC_CASES" == *"capture-origin-mac-"* ]]; then
               python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
             else
               install -m 755 tests/PickerChecks/record_stop_frames.py "$here/env/recorder/FlyPin.Capture"

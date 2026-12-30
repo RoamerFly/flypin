@@ -72,6 +72,14 @@ internal sealed class WindowRecording : IAsyncDisposable
         return frame;
     }
 
+    internal async Task VerifyRecordingBeforeLaunch()
+    {
+        if (cast is not WindowCast { CheckRecordingCrop:not null } bound) return;
+        using var current = await cast.Read(false,stop.Token);
+        bound.VerifyRecordingCrop(current);
+        Copy(current!,pixels);
+    }
+
     // Pause closes the old socket, but the old feed may still be finishing
     // its last read. Validate the current crop before the encoder opens a file.
     internal async Task PrepareClip()
@@ -82,7 +90,7 @@ internal sealed class WindowRecording : IAsyncDisposable
         {
             using var current = await cast.Read(false, cancel);
             var bound = cast as WindowCast;
-            if (current != null) bound?.VerifyRecordingCrop(current);
+            if (current != null || !cast.HideRecordingControls) bound?.VerifyRecordingCrop(current);
             if (current != null) Copy(current, pixels);
             if (cast.HideRecordingControls)
             {
@@ -92,7 +100,7 @@ internal sealed class WindowRecording : IAsyncDisposable
                 // A static monitor may never send another frame.
                 await Task.Delay(500, cancel);
                 using var fresh = await cast.Read(false, cancel);
-                if (fresh != null) bound?.VerifyRecordingCrop(fresh);
+                if (fresh != null || current == null) bound?.VerifyRecordingCrop(fresh);
                 if (fresh != null) Copy(fresh, pixels);
             }
             // After the first release, the crop belongs to this authorized

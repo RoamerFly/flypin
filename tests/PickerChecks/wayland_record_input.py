@@ -38,19 +38,27 @@ def watch_workers(stack):
     fd = libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
     assert fd>=0,ct.get_errno()
     stack.callback(os.close,fd)
+    watches = {}
     for binary in ("env/recorder/FlyPin.Recording","env/bin/ffmpeg"):
-        assert os.access(binary,os.X_OK) and libc.inotify_add_watch(fd,os.fsencode(binary),32)>=0,binary
+        wd = libc.inotify_add_watch(fd,os.fsencode(binary),32)
+        assert os.access(binary,os.X_OK) and wd>=0,binary
+        watches[wd] = Path(binary).name
 
-    def check(workbench=False):
+    def check(workbench=False,allow_staging=False):
         try:
             opened = os.read(fd,4096)
         except BlockingIOError:
             opened = b""
-        assert not opened,"Unexpected recorder/encoder executable open before Start"
+        assert allow_staging or not opened,"Unexpected recorder/encoder executable open before Start"
         films = [p.name for p in Path.home().rglob("*") if p.is_file() and
                  not (workbench and p.suffix.lower()==".flypin") and
                  p.suffix.lower() in {".mp4",".gif",".webp",".mkv",".ffconcat",".flypin",".mov",".avi",".part"}]
         assert not films,films
+        if allow_staging:
+            # File watches carry no name. Report where the empty stream was
+            # rejected without conflating an idle worker with a running clip.
+            import struct
+            return sorted({watches[wd] for wd,mask,_,size in struct.iter_unpack("iIII",opened) if mask&32})
     return check
 
 

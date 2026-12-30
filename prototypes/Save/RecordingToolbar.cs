@@ -644,7 +644,7 @@ internal static class RecordingToolbar
                 if (!await RecheckBound()) return;
                 if (cast is WindowCast { CheckRecordingCrop:not null } shared)
                 {
-                    await shared.VerifyRecordingBeforeLaunch();
+                    await feed!.VerifyRecordingBeforeLaunch();
                     if (completed.Task.IsCompleted || shared.Revoked.IsCancellationRequested) return;
                 }
                 windowsControls?.CheckBeforeRecording(bar);

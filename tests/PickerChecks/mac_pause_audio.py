@@ -24,17 +24,19 @@ tools = app / "env/recorder"
 capture = tools / "FlyPin.Capture"
 microphone = tools / "FlyPin.Microphone"
 stamp = tools / "mac-pause-fixtures.txt"
+origin = tools / "mac-record-origin"
 modes = {"capture-pauses": 1, "capture-pauses-mic": 2, "capture-pauses-both": 3, "capture-pauses-silent": 0}
 if tools.resolve(strict=True) != tools or not (tools / "FlyPin.Recording").is_file():
     raise SystemExit("Expected a private native recording build")
 
 
 def signatures():
-    return "".join(hashlib.sha256(p.read_bytes()).hexdigest()+"\n" for p in (capture, microphone))
+    inputs = [capture, microphone] + ([origin] if origin.exists() else [])
+    return "".join(hashlib.sha256(p.read_bytes()).hexdigest()+"\n" for p in inputs)
 
 
 def stage():
-    if any(p.exists() or p.is_symlink() for p in (capture, microphone, stamp)):
+    if any(p.exists() or p.is_symlink() for p in (capture, microphone, stamp, origin)):
         raise RuntimeError("Capture input already staged")
     sources = root / "prototypes/Recording"
     source = (sources / "mac_capture.m").read_text(encoding="utf-8")
@@ -53,6 +55,9 @@ def stage():
     # This build omits the AVFoundation access request and hardware capture.
     sp.run([*compiler, "-DFLYPIN_MIC_FIXTURE", "-framework", "Foundation", "-framework", "AVFoundation",
             "-framework", "CoreMedia", sources / "mac_microphone.m", "-o", microphone], timeout=90, check=True)
+    if "capture-origin-mac-" in os.getenv("MAC_CASES", ""):
+        sp.run([*compiler, "-framework", "Cocoa", Path(__file__).with_name("mac_record_origin.m"),
+                "-o", origin], timeout=90, check=True)
     stamp.write_text(signatures(), encoding="ascii")
     print(f"::notice title={rid} pause inputs::ScreenCaptureKit preflight only, virtual microphone, no camera")
 
@@ -98,12 +103,21 @@ def inspect(output, mode):
 
 def run():
     case = os.environ["FLYPIN_CHECK_INCREMENT"]
+    is_origin = case == "record-origin-mac"
+    if is_origin:
+        route = os.environ["FLYPIN_RECORD_ORIGIN_MAC"]
+        if route not in {"move", "closed", "covered", "fresh"} or not origin.is_file() or origin.is_symlink():
+            raise RuntimeError("Expected a staged AppKit source")
+        case = "capture-origin-mac-" + route
     output = root / "artifacts/parity" / rid / case
-    if (case not in modes or output.exists() or output.resolve() != output or
+    if ((not is_origin and case not in modes) or output.exists() or output.resolve() != output or
             sys.argv[1:] != ["dotnet", str(app / "FlyPin.Save.dll"), str(output)] or
             any(p.is_symlink() for p in (stamp, capture, microphone)) or stamp.read_text() != signatures()):
         raise RuntimeError("Expected dedicated, unmodified native pause inputs")
     env = dict(os.environ, FLYPIN_TEST_MIC="tone", FLYPIN_CI_MAC_PAUSE="native")
+    if is_origin:
+        env["FLYPIN_CI_MAC_ORIGIN"] = "native"
+        raise SystemExit(sp.run(sys.argv[1:], env=env, timeout=42, stdin=sp.DEVNULL).returncode)
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         tone = Path(folder) / "input.wav"
         with wave.open(str(tone), "wb") as sound:

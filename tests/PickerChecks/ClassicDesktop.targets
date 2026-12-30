@@ -88,6 +88,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)RecordPausesCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordPathWorkerCase.cs" Condition="'$(FlyPinDiagnostics)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordOriginX11Case.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacRecordOrigin.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScrollInputX11Case.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScrollPlacementCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)FlatOutputCase.cs" />

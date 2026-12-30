@@ -33,14 +33,27 @@ public partial class SaveWindow
         if (box.Width<2 || box.Height<2 || box.X<0 || box.Y<0 ||
             box.Width!=original.Width || box.Height!=original.Height ||
             box.X>image.Width-box.Width || box.Y>image.Height-box.Height ||
-            image.ColorType!=SKColorType.Bgra8888 || original.ColorType!=image.ColorType) return false;
+            image.ColorType!=SKColorType.Bgra8888 ||
+            original.ColorType is not (SKColorType.Bgra8888 or SKColorType.Rgba8888)) return false;
         var expected = original.GetPixelSpan();
         var actual = image.GetPixelSpan();
         int bytes = checked(box.Width*4);
         for (int y=0;y<box.Height;y++)
         {
             var row = actual.Slice(checked((y+box.Y)*image.RowBytes+box.X*4),bytes);
-            if (!expected.Slice(checked(y*original.RowBytes),bytes).SequenceEqual(row)) return false;
+            var saved = expected.Slice(checked(y*original.RowBytes),bytes);
+            if (original.ColorType==SKColorType.Bgra8888)
+            {
+                if (!saved.SequenceEqual(row)) return false;
+            }
+            else
+            {
+                // PNG decoders may expose RGBA even when PipeWire delivers BGRA.
+                // Compare all four channels without accepting colour tolerances.
+                for (int i=0;i<bytes;i+=4)
+                    if (saved[i]!=row[i+2] || saved[i+1]!=row[i+1] ||
+                        saved[i+2]!=row[i] || saved[i+3]!=row[i+3]) return false;
+            }
         }
         return true;
     }
@@ -54,13 +67,10 @@ internal sealed partial class WindowCast
 
     internal void VerifyRecordingCrop(SKBitmap? current)
     {
-        if (CheckRecordingCrop is { } check && (current == null || Revoked.IsCancellationRequested || !check(current)))
+        if (CheckRecordingCrop is not { } check) return;
+        if (current == null)
+            throw new IOException("没有收到新画面，未开始录制。请重新进入录屏，按 R 重新框选静止画面。");
+        if (Revoked.IsCancellationRequested || !check(current))
             throw new IOException("无法再次核对原画面，未开始录制。请重新进入录屏，按 R 重新框选。");
-    }
-
-    internal async Task VerifyRecordingBeforeLaunch()
-    {
-        using var current = await Read(false,Revoked);
-        VerifyRecordingCrop(current);
     }
 }
