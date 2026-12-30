@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from wayland_ink_input import locate,save_portal
+from wayland_record_input import active_links
 
 
 def verify(out,movie,expected):
@@ -29,7 +30,7 @@ def verify(out,movie,expected):
     return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
 
 
-def check_revoked(quick,source,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed):
+def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed):
     assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
     assert Path.cwd()==Path.home()/"FlyPin" and os.getenv("FLYPIN_WAYLAND_REVOCATION")=="1"
     movie=Path.home()/("撤回快速.mp4" if quick else "撤回剪辑.mp4")
@@ -71,12 +72,18 @@ def check_revoked(quick,source,out,bus,root,cast,revoke,cx,cy,move,click,wait,se
     directory=Path.home() if quick else Path("env/temp")
     session,=directory.glob(".FlyPin-*")
     assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
+    linked=active_links(node)
+    assert linked==1,("unexpected live connections",linked)
     # The stream is intentionally still producing frames. Session.Closed,
     # not EOF, the pause shortcut or a closed provider, must end the take.
     revoke()
     bus.flush_sync(None)
     source.update(Image.new("RGB",source.size,"magenta"))
-    wait(lambda:source.sent>0,"provider produced post-revocation color")
+    # PipeWire can stop requesting frames once the last link disconnects.
+    # Require that exact source to remain available, with no consumers,
+    # before acknowledging the notice or giving any further input.
+    wait(lambda:active_links(node)==0,"revoke detached the active PipeWire transport",5)
+    assert cast[-1]=="Closed",cast
     expected=None
     if quick:
         notice=surface("notice")
@@ -112,4 +119,6 @@ def check_revoked(quick,source,out,bus,root,cast,revoke,cx,cy,move,click,wait,se
     wait(lambda:emitted("controller closed") and "Close" in cast and movie.exists() and not session.exists(),
          "recording session released",15)
     assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
-    return f"F09-15 private Weston Session.Closed during capture, {result}, {verify(out,movie,expected)}, grant released"
+    assert active_links(node)==0,"grant reconnected"
+    return (f"F09-15 private Weston Session.Closed during capture, {result}, {verify(out,movie,expected)}, "
+            f"links {linked}/0/0, provider writes after revoke={source.sent}, grant released")

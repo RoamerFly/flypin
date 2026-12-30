@@ -5,7 +5,6 @@ the final physical click. Neither the portal nor input uses a login seat.
 """
 from contextlib import ExitStack
 import io
-import json
 import os
 from pathlib import Path
 import random
@@ -21,7 +20,7 @@ import cv2
 from gi.repository import Gio,GLib
 import numpy as np
 from PIL import Image
-from wayland_record_input import bind_cast,stream
+from wayland_record_input import active_links,bind_cast,stream
 from wayland_reuse_input import Source
 
 
@@ -110,18 +109,14 @@ def run(stack,out):
     node=stream(stack,out,wait,settle,source)
     revoke=bind_cast(bus,"/org/freedesktop/portal/desktop",calls,node)
 
-    def links():
-        entries=json.loads(sp.check_output(["pw-dump"],timeout=4))
-        return sum(int(n["info"]["output-node-id"])==node for n in entries if n["type"]=="PipeWire:Interface:Link")
-
     original=out/"original.png"
     Image.new("RGB",(160,130),"navy").save(original)
     app=start("app",["./FlyPin.Save","--cast-revoke-smoke",original,result])
     wait((result/"seen-0").is_file,"first shared frame",15)
     expected=["CreateSession","SelectSources","Start","OpenPipeWireRemote"]
     assert calls==expected,calls
-    linked=links()
-    assert linked>0,"missing input link"
+    linked=active_links(node)
+    assert linked==1,("missing or duplicate input link",linked)
     source.update(frame(48))
     wait((result/"seen-48").is_file,"320x248")
     source.update(frame(112))
@@ -130,10 +125,10 @@ def run(stack,out):
     wait((result/"ready").is_file,"stopped controls and retained size")
     source.update(frame(176))
     settle(.9)
-    held=links()
+    held=active_links(node)
     assert calls==expected+["Closed"],calls
     print(f"::notice title=F06-19 transport::links live={linked}, stopped={held}, later source frames={source.sent}")
-    assert held==0 or source.sent>=2,"private source stalled"
+    assert held==0,"still connected after Session.Closed"
     # Compare the actual stopped toolbar pixels before clicking Done.
     sp.run(["scrot","-o",out/"retained.png"],env=host,check=True,timeout=4)
     cv2.setNumThreads(1)
@@ -149,7 +144,7 @@ def run(stack,out):
     xd("mousemove",bx-3+dx,by-3+dy,"sleep",".12","click",1)
     wait(lambda:app.poll() is not None,"editor export",13)
     assert app.returncode==0 and (result/"clicked").read_text()=="done",app.returncode
-    assert calls==expected+["Closed","Close"] and links()==0,calls
+    assert calls==expected+["Closed","Close"] and active_links(node)==0,calls
     reference=page.crop((0,0,320,312))
     def same(path):
         with Image.open(path) as image:

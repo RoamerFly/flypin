@@ -108,6 +108,16 @@ def stream(stack,out,wait,settle,source=None):
     return node
 
 
+def active_links(node):
+    # Count only outgoing links of this fixture's live synthetic source.
+    # A terminated provider must not count as a successful client detach.
+    assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
+    entries=json.loads(sp.check_output(["pw-dump"],timeout=4))
+    assert any(n["id"]==node and n["type"]=="PipeWire:Interface:Node" and
+               n["info"]["props"].get("media.class")=="Video/Source" for n in entries),"provider disappeared"
+    return sum(int(n["info"]["output-node-id"])==node for n in entries if n["type"]=="PipeWire:Interface:Link")
+
+
 def bind_cast(bus,root,calls,node):
     from gi.repository import Gio,GLib
     V = GLib.Variant
@@ -297,7 +307,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 check()
                 if name in ("record-revoked","record-revoked-quick"):
                     from wayland_record_revoked import check_revoked
-                    detail=check_revoked(name.endswith("-quick"),source,out,bus,root,cast,revoke,
+                    detail=check_revoked(name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
                                          cx,cy,move,click,wait,settle,snap,observed)
                     assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
                     assert actions==["CreateSession","BindShortcuts","F1"],actions

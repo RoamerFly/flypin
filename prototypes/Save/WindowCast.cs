@@ -21,6 +21,11 @@ internal sealed partial class WindowCast : IRecordingCast
     private const string Request = "org.freedesktop.portal.Request";
     private readonly DBusConnection connection = new(DBusAddress.Session ?? throw new IOException("未找到桌面会话。"));
     private readonly CancellationTokenSource revoked = new();
+    private readonly CancellationTokenSource closing = new();
+    private readonly SemaphoreSlim reader = new(1,1);
+    private readonly Lazy<Task> releaseStream;
+    private readonly Lazy<Task> dispose;
+    private CancellationTokenRegistration releaseOnEnd;
     public CastMonitor? Monitor { get; private set; }
     public bool HideRecordingControls { get; private set; }
     public CancellationToken Revoked => revoked.Token;
@@ -32,6 +37,14 @@ internal sealed partial class WindowCast : IRecordingCast
     private uint node;
     private ulong? streamSerial;
     private sealed record Reply(uint Status, Dictionary<string,VariantValue> Values);
+
+    private WindowCast()
+    {
+        // Session.Closed can arrive on the bus thread while an editor keeps
+        // the document open. Never block that thread on a native reader.
+        releaseStream = new(() => Task.Run(ReleaseStream));
+        dispose = new(DisposeCore);
+    }
 
     private static string Token() => "flypin_" + Guid.NewGuid().ToString("N");
     private string PathFor(string kind, string token) =>
@@ -113,6 +126,9 @@ internal sealed partial class WindowCast : IRecordingCast
         try
         {
             opened = await cast.Start(cancel, onStart, allowMonitor);
+            // Install only after Start has finished assigning the native
+            // handles. Register also runs if Closed raced the last await.
+            if (opened) cast.releaseOnEnd = cast.Revoked.Register(() => { _ = cast.releaseStream.Value; });
             return opened ? cast : null;
         }
         // KDE may emit Session.Closed while acknowledging our Request.Close.
@@ -179,8 +195,16 @@ internal sealed partial class WindowCast : IRecordingCast
     private async Task OpenRemote(CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        remote = await connection.CallMethodAsync(Method("OpenPipeWireRemote",new()),
-            static (m,_) => m.GetBodyReader().ReadHandle<SafeFileHandle>()).WaitAsync(cancel);
+        var request = connection.CallMethodAsync(Method("OpenPipeWireRemote",new()),
+            static (m,_) => m.GetBodyReader().ReadHandle<SafeFileHandle>());
+        try { remote = await request.WaitAsync(cancel); }
+        catch (OperationCanceledException)
+        {
+            // WaitAsync cancels only our wait. A late response still owns a descriptor.
+            _ = request.ContinueWith(static t => t.Result?.Dispose(), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
         if (remote == null || remote.IsInvalid) throw new IOException("未收到窗口视频连接。");
     }
 
@@ -193,45 +217,77 @@ internal sealed partial class WindowCast : IRecordingCast
 
     public async Task<SKBitmap?> Read(bool first, CancellationToken cancel)
     {
-        using var until = CancellationTokenSource.CreateLinkedTokenSource(cancel,Revoked);
-        SKBitmap? frame;
+        using var until = CancellationTokenSource.CreateLinkedTokenSource(cancel,Revoked,closing.Token);
         try
         {
-            if (monitorReader is { } reader)
+            await reader.WaitAsync(until.Token).ConfigureAwait(false);
+            try
             {
-                try { frame = await Task.Run(() => reader.Read(first,until.Token),until.Token); }
-                catch (IOException) when (first && !until.IsCancellationRequested)
-                {
-                    // A new remote is required after the native protocol used the old socket.
-                    await Task.Run(reader.Dispose);
-                    monitorReader = null;
-                    remote?.Dispose();
-                    await ConnectGStreamer(until.Token);
-                    frame = await Task.Run(() => video!.Read(true,until.Token),until.Token);
-                }
+                until.Token.ThrowIfCancellationRequested();
+                var frame = await ReadCore(first,until.Token).ConfigureAwait(false);
+                if (!until.IsCancellationRequested) return frame;
+                frame?.Dispose();
+                throw new OperationCanceledException(until.Token);
             }
-            else frame = await Task.Run(() => video!.Read(first,until.Token),until.Token);
+            finally { reader.Release(); }
         }
         catch (OperationCanceledException) when (Revoked.IsCancellationRequested)
         {
             throw new IOException("窗口共享已结束，原图已保留。");
         }
-        if (until.IsCancellationRequested)
-        {
-            frame?.Dispose();
-            if (Revoked.IsCancellationRequested) throw new IOException("窗口共享已结束，原图已保留。");
-            until.Token.ThrowIfCancellationRequested();
-        }
-        return frame;
     }
 
-    public async ValueTask DisposeAsync()
+    private async Task<SKBitmap?> ReadCore(bool first,CancellationToken cancel)
+    {
+        if (monitorReader is { } native)
+        {
+            try { return await Task.Run(() => native.Read(first,cancel),cancel).ConfigureAwait(false); }
+            catch (IOException) when (first && !cancel.IsCancellationRequested)
+            {
+                // A new remote is required after the native protocol used the old socket.
+                monitorReader = null;
+                native.Dispose();
+                remote?.Dispose();
+                await ConnectGStreamer(cancel).ConfigureAwait(false);
+            }
+        }
+        return await Task.Run(() => video!.Read(first,cancel),cancel).ConfigureAwait(false);
+    }
+
+    private async Task ReleaseStream()
+    {
+        // The gate also covers the monitor-to-GStreamer fallback. Release
+        // the native owner before the portal socket, exactly once.
+        await reader.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            monitorReader?.Dispose();
+            video?.Dispose();
+        }
+        finally
+        {
+            monitorReader = null;
+            video = null;
+            remote?.Dispose();
+            remote = null;
+            reader.Release();
+        }
+    }
+
+    public ValueTask DisposeAsync() => new(dispose.Value);
+
+    private async Task DisposeCore()
     {
         watch?.Dispose();
-        if (session != null) await Close(session,Session);
-        connection.Dispose();
-        if (monitorReader != null) await Task.Run(monitorReader.Dispose);
-        if (video != null) await Task.Run(video.Dispose);
-        remote?.Dispose();
+        releaseOnEnd.Dispose();
+        closing.Cancel();
+        var release = releaseStream.Value;
+        try { if (session != null) await Close(session,Session); }
+        finally
+        {
+            connection.Dispose();
+            await release;
+            closing.Dispose();
+        }
     }
 }
