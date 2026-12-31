@@ -55,7 +55,7 @@ internal sealed class GnomeFullscreen : IDisposable
             bool active = await layer.bus.CallMethodAsync(layer.Begin(),
                 static (m,_)=>m.GetBodyReader().ReadBool()).WaitAsync(deadline.Token);
             if (!chat && !active) { layer.Dispose(); return null; }
-            host.Closed += layer.Closed;
+            if (chat) host.Closed += layer.Closed; // Select owns the selector's lifetime.
             if (!layer.receivedState) layer.Passive=active;
             return layer;
         }
@@ -76,10 +76,52 @@ internal sealed class GnomeFullscreen : IDisposable
         }
         if (chat || !Passive || !host.IsVisible || code>5) return;
         var key=code<4 ? Key.Escape : Key.Enter;
+        enterReleased=code==5;
         host.RaiseEvent(new KeyEventArgs {
             RoutedEvent=code%2==0 ? InputElement.KeyDownEvent : InputElement.KeyUpEvent,
             Key=key, PhysicalKey=key==Key.Escape ? PhysicalKey.Escape : PhysicalKey.Enter
         });
+    }
+
+    // Borrow the selector's private connection through PNG encoding only.
+    // wl-copy can briefly activate a helper window on GNOME. The optional
+    // shell route does not map another surface or inspect existing data.
+    private bool enterReleased, transferred;
+    internal void TransferTo(CopyTarget? target)
+    {
+        if (chat || !enterReleased || disposed || target==null) return;
+        transferred=true;
+        target.Connection=bus;
+    }
+
+    internal sealed class CopyTarget : IDisposable
+    {
+        internal DBusConnection? Connection;
+        internal async Task<bool> Publish(byte[] bytes)
+        {
+            if (Connection is not { } connection || bytes.Length>32*1024*1024) return false;
+            try
+            {
+                return await connection.CallMethodAsync(Message(connection,bytes),
+                    static (m,_)=>m.GetBodyReader().ReadBool()).WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (Exception) { return false; }
+            finally { Dispose(); }
+        }
+
+        private static MessageBuffer Message(DBusConnection connection,byte[] bytes)
+        {
+            using var writer=connection.GetMessageWriter();
+            writer.WriteMethodCallHeader(Bus,Path,Interface,"CopyPng","ay");
+            writer.WriteArray(bytes);
+            return writer.CreateMessage();
+        }
+
+        public void Dispose()
+        {
+            Connection?.Dispose();
+            Connection=null;
+        }
     }
 
     private void Closed(object? sender, EventArgs e) => Dispose();
@@ -89,6 +131,6 @@ internal sealed class GnomeFullscreen : IDisposable
         disposed=true;
         host.Closed-=Closed;
         subscription?.Dispose();
-        bus.Dispose();
+        if (!transferred) bus.Dispose();
     }
 }

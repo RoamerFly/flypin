@@ -565,8 +565,28 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 200 apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 install -y --no-install-recommends $pkgs >build.err 2>&1 || { echo "::error title=GNOME packages::$(tail -n 6 build.err | tr '\n' ' ')"; exit 1; }
           echo "::notice title=GNOME version::$(gnome-shell --version)"
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets" >compile.log 2>&1 || { echo "::error title=GNOME compile::$(tail -n 7 compile.log | tr '\n' ' ')"; exit 1; }
-          export FLYPIN_FOCUS_COMPOSITOR=gnome FLYPIN_CHECK_PASSIVE=1
-          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen question-fullscreen
+          echo "::notice title=GNOME build::compiled"
+      - name: Check fullscreen Enter and clipboard ownership
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_FOCUS_COMPOSITOR: gnome
+          FLYPIN_CHECK_PASSIVE: '1'
+          FLYPIN_FOCUS_ONLY: finish
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen
+      - name: Check question handoff on the new selector connection lifetime
+        if: ${{ !cancelled() }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_FOCUS_COMPOSITOR: gnome
+          FLYPIN_CHECK_PASSIVE: '1'
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" question-fullscreen
+      - name: Check regular maximized desktop ownership on GNOME 50
+        if: ${{ !cancelled() }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_FOCUS_COMPOSITOR: gnome
+          FLYPIN_CHECK_PASSIVE: '1'
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-maximized
       - uses: actions/upload-artifact@v6
         if: always()
         with:

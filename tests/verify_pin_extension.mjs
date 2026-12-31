@@ -56,7 +56,15 @@ function shell(modern = true) {
             else { assert.equal(mode, 0); assert.ok(allowed.delete(id)); }
         }}};
     const shades = new Set();
-    const St = {Widget:class {
+    let now=20_000_000;
+    const writes=[];
+    const clipboard={set_content(type,mime,bytes) {
+        assert.equal(type,St.ClipboardType.CLIPBOARD);
+        assert.equal(mime,"image/png");
+        assert.ok(bytes instanceof GLib.Bytes);
+        writes.push(bytes.data);
+    }};
+    const St = {ClipboardType:{CLIPBOARD:1},Clipboard:{get_default:()=>clipboard},Widget:class {
         constructor(props) { assert.ok(!props.reactive && !props.can_focus); }
         set_position() {}
         set_size(w,h) { assert.ok(w > 0 && h > 0); }
@@ -95,6 +103,13 @@ function shell(modern = true) {
         KeyBindingFlags:{TRIGGER_RELEASE:1,IGNORE_AUTOREPEAT:2}, external_binding_name_for_action:id=>id};
     const GLib = {
         PRIORITY_DEFAULT:0, SOURCE_REMOVE:false, SOURCE_CONTINUE:true,
+        get_monotonic_time:()=>now,
+        Bytes:class {
+            constructor(data) {
+                assert.ok(data instanceof Uint8Array);
+                this.data=data.slice();
+            }
+        },
         Source:{remove(id) { assert.ok(timers.delete(id)); }},
         timeout_add(priority, ms, callback) { timers.set(++next, {ms,callback}); return next; },
         timeout_add_seconds(priority, seconds, callback) { return GLib.timeout_add(priority, seconds*1000, callback); },
@@ -139,7 +154,7 @@ function shell(modern = true) {
         },
         bus_unwatch_name(id) { assert.ok(watches.delete(id)); },
     };
-    const context = vm.createContext({global, GLib, Gio, Meta, Main, St, Shell:{ActionMode:{NORMAL:1,NONE:0}},
+    const context = vm.createContext({global, GLib, Gio, Meta, Main, St, Uint8Array, Shell:{ActionMode:{NORMAL:1,NONE:0}},
         Extension:class {}, console:{warn:text=>warnings.push(text)}});
     for (const [file,klass] of [["recording","RecordingLayer"],["scroll","ScrollLayer"],
         ["fullscreen","FullscreenLayer"],["extension","PinAbove"]]) {
@@ -161,7 +176,7 @@ function shell(modern = true) {
         let result;
         object[method+"Async"](args,{get_sender:()=>sender,return_value(value) {
             assert.equal(result,undefined);
-            assert.equal(value.type,["Begin","Place"].includes(method)?"(b)":"(u)");
+            assert.equal(value.type,["Begin","Place","CopyPng"].includes(method)?"(b)":"(u)");
             [result] = value.deepUnpack();
         }});
         const finish = () => {
@@ -197,6 +212,8 @@ function shell(modern = true) {
     }
     return {display,layout,source,mapped,focus,invoke,vanish,expire,release,disable,
         paths,changes,warnings,grabs,allowed,watches,timers,shades,
+        writes,advance:us=>now+=us,
+        copy:(data,sender=":1.1")=>invoke("Fullscreen","CopyPng",[data],sender),
         begin:(chat=false,sender=":1.1")=>invoke("Fullscreen","Begin",[chat],sender),
         selector:(pid=5,props={})=>mapped(pid,"org.flypin.selector","选择截图区域",props),
         question:()=>mapped(5,"org.flypin.question","FlyPin · 截图问答")};
@@ -404,3 +421,79 @@ for (const reason of ["lost-focus","replaced-source"]) {
     assert.deepEqual(s.changes,[[":1.1",0]]);
 }
 console.log("PASS pending selector reset exactly once on focus loss, source replacement and timeout");
+
+// Exercise the D-Bus payload and dispatch the same accelerator callbacks
+// as Shell. These are test bytes only, never a read of the host clipboard.
+const png=Uint8Array.of(137,80,78,71,13,10,26,10,0,17,255);
+const limit=32*1024*1024;
+function panel() {
+    const s=shell();
+    const origin=s.source();
+    assert.equal(s.begin(),true);
+    const picker=s.selector();
+    const keys=Object.fromEntries([...s.grabs].map(([id,key])=>[key,id]));
+    function tap(key) {
+        s.display.emit("accelerator-activated",keys[key]);
+        s.display.emit("accelerator-deactivated",keys[key]);
+    }
+    return {s,origin,picker,keys,tap};
+}
+{
+    const {s,keys,tap,picker}=panel();
+    const {xml}=s.paths.get("/org/flypin/Fullscreen");
+    const method=xml.match(/<method name="CopyPng">([\s\S]*?)<\/method>/)?.[1];
+    assert.ok(method?.includes('type="ay"') && method.includes('type="b"'));
+    assert.equal(s.copy(png),false);
+    tap("Escape");
+    assert.equal(s.copy(png),false);
+    s.display.emit("accelerator-deactivated",keys.Return);
+    assert.equal(s.copy(png),false);
+    s.display.emit("accelerator-activated",keys.Return);
+    assert.equal(s.copy(png),false);
+    s.advance(1_000_000);
+    s.display.emit("accelerator-deactivated",keys.Return);
+    picker.close(); // Encoding finishes after the selector has closed.
+    s.release();
+    assert.equal(s.copy(png,":1.2"),false);
+    assert.equal(s.copy(png,":1.3"),false); // same process, different connection
+    assert.equal(s.writes.length,0);
+    s.advance(4_999_999);
+    assert.equal(s.copy(png),true);
+    assert.equal(s.copy(png),false);
+    assert.deepEqual(s.writes,[png]);
+    s.disable();
+}
+{
+    const s=shell();
+    s.source();
+    assert.equal(s.begin(true),true);
+    s.question();
+    assert.equal(s.copy(png),false);
+    assert.equal(s.writes.length,0);
+    s.disable();
+}
+for (const reason of ["timeout","focus","fullscreen","monitors","disconnected","signature","truncated","oversized","limit"]) {
+    const {s,origin,tap}=panel();
+    tap("Return");
+    let data=png.slice();
+    switch (reason) {
+        case "timeout": s.advance(5_000_001); break;
+        case "focus": s.source(7); s.focus(origin); break;
+        case "fullscreen": origin.fullscreen=false; break;
+        case "monitors": s.display.monitors=2; break;
+        case "disconnected": s.vanish(":1.1"); break;
+        case "signature": data[7]^=1; break;
+        case "truncated": data=data.slice(0,8); break;
+        case "oversized": case "limit":
+            data=new Uint8Array(limit+Number(reason==="oversized"));
+            data.set(png); data[data.length-1]=42;
+            break;
+    }
+    // A vanished name cannot make another call. Even a newly connected
+    // client of the same process must not inherit the old grant.
+    assert.equal(s.copy(data,reason==="disconnected"?":1.3":":1.1"),reason==="limit",reason);
+    if (reason==="signature") assert.equal(s.copy(png),false);
+    assert.deepEqual(s.writes,reason==="limit"?[data]:[],reason);
+    s.disable();
+}
+console.log("PASS one PNG after Return release, same connection, original fullscreen, 5 s and 32 MiB bounds");

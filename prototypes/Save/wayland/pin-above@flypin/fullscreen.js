@@ -4,12 +4,14 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const path = '/org/flypin/Fullscreen';
 const iface = 'org.flypin.Fullscreen';
 const xml = `<node><interface name="${iface}">
     <method name="Begin"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+    <method name="CopyPng"><arg type="ay" direction="in"/><arg type="b" direction="out"/></method>
     <signal name="Change"><arg type="u"/></signal>
 </interface></node>`;
 
@@ -33,6 +35,7 @@ export class FullscreenLayer {
             this.source = source;
             source?.connectObject('notify::fullscreen', () => this.refresh(), this);
         }
+        if (this.copy && this.target(this.copy.pid) !== this.copy.source) this.copy = null;
         for (const client of this.clients) client.update();
     }
 
@@ -40,6 +43,29 @@ export class FullscreenLayer {
         const w = this.source;
         return global.display.get_n_monitors() === 1 && w && w.get_pid() > 0 &&
             w.get_pid() !== pid && w.is_fullscreen() && w.showing_on_its_workspace() ? w : null;
+    }
+
+    // A private connection identifies one selector. Accept one explicit
+    // Return result from that exact connection, never read the clipboard.
+    CopyPngAsync([data], call) {
+        const grant = this.copy;
+        let ok = false;
+        if (grant && grant.name === call.get_sender()) {
+            this.copy = null;
+            const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+            if (this.target(grant.pid) === grant.source && GLib.get_monotonic_time() <= grant.until &&
+                data?.length > 8 && data.length <= 32 * 1024 * 1024 &&
+                signature.every((v, index) => data[index] === v)) {
+                try {
+                    St.Clipboard.get_default().set_content(St.ClipboardType.CLIPBOARD,
+                        'image/png', new GLib.Bytes(data));
+                    ok = true;
+                } catch (e) {
+                    console.warn('FlyPin clipboard write failed');
+                }
+            }
+        }
+        call.return_value(new GLib.Variant('(b)', [ok]));
     }
 
     BeginAsync([chat], call) {
@@ -67,6 +93,7 @@ export class FullscreenLayer {
 
     destroy() {
         if (!this.object) return;
+        this.copy = null;
         this.object.unexport();
         this.object = null;
         this.source?.disconnectObject(this);
@@ -147,8 +174,15 @@ class Panel {
                     Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
                 }
                 const send = (id, up) => {
-                    if (this.source === this.adapter.target(this.pid) && this.keys.has(id))
-                        this.signal(this.keys.get(id) + up);
+                    if (!this.source || this.source !== this.adapter.target(this.pid) || !this.keys.has(id)) return;
+                    const code = this.keys.get(id) + up;
+                    if (code === 4) this.enterDown = true;
+                    if (code === 5 && this.enterDown) {
+                        this.enterDown = false;
+                        this.adapter.copy = {name: this.name, pid: this.pid, source: this.source,
+                            until: GLib.get_monotonic_time() + 5_000_000};
+                    }
+                    this.signal(code);
                 };
                 global.display.connectObject('accelerator-activated', (_, id) => send(id, 0),
                     'accelerator-deactivated', (_, id) => send(id, 1), this);
