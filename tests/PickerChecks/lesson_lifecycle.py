@@ -223,14 +223,18 @@ def observe_intel(page,states):
 
 
 def ended(ctx, tag, from_browser=False, control=None):
+    checkpoint("create isolated source tab")
     source = ctx.new_page()
     fixture = output / "lesson.html"
     fixture.write_text(f"""<!doctype html><title>{tag}</title>
         <body style="margin:0;height:100vh;background:linear-gradient(#cf3030,#cf3030) top left/50% 50% no-repeat,linear-gradient(#168453,#168453) top right/50% 50% no-repeat,linear-gradient(#3333dc,#3333dc) bottom left/50% 50% no-repeat,#eacc32;color:white;font:32px Arial">FlyPin lesson test <span></span>
         <script>setInterval(()=>document.querySelector('span').textContent=performance.now().toFixed(),80)</script>""")
+    checkpoint("navigate isolated source tab")
     source.goto(fixture.as_uri())
+    checkpoint("verify isolated source title")
     if intel_stop and source.title()!=tag:
         raise RuntimeError("Unexpected lesson title")
+    checkpoint("open local recorder tab")
     page = ctx.new_page()
     page.goto(recorder.as_uri())
     states=[]
@@ -407,7 +411,6 @@ def run(work=None):
                 # Only inspect native browser chrome. The helper never enters
                 # a web area and does not need a renderer accessibility tree.
                 backend.remove("--force-renderer-accessibility")
-                backend.append("--use-angle=swiftshader")
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
         checkpoint("launch headed browser")
         browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
