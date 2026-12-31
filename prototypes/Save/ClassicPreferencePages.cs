@@ -103,6 +103,7 @@ public partial class SaveWindow
                 };
                 if (host.waylandShortcutsReady) draft.Global = original.Global;
                 stillPointer = false;
+                scrollMask = false;
                 loadedFromXml = false;
                 pendingColor = null;
                 Display(page);

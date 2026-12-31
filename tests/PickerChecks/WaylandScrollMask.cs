@@ -1,6 +1,8 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
@@ -17,11 +19,11 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
-            Env("WAYLAND_DISPLAY")!="flypin-test" || Env("DISPLAY")!=null || !File.Exists("crop") ||
+            Env("WAYLAND_DISPLAY")!="flypin-test" || Env("DISPLAY")!=null || args[0]!="settings" && !File.Exists("crop") ||
             File.Exists("ready") || Directory.Exists("env") || !DesktopCapture.UsesPortal) return 2;
         return AppBuilder.Configure<WaylandScrollMask>().UsePlatformDetect().UseWayland()
             .StartWithClassicDesktopLifetime(args);
@@ -51,10 +53,57 @@ internal sealed class WaylandScrollMask : Application
 
 public partial class SaveWindow
 {
+    private async Task CheckShadeSettings(CancellationToken token)
+    {
+        var initial=LongCaptureSettings.Read(Portable.Data);
+        Show();
+        while (!IsActive || ClientSize.Width<=0) await Task.Delay(35,token);
+        await Task.Delay(300,token);
+        foreach (var phase in new[]{"cancel","enable","disable"})
+        {
+            bool old=phase=="disable",apply=phase!="cancel";
+            var view=new ClassicPreferences();
+            new PreferenceEditor(this,view).Open("截图");
+            var accepted=ShowSettingsDialog(view,this);
+            while (!view.IsActive || view.ApplyButton.Bounds.Width<=0)
+                await Task.Delay(40,token);
+            var content=(Control)view.Content!;
+            var toggle=view.Rows.GetVisualDescendants().OfType<ToggleButton>().Single(t=>
+                AutomationProperties.GetName(t)=="共享显示器并显示长图遮罩（本次运行）");
+            if (view.Heading.Text!="截图" || view.RenderScaling!=1 || toggle.IsChecked!=old ||
+                !toggle.IsEffectivelyEnabled || !toggle.IsEffectivelyVisible || allowScrollMask!=old)
+                throw new IOException("Unexpected shade preference "+phase);
+            toggle.BringIntoView();
+            await Task.Delay(660,token);
+            var finish=apply ? view.ApplyButton : view.DismissButton;
+            int changed=0,closedBy=0;
+            toggle.AddHandler(Button.ClickEvent,(_,_)=>changed++,RoutingStrategies.Bubble,true);
+            finish.AddHandler(Button.ClickEvent,(_,_)=>closedBy++,RoutingStrategies.Bubble,true);
+            string Center(Button button)
+            {
+                var p=button.TranslatePoint(new(button.Bounds.Width/2,button.Bounds.Height/2),content)!.Value;
+                return $"{Math.Round(p.X)} {Math.Round(p.Y)}";
+            }
+            using var pixels=new RenderTargetBitmap(PixelSize.FromSize(content.Bounds.Size,1),new Vector(96,96));
+            pixels.Render(content);
+            pixels.Save(phase+".png",new PngBitmapEncoderOptions());
+            File.WriteAllText(phase+"-ready",$"{Center(toggle)} {Center(finish)}");
+            while (changed==0) await Task.Delay(35,token);
+            if (toggle.IsChecked==old || allowScrollMask!=old || accepted.IsCompleted)
+                throw new IOException("Unsaved toggle applied "+phase);
+            File.WriteAllText(phase+"-draft","ready");
+            if (await accepted.WaitAsync(token)!=apply || changed!=1 || closedBy!=1 || allowScrollMask!=(phase=="enable") ||
+                allowSharedWheel || allowStillPointer || WindowSharing.IsChecked==true || LongCaptureSettings.Read(Portable.Data)!=initial)
+                throw new IOException("Unexpected settings change "+phase);
+            await Task.Delay(180,token);
+        }
+    }
+
     internal async Task VerifyScrollShade(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
     {
         if (allowScrollMask || !PinInput.IsGnomeWayland(this) || WindowSharing.IsChecked==true ||
             allowSharedWheel || source!=null || IsVisible) throw new IOException("Unexpected default sharing");
+        if (app.Args![0]=="settings") { await CheckShadeSettings(token); return; }
         // Fixture supplies only the session opt-in and crop. Input to the
         // page and the toolbar is delivered by the private Mutter seat.
         allowScrollMask=true;

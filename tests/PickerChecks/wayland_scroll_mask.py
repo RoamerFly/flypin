@@ -104,6 +104,36 @@ def run(stack,out,mode):
         frame.save(out/(label+".png"))
         return frame
 
+    if mode=="settings":
+        bind_cast(bus,"/org/freedesktop/portal/desktop",calls,None)
+        app=launch("flypin",["./FlyPin.Save",mode])
+        for phase in ("cancel","enable","disable"):
+            ready=Path(phase+"-ready")
+            wait(ready.is_file,phase,15)
+            sx,sy,ax,ay=map(int,ready.read_text().split())
+            settle(.3)
+            scene=np.asarray(snap(phase+"-window"))
+            with Image.open(shutil.copy2(phase+".png",out/(phase+"-template.png"))) as template:
+                needle=np.asarray(template.convert("RGB"))[9:-9,9:-9]
+            _,peak,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(scene,needle,cv2.TM_CCOEFF_NORMED))
+            actual=scene[y:y+needle.shape[0],x:x+needle.shape[1]]
+            agree=float(np.mean(cv2.absdiff(actual,needle).max(axis=2)<=10))
+            assert peak>.76 and agree>.80,(phase,x,y,peak,agree)
+            def click(px,py):
+                shell.drive("mousemove",x-9+px,y-9+py,"sleep",.15,"click",1)
+            click(sx,sy)
+            wait(Path(phase+"-draft").is_file,"draft "+phase,4)
+            settle(.18)
+            snap(phase+"-draft")
+            click(ax,ay)
+            shell.drive("mousemove",126,881)
+            assert not calls,calls
+        wait(lambda:app.poll() is not None,"close settings",9)
+        assert app.returncode==0 and not calls,(app.returncode,calls)
+        print("::notice title=Wayland F06-03 settings::GNOME real toggle and footer clicks. Default off, "
+              "cancel, apply on, reopen, apply off. No ScreenCast session or persistent long-capture change.")
+        return
+
     # This exact region is owned by the GTK child. A match at both ends
     # of the wheel step is required before publishing either video frame.
     rng=np.random.default_rng(60603)
@@ -201,7 +231,9 @@ def run(stack,out,mode):
         agreement=float(np.mean(cv2.absdiff(bar[3:-3,3:-3],needle).max(axis=2)<=9))
         assert peak>.72 and agreement>.78,("command strip",peak,agreement)
         dx,dy=map(int,Path(stage).read_text().split())
-        assert (dx,dy)==(590,22)
+        # KeepResult hides the disabled auto control and its two margins.
+        expected_done=(590-(67+4),22) if stopped else (590,22)
+        assert (dx,dy)==expected_done,(stage,(dx,dy),expected_done)
         print(stage,"bar",bx,by,"match",peak,agreement,"RGB errors",worst)
         return bx+dx,by+dy
     toolbar("ready",0)
@@ -245,7 +277,10 @@ def run(stack,out,mode):
     with Image.open(shutil.copy2("result.png",out/"result.png")) as result:
         assert result.size==(320,248)
         assert result.convert("RGBA").tobytes()==page.crop((24,48,344,296)).convert("RGBA").tobytes()
-    settle(.35)
+    # The application has now exited successfully. Only the compositor
+    # and the GTK page are expected to remain on the disposable seat.
+    time.sleep(.35)
+    assert gnome.poll() is None
     restored=snap("released")
     assert restored.crop(rect).tobytes()==page.crop((0,48,400,548)).tobytes(),"mask survived completion"
     print("::notice title=Wayland F06-03 mask::GNOME 46 explicit fixture opt-in, private monitor-only "
@@ -259,13 +294,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach")
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings")
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach")
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings")
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""
