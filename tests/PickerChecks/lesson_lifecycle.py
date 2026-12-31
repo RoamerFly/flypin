@@ -147,12 +147,14 @@ def stop_from_chrome(ctx,tag,source,page,fixture,control,pid=None):
     if source.url!=fixture.as_uri() or page.url!=recorder.as_uri() or len(ctx.pages)!=2:
         raise RuntimeError("Expected only the recorder and the lesson")
     if intel_stop:
-        # The capturer has its own Stop sharing infobar. Bind the exact
-        # browser process to the nonce without waking the captured page.
+        # Bind the browser process to the nonce without waking the captured
+        # page. The AX helper separately verifies the focused lesson window.
         args=subprocess.check_output(["/bin/ps","-ww","-p",str(pid),"-o","command="],text=True,timeout=3).split()
         if "--auto-select-tab-capture-source-by-title="+tag not in args or source.is_closed():
             raise RuntimeError("Unrelated or closed lesson")
-        command=[*command,str(pid),tag,"--recorder"]
+        if channel!="chromium" or any(a.split("=",1)[0] in ("--disable-infobars","--headless") for a in args):
+            raise RuntimeError("Expected headed Chromium with native infobars")
+        command=[*command,str(pid),tag,"--lesson"]
     else:
         if source.title()!=tag or not source.evaluate("()=>document.visibilityState==='visible'"):
             raise RuntimeError("Expected foreground lesson")
@@ -163,6 +165,10 @@ def stop_from_chrome(ctx,tag,source,page,fixture,control,pid=None):
     done=subprocess.run(command,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                         text=True,timeout=14)
     (output/"browser-control.txt").write_text(done.stdout,encoding="utf-8")
+    if intel_stop:
+        for line in done.stdout.splitlines():
+            if line.startswith("AX buttons "):
+                print("::notice title=Intel native controls::"+line.replace("%","%25")[:840],flush=True)
     if done.returncode!=0:
         raise RuntimeError(f"Native control exit {done.returncode}: {done.stdout[:210]} / {done.stdout[-145:]}")
     check(True,done.stdout.strip())
@@ -255,7 +261,7 @@ def ended(ctx, tag, from_browser=False, control=None):
             else:
                 source.close()
             page.bring_to_front()
-        elif "foreground=lesson" in (output/"browser-control.txt").read_text():
+        else:
             checkpoint("return from automatically activated lesson")
             page.bring_to_front()
         checkpoint("complete recording")
@@ -374,6 +380,10 @@ def run(work=None):
                         "--host-resolver-rules=MAP * ~NOTFOUND","--proxy-server=http://offline.invalid:1",
                         "--disable-sync","--disable-extensions"]
             options=dict(env=control[1],downloads_path=work/"downloads")
+            if intel_stop and channel=="chromium":
+                # Playwright suppresses infobars on Chrome for Testing.
+                # Keep all other defaults, including the automation markers.
+                options["ignore_default_args"]=["--disable-infobars"]
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
         checkpoint("launch headed browser")
         browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
