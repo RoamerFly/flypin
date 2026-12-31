@@ -490,7 +490,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-x64, os: macos-26-intel }
+          - { rid: osx-x64, os: macos-15-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 9
     env:
