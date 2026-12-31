@@ -8,6 +8,7 @@ static pid_t pid;
 static NSString *tag;
 static BOOL recorder;
 static int visited,buttons;
+static NSMutableArray *labels;
 
 static void requireLesson(BOOL ok,NSString *message) {
     if (!ok) { fprintf(stderr,"AX: %s\n",message.UTF8String); exit(2); }
@@ -47,6 +48,11 @@ static void collect(AXUIElementRef item,NSMutableArray *hits,int depth) {
     if ([role isEqual:@"AXWebArea"] || [role isEqual:@"AXDocument"]) return;
     if ([role isEqual:@"AXButton"]) {
         buttons++;
+        if (recorder && labels.count<18) {
+            NSString *label=attr(item,kAXTitleAttribute);
+            if (!label.length) label=attr(item,kAXDescriptionAttribute);
+            if (label.length && label.length<45 && ![labels containsObject:label]) [labels addObject:label];
+        }
         if (stopButton(item)) [hits addObject:(__bridge id)item];
     }
     for (id child in attr(item,kAXChildrenAttribute))
@@ -77,12 +83,15 @@ int main(int argc,char **argv) {
             AXUIElementRef window=(__bridge AXUIElementRef)focused;
             NSMutableArray *hits=[NSMutableArray array];
             visited=buttons=0;
+            labels=[NSMutableArray array];
             BOOL active=tagged(window);
             if (active) collect(window,hits,0);
             if (hits.count || limit.timeIntervalSinceNow<=0) {
                 fprintf(stderr,"AX tagged=%d nodes=%d buttons=%d matches=%ld foreground=%s\n",
                     active,visited,buttons,(long)hits.count,active ?
                     ([attr(window,kAXTitleAttribute) containsString:tag] ? "lesson":"recorder") : "other");
+                if (recorder && hits.count==0)
+                    fprintf(stderr,"AX buttons %s\n",[labels componentsJoinedByString:@","].UTF8String);
                 requireLesson(hits.count==1,@"missing unique Stop sharing");
                 AXUIElementRef item=(__bridge AXUIElementRef)hits[0];
                 id again=attr(app,kAXFocusedWindowAttribute);
