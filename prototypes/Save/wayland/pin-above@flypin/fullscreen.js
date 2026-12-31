@@ -22,6 +22,7 @@ export class FullscreenLayer {
         global.display.connectObject('window-created', (_, w) => {
             for (const client of this.clients) client.watch(w);
         }, 'notify::focus-window', () => this.refresh(), this);
+        Main.layoutManager.connectObject('monitors-changed', () => this.refresh(), this);
         this.refresh();
     }
 
@@ -55,7 +56,7 @@ export class FullscreenLayer {
                     client = new Panel(this, name, pid, chat);
                     this.clients.add(client);
                     for (const actor of global.get_window_actors()) client.watch(actor.meta_window);
-                    reply(!!this.target(pid));
+                    reply(!!(client.source || client.pending));
                 } catch (error) {
                     console.warn('FlyPin panel: ' + error.message);
                     client?.destroy();
@@ -70,6 +71,7 @@ export class FullscreenLayer {
         this.object = null;
         this.source?.disconnectObject(this);
         global.display.disconnectObject(this);
+        Main.layoutManager.disconnectObject(this);
         for (const client of this.clients) client.destroy();
     }
 }
@@ -80,6 +82,9 @@ class Panel {
         this.name = name;
         this.pid = pid;
         this.chat = chat;
+        // Begin is a preflight. Never transfer it to a different source
+        // before the app's surface arrives.
+        this.pending = adapter.target(pid);
         this.keys = new Map();
         this.windows = new Set();
         this.owner = Gio.bus_watch_name_on_connection(Gio.DBus.session, name, Gio.BusNameWatcherFlags.NONE,
@@ -119,8 +124,14 @@ class Panel {
 
     update() {
         const w = this.window;
-        if (!w) return;
         const target = this.adapter.target(this.pid);
+        if (this.pending && this.pending !== target) {
+            this.pending = null;
+            this.signal(0);
+            if (!this.chat) { this.destroy(); return; }
+        }
+        if (!w) return;
+        this.pending = null;
         if (this.source === target) return;
         if (this.source) this.restore();
         if (!target || (!this.chat && this.completed)) return;
@@ -143,7 +154,9 @@ class Panel {
                     'accelerator-deactivated', (_, id) => send(id, 1), this);
             }
             w.set_type(Meta.WindowType.DOCK);
-            if (!w.is_above()) {
+            // QuestionLayer owns the chat's above state from map to unmap.
+            // It must be able to yield even when we matched before map.
+            if (!this.chat && !w.is_above()) {
                 w.make_above();
                 this.raised = true;
             }
@@ -172,6 +185,8 @@ class Panel {
     destroy() {
         if (!this.adapter.clients.delete(this)) return;
         if (this.source || this.keys.size) this.restore();
+        else if (this.pending) this.signal(0);
+        this.pending = null;
         Gio.bus_unwatch_name(this.owner);
         if (this.expire) GLib.Source.remove(this.expire);
         for (const w of this.windows) w.disconnectObject(this);

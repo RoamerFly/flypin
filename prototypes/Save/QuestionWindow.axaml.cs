@@ -427,7 +427,7 @@ public partial class QuestionWindow : Window
         }
     }
 
-    private static bool FullscreenFront() => ForegroundFullscreen.KeepFocus();
+    private bool FullscreenFront() => gnome?.Passive == true || ForegroundFullscreen.KeepFocus();
 
     internal void PrepareForeground()
     {

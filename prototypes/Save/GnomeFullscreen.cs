@@ -14,7 +14,7 @@ internal sealed class GnomeFullscreen : IDisposable
     private readonly DBusConnection bus;
     private readonly Window host;
     private IDisposable? subscription;
-    private bool disposed;
+    private bool disposed, receivedState;
     private readonly Action<bool> changed;
     private readonly bool chat;
     internal bool Passive { get; private set; }
@@ -57,7 +57,7 @@ internal sealed class GnomeFullscreen : IDisposable
             if (!chat && !active) { layer.Dispose(); return null; }
             host.Closed += layer.Closed;
             if (!chat) WaylandProperties.SetAppId(host,"org.flypin.selector");
-            layer.Passive=active;
+            if (!layer.receivedState) layer.Passive=active;
             return layer;
         }
         catch (Exception) { layer?.Dispose(); return null; }
@@ -68,6 +68,7 @@ internal sealed class GnomeFullscreen : IDisposable
         if (disposed) return;
         if (code<=1)
         {
+            receivedState=true;
             bool next=code==1;
             if (Passive==next) return;
             Passive=next;

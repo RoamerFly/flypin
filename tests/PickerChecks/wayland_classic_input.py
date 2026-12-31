@@ -237,8 +237,10 @@ def seat(name, out):
     if backend=="gnome":
         import wayland_gnome_input as gnome
         env = gnome.profile(host,out,resident=name in RESIDENT_SCENARIOS)
-        command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60","--wayland",
-                   "--no-x11","--wayland-display="+socket]
+        command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60"]
+        options = sp.check_output(["gnome-shell","--help-all"],env=env,text=True,timeout=4)
+        command.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
+        command.append("--wayland-display="+socket)
     elif backend=="mutter":
         command = ["mutter","--nested","--wayland","--no-x11","--sm-disable","--wayland-display="+socket]
         # Standalone Mutter on an Xvfb output, without GNOME Shell or Xwayland.
