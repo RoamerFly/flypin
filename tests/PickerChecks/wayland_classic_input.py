@@ -1578,6 +1578,14 @@ def exercise(name, out, host, win):
 
     cast = []
     try:
+        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
+            # GNOME 50 may leave a newly mapped private client inactive.
+            # Establish a real foreground document before launching FlyPin.
+            wait(lambda:origin.get_mapped() and panel.get_allocated_width()>800,"source mapped")
+            settle(.6)
+            if not origin.is_active():
+                xd("mousemove",722,540,"sleep",.15,"click",1)
+                settle(.35)
         wait(origin.is_active,"GTK focus before startup")
         if handoff:
             import wayland_resident_input as resident_input
