@@ -17,7 +17,7 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
@@ -91,7 +91,8 @@ public partial class SaveWindow
         done.Click+=(_,_)=>clicks++;
         void Publish(string stage)
         {
-            if (Bar()!=bar || !app.Windows.Where(w=>w.IsVisible).SequenceEqual([bar]) || !done.IsEffectivelyEnabled ||
+            if ((stage=="stopped" ? bar.Title!="FlyPin · 长截图已停止" : Bar()!=bar) ||
+                !app.Windows.Where(w=>w.IsVisible).SequenceEqual([bar]) || !done.IsEffectivelyEnabled ||
                 clicks+wheels!=0 || bar.ClientSize.Width!=694 || bar.GetVisualDescendants().OfType<CheckBox>()
                 .Single(c=>c.Name=="auto").IsEffectivelyEnabled) throw new IOException("Invalid mask toolbar "+bar.Title);
             using var surface=new RenderTargetBitmap(PixelSize.FromSize(bar.ClientSize,1),new Vector(96,96));
@@ -101,11 +102,22 @@ public partial class SaveWindow
             File.WriteAllText(stage,$"{at.X} {at.Y}");
         }
         Publish("ready");
-        await Wait(()=>dimensions.Text=="320 × 248");
-        Publish("appended");
+        bool detach=app.Args[0]=="detach";
+        if (detach)
+        {
+            await Wait(()=>bar.Title=="FlyPin · 长截图已停止");
+            if (dimensions.Text!="320 × 200" || capture.IsCompleted)
+                throw new IOException("Lost the retained image on detachment");
+            Publish("stopped");
+        }
+        else
+        {
+            await Wait(()=>dimensions.Text=="320 × 248");
+            Publish("appended");
+        }
         await capture.WaitAsync(token);
         if (clicks!=1 || wheels!=0 || selections!=1 || scrollController!=null || bar.IsVisible ||
-            app.Windows.Contains(bar) || !IsVisible || source is not {Width:320,Height:248})
+            app.Windows.Contains(bar) || !IsVisible || source is not {Width:320} || source.Height!=(detach ? 200 : 248))
             throw new IOException("Failed to release monitor and toolbar");
         using var result=source.Encode(SKEncodedImageFormat.Png,100);
         File.WriteAllBytes("result.png",result.ToArray());

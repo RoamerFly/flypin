@@ -26,6 +26,7 @@ internal sealed class ScrollMask : IDisposable
     private readonly Window bar;
     private readonly PixelRect screen, region;
     private uint version;
+    private bool closed;
     private const string Failure = "无法确认长图遮罩位置。请检查 GNOME 扩展与屏幕布局，并留出工具栏的位置。";
 
     internal ScrollMask(Window bar,PixelRect screen,PixelRect region)
@@ -109,5 +110,10 @@ internal sealed class ScrollMask : IDisposable
         finally { frame?.Dispose(); }
     }
 
-    public void Dispose()=>bus.Dispose();
+    public void Dispose()
+    {
+        if (closed) return;
+        closed=true;
+        bus.Dispose();
+    }
 }

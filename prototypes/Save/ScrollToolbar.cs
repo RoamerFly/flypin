@@ -311,6 +311,14 @@ internal static class ScrollToolbar
             if (reviewing || stop.IsCancellationRequested) return;
             reviewing = true;
             capture.Cancel();
+            if (mask!=null)
+            {
+                // The user may keep the last image open for review.
+                // End the whole-monitor grant now. The enclosing await
+                // using joins this same idempotent disposal on exit.
+                mask.Dispose();
+                _=cast!.DisposeAsync().AsTask();
+            }
             StopAuto();
             take = false;
             if (requested is ScrollAction.Restart or ScrollAction.ChangeAxis) previewRequested = false;

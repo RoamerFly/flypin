@@ -594,7 +594,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber gnome-shell gnome-session-bin gnome-settings-daemon
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/scroll-mask" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandScrollMask.targets"
           failed=0
-          for scenario in mask unknown; do
+          for scenario in mask unknown detach; do
             /usr/bin/python3 -Bu tests/PickerChecks/wayland_scroll_mask.py "$PWD/artifacts/scroll-mask/bin/FlyPin.Save/release" "$scenario" || failed=1
           done
           exit "$failed"

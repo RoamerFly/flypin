@@ -17,7 +17,7 @@ from wayland_reuse_input import Source
 
 
 def supervise(binary,mode):
-    out=Path.cwd()/"artifacts/parity/wayland-input"/("scroll-mask" if mode=="mask" else "scroll-mask-unknown")
+    out=Path.cwd()/"artifacts/parity/wayland-input"/("scroll-mask" if mode=="mask" else "scroll-mask-"+mode)
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="flypin-weston-",dir=os.environ["RUNNER_TEMP"]) as temp:
         app=Path(temp)/"FlyPin"
@@ -151,7 +151,7 @@ def run(stack,out,mode):
     source=Source(first)
     node=stream(stack,out,wait,settle,source)
     os.environ.update(FLYPIN_WAYLAND_MONITOR="1",FLYPIN_WAYLAND_SCROLL_MASK="1")
-    if mode=="mask":
+    if mode!="unknown":
         os.environ["FLYPIN_WAYLAND_MONITOR_INK"]="1"
     bind_cast(bus,"/org/freedesktop/portal/desktop",calls,node)
     Path("crop").write_text(f"{x+24} {y+48}")
@@ -178,10 +178,18 @@ def run(stack,out,mode):
         return worst
     def toolbar(stage,offset):
         wait(Path(stage).is_file,stage,17)
-        assert calls==expected and active_links(node)==1,calls
+        stopped=stage=="stopped"
+        if stopped:
+            wait(lambda:calls==expected+["Close"] and active_links(node)==0,"release before user completion",6)
+        else:
+            assert calls==expected and active_links(node)==1,calls
         settle(.85)
         image=snap(stage)
-        worst=check_image(image,offset)
+        if stopped:
+            assert image.crop(rect).tobytes()==page.crop((0,0,400,500)).tobytes(),"shade survived disable"
+            worst=[]
+        else:
+            worst=check_image(image,offset)
         with Image.open(stage+".png") as img:
             sample=np.array(img.convert("RGB"))[:44]
         scene=np.asarray(image)
@@ -197,6 +205,28 @@ def run(stack,out,mode):
         print(stage,"bar",bx,by,"match",peak,agreement,"RGB errors",worst)
         return bx+dx,by+dy
     toolbar("ready",0)
+    if mode=="detach":
+        # The test compositor alone owns this private session bus and
+        # in-memory settings profile. Never change a host extension.
+        assert os.environ["GSETTINGS_BACKEND"]=="memory" and gnome.poll() is None
+        assert bus.call_sync(name,"/org/freedesktop/DBus",name,"GetConnectionUnixProcessID",
+            GLib.Variant("(s)",("org.gnome.Shell",)),None,Gio.DBusCallFlags.NONE,2500,None).unpack()==(gnome.pid,)
+        assert bus.call_sync("org.gnome.Shell","/org/gnome/Shell","org.gnome.Shell.Extensions",
+            "DisableExtension",GLib.Variant("(s)",("pin-above@flypin",)),None,
+            Gio.DBusCallFlags.NONE,3500,None).unpack()==(True,)
+        dx,dy=toolbar("stopped",0)
+        source.update(Image.new("RGB",(1600,1000),"red"))
+        settle(.43)
+        assert active_links(node)==0 and app.poll() is None and not Path("result.png").exists()
+        shell.drive("mousemove",dx,dy,"sleep",.13,"click",1)
+        wait(lambda:app.poll() is not None,"Done after disable",16)
+        assert app.returncode==0 and calls==expected+["Close"] and active_links(node)==0,(app.returncode,calls)
+        with Image.open(shutil.copy2("result.png",out/"result.png")) as result:
+            assert result.size==(320,200)
+            assert result.convert("RGBA").tobytes()==page.crop((24,48,344,248)).convert("RGBA").tobytes()
+        print("::notice title=Wayland F06-03 detach::Isolated extension disabled. Mask gone, links 1/0/0 "
+              "before Done, late red source disconnected. All retained 64000 pixels exact.")
+        return
     shell.drive("mousemove",x+120,y+118,"sleep",.13,"click",1)
     wait(lambda:bool(clicks),"actual GTK click")
     assert clicks==[(120,118,1)],clicks
@@ -229,13 +259,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown")
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach")
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown")
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach")
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""
