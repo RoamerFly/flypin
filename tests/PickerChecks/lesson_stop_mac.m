@@ -105,7 +105,9 @@ int main(int argc,char **argv) {
         AXUIElementSetMessagingTimeout(app,.7);
         NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:6];
         for (;;) {
-            id focused=attr(app,kAXFocusedWindowAttribute);
+            CFTypeRef value=NULL;
+            AXError focusedResult=AXUIElementCopyAttributeValue(app,kAXFocusedWindowAttribute,&value);
+            id focused=value ? CFBridgingRelease(value) : nil;
             AXUIElementRef window=(__bridge AXUIElementRef)focused;
             NSMutableArray *hits=[NSMutableArray array];
             visited=buttons=0;
@@ -115,6 +117,13 @@ int main(int argc,char **argv) {
             if (hits.count || limit.timeIntervalSinceNow<=0) {
                 fprintf(stderr,"AX tagged=%d nodes=%d buttons=%d matches=%ld foreground=%s\n",
                     active,visited,buttons,(long)hits.count,active ? "lesson":"other");
+                if (intel) {
+                    NSString *title=focused ? attr(window,kAXTitleAttribute) : nil;
+                    fprintf(stderr,"AX state front=%d focusedResult=%d owned=%d windows=%lu title=%s\n",
+                        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid,
+                        focusedResult,own(window),(unsigned long)[attr(app,kAXWindowsAttribute) count],
+                        [title containsString:tag]?"lesson":[title containsString:@"网页录课"]?"recorder":"other");
+                }
                 if (intel)
                     fprintf(stderr,"AX buttons %s enabled/visible/press: %s\n",name.UTF8String,
                             [labels componentsJoinedByString:@","].UTF8String);

@@ -167,7 +167,7 @@ def stop_from_chrome(ctx,tag,source,page,fixture,control,pid=None):
     (output/"browser-control.txt").write_text(done.stdout,encoding="utf-8")
     if intel_stop:
         for line in done.stdout.splitlines():
-            if line.startswith("AX buttons "):
+            if line.startswith(("AX buttons ","AX state ")):
                 print("::notice title=Intel native controls::"+line.replace("%","%25")[:840],flush=True)
     if done.returncode!=0:
         raise RuntimeError(f"Native control exit {done.returncode}: {done.stdout[:210]} / {done.stdout[-145:]}")
@@ -384,6 +384,9 @@ def run(work=None):
                 # Playwright suppresses infobars on Chrome for Testing.
                 # Keep all other defaults, including the automation markers.
                 options["ignore_default_args"]=["--disable-infobars"]
+                # Only inspect native browser chrome. The helper never enters
+                # a web area and does not need a renderer accessibility tree.
+                backend.remove("--force-renderer-accessibility")
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
         checkpoint("launch headed browser")
         browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
