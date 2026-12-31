@@ -170,6 +170,26 @@ def stop_from_chrome(ctx,tag,source,page,fixture,control,pid=None):
             if line.startswith(("AX buttons ","AX state ")):
                 print("::notice title=Intel native controls::"+line.replace("%","%25")[:840],flush=True)
     if done.returncode!=0:
+        if intel_stop and "focusedResult=-25204" in done.stdout:
+            # Sample only this disposable browser. Keep a few main-thread
+            # symbol names and discard the raw report with the private temp dir.
+            try:
+                report=Path(command[0]).parent/"browser-main-thread.txt"
+                if report.parent.parent!=Path(os.environ["RUNNER_TEMP"]):
+                    raise ValueError("Unexpected helper directory")
+                subprocess.run(["/usr/bin/sample",str(pid),"1","20","-file",str(report)],
+                               timeout=10,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                import re
+                symbols=[]
+                for line in report.read_text(errors="replace").split("Call graph:",1)[1].splitlines():
+                    if "Thread_" in line and symbols:
+                        break
+                    frame=re.search(r"\d+ +([-+\w :.\[\]<>_]+) \(in ([^()]+)\)",line)
+                    if frame and not frame[1].startswith("0x"):
+                        symbols.append(frame[1].strip()[:85])
+                print("::notice title=Intel browser main thread::"+" / ".join(symbols[-12:])[:810],flush=True)
+            except Exception as probe:
+                print("::notice title=Intel browser main thread::"+type(probe).__name__,flush=True)
         raise RuntimeError(f"Native control exit {done.returncode}: {done.stdout[:210]} / {done.stdout[-145:]}")
     check(True,done.stdout.strip())
 
@@ -387,6 +407,7 @@ def run(work=None):
                 # Only inspect native browser chrome. The helper never enters
                 # a web area and does not need a renderer accessibility tree.
                 backend.remove("--force-renderer-accessibility")
+                backend.append("--use-angle=swiftshader")
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
         checkpoint("launch headed browser")
         browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
