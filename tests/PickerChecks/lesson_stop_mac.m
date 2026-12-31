@@ -2,9 +2,11 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <unistd.h>
+#include <string.h>
 
 static pid_t pid;
 static NSString *tag;
+static BOOL recorder;
 static int visited,buttons;
 
 static void requireLesson(BOOL ok,NSString *message) {
@@ -23,9 +25,10 @@ static BOOL own(AXUIElementRef element) {
 }
 
 static BOOL tagged(AXUIElementRef window) {
-    return own(window) && [attr(window,kAXRoleAttribute) isEqual:@"AXWindow"] &&
-        [attr(window,kAXTitleAttribute) containsString:tag] &&
-        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid;
+    if (!own(window) || ![attr(window,kAXRoleAttribute) isEqual:@"AXWindow"] ||
+        NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) return NO;
+    NSString *title=attr(window,kAXTitleAttribute);
+    return [title containsString:tag] || (recorder && [title containsString:@"录制中 · 网页录课 · FlyPin"]);
 }
 
 static BOOL stopButton(AXUIElementRef item) {
@@ -53,7 +56,8 @@ static void collect(AXUIElementRef item,NSMutableArray *hits,int depth) {
 int main(int argc,char **argv) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
-        requireLesson(argc==3 && geteuid()!=0 && [env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] &&
+        recorder=argc==4 && !strcmp(argv[3],"--recorder") && [env[@"RID"] isEqual:@"osx-x64"];
+        requireLesson((argc==3 || recorder) && geteuid()!=0 && [env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] &&
             [env[@"GITHUB_ACTIONS"] isEqual:@"true"] && [env[@"FLYPIN_BUILD_ONLY"] isEqual:@"1"] &&
             AXIsProcessTrusted(),@"isolated hosted Mac with existing accessibility access required");
         pid=atoi(argv[1]);
@@ -76,8 +80,9 @@ int main(int argc,char **argv) {
             BOOL active=tagged(window);
             if (active) collect(window,hits,0);
             if (hits.count || limit.timeIntervalSinceNow<=0) {
-                fprintf(stderr,"AX tagged=%d nodes=%d buttons=%d matches=%ld\n",
-                    active,visited,buttons,(long)hits.count);
+                fprintf(stderr,"AX tagged=%d nodes=%d buttons=%d matches=%ld foreground=%s\n",
+                    active,visited,buttons,(long)hits.count,active ?
+                    ([attr(window,kAXTitleAttribute) containsString:tag] ? "lesson":"recorder") : "other");
                 requireLesson(hits.count==1,@"missing unique Stop sharing");
                 AXUIElementRef item=(__bridge AXUIElementRef)hits[0];
                 id again=attr(app,kAXFocusedWindowAttribute);

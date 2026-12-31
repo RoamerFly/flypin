@@ -131,26 +131,69 @@ def native_control(work):
     return ["/usr/bin/python3","-IBu",str(Path(__file__).resolve().with_name("lesson_stop_atspi.py"))],env
 
 
-def stop_from_chrome(ctx,tag,source,page,fixture,control):
-    command,env=control
-    checkpoint("confirm foreground tab")
-    if (source.title()!=tag or source.url!=fixture.as_uri() or page.url!=recorder.as_uri() or
-            len(ctx.pages)!=2 or not source.evaluate("()=>document.visibilityState==='visible'")):
-        raise RuntimeError("Expected only the recorder and foreground lesson")
+def browser_pid(ctx):
     checkpoint("read browser PID")
     session=ctx.browser.new_browser_cdp_session()
     try:
         pid,=[int(p["id"]) for p in session.send("SystemInfo.getProcessInfo")["processInfo"] if p["type"]=="browser"]
     finally:
         session.detach()
+    return pid
+
+
+def stop_from_chrome(ctx,tag,source,page,fixture,control,pid=None):
+    command,env=control
+    checkpoint("confirm lesson and recorder tabs")
+    if source.url!=fixture.as_uri() or page.url!=recorder.as_uri() or len(ctx.pages)!=2:
+        raise RuntimeError("Expected only the recorder and the lesson")
+    if intel_stop:
+        # The capturer has its own Stop sharing infobar. Bind the exact
+        # browser process to the nonce without waking the captured page.
+        args=subprocess.check_output(["/bin/ps","-ww","-p",str(pid),"-o","command="],text=True,timeout=3).split()
+        if "--auto-select-tab-capture-source-by-title="+tag not in args or source.is_closed():
+            raise RuntimeError("Unrelated or closed lesson")
+        command=[*command,str(pid),tag,"--recorder"]
+    else:
+        if source.title()!=tag or not source.evaluate("()=>document.visibilityState==='visible'"):
+            raise RuntimeError("Expected foreground lesson")
+        pid=browser_pid(ctx)
+        command=[*command,str(pid),tag]
     check(pid>1, "Looking for the native Stop sharing control of the tagged browser")
     checkpoint("native browser control")
-    done=subprocess.run([*command,str(pid),tag],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+    done=subprocess.run(command,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                         text=True,timeout=14)
     (output/"browser-control.txt").write_text(done.stdout,encoding="utf-8")
     if done.returncode!=0:
         raise RuntimeError(f"Native control exit {done.returncode}: {done.stdout[:210]} / {done.stdout[-145:]}")
     check(True,done.stdout.strip())
+
+
+def observe_intel(page,states):
+    # Read state transitions in the recorder's own event loop. No CDP
+    # polling of a background renderer is needed during the share.
+    prefix="FlyPin-test-state "
+    def note(message):
+        if message.text.startswith(prefix):
+            states.append(json.loads(message.text[len(prefix):]))
+            (output/"states.json").write_text(json.dumps(states,ensure_ascii=False),encoding="utf8")
+    page.on("console",note)
+    return page.evaluate_handle("""()=>{
+        const $=id=>document.getElementById(id), result={events:[],stops:0};
+        $('stop').addEventListener('click',()=>result.stops++);
+        const update=()=>{
+            const state=document.body.dataset.state, t=$('preview').srcObject?.getVideoTracks()[0];
+            const entry={state,status:$('status').textContent,hint:$('hint').textContent};
+            if(state==='recording' && t) {
+                entry.kind=t.getSettings().displaySurface;
+                entry.live=t.readyState;
+                entry.audio=$('preview').srcObject.getAudioTracks().length;
+                t.addEventListener('ended',e=>result.events.push([e.isTrusted,t.readyState]));
+            }
+            console.log('FlyPin-test-state '+JSON.stringify(entry));
+        };
+        new MutationObserver(update).observe(document.body,{attributes:true,attributeFilter:['data-state']});
+        return result;
+    }""")
 
 
 def ended(ctx, tag, from_browser=False, control=None):
@@ -160,17 +203,36 @@ def ended(ctx, tag, from_browser=False, control=None):
         <body style="margin:0;height:100vh;background:linear-gradient(#cf3030,#cf3030) top left/50% 50% no-repeat,linear-gradient(#168453,#168453) top right/50% 50% no-repeat,linear-gradient(#3333dc,#3333dc) bottom left/50% 50% no-repeat,#eacc32;color:white;font:32px Arial">FlyPin lesson test <span></span>
         <script>setInterval(()=>document.querySelector('span').textContent=performance.now().toFixed(),80)</script>""")
     source.goto(fixture.as_uri())
+    if intel_stop and source.title()!=tag:
+        raise RuntimeError("Unexpected lesson title")
     page = ctx.new_page()
     page.goto(recorder.as_uri())
+    states=[]
     try:
         check(not page.locator("#mic").is_checked() and not page.locator("#audio").is_checked(),
               "No microphone or system audio requested")
-        page.locator("#start").click()
-        page.locator('body[data-state="recording"]').wait_for()
-        check(page.locator("#preview").evaluate(
-            "v=>v.srcObject.getVideoTracks()[0].getSettings().displaySurface") == "browser",
-              "Sharing only the fixture tab")
-        if control:
+        if intel_stop:
+            pid=browser_pid(ctx)
+            checkpoint("attach recorder state and ended observers")
+            observed=observe_intel(page,states)
+            checkpoint("wait up to 25s for actual recording")
+            with page.expect_event("console",predicate=lambda m:m.text.startswith("FlyPin-test-state ") and
+                    json.loads(m.text.split(" ",1)[1]).get("state") in ("recording","idle"),timeout=25000) as started:
+                page.locator("#start").click()
+            current=json.loads(started.value.text.split(" ",1)[1])
+            check(current.get("kind")=="browser" and current.get("live")=="live" and current.get("audio")==0,
+                  "Sharing only the fixture tab "+str(current))
+            checkpoint("wait for video samples with no foreground switch")
+            page.wait_for_timeout(1700)
+            check(states[-1].get("state")=="recording","Live lesson video before native action")
+            stop_from_chrome(ctx,tag,source,page,fixture,control,pid)
+        else:
+            page.locator("#start").click()
+            page.locator('body[data-state="recording"]').wait_for()
+            check(page.locator("#preview").evaluate(
+                "v=>v.srcObject.getVideoTracks()[0].getSettings().displaySurface") == "browser",
+                  "Sharing only the fixture tab")
+        if control and not intel_stop:
             # Observe a genuine browser-ended event. No substituted media,
             # page Stop, stream manipulation or scripted event dispatch.
             checkpoint("attach ended observer")
@@ -181,27 +243,21 @@ def ended(ctx, tag, from_browser=False, control=None):
                 document.querySelector('#stop').addEventListener('click',()=>result.stops++);
                 return result;
             }""")
-        checkpoint("inspect lesson tab visibility")
-        if not intel_stop or not source.evaluate("()=>document.visibilityState==='visible'"):
-            checkpoint("activate lesson tab")
+        if not intel_stop:
             source.bring_to_front()
-        checkpoint("wait for video samples")
-        source.wait_for_timeout(1700)
-        if control:
-            checkpoint("read live track")
-            # The preview already belongs to the known recorder. Inspect its
-            # track without another locator wait on the now-background tab.
-            live=(page.evaluate("()=>document.querySelector('#preview').srcObject.getVideoTracks()[0].readyState==='live'")
-                  if intel_stop else page.locator("#preview").evaluate(
-                      "v=>v.srcObject.getVideoTracks()[0].readyState==='live'"))
-            check(live,"Live lesson video before native action")
-            stop_from_chrome(ctx,tag,source,page,fixture,control)
-        elif from_browser:
-            stop_from_edge(source, tag)
-        else:
-            source.close()
-        checkpoint("return to recorder")
-        page.bring_to_front()
+            source.wait_for_timeout(1700)
+            if control:
+                check(page.locator("#preview").evaluate("v=>v.srcObject.getVideoTracks()[0].readyState==='live'"),
+                      "Live lesson video before native action")
+                stop_from_chrome(ctx,tag,source,page,fixture,control)
+            elif from_browser:
+                stop_from_edge(source, tag)
+            else:
+                source.close()
+            page.bring_to_front()
+        elif "foreground=lesson" in (output/"browser-control.txt").read_text():
+            checkpoint("return from automatically activated lesson")
+            page.bring_to_front()
         checkpoint("complete recording")
         page.locator('body[data-state="done"]').wait_for()
         check(page.locator("#status").inner_text() == "录制完成"
@@ -282,7 +338,8 @@ def ended(ctx, tag, from_browser=False, control=None):
     finally:
         if intel_stop and sys.exc_info()[1] is not None:
             error=str(sys.exc_info()[1]).replace("%","%25").replace("\n"," ")[:300]
-            print("::error title=Intel recorder::"+error,flush=True)
+            status=json.dumps(states[-1:] or ["no status received"],ensure_ascii=False).replace("%","%25")
+            print("::error title=Intel recorder::Last page state "+status[:310]+" "+error,flush=True)
         if not page.is_closed() and (not intel_stop or sys.exc_info()[1] is None):
             checkpoint("save recorder state")
             (output / "state.json").write_text(json.dumps(page.evaluate("""()=>({
@@ -317,20 +374,15 @@ def run(work=None):
                         "--host-resolver-rules=MAP * ~NOTFOUND","--proxy-server=http://offline.invalid:1",
                         "--disable-sync","--disable-extensions"]
             options=dict(env=control[1],downloads_path=work/"downloads")
-            if intel_stop:
-                # Keep the real headed tab and its native sharing infobar.
-                # Avoid the hosted Intel GPU path while switching capture tabs.
-                backend += ["--disable-gpu","--disable-accelerated-video-encode",
-                            "--disable-accelerated-video-decode"]
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
-        checkpoint("launch headed browser with software rendering")
+        checkpoint("launch headed browser")
         browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
             "--auto-select-tab-capture-source-by-title=" + tag, "--disable-background-networking",
             "--window-position=0,0", "--window-size=1200,850", "--use-fake-device-for-media-stream"])
         check(True, channel + " " + browser.version)
         checkpoint("open local lesson and begin capture")
         ctx = browser.new_context(accept_downloads=True)
-        ctx.set_default_timeout(8000)
+        ctx.set_default_timeout(25000 if intel_stop else 8000)
         ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("file:", "blob:")) else r.abort())
         errors = []
         ctx.on("weberror", lambda e: errors.append(str(e.error)))
