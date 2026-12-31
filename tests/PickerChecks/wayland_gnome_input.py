@@ -18,6 +18,19 @@ def profile(host, out, resident=False):
     adapter = Path(__file__).resolve().parents[2]/"prototypes/Save/wayland/pin-above@flypin"
     if not resident:
         shutil.copytree(adapter,extensions/adapter.name)
+    if host.get("FLYPIN_CHECK_PASSIVE")=="1":
+        # Only the test copy logs these booleans. No window contents or keys.
+        module = extensions/adapter.name/"fullscreen.js"
+        source = module.read_text()
+        for marker,detail in [
+            ("this.window = w;", "'matched chat='+this.chat"),
+            ("w.set_type(Meta.WindowType.DOCK);", "'apply chat='+this.chat+' bindings='+this.keys.size"),
+            ("this.pending = null;\n            this.signal(0);", "'lost startup target chat='+this.chat"),
+            ("this.source = null;", "'restore chat='+this.chat"),
+        ]:
+            assert source.count(marker)==1,marker
+            source=source.replace(marker, "console.log('FlyPin trace '+("+detail+")); "+marker)
+        module.write_text(source)
     observer = extensions/"capture-observer@flypin"
     observer.mkdir()
     (observer/"metadata.json").write_text('{"uuid":"capture-observer@flypin","name":"Capture observer",'
@@ -101,5 +114,5 @@ def report(out, name):
     history = desktop.read_text().splitlines() if desktop.is_file() else []
     log = (out/"gnome.log").read_text(errors="replace").splitlines()
     errors = [s for s in log if "flypin" in s.lower() or "JS ERROR" in s or "Unknown option" in s]
-    detail = " / ".join(history[-7:])[-580:]+" / "+" / ".join((errors or ([] if history else log))[-4:])[-330:]
+    detail = " / ".join(history[-7:])[-580:]+" / "+" / ".join((errors or ([] if history else log))[-9:])[-720:]
     print(f"::notice title=wayland {name} GNOME::{detail}")

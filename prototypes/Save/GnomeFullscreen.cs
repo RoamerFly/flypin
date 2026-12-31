@@ -56,7 +56,6 @@ internal sealed class GnomeFullscreen : IDisposable
                 static (m,_)=>m.GetBodyReader().ReadBool()).WaitAsync(deadline.Token);
             if (!chat && !active) { layer.Dispose(); return null; }
             host.Closed += layer.Closed;
-            if (!chat) WaylandProperties.SetAppId(host,"org.flypin.selector");
             if (!layer.receivedState) layer.Passive=active;
             return layer;
         }

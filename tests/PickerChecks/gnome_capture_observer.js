@@ -74,7 +74,8 @@ export default class CaptureObserver extends Extension {
             if (GLib.getenv('FLYPIN_CHECK_PASSIVE') === '1') {
                 state += ' mode=' + Main.actionMode + ' overview=' + Main.overview.visible;
                 if (chat) state += ' chatRole=' + chat.get_window_type();
-                if (picker) state += ' pickerRole=' + picker.get_window_type() + ' above=' + picker.is_above();
+                if (picker) state += ' pickerRole=' + picker.get_window_type() + ' above=' + picker.is_above() +
+                    ' appId=' + (picker.get_wm_class() === 'org.flypin.selector') + ' full=' + picker.is_fullscreen();
             }
             if (picker) state += ' selector';
             if (inline) {

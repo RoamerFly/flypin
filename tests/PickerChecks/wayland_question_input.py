@@ -188,6 +188,8 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
             return
         expected = ("focus=page page="+("full" if full else "normal")+
                     " id=true above=true top=true overlap=true")
+        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1" and full:
+            expected += " mode=1 overview=false chatRole=2"
         state = out/"shell-state.txt"
         wait(lambda:state.is_file() and state.read_text().splitlines()[-1:]==[expected],
              "native GNOME question layer over active page")

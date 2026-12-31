@@ -726,6 +726,7 @@ internal sealed partial class RegionPicker : Decorator
             // leaving fullscreen, keeping the capture task alive behind it.
             WindowState = manual ? WindowState.Normal : WindowState.FullScreen
         };
+        if (PinInput.IsGnomeWayland(host)) WaylandProperties.SetAppId(host,"org.flypin.selector");
         // Some X11 sessions have no window manager to honor the fullscreen hint.
         if (manual || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
         {
