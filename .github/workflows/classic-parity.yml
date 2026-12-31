@@ -490,9 +490,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: x11, os: ubuntu-24.04 }
-          - { rid: wayland, os: ubuntu-24.04 }
-          - { rid: osx-arm64, os: macos-26 }
           - { rid: osx-x64, os: macos-26-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 9

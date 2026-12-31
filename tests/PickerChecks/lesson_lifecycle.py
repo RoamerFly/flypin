@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import signal
 import subprocess
 from pathlib import Path
 import sys
@@ -14,6 +15,19 @@ import traceback
 import uuid
 
 from playwright.sync_api import sync_playwright
+
+
+def checkpoint(label):
+    if not intel_stop:
+        return
+    # A stalled browser command may prevent Playwright's cleanup and the
+    # outer error handler from running. Record the operation *before* it.
+    with (output / "stages.txt").open("a",encoding="utf-8") as f:
+        print(label,file=f)
+    def stalled(*_):
+        print("::warning title=F09-02 Intel::Still waiting after 18s at "+label,flush=True)
+    signal.signal(signal.SIGALRM,stalled)
+    signal.alarm(18)
 
 
 def require_isolation():
@@ -36,7 +50,10 @@ def check(condition, message):
     with (output / "checks.txt").open("a", encoding="utf8") as log:
         print(message, file=log)
     print(message, flush=True)
-    if cases==["browser-stop"]:
+    # Keep the public step annotations within GitHub's first ten notices.
+    if cases==["browser-stop"] and (not intel_stop or message.startswith((
+            "chrome ","chromium ","Sharing only","AX tagged","Native ended","Lesson quadrants",
+            "Browser download event","Downloaded WebM","Same lesson still open"))):
         detail = message.replace("%","%25").replace("\n"," ").replace("\r"," ")[:350]
         print("::notice title=F09-02 "+output.parent.name+"::"+detail,flush=True)
     if os.getenv("FLYPIN_LESSON_HEADLESS")=="1" and os.getenv("GITHUB_ACTIONS")=="true":
@@ -116,15 +133,18 @@ def native_control(work):
 
 def stop_from_chrome(ctx,tag,source,page,fixture,control):
     command,env=control
+    checkpoint("confirm foreground tab")
     if (source.title()!=tag or source.url!=fixture.as_uri() or page.url!=recorder.as_uri() or
             len(ctx.pages)!=2 or not source.evaluate("()=>document.visibilityState==='visible'")):
         raise RuntimeError("Expected only the recorder and foreground lesson")
+    checkpoint("read browser PID")
     session=ctx.browser.new_browser_cdp_session()
     try:
         pid,=[int(p["id"]) for p in session.send("SystemInfo.getProcessInfo")["processInfo"] if p["type"]=="browser"]
     finally:
         session.detach()
     check(pid>1, "Looking for the native Stop sharing control of the tagged browser")
+    checkpoint("native browser control")
     done=subprocess.run([*command,str(pid),tag],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                         text=True,timeout=14)
     (output/"browser-control.txt").write_text(done.stdout,encoding="utf-8")
@@ -153,6 +173,7 @@ def ended(ctx, tag, from_browser=False, control=None):
         if control:
             # Observe a genuine browser-ended event. No substituted media,
             # page Stop, stream manipulation or scripted event dispatch.
+            checkpoint("attach ended observer")
             observed=page.locator("#preview").evaluate_handle("""v=>{
                 const t=v.srcObject.getVideoTracks()[0], result={events:[],stops:0};
                 if(t.readyState!=='live'||v.srcObject.getAudioTracks().length)throw Error('Unexpected tracks');
@@ -160,17 +181,28 @@ def ended(ctx, tag, from_browser=False, control=None):
                 document.querySelector('#stop').addEventListener('click',()=>result.stops++);
                 return result;
             }""")
-        source.bring_to_front()
+        checkpoint("inspect lesson tab visibility")
+        if not intel_stop or not source.evaluate("()=>document.visibilityState==='visible'"):
+            checkpoint("activate lesson tab")
+            source.bring_to_front()
+        checkpoint("wait for video samples")
         source.wait_for_timeout(1700)
         if control:
-            check(page.locator("#preview").evaluate("v=>v.srcObject.getVideoTracks()[0].readyState==='live'"),
-                  "Live lesson video before native action")
+            checkpoint("read live track")
+            # The preview already belongs to the known recorder. Inspect its
+            # track without another locator wait on the now-background tab.
+            live=(page.evaluate("()=>document.querySelector('#preview').srcObject.getVideoTracks()[0].readyState==='live'")
+                  if intel_stop else page.locator("#preview").evaluate(
+                      "v=>v.srcObject.getVideoTracks()[0].readyState==='live'"))
+            check(live,"Live lesson video before native action")
             stop_from_chrome(ctx,tag,source,page,fixture,control)
         elif from_browser:
             stop_from_edge(source, tag)
         else:
             source.close()
+        checkpoint("return to recorder")
         page.bring_to_front()
+        checkpoint("complete recording")
         page.locator('body[data-state="done"]').wait_for()
         check(page.locator("#status").inner_text() == "录制完成"
               and page.locator("#controls").is_hidden() and page.locator("#save").is_visible(),
@@ -183,6 +215,7 @@ def ended(ctx, tag, from_browser=False, control=None):
             proof=observed.json_value()
             observed.dispose()
             check(proof=={"events":[[True,"ended"]],"stops":0}, "Native ended event, recorder Stop unused "+str(proof))
+        checkpoint("cancel replacement")
         original = page.locator("#save").get_attribute("href")
         confirmations = []
 
@@ -198,6 +231,7 @@ def ended(ctx, tag, from_browser=False, control=None):
               "Cancelling replacement preserves the undownloaded video")
         # A play() promise can stay pending when a browser defers playback.
         # Check the video clock with the same finite timeout as the other UI steps.
+        checkpoint("replay recorder video")
         page.locator("#preview").evaluate("v=>{ v.play().catch(()=>{}); }")
         page.wait_for_function("()=>document.querySelector('#preview').currentTime > 0.18")
         rgb = page.locator("#preview").evaluate("""v=>{
@@ -213,11 +247,13 @@ def ended(ctx, tag, from_browser=False, control=None):
                                   for samples, patch in zip(rgb, patches)), "Lesson quadrants " + str(rgb))
         if control:
             check(True,"Requesting the original WebM download")
+        checkpoint("click Download and await browser event")
         with page.expect_download() as saving:
             page.locator("#save").click()
         target = output / "lesson.webm"
         if control:
             check(saving.value.url==original, "Browser download event for original WebM")
+        checkpoint("save browser download")
         saving.value.save_as(target)
         data = target.read_bytes()
         check(saving.value.suggested_filename.endswith(".webm") and data[:4].hex() == "1a45dfa3"
@@ -225,7 +261,9 @@ def ended(ctx, tag, from_browser=False, control=None):
         if control:
             # Play the bytes saved by the browser in a fresh, offline player.
             # Leave the recorder's restrictive content policy unchanged.
+            checkpoint("open independent playback tab")
             player=ctx.new_page()
+            checkpoint("replay downloaded bytes")
             player.set_content("<video muted playsinline></video>")
             video=player.locator("video")
             video.evaluate("(v,data)=>{v.src='data:video/webm;base64,'+data;v.play().catch(()=>{});}",
@@ -242,7 +280,11 @@ def ended(ctx, tag, from_browser=False, control=None):
             check(not source.is_closed() and source.title()==tag and source.url==fixture.as_uri(),
                   "Same lesson still open after download and replay")
     finally:
-        if not page.is_closed():
+        if intel_stop and sys.exc_info()[1] is not None:
+            error=str(sys.exc_info()[1]).replace("%","%25").replace("\n"," ")[:300]
+            print("::error title=Intel recorder::"+error,flush=True)
+        if not page.is_closed() and (not intel_stop or sys.exc_info()[1] is None):
+            checkpoint("save recorder state")
             (output / "state.json").write_text(json.dumps(page.evaluate("""()=>({
                 state:document.body.dataset.state,status:document.querySelector('#status').textContent,
                 hint:document.querySelector('#hint').textContent})"""), ensure_ascii=False), encoding="utf8")
@@ -275,11 +317,18 @@ def run(work=None):
                         "--host-resolver-rules=MAP * ~NOTFOUND","--proxy-server=http://offline.invalid:1",
                         "--disable-sync","--disable-extensions"]
             options=dict(env=control[1],downloads_path=work/"downloads")
+            if intel_stop:
+                # Keep the real headed tab and its native sharing infobar.
+                # Avoid the hosted Intel GPU path while switching capture tabs.
+                backend += ["--disable-gpu","--disable-accelerated-video-encode",
+                            "--disable-accelerated-video-decode"]
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
+        checkpoint("launch headed browser with software rendering")
         browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
             "--auto-select-tab-capture-source-by-title=" + tag, "--disable-background-networking",
             "--window-position=0,0", "--window-size=1200,850", "--use-fake-device-for-media-stream"])
         check(True, channel + " " + browser.version)
+        checkpoint("open local lesson and begin capture")
         ctx = browser.new_context(accept_downloads=True)
         ctx.set_default_timeout(8000)
         ctx.route("**/*", lambda r: r.continue_() if r.request.url.startswith(("file:", "blob:")) else r.abort())
@@ -299,7 +348,9 @@ def run(work=None):
                     raise ValueError(case)
             check(not errors, "No uncaught page errors " + repr(errors))
         finally:
+            checkpoint("close context")
             ctx.close()
+            checkpoint("close browser")
             browser.close()
     check(True, "PASS")
 
@@ -308,6 +359,7 @@ if __name__ == "__main__":
     recorder = Path(sys.argv[1]).resolve(strict=True)
     output = Path(sys.argv[2]).resolve()
     channel, *cases = sys.argv[3:]
+    intel_stop=cases==["browser-stop"] and sys.platform=="darwin" and platform.machine()=="x86_64"
     if not cases or channel not in {"chrome", "msedge", "chromium"}:
         raise ValueError("Provide browser and pending cases")
     output.mkdir(parents=True)
@@ -322,6 +374,8 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory(prefix="lesson-ui-",dir=os.environ["RUNNER_TEMP"]) as temp:
                 run(Path(temp).resolve())
             faulthandler.cancel_dump_traceback_later()
+            if intel_stop:
+                signal.alarm(0)
         else:
             run()
     except Exception as error:
