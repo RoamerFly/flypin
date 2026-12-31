@@ -36,11 +36,7 @@ def levels(samples,frames,frequencies=(800,1200)):
     return peaks
 
 
-def verify_loss(movie,samples,frames,segments,manual=False,reference=None,quick=False):
-    single=quick or reference is not None
-    assert len(segments)==(1 if single else 2),segments
-    before,after=(segments[0],0) if single else segments
-    assert min(segments)>=12 and frames==before+after,(segments,frames)
+def check_colors(movie,frames,before):
     video=sp.check_output(["ffmpeg","-v","error","-nostdin","-protocol_whitelist","file","-i",movie,
                            "-map","0:v:0","-pix_fmt","rgb24","-f","rawvideo","pipe:1"],timeout=10)
     size=320*128*3
@@ -53,14 +49,25 @@ def verify_loss(movie,samples,frames,segments,manual=False,reference=None,quick=
             g,b=b,g
         peak=max(peak,max(image[::3]),max(g),255-min(b))
         assert peak<=12,("blue/green order or paused frame",i,peak)
+    return peak
+
+
+def bands(samples,hz):
+    wave=[cmath.exp(-1j*math.tau*hz*n/48000) for n in range(3600)]
+    starts=[*range(0,len(samples)-3600,400),len(samples)-3600]
+    return [round(abs(sum(a*b for a,b in zip(wave,samples[s:s+3600])))/1800) for s in starts]
+
+
+def verify_loss(movie,samples,frames,segments,manual=False,reference=None,quick=False):
+    single=quick or reference is not None
+    assert len(segments)==(1 if single else 2),segments
+    before,after=(segments[0],0) if single else segments
+    assert min(segments)>=12 and frames==before+after,(segments,frames)
+    peak=check_colors(movie,frames,before)
     # Cover the entire track, including the cut and both ends. The unavailable
     # source may go quiet before Pause seals it. A default-route tone anywhere
     # is a failure, including during that gap.
-    def bands(hz):
-        wave=[cmath.exp(-1j*math.tau*hz*n/48000) for n in range(3600)]
-        starts=[*range(0,len(samples)-3600,400),len(samples)-3600]
-        return [round(abs(sum(a*b for a,b in zip(wave,samples[s:s+3600])))/1800) for s in starts]
-    unwanted=bands(800)
+    unwanted=bands(samples,800)
     left=levels(samples[:4000*12],12)[1]
     if quick:
         # Only the microphone was removed. Require both components in each
@@ -74,7 +81,7 @@ def verify_loss(movie,samples,frames,segments,manual=False,reference=None,quick=
     if reference is not None:
         # The last frames can fall silent as the writer exits. Require every
         # audible frame in the original to survive the export, including ends.
-        active=bands(1200)[::10][:frames]
+        active=bands(samples,1200)[::10][:frames]
         assert len(active)==frames
         report=(f"{frames} blue frames, all RGB peak {peak}, {len(samples)} samples, "
                 f"800Hz max {max(unwanted)} in {len(unwanted)} windows, "
@@ -98,7 +105,7 @@ def verify_loss(movie,samples,frames,segments,manual=False,reference=None,quick=
     return report
 
 
-def decode(movie,segments=None,manual=False,reference=None,quick=False):
+def decode_samples(movie):
     raw=Path(movie).suffix==".mkv"
     probe=["ffprobe","-v","error"]+(["-count_frames"] if raw else [])
     streams=json.loads(sp.check_output([*probe,"-show_streams","-of","json",movie],
@@ -113,6 +120,11 @@ def decode(movie,segments=None,manual=False,reference=None,quick=False):
                          "-map","0:a:0","-ac","1","-ar","48000","-f","s16le","pipe:1"],timeout=8)
     samples=array.array("h",pcm)
     assert abs(len(samples)-4000*frames)<(1 if raw else 2400),(len(samples),frames)
+    return frames,samples
+
+
+def decode(movie,segments=None,manual=False,reference=None,quick=False):
+    frames,samples=decode_samples(movie)
     if segments:
         return verify_loss(movie,samples,frames,segments,manual,reference,quick)
     peaks=levels(samples,frames)
@@ -471,15 +483,22 @@ def seat(stack,out,loss,x11,output,manual,quick):
 
 def supervise(binary,loss,x11):
     name={"x11-loss":"x11-audio-loss","loss":"audio-loss"}.get(sys.argv[-1],sys.argv[-1]) if loss else "audio-reconnect"
+    isolated(binary,name,__file__,[sys.argv[-1]] if loss else [],x11)
+
+
+def isolated(binary,name,script,args,x11=False):
     out=Path.cwd()/"artifacts/parity/wayland-input"/name
     out.mkdir(parents=True)
-    worker=binary.parent.parent/"FlyPin.Recording/release"
     with tempfile.TemporaryDirectory(prefix="flypin-audio-",dir=os.environ["RUNNER_TEMP"]) as temp:
         app=Path(temp)/"FlyPin"
-        shutil.copytree(binary,app,ignore=shutil.ignore_patterns("env"))
-        shutil.copytree(worker,app/"env/recorder")
-        (app/"env/bin").mkdir()
-        shutil.copy2(shutil.which("ffmpeg"),app/"env/bin/ffmpeg")
+        if binary is None:
+            app.mkdir()
+        else:
+            worker=binary.parent.parent/"FlyPin.Recording/release"
+            shutil.copytree(binary,app,ignore=shutil.ignore_patterns("env"))
+            shutil.copytree(worker,app/"env/recorder")
+            (app/"env/bin").mkdir()
+            shutil.copy2(shutil.which("ffmpeg"),app/"env/bin/ffmpeg")
         pulse=Path(temp)/"pulse"
         pulse.mkdir(mode=0o700)
         env={k:v for k,v in os.environ.items() if k not in ("DISPLAY","XAUTHORITY","SWAYSOCK") and not
@@ -488,15 +507,13 @@ def supervise(binary,loss,x11):
                    XDG_CACHE_HOME=temp+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-audio",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),PULSE_STATE_PATH=str(pulse),
                    PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
-        command=["dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",out]
+        command=["dbus-run-session","--",sys.executable,"-Bu",Path(script).resolve(),"--seat",out,*args]
         if x11:
             env.pop("WAYLAND_DISPLAY")
             env["XDG_SESSION_TYPE"]="x11"
             auth=Path(temp)/"x11.auth"
             auth.touch(mode=0o600,exist_ok=False)
             command=["xvfb-run","-a","-f",auth,"-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",*command]
-        if loss:
-            command.append(sys.argv[-1])
         try:
             sp.run(command,
                    cwd=app,env=env,check=True,timeout=80)

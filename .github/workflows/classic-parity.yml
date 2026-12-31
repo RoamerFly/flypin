@@ -457,6 +457,94 @@ jobs:
           name: classic-gnome-order
           path: artifacts/parity/gnome-order/
           retention-days: 7
+  pipewire-mix:
+    if: contains(github.event.head_commit.message, '[pipewire-mix]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run pipewire-mix in a private session
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends weston dbus-daemon fonts-noto-cjk libxkbcommon0 libgl1-mesa-dri ffmpeg util-linux pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils
+          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandAudioReconnect.targets"
+          /usr/bin/python3 -Bu tests/PickerChecks/pipewire_mix_loss.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-pipewire-mix
+          path: artifacts/parity/wayland-input/
+          retention-days: 7
+  lesson-stop:
+    if: contains(github.event.head_commit.message, '[lesson-stop]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: x11, os: ubuntu-24.04 }
+          - { rid: wayland, os: ubuntu-24.04 }
+          - { rid: osx-arm64, os: macos-26 }
+          - { rid: osx-x64, os: macos-26-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 9
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Stop sharing from the browser while the test document stays open
+        timeout-minutes: 6
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get -o Acquire::Retries=3 update -qq
+            sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xvfb xauth weston dbus-x11 libglib2.0-bin at-spi2-core gir1.2-atspi-2.0 python3-gi libatk-bridge2.0-0t64
+          fi
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: playwright==1.66.0
+          channel=chrome
+          if ! command -v google-chrome && [[ ! -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]]; then
+            python3 -m playwright install chromium --no-shell
+            channel=chromium
+          fi
+          args=(python3 -Bu tests/PickerChecks/lesson_lifecycle.py assets/recorder.html "artifacts/parity/$RID/lesson" "$channel" browser-stop)
+          if [[ "$RID" == x11 ]]; then
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' env XDG_SESSION_TYPE=x11 "${args[@]}"
+          elif [[ "$RID" == wayland ]]; then
+            export XDG_RUNTIME_DIR="$(mktemp -d)" WAYLAND_DISPLAY=flypin-lesson XDG_SESSION_TYPE=wayland
+            unset DISPLAY
+            chmod 700 "$XDG_RUNTIME_DIR"
+            weston --backend=headless-backend.so --socket=flypin-lesson --width=1600 --height=1000 --idle-time=0 --log="$RUNNER_TEMP/weston-lesson.log" &
+            compositor=$!
+            trap "kill $compositor 2>/dev/null || true" EXIT
+            for step in {1..90}; do test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && break; sleep .1; done
+            test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+            dbus-run-session -- "${args[@]}"
+          else
+            [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
+            test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+            "${args[@]}"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: lesson-stop-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/lesson/
+          retention-days: 7
   wayland-input:
     if: contains(github.event.head_commit.message, '[wayland-input]')
     runs-on: ubuntu-24.04

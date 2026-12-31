@@ -1,10 +1,15 @@
 """Exercise real tab capture in a disposable browser on an isolated display."""
+import ast
+import base64
 import ctypes
 import hashlib
 import json
 import os
+import platform
+import subprocess
 from pathlib import Path
 import sys
+import tempfile
 import traceback
 import uuid
 
@@ -31,6 +36,9 @@ def check(condition, message):
     with (output / "checks.txt").open("a", encoding="utf8") as log:
         print(message, file=log)
     print(message, flush=True)
+    if cases==["browser-stop"]:
+        detail = message.replace("%","%25").replace("\n"," ").replace("\r"," ")[:350]
+        print("::notice title=F09-02 "+output.parent.name+"::"+detail,flush=True)
     if os.getenv("FLYPIN_LESSON_HEADLESS")=="1" and os.getenv("GITHUB_ACTIONS")=="true":
         # Show the last completed checkpoint even when the browser hangs during teardown.
         detail = message.replace("%","%25").replace("\n"," ").replace("\r"," ")[:180]
@@ -56,7 +64,76 @@ def deny(ctx):
     parent.close()
 
 
-def ended(ctx, tag):
+def stop_from_edge(source, tag):
+    # Only invoke the browser control associated with this disposable
+    # fixture, never the recorder page or the desktop's sharing controls.
+    require_isolation()
+    helper = Path(__file__).resolve().parents[2] / "artifacts/verification/restore101/lesson-tools/LessonStopWin.exe"
+    if sys.platform != "win32" or channel != "msedge" or not helper.is_file() or source.title() != tag:
+        raise RuntimeError("Expected local Edge lesson on a private desktop")
+    done = subprocess.run([str(helper), tag], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          timeout=9, creationflags=subprocess.CREATE_NO_WINDOW)
+    (output / "edge-control.txt").write_bytes(done.stdout)
+    check(done.returncode == 0, "Invoked Edge Stop sharing via UI Automation, result " + str(done.returncode))
+
+
+def native_control(work):
+    require_isolation()
+    root=Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+    if (not __debug__ or os.getenv("GITHUB_ACTIONS")!="true" or os.geteuid()==0 or
+            channel not in ("chrome","chromium") or os.getenv("FLYPIN_LESSON_HEADLESS")=="1" or
+            recorder!=root/"assets/recorder.html" or output.parent.parent!=root/"artifacts/parity" or
+            output.name!="lesson" or work.parent!=Path(os.environ["RUNNER_TEMP"]).resolve()):
+        raise RuntimeError("Expected an isolated, headed lesson fixture")
+    env=dict(os.environ,TMPDIR=str(work))
+    if sys.platform=="darwin":
+        arch={"arm64":"osx-arm64","x86_64":"osx-x64"}.get(platform.machine())
+        translated=subprocess.run(["sysctl","-in","sysctl.proc_translated"],stdout=subprocess.PIPE).stdout
+        if arch!=output.parent.name or translated.strip()==b"1":
+            raise RuntimeError("Expected native Mac")
+        helper=work/"lesson-stop"
+        source=Path(__file__).resolve().with_name("lesson_stop_mac.m")
+        subprocess.run(["xcrun","clang","-O2","-fobjc-arc","-mmacosx-version-min=13.0","-framework","AppKit",
+                        "-framework","ApplicationServices",source,"-o",helper],check=True,timeout=45)
+        return [str(helper)],env
+    if not sys.platform.startswith("linux") or output.parent.name!=os.getenv("XDG_SESSION_TYPE"):
+        raise RuntimeError("Expected native Linux")
+    if output.parent.name=="wayland":
+        if os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")!="flypin-lesson":
+            raise RuntimeError("Expected native Weston")
+    elif output.parent.name!="x11" or "xvfb-run." not in os.getenv("XAUTHORITY",""):
+        raise RuntimeError("Expected Xvfb")
+    if not os.getenv("DBUS_SESSION_BUS_ADDRESS"):
+        raise RuntimeError("Expected private D-Bus session")
+    # Start only the private session's accessibility bus. No desktop settings.
+    address,=ast.literal_eval(subprocess.check_output(["gdbus","call","--session","--dest","org.a11y.Bus",
+        "--object-path","/org/a11y/bus","--method","org.a11y.Bus.GetAddress"],text=True,timeout=6))
+    if not address.startswith("unix:"):
+        raise RuntimeError("Expected a local AT-SPI socket")
+    env.update(AT_SPI_BUS_ADDRESS=address,NO_AT_BRIDGE="0",ACCESSIBILITY_ENABLED="1")
+    return ["/usr/bin/python3","-IBu",str(Path(__file__).resolve().with_name("lesson_stop_atspi.py"))],env
+
+
+def stop_from_chrome(ctx,tag,source,page,fixture,control):
+    command,env=control
+    if (source.title()!=tag or source.url!=fixture.as_uri() or page.url!=recorder.as_uri() or
+            len(ctx.pages)!=2 or not source.evaluate("()=>document.visibilityState==='visible'")):
+        raise RuntimeError("Expected only the recorder and foreground lesson")
+    session=ctx.browser.new_browser_cdp_session()
+    try:
+        pid,=[int(p["id"]) for p in session.send("SystemInfo.getProcessInfo")["processInfo"] if p["type"]=="browser"]
+    finally:
+        session.detach()
+    check(pid>1, "Looking for the native Stop sharing control of the tagged browser")
+    done=subprocess.run([*command,str(pid),tag],env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                        text=True,timeout=14)
+    (output/"browser-control.txt").write_text(done.stdout,encoding="utf-8")
+    if done.returncode!=0:
+        raise RuntimeError(f"Native control exit {done.returncode}: {done.stdout[:210]} / {done.stdout[-145:]}")
+    check(True,done.stdout.strip())
+
+
+def ended(ctx, tag, from_browser=False, control=None):
     source = ctx.new_page()
     fixture = output / "lesson.html"
     fixture.write_text(f"""<!doctype html><title>{tag}</title>
@@ -73,14 +150,39 @@ def ended(ctx, tag):
         check(page.locator("#preview").evaluate(
             "v=>v.srcObject.getVideoTracks()[0].getSettings().displaySurface") == "browser",
               "Sharing only the fixture tab")
+        if control:
+            # Observe a genuine browser-ended event. No substituted media,
+            # page Stop, stream manipulation or scripted event dispatch.
+            observed=page.locator("#preview").evaluate_handle("""v=>{
+                const t=v.srcObject.getVideoTracks()[0], result={events:[],stops:0};
+                if(t.readyState!=='live'||v.srcObject.getAudioTracks().length)throw Error('Unexpected tracks');
+                t.addEventListener('ended',e=>result.events.push([e.isTrusted,t.readyState]));
+                document.querySelector('#stop').addEventListener('click',()=>result.stops++);
+                return result;
+            }""")
         source.bring_to_front()
         source.wait_for_timeout(1700)
-        source.close()
+        if control:
+            check(page.locator("#preview").evaluate("v=>v.srcObject.getVideoTracks()[0].readyState==='live'"),
+                  "Live lesson video before native action")
+            stop_from_chrome(ctx,tag,source,page,fixture,control)
+        elif from_browser:
+            stop_from_edge(source, tag)
+        else:
+            source.close()
         page.bring_to_front()
         page.locator('body[data-state="done"]').wait_for()
         check(page.locator("#status").inner_text() == "录制完成"
               and page.locator("#controls").is_hidden() and page.locator("#save").is_visible(),
-              "Closing the source tab finalizes the recording")
+              "Browser Stop sharing finalizes the recording" if from_browser
+              else "Closing the source tab finalizes the recording")
+        if from_browser:
+            check(not source.is_closed() and source.title() == tag,
+                  "The lesson tab remains open after the browser stopped sharing")
+        if control:
+            proof=observed.json_value()
+            observed.dispose()
+            check(proof=={"events":[[True,"ended"]],"stops":0}, "Native ended event, recorder Stop unused "+str(proof))
         original = page.locator("#save").get_attribute("href")
         confirmations = []
 
@@ -109,13 +211,36 @@ def ended(ctx, tag):
         patches = [[207,48,48,255], [22,132,83,255], [51,51,220,255], [234,204,50,255]]
         check(len(rgb)==4 and all(max(abs(a-b) for a,b in zip(samples, patch)) <= 24
                                   for samples, patch in zip(rgb, patches)), "Lesson quadrants " + str(rgb))
+        if control:
+            check(True,"Requesting the original WebM download")
         with page.expect_download() as saving:
             page.locator("#save").click()
         target = output / "lesson.webm"
+        if control:
+            check(saving.value.url==original, "Browser download event for original WebM")
         saving.value.save_as(target)
         data = target.read_bytes()
         check(saving.value.suggested_filename.endswith(".webm") and data[:4].hex() == "1a45dfa3"
               and len(data) > 500, f"Downloaded WebM {len(data)} bytes {hashlib.sha256(data).hexdigest()}")
+        if control:
+            # Play the bytes saved by the browser in a fresh, offline player.
+            # Leave the recorder's restrictive content policy unchanged.
+            player=ctx.new_page()
+            player.set_content("<video muted playsinline></video>")
+            video=player.locator("video")
+            video.evaluate("(v,data)=>{v.src='data:video/webm;base64,'+data;v.play().catch(()=>{});}",
+                           base64.b64encode(data).decode("ascii"))
+            player.wait_for_function("()=>document.querySelector('video').currentTime > 0.18")
+            samples=video.evaluate("""v=>{
+              v.pause();
+              const c=document.createElement('canvas').getContext('2d');
+              c.drawImage(v,0,0,10,10);
+              return [[2,2],[7,2],[2,7],[7,7]].map(([x,y])=>[...c.getImageData(x,y,1,1).data]);
+            }""")
+            check(len(samples)==4 and all(max(abs(a-b) for a,b in zip(color,patch))<=24
+                  for color,patch in zip(samples,patches)), "Downloaded WebM replay "+str(samples))
+            check(not source.is_closed() and source.title()==tag and source.url==fixture.as_uri(),
+                  "Same lesson still open after download and replay")
     finally:
         if not page.is_closed():
             (output / "state.json").write_text(json.dumps(page.evaluate("""()=>({
@@ -123,8 +248,9 @@ def ended(ctx, tag):
                 hint:document.querySelector('#hint').textContent})"""), ensure_ascii=False), encoding="utf8")
 
 
-def run():
+def run(work=None):
     require_isolation()
+    control=native_control(work) if work else None
     reference = Path(__file__).resolve().parents[2] / "assets" / "recorder.html"
     check(recorder.read_bytes() == reference.read_bytes(), "Recorder " + hashlib.sha256(recorder.read_bytes()).hexdigest())
     tag = "FlyPinFixture-" + uuid.uuid4().hex
@@ -138,8 +264,19 @@ def run():
         headless = os.environ.get("FLYPIN_LESSON_HEADLESS") == "1"
         if headless and (sys.platform != "darwin" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
             raise RuntimeError("The headless fallback is limited to the hosted Mac job")
+        if "stop-sharing" in cases:
+            if sys.platform != "win32" or channel != "msedge" or cases != ["stop-sharing"]:
+                raise ValueError("Only one isolated Edge tab capture is supported")
+            backend += ["--force-renderer-accessibility", "--host-resolver-rules=MAP * ~NOTFOUND",
+                        "--proxy-server=http://offline.invalid:1", "--disable-sync", "--disable-extensions"]
+        options={}
+        if control:
+            backend += ["--force-renderer-accessibility", "--lang=en-US",
+                        "--host-resolver-rules=MAP * ~NOTFOUND","--proxy-server=http://offline.invalid:1",
+                        "--disable-sync","--disable-extensions"]
+            options=dict(env=control[1],downloads_path=work/"downloads")
         check(True, "Launching " + channel + (" headless" if headless else " windowed"))
-        browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, args=backend + [
+        browser = pw.chromium.launch(channel=channel, headless=headless, timeout=20000, **options, args=backend + [
             "--auto-select-tab-capture-source-by-title=" + tag, "--disable-background-networking",
             "--window-position=0,0", "--window-size=1200,850", "--use-fake-device-for-media-stream"])
         check(True, channel + " " + browser.version)
@@ -152,6 +289,10 @@ def run():
             for case in cases:
                 if case == "denied":
                     deny(ctx)
+                elif case == "stop-sharing":
+                    ended(ctx, tag, from_browser=True)
+                elif case == "browser-stop" and control:
+                    ended(ctx, tag, from_browser=True,control=control)
                 elif case == "ended":
                     ended(ctx, tag)
                 else:
@@ -174,7 +315,15 @@ if __name__ == "__main__":
         import faulthandler
         faulthandler.dump_traceback_later(75, exit=True)
     try:
-        run()
+        if cases==["browser-stop"]:
+            import faulthandler
+            require_isolation()
+            faulthandler.dump_traceback_later(100,exit=True)
+            with tempfile.TemporaryDirectory(prefix="lesson-ui-",dir=os.environ["RUNNER_TEMP"]) as temp:
+                run(Path(temp).resolve())
+            faulthandler.cancel_dump_traceback_later()
+        else:
+            run()
     except Exception as error:
         (output / "error.txt").write_text(traceback.format_exc(), encoding="utf8")
         print("::error title=Lesson lifecycle::" + str(error)[:420].replace("\n", " ").replace("%", "%25"))

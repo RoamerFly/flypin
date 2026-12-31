@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output,manual,quick;
+    private static bool loss,x11,output,manual,quick,pipewire;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -38,11 +38,13 @@ internal sealed class WaylandAudioReconnect : Application
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=args is ["quick-mix-loss"];
-        loss=x11 || output || manual || quick || args is ["loss"];
+        pipewire=args is ["pipewire-mix-loss"];
+        loss=x11 || output || manual || quick || pipewire || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
             home!=Env("XDG_RUNTIME_DIR") || Env("PULSE_SERVER")!="unix:"+home+"/pulse/native" ||
+            pipewire && (Env("PIPEWIRE_RUNTIME_DIR")!=home || !File.Exists(Path.Combine(home,"pipewire-0"))) ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
             Directory.GetCurrentDirectory()!=Path.Combine(home,"FlyPin") || RecordingHost.Fixture ||
             Directory.Exists("env/data") || (x11 ? !VirtualDisplay(home) :
@@ -74,7 +76,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -114,7 +116,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output,bool manual,bool quick)
+        Window? page,bool output,bool manual,bool quick,bool pipewire)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -195,12 +197,17 @@ public partial class SaveWindow
                 "unexpected activity before confirmation "+State());
         }
         var defaultLabel=output?"跟随系统默认输出":"默认麦克风";
+        // PipeWire can localize or disambiguate remapped device descriptions.
+        // Resolve the actual option by ID, then verify what Start submitted.
+        static int Named(ComboBox field,string id)=>field.Items.Cast<object>().Select((item,i)=>(item,i))
+            .Single(pair=>pair.item.GetType().GetProperty("Id")?.GetValue(pair.item) as string==id).i;
         Check(dialog.Source==0 && toggle.IsEffectivelyEnabled && toggle.IsEffectivelyVisible && !devices.IsEffectivelyEnabled &&
-            devices.SelectedIndex==0 && Labels()==defaultLabel+"|FlyPin-M800|FlyPin-Z1200",State());
+            devices.SelectedIndex==0 && (pipewire ? devices.ItemCount==3 && devices.SelectedItem?.ToString()==defaultLabel :
+                Labels()==defaultLabel+"|FlyPin-M800|FlyPin-Z1200"),State());
         toggle.IsChecked=true;
-        devices.SelectedIndex=2;
+        devices.SelectedIndex=pipewire?Named(devices,"flypin_selected"):2;
         Idle();
-        Check(devices.SelectedItem?.ToString()=="FlyPin-Z1200" && start.IsEffectivelyEnabled,State());
+        Check((pipewire ? devices.SelectedIndex>0 : devices.SelectedItem?.ToString()=="FlyPin-Z1200") && start.IsEffectivelyEnabled,State());
         int notices=0,editors=0;
         bool savedOnOpen=false;
         using var observe=quick?Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
@@ -209,6 +216,14 @@ public partial class SaveWindow
             notices++;
             savedOnOpen=File.Exists(movie) && new FileInfo(movie).Length>1024;
         },RoutingStrategies.Direct,true):null;
+        if (pipewire)
+        {
+            Step("PipeWire: choose named speaker alongside named microphone");
+            Field<CheckBox>("systemAudio").IsChecked=true;
+            unused.SelectedIndex=Named(unused,"tone1600");
+            Check(dialog.Source==3 && unused.IsEffectivelyEnabled && unused.SelectedIndex>0 &&
+                Field<CheckBox>("quick").IsChecked!=true && start.IsEffectivelyEnabled,State());
+        }
         if (quick)
         {
             Step("select both named inputs and quick MP4");
@@ -248,10 +263,10 @@ public partial class SaveWindow
             Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
                 start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
         }
-        Step(output?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
+        Step(output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
-        var expectedAudio=output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick?"tone1600":null,"flypin_selected");
+        var expectedAudio=output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
@@ -316,13 +331,13 @@ public partial class SaveWindow
                 Check(clips.Length==count && clips[0]==first && Hash(clips[0])==digest,"first clip changed");
                 var lengths=clips.Select(path=>int.Parse(Path.GetFileNameWithoutExtension(path).Split('-')[2]));
                 File.WriteAllText("segments.txt",string.Join(" ",lengths));
-                if (count==1)
+                if (count==1 || pipewire)
                 {
                     Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
-                    Step("inspect single sealed clip in editor without reconnecting playback");
+                    Step(pipewire?"inspect two sealed PipeWire clips":"inspect single sealed clip in editor without reconnecting playback");
                     File.WriteAllText("editing","");
-                    await Wait(()=>File.Exists("verified"));
-                    Check(Visible<VideoExportDialog>()==editor && SealedClips(1).Single()==first &&
+                    await Wait(()=>File.Exists(pipewire?"clips-checked":"verified"));
+                    Check(Visible<VideoExportDialog>()==editor && SealedClips(count).SequenceEqual(clips) &&
                         Hash(clips[0])==digest,"editor or original clip changed");
                 }
             }
@@ -338,6 +353,15 @@ public partial class SaveWindow
             string paused=manual?"所选音源不可用 · 重连后点继续，也可停止并剪辑":"音频设备中断 · 重连后点继续，也可停止并剪辑";
             Step(manual?"request manual pause before removal":"detach during recording");
             File.WriteAllText("selected","");
+            if (pipewire)
+            {
+                Step("PipeWire: mute live microphone before playback loss");
+                await Wait(()=>File.Exists("mute"));
+                Check(Controller()==bar && Recording() && HasCommand("pause","暂停"),"not recording before mute");
+                Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="关闭麦克风"));
+                await Wait(()=>Recording() && Muted());
+                File.WriteAllText("muted","");
+            }
             if (manual)
             {
                 await Wait(()=>File.Exists("request-pause"));
@@ -378,7 +402,8 @@ public partial class SaveWindow
             {
                 Check(Controller()==bar && Status()==paused && HasCommand("pause","继续") && HasCommand("stop","停止并剪辑") &&
                     bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
-                        b.Content as string==(manual?"音源不可用":output?"系统声断开":"麦克风断开") && b.Classes.Contains("audioWarning") &&
+                        b.Content as string==(manual?"音源不可用":pipewire?"系统声断开·开麦":output?"系统声断开":"麦克风断开") && b.Classes.Contains("audioWarning") &&
+                        (!pipewire || ToolTip.GetTip(b) as string=="系统声音断开，请检查所选播放设备的连接。\n点击开启麦克风。") &&
                         (!manual || ToolTip.GetTip(b) as string==paused)) &&
                     Visible<RecordingOptions>()==null && SealedClips(1).Single()==first && Hash(first!)==digest,
                     "did not retain paused toolbar and original take "+Status());
@@ -398,7 +423,7 @@ public partial class SaveWindow
             await Wait(()=>File.Exists("restored"));
             await Task.Delay(600,token);
             CheckPaused();
-            if (manual)
+            if (manual || pipewire)
             {
                 File.WriteAllText("retry-ready","");
                 await Wait(()=>File.Exists("retry-now"));
@@ -418,16 +443,18 @@ public partial class SaveWindow
             Click(Command("pause"));
             await Wait(()=>Recording() && (x11 || Volatile.Read(ref video.Reads)>=reads+3));
             await VerifyDesktop(SKColors.Lime);
-            Check(Controller()==bar && HasCommand("pause","暂停") && !bar.GetVisualDescendants().OfType<Button>()
-                .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning")) && Hash(first!)==digest,
+            Check(Controller()==bar && HasCommand("pause","暂停") && (pipewire ? Muted() : !bar.GetVisualDescendants().OfType<Button>()
+                .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning"))) && Hash(first!)==digest,
                 "lost first clip, controller or selected audio during resume");
         }
+        bool Muted()=>bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible && b.IsEffectivelyEnabled &&
+            b.Content as string=="开启麦克风" && b.Classes.Contains("audioWarning") && ToolTip.GetTip(b) as string=="点击开启麦克风。");
         Step("inspect active capture route");
         File.WriteAllText("recording","");
         await Wait(()=>File.Exists("verified"));
-        Check(Recording() && bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
+        Check(Recording() && (pipewire ? Muted() : bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
             (output ? b.Content as string=="系统声音" && !b.IsEffectivelyEnabled :
-                b.Content as string=="关闭麦克风" && b.IsEffectivelyEnabled)),"recording lost the named audio route");
+                b.Content as string=="关闭麦克风" && b.IsEffectivelyEnabled))),"recording lost the named audio route");
         await StopAndExport(2);
         if (loss) { Step("done"); return; }
         Step("new recording must return to defaults");
