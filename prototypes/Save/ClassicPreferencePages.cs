@@ -13,10 +13,12 @@ public partial class SaveWindow
     // Wayland can supply a clean screenshot without a share. Opting into a
     // switchable pointer for this run must never travel in exported profiles.
     private bool allowStillPointer;
+    private bool allowScrollMask;
 
     private sealed partial class PreferenceEditor
     {
         private bool stillPointer;
+        private bool scrollMask;
         private static readonly string[] Sections =
             ["系统", "外观", "截图", "贴图", "保存", "标注", "快捷键与动作", "内置快捷键", "鼠标", "视觉识别", "导入与导出", "关于"];
         private string page = Sections[0];
@@ -54,6 +56,7 @@ public partial class SaveWindow
         {
             original = preferences;
             stillPointer = host.allowStillPointer;
+            scrollMask = host.allowScrollMask;
             draft = original.Copy();
             foreach (string name in Sections)
             {
@@ -171,6 +174,7 @@ public partial class SaveWindow
                         }
                     }
                     host.allowStillPointer = stillPointer;
+                    host.allowScrollMask = scrollMask;
                     done = true;
                 }
                 finally { content.IsEnabled = true; }
@@ -395,6 +399,11 @@ public partial class SaveWindow
             Switch("反向滚动时裁去末端", draft.Scroll.LongTrimReverse, b => draft.Scroll = draft.Scroll with { LongTrimReverse = b });
             Switch("长图保留一个鼠标指针", draft.Scroll.LongIncludeCursor, b => draft.Scroll = draft.Scroll with { LongIncludeCursor = b });
             Switch("长截图控制窗启用快捷键", draft.Scroll.LongShortcuts, b => draft.Scroll = draft.Scroll with { LongShortcuts = b });
+            if (DesktopCapture.UsesPortal && PinInput.IsGnomeWayland(host))
+            {
+                Switch("共享显示器并显示长图遮罩（本次运行）", scrollMask, b => scrollMask = b);
+                Info("需要 FlyPin 的 GNOME 扩展和单屏 100% 缩放。长截图时需授权共享整个显示器，选区外变暗，可在选区内手动滚动。关闭后恢复原有方式。");
+            }
             Group("框选完成后");
             Switch("松开鼠标后显示选区工具栏", draft.ToolbarOnRelease, b => draft.ToolbarOnRelease = b);
             Info("默认松开鼠标后保留选区与工具栏，可原位标注和编辑。选择保存时再打开保存窗口。");

@@ -220,10 +220,11 @@ internal sealed partial class WindowCast : IRecordingCast
         if (requestWheel && await Ask("SelectDevices", new() {
             ["types"] = VariantValue.UInt32(2u) // Pointer only. No persistent grant.
         }, until.Token) == null) return false;
-        bool cursor = still || (scroll && !allowMonitor && await CanReadCursor(still:false,until.Token));
+        bool monitorScroll = scroll && allowMonitor;
+        bool cursor = still || (scroll && await CanReadCursor(still:false,until.Token));
         if (scroll && !allowMonitor && !cursor) await Task.Run(PipeWireVideo.Check, until.Token);
         var options = new Dictionary<string,VariantValue> {
-            ["types"] = VariantValue.UInt32(still ? 1u : allowMonitor ? 3u : 2u), ["multiple"] = VariantValue.Bool(false)
+            ["types"] = VariantValue.UInt32(still || monitorScroll ? 1u : allowMonitor ? 3u : 2u), ["multiple"] = VariantValue.Bool(false)
         };
         if (cursor) options["cursor_mode"] = VariantValue.UInt32(4); // Metadata, never embedded in video.
         if (await Ask("SelectSources",options,until.Token) == null) return false;
@@ -245,6 +246,8 @@ internal sealed partial class WindowCast : IRecordingCast
             wheelSize = ReadWheelSize(properties);
         HideRecordingControls = allowMonitor && kind != 2;
         Monitor = CastMonitor.Read(kind,properties);
+        if (monitorScroll && Monitor == null)
+            throw new IOException("共享来源缺少显示器位置或尺寸，无法显示长图遮罩。请关闭遮罩后重新选择。");
         streamSerial = properties.TryGetValue("pipewire-serial",out var number) ? number.GetUInt64() : null;
         if ((kind == 1 && PortalMonitor.Available) || (cursor && kind == 2))
         {

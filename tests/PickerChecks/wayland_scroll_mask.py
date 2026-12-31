@@ -1,0 +1,245 @@
+"""F06-03. Isolated GNOME seat, complete 1x monitor stream or missing geometry."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+import cv2
+import numpy as np
+from PIL import Image
+import wayland_gnome_input as shell
+from wayland_record_input import active_links, bind_cast, stream
+from wayland_reuse_input import Source
+
+
+def supervise(binary,mode):
+    out=Path.cwd()/"artifacts/parity/wayland-input"/("scroll-mask" if mode=="mask" else "scroll-mask-unknown")
+    out.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="flypin-weston-",dir=os.environ["RUNNER_TEMP"]) as temp:
+        app=Path(temp)/"FlyPin"
+        shutil.copytree(binary,app,ignore=shutil.ignore_patterns("env","libflypin-portal.so"))
+        env=dict(os.environ,HOME=temp,XDG_RUNTIME_DIR=temp,XDG_CONFIG_HOME=temp+"/config",
+                 XDG_DATA_HOME=temp+"/data",XDG_CACHE_HOME=temp+"/cache",GDK_BACKEND="wayland",
+                 XDG_SESSION_TYPE="wayland",GTK_USE_PORTAL="0",NO_AT_BRIDGE="1",
+                 LIBGL_ALWAYS_SOFTWARE="1",LANG="C.UTF-8")
+        for key in list(env):
+            if key.startswith(("DBUS_","WAYLAND_","FLYPIN_WAYLAND_","PULSE_","PIPEWIRE_")) or key in (
+                    "DISPLAY","SWAYSOCK","XDG_CURRENT_DESKTOP"):
+                env.pop(key)
+        args=["xvfb-run","-a","-s","-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
+              "dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",out,mode]
+        with (out/"seat.log").open("wb") as log:
+            status=sp.run(args,cwd=app,env=env,stdout=log,stderr=sp.STDOUT,timeout=100).returncode
+        lines=(out/"seat.log").read_text(errors="replace")
+        print(lines,end="")
+        if status:
+            shell.report(out,"scroll-mask")
+            raise RuntimeError(f"seat={status} "+lines[-540:])
+
+
+def run(stack,out,mode):
+    home=Path.home()
+    assert home==Path(os.environ["XDG_RUNTIME_DIR"]) and home.parent==Path(os.environ["RUNNER_TEMP"])
+    assert home.name.startswith("flypin-weston-") and Path.cwd()==home/"FlyPin"
+    assert "xvfb-run." in os.environ["XAUTHORITY"] and "WAYLAND_DISPLAY" not in os.environ
+    cv2.setNumThreads(1)
+
+    def launch(log,args,env=None):
+        sink=stack.enter_context((out/(log+".log")).open("wb"))
+        proc=sp.Popen(args,stdout=sink,stderr=sp.STDOUT,env=env)
+        def stop():
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=4)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+        stack.callback(stop)
+        return proc
+
+    gnome=launch("gnome",["gnome-shell","--headless","--virtual-monitor=1600x1000@60","--wayland",
+                           "--no-x11","--wayland-display=flypin-test"],shell.profile(dict(os.environ),out))
+    os.environ.pop("DISPLAY")
+    os.environ["WAYLAND_DISPLAY"]="flypin-test"
+    deadline=time.monotonic()+24
+    while not ((home/"flypin-test").is_socket() and (out/"shell-ready").is_file()):
+        assert gnome.poll() is None and time.monotonic()<deadline,"GNOME not ready"
+        time.sleep(.1)
+    import gi
+    gi.require_version("Gtk","3.0")
+    gi.require_version("Gdk","3.0")
+    from gi.repository import Gdk,GdkPixbuf,Gio,GLib,Gtk
+    bus=Gio.bus_get_sync(Gio.BusType.SESSION)
+    name="org.freedesktop.DBus"
+    assert bus.call_sync(name,"/org/freedesktop/DBus",name,"RequestName",
+        GLib.Variant("(su)",("org.freedesktop.portal.Desktop",4)),None,Gio.DBusCallFlags.NONE,2500,None).unpack()==(1,)
+    calls,events,clicks=[],[],[]
+    app=None
+    def wait(predicate,label,timeout=10):
+        end=time.monotonic()+timeout
+        while True:
+            for _ in range(24):
+                if not GLib.MainContext.default().iteration(False):
+                    break
+            if predicate():
+                return
+            assert time.monotonic()<end and gnome.poll() is None and (
+                app is None or app.poll() is None),(label,calls,events)
+            time.sleep(.025)
+    def settle(seconds):
+        end=time.monotonic()+seconds
+        wait(lambda:time.monotonic()>=end,"settle")
+    def snap(label):
+        shell.send("screen")
+        shot=home/"weston-frame.png"
+        with Image.open(shot) as img:
+            assert img.size==(1600,1000)
+            frame=img.convert("RGB")
+        shot.unlink()
+        frame.save(out/(label+".png"))
+        return frame
+
+    # This exact region is owned by the GTK child. A match at both ends
+    # of the wheel step is required before publishing either video frame.
+    rng=np.random.default_rng(60603)
+    page=Image.fromarray(rng.integers(0,256,(548,400,3),dtype=np.uint8))
+    window=Gtk.Window(title="FlyPin GTK document")
+    stack.callback(window.destroy)
+    window.set_titlebar(Gtk.HeaderBar(title="FlyPin GTK document",show_close_button=True))
+    panel=Gtk.EventBox()
+    pixels=Gtk.Image()
+    panel.add(pixels)
+    panel.set_above_child(True)
+    surface=Gtk.Fixed()
+    surface.put(panel,12,96)
+    window.add(surface)
+    def show(offset):
+        raw=GLib.Bytes.new(page.crop((0,offset,400,500+offset)).tobytes())
+        pixels.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(raw,GdkPixbuf.Colorspace.RGB,False,8,400,500,1200))
+    def wheel(_,event):
+        dy=1 if event.direction==Gdk.ScrollDirection.DOWN else -1
+        if event.direction==Gdk.ScrollDirection.SMOOTH:
+            smooth,_,dy=event.get_scroll_deltas()
+            if not smooth or not dy:
+                return True
+        events.append((round(event.x),round(event.y),dy>0))
+        if dy>0:
+            show(48)
+        return True
+    show(0)
+    panel.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+    panel.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    panel.connect("button-press-event",lambda _,e:clicks.append((round(e.x),round(e.y),e.button)) or True)
+    panel.connect("scroll-event",wheel)
+    window.maximize()
+    window.show_all()
+    wait(window.is_active,"GTK foreground")
+    settle(.65)
+    shell.drive("mousemove",1460,910)
+    first=snap("document")
+    patch=np.asarray(page.crop((0,0,400,500)))
+    _,score,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(np.asarray(first),patch,cv2.TM_CCOEFF_NORMED))
+    rect=(x,y,x+400,y+500)
+    assert score>.99 and x+400<450 and first.crop(rect).tobytes()==patch.tobytes(),("GTK pixels",score,rect)
+    # Use the complete real composed output as the authorized source.
+    # Only the crop and explicit session opt-in are set by the C# fixture.
+    source=Source(first)
+    node=stream(stack,out,wait,settle,source)
+    os.environ.update(FLYPIN_WAYLAND_MONITOR="1",FLYPIN_WAYLAND_SCROLL_MASK="1")
+    if mode=="mask":
+        os.environ["FLYPIN_WAYLAND_MONITOR_INK"]="1"
+    bind_cast(bus,"/org/freedesktop/portal/desktop",calls,node)
+    Path("crop").write_text(f"{x+24} {y+48}")
+    app=launch("flypin",["./FlyPin.Save",mode])
+    expected=["CreateSession","SelectSources","Start"]
+    if mode=="unknown":
+        wait(lambda:app.poll() is not None,"missing position refusal",15)
+        assert app.returncode==0 and calls==expected+["Close"] and active_links(node)==0,(app.returncode,calls)
+        assert not Path("ready").exists() and not Path("result.png").exists()
+        print("::notice title=Wayland F06-03 unknown::Monitor without position/size rejected before PipeWire, "
+              "selection, mask or export. Single private session closed, no retry.")
+        return
+    expected.append("OpenPipeWireRemote")
+    def check_image(image,offset):
+        plain=np.asarray(page.crop((0,offset,400,500+offset)))
+        observed=np.asarray(image.crop(rect)).astype(np.int16)
+        assert np.array_equal(observed[48:248,24:344],plain[48:248,24:344]),"crop obscured"
+        shaded=np.rint(plain*.53+np.array([8,19,23])*.47).astype(np.int16)
+        delta=np.abs(observed-shaded)
+        sides=[delta[:48],delta[248:],delta[48:248,:24],delta[48:248,344:]]
+        worst=[int(part.max()) for part in sides]
+        assert max(worst)<=3,("mask RGB error top/bottom/left/right",worst,
+            observed[15,15].tolist(),shaded[15,15].tolist(),plain[15,15].tolist())
+        return worst
+    def toolbar(stage,offset):
+        wait(Path(stage).is_file,stage,17)
+        assert calls==expected and active_links(node)==1,calls
+        settle(.85)
+        image=snap(stage)
+        worst=check_image(image,offset)
+        with Image.open(stage+".png") as img:
+            sample=np.array(img.convert("RGB"))[:44]
+        scene=np.asarray(image)
+        needle=sample[3:-3,3:-3]
+        _,peak,_,(bx,by)=cv2.minMaxLoc(cv2.matchTemplate(scene,needle,cv2.TM_CCOEFF_NORMED))
+        bx,by=bx-3,by-3
+        assert 0<=bx<=1600-694 and 0<=by<=1000-44,("bar position",bx,by,peak)
+        bar=scene[by:by+44,bx:bx+694]
+        agreement=float(np.mean(cv2.absdiff(bar[3:-3,3:-3],needle).max(axis=2)<=9))
+        assert peak>.72 and agreement>.78,("command strip",peak,agreement)
+        dx,dy=map(int,Path(stage).read_text().split())
+        assert (dx,dy)==(590,22)
+        print(stage,"bar",bx,by,"match",peak,agreement,"RGB errors",worst)
+        return bx+dx,by+dy
+    toolbar("ready",0)
+    shell.drive("mousemove",x+120,y+118,"sleep",.13,"click",1)
+    wait(lambda:bool(clicks),"actual GTK click")
+    assert clicks==[(120,118,1)],clicks
+    shell.drive("mousemove",x+134,y+124,"sleep",.16,"click",5)
+    wait(lambda:bool(events),"actual GTK wheel")
+    settle(.43)
+    assert len(events)==1 and events[0][2] and abs(events[0][0]-134)<=1 and abs(events[0][1]-124)<=1,events
+    changed=snap("scrolled")
+    check_image(changed,48)
+    source.update(changed)
+    dx,dy=toolbar("appended",48)
+    shell.drive("mousemove",dx,dy,"sleep",.13,"click",1)
+    wait(lambda:app.poll() is not None,"Done and detachment",16)
+    assert app.returncode==0 and calls==expected+["Close"] and active_links(node)==0,(app.returncode,calls)
+    assert len(clicks)==len(events)==1,(clicks,events)
+    with Image.open(shutil.copy2("result.png",out/"result.png")) as result:
+        assert result.size==(320,248)
+        assert result.convert("RGBA").tobytes()==page.crop((24,48,344,296)).convert("RGBA").tobytes()
+    settle(.35)
+    restored=snap("released")
+    assert restored.crop(rect).tobytes()==page.crop((0,48,400,548)).tobytes(),"mask survived completion"
+    print("::notice title=Wayland F06-03 mask::GNOME 46 explicit fixture opt-in, private monitor-only "
+          "1600x1000+0+0. 4 bands RGB within 3, 64000 bright pixels exact, GTK click and wheel once, "
+          "real Done, 320x248 all 79360 pixels exact, source restored, links 1/0. System consent not exercised.")
+
+
+if __name__=="__main__":
+    if not (__debug__ and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
+            and os.getenv("GITHUB_ACTIONS")=="true"):
+        sys.exit("Requires a disposable GitHub-hosted Linux desktop")
+    try:
+        if sys.argv[1]=="--seat":
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown")
+            out=Path(sys.argv[2])
+            with ExitStack() as stack:
+                run(stack,out,sys.argv[3])
+        else:
+            mode=sys.argv[2] if len(sys.argv)==3 else "mask"
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown")
+            supervise(Path(sys.argv[1]).resolve(strict=True),mode)
+    except Exception as error:
+        detail=""
+        if sys.argv[1]=="--seat" and (out/"flypin.log").is_file():
+            detail=(out/"flypin.log").read_text(errors="replace")[:490]
+        print(f"::error title=Wayland F06-03 mask::{error} {detail}".replace("\n"," / ")[:900])
+        raise

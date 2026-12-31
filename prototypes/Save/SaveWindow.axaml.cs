@@ -764,9 +764,10 @@ public partial class SaveWindow : Window
                 var area = review?.Fixed?.Resolve(displays) ?? fixture ?? sourceArea ?? (combined ? DesktopCapture.Combined(displays) : display);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(selection.Token);
                 timeout.CancelAfter(limit ?? TimeSpan.FromSeconds(90));
-                bool automatic = DesktopCapture.UsesPortal && (record || (horizontal.HasValue && WindowSharing.IsChecked == true));
-                await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate,
-                    requestWheel: !record && horizontal.HasValue && allowSharedWheel, scroll: !record && horizontal.HasValue) : null;
+                bool shade = !record && horizontal.HasValue && await UseScrollMask(timeout.Token);
+                bool automatic = DesktopCapture.UsesPortal && (record || shade || (horizontal.HasValue && WindowSharing.IsChecked == true));
+                await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate || shade,
+                    requestWheel: !record && !shade && horizontal.HasValue && allowSharedWheel, scroll: !record && horizontal.HasValue) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
                 if (review != null) await review.CheckWindow(displays, false, timeout.Token);
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null

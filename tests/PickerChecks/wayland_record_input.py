@@ -179,7 +179,10 @@ def bind_cast(bus,root,calls,node):
                 conn.register_object(session,schema.interfaces[1],receive)
                 result["session_handle"] = V("s",session)
             elif method=="SelectSources":
-                assert opts["types"] in (2,3) and not opts["multiple"],opts
+                if os.getenv("FLYPIN_WAYLAND_SCROLL_MASK")=="1":
+                    assert opts["types"]==1 and not opts["multiple"],opts
+                else:
+                    assert opts["types"] in (2,3) and not opts["multiple"],opts
                 if os.getenv("FLYPIN_WAYLAND_MONITOR")=="1":
                     assert opts["types"] & 1,opts
             elif method=="Start":

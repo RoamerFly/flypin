@@ -73,7 +73,8 @@ public partial class SaveWindow
             }
             catch (Exception) { Report("长截图设置无法读取，使用默认方向。"); }
         }
-        var route = MediaRoute.Resolve(action, DesktopCapture.UsesPortal, WindowSharing.IsChecked == true);
+        bool shade = action is RegionAction.Scroll or RegionAction.ScrollHorizontal && await UseScrollMask(cancel);
+        var route = MediaRoute.Resolve(action, DesktopCapture.UsesPortal, shade || WindowSharing.IsChecked == true);
 #if CLASSIC_NATIVE
         // Stop a recording route before the directory picker, portal or devices.
         if (route.Record && testMediaSelection != null) { testMediaSelection(action,region); return; }
@@ -101,8 +102,8 @@ public partial class SaveWindow
         frame.Dispose();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         request.CancelAfter(TimeSpan.FromSeconds(90));
-        await using var shared = await WindowCast.Open(request.Token, allowMonitor: route.Record && canReactivate,
-            requestWheel: !route.Record && allowSharedWheel, scroll: !route.Record);
+        await using var shared = await WindowCast.Open(request.Token, allowMonitor: route.Record && canReactivate || shade,
+            requestWheel: !route.Record && !shade && allowSharedWheel, scroll: !route.Record);
         if (shared == null) { Report("已取消共享。"); return; }
         using var preview = await shared.Read(true, request.Token) ?? throw new IOException("没有收到共享画面。");
         request.CancelAfter(Timeout.Infinite);

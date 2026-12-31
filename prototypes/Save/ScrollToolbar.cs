@@ -208,6 +208,17 @@ internal static class ScrollToolbar
             bar.Bind(Window.BackgroundProperty,bar.GetResourceObservable("FlyPinPanel"));
             bar.Position = position;
         }
+        using var mask=cast is { HideRecordingControls:true }
+            ? cast.Monitor is { } output && output.Logical==area && area.Position==default &&
+                area.Size==desktop && scale==1 && area.Contains(target)
+                ? new ScrollMask(bar,area,target)
+                : throw new IOException("显示器坐标或共享尺寸不符，无法启动长图遮罩。")
+            : null;
+        if (mask!=null)
+        {
+            var source=read;
+            read=token=>mask.Guard(source,token);
+        }
         EnableMove(bar,grip);
         if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(bar,picker:true);
         using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
@@ -371,6 +382,7 @@ internal static class ScrollToolbar
             panels.Update(session,true);
             if (manual) Message("滚动后点下一帧");
             if (!revoked.IsCancellationRequested) await Task.Delay(450, token);
+            if (mask!=null && !revoked.IsCancellationRequested) await mask.Start(token);
             while (!token.IsCancellationRequested)
             {
                 if (revoked.IsCancellationRequested) KeepResult();
