@@ -12,6 +12,18 @@ public partial class QuestionWindow : Window
 {
     private readonly SaveWindow? editor;
     private readonly FullscreenFocus? foreground;
+    private GnomeFullscreen? gnome;
+
+    internal async void ShowWithFocusPolicy()
+    {
+        if (DesktopCapture.UsesPortal && PinInput.IsGnomeWayland(this))
+        {
+            gnome=await GnomeFullscreen.TryOpen(this,true,_=>foreground?.Prepare());
+            if (closed) { gnome?.Dispose(); return; }
+        }
+        PrepareForeground();
+        Show();
+    }
     private readonly List<(ChatImage Data, Bitmap Preview)> pending = [];
     private ChatConnection? connection;
     private CancellationTokenSource? running;
@@ -72,7 +84,8 @@ public partial class QuestionWindow : Window
         };
         SaveWindow.ConfigureEditor(SharedRules);
         PositionChat();
-        foreground = new FullscreenFocus(this,SetPassive,BlockEditorActivation);
+        foreground = new FullscreenFocus(this,SetPassive,BlockEditorActivation,
+            () => gnome?.Passive ?? ForegroundFullscreen.KeepFocus());
         if (OperatingSystem.IsMacOS())
             AddHandler(InputElement.PointerPressedEvent, (_,e) =>
             {

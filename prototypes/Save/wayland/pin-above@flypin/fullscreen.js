@@ -1,0 +1,180 @@
+// GNOME 50. A passive, app-owned Wayland panel stays above the fullscreen
+// source. Only two selector commands are bound and only until it closes.
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const path = '/org/flypin/Fullscreen';
+const iface = 'org.flypin.Fullscreen';
+const xml = `<node><interface name="${iface}">
+    <method name="Begin"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+    <signal name="Change"><arg type="u"/></signal>
+</interface></node>`;
+
+export class FullscreenLayer {
+    constructor() {
+        if (typeof Meta.Window.prototype.set_type !== 'function') return;
+        this.clients = new Set();
+        this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
+        this.object.export(Gio.DBus.session, path);
+        global.display.connectObject('window-created', (_, w) => {
+            for (const client of this.clients) client.watch(w);
+        }, 'notify::focus-window', () => this.refresh(), this);
+        this.refresh();
+    }
+
+    refresh() {
+        const source = global.display.focus_window;
+        if (source !== this.source) {
+            this.source?.disconnectObject(this);
+            this.source = source;
+            source?.connectObject('notify::fullscreen', () => this.refresh(), this);
+        }
+        for (const client of this.clients) client.update();
+    }
+
+    target(pid) {
+        const w = this.source;
+        return global.display.get_n_monitors() === 1 && w && w.get_pid() > 0 &&
+            w.get_pid() !== pid && w.is_fullscreen() && w.showing_on_its_workspace() ? w : null;
+    }
+
+    BeginAsync([chat], call) {
+        const reply = ok => call.return_value(new GLib.Variant('(b)', [ok]));
+        const name = call.get_sender();
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [name]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, 400, null, (bus, result) => {
+                let client;
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    if (!pid || !this.object || (!chat && !this.target(pid))) return reply(false);
+                    client = new Panel(this, name, pid, chat);
+                    this.clients.add(client);
+                    for (const actor of global.get_window_actors()) client.watch(actor.meta_window);
+                    reply(!!this.target(pid));
+                } catch (error) {
+                    console.warn('FlyPin panel: ' + error.message);
+                    client?.destroy();
+                    reply(false);
+                }
+            });
+    }
+
+    destroy() {
+        if (!this.object) return;
+        this.object.unexport();
+        this.object = null;
+        this.source?.disconnectObject(this);
+        global.display.disconnectObject(this);
+        for (const client of this.clients) client.destroy();
+    }
+}
+
+class Panel {
+    constructor(adapter, name, pid, chat) {
+        this.adapter = adapter;
+        this.name = name;
+        this.pid = pid;
+        this.chat = chat;
+        this.keys = new Map();
+        this.windows = new Set();
+        this.owner = Gio.bus_watch_name_on_connection(Gio.DBus.session, name, Gio.BusNameWatcherFlags.NONE,
+            null, () => this.destroy());
+        this.expire = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+            this.expire = 0;
+            if (!this.window) this.destroy();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    watch(w) {
+        if (!w || w.get_client_type() !== Meta.WindowClientType.WAYLAND || w.get_pid() !== this.pid ||
+            this.window || this.windows.has(w)) return;
+        const match = () => {
+            if (this.window || w.get_window_type() !== Meta.WindowType.NORMAL) return;
+            const id = this.chat ? 'org.flypin.question' : 'org.flypin.selector';
+            const title = this.chat ? 'FlyPin · 截图问答' : '选择截图区域';
+            if (w.get_wm_class() !== id || w.get_title() !== title) return;
+            this.window = w;
+            this.update();
+        };
+        this.windows.add(w);
+        w.connectObject('notify::title', match, 'notify::wm-class', match, 'unmanaged', () => {
+            this.windows.delete(w);
+            if (this.window === w) {
+                this.window = null;
+                this.destroy();
+            }
+        }, this);
+        match();
+    }
+
+    signal(code) {
+        Gio.DBus.session.emit_signal(this.name, path, iface, 'Change', new GLib.Variant('(u)', [code]));
+    }
+
+    update() {
+        const w = this.window;
+        if (!w) return;
+        const target = this.adapter.target(this.pid);
+        if (this.source === target) return;
+        if (this.source) this.restore();
+        if (!target || (!this.chat && this.completed)) return;
+        this.source = target;
+        try {
+            if (!this.chat) {
+                this.completed = true;
+                for (const [key, code] of [['Escape', 2], ['Return', 4]]) {
+                    const action = global.display.grab_accelerator(key,
+                        Meta.KeyBindingFlags.TRIGGER_RELEASE | Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+                    if (!action) throw new Error('selector shortcut unavailable');
+                    this.keys.set(action, code);
+                    Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+                }
+                const send = (id, up) => {
+                    if (this.source === this.adapter.target(this.pid) && this.keys.has(id))
+                        this.signal(this.keys.get(id) + up);
+                };
+                global.display.connectObject('accelerator-activated', (_, id) => send(id, 0),
+                    'accelerator-deactivated', (_, id) => send(id, 1), this);
+            }
+            w.set_type(Meta.WindowType.DOCK);
+            if (!w.is_above()) {
+                w.make_above();
+                this.raised = true;
+            }
+            this.signal(1);
+        } catch (error) {
+            console.warn('FlyPin passive mode: ' + error.message);
+            this.restore();
+        }
+    }
+
+    restore() {
+        this.source = null;
+        global.display.disconnectObject(this);
+        for (const id of this.keys.keys()) {
+            global.display.ungrab_accelerator(id);
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(id), Shell.ActionMode.NONE);
+        }
+        this.keys.clear();
+        const w = this.window;
+        if (w?.get_window_type() === Meta.WindowType.DOCK) w.set_type(Meta.WindowType.NORMAL);
+        if (this.raised && w?.is_above()) w.unmake_above();
+        this.raised = false;
+        this.signal(0);
+    }
+
+    destroy() {
+        if (!this.adapter.clients.delete(this)) return;
+        if (this.source || this.keys.size) this.restore();
+        Gio.bus_unwatch_name(this.owner);
+        if (this.expire) GLib.Source.remove(this.expire);
+        for (const w of this.windows) w.disconnectObject(this);
+        this.windows.clear();
+    }
+}

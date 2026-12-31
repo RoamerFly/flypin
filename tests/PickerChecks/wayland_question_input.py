@@ -390,6 +390,9 @@ def run(name,out,window,web,clip,actions,requested,events,released,focus_changes
     page()
     if gnome:
         assert chat_wheels==2,("GNOME chat obscured",chat_wheels)
+        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
+            assert initial_passive and initial_focus and lost==0 and restored==2, (
+                "fullscreen focus lost",initial_passive,initial_focus,lost,restored)
     return (f"F08-16 WebKit x2 queued, page wheels=2 chat wheels={chat_wheels} typing restored, "
             f"passive={initial_passive} initial focus kept={initial_focus} lost={lost}, private portals"+
             (f" automatic page return={restored}/2" if gnome else ""))

@@ -21,7 +21,7 @@ def profile(host, out, resident=False):
     observer = extensions/"capture-observer@flypin"
     observer.mkdir()
     (observer/"metadata.json").write_text('{"uuid":"capture-observer@flypin","name":"Capture observer",'
-                                         '"description":"Isolated GNOME check","shell-version":["46"]}')
+                                         '"description":"Isolated GNOME check","shell-version":["46","50"]}')
     shutil.copyfile(Path(__file__).with_name("gnome_capture_observer.js"),observer/"extension.js")
     schemas = home/"schemas"
     shutil.copytree("/usr/share/glib-2.0/schemas",schemas)

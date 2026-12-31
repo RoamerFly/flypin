@@ -118,8 +118,7 @@ public partial class SaveWindow
         var dialog = new QuestionWindow(this, selection);
         dialog.Closed += (_, _) => { if (questions == dialog) questions = null; };
         questions = dialog;
-        dialog.PrepareForeground();
-        dialog.Show();
+        dialog.ShowWithFocusPolicy();
     }
 
     private async Task ShowImageSave(SKBitmap image, ArchiveTicket? ticket)

@@ -1058,6 +1058,8 @@ def exercise(name, out, host, win):
             assert any(line.startswith("open Avalonia.Wayland ") for line in observed()), observed()
             passive = "open Avalonia.Wayland passive=True" in observed()
             assert origin.is_active()==passive, (observed(),focus_changes)
+            if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
+                assert passive==full and (not full or focus_changes==[]), (observed(),focus_changes)
             if not refreshing:
                 assert reference.getpixel((367,297))==(23,199,120) and reference.getpixel((925,442))==(247,203,75), (
                     "missing real GTK source colours",reference.getpixel((367,297)),reference.getpixel((925,442)))
@@ -1145,6 +1147,8 @@ def exercise(name, out, host, win):
             print(f"::notice title=wayland {name} restored {step}::{command} held until keyup, "
                   f"{'clipboard untouched' if command=='Escape' else '277200 exact RGB pixels' if copied else 'no PNG'} "
                   f"GTK focus changes={focus_changes} wheel={wheels} keys={events} press/release")
+            if full and os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
+                assert not focus_changes, ("source lost focus",focus_changes)
             snap(f"restored-{step}")
         assert len(registrations)==1 and requested==[True]*len(commands)
         assert route==expected and copied, ("scroll delivery",route,"Enter PNG",copied)

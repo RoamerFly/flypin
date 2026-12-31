@@ -1,5 +1,7 @@
+import { FullscreenLayer } from './fullscreen.js';
 import GLib from 'gi://GLib';
 import { RecordingLayer } from './recording.js';
+import { ScrollLayer } from './scroll.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 // An above window covering a new selector can prevent Mutter from giving
@@ -146,12 +148,16 @@ export default class PinAbove extends Extension {
         };
         this._mapping = global.window_manager.connect('map', (_, actor) => apply(actor.meta_window, true));
         for (const actor of global.get_window_actors()) apply(actor.meta_window);
+        this._fullscreen = new FullscreenLayer();
         this._questionLayer = new QuestionLayer();
         this._recording = new RecordingLayer();
+        this._scroll = new ScrollLayer();
     }
 
     disable() {
         this._recording?.destroy();
+        this._scroll?.destroy();
+        this._fullscreen.destroy();
         this._questionLayer.destroy();
         global.window_manager.disconnect(this._mapping);
         for (const [window, raised] of this._pins) {

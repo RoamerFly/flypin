@@ -45,7 +45,7 @@ export default class CaptureObserver extends Extension {
             GLib.getenv('GITHUB_ACTIONS') !== 'true' || GLib.getenv('DISPLAY') ||
             home !== GLib.getenv('XDG_RUNTIME_DIR') || GLib.path_get_dirname(home) !== GLib.getenv('RUNNER_TEMP') ||
             !GLib.path_get_basename(home).startsWith('flypin-weston-')) return;
-        const seat = Clutter.get_default_backend().get_default_seat();
+        const seat = (global.backend ?? Clutter.get_default_backend()).get_default_seat();
         this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;

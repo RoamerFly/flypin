@@ -18,7 +18,7 @@ internal sealed partial class RegionPicker
         PixelRect? selection = null;
         RegionAction primary = default;
         object? controlGrace = null;
-        bool Ready(RegionPicker p) => host.IsActive && host.IsVisible && !revoked.IsCancellationRequested &&
+        bool Ready(RegionPicker p) => (host.IsActive || p.passive) && host.IsVisible && !revoked.IsCancellationRequested &&
             p.depth == 0 && !p.Browsing && !p.confirmPortal && !p.custom && p.textEntry == null &&
             !p.reviewingText && p.OpenMenu == null && p.browser?.Busy != true && p.frameControls?.Busy != true &&
             p.anchor == null && p.moving == null && p.ink?.Active != true;

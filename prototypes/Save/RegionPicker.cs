@@ -747,6 +747,16 @@ internal sealed partial class RegionPicker : Decorator
                 ? MacPointer.ActiveDisplays().Select(m => MacPointer.DisplayPixels(display,picker.selectionSize,m)).ToArray()
                 : DesktopCapture.Displays(host.Screens,false).Areas.Select(m =>
                     new PixelRect(m.X-origin.X,m.Y-origin.Y,m.Width,m.Height)).ToArray();
+        using var gnome = confirmation==null && mediaPrompt==null && relocation==null && action!=null &&
+            DesktopCapture.UsesPortal ? await GnomeFullscreen.TryOpen(host,false,passive => {
+                host.ShowActivated=!passive;
+                picker.PreserveSourceFocus(passive);
+            }) : null;
+        if (gnome?.Passive==true)
+        {
+            host.ShowActivated=false;
+            picker.PreserveSourceFocus(true);
+        }
         using var foreground = keepFocus ? new FullscreenFocus(host,passive => picker.PreserveSourceFocus(passive)) : null;
         using var refresh = new FrameRefresh(host,picker,desktop,refreshed,revoked,frozenCursor);
         HistoryBrowser? pages = null;
@@ -858,7 +868,7 @@ internal sealed partial class RegionPicker : Decorator
             value.layerKeyLabel = layers?.Label;
             value.physicalBounds = desktop;
             value.origin = desktop?.Position ?? default;
-            value.PreserveSourceFocus(foreground?.Passive == true);
+            value.PreserveSourceFocus(foreground?.Passive == true || gnome?.Passive==true);
             picker = value;
             value.regionAction = action;
             host.Content = action == null ? value : value.Surface();

@@ -1,0 +1,167 @@
+// Non-reactive shade on an explicitly shared single monitor. No input,
+// window lookup by focus, screen reading or persistent desktop changes.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const xml = `<node><interface name="org.flypin.Scroll">
+  <method name="Available"><arg type="b" direction="out"/></method>
+  <method name="Attach">
+    <arg type="s" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="u" direction="out"/>
+  </method>
+  <method name="Check"><arg type="u" direction="out"/></method>
+</interface></node>`;
+
+function inside(a, b) {
+    return a.x >= b.x && a.y >= b.y &&
+        a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height;
+}
+
+// Cut an exact rectangular hole out of each affected band.
+function cut(rect, hole) {
+    const x = Math.max(rect.x, hole.x), y = Math.max(rect.y, hole.y);
+    const right = rect.x + rect.width, bottom = rect.y + rect.height;
+    const r = Math.min(right, hole.x + hole.width), b = Math.min(bottom, hole.y + hole.height);
+    if (r <= x || b <= y) return [rect];
+    return [
+        {...rect, height: y - rect.y}, {...rect, y: b, height: bottom - b},
+        {x: rect.x, y, width: x - rect.x, height: b - y},
+        {x: r, y, width: right - r, height: b - y},
+    ].filter(p => p.width > 0 && p.height > 0);
+}
+
+export class ScrollLayer {
+    constructor() {
+        this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
+        this.object.export(Gio.DBus.session, '/org/flypin/Scroll');
+        this.shades = [];
+    }
+
+    Available() {
+        return !!this.object && !Main.overview.visible && !Main.sessionMode.isLocked &&
+            global.display.get_n_monitors() === 1 && global.display.get_monitor_scale(0) === 1;
+    }
+
+    AttachAsync([id, x, y, width, height], invocation) {
+        const finish = value => invocation.return_value(new GLib.Variant('(u)', [value]));
+        if (!this.Available() || this.bar || !/^[a-f0-9]{32}$/.test(id) || width < 2 || height < 2) {
+            finish(0);
+            return;
+        }
+        const sender = invocation.get_sender();
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [sender]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, 500, null, (bus, result) => {
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    if (!this.Available() || this.bar || pid < 1) return finish(0);
+                    const bars = global.get_window_actors().map(a => a.meta_window).filter(w =>
+                        w && w.get_client_type() === Meta.WindowClientType.WAYLAND &&
+                        w.get_pid() === pid && w.get_wm_class() === 'org.flypin.scroll.i' + id &&
+                        w.get_title() === 'FlyPin 滚动截图');
+                    if (bars.length !== 1) return finish(0);
+                    this.bar = bars[0];
+                    this.sender = sender;
+                    const output = global.display.get_monitor_geometry(0);
+                    this.screen = {x: output.x, y: output.y, width: output.width, height: output.height};
+                    this.region = {x, y, width, height};
+                    this.version = 0;
+                    this.watch = Gio.bus_watch_name_on_connection(bus, sender, Gio.BusNameWatcherFlags.NONE,
+                        null, () => this.release());
+                    this.bar.connectObject('unmanaged', () => this.release(true),
+                        'notify::title', () => this.release(), 'notify::minimized', () => this.release(),
+                        'workspace-changed', () => this.release(), 'position-changed', () => this.invalidate(),
+                        'size-changed', () => this.invalidate(), this);
+                    Main.layoutManager.connectObject('monitors-changed', () => this.release(), this);
+                    Main.overview.connectObject('showing', () => this.release(), this);
+                    global.workspace_manager.connectObject('active-workspace-changed', () => this.release(), this);
+                    if (!this.bar.is_above()) {
+                        this.bar.make_above();
+                        this.raised = true;
+                    }
+                    finish(this.update());
+                } catch (e) {
+                    console.warn('FlyPin scroll: ' + e.message);
+                    if (this.sender === sender) this.release();
+                    finish(0);
+                }
+            });
+    }
+
+    CheckAsync(_args, invocation) {
+        let value = 0;
+        if (this.sender === invocation.get_sender()) {
+            try {
+                value = this.update();
+            } catch (e) {
+                console.warn('FlyPin scroll: ' + e.message);
+                this.release();
+            }
+        }
+        invocation.return_value(new GLib.Variant('(u)', [value]));
+    }
+
+    update() {
+        const bar = this.bar, area = this.region, screen = this.screen;
+        if (!this.Available() || !bar || bar.minimized || bar.is_on_all_workspaces() ||
+            !bar.located_on_workspace(global.workspace_manager.get_active_workspace()) ||
+            screen.x !== 0 || screen.y !== 0 || !inside(area, screen)) return this.release();
+        if (this.shades.length) return this.version;
+        const work = bar.get_work_area_for_monitor(0);
+        let rect = bar.get_frame_rect();
+        const free = a => inside(a, work) && (a.x + a.width <= area.x || a.y + a.height <= area.y ||
+            a.x >= area.x + area.width || a.y >= area.y + area.height);
+        if (!free(rect)) {
+            const right = work.x + work.width - rect.width, bottom = work.y + work.height - rect.height;
+            const slot = [[right, bottom], [right, work.y], [work.x, bottom], [work.x, work.y]]
+                .find(([x, y]) => free({x, y, width: rect.width, height: rect.height}));
+            if (!slot) return this.release();
+            bar.move_frame(false, ...slot);
+            rect = bar.get_frame_rect();
+        }
+        if (!free(rect) || rect.width > 694 || rect.height > 620) return this.release();
+        const windows = global.window_group;
+        for (const p of cut(screen, area).flatMap(band => cut(band, rect))) {
+            const shade = new St.Widget({reactive: false, can_focus: false,
+                style: 'background-color: rgba(8,19,23,0.47);'});
+            this.shades.push(shade);
+            shade.set_position(p.x, p.y);
+            shade.set_size(p.width, p.height);
+            windows.get_parent().insert_child_above(shade, windows);
+        }
+        return ++this.version;
+    }
+
+    invalidate() {
+        for (const actor of this.shades) actor.destroy();
+        this.shades = [];
+    }
+
+    release(unmanaged = false) {
+        this.invalidate();
+        if (!this.bar) return 0;
+        const bar = this.bar;
+        this.bar = this.sender = null;
+        if (this.watch) Gio.bus_unwatch_name(this.watch);
+        this.watch = 0;
+        bar.disconnectObject(this);
+        Main.layoutManager.disconnectObject(this);
+        Main.overview.disconnectObject(this);
+        global.workspace_manager.disconnectObject(this);
+        if (!unmanaged && this.raised && bar.is_above()) bar.unmake_above();
+        this.raised = false;
+        return 0;
+    }
+
+    destroy() {
+        this.object.unexport();
+        this.object = null;
+        this.release();
+    }
+}
