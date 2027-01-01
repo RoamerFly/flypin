@@ -219,7 +219,6 @@ public partial class SaveWindow
                 await Check(0,start);
                 await Task.Delay(300,token);
                 await Check(0,start);
-                MacPointer.CheckTarget(MacPointer.PinChangeNumber(pin),true);
                 void TraceGrip(object? _,PointerEventArgs e) =>
                     Console.WriteLine($"MULTI grip {e.RoutedEvent?.Name} at={e.GetPosition(pin)} capture={e.Pointer.Captured?.GetType().Name} state={pin.GripState}");
                 var tunnel=Avalonia.Interactivity.RoutingStrategies.Tunnel;
@@ -227,6 +226,7 @@ public partial class SaveWindow
                 pin.AddHandler(InputElement.PointerMovedEvent,TraceGrip,tunnel,true);
                 pin.AddHandler(InputElement.PointerReleasedEvent,TraceGrip,tunnel,true);
                 await MacMulti.Mouse(5,down.X,down.Y);
+                MacPointer.CheckTarget(MacPointer.PinChangeNumber(pin),true);
                 await MacMulti.Mouse(1,down.X,down.Y);
                 int moved=0;
                 try
