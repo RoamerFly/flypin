@@ -170,10 +170,12 @@ static int verifyPDF(const char *path,const char *entry) {
     printf("bbox=%zu,%zu %.0fx%.0f centeredDelta=%.1f,%.1f pixels=%zu crop=%.1fx%.1f\n",
         left,top,bw,bh,dx,dy,countRGB,crop.size.width,crop.size.height);
     BOOL layout=countRGB && fabs(dx)<=6 && fabs(dy)<=6 && countRGB>=bw*bh*.97 &&
-        fabs(bw/bh-(pin?2.0/3:1.5))<.035 && MAX(bw,bh)>=MAX(w,h)*.75;
+        fabs(bw/bh-(w<h?2.0/3:1.5))<.035 && fabs(MAX(bw,bh)-(MAX(w,h)-72))<=3;
     CGContextRelease(ctx);
     CGPDFDocumentRelease(doc);
-    if ((w<h)!=pin) { puts("Wrong page direction"); return 4; }
+    // The socket backend can rotate landscape artwork onto portrait media.
+    // Verify the native orientation separately, and the full artwork here.
+    if (pin && w>h) { puts("Wrong page direction"); return 4; }
     if (!match) { puts("Wrong source image"); return 4; }
     if (!layout) { puts("Wrong image layout"); return 4; }
     return 0;

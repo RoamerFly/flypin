@@ -173,7 +173,8 @@ def exercise(mode):
     out = root/f"mac-print-{entry}-{mode}"
     assert not out.exists()
     verify("before "+mode)
-    with sp.Popen(["dotnet",app,out],env=child,stdin=sp.DEVNULL) as p:
+    log=root/f"mac-print-{entry}-{mode}-result.txt"
+    with log.open("x") as output, sp.Popen(["dotnet",app,out],env=child,stdin=sp.DEVNULL,stdout=output) as p:
         try:
             drive(p.pid,mode)
             assert p.wait(timeout=25)==0
@@ -181,6 +182,11 @@ def exercise(mode):
             if p.poll() is None:
                 p.kill()
                 p.wait(timeout=5)
+    native=log.read_text()
+    print(native)
+    if mode=="submit":
+        expected_dir = "0" if entry=="pin" else "1"
+        assert all(f"{stage}={expected_dir}(" in native for stage in ("initial","before","after")),native
     checks=(out/"checks.txt").read_text().splitlines()
     assert checks[-1:]==["PASS"] and any(entry+" returned to original UI" in s for s in checks)
     if mode=="cancel":

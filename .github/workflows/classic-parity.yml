@@ -663,7 +663,7 @@ jobs:
       - name: Check isolated Mac loopback jobs
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          FLYPIN_MAC_PRINT_SKIP_CANCEL: ${{ matrix.rid == 'osx-arm64' && '1' || '0' }}
+          FLYPIN_MAC_PRINT_SKIP_CANCEL: '0'
           FLYPIN_PRINT_ENTRY: ${{ matrix.entry }}
           RID: ${{ matrix.rid }}
         run: |
