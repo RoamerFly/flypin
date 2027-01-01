@@ -63,6 +63,23 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
     def ff(*args):
         return sp.check_output([tools,"-v","error","-nostdin","-xerror",*args],env=env,timeout=18)
 
+    def check_pixels(label,raw,cut):
+        import numpy as np
+        from PIL import Image
+        frames=np.frombuffer(raw,dtype=np.uint8).reshape(-1,160,320,3)
+        expected=np.zeros((len(frames),1,1,3),dtype=np.int16)
+        expected[:cut,:,:,2]=255
+        expected[cut:,:,:,1]=255
+        error=np.abs(frames-expected).max(axis=3)
+        bad=np.flatnonzero(error.max(axis=(1,2))>12)
+        for index in sorted(set([*bad[:2],*bad[-2:]])):
+            y,x=np.nonzero(error[index]>12)
+            print("::notice title=GNOME frame::",label,int(index),len(x),
+                  tuple(map(int,(x.min(),y.min(),x.max(),y.max()))),int(error[index].max()),flush=True)
+            Image.fromarray(frames[index]).save(out/f"{label}-{index}.png")
+        print("::notice title=GNOME film::",label,len(frames),cut,"bad",bad.tolist(),flush=True)
+        return int(error.max())
+
     def observe_recording():
         streams=wait(pulse.recording_streams,"live audio",12)
         pid=int(streams[0]["properties"]["application.process.id"])
@@ -113,6 +130,11 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
         counts=[int(path.stem.split("-")[-1]) for path in clips]
         assert len(counts)==2 and min(counts)>=18,counts
         pulse.verify_clips(clips,counts,ff)
+        clip_errors=[]
+        for index,path in enumerate(clips):
+            raw=ff("-i",path,"-map","0:v:0","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1")
+            assert len(raw)==counts[index]*320*160*3
+            clip_errors.append(check_pixels(f"clip{index+1}",raw,counts[index] if not index else 0))
         stage("07-editor")
         # The upper half of the ruler controls the playhead, not the handles.
         click(clip,300,355)
@@ -152,7 +174,8 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
         blue,green=video[:stride*cut],video[stride*cut:]
         peak=max(max(blue[0::3]),max(blue[1::3]),255-min(blue[2::3]),
                  max(green[0::3]),255-min(green[1::3]),max(green[2::3]))
-        assert peak<=12,peak
+        assert check_pixels("export",video,cut)==peak
+        assert max(peak,*clip_errors)<=12,(peak,clip_errors)
         pcm=array("h",ff("-i",sink,"-map","0:a:0","-ar","48000","-ac","1","-f","s16le","pipe:1"))
         assert abs(len(pcm)-frames*4000)<=1024,len(pcm)
         pulse.verify_export(pcm,cut)
