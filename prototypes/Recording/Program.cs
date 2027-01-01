@@ -131,8 +131,7 @@ if (args.Length >= 4 && args[^2] == "--pip")
 #if FLYPIN_DIAGNOSTICS
     hasCamera |= Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1";
 #endif
-    if (!hasCamera || !int.TryParse(args[^1], out corner) || corner is < 0 or > 3 ||
-        width < 64 || height < 48) return 2;
+    if (!hasCamera || !int.TryParse(args[^1], out corner) || corner is < 0 or > 3) return 2;
     args = args[..^2];
 }
 string size = FormattableString.Invariant($"{width}x{height}");

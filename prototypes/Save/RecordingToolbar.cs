@@ -64,6 +64,17 @@ internal static class RecordingToolbar
         window.Content = new Viewbox { Stretch=Stretch.Uniform,Child=content };
     }
 
+    internal static void CameraHint(TextBlock warning, Button toggle, bool recording, bool blocked)
+    {
+        // Quick MP4 has no pause action unless the compact controller is used.
+        const string check = "请检查摄像头权限和连接。";
+        string message = blocked || !toggle.IsEnabled ? check :
+            !toggle.IsVisible ? recording ? check + "停止并保存后，可重新录制。" : check :
+            recording ? check + "暂停后点继续，可重试原摄像头。" :
+            check + "点继续可重试原摄像头。";
+        if (ToolTip.GetTip(warning) as string != message) ToolTip.SetTip(warning,message);
+    }
+
     private static void StyleController(Window bar)
     {
         ClassicCaptureFields.Apply(bar);
@@ -275,7 +286,6 @@ internal static class RecordingToolbar
         }
         var status = new TextBlock { Name = "recordingStatus", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var cameraWarning = new TextBlock { Text = "摄像头不可用", VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
-        ToolTip.SetTip(cameraWarning, "检查权限和连接，暂停后继续录制可重试。");
         var close = new Button { Content = "×", Width = 30, Height = 28, Padding = new(0) };
         ToolTip.SetTip(close,"放弃本次录制");
         var grip = new Border { Background = Brushes.Transparent, Child = status };
@@ -286,6 +296,8 @@ internal static class RecordingToolbar
         static Button ActionButton(string title, int width, string? name = null) => new() { Name = name, Content = title, Height = 34, Width = width, Padding = new(4,0),
             HorizontalContentAlignment = HorizontalAlignment.Center };
         var toggle = ActionButton("暂停",80,"pause");
+        // Register the tooltip before the protected Windows overlay is attached.
+        CameraHint(cameraWarning,toggle,recording:false,blocked:true);
         var retake = ActionButton("重录",76,"restart");
         var finish = ActionButton("停止并剪辑",138,fastPath != null ? "save" : "stop");
         finish.Classes.Add("accent");
@@ -494,8 +506,15 @@ internal static class RecordingToolbar
                 if (clock.SealedCount > 0) Display();
             }
         }
+        void UpdateCameraHint()
+        {
+            if (cameraWarning.IsVisible)
+                CameraHint(cameraWarning,toggle,recording,busy || sealedRecording || completed.Task.IsCompleted ||
+                    ShareEnded() || layoutLost || resized || boundWarning!=null || pausedForInput);
+        }
         void Display()
         {
+            UpdateCameraHint();
             // A hidden screen controller reappears after the pause shortcut
             // has been released. Preserve device, layout and recovery notices.
             if (compact && fastPath == null && (tips.Text == pauseHint || tips.Text is continueHint or editHint))
@@ -834,6 +853,7 @@ internal static class RecordingToolbar
                                 if (!ReferenceEquals(sender, child)) return;
                                 bool lost = e.Data == "CAMERA_LOST";
                                 cameraWarning.IsVisible = lost;
+                                UpdateCameraHint();
                             });
                     };
                     child.BeginErrorReadLine();
@@ -1183,6 +1203,7 @@ internal static class RecordingToolbar
             if (busy || completed.Task.IsCompleted || layoutLost && clock.SealedCount > 0 && !recording && !done && !discard) return;
             if (ShareEnded() && !done && !discard && (!recording || changeMic || restart || drawAfterPause)) return;
             busy = true;
+            UpdateCameraHint();
             sampler.Stop();
             compactPrompts?.ClearLiveCues();
             content.IsEnabled = false;
@@ -1213,6 +1234,7 @@ internal static class RecordingToolbar
                 busy = false;
                 ink.Transition(false, recording);
                 content.IsEnabled = true;
+                UpdateCameraHint();
                 // A shared monitor is composited with its time-stamped ink track.
                 // Never capture the overlay a second time on the live stream.
                 if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost || ShareEnded() || monitorLayer!=null &&

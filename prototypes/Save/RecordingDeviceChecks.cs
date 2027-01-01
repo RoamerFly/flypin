@@ -16,14 +16,35 @@ public partial class SaveWindow
         RecordingAudioDevice[] devices=[new("output-A","内置输出",true),new("mic-1","桌面麦",false),new("mic-2","桌面麦",false)];
         var failures=new List<Exception>();
         Show();
-        foreach(var key in new[] {"06","06-missing","06-label","07","08","08-width","08-height"})
+        if (selected==null || selected.Contains("08-warning"))
+        {
+            var warning=new TextBlock { Text="摄像头不可用" };
+            var toggle=new Button();
+            void CheckWarning(bool recording,bool blocked,string suffix)
+            {
+                RecordingToolbar.CameraHint(warning,toggle,recording,blocked);
+                if (ToolTip.GetTip(warning) as string!="请检查摄像头权限和连接。"+suffix)
+                    throw new IOException("08-warning unexpected camera recovery hint: "+ToolTip.GetTip(warning));
+            }
+            toggle.IsVisible=false;
+            CheckWarning(true,false,"停止并保存后，可重新录制。");
+            CheckWarning(true,true,"");
+            toggle.IsVisible=true;
+            CheckWarning(true,false,"暂停后点继续，可重试原摄像头。");
+            CheckWarning(false,false,"点继续可重试原摄像头。");
+            CheckWarning(false,true,"");
+            toggle.IsEnabled=false;
+            CheckWarning(false,false,"");
+            File.AppendAllText(log,"08-warning quick, compact, paused and unavailable camera hints PASS\n");
+        }
+        foreach(var key in new[] {"06","06-missing","06-label","07","08","08-width","08-height","08-min"})
         {
             if(selected!=null && !selected.Contains(key)) continue;
             var available=devices;
             var video=new Dictionary<string,string>();
             int reads=0;
             bool missing=key=="06-missing";
-            var area=new PixelRect(0,0,key=="08-width"?63:64,key=="08-height"?47:48);
+            var area=key=="08-min" ? new PixelRect(0,0,2,2) : new PixelRect(0,0,key=="08-width"?63:64,key=="08-height"?47:48);
             string? notice=missing ? "音频组件不可用，仍可静音录制。" : null;
             var dialog=new RecordingOptions(new(true,null,null,notice,null,null),area,output,
                 false,true,false,!missing,!missing,notice,devices,
@@ -48,6 +69,8 @@ public partial class SaveWindow
                 var load=Get<Button>("loadCameras");
                 var hint=Get<TextBlock>("deviceNotice");
                 bool shared=OperatingSystem.IsMacOS();
+                var camera=Get<ComboBox>("cameraDevice");
+                var corner=Get<ComboBox>("cameraCorner");
                 switch(key)
                 {
                     case "06":
@@ -107,8 +130,6 @@ public partial class SaveWindow
                             dialog.Audio.Output==(shared?null:"output-A"),"重新选择保留另一来源");
                         break;
                     case "08":
-                        var camera=Get<ComboBox>("cameraDevice");
-                        var corner=Get<ComboBox>("cameraCorner");
                         Check(load.IsEnabled && !corner.IsEnabled && reads==0,"64×48 允许手动加载");
                         await dialog.LoadCameras();
                         Check(load.IsVisible && load.IsEnabled && load.Content!.ToString()!.Contains("未发现"),"空列表重试");
@@ -128,9 +149,14 @@ public partial class SaveWindow
                         Check(start.IsEnabled && dialog.Camera=="cam1" && corner.IsEnabled,"重选摄像头");
                         break;
                     default:
-                        Click("refreshDevices");
+                        Check(load.IsEnabled && reads==0 && !corner.IsEnabled,"小选区按需加载摄像头");
+                        video.Add("cam1","摄像头");
                         await dialog.LoadCameras();
-                        Check(!load.IsEnabled && reads==0 && load.Content!.ToString()!.Contains("64 × 48"),"区域过小不读取摄像头");
+                        camera.IsDropDownOpen=false;
+                        camera.SelectedIndex=1;
+                        corner.SelectedIndex=3;
+                        Check(reads==1 && camera.IsVisible && corner.IsEnabled && dialog.Camera=="cam1" &&
+                            dialog.Corner==3 && start.IsEnabled,"小选区选择摄像头并启用左上角画中画");
                         break;
                 }
             }

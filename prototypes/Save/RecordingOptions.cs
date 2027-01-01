@@ -116,8 +116,8 @@ internal sealed class RecordingOptions : Window
         mic.IsCheckedChanged += (_,_) => UpdateDevices();
         foreach (var choices in new[] { output,input,camera })
             choices.SelectionChanged += (_,_) => { if (!reading) UpdateDevices(); };
-        load.IsEnabled = cameraAllowed = !pattern && region.Width >= 64 && region.Height >= 48;
-        if (!load.IsEnabled) load.Content = pattern ? "此录制源不支持画中画" : "画中画需要至少 64 × 48 像素的录制区域";
+        load.IsEnabled = cameraAllowed = !pattern;
+        if (!load.IsEnabled) load.Content = "此录制源不支持画中画";
         load.Click += async (_,_) => await LoadCameras();
         refresh.Click += async (_,_) => await RefreshDevices();
         ToolTip.SetTip(refresh,"重新读取录音设备和已打开的摄像头列表");
