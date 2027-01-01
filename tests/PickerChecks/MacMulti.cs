@@ -17,12 +17,33 @@ internal static partial class MacPointer
 {
     [DllImport(Obj,EntryPoint="objc_msgSend")]
     private static extern double ReadGripScale(nint instance,nint selector);
+    [DllImport(Obj,EntryPoint="objc_msgSend")]
+    private static extern byte GripFlag(nint window,nint selector);
+    [DllImport(Obj,EntryPoint="objc_msgSend")]
+    private static extern nint GripSymbol(nint symbols,nint selector,nuint index);
+
+    internal static void TraceGripStack()
+    {
+        // Read this synchronously inside PositionChanged, while the native
+        // windowDidMove: sender can still be on the calling thread's stack.
+        var symbols=Send(objc_getClass("NSThread"),sel_registerName("callStackSymbols"));
+        var count=(nuint)Send(symbols,sel_registerName("count"));
+        var item=sel_registerName("objectAtIndex:");
+        var utf8=sel_registerName("UTF8String");
+        Console.WriteLine($"MULTI native stack first negative move frames={count}");
+        for (nuint i=0;i<count && i<35;i++)
+            Console.WriteLine("MULTI native stack "+Marshal.PtrToStringUTF8(Send(GripSymbol(symbols,item,i),utf8)));
+    }
+
     internal static string GripBacking(Window host)
     {
         var window=NativeWindow(host);
         var screen=Send(window,sel_registerName("screen"));
         var selector=sel_registerName("backingScaleFactor");
-        return $"NSWindow={ReadGripScale(window,selector)} NSScreen={ReadGripScale(screen,selector)}";
+        var movable=GripFlag(window,sel_registerName("isMovable"));
+        var background=GripFlag(window,sel_registerName("isMovableByWindowBackground"));
+        return $"NSWindow={ReadGripScale(window,selector)} NSScreen={ReadGripScale(screen,selector)} "+
+            $"isMovable={movable} isMovableByWindowBackground={background}";
     }
 
     internal static void TraceMultiLayout()
@@ -226,7 +247,7 @@ public partial class SaveWindow
                             throw new IOException($"Grip {start}x->{end}x dx={dx} expected={Expected(dx)}@{density} actual={pin.MultiBounds()}@{pin.RenderScaling} active={pin.IsActive} grip={pin.GripState}");
                         await Task.Delay(40,token);
                     }
-                    Console.WriteLine($"MULTI grip {start}x->{end}x dx={dx} actual={pin.MultiBounds()}@{pin.RenderScaling}");
+                    Console.WriteLine($"MULTI grip {start}x->{end}x dx={dx} actual={pin.MultiBounds()}@{pin.RenderScaling} {MacPointer.GripBacking(pin)}");
                 }
                 // On a fresh runner Activate() may leave the process in the
                 // background. Focus only the verified test window by click.
@@ -247,7 +268,16 @@ public partial class SaveWindow
                 await Check(0,start);
                 void TraceGrip(object? _,PointerEventArgs e) =>
                     Console.WriteLine($"MULTI grip {e.RoutedEvent?.Name} at={e.GetPosition(pin)} capture={e.Pointer.Captured?.GetType().Name} state={pin.GripState} origin={pin.PointToScreen(default)} position={pin.Position}");
-                pin.PositionChanged+=(_,e)=>Console.WriteLine($"MULTI native moved={e.Point} {MacPointer.GripBacking(pin)}");
+                bool tracedNegative=false;
+                pin.PositionChanged+=(_,e)=>
+                {
+                    if (!tracedNegative && start==2 && e.Point.X<0 && primary.X==0 && side.X>0)
+                    {
+                        tracedNegative=true;
+                        MacPointer.TraceGripStack();
+                    }
+                    Console.WriteLine($"MULTI native moved={e.Point} {MacPointer.GripBacking(pin)}");
+                };
                 var tunnel=Avalonia.Interactivity.RoutingStrategies.Tunnel;
                 pin.AddHandler(InputElement.PointerPressedEvent,TraceGrip,tunnel,true);
                 pin.AddHandler(InputElement.PointerMovedEvent,TraceGrip,tunnel,true);
