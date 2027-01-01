@@ -35,7 +35,11 @@ head -n 1 /etc/os-release
 dotnet --version
 python3 --version
 
-sudo apt-get -o Acquire::Retries=3 update -qq
+# Bound a stalled mirror independently of the desktop test's time budget.
+if ! sudo timeout --kill-after=10s 100s apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 update -qq; then
+    echo "Retrying the Ubuntu package index once"
+    sudo timeout --kill-after=10s 100s apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 update -qq
+fi
 sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
     binutils rpm rpm2cpio squashfs-tools pkg-config libpipewire-0.3-dev libspa-0.2-dev \
     libwayland-dev libwayland-bin wayland-protocols xvfb xauth dbus-daemon weston xdotool \
