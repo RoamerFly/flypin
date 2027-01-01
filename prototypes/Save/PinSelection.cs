@@ -242,22 +242,20 @@ internal sealed partial class PinWindow
             {
                 var target = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));
-                if (OperatingSystem.IsMacOS() && Position!=target && Screens.All.Count>1 &&
-                    MacPointer.IndependentSpaces)
+                if (OperatingSystem.IsMacOS() && grip.X<0 && Position!=target &&
+                    Screens.All.Count>1 && MacPointer.IndependentSpaces)
                 {
-                    // A straddling frame can still be attached to the old
-                    // Space when the server reports the new backing. Transfer
-                    // ownership with an unambiguous frame first. Both moves
-                    // run before the next paint and keep the same client size.
                     var frame = new PixelRect(target,PixelSize.FromSize(ClientSize,1));
                     var dest = Screens.All.FirstOrDefault(s=>s.Bounds.Contains(frame.Center));
-                    if (dest!=null && !dest.Bounds.Contains(frame) &&
-                        frame.Width<=dest.Bounds.Width && frame.Height<=dest.Bounds.Height &&
-                        !dest.Bounds.Contains(new PixelRect(Position,frame.Size).Center))
+                    if (dest!=null && dest.Scaling<grip.InitialScale && dest.Bounds.Contains(target) &&
+                        frame.Bottom<=dest.Bounds.Bottom && frame.Right>dest.Bounds.Right)
                     {
-                        var bounds=dest.Bounds;
-                        Position = new PixelPoint(Math.Clamp(target.X,bounds.X,bounds.Right-frame.Width),
-                            Math.Clamp(target.Y,bounds.Y,bounds.Bottom-frame.Height));
+                        // In separate Spaces, AppKit can restore the last frame
+                        // local to the lower-density screen after a seam move.
+                        // Establish its exact origin and height on that screen
+                        // before extending the trailing edge across the seam.
+                        MacPointer.CoverDisplay(this,dest.Bounds.Intersect(frame));
+                        MacPointer.CoverDisplay(this,frame);
                     }
                 }
                 if (!OperatingSystem.IsMacOS() || Position!=target) Position = target;
