@@ -2277,7 +2277,7 @@ jobs:
           retention-days: 7
   gnome-pin:
     if: contains(github.event.head_commit.message, '[gnome-pin]') || contains(github.event.head_commit.message, '[gnome-pin-origin]')
-    runs-on: ubuntu-26.04
+    runs-on: ${{ contains(github.event.head_commit.message, '[gnome-wheel]') && 'ubuntu-24.04' || 'ubuntu-26.04' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
@@ -3311,6 +3311,7 @@ jobs:
       FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && '1' || '0' }}
       FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
       FLYPIN_MAC_BAR_CONFIRM: ${{ contains(github.event.head_commit.message, '[mac-bar-confirm]') && '1' || '0' }}
+      FLYPIN_MAC_BAR_INK_CANCEL: ${{ contains(github.event.head_commit.message, '[mac-bar-ink-cancel]') && '1' || '0' }}
       FLYPIN_CHECK_CLOSE: ${{ contains(github.event.head_commit.message, '[recording-close]') && '1' || '0' }}
       FLYPIN_BOARD_HINT: ${{ contains(github.event.head_commit.message, '[board-hint]') && '1' || '0' }}
       FLYPIN_BOARD_MIC: ${{ contains(github.event.head_commit.message, '[board-mic]') && '1' || '0' }}
