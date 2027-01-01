@@ -74,9 +74,9 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     retake_race=os.getenv("FLYPIN_RETAKE_RACE")=="1"
-    retake_camera=os.getenv("FLYPIN_RETAKE_CAMERA")=="1"
+    camera_missing=os.getenv("FLYPIN_RETAKE_CAMERA")=="1"
+    retake_camera=camera_missing and not retake_race
     if retake_race or retake_camera:
-        assert not (retake_race and retake_camera)
         assert camera and os.getenv("FLYPIN_RETAKE_GRANT")=="1"
         assert not (Path.home()/"retake-ready").exists()
     assert not stall or (encoder and not quick and not both and request_pause is not None)
@@ -249,6 +249,9 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
             dialog=locate(out,"retake","confirm-retake",snap,settle)
             assert not ready.exists() and first.read_bytes()==original and first.stat().st_mtime_ns==stamp
             press(dialog,"replace")
+            if camera_missing:
+                wait(lambda:lines("candidate camera lost=True prior=False"),"camera failed before commit",12)
+                print("::notice title=F09-08 candidate::camera lost during warm-up, prior warning=False")
         if retake_camera:
             # The replacement worker misses its first camera open only. Keep
             # the desktop grant alive across two real F1 pauses and compare

@@ -879,6 +879,11 @@ internal static class RecordingToolbar
                                 if (replacement != null && session != replacement)
                                 {
                                     pendingCameraLoss = lost;
+#if FLYPIN_WAYLAND_CAMERA_OBSERVER
+                                    if (Environment.GetEnvironmentVariable("FLYPIN_RETAKE_CAMERA")=="1")
+                                        File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"wayland-input.txt"),
+                                            $"revoked candidate camera lost={lost} prior={cameraWarning.IsVisible}\n");
+#endif
                                     return;
                                 }
                                 cameraWarning.IsVisible = lost;

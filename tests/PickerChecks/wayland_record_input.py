@@ -400,7 +400,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                     manual=stall or os.getenv("CLOCK_CAMERA_UI")=="1"
                     detail=check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source,
                                               pause if manual else None,key)
-                    pauses=3 if os.getenv("FLYPIN_RETAKE_CAMERA")=="1" else int(manual)
+                    pauses=3 if os.getenv("FLYPIN_RETAKE_CAMERA")=="1" and os.getenv("FLYPIN_RETAKE_RACE")!="1" else int(manual)
                     assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"]+["F1"]*pauses,(cast,actions)
                     return detail
                 if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
