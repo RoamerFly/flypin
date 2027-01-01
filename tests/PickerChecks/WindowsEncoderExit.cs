@@ -40,6 +40,16 @@ internal static class WindowsEncoderExit
             Value("-offset_x")!="34" || Value("-offset_y")!="24" || !args.Contains("-an") ||
             !fragment.Exists || fragment.Length==0 || encoder.HasExited) return;
         File.Move(request,Path.Combine(run,"exit.accepted"));
+        // Test a silent progress pipe. Keep the real writer and its channel
+        // alive until the production watchdog acts. Never manufacture EOF.
+        if (Env("FLYPIN_RECORD_BAR")=="encoder-resume" && File.Exists(Path.Combine(run,"stall.request")))
+        {
+            var elapsed=Stopwatch.StartNew();
+            if (!encoder.WaitForExit(20000) || encoder.ExitCode==0 || elapsed.ElapsedMilliseconds<11500)
+                throw new IOException("Stall protection did not close the writer in the expected interval");
+            File.WriteAllText(Path.Combine(run,"exit.result"),$"stalled={elapsed.ElapsedMilliseconds} progress={frames}");
+            return;
+        }
         if (Env("FLYPIN_RECORD_BAR") is "quick-combined" or "layout-both-stop" or "layout-both-resume")
         {
             var start=Stopwatch.StartNew();

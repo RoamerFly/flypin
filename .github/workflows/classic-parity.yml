@@ -1229,6 +1229,8 @@ jobs:
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
             if ("${{ contains(github.event.head_commit.message, '[visible-bar]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --visible
+            } elseif ("${{ contains(github.event.head_commit.message, '[stall-record]') }}" -eq 'true') {
+              python -I -B -X utf8 tests/PickerChecks/windows_encoder_exit.py --stall
             } elseif ("${{ contains(github.event.head_commit.message, '[interruption]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py both-stop both-resume
             } else {

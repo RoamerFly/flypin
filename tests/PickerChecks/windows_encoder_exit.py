@@ -35,6 +35,9 @@ class EncoderExit:
         require(not any((root/"output").iterdir()),"Premature final file")
         # The emitting worker owns the only relevant process handle. Python
         # never searches for a process, fetches a PID or touches the encoder.
+        if "--stall" in sys.argv:
+            require(self.resume,"Only exercise the stalled resume route")
+            (root/"stall.request").touch(exist_ok=False)
         (root/"exit.request").touch(exist_ok=False)
 
         def recovered():
@@ -53,7 +56,10 @@ class EncoderExit:
 
         buttons=wait(recovered,"actual FFmpeg abnormal exit and automatic clip repair",24)
         receipt=(root/"exit.result").read_text(encoding="utf-8")
-        require(re.fullmatch(r"exit=93 progress=\d+",receipt) and (root/"exit.accepted").exists(),
+        expected=r"stalled=\d+ progress=\d+" if "--stall" in sys.argv else r"exit=93 progress=\d+"
+        if "--stall" in sys.argv:
+            print("::notice title=Windows encoder watchdog::"+receipt,flush=True)
+        require(re.fullmatch(expected,receipt) and (root/"exit.accepted").exists(),
                 "Missing isolated worker receipt")
         clips=list(self.session.glob("clip-*.mkv"))
         require(len(clips)==1 and self.fragment.is_file() and self.fragment.stat().st_size>0,
@@ -100,5 +106,5 @@ def exercise(modes):
 
 
 if __name__=="__main__":
-    exercise(sys.argv[1:])
+    exercise(["resume"] if sys.argv[1:]==["--stall"] else sys.argv[1:])
     note("PASS")
