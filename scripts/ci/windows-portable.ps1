@@ -3,11 +3,14 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [switch]$FirstLaunch,
-    [switch]$OfflineOcr
+    [switch]$OfflineOcr,
+    [switch]$OfflineRecording
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if ($FirstLaunch -and $OfflineOcr) { throw 'Select one portable check per run' }
+if ([int]$FirstLaunch.IsPresent + [int]$OfflineOcr.IsPresent + [int]$OfflineRecording.IsPresent -gt 1) {
+    throw 'Select one portable check per run'
+}
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:GITHUB_ACTIONS -ne 'true' -or !$env:RUNNER_TEMP -or !$env:GITHUB_WORKSPACE) {
     throw 'Requires a hosted Windows x64 Actions runner'
@@ -58,6 +61,62 @@ try {
         sha256=$hash; files=$files.Count; diagnostics=$false; signed=$false } |
         ConvertTo-Json | Set-Content -LiteralPath "$evidence/portable.json" -Encoding utf8NoBOM
     Write-Host "::notice title=Windows portable ZIP::$commit $Version $($files.Count) files $($zip.Length) bytes SHA256 $hash"
+    if ($OfflineRecording) {
+        $probe = Join-Path $work 'probe'
+        dotnet publish tests/PickerChecks/WindowsPortableRecording -c Release -r win-x64 --self-contained true -p:NuGetAudit=false --artifacts-path "$work/probe-build" -o $probe
+        $driver = (Get-Item -LiteralPath "$probe/WindowsPortableRecording.exe").FullName
+        $private = (New-Item -ItemType Directory -Path "$work/独立 录制资料").FullName
+        $programs = @($driver) + @(Get-ChildItem -LiteralPath $expanded -File -Recurse -Filter '*.exe' | Select-Object -ExpandProperty FullName)
+        $rules = @{}
+        function Test-FlyPinRecordingBlock {
+            $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Sort-Object Name)
+            if (($profiles.Name -join ',') -ne 'Domain,Private,Public' -or ($profiles | Where-Object { $_.Enabled -ne 'True' })) {
+                throw 'All three Windows firewall profiles must be active'
+            }
+            foreach ($id in $rules.Keys) {
+                $active = Get-NetFirewallRule -PolicyStore ActiveStore -Name $id
+                $filter = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $active
+                if ($active.Enabled -ne 'True' -or $active.Direction -ne 'Outbound' -or $active.Action -ne 'Block' -or
+                    $active.Profile -ne 'Any' -or $filter.Program -ne $rules[$id]) { throw "Invalid outbound rule for $id" }
+            }
+        }
+        try {
+            foreach ($exe in $programs) {
+                $id = 'FlyPin-Recording-' + [guid]::NewGuid().ToString('N')
+                New-NetFirewallRule -Name $id -DisplayName $id -Program $exe -Direction Outbound -Action Block -Profile Any | Out-Null
+                $rules[$id] = $exe
+            }
+            Test-FlyPinRecordingBlock
+            $start = [Diagnostics.ProcessStartInfo]::new($driver)
+            $start.UseShellExecute = $false
+            $start.WorkingDirectory = $private
+            $start.Environment.Clear()
+            foreach ($key in 'SystemRoot','WINDIR','GITHUB_ACTIONS','RUNNER_ENVIRONMENT','RUNNER_TEMP','GITHUB_WORKSPACE') {
+                $start.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
+            }
+            $start.Environment['PATH'] = "$env:SystemRoot\System32"
+            foreach ($key in 'USERPROFILE','HOME','APPDATA','LOCALAPPDATA','TEMP','TMP') {
+                $start.Environment[$key] = (New-Item -ItemType Directory -Path "$private/$key").FullName
+            }
+            $start.ArgumentList.Add($expanded)
+            $start.ArgumentList.Add($evidence)
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                if (!$child.WaitForExit(135000)) { $child.Kill($true); throw 'Recording probe timed out' }
+                if ($child.ExitCode) { throw "Recording probe failed: $($child.ExitCode)" }
+            } finally { $child.Dispose() }
+            Test-FlyPinRecordingBlock
+        } finally {
+            foreach ($id in $rules.Keys) { Remove-NetFirewallRule -Name $id }
+        }
+        if (Get-NetFirewallRule -PolicyStore ActiveStore -Name @($rules.Keys) -ErrorAction SilentlyContinue) {
+            throw 'Temporary recording firewall rules still present'
+        }
+        [ordered]@{ beforeAndAfter=$true; removed=$true; profiles='Domain,Private,Public'; direction='Outbound'
+            blocked=@($programs | ForEach-Object { [IO.Path]::GetRelativePath($work,$_) }) } |
+            ConvertTo-Json | Set-Content -LiteralPath "$evidence/recording-firewall.json" -Encoding utf8NoBOM
+        Write-Host '::notice title=Windows F11-04::Portable desktop capture and trimmed export with outbound traffic blocked'
+    }
     if ($OfflineOcr) {
         $node = (Get-Item -LiteralPath "$expanded/env/bin/node.exe").FullName
         $rule = 'FlyPin-OCR-' + [guid]::NewGuid().ToString('N')

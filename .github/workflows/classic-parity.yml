@@ -2059,7 +2059,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           failed=0
-          for scenario in secondary-confirm secondary-unplug; do
+          for scenario in secondary-direct; do
             /usr/bin/python3 -Bu tests/PickerChecks/wayland_scroll_mask.py "$PWD/artifacts/scroll-mask/bin/FlyPin.Save/release" "$scenario" || failed=1
           done
           exit "$failed"
@@ -2476,12 +2476,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Verify packaged offline OCR and table recognition
+      - name: Check offline screen recording and trimmed export from the portable ZIP
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: pwsh
         run: |
-          ./scripts/ci/windows-portable.ps1 -Version $env:FLYPIN_VERSION -OfflineOcr
+          ./scripts/ci/windows-portable.ps1 -Version $env:FLYPIN_VERSION -OfflineRecording
       - uses: actions/upload-artifact@v6
         if: always()
         with:
