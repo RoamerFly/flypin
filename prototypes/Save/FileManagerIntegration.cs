@@ -204,8 +204,28 @@ internal static class FileManagerIntegration
         }
         string folder = Path.Combine(data, "applications");
         if (documents) return LinuxDocuments(exe,data,folder,enabled);
-        bool result = SetLinuxEntry(Path.Combine(folder, FileAction.DesktopName), enabled,
-            FileAction.Linux(exe, pin:true), FileAction.Linux(exe,legacy:true), FileAction.Linux(exe));
+        // Older builds used the same desktop ID for a regular editor action.
+        // Keep that entry (including any default association) intact. Register
+        // the pin verb separately, and keep finding it if the old file goes away.
+        var path = Path.Combine(folder,FileAction.DesktopName);
+        var separate = Path.Combine(folder,"app.flypin.desktop.pin-image.desktop");
+        string pin = FileAction.Linux(exe,pin:true);
+        var original = new FileInfo(path);
+        if (!original.Exists && (File.Exists(separate) || new FileInfo(separate).LinkTarget != null))
+            path=separate;
+        else if (original.Exists && original.LinkTarget == null)
+        {
+            foreach (string old in new[] { FileAction.Linux(exe,legacy:true), FileAction.Linux(exe) })
+            {
+                var bytes=Encoding.UTF8.GetBytes(old);
+                if (original.Length==bytes.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                {
+                    path=separate;
+                    break;
+                }
+            }
+        }
+        bool result = SetLinuxEntry(path,enabled,pin);
         if (enabled != null) RefreshLinux("/usr/bin/update-desktop-database",folder);
         return result;
     }
@@ -249,7 +269,7 @@ internal static class FileManagerIntegration
     }
 
     [SupportedOSPlatform("linux")]
-    private static bool SetLinuxEntry(string path,bool? enabled,string text,params string[] older)
+    private static bool SetLinuxEntry(string path,bool? enabled,string text)
     {
         var entry = new FileInfo(path);
         string folder = entry.DirectoryName!;
@@ -257,12 +277,8 @@ internal static class FileManagerIntegration
         if (entry.LinkTarget != null || Directory.Exists(entry.FullName)) throw new IOException(Conflict);
         if (entry.Exists)
         {
-            // Accept older commands only for this exact executable. Never
-            // replace an edited entry or another installation's command.
-            var accepted = older.Prepend(text).Select(t => Encoding.UTF8.GetBytes(t)).ToArray();
-            if (!accepted.Any(bytes => bytes.Length == entry.Length)) throw new IOException(Conflict);
-            var current = File.ReadAllBytes(entry.FullName);
-            if (!accepted.Any(bytes => current.AsSpan().SequenceEqual(bytes))) throw new IOException(Conflict);
+            if (entry.Length!=contents.Length ||
+                !File.ReadAllBytes(entry.FullName).AsSpan().SequenceEqual(contents)) throw new IOException(Conflict);
             if (enabled != false) return true;
             entry.Delete();
         }

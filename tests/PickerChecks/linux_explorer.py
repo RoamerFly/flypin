@@ -31,6 +31,7 @@ def supervise(binary):
         home=Path(temp)
         app=home/"FlyPin"
         shutil.copytree(binary,app,ignore=shutil.ignore_patterns("env"))
+        (home/"data").mkdir()
         env=dict(os.environ,HOME=temp,XDG_RUNTIME_DIR=temp,XDG_CONFIG_HOME=temp+"/config",
                  XDG_DATA_HOME=temp+"/data",XDG_CACHE_HOME=temp+"/cache",GDK_BACKEND=backend,
                  XDG_SESSION_TYPE=backend,GTK_USE_PORTAL="0",LIBGL_ALWAYS_SOFTWARE="1",
@@ -38,6 +39,10 @@ def supervise(binary):
         for k in list(env):
             if k.startswith(("WAYLAND_","DBUS_","AT_SPI_")) or k in ("DISPLAY","NO_AT_BRIDGE","XDG_CURRENT_DESKTOP"):
                 env.pop(k)
+        if backend=="legacy":
+            sp.run([app/"FlyPin.Save","--check-old-action"],env=env,cwd=app,timeout=15,check=True)
+            note("PASS old editor %f and %F preserved, dedicated --pin-file withdraws independently, custom conflict refused")
+            return
         args=["xvfb-run","-a","-s","-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
               "dbus-run-session","--",sys.executable,"-Bu",script,"--seat",backend,out]
         with (out/"seat.log").open("wb") as log:
@@ -125,7 +130,8 @@ def run(stack,out):
         note(f"owned desktop action enabled={enabled}, GIO image/png {offered()}")
 
     def menu(enabled):
-        proc=launch("thunar",["thunar","--select",source])
+        assert list(source.parent.iterdir())==[source]
+        proc=launch("thunar",["thunar",source.parent])
         def roots():
             desktop=Atspi.get_desktop(0)
             return [a for a in children(desktop) if a.get_process_id()==proc.pid]
@@ -142,7 +148,10 @@ def run(stack,out):
                 items.append(node)
                 pending.extend(children(node))
             return items
-        wait(roots,"Thunar accessibility tree")
+        def active():
+            assert proc.poll() is None,("Thunar exited",proc.returncode)
+            return roots()
+        wait(active,"Thunar accessibility tree")
         time.sleep(1.4)
         def visible(n):
             states=n.get_state_set()
@@ -152,9 +161,11 @@ def run(stack,out):
         frames=[w for w in scan() if w.get_role()==Atspi.Role.FRAME and visible(w)]
         assert len(frames)==1 and "Pictures" in frames[0].get_name(),str(labels(frames))
         if backend=="x11":
-            sp.run(["xdotool","search","--onlyvisible","--pid",str(proc.pid),"--name","Pictures",
-                    "windowactivate","--sync","key","Menu"],timeout=4,check=True)
+            sp.run(["xdotool","search","--all","--onlyvisible","--pid",str(proc.pid),"--name","Pictures",
+                    "windowactivate","--sync","key","Home","sleep",".3","key","Menu"],timeout=5,check=True)
         else:
+            shell.drive("key","--delay",100,"Home")
+            time.sleep(.3)
             shell.drive("key","--delay",100,"Menu")
         time.sleep(.85)
         nodes=scan()
@@ -210,7 +221,7 @@ if __name__=="__main__":
     assert __debug__ and sys.platform=="linux" and os.geteuid()!=0
     assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     backend=sys.argv[2]
-    assert backend in ("x11","wayland")
+    assert backend in ("x11","wayland","legacy")
     try:
         if sys.argv[1]=="--seat":
             with ExitStack() as stack:

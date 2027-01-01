@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using FlyPin.Core;
 using SkiaSharp;
 
 namespace FlyPin.Desktop;
@@ -25,6 +26,36 @@ internal static class LinuxExplorer
             !Path.GetFileName(home).StartsWith("flypin-weston-",StringComparison.Ordinal) ||
             Env("XDG_DATA_HOME")!=Path.Combine(home,"data") || Env("XDG_RUNTIME_DIR")!=home ||
             Environment.ProcessPath!=Path.Combine(home,"FlyPin","FlyPin.Save")) return 3;
+        if (args is ["--check-old-action"])
+        {
+            string folder=Path.Combine(home,"data","applications");
+            Directory.CreateDirectory(folder);
+            string old=Path.Combine(folder,FileAction.DesktopName);
+            string pin=Path.Combine(folder,"app.flypin.desktop.pin-image.desktop");
+            if (File.Exists(old) || File.Exists(pin)) return 7;
+            string exe=Environment.ProcessPath!;
+            foreach (bool single in new[]{true,false})
+            {
+                var content=FileAction.Linux(exe,legacy:single);
+                File.WriteAllText(old,content);
+                if(FileManagerIntegration.Read()!=(false,null)) return 8;
+                FileManagerIntegration.Set(true);
+                if(FileManagerIntegration.Read()!=(true,null) || File.ReadAllText(old)!=content ||
+                    File.ReadAllText(pin)!=FileAction.Linux(exe,pin:true)) return 9;
+                if (!single) File.Delete(old);
+                if(FileManagerIntegration.Read()!=(true,null)) return 10;
+                FileManagerIntegration.Set(false);
+                if(File.Exists(pin) || FileManagerIntegration.Read()!=(false,null)) return 11;
+                if(single && File.ReadAllText(old)!=content) return 12;
+                File.Delete(old);
+            }
+            File.WriteAllText(old,FileAction.Linux(exe)+"# custom\n");
+            if (FileManagerIntegration.Read().Unavailable==null) return 13;
+            try { FileManagerIntegration.Set(false); return 14; } catch(IOException) { }
+            if(File.ReadAllText(old)!=FileAction.Linux(exe)+"# custom\n") return 15;
+            File.Delete(old);
+            return 0;
+        }
         if (args is ["--enable" or "--disable"])
         {
             bool enable=args[0]=="--enable";
