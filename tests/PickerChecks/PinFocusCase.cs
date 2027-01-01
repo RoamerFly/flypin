@@ -8,6 +8,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using SkiaSharp;
@@ -61,11 +62,62 @@ public partial class SaveWindow
         await pin.CheckOutsideUndo();
     }
 
+    private async Task CheckSecondaryPinSelection(IClassicDesktopStyleApplicationLifetime app)
+    {
+        if (!DesktopCapture.UsesPortal || Screens.All.Count!=2 ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT")) throw new IOException("Hosted dual display only");
+        var previous=testCaptureSource;
+        int calls=0;
+        var opened=new List<string>();
+        using var watch=Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>opened.Add(w.GetType().Name),
+            Avalonia.Interactivity.RoutingStrategies.Direct,true);
+        var bounds=new PixelRect(2520,230,351,180);
+        using var source=new SKBitmap(2880,1000);
+        using var canvas=new SKCanvas(source);
+        canvas.Clear(SKColors.CadetBlue);
+        using var paint=new SKPaint { Color=SKColors.OrangeRed };
+        canvas.DrawRect(2533,257,162,45,paint);
+        paint.Color=SKColors.GreenYellow;
+        canvas.DrawRect(2805,304,37,86,paint);
+        try
+        {
+            testCaptureSource=(_,_)=>{ calls++; return Task.FromResult<SKBitmap?>(source.Copy()); };
+            File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId}));
+            File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(18));
+            await Capture(cancel:timeout.Token);
+            Check(calls==1 && !IsVisible && app.Windows.OfType<PinWindow>().Count()==1 &&
+                !opened.Contains(nameof(SaveWindow)),"GNOME secondary display Ctrl+T opens only one pin "+string.Join(",",opened));
+            for(int i=0;i<160 && !File.Exists(Path.Combine(Root,"done"));i++) await Task.Delay(60);
+            Check(File.Exists(Path.Combine(Root,"done")),"GNOME secondary display geometry");
+            using var displayed=SKBitmap.Decode(Path.Combine(Root,"rendered.png"));
+            var file=Directory.GetFiles(Path.Combine(Portable.Data,"auto-pins"),"*.png").Single();
+            using var saved=SKBitmap.Decode(file);
+            Check(displayed.Width==2880 && displayed.Height==1000 && saved.Width==351 && saved.Height==180,
+                $"GNOME secondary display image sizes {displayed.Width}x{displayed.Height} and {saved.Width}x{saved.Height}");
+            for (int y=0;y<bounds.Height;y++) for(int x=0;x<bounds.Width;x++)
+            {
+                int sx=x+bounds.X,sy=y+bounds.Y;
+                var expected=source.GetPixel(sx,sy);
+                if (saved.GetPixel(x,y)!=expected || displayed.GetPixel(sx,sy)!=expected)
+                    throw new IOException($"Pin pixel {x},{y} expected {expected} session {saved.GetPixel(x,y)} displayed {displayed.GetPixel(sx,sy)}");
+            }
+            Check(true,"GNOME secondary display 63180 original, pin file and compositor pixels match");
+        }
+        finally { testCaptureSource=previous; }
+    }
+
     private async Task CheckNativePinOrder(IClassicDesktopStyleApplicationLifetime app)
     {
         EnablePinSession();
         using var raw=new SKBitmap(340,210,SKColorType.Bgra8888,SKAlphaType.Premul);
         raw.Erase(SKColors.CadetBlue);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="select")
+        {
+            await CheckSecondaryPinSelection(app);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="second")
         {
             Console.WriteLine("Displays "+string.Join(" / ",Screens.All.Select(s=>$"{s.Bounds} primary={s.IsPrimary}")));

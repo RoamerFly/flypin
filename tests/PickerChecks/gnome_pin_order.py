@@ -13,8 +13,8 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
-assert case in ("order","batch","nudge","grip","second")
-nudge = case in ("nudge","grip","second")
+assert case in ("order","batch","nudge","grip","second","select")
+nudge = case in ("nudge","grip","second","select")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/case
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"]) as temp:
     (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46"]}')
     script = "gnome_pin_batch_observer.js" if batch else "gnome_pin_observer.js"
     if nudge:
-        script = "gnome_pin_nudge_observer.js"
+        script = "gnome_pin_select.js" if case=="select" else "gnome_pin_nudge_observer.js"
     shutil.copyfile(Path(__file__).with_name(script), observe/"extension.js")
     # Neither a schema override nor an extension is installed into the login profile.
     schema = home / "schemas"
@@ -127,7 +127,7 @@ lock-enabled=false
                   MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",XDG_CURRENT_DESKTOP="GNOME",
                   XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",FLYPIN_ORDER_ROOT=str(root))
     with (result/"compositor.log").open("wb") as log:
-        mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case=="second" else ["--nested"]
+        mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select") else ["--nested"]
         shell=sp.Popen(["gnome-shell",*mode,"--wayland","--no-x11","--wayland-display=flypin-check"],
                        env=isolated,stdout=log,stderr=sp.STDOUT)
     try:
@@ -148,11 +148,16 @@ lock-enabled=false
         if nudge:
             with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
                 try:
-                    if case=="second":
-                        for _ in range(120):
+                    if case in ("second","select"):
+                        for _ in range(230):
                             if (root/"rect").exists() or child.poll() is not None: break
                             time.sleep(.1)
                         assert (root/"rect").exists(),"No focused pin on the two-monitor desktop"
+                        if case=="select":
+                            for _ in range(130):
+                                if (root/"rendered.png").exists(): break
+                                time.sleep(.05)
+                            assert (root/"rendered.png").is_file(),"missing displayed pin pixels"
                         time.sleep(1.0)
                         actual=tuple(map(int,(root/"rect").read_text().split()))[1:]
                         target=tuple(map(int,(root/"goal").read_text().split()))
@@ -161,7 +166,7 @@ lock-enabled=false
                         (root/"done").touch()
                     else: drive_nudge(child)
                     output,_=child.communicate(timeout=5)
-                    if case=="second": print("::notice title=GNOME outputs::"+output.decode(errors="replace")[:240].replace("\n"," / "))
+                    if case in ("second","select"): print("::notice title=GNOME outputs::"+output.decode(errors="replace")[:240].replace("\n"," / "))
                     test=sp.CompletedProcess(child.args,child.returncode,output)
                 except Exception as exc:
                     if child.poll() is None:
@@ -174,11 +179,11 @@ lock-enabled=false
         checks=(root/"checks.txt").read_text() if (root/"checks.txt").is_file() else ""
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
         if nudge:
-            passed=("GNOME secondary display" if case=="second" else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
+            passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        print(("::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case=="second" else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
+        print(("::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
         if shell.poll() is None:
