@@ -170,6 +170,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "translation-pin" => host.CheckTranslationPin(app),
                     "sample-color" => RegionPicker.CheckSampleColor(app),
                     "ink-controls" => host.CheckInkControls(app),
+                    "mac-fields" => host.CheckMacFields(app),
                     "pin-edges" => host.CheckPinEdges(app),
                     "look-help" => host.CheckLookHelp(app),
                     "device-choice" => host.CheckDeviceChoice(app),

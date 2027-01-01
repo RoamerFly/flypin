@@ -1,0 +1,77 @@
+"""F02-09 native X11 IBus composition on a disposable, authenticated Xvfb."""
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+if (not __debug__ or sys.platform!="linux" or os.getuid()==0 or
+        os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or
+        os.getenv("RUNNER_OS")!="Linux"):
+    raise SystemExit("Only the GitHub-hosted Linux runner is supported")
+
+workspace=Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+runner=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+target=workspace/"artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
+out=workspace/"artifacts/parity/x11/controls-ime-linux"
+
+
+def exercise():
+    home=Path.home()
+    assert home.parent==runner and home.name.startswith("flypin-ibus-")
+    assert Path(os.environ["XDG_RUNTIME_DIR"])==home/"runtime"
+    assert os.environ["DISPLAY"].startswith(":") and "xvfb-run." in os.environ["XAUTHORITY"]
+    assert "DBUS_SESSION_BUS_ADDRESS" in os.environ and not os.getenv("WAYLAND_DISPLAY")
+    import gi
+    gi.require_version("IBus","1.0")
+    from gi.repository import IBus
+    sp.run(["ibus-daemon","--daemonize","--xim","--panel","disable"],check=True,timeout=10)
+    try:
+        time.sleep(1)
+        IBus.init()
+        bus=IBus.Bus.new()
+        for _ in range(50):
+            if bus.is_connected(): break
+            time.sleep(.15)
+        assert bus.is_connected(),"No private IBus"
+        assert bus.set_global_engine("xkb:us::eng"),"Cannot select US keyboard"
+        assert bus.get_global_engine().get_name()=="xkb:us::eng"
+        status=sp.run(["dotnet",target,out],timeout=45)
+        log=out/"checks.txt"
+        checks=log.read_text().splitlines() if log.is_file() else []
+        print("::notice title=X11 native Pinyin::"+" / ".join(checks))
+        if status.returncode or checks[-1:]!=["PASS"] or not any("multiline edit applied once" in s for s in checks):
+            raise RuntimeError(f"X11 label exit={status.returncode}")
+    finally:
+        sp.run(["ibus","exit"],timeout=5)
+
+
+def launch():
+    assert target.is_file() and not out.exists() and Path.cwd()==workspace
+    with tempfile.TemporaryDirectory(dir=runner,prefix="flypin-ibus-") as value:
+        home=Path(value)
+        (home/"runtime").mkdir(mode=0o700)
+        env={k:v for k,v in os.environ.items() if not k.startswith(("DBUS_","XDG_","IBUS_","FLYPIN_"))
+             and k not in ("XAUTHORITY","DISPLAY","WAYLAND_DISPLAY","WAYLAND_SOCKET")}
+        env.update(HOME=value,XDG_RUNTIME_DIR=str(home/"runtime"),XDG_CONFIG_HOME=str(home/"config"),
+                   XDG_DATA_HOME=str(home/"data"),XDG_CACHE_HOME=str(home/"cache"),XDG_SESSION_TYPE="x11",
+                   XMODIFIERS="@im=ibus",GTK_IM_MODULE="ibus",IBUS_USE_PORTAL="0",LC_ALL="C.UTF-8",
+                   GSETTINGS_BACKEND="memory",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1",
+                   FLYPIN_XVFB="1",FLYPIN_CHECK_INCREMENT="ink-controls",FLYPIN_INK_CONTROLS="linux-ime")
+        sp.run(["xvfb-run","-a","-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",
+                "dbus-run-session","--",sys.executable,"-IBu",Path(__file__).resolve(),"--seat"],
+               timeout=85,env=env,check=True)
+
+
+if __name__=="__main__":
+    if sys.argv[1:]==["--seat"]:
+        try:
+            exercise()
+        except Exception as exc:
+            log=out/"error.txt"
+            details=log.read_text() if log.is_file() else ""
+            print(f"::error title=X11 native Pinyin::{exc} {details}".replace("\n"," / ")[:930])
+            raise
+    else:
+        launch()

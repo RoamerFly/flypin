@@ -1230,6 +1230,32 @@ jobs:
           name: classic-x11-question
           path: artifacts/parity/x11/question-*/checks.txt
           retention-days: 7
+  x11-ime:
+    if: contains(github.event.head_commit.message, '[x11-ime]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check native IBus composition and edit commands
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends fonts-noto-cjk dbus-daemon dbus-x11 libxtst6 libxmu6 libxcomposite1 x11-utils xvfb xauth ibus ibus-libpinyin python3-gi gir1.2-ibus-1.0 xdotool
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          /usr/bin/python3 -IBu tests/PickerChecks/linux_pinyin.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-x11-ime
+          path: artifacts/parity/x11/controls-ime-linux/
+          retention-days: 7
   gnome-pin:
     if: contains(github.event.head_commit.message, '[gnome-pin]')
     runs-on: ubuntu-24.04
@@ -1766,7 +1792,8 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'controls-ime-mac' }
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'fields-mac-note fields-mac-save fields-mac-draft fields-mac-result' }
+          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'fields-mac-note fields-mac-save fields-mac-draft fields-mac-result' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40

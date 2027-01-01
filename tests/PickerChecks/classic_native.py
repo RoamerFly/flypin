@@ -241,6 +241,7 @@ if display.startswith("osx-"):
     ink_x["capture-mac-missing-mic"] = ("mac-missing-mic","isolated")
     ink_x.update({"mac-repair-"+part:("mac-repair-rescan",part) for part in ("ocr","ffmpeg","worker")})
     ink_x["controls-ime-mac"] = ("ink-controls","mac-ime")
+    ink_x.update({"fields-mac-"+part:("mac-fields",part) for part in ("note","save","draft","result")})
     ink_x["ink-mac-cues"] = ("mac-cues","native")
     ink_x.update({"capture-mac-bar-"+mode:("mac-bar",mode) for mode in ("normal","full","narrow")})
 subsets = {**ink_x, **remember, **delayed, **media_followup, **migrations, **groups_35, **groups_36, **groups_37, **groups_38, **groups_39, **groups_40, **groups_41, **groups_42, **groups_43, **groups_44, **groups_45, **groups_46, **groups_47, **groups_48, **groups_50, **groups_51, **groups_52, **groups_53, **groups_54, **groups_55, **groups_56}
@@ -306,7 +307,7 @@ for case in suites:
             command = ["/usr/bin/python3","-IBu",str(Path(__file__).with_name("record_pause_audio.py")),*command]
         if display == "x11" and case.startswith("residence-"):
             command = ["/usr/bin/python3", "-IBu", str(Path(__file__).with_name("tray_residence.py")), *command]
-        if case=="controls-ime-mac":
+        if case=="controls-ime-mac" or case.startswith("fields-mac-"):
             if os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or not display.startswith("osx-"):
                 raise RuntimeError("Hosted Mac required")
             helper=directory.parent/"read-input-state"
@@ -317,7 +318,7 @@ for case in suites:
             original_sources=keyboard_state()
             env["FLYPIN_VERIFY_TIS"]="external"
         probe = subprocess.run(command, timeout=325 if case=="ocr-seams" else 51, env=env)
-        if case=="controls-ime-mac":
+        if case=="controls-ime-mac" or case.startswith("fields-mac-"):
             restored=keyboard_state()
             if restored!=original_sources:
                 raise RuntimeError(f"New TIS process changed keyboard or enabled set: {original_sources[0]} to {restored[0]}, "
@@ -349,6 +350,8 @@ for case in suites:
         peak=" / ".join(s for s in report if s.startswith("F09-15 "))
     if case=="controls-ime-mac":
         peak=" / ".join(s for s in report if s.startswith("F02-09 "))
+    if case.startswith("fields-mac-"):
+        peak=" / ".join(s for s in report if s.startswith("F10-26 "))
     if case=="retake-window-guard":
         peak=" / ".join(s for s in report if s.startswith("F05-18 "))
     if case.startswith("capture-pauses") or case in ("capture-retake","capture-quick","capture-quick-output"):

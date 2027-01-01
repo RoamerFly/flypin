@@ -121,6 +121,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)SampleColorCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)InkControlsCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacPinyinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinuxPinyinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacFields.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinEdgesCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LookHelpCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)DeviceChoiceCase.cs" />
