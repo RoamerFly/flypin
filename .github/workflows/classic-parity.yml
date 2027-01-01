@@ -613,6 +613,37 @@ jobs:
           name: classic-manual-cues
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  windows-print:
+    if: contains(github.event.head_commit.message, '[windows-print]')
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - name: Prepare local file queues on an isolated runner
+        shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted runner only' }
+          $ErrorActionPreference = 'Stop'
+          trap { Write-Host ("::error title=Print queue::" + ($_.Exception.Message -replace '[\r\n]+',' ')); break }
+          if ((Get-Service Spooler).Status -ne 'Running') { Start-Service Spooler }
+          Write-Host "::notice title=Print drivers::$((Get-PrinterDriver).Name -join ',')"
+          $driver='Microsoft Print To PDF'
+          if (!(Get-PrinterDriver -Name $driver -ErrorAction SilentlyContinue)) {
+            Add-PrinterDriver -Name $driver
+          }
+          $dir=(New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\flypin-print").FullName
+          foreach ($id in 'Default','Other') {
+            $port=Join-Path $dir "$id.pdf"
+            $name="FlyPin $id"
+            Add-PrinterPort -Name $port
+            Add-Printer -Name $name -DriverName $driver -PortName $port -KeepPrintedJobs
+            if ((Get-Printer -Name $name).PortName -ne $port) { throw 'Unexpected local port' }
+            Set-PrintConfiguration -PrinterName $name -PaperSize $(if ($id -eq 'Other') {'A4'} else {'Letter'})
+            Write-Host "::notice title=Local PDF::$name paper=$((Get-PrintConfiguration -PrinterName $name).PaperSize)"
+          }
+          (New-Object -ComObject WScript.Network).SetDefaultPrinter("FlyPin Default")
+          if ((Get-CimInstance Win32_Printer -Filter "Default=True").Name -ne 'FlyPin Default') { throw 'Default queue unavailable' }
   windows-ime:
     if: contains(github.event.head_commit.message, '[windows-ime]')
     runs-on: windows-2025
