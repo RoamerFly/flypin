@@ -60,6 +60,18 @@ export default class CastGeometry extends Extension {
             const sources = peer > 0 ? global.get_window_actors().map(a => a.meta_window)
                 .filter(win => win?.get_pid() === peer && win.get_title() === 'FlyPin cast sample') : [];
             const sample = sources.map(win => [win.get_id(), win.minimized, win.showing_on_its_workspace()]);
+            if (sources.length===1 && GLib.getenv("FLYPIN_TEST_EDGE")==="1" &&
+                GLib.file_test(home+"/edge-focus", GLib.FileTest.EXISTS) &&
+                !GLib.file_test(home+"/focused",GLib.FileTest.EXISTS)) {
+                const other=global.get_window_actors().map(a=>a.meta_window).find(win=>
+                    win?.get_pid()===peer && win.get_title()==="FlyPin scroll focus");
+                if (other) {
+                    const r=sources[0].get_frame_rect();
+                    other.move_frame(false,r.x>300?30:1400,100);
+                    Main.activateWindow(other);
+                    GLib.file_set_contents(home+"/focused","1");
+                }
+            }
             // Wayland clients cannot request unminimize through xdg_toplevel.
             if (sources.length === 1 && sources[0].minimized) {
                 const request = home + '/restore-' + sources[0].get_id();

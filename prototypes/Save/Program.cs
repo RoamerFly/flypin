@@ -161,6 +161,67 @@ internal class Program : Application
     }
 
 #if FLYPIN_DIAGNOSTICS
+    // Only used by the hosted GNOME fixture. Drive the production matching
+    // and wheel code with actual PipeWire frames and a second focus owner.
+    private static async Task ProbeEndpoint(WindowCast session, SkiaSharp.SKBitmap frame, CancellationToken cancel)
+    {
+        var home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string At(string name)=>Path.Combine(home,"edge-"+name);
+        if (Path.GetDirectoryName(home)!=Environment.GetEnvironmentVariable("RUNNER_TEMP") ||
+            !Path.GetFileName(home).StartsWith("flypin-weston-")) throw new IOException("Not a private seat");
+        var size=new PixelSize(frame.Width,frame.Height);
+        var rect=new PixelRect(0,0,320,200);
+        SkiaSharp.SKBitmap View(SkiaSharp.SKBitmap image)
+        {
+            var view=new SkiaSharp.SKBitmap();
+            if (image.Width!=size.Width || image.Height!=size.Height ||
+                !image.ExtractSubset(view,new SkiaSharp.SKRectI(0,0,320,200)))
+            {
+                view.Dispose();
+                throw new IOException("Window resized");
+            }
+            return view;
+        }
+        using var seed=View(frame);
+        var page=new ScrollSession(seed,false);
+        async Task<int> Delta()
+        {
+            await Task.Delay(340,cancel);
+            using var current=await session.Read(false,cancel);
+            if (current==null) return 0;
+            using var view=View(current);
+            return page.Append(view)??throw new IOException("No overlap");
+        }
+        async Task Signal(string name)
+        {
+            File.WriteAllText(At(name),"");
+            while (!File.Exists(At(name+"-ok"))) await Task.Delay(30,cancel);
+        }
+        int direction=1;
+        foreach (string action in new[]{"down","up","again"})
+        {
+            await Signal(action);
+            int shift=await Delta();
+            Console.WriteLine($"manual {action} shift={shift}");
+            direction=Math.Sign(shift);
+            if (direction!=(action=="down"?1:-1)) throw new IOException("Unexpected manual direction");
+        }
+        using var driver=new ScrollDriver(rect,size,rect,session,false,direction,cancel);
+        int idle=0;
+        for (int i=0;i<10;i++)
+        {
+            await driver.Step();
+            int shift=await Delta();
+            idle=shift==0?idle+1:0;
+            var reason=driver.Observe(shift);
+            Console.WriteLine($"step={i} delta={shift} idle={idle} length={page.Length} {reason}");
+            if (shift>0 || i==0 && shift==0 || (reason!=null)!=(idle==3)) throw new IOException("Endpoint mismatch");
+            if (i==0) await Signal("focus");
+            if (reason!=null) return;
+        }
+        throw new IOException("Did not stop at endpoint");
+    }
+
     private static async Task<int> ProbeCast(CancellationToken cancel)
     {
         bool wheel = Environment.GetEnvironmentVariable("FLYPIN_TEST_WHEEL")=="1";
@@ -178,6 +239,11 @@ internal class Program : Application
         {
             Console.WriteLine($"pointer={session.CanScroll}");
             if (!session.CanScroll) return 0;
+            if (Environment.GetEnvironmentVariable("FLYPIN_TEST_EDGE")=="1")
+            {
+                await ProbeEndpoint(session,frame,cancel);
+                return 0;
+            }
             var size=new PixelSize(frame.Width,frame.Height);
             // Choose the exact test document in the delivered frame, as the
             // user does. Some compositors pad a window to the monitor extent.

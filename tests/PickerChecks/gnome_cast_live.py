@@ -12,7 +12,7 @@ import time
 
 import wayland_gnome_input as gnome
 
-WHEEL_CASES = ("wheel-cancel","wheel-grant")
+WHEEL_CASES = ("wheel-cancel","wheel-grant","wheel-edge")
 PIN_CASES = ("minimize", "minimize-freeze")
 
 
@@ -41,6 +41,7 @@ def launch(binary, mode):
             (app/"env/bin").mkdir(parents=True)
             shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
             env["FLYPIN_TEST_WHEEL"]="1"
+            if mode=="wheel-edge":env["FLYPIN_TEST_EDGE"]="1"
         elif mode in PIN_CASES:
             (app/"env/bin").mkdir(parents=True)
             shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
@@ -80,7 +81,7 @@ def seat(stack, out):
     assert home.parent == Path(os.environ["RUNNER_TEMP"]) and Path.cwd() == home/"FlyPin"
     assert os.environ.pop("WAYLAND_DISPLAY") == "flypin-test"
     shell_env = gnome.profile(os.environ.copy(), out, resident=True)
-    if out.name in PIN_CASES:
+    if out.name in PIN_CASES or out.name=="wheel-edge":
         shell_env["FLYPIN_GNOME_CAST_PEER"] = str(os.getpid())
     extension = home/"data/gnome-shell/extensions/geometry@flypin"
     extension.mkdir()
@@ -172,13 +173,25 @@ def seat(stack, out):
         return True
     received=[]
     changes=[]
-    if out.name=="wheel-grant":
+    if out.name in ("wheel-grant","wheel-edge"):
         from gi.repository import Gdk
         viewport=Gtk.ScrolledWindow()
         viewport.set_policy(Gtk.PolicyType.EXTERNAL,Gtk.PolicyType.EXTERNAL)
         content=Gtk.DrawingArea()
-        content.set_size_request(2600,2200)
-        content.connect("draw",paint)
+        if out.name=="wheel-edge":
+            from gi.repository import GdkPixbuf
+            import random
+            data=GLib.Bytes.new(random.Random(93).randbytes(320*460*3))
+            pixels=GdkPixbuf.Pixbuf.new_from_bytes(data,GdkPixbuf.Colorspace.RGB,False,8,320,460,960)
+            def draw_page(_,cr):
+                Gdk.cairo_set_source_pixbuf(cr,pixels,0,0)
+                cr.paint()
+                return True
+            content.set_size_request(320,460)
+            content.connect("draw",draw_page)
+        else:
+            content.set_size_request(2600,2200)
+            content.connect("draw",paint)
         viewport.add(content)
         src.add(viewport)
         def scroll(_,e):
@@ -194,12 +207,13 @@ def seat(stack, out):
         src.connect("draw", paint)
     src.show_all()
     pump(.85)
-    if out.name=="wheel-grant":
+    if out.name in ("wheel-grant","wheel-edge"):
         axes=[viewport.get_hadjustment(),viewport.get_vadjustment()]
-        for axis in axes: axis.set_value(900)
+        initial=(0,120) if out.name=="wheel-edge" else (900,900)
+        for axis,val in zip(axes,initial): axis.set_value(val)
         pump(.6)
         def position(): return tuple(round(a.get_value()) for a in axes)
-        assert position()==(900,900),position()
+        assert position()==initial,position()
         changes.append(position())
         for axis in axes:
             axis.connect("value-changed",lambda _:changes.append(position()))
@@ -430,7 +444,7 @@ def seat(stack, out):
                 pump(.1)
                 gnome.send("key", "Escape", False)
         else:
-            if mode=="wheel-grant":
+            if mode in ("wheel-grant","wheel-edge"):
                 # The system dialog keeps screen sharing and pointer consent
                 # separate. Only exercise the checkbox on this private test seat.
                 (permission,)=[i for i in items if i[:2]==("check box","Allow Remote Interaction")]
@@ -454,6 +468,27 @@ def seat(stack, out):
                     gnome.send("key", "Return", True)
                     pump(.1)
                     gnome.send("key", "Return", False)
+        if mode=="wheel-edge":
+            def handshake(step):
+                wait(lambda:(home/("edge-"+step)).exists() or app.poll()!=None,step,10)
+                assert app.poll()==None, (step,(out/(mode+".log")).read_text()[-450:])
+            for step,button in [("down",5),("up",4),("again",4)]:
+                handshake(step)
+                (doc,)=[r for r in state()["windows"] if r[0]==os.getpid() and r[5]==title]
+                gnome.send("move",doc[1]+120,doc[2]+80)
+                pump(.12)
+                before=len(received)
+                gnome.send("wheel",button)
+                wait(lambda:len(received)>before,"manual wheel")
+                pump(.22)
+                (home/("edge-"+step+"-ok")).touch()
+            handshake("focus")
+            peer=Gtk.Window(title="FlyPin scroll focus")
+            peer.set_decorated(False)
+            peer.set_default_size(130,80)
+            peer.show_all()
+            wait(lambda:peer.is_active() and (home/"focused").is_file(),"second window")
+            (home/"edge-focus-ok").touch()
         if mode == "revoke":
             stop_sharing(app, folder, start_at)
         if mode in PIN_CASES:
@@ -475,6 +510,12 @@ def seat(stack, out):
                 assert responses==["0","0","0","1"] and "declined" in text and len(remote)==3 and not received
             else:
                 assert responses==["0"]*4 and "pointer=True" in text
+                if mode=="wheel-edge":
+                    print(f"::notice title=GNOME F06-07 endpoint::{changes} {text.splitlines()[-8:]}",flush=True)
+                    assert peer.is_active() and position()==(0,0) and "idle=3" in text
+                    assert len(received)>6 and remote[3:]==["NotifyPointerMotionAbsolute","NotifyPointerAxisDiscrete"]*(len(received)-3)
+                    assert all(d=="s(0.0,-1.0)" and (x,y)==(160,100) for d,x,y in received[3:])
+                    return
                 assert remote[3:]==["NotifyPointerMotionAbsolute","NotifyPointerAxisDiscrete"]*12
                 print(f"::notice title=GTK actual adjustments::{changes[:36]}",flush=True)
                 assert received and all(t[1:]==(160,100) for t in received),received
