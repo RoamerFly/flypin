@@ -644,6 +644,23 @@ jobs:
           name: linux-print-${{ matrix.seat }}
           path: artifacts/parity/linux-print/
 
+  mac-print-sheet:
+    if: contains(github.event.head_commit.message, '[mac-sheet]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check confirmed paper layout without desktop or queues
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/sheet" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/PrintRendering.targets"
+          set -o pipefail
+          dotnet artifacts/sheet/bin/FlyPin.Save/release/FlyPin.Save.dll mac-sheet | sed 's/^PASS /::notice::/'
+
   mac-print-loopback:
     if: contains(github.event.head_commit.message, '[mac-print-loopback]')
     strategy:

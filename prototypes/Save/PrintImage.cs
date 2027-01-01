@@ -285,12 +285,6 @@ internal static class PrintOutput
     internal static byte[] SinglePdf(SKBitmap image, PrintSheet sheet, CancellationToken token)
         => Pdf(image, sheet.Width, sheet.Height, [sheet.Fit(image.Width, image.Height)], token);
 
-    // PDFKit fits this content-only PDF to the media selected in its print panel.
-    // Do not bake A4 or a second set of margins into the direct-print document.
-    internal static byte[] ContentPdf(SKBitmap image, CancellationToken token) =>
-        Pdf(image, image.Width, image.Height,
-            [new PrintPage(new PixelBox(0, 0, image.Width, image.Height), 0, 0, image.Width, image.Height)], token);
-
     private static byte[] Pdf(SKBitmap image, double width, double height, IReadOnlyList<PrintPage> pages,
         CancellationToken token)
     {
