@@ -104,10 +104,19 @@ internal sealed partial class RegionPicker
             (mode is CaptureShapeMode.Polygon or CaptureShapeMode.Blocks ? "  · Enter 完成" : "") +
             (color == null ? "" : "  ·  " + color);
         var text = Caption(label, InkForeground);
-        // A combined desktop can have empty space above a shorter display.
-        var limit = monitorAreas.Length > 1 ? MonitorBounds(ContentRect(),byPointer:true) : new Rect(Bounds.Size);
-        var tip = new Rect(Math.Clamp(cursor.X+14,limit.Left,Math.Max(limit.Left,limit.Right-text.Width-16)),
+        Rect Place(Rect limit) => new(Math.Clamp(cursor.X+14,limit.Left,Math.Max(limit.Left,limit.Right-text.Width-16)),
             Math.Clamp(cursor.Y+22,limit.Top,Math.Max(limit.Top,limit.Bottom-34)),text.Width+16,28);
+        var tip = Place(new Rect(Bounds.Size));
+        // Keep the 1.0.1 offset across continuous seams. Only move a hint
+        // back to the pointer display when it would enter a desktop gap.
+        if (!Browsing && monitorAreas.Length > 1)
+        {
+            var area = ContentRect();
+            var screen = MonitorBounds(area,byPointer:true);
+            if (!screen.Contains(tip) && !ToPixels(area,selectionSize,tip.TopLeft,tip.BottomRight)
+                    .Box().CoveredBy(monitorAreas.Select(m => m.Box()).ToArray()))
+                tip = Place(screen);
+        }
         dc.DrawRectangle(BarBackground,new Pen(Brush.Parse("#669AB9AE"),1),tip,5,5);
         dc.DrawText(text,new Point(tip.X+7,tip.Y+4));
     }

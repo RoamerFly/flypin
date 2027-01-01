@@ -93,6 +93,9 @@ public partial class SaveWindow
         bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
         bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
         bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
+        bool inkCancel=Env("FLYPIN_MAC_BAR_INK_CANCEL")=="1";
+        if (inkCancel && (!confirms || Env("MAC_CASES")!="capture-mac-bar-full"))
+            throw new IOException("Ink cancellation requires the native full-screen confirmation case");
         bool trayPause=Env("FLYPIN_MAC_TRAY_PAUSE")=="1";
         bool emptyResume=Env("FLYPIN_MAC_EMPTY_RESUME")=="1";
         if (mutedReconnect && (!micLoss || mutedRetake || !simulated || portrait || scope || stages || drag || confirms ||
@@ -647,9 +650,25 @@ public partial class SaveWindow
                 var modal=Modal()!;
                 Button Action(string name)=>modal.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string==name);
                 await Until(()=>Accessible(modal,Action("否")) && Accessible(modal,Action("是")),"buttons "+title);
+                if (inkCancel && title=="重新录制")
+                    Check(Visible<RecordingInkBoard>()==null && ButtonFor("画笔")==null,
+                        "F09-09 retake prompt suspended the pen layer and controls");
                 Check(Action("是").IsDefault && !Action("是").IsCancel && Action("否").IsCancel && !Action("否").IsDefault &&
                     Action("否").PointToScreen(default).X < Action("是").PointToScreen(default).X,"F09-09 classic No / Yes, default Yes "+title);
                 await ClickNative(modal,Action(choice),choice,false);
+            }
+            async Task CheckPausedPen(string phase)
+            {
+                // The scope fixture puts the controls at the screen centre.
+                var sample=new PixelRect(control.X-16,control.Y+control.Height/2-8,16,16);
+                await Until(()=>InSpace() && bar!.IsActive && ButtonFor("画笔")?.Classes.Contains("accent")==true &&
+                    ButtonFor("重录") is { } retry && Accessible(bar,retry) &&
+                    Visible<RecordingInkBoard>() is { IsHitTestVisible:true } board &&
+                    board.MacRecordingArea==area && board.PointToScreen(default)==area.Position &&
+                    PixelSize.FromSize(board.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(board,sample),
+                    phase+" full-screen pen");
+                Geometry("继续");
+                Check(recordingPause==null && State().StartsWith("已暂停"),"F09-09 "+phase+" active pen above paused source"+InkState());
             }
             string? firstClip=null;
             byte[]? sealedHash=null;
@@ -898,18 +917,34 @@ public partial class SaveWindow
                         firstClip=clip;
                         byte[] before=SHA256.HashData(File.ReadAllBytes(clip));
                         var stamp=File.GetLastWriteTimeUtc(clip);
+                        if (inkCancel)
+                        {
+                            await ClickTool("画笔");
+                            await CheckPausedPen("before retake");
+                        }
                         await Confirm("重录","重新录制","否");
                         await Until(()=>bar!.IsActive && ButtonFor("继续")!=null && ButtonFor("重录")!=null,"cancel returns");
                         Check(State().StartsWith("已暂停") && recordingPause==null && stamp==File.GetLastWriteTimeUtc(clip) &&
                             before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(clip))),"F09-09 native start, F8, cancel retake preserved original clip and pause");
-                        page.Background=Brushes.Lime;
-                        await Task.Delay(300,token);
-                        continue;
+                        if (!inkCancel)
+                        {
+                            page.Background=Brushes.Lime;
+                            await Task.Delay(300,token);
+                            continue;
+                        }
+                        await CheckPausedPen("after cancellation");
+                        MacPointer.MacBarEscape(bar!);
+                        await Until(()=>Visible<RecordingInkBoard>()==null && bar!.IsActive &&
+                            ButtonFor("操作桌面")?.Classes.Contains("accent")==true &&
+                            ButtonFor("画笔")?.Classes.Contains("accent")==false &&
+                            ButtonFor("×") is { } close && Accessible(bar,close),"Escape returned to desktop");
+                        Check(InSpace() && State().StartsWith("已暂停") && recordingPause==null,
+                            "F09-09 Escape returned to desktop without resuming or leaving the full-screen Space");
                     }
-                    Check(firstClip!=null && firstClip!=clip && !File.Exists(firstClip),"F09-09 native retake, F8 reached new clip only");
+                    else Check(firstClip!=null && firstClip!=clip && !File.Exists(firstClip),"F09-09 native retake, F8 reached new clip only");
                     await Confirm("×","退出录屏","是");
                     Check(await run.WaitAsync(token)==null && !File.Exists(clip) && recordingPause==null &&
-                        Visible<VideoExportDialog>()==null,"F09-09 native discard cleans replacement, no editor or pause shortcut");
+                        Visible<VideoExportDialog>()==null,"F09-09 native discard cleans clip, no editor or pause shortcut");
                     return;
                 }
                 if (scope)
@@ -1532,7 +1567,9 @@ internal static partial class MacPointer
             number>0 && ScrollWindowAt(point)==number;
     }
 
-    internal static void MacBarF8(Window page)
+    internal static void MacBarF8(Window page)=>PostBarKey(page,0x64,"F8");
+    internal static void MacBarEscape(Window bar)=>PostBarKey(bar,0x35,"Escape");
+    private static void PostBarKey(Window page,ushort code,string key)
     {
         var app=Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
         var workspace=Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace"));
@@ -1542,12 +1579,12 @@ internal static partial class MacPointer
             if (geteuid()==0 || !MacPauseAllowed() || CGPreflightPostEventAccess()==0 || !CanReadControls() ||
                 !page.IsActive || !page.IsVisible || GetInteger(front,sel_registerName("processIdentifier"))!=Environment.ProcessId ||
                 Send(app,sel_registerName("modalWindow"))!=0 || Send(app,sel_registerName("keyWindow"))!=NativeWindow(page))
-                throw new IOException("F8 requires our own foreground key window and existing input access");
-            var evt=CGEventCreateKeyboardEvent(0,0x64,down);
-            if (evt==0) throw new IOException("Cannot create F8");
+                throw new IOException(key+" requires our own foreground key window and existing input access");
+            var evt=CGEventCreateKeyboardEvent(0,code,down);
+            if (evt==0) throw new IOException("Cannot create "+key);
             try
             {
-                if ((BarEventFlags(evt)&0x1F0000)!=0) throw new IOException("Unexpected F8 modifier");
+                if ((BarEventFlags(evt)&0x1F0000)!=0) throw new IOException("Unexpected "+key+" modifier");
                 CGEventPost(0,evt);
             }
             finally { CFRelease(evt); }

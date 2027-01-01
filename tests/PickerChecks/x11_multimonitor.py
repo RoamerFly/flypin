@@ -81,6 +81,13 @@ def main():
             g=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",active).splitlines())
             assert tuple(int(g[k]) for k in ("X","Y","WIDTH","HEIGHT"))==(0,0,2048,768),g
             if os.getenv("FLYPIN_SEAM_HINT")=="1":
+                xd("mousemove",1023,300)
+                settle(.5)
+                run("scrot",target/"continuous.png")
+                across=Image.open(target/"continuous.png").convert("RGB")
+                shared=sum(rgb in ((243,248,246),(7,29,32))
+                           for rgb in across.crop((1024,326,1500,353)).getdata())
+                assert shared>1800,shared
                 xd("mousemove",1023,30)
                 settle(.5)
                 run("scrot",target/"hint.png")
@@ -94,7 +101,7 @@ def main():
                 assert visible>1800 and gap==0,(visible,gap)
                 xd("key","c")
                 wait(lambda:clip.wait_for_text()==expected,"edge pixel "+expected)
-                (target/"checks.txt").write_text(f"1023,30 visible={visible} gap={gap} clipboard={expected}")
+                (target/"checks.txt").write_text(f"continuous={shared} 1023,30 visible={visible} gap={gap} clipboard={expected}")
                 return
             box=(751,109,1318,438)
             x,y,r,b=box
