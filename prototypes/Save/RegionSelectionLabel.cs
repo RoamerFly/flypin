@@ -35,6 +35,25 @@ internal sealed partial class RegionPicker
         double x = Math.Clamp(Math.Round(bounds.Left*scale),0,Math.Max(0,Math.Round(Bounds.Width*scale)-width));
         double top = Math.Round(bounds.Top*scale);
         double y = top >= line+6 ? top-line-6 : top+5;
+        if (!Browsing && monitorAreas.Length > 1)
+        {
+            // A staggered desktop can have invisible corners within the frame.
+            // Preserve the original location across a continuous shared edge.
+            PixelRect ScreenPixels(PixelRect monitor)
+            {
+                var m = SelectionBounds(monitor);
+                int left = (int)Math.Round(m.Left*scale), upper = (int)Math.Round(m.Top*scale);
+                return new PixelRect(left,upper,(int)Math.Round(m.Right*scale)-left,
+                    (int)Math.Round(m.Bottom*scale)-upper);
+            }
+            var label = new PixelRect((int)x,(int)y,(int)width,(int)line+4);
+            if (!label.Box().CoveredBy(monitorAreas.Select(m => ScreenPixels(m).Box()).ToArray()))
+            {
+                var screen = ScreenPixels(BestMonitor(monitorAreas,new PixelRect(selection.X,selection.Y,1,1)));
+                x = Math.Clamp(x,screen.X,Math.Max(screen.X,screen.Right-width));
+                y = Math.Clamp(y < screen.Y ? top+5 : y,screen.Y,Math.Max(screen.Y,screen.Bottom-line-4));
+            }
+        }
         var badge = new Rect(x/scale,y/scale,width/scale,(line+4)/scale);
         return new(value,text,badge,new Point(badge.Center.X-text.Width/2,badge.Center.Y-text.Height/2));
     }

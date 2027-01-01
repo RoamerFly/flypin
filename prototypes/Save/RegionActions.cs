@@ -535,11 +535,12 @@ internal sealed partial class RegionPicker
         if (Browsing) box = pagePanel;
         double w = Math.Min(display.Width, bar.DesiredSize.Width);
         double h = Math.Min(display.Height, bar.DesiredSize.Height);
-        const double gap = 10;
+        double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        double gap = 10 / scale;
         double x = Math.Clamp(box.Right - w, display.Left, Math.Max(display.Left, display.Right - w));
         double y = box.Bottom + gap;
         if (y + h > display.Bottom)
-            y = box.Top - gap - h >= display.Top ? box.Top - gap - h : Math.Max(display.Top,display.Bottom - h - 3);
+            y = box.Top - gap - h >= display.Top ? box.Top - gap - h : Math.Max(display.Top,display.Bottom - h - 3 / scale);
         var bounds = new Rect(x, y, w, h);
         if (bar.Bounds != bounds) ClearCaption();
         bar.Arrange(bounds);

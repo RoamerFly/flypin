@@ -88,6 +88,20 @@ def main():
             wait(lambda:state().startswith("toolbar "),"selection across offset seam")
             settle(.3)
             run("scrot",target/"selection.png")
+            shot=Image.open(target/"selection.png").convert("RGB")
+            def surface(left,top,right,bottom):
+                # Read the actual light toolbar and label backgrounds from X11.
+                pts=[(i,j) for j in range(top,bottom) for i in range(left,right)
+                     if shot.getpixel((i,j))==(243,248,246)]
+                assert len(pts)>1200,(left,top,len(pts))
+                return [(min(axis),max(axis)) for axis in zip(*pts)]
+            label=surface(x,70,1010,145)
+            bar=surface(1024,b,2048,b+92)
+            positions=f"{seam} label={label} toolbar={bar}"
+            print("::notice::"+positions)
+            (target/"positions.txt").write_text(positions)
+            assert label[0][0]==x and (label[1][0]==y+5 if seam=="left" else label[1][1]==y-3),positions
+            assert abs(bar[1][0]-b-10)<=1,positions
             (target/"selection.txt").write_text(trace.read_text())
             expected=canvas.crop(box)
             expected.save(target/"expected.png")
