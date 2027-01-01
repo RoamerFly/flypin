@@ -253,12 +253,28 @@ internal sealed partial class RegionPicker : Decorator
         DrawCaption(context);
     }
 
+    private void DrawFrozenFrame(DrawingContext context,Rect area)
+    {
+        // The mixed Mac desktop already stores each 1x pixel as a 2x2
+        // block. Pick one sample per output pixel, both under the shade
+        // and inside the selection. Do not filter the full frame per move.
+        if (OperatingSystem.IsMacOS() && combinedDisplay &&
+            image.PixelSize.Width==area.Width*2 && image.PixelSize.Height==area.Height*2)
+        {
+            using var sampling=context.PushRenderOptions(new RenderOptions {
+                BitmapInterpolationMode=BitmapInterpolationMode.None
+            });
+            context.DrawImage(image,area);
+        }
+        else context.DrawImage(image,area);
+    }
+
     private void DrawScene(DrawingContext context, bool snapshot)
     {
         if (Browsing) { browser!.Draw(context,this); return; }
         var area = ContentRect();
         context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
-        context.DrawImage(image, area);
+        DrawFrozenFrame(context,area);
         context.FillRectangle(shade, area);
         string hint = (toolbarOnRelease ? "松开显示操作栏，按住 Shift 松开直接确认" : "拖动框选，按住 Shift 松开可微调") +
             "   ·   Enter 使用整张   ·   Esc 取消" + switches;

@@ -91,7 +91,7 @@ internal sealed partial class RegionPicker
 
     private void Reveal(DrawingContext context, Rect area, Geometry geometry)
     {
-        using (context.PushGeometryClip(geometry)) context.DrawImage(image, area);
+        using (context.PushGeometryClip(geometry)) DrawFrozenFrame(context,area);
         if (recalled == null || custom || confirmPortal) context.DrawGeometry(null, border, geometry);
     }
 
