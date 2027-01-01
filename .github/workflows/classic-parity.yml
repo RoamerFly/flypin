@@ -279,8 +279,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64 }
-          - { runner: macos-15-intel, rid: osx-x64 }
+          - { runner: macos-15, rid: osx-arm64, route: scroll }
+          - { runner: macos-15-intel, rid: osx-x64, route: scroll }
+          - { runner: macos-15, rid: osx-arm64, route: nudge2x }
+          - { runner: macos-15-intel, rid: osx-x64, route: nudge2x }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -290,11 +292,11 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Check portrait display retake and stale anchors
+      - name: Check native portrait display interaction
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE=retake RID="${{ matrix.rid }}"
+          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           "$RUNNER_TEMP/multi"
   mac-privacy:

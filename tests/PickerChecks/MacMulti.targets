@@ -5,5 +5,7 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)MacMulti.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiRetake.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacMultiNudge.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacScrollEdge.cs" />
   </ItemGroup>
 </Project>

@@ -33,6 +33,7 @@ int main(void) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         BOOL multi=[env[@"MAC_CASES"] isEqual:@"native-multi"];
+        BOOL retina=multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"nudge2x"];
         if (![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             (!multi && ![env[@"MAC_CASES"] isEqual:@"capture-mac-bar-narrow"]) ||
@@ -57,12 +58,12 @@ int main(void) {
             d.vendorID=0x4650;
             d.productID=340;
             d.serialNum=340;
-            d.maxPixelsWide=390;
-            d.maxPixelsHigh=840;
+            d.maxPixelsWide=retina ? 780 : 390;
+            d.maxPixelsHigh=retina ? 1680 : 840;
             d.sizeInMillimeters=CGSizeMake(102,220);
             FPDisplay * __attribute__((objc_precise_lifetime)) screen=[(FPDisplay *)[display alloc] initWithDescriptor:d];
             FPSettings *s=[settings new];
-            s.hiDPI=0;
+            s.hiDPI=retina ? 1 : 0;
             s.modes=@[[(FPMode *)[mode alloc] initWithWidth:390 height:840 refreshRate:60.0]];
             if (!screen || ![screen applySettings:s]) return fail(@"WindowServer rejected portrait display");
             CGDirectDisplayID sid=screen.displayID;
@@ -91,6 +92,19 @@ int main(void) {
                !CGDisplayIsActive(sid) || CGDisplayIsInMirrorSet(sid) || CGRectIntersectsRect(primary,rect) ||
                rect.size.width!=390 || rect.size.height!=840 || count!=2)
                 return fail(@"No separate 390x840 display");
+            if (retina) {
+                CGDisplayModeRef secondary=CGDisplayCopyDisplayMode(sid);
+                CGDisplayModeRef first=CGDisplayCopyDisplayMode(main);
+                if (!first || !secondary) return fail(@"Display mode unavailable");
+                size_t w=CGDisplayModeGetPixelWidth(secondary), h=CGDisplayModeGetPixelHeight(secondary);
+                size_t pw=CGDisplayModeGetPixelWidth(first), ph=CGDisplayModeGetPixelHeight(first);
+                CGDisplayModeRelease(secondary);
+                CGDisplayModeRelease(first);
+                printf("::notice title=Mac backing pixels::primary=%zux%zu portrait=%zux%zu\n",pw,ph,w,h);
+                fflush(stdout);
+                if (w!=780 || h!=1680 || pw!=primary.size.width || ph!=primary.size.height)
+                    return fail(@"Expected 1x primary and 2x portrait backing pixels");
+            }
             NSTask *child=[NSTask new];
             child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];
             child.arguments=multi ? @[@"python3",@"-B",@"-u",@"tests/PickerChecks/mac_multi.py",env[@"RID"],

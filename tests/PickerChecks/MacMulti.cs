@@ -43,6 +43,10 @@ internal sealed class MacMulti : Application
                 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(45));
                 if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="retake")
                     await host.VerifyMacRetake(stop.Token);
+                else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="nudge2x")
+                    await host.VerifyMacNudge(app,stop.Token);
+                else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="scroll")
+                    await host.VerifyMacEdges(app,stop.Token);
                 else await host.VerifyMacMulti(app, stop.Token);
                 app.Shutdown();
             }

@@ -17,7 +17,7 @@ def main(rid, route="pin"):
     if (sys.platform != "darwin" or os.geteuid() == 0 or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("FLYPIN_NATIVE_PORTRAIT") != "1"
             or rid != {"arm64": "osx-arm64", "x86_64": "osx-x64"}.get(platform.machine())
-            or route not in ("pin","retake") or root != Path(os.environ["GITHUB_WORKSPACE"]).resolve()):
+            or route not in ("pin","retake","nudge2x","scroll") or root != Path(os.environ["GITHUB_WORKSPACE"]).resolve()):
         raise SystemExit("Requires a native hosted Mac with an isolated portrait display")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="flypin-multi-", dir=temp) as tmp:
@@ -40,7 +40,7 @@ def main(rid, route="pin"):
                         env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, RUNNER_TEMP=str(temp),
                                  FLYPIN_MAC_MULTI_ROUTE=route))
         print(result.stdout)
-        marker = "MULTI F05-18 PASS" if route=="retake" else "MULTI F04-01 PASS"
+        marker = {"scroll":"MULTI F06-04 PASS","pin":"MULTI F04-01 PASS","retake":"MULTI F05-18 PASS","nudge2x":"MULTI F01-14 PASS"}[route]
         if result.returncode or marker not in result.stdout:
             raise RuntimeError(f"exit={result.returncode} {result.stdout[-1600:]}")
         emit("notice", " / ".join(line for line in result.stdout.splitlines() if line.startswith("MULTI F")))
