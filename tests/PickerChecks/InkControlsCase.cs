@@ -25,7 +25,7 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Expected an isolated empty workbench");
         var parts=(Environment.GetEnvironmentVariable("FLYPIN_INK_CONTROLS") ?? "text,mosaic").Split(',');
-        if (parts.Except(["text","mosaic"]).Any() || parts.Distinct().Count()!=parts.Length)
+        if (parts.Except(["text","mosaic","mac-ime"]).Any() || parts.Distinct().Count()!=parts.Length)
             throw new ArgumentException("Unknown or repeated ink controls case");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(24));
         var token=limit.Token;
@@ -67,7 +67,32 @@ public partial class SaveWindow
             {
                 await Wait(()=>preview!=null && pendingPreview.IsCompleted && PreviewArea.Bounds.Width>100,"workbench canvas");
                 using var mouse=new InkEditInput(PreviewArea,BoardPosition);
-                Press(boardButtons[part=="text"?PinTool.Text:PinTool.Mosaic]);
+                Press(boardButtons[part=="mosaic"?PinTool.Mosaic:PinTool.Text]);
+                if (part=="mac-ime")
+                {
+                    mouse.Click(62,66);
+                    var add=await Open("添加文字");
+                    var initialField=Text(add,"annotationText");
+                    initialField.Focus();
+                    TypeLabel(initialField,"A ");
+                    await TypeMacPinyin(add,initialField,false,token);
+                    await Wait(()=>!add.IsVisible && Ready() && editorMarks.Length==1,"native Enter accepts 添加文字");
+                    var original=editorMarks.Single();
+                    Check(original.Label?.Text=="A 你好" && pinEditor==null,"F02-09 native Pinyin committed one label");
+                    Press(boardButtons[PinTool.Select]);
+                    mouse.Click(68,72);
+                    var style=await Style();
+                    var message=Text(style,"markText");
+                    await TypeMacPinyin(style,message,true,token);
+                    InkUndoCase.KeyPress(message,Key.S,KeyModifiers.Meta);
+                    Check(style.IsVisible && editorMarks.Single()==original && pinEditor==null &&
+                        !app.Windows.OfType<SaveWindow>().Any(w=>w!=this),"F02-09 editor kept save shortcut");
+                    Press(style.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="applyMarkStyle"));
+                    await Wait(()=>!style.IsVisible && Ready() && editorMarks.Single()!=original,"native edit committed");
+                    Check(editorMarks.Single().Label?.Text.ReplaceLineEndings("\n")=="A 你好\n你好",
+                        "F02-09 native Pinyin multiline second edit applied once");
+                    continue;
+                }
                 if (part=="text")
                 {
                     mouse.Click(62,66);

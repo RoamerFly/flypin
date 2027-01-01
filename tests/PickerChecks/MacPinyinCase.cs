@@ -1,0 +1,152 @@
+#if CLASSIC_NATIVE
+using System.Runtime.InteropServices;
+using System.Text;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.VisualTree;
+using static FlyPin.Desktop.ClassicDesktopCheck;
+
+namespace FlyPin.Desktop;
+
+public partial class SaveWindow
+{
+    private static async Task TypeMacPinyin(Window host,TextBox input,bool multiline,CancellationToken token)
+    {
+        var rid=ProfileTestDesktop.RequireProfileDesktop();
+        var workspace=Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!;
+        if (!OperatingSystem.IsMacOS() || rid!=Environment.GetEnvironmentVariable("RID") ||
+            Root!=Path.Combine(workspace,"artifacts","parity",rid,"controls-ime-mac") ||
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
+                Path.Combine(workspace,"artifacts","checks","bin","FlyPin.Save","release") ||
+            !MacPointer.MacCueAllowed()) throw new IOException("Hosted Mac and existing event permissions required");
+        host.Activate();
+        input.Focus();
+        await InkUndoCase.Until(()=>host.IsActive && input.IsFocused,"native Pinyin focus",token);
+        var presenter=input.GetVisualDescendants().OfType<TextPresenter>().Single();
+        input.SelectionStart=input.SelectionEnd=input.CaretIndex=input.Text?.Length??0;
+        string Content()=>(input.Text??"").ReplaceLineEndings("\n");
+        bool Composing()=>!string.IsNullOrEmpty(presenter.PreeditText);
+        string stage=multiline?"edit":"add";
+        async Task Type(params ushort[] keys)
+        {
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                MacPointer.ImeKey(host,input,key);
+                await Task.Delay(105,token);
+            }
+        }
+        await MacPointer.WithPinyin(async ()=>
+        {
+            if (multiline)
+            {
+                await Type(36); // Return
+                await InkUndoCase.Until(()=>Content()=="A 你好\n","multiline Return",token);
+            }
+            var before=multiline?"A 你好\n":"A ";
+            if (Content()!=before) throw new IOException("Unexpected initial label");
+            await Type(45,34,4,0,31); // nihao
+            await Task.Delay(480,token);
+            if (!Composing() || Content()!=before)
+                throw new IOException($"Pinyin {stage} did not start preedit. length={Content().Length} marked={Composing()}");
+            await Type(53); // Escape should dismiss the candidate, never the editor.
+            await InkUndoCase.Until(()=>!Composing(),"cancel Pinyin",token);
+            Check(host.IsActive && input.IsFocused && Content()==before,"F02-09 Mac "+stage+" native Escape cancelled preedit only");
+            await Type(45,34,4,0,31);
+            if (!Composing() || Content()!=before) throw new IOException("Missing second marked range");
+            await Type(49); // Space accepts the top candidate.
+            await InkUndoCase.Until(()=>Content()==before+"你好" && !Composing(),"commit native 你好",token);
+            Check(host.IsActive && input.IsFocused,"F02-09 Mac "+stage+" selected 你好 once without closing");
+            if (!multiline) await Type(36);
+        },token);
+    }
+}
+
+internal static partial class MacPointer
+{
+    private const string ImeCarbon="/System/Library/Frameworks/Carbon.framework/Carbon";
+    [DllImport(ImeCarbon)] private static extern nint TISCopyCurrentKeyboardInputSource();
+    [DllImport(ImeCarbon)] private static extern nint TISCreateInputSourceList(nint properties,byte includeAll);
+    [DllImport(ImeCarbon)] private static extern nint TISGetInputSourceProperty(nint source,nint property);
+    [DllImport(ImeCarbon)] private static extern int TISSelectInputSource(nint source);
+    [DllImport(ImeCarbon)] private static extern int TISEnableInputSource(nint source);
+    [DllImport(ImeCarbon)] private static extern int TISDisableInputSource(nint source);
+    [DllImport(Foundation)] private static extern byte CFBooleanGetValue(nint value);
+    internal static void ImeKey(Window host,TextBox input,ushort key)
+    {
+        var front=Send(Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace")),
+            sel_registerName("frontmostApplication"));
+        if (!host.IsActive || !input.IsFocused || !MacCueAllowed() ||
+            GetInteger(front,sel_registerName("processIdentifier"))!=Environment.ProcessId ||
+            key is not (45 or 34 or 4 or 0 or 31 or 36 or 49 or 53))
+            throw new IOException("Refusing native Pinyin input outside active editor");
+        foreach (byte down in new byte[]{1,0})
+        {
+            var evt=CGEventCreateKeyboardEvent(0,key,down);
+            if (evt==0) throw new IOException("No Pinyin key event");
+            try { CGEventSetFlags(evt,0); CGEventPost(0,evt); }
+            finally { CFRelease(evt); }
+        }
+    }
+    internal static async Task WithPinyin(Func<Task> body,CancellationToken token)
+    {
+        var lib=NativeLibrary.Load(ImeCarbon);
+        nint Property(string name)=>Marshal.ReadIntPtr(NativeLibrary.GetExport(lib,"kTISProperty"+name));
+        var id=Property("InputSourceID");
+        var enabled=Property("InputSourceIsEnabled");
+        string Name(nint source)
+        {
+            var text=TISGetInputSourceProperty(source,id);
+            var bytes=new byte[512];
+            return text!=0 && CFStringGetCString(text,bytes,bytes.Length,0x08000100)!=0
+                ? Encoding.UTF8.GetString(bytes,0,Array.IndexOf(bytes,(byte)0)) : "";
+        }
+        bool Enabled(nint source)=>TISGetInputSourceProperty(source,enabled) is var p && p!=0 && CFBooleanGetValue(p)!=0;
+        string Current()
+        {
+            var current=TISCopyCurrentKeyboardInputSource();
+            if (current==0) return "";
+            try { return Name(current); } finally { CFRelease(current); }
+        }
+        var original=TISCopyCurrentKeyboardInputSource();
+        var all=TISCreateInputSourceList(0,1);
+        try
+        {
+            if (original==0 || all==0 || Name(original)=="") throw new IOException("Missing keyboard input source");
+            var sources=Enumerable.Range(0,(int)CFArrayGetCount(all)).Select(i=>CFArrayGetValueAtIndex(all,i)).ToArray();
+            var source=sources.FirstOrDefault(s=>Name(s) is "com.apple.inputmethod.SCIM.ITABC" or "com.apple.inputmethod.SCIM.Pinyin");
+            if (source==0) throw new IOException("No Simplified Pinyin source. SCIM="+
+                string.Join(',',sources.Select(Name).Where(n=>n.Contains("SCIM"))));
+            var name=Name(source);
+            bool added=!Enabled(source);
+            Console.WriteLine($"::notice title=F02-09 IME::source={name} previouslyEnabled={!added}");
+            if (added && TISEnableInputSource(source) is int enable && enable!=0)
+                throw new IOException($"TIS enable {name} failed {enable}");
+            try
+            {
+                int result=TISSelectInputSource(source);
+                if (result!=0) throw new IOException($"TIS select {name} failed {result}");
+                await InkUndoCase.Until(()=>Current()==name,"select "+name,token);
+                await Task.Delay(550,token);
+                await body();
+            }
+            finally
+            {
+                int restore=TISSelectInputSource(original);
+                await Task.Delay(180);
+                int disable=added ? TISDisableInputSource(source) : 0;
+                await Task.Delay(180);
+                if (restore!=0 || disable!=0 || Current()!=Name(original) || Enabled(source)==added)
+                    throw new IOException($"Failed restoring keyboard source, select={restore}, disable={disable}");
+                Console.WriteLine("::notice title=F02-09 IME::original keyboard source restored");
+            }
+        }
+        finally
+        {
+            if (original!=0) CFRelease(original);
+            if (all!=0) CFRelease(all);
+            NativeLibrary.Free(lib);
+        }
+    }
+}
+#endif
