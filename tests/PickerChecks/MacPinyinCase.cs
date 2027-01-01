@@ -1,6 +1,7 @@
 #if CLASSIC_NATIVE
 using System.Runtime.InteropServices;
 using System.Text;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Controls.Presenters;
@@ -23,6 +24,25 @@ public partial class SaveWindow
         host.Activate();
         input.Focus();
         await InkUndoCase.Until(()=>host.IsActive && input.IsFocused,"native Pinyin focus",token);
+        if (multiline)
+        {
+            // Establish the AppKit text client through the normal pointer path.
+            await Task.Delay(300,token);
+            var at=input.PointToScreen(new Avalonia.Point(input.Bounds.Width*.65,14));
+            void Guard()
+            {
+                if (!host.IsActive || !input.IsFocused || !MacPointer.MacCueAllowed())
+                    throw new IOException("Lost foreground style editor");
+            }
+            bool received=false;
+            input.AddHandler(InputElement.PointerPressedEvent,(_,_)=>received=true,
+                Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+            MacPointer.InkMouse(5,at,Guard);
+            await Task.Delay(140,token);
+            MacPointer.CueMouse(false,true,at,Guard);
+            MacPointer.CueMouse(false,false,at,Guard);
+            await InkUndoCase.Until(()=>received && input.IsFocused,"native label field click",token);
+        }
         var presenter=input.GetVisualDescendants().OfType<TextPresenter>().Single();
         input.SelectionStart=input.SelectionEnd=input.CaretIndex=input.Text?.Length??0;
         string Content()=>(input.Text??"").ReplaceLineEndings("\n");
@@ -59,7 +79,7 @@ public partial class SaveWindow
             await Type(45,34,4,0,31); // nihao
             await Task.Delay(480,token);
             if (!Composing() || Content()!=before)
-                throw new IOException($"Pinyin {stage} did not start preedit. length={Content().Length} marked={Composing()}");
+                throw new IOException($"Pinyin {stage} did not start preedit. text={Content().ReplaceLineEndings("/")} marked={Composing()}");
             await Type(53); // Escape should dismiss the candidate, never the editor.
             await InkUndoCase.Until(()=>!Composing(),"cancel Pinyin",token);
             Check(host.IsActive && input.IsFocused && Content()==before,"F02-09 Mac "+stage+" native Escape cancelled preedit only");
