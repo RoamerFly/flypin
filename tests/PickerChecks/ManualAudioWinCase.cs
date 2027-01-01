@@ -2,6 +2,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
@@ -17,7 +18,7 @@ public partial class SaveWindow
     {
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
-        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-ink") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
@@ -26,9 +27,10 @@ public partial class SaveWindow
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
             throw new IOException("Requires a manual audio retry or retake route on an isolated Windows diagnostics pattern worker");
         bool replaceTake=route=="retake-success";
-        bool resume=route is "resume" or "retake-resume", retake=replaceTake || route is "retake" or "retake-resume";
+        bool ink=route=="retake-ink";
+        bool resume=ink || route is "resume" or "retake-resume", retake=ink || replaceTake || route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink ? 25 : 15));
         var token=limit.Token;
         string target=Directory.CreateDirectory(Path.Combine(Root,"manual-"+route)).FullName;
         string movie=Path.Combine(target,"after-retry.mp4");
@@ -62,6 +64,27 @@ public partial class SaveWindow
         Press(options.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="start"));
         await Wait(()=>Live() && RecordingToolbar.DropPatternInput!=null,"start pattern");
         var original=Bar()!;
+        if (ink)
+        {
+            // Drive the recording toolbar and its actual overlay. The pattern
+            // worker never sees desktop pixels; only the ink timeline can
+            // put this gold stroke in the exported movie.
+            await Task.Delay(520,token);
+            Button Tool(string id)=>original.GetVisualDescendants().OfType<Button>()
+                .Single(b=>AutomationProperties.GetAutomationId(b)==id);
+            Press(Tool("ink-pen"));
+            Press(Tool("inkColor"));
+            Press(Tool("inkColor"));
+            for (int i=0;i<3;i++) Press(Tool("inkWidth"));
+            Grid? Canvas()=>app.Windows.OfType<RecordingInkBoard>()
+                .SingleOrDefault(b=>b.IsVisible && b.Title=="录制标注")?.Content is Viewbox v ? v.Child as Grid : null;
+            await Wait(()=>Canvas() is { Bounds.Width:320, Bounds.Height:160 },"inline pen overlay");
+            using var pointer=new ShapePointer(Canvas()!,p=>new Point(p.X,p.Y));
+            pointer.Start(40,80,260,80);
+            pointer.End(260,80);
+            await Wait(()=>Tool("inkUndo").IsEnabled,"committed pen stroke");
+            Press(Tool("ink-"));
+        }
         await Task.Delay(1250,token);
         Press(Find("暂停")!);
         await Wait(()=>Find("继续")!=null && Status()?.StartsWith("已暂停")==true,"manual pause");
@@ -73,6 +96,26 @@ public partial class SaveWindow
         int first=Count(firstClip);
         var before=await File.ReadAllBytesAsync(firstClip,token);
         if (first<6) throw new IOException("Insufficient recorded frames");
+        int inkFrame=-1;
+        var layers=new Dictionary<string,byte[]>();
+        if (ink)
+        {
+            foreach (var file in Directory.GetFiles(session,"ink-*.png")) layers.Add(file,File.ReadAllBytes(file));
+            var files=layers.Keys.Order(StringComparer.Ordinal).ToArray();
+            if (files.Length!=2) throw new IOException("Expected blank and marked layers");
+            inkFrame=int.Parse(Path.GetFileNameWithoutExtension(files[1])[4..]);
+            using var blank=SKBitmap.Decode(layers[files[0]]);
+            using var mark=SKBitmap.Decode(layers[files[1]]);
+            Check(Path.GetFileName(files[0])=="ink-0000000000.png" && inkFrame>0 && inkFrame<first &&
+                blank.GetPixel(160,80).Alpha==0 && mark.GetPixel(160,80)==SKColors.Gold && mark.GetPixel(160,40).Alpha==0,
+                $"{tag} committed gold stroke at frame {inkFrame} before pause at {first}");
+            File.Copy(files[1],Path.Combine(target,"original-ink.png"));
+        }
+        void VerifyInk(string stage)
+        {
+            if (ink) Check(Directory.GetFiles(session,"ink-*.png").Length==layers.Count &&
+                layers.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),tag+" unchanged ink "+stage);
+        }
         if (resume)
         {
             Press(Find("关闭麦克风")!);
@@ -122,6 +165,7 @@ public partial class SaveWindow
                     Clips().SequenceEqual([firstClip]) && File.ReadAllBytes(firstClip).SequenceEqual(before) &&
                     !Directory.EnumerateFiles(session,"*.part.mkv").Any() && !File.Exists(movie),
                     $"{tag} unavailable attempt {attempt}, same controller, {first} sealed frames unchanged, retry and edit enabled");
+                VerifyInk("after failed retake");
                 if (retake)
                     Check(File.GetLastWriteTimeUtc(firstClip)==originalTime &&
                         Directory.GetDirectories(Path.GetDirectoryName(session)!,".FlyPin-*").SequenceEqual([session]),
@@ -140,6 +184,7 @@ public partial class SaveWindow
             await Wait(()=>Editor()!=null,"stop to edit");
             var editor=Editor()!;
             await editor.ClipReady(token);
+            VerifyInk("after resume in editor");
             var clips=Clips();
             int total=clips.Sum(Count);
             if (replaceTake)
@@ -155,10 +200,44 @@ public partial class SaveWindow
             await running.WaitAsync(token);
             Check(lastRecording==movie && editor.LastExport==movie && File.Exists(movie) &&
                 !Directory.Exists(session) && RecordingToolbar.DropPatternInput==null,tag+" exported and closed");
+            if (ink) await CheckRetakeInk(movie,inkFrame,first,total,token);
             if (resume) await CheckManualResumeTones(movie,first,total,token);
             else await CheckLossMedia(movie,tag,first,total,token);
         }
         finally { RecordingToolbar.RefusePatternResume=null; }
+    }
+
+    private static async Task CheckRetakeInk(string movie,int from,int cut,int total,CancellationToken token)
+    {
+        string rgb=movie+".rgb";
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"))
+        {
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,
+            ArgumentList={"-nostdin","-n","-v","error","-protocol_whitelist","file","-i",movie,
+                "-map","0:v:0","-an","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo",rgb}
+        };
+        info.Environment.Remove("FFREPORT");
+        if (!await FlyPin.Core.VideoExport.Encode(info,token)) throw new IOException("Cannot decode retake ink");
+        byte[] data=await File.ReadAllBytesAsync(rgb,token);
+        File.Delete(rgb);
+        const int stride=320*160*3;
+        if (data.Length!=total*stride || from>=cut || cut>=total) throw new IOException("Retake frame count mismatch");
+        void Probe(int frame,int x,int y,SKColor expected)
+        {
+            int pos=frame*stride+3*(y*320+x);
+            if (Math.Abs(data[pos]-expected.Red)>20 || Math.Abs(data[pos+1]-expected.Green)>20 ||
+                Math.Abs(data[pos+2]-expected.Blue)>20)
+                throw new IOException($"Retake frame {frame} ({x},{y}) RGB {data[pos]},{data[pos+1]},{data[pos+2]} expected {expected}");
+        }
+        for (int i=0;i<total;i++)
+        {
+            for (int x=70;x<=230;x+=20)
+            {
+                Probe(i,x,80,i<from ? SKColors.Green : SKColors.Gold);
+                Probe(i,x,40,SKColors.Green);
+            }
+        }
+        Check(true,$"F09-15 decoded {total} frames, stroke from {from} across cut {cut} to end, 9 gold and 9 background probes per marked frame");
     }
 
     private static async Task CheckManualResumeTones(string movie,int first,int total,CancellationToken token)

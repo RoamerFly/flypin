@@ -765,6 +765,10 @@ internal static class RecordingToolbar
             if (child == null)
             {
                 var info = RecordingCommand(replacement ?? session,target,region,feed != null);
+#if FLYPIN_WAYLAND_CAMERA_OBSERVER
+                if (replacement != null && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_RACE")=="1")
+                    info.Environment["FLYPIN_TEST_DELAY_REPLACEMENT"]="1";
+#endif
                 if (camera != null)
                 {
                     info.ArgumentList.Insert(2, "--pip");

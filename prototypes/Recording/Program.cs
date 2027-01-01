@@ -645,6 +645,17 @@ try
             recordingTime.Restart();
             advancedAt = Stopwatch.GetTimestamp();
             progress = Drain(capture);
+#if FLYPIN_DIAGNOSTICS
+            if (confirmCamera && device=="fixture" &&
+                Environment.GetEnvironmentVariable("FLYPIN_TEST_DELAY_REPLACEMENT")=="1" &&
+                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted" &&
+                Environment.GetEnvironmentVariable("HOME") is string home &&
+                Environment.GetEnvironmentVariable("TMPDIR")==home)
+            {
+                using (File.Open(Path.Combine(home,"retake-ready"),FileMode.CreateNew,FileAccess.Write)) { }
+                await Task.Delay(2500);
+            }
+#endif
             Console.WriteLine("RECORDING");
         }
 #if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS

@@ -73,6 +73,10 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     quick=os.getenv("FLYPIN_INTERRUPT_QUICK")=="1"
     stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
+    retake_race=os.getenv("FLYPIN_RETAKE_RACE")=="1"
+    if retake_race:
+        assert camera and os.getenv("FLYPIN_RETAKE_GRANT")=="1"
+        assert not (Path.home()/"retake-ready").exists()
     assert not stall or (encoder and not quick and not both and request_pause is not None)
     chooser=save_portal(bus,root,movie,quick=quick)
     log=out/"flypin-resize-source.log"
@@ -233,6 +237,50 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         original=first.read_bytes()
         stamp=first.stat().st_mtime_ns
         print("::notice title=F09-15 camera original::"+verify(out,first,n,True))
+        if retake_race:
+            # Change the grant only after the replacement encoder is live,
+            # while the worker still owes its RECORDING acknowledgement.
+            ready=Path.home()/"retake-ready"
+            press(before,"retake")
+            wait(lambda:lines("retake ready"),"retake confirmation")
+            settle(.25)
+            dialog=locate(out,"retake","confirm-retake",snap,settle)
+            assert not ready.exists() and first.read_bytes()==original and first.stat().st_mtime_ns==stamp
+            press(dialog,"replace")
+            wait(ready.is_file,"replacement encoder started",12)
+            candidate,=[p for p in directory.glob(".FlyPin-*") if p!=session]
+            pending_clip,=candidate.glob("pending-*.part.mkv")
+            assert pending_clip.is_file() and not pending_clip.is_symlink()
+            second,=camera_sockets()
+            assert second!=first_socket and first.read_bytes()==original and first.stat().st_mtime_ns==stamp
+            started=ready.stat().st_mtime_ns
+            mode(1)
+            age=(time.time_ns()-started)/1_000_000
+            assert 0<=age<2500,("missed replacement acknowledgement window",age)
+            print(f"::notice title=F09-15 retake::704x500 confirmed {age:.1f} ms after encoder ready")
+            bar=pause(1)
+
+            def intact():
+                assert not camera_sockets() and list(directory.glob(".FlyPin-*"))==[session]
+                assert list(session.glob("*.mkv"))==[first] and not candidate.exists()
+                assert first.read_bytes()==original and first.stat().st_mtime_ns==stamp
+                assert not chooser and not movie.exists() and len(lines("running "))==1
+
+            intact()
+            press(bar,"stop")
+            wait(lambda:lines("editor ready"),"edit the original after rejected retake",18)
+            editor=locate(out,"editor","retake-editor",snap,settle)
+            intact()
+            press(editor,"export")
+            wait(lambda:lines("editor closed") and movie.exists() and "Close" in cast and not session.exists(),
+                 "export original and release grant",22)
+            assert chooser==["SaveFile"] and active_links(node)==0 and serial()==identity
+            assert not list(directory.glob(".FlyPin-*"))
+            timestamps(movie,n)
+            result=verify(out,movie,n,True)
+            return (f"F09-15 Weston PipeWire serial {identity}, F1 then confirmed retake, 800x500 -> 704x500 "
+                    f"before RECORDING, candidate removed, original MKV bytes+mtime unchanged in editor, "
+                    f"links 1/0, {result}")
         # Watch private staging, including a transient file deleted before
         # the failed attempt returns to the controller.
         libc=ct.CDLL(None,use_errno=True)
