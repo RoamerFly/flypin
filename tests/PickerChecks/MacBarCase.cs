@@ -85,12 +85,24 @@ public partial class SaveWindow
         bool stages=Env("FLYPIN_MAC_BAR_STAGES")=="1";
         bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
         bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
-        if (drag && !nativeSpace) throw new IOException("Native drag requires fullscreen Space");
+        bool sideDrag=drag && wholeSide;
+        if (drag && !nativeSpace && !sideDrag) throw new IOException("Native drag requires a full display");
         if (nativeSpace && (!scope || !full || stages))
             throw new IOException("Native fullscreen requires the full-display controller probe");
         if (stages && (!full || scope || scale!=1 || screen.Position!=default))
             throw new IOException("Stage comparison requires one unscaled full screen");
         var control=new PixelRect(screen.Width/2-223,screen.Height/2-96,446,192);
+        int pastEdge=screen.X<0 ? -32 : 32;
+        if (sideDrag)
+        {
+            // Drag to the last safe position on the primary screen and then
+            // try to put 32 points of the real controller into the movie.
+            control=new PixelRect(pastEdge<0 ? controlsWork.X : controlsWork.Right-446,
+                controlsWork.Y+(controlsWork.Height-192)/2,446,192);
+            if (!controlsWork.Contains(control) || control.Intersects(area) ||
+                !new PixelRect(control.X+pastEdge,control.Y,446,192).Intersects(area))
+                throw new IOException($"No adjacent controller edge: {controlsWork}, {area}");
+        }
         if (scope && (!full || screen.Position!=default || scale!=1 || screen.Width%2!=0 ||
             screen.Height%2!=0 || !work.Contains(new PixelRect(control.X-16,control.Y-16,478,224))))
             throw new IOException("Expected one unscaled full screen with room for the test controller");
@@ -459,7 +471,7 @@ public partial class SaveWindow
             }
             Task ClickTool(string caption)=>ClickNative(bar ?? throw new IOException("No toolbar"),
                 ButtonFor(caption) ?? throw new IOException("Missing "+caption),caption,true);
-            async Task MovePausedBar(Window host)
+            async Task MoveController(Window host)
             {
                 // Do not give the test a better starting position than a real F8 pause.
                 var origin=host.Position;
@@ -469,17 +481,18 @@ public partial class SaveWindow
                 // child TextBlock need not cover the center of the header.
                 var grip=status.GetVisualParent() as Border ?? throw new IOException("No native drag grip");
                 var start=grip.PointToScreen(new(grip.Bounds.Width/2,grip.Bounds.Height/2));
+                var phase=sideDrag ? "录制中" : "已暂停";
                 Check(home==origin && origin!=control.Position && MacPointer.MacBarWindowBox(host)==box &&
-                    screen.Contains(box) && MacPointer.MacBarTarget(host,start) &&
-                    new[]{"继续","重录","停止并剪辑","画笔","箭头","操作桌面"}.All(name=>
+                    (sideDrag ? controlsWork : screen).Contains(box) && MacPointer.MacBarTarget(host,start) &&
+                    new[]{sideDrag ? "暂停":"继续","重录","停止并剪辑","画笔","箭头","操作桌面"}.All(name=>
                         ButtonFor(name) is { } b && MacPointer.MacBarTarget(host,b.PointToScreen(new(b.Bounds.Width/2,b.Bounds.Height/2)))),
-                    $"F09-09 F8 at default edge {box}, expected {home}, all controls reachable");
+                    $"F09-09 {phase} at default edge {box}, expected {home}, all controls reachable");
                 var point=start;
                 void OwnsGrip()
                 {
-                    if (!State().StartsWith("已暂停") || recordingPause!=null ||
-                        !MacPointer.MacBarTarget(host,point) || !InSpace())
-                        throw new IOException($"Lost paused controller at {point} in {host.Position}");
+                    if (!State().StartsWith(phase) || recordingPause!=null ||
+                        !MacPointer.MacBarTarget(host,point) || !(sideDrag ? OwnsSource() : InSpace()))
+                        throw new IOException($"Lost controller at {point} in {host.Position}");
                 }
                 Trace($"edge {origin} grip {start}");
                 MacPointer.InkMouse(5,start,OwnsGrip);
@@ -505,6 +518,16 @@ public partial class SaveWindow
                         point=next;
                         await Until(()=>host.Position==expected && MacPointer.InkCursor()==point,"drag "+i);
                     }
+                    if (sideDrag)
+                    {
+                        var beyond=new PixelPoint(point.X+pastEdge,point.Y);
+                        MacPointer.InkMouse(6,beyond,OwnsGrip);
+                        await Until(()=>MacPointer.InkCursor()==beyond,"drag across display boundary");
+                        await Task.Delay(280,token);
+                        Check(pointer?.Captured==grip && MacPointer.MacBarWindowBox(host)==control &&
+                            host.Position==control.Position && State().StartsWith(phase),
+                            $"F09-09 live drag {pastEdge}pt past seam retained {control}, recording {area}");
+                    }
                 }
                 finally
                 {
@@ -514,7 +537,7 @@ public partial class SaveWindow
                             if (!MacPointer.MacBarTarget(host,cursor)) throw new IOException("Lost drag release target");
                         });
                 }
-                Console.WriteLine($"::notice title=Mac F09-09 drag::F8 {box} to {host.Position} via native pointer");
+                Console.WriteLine($"::notice title=Mac F09-09 drag::{phase} {box} to {host.Position} via native pointer");
             }
             for (int pass=0;pass<2;pass++)
             {
@@ -551,6 +574,14 @@ public partial class SaveWindow
                     (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor(quickLoss?"停止并保存":"暂停")!=null),
                     "recording "+pass);
                 SpaceState("recording "+pass);
+                if (sideDrag)
+                {
+                    Geometry("暂停");
+                    if (pass==0) await MoveController(bar!);
+                    Check(MacPointer.MacBarWindowBox(bar!)==control && !area.Intersects(control) &&
+                        MacPointer.MacBarOnScreen(MacPointer.MacBarIdentity(bar!)),
+                        $"F09-09 live primary controller {control} outside secondary {area}, pass {pass}");
+                }
                 if (full || wholeSide)
                 {
                     var elapsed=Stopwatch.StartNew();
@@ -664,7 +695,7 @@ public partial class SaveWindow
                     if (drag)
                     {
                         await Until(()=>bar!.IsActive && MacPointer.MacBarWindowBox(bar)!=null,"active F8 toolbar");
-                        if (pass==0) await MovePausedBar(bar!);
+                        if (pass==0) await MoveController(bar!);
                         else Check(bar!.Position==control.Position,$"F09-09 second F8 retained drag at {bar.Position}");
                     }
                     else if (bar!.Position!=control.Position) bar.Position=control.Position;
@@ -726,7 +757,8 @@ public partial class SaveWindow
             if (narrow || drag) await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false);
             else Press("停止并剪辑");
             await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
-            if (drag) Console.WriteLine("::notice title=Mac F09-09 interaction::native drag, resume, second F8 at dragged position, stop and edit reached editor");
+            if (sideDrag) Console.WriteLine($"::notice title=Mac F09-09 secondary::live drag stopped at {control}, secondary {screen}, real pause/resume and stop reached editor");
+            else if (drag) Console.WriteLine("::notice title=Mac F09-09 interaction::native drag, resume, second F8 at dragged position, stop and edit reached editor");
             var editor=Visible<VideoExportDialog>()!;
             await editor.ClipReady(token);
             // The editor removes sealed clips on success. Decode them while
@@ -1090,8 +1122,9 @@ internal static partial class MacPointer
             throw new IOException("Missing screen sample");
         var number=Send(source,sel_registerName("windowNumber"));
         var corner=new PixelRect(screen.Right-64,screen.Y,64,48);
-        var samples=new PixelPoint[]{new(screen.Right-12,4),new(screen.Right-12,10),new(screen.Right-8,8),
-            new(screen.Right-22,14),new(screen.Right-48,24),new(24,6),new(screen.Right/2,screen.Bottom/2)};
+        var samples=new PixelPoint[]{new(screen.Right-12,screen.Y+4),new(screen.Right-12,screen.Y+10),new(screen.Right-8,screen.Y+8),
+            new(screen.Right-22,screen.Y+14),new(screen.Right-48,screen.Y+24),new(screen.X+24,screen.Y+6),
+            new(screen.X+screen.Width/2,screen.Y+screen.Height/2)};
         var hits=snapshot==null ? string.Concat(samples.Select(p=>ScrollWindowAt(p)==number ? "1":"0")) : "";
         var owners=new List<string>();
         var list=CGWindowListCopyWindowInfo(1|16,0);

@@ -2632,7 +2632,7 @@ jobs:
             artifacts/ci-linux-evidence/
           retention-days: 7
   portable-gnome:
-    if: contains(github.event.head_commit.message, '[portable-gnome]') || contains(github.event.head_commit.message, '[gnome-missing]')
+    if: contains(github.event.head_commit.message, '[portable-gnome]') || contains(github.event.head_commit.message, '[gnome-missing]') || contains(github.event.head_commit.message, '[gnome-copy]')
     strategy:
       fail-fast: false
       matrix:
@@ -2666,7 +2666,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Acquire::Retries=2 install -y --no-install-recommends xauth xvfb dbus-daemon dbus-x11 gnome-shell gnome-session-bin gnome-settings-daemon xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core python3-pil python3-opencv fonts-noto-cjk libgl1-mesa-dri pulseaudio pulseaudio-utils libpulse0 pipewire pipewire-bin wireplumber gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good util-linux
-          /usr/bin/python3 -Bu tests/PickerChecks/gnome_portable.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" ${{ contains(github.event.head_commit.message, '[gnome-missing]') && 'missing' || '' }}
+          /usr/bin/python3 -Bu tests/PickerChecks/gnome_portable.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" ${{ contains(github.event.head_commit.message, '[gnome-missing]') && 'missing' || contains(github.event.head_commit.message, '[gnome-copy]') && 'copy' || '' }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -2829,6 +2829,7 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include: >-
           ${{ fromJSON(
+            contains(github.event.head_commit.message, '[mac-side]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"}]' ||
             contains(github.event.head_commit.message, '[mac-arm-only]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
             contains(github.event.head_commit.message, '[mac-intel-only]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
             '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]') }}
@@ -2840,8 +2841,9 @@ jobs:
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
       FLYPIN_MAC_BAR_STAGES: '0'
-      FLYPIN_MAC_BAR_SCOPE: '1'
-      FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: '1'
+      FLYPIN_MAC_BAR_SCOPE: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
+      FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && '1' || '0' }}
+      FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
       FLYPIN_MAC_BAR_DRAG: ${{ contains(github.event.head_commit.message, '[mac-drag]') && '1' || '0' }}
       RID: ${{ matrix.rid }}
     steps:
@@ -3018,6 +3020,7 @@ jobs:
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
           if [[ "$MAC_CASES" == capture-mac-bar-narrow ]]; then
             xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/narrow"
+            if [[ "${{ matrix.audio_mode }}" == side-drag ]]; then "$RUNNER_TEMP/narrow"; exit 0; fi
             bin="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/bin"
             test -x "$bin/ffmpeg" && test ! -e "$bin/ffmpeg-original" || exit 1
             mv "$bin/ffmpeg" "$bin/ffmpeg-original"

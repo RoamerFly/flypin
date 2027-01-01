@@ -18,12 +18,12 @@ from linux_portable_audio import Monitor, SINK
 
 
 def launch(products, version, mode="editor"):
-    assert mode in ("editor","missing")
+    assert mode in ("editor","missing","copy","copy-click")
     archive=(products/f"FlyPin-{version}-linux-x64.tar.gz").resolve(strict=True)
     doc=json.loads((products/"candidate.json").read_bytes())
     entry,=[v for v in doc["artifacts"] if v["path"]==archive.name]
     assert doc["commit"]==os.environ["GITHUB_SHA"] and digest(archive)==entry["sha256"]
-    out=Path("artifacts/parity/linux-x64/portable-offline").resolve()/("gnome-missing" if mode=="missing" else "gnome")
+    out=Path("artifacts/parity/linux-x64/portable-offline").resolve()/("gnome" if mode=="editor" else "gnome-"+mode)
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="flypin-weston-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         cmd=["sudo","-n","/usr/bin/unshare","--net","--","/usr/bin/setpriv",
@@ -61,6 +61,8 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
     assert "lo" in flags and all(not value&1 for value in flags.values()) and not routes
     report=dict(commit=commit,archive=sha,hostNamespace=outer,namespace=namespace(),flags=flags,routes=routes)
     missing=mode=="missing"
+    normal=mode in ("copy","copy-click")
+    direct=missing or normal
     base=home/"中文 空格便携版"
     base.mkdir()
     sp.run(["tar","--no-same-owner","-xzf",archive,"-C",base],check=True)
@@ -85,9 +87,37 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
     settings=home/"schemas/99_flypin.gschema.override"
     settings.write_text(settings.read_text().replace("enable-animations=false","enable-animations=true"))
     assert source.count("'Return','z']")==1 and source.count("const path = home + '/command';")==1
-    module.write_text(source.replace("'Return','z']","'Return','z','g','s','Down','Right','Left','End','Control_L','a','l','e','d','i','t','m','p','period','4']")
-        .replace("const path = home + '/command';","""
-            const ui=Main.screenshotUI;
+    observer_body="""
+            // Read-only timestamps from the private compositor. Neither the
+            // capture handler nor the animation settings are modified.
+            if (ui && !this.timeline) {
+                this.timeline={};
+                const note=name=>{
+                    this.timeline[name]=GLib.get_monotonic_time();
+                    this.timeline.factor=St.Settings.get().slow_down_factor;
+                    this.timeline.animations=St.Settings.get().enable_animations;
+                    GLib.file_set_contents(home+'/timeline',JSON.stringify(this.timeline));
+                };
+                ui.connectObject('screenshot-taken',()=>note('taken'),'closed',()=>note('closed'),this);
+                note('started');
+            }
+            if (ui?.visible && ui.mapped && Main.modalCount>0 && ui._selectionButton?.checked) {
+                const rect=ui._areaSelector?.getGeometry?.();
+                if (rect?.join(',')==='0,0,1600,1000') {
+                    const button=ui._captureButton;
+                    const prior=this.timeline.button;
+                    if (button?.mapped) {
+                        const [x,y]=button.get_transformed_position();
+                        const [width,height]=button.get_transformed_size();
+                        this.timeline.button=[Math.round(x+width/2),Math.round(y+height/2)];
+                    }
+                    if (!this.timeline.ready || prior?.join()!==this.timeline.button?.join()) {
+                        this.timeline.ready=GLib.get_monotonic_time();
+                        GLib.file_set_contents(home+'/timeline',JSON.stringify(this.timeline));
+                    }
+                }
+            }
+    """ if normal else """
             // GNOME 46 may close the chooser before writing the approved file.
             // Only adjust transition duration in this isolated headless session.
             const slow=GLib.file_test(home+'/slow-close',GLib.FileTest.EXISTS);
@@ -100,6 +130,9 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
                 this.normalSpeed=undefined;
                 GLib.file_set_contents(home+'/restored','ok');
             }
+    """
+    module.write_text(source.replace("'Return','z']","'Return','z','g','s','Down','Right','Left','End','Control_L','a','l','e','d','i','t','m','p','period','4']")
+        .replace("const path = home + '/command';","const ui=Main.screenshotUI;"+observer_body+"""
             if (ui?.visible && ui.mapped && Main.modalCount>0)
                 GLib.file_set_contents(home+'/selection', JSON.stringify(ui._areaSelector?.getGeometry?.() ?? []));
             const path = home + '/command';"""))
@@ -199,7 +232,7 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         settle(.48)
 
     crop=(140,100,460,260)
-    if missing:
+    if direct:
         page=Image.new("RGB",(1600,1000),(217,41,135))
         page.paste((21,137,219),(300,0,1600,1000))
         raw=GLib.Bytes.new(page.tobytes())
@@ -212,12 +245,13 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
     seat.drive("mousemove",850,705)
     settle(.85)
     desktop=snap("desktop").crop(crop)
-    if missing:
-        client=dict(os.environ,PATH="")
+    if direct:
+        client=dict(os.environ,PATH="" if missing else "/usr/bin:/bin")
         assert desktop.tobytes()==page.crop(crop).tobytes()
         clipboard=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         assert not clipboard.wait_is_image_available()
         encoder=app/"env/bin/ffmpeg"
+    if missing:
         held=home/"ffmpeg-held.bin"
         assert encoder.resolve(strict=True)==encoder and not os.path.lexists(held)
         assert not (app/"env/data").exists() and os.access(app/"env/bin/wl-copy",os.X_OK)
@@ -232,7 +266,7 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         rollback=stack.enter_context(ExitStack())
         rollback.callback(restore)
         assert not os.path.lexists(encoder) and digest(held)==original
-    else:
+    elif not normal:
         assert desktop.getcolors(2)==[(51200,(0,0,255))]
         tools=home/"audio-tools"
         tools.mkdir()
@@ -242,7 +276,7 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         audio=Monitor(client,running)
         stack.callback(audio.stop)
     assert monitor.poll() is None and not any(k.startswith("FLYPIN_") for k in client)
-    editor=start("flypin",[app/"FlyPin.Save","--capture-copy" if missing else "--capture"],client)
+    editor=start("flypin",[app/"FlyPin.Save","--capture-copy" if direct else "--capture"],client)
 
     def key(*names):
         for name in names:
@@ -262,6 +296,45 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         wait(lambda:any(w[0]==editor.pid and w[5]=="选择截图区域" for w in state()["windows"]),"actual region picker")
         settle(.75)
 
+    def confirm_normal(bounds):
+        timeline=home/"timeline"
+        def read_timing():
+            return json.loads(timeline.read_text()) if timeline.exists() else {}
+        wait(lambda:read_timing().get("ready"),"GNOME area mode and full monitor")
+        # Wait out any pointer-release and control repositioning animation.
+        # Never synthesize two confirms or request another Screenshot.
+        settle(.8)
+        timing=read_timing()
+        assert timing["factor"]==1 and timing["animations"] and "closed" not in timing,timing
+        assert json.loads(bounds.read_text())==[0,0,1600,1000]
+        if mode=="copy-click":
+            x,y=timing["button"]
+            assert 0<x<1600 and 0<y<1000
+            seat.drive("mousemove",x,y,"sleep",.18)
+        confirmed=GLib.get_monotonic_time()
+        assert confirmed-read_timing()["ready"]>=500_000,read_timing()
+        if mode=="copy-click": seat.drive("click",1)
+        else: key("Return")
+        token,=set(re.findall(r"flypin_[a-f0-9]{32}",events()))
+        def responses():
+            return re.findall(rf"path=\S+/{token}; interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)",events())
+        try:
+            wait(responses,"Screenshot portal result")
+            # Shell can emit screenshot-taken after a failure has already
+            # reached FlyPin. Observe the order, never search for a late file.
+            settle(.8)
+        finally:
+            trace=read_timing()
+            trace.update(confirm=confirmed,method=mode,response=responses(),
+                         requests=events().count("interface=org.freedesktop.portal.Screenshot; member=Screenshot"))
+            if "closed" in trace and "taken" in trace:
+                trace["takenMinusClosedUs"]=trace["taken"]-trace["closed"]
+            report["screenshotAnimation"]=trace
+            (out/"authorization.json").write_text(json.dumps(trace,indent=2))
+            print("::notice title=GNOME 46 normal authorization::"+str(trace))
+        assert trace["factor"]==1 and trace["requests"]==1 and trace["response"]==["0"],trace
+        picker()
+
     def authorize():
         grant("Screenshot","Screenshot")
         bounds=home/"selection"
@@ -271,29 +344,32 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         seat.drive("mousemove",1599,0,"sleep",.16,"mousedown",1,"sleep",.16,"mousemove",900,410,
                    "sleep",.15,"mousemove",0,999,"sleep",.18,"mouseup",1)
         wait(lambda:json.loads(bounds.read_text())==[0,0,1600,1000],"Shell whole screen")
-        snap("screenshot")
-        slow=home/"slow-close"
-        slow.touch()
-        wait((home/"adjusted").exists,"isolated Shell animation factor")
-        print("::notice title=GNOME 46::screenshot close factor 5 only during authorization")
-        try:
-            key("Return")
-            picker()
-        finally:
-            slow.unlink()
-        wait((home/"restored").exists,"restore Shell animation speed")
-        assert (home/"restored").read_text()=="ok"
-        report["screenshotAnimation"]={"closeFactor":5,"restored":True}
-        if missing:
+        if normal:
+            confirm_normal(bounds)
+        else:
+            snap("screenshot")
+            slow=home/"slow-close"
+            slow.touch()
+            wait((home/"adjusted").exists,"isolated Shell animation factor")
+            print("::notice title=GNOME 46::screenshot close factor 5 only during authorization")
+            try:
+                key("Return")
+                picker()
+            finally:
+                slow.unlink()
+            wait((home/"restored").exists,"restore Shell animation speed")
+            assert (home/"restored").read_text()=="ok"
+            report["screenshotAnimation"]={"closeFactor":5,"restored":True}
+        if direct:
             report["loaded"]=loaded(editor,app,"FlyPin.Save",["FlyPin.Save.dll","FlyPin.Core.dll",
                 "libcoreclr.so","libSkiaSharp.so","Avalonia.Wayland.dll"])
-            assert not os.path.lexists(encoder)
+            if missing: assert not os.path.lexists(encoder)
             snap("direct-picker")
         seat.drive("mousemove",140,100,"sleep",.2,"mousedown",1,"sleep",.15,"mousemove",300,180,
                    "sleep",.15,"mousemove",460,260,"sleep",.15,"mouseup",1)
         settle(.52)
         snap("01-drag")
-        if missing: return
+        if direct: return
         key("g")
         grant("ScreenCast","Start")
         share()
@@ -402,12 +478,18 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
             with Image.open(io.BytesIO(payload),formats=["PNG"]) as image:
                 rgb=image.convert("RGB")
                 assert rgb.size==desktop.size==(320,160) and rgb.tobytes()==desktop.tobytes(),rgb.size
-        assert editor.poll() is None and not os.path.lexists(encoder)
+        assert editor.poll() is None
+        assert "interface=org.freedesktop.portal.ScreenCast;" not in events()
+        if normal:
+            assert encoder.is_file()
+            return dict(command="--capture-copy",crop=crop,exactRgbPixels=51200,offers=offers,
+                        sourceSha256=hashlib.sha256(desktop.tobytes()).hexdigest(),
+                        clipboardSha256=hashlib.sha256(rgb.tobytes()).hexdigest())
+        assert not os.path.lexists(encoder)
         # The application still starts without any PATH fallback. The packaged
         # wl-copy must handle its own stdin dependency without changing this.
         assert client["PATH"]=="" and shutil.which("cat",path=client["PATH"]) is None
         assert "exec cat:" not in (out/"flypin.log").read_text(errors="replace")
-        assert "interface=org.freedesktop.portal.ScreenCast;" not in events()
         rollback.close()
         return dict(command="--capture-copy",missingBeforeAndAfter=True,emptyClientPath=True,
                     crop=crop,exactRgbPixels=51200,offers=offers,
@@ -417,10 +499,11 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
 
     try:
         authorize()
-        if missing:
-            report["missing"]=check_copy()
+        if direct:
+            report[mode]=check_copy()
             (out/"results.json").write_text(json.dumps(report,indent=2))
-            print("::notice title=GNOME offline copy without FFmpeg passed::"+str(report["missing"]))
+            label="copy without FFmpeg" if missing else "normal-speed authorized copy"
+            print(f"::notice title=GNOME offline {label} passed::"+str(report[mode]))
             return
         from gnome_portable_editor import exercise
         report["editor"]=exercise(app,audio,out,editor,state,wait,settle,snap,key,paint)
