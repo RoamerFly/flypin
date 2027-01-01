@@ -645,7 +645,7 @@ jobs:
           path: artifacts/parity/wayland-input/
           retention-days: 7
   manual-cues:
-    if: contains(github.event.head_commit.message, '[manual-cues]') || contains(github.event.head_commit.message, '[board-cues]')
+    if: contains(github.event.head_commit.message, '[manual-cues]') || contains(github.event.head_commit.message, '[board-cues]') || contains(github.event.head_commit.message, '[pause-hint]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -668,6 +668,10 @@ jobs:
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=weston
+          if [[ "${{ contains(github.event.head_commit.message, '[pause-hint]') }}" == true ]]; then
+            /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-revoked-paused
+            exit 0
+          fi
           if [[ "${{ contains(github.event.head_commit.message, '[board-cues]') }}" == true ]]; then
             export FLYPIN_BOARD_CUES=1
           else

@@ -210,6 +210,8 @@ internal sealed partial class RegionPicker
                         using var pausedImage=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
                         pausedImage.Render(window);
                         pausedImage.Save(Path.Combine(AppContext.BaseDirectory,"ink-sealed.png"),new PngBitmapEncoderOptions());
+                        if (!HasText("点继续录制，或停止并剪辑") || HasText("重新打开 FlyPin 可暂停"))
+                            throw new IOException("Paused monitor still offers a pause command");
                         Log("revoked native paused "+state);
                         previous="paused";
                         continue;

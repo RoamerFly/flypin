@@ -311,6 +311,9 @@ internal static class RecordingToolbar
         if (windowsControls != null) windowsControls.MoveBy(bar,grip);
         else ScrollToolbar.EnableMove(bar,grip);
         string? boundWarning = null;
+        string pauseHint = monitor ? "重新打开 FlyPin 可暂停" : "按 F8 可暂停";
+        const string continueHint = "点继续录制，或停止并剪辑";
+        const string editHint = "可停止并剪辑已录片段";
         void Hint(string message)
         {
             tips.Text = message;
@@ -325,7 +328,7 @@ internal static class RecordingToolbar
             finish.Content = fast ? "停止并保存" : "停止并剪辑";
             finish.Width = fast ? 150 : 138;
             finish.Margin = new(fast ? (compact ? 72 : 152) : 4,0,0,0);
-            Hint(fast ? "快速 MP4 · " + Path.GetFileName(fastPath) : compact ? monitor ? "重新打开 FlyPin 可暂停" : "按 F8 可暂停" : "按 Esc 返回操作桌面");
+            Hint(fast ? "快速 MP4 · " + Path.GetFileName(fastPath) : compact ? pauseHint : "按 Esc 返回操作桌面");
         }
         SetMode();
         var clock = new RecordingClock(TimeProvider.System);
@@ -492,6 +495,13 @@ internal static class RecordingToolbar
         }
         void Display()
         {
+            // A hidden screen controller reappears after the pause shortcut
+            // has been released. Preserve device, layout and recovery notices.
+            if (compact && fastPath == null && (tips.Text == pauseHint || tips.Text is continueHint or editHint))
+            {
+                var hint = recording ? pauseHint : layoutLost || resized || ShareEnded() ? editHint : continueHint;
+                if (tips.Text != hint) Hint(hint);
+            }
             status.Text = !recording && ShareEnded() && fastPath == null ? "共享已结束，可停止并剪辑已录片段。" :
                 !recording && resized && encoderLost && CanWaitForSize() ? "共享尺寸已改变 · 编码器中断，已暂停" :
                 !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
