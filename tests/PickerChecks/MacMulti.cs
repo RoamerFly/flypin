@@ -252,7 +252,7 @@ public partial class SaveWindow
                         // the majority crosses the seam. Require the new
                         // backing before the final 40-point drag increment.
                         try { await Check(dx,dx>=280 ? end : 0); }
-                        catch (IOException) when (dx==280 && pin.MultiBounds()==Expected(dx) && pin.RenderScaling!=end)
+                        catch (IOException) when (dx==280)
                         {
                             // Preserve the failure, but distinguish OS backing
                             // selection from a stale Avalonia render scale.
