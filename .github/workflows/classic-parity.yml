@@ -2481,6 +2481,7 @@ jobs:
             || contains(github.event.head_commit.message, '[x11-output-stop]') && 'x11-output-stop'
             || contains(github.event.head_commit.message, '[x11-pulse-stop]') && 'x11-pulse-stop'
             || contains(github.event.head_commit.message, '[retake-audio-race]') && 'retake-audio-race'
+            || contains(github.event.head_commit.message, '[retake-muted]') && 'retake-muted'
             || 'paused-loss' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |

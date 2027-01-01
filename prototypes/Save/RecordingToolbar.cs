@@ -886,8 +886,12 @@ internal static class RecordingToolbar
                 else if (!RecordingHost.Fixture) info.ArgumentList.Insert(2, "--x11");
                 selectedAudio.Configure(info);
                 sound.IsVisible = hasAudio && source > 0;
-                sound.Content = source >= 2 ? "关闭麦克风" : labels[source];
-                ToolTip.SetTip(sound, labels[source]);
+                if (muted) UpdateAudio();
+                else
+                {
+                    sound.Content = source >= 2 ? "关闭麦克风" : labels[source];
+                    ToolTip.SetTip(sound, labels[source]);
+                }
                 if (!await RecheckBound()) return;
                 if (cast is WindowCast { CheckRecordingCrop:not null } shared)
                 {
@@ -998,8 +1002,10 @@ internal static class RecordingToolbar
                 {
                     if (welcome != $"READY {clock.SealedCount} {clock.SealedFrames} 0")
                         throw new IOException("已录片段发生变化，无法继续录制。");
-                    if (muted) await Expect("MUTED","mute");
                 }
+                // A new worker defaults to a live microphone. Restore the
+                // user's mute before starting any audio source, including retakes.
+                if (muted) await Expect("MUTED","mute");
                 if (replacement == null) ink.Timeline.Attach();
             }
             if (!pausedForInput && hasAudio)
@@ -1091,7 +1097,7 @@ internal static class RecordingToolbar
                 clock.Reset();
                 ink.Retake(session);
                 ink.Timeline.Attach();
-                muted = pauseRequested = false;
+                pauseRequested = false;
                 if (pendingCameraState != null) ApplyCameraStatus(pendingCameraState);
                 AttachInline();
                 SetMode();

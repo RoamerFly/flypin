@@ -200,6 +200,8 @@ def stop_private_pulse(pulse,path):
 def seat(stack,out,loss,x11,output,manual,quick):
     default_stream=os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1"
     follow=os.getenv("FLYPIN_DEFAULT_MONITOR")=="1"
+    muted_retake=sys.argv[-1]=="retake-muted"
+    mixed=quick or muted_retake
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
     modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
     assert not modal_loss or (follow and not quick and not retake_default)
@@ -252,7 +254,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
         "--width=1600","--height=1000","--idle-time=0")
     startup=["-L","module-null-sink sink_name=tone800 rate=48000 sink_properties=device.description=FlyPin-M800"] if output else [
         "-L","module-null-sink sink_name=tone800 rate=48000","-L","module-null-sink sink_name=tone1200 rate=48000"]
-    if quick and not follow:
+    if mixed and not follow:
         startup.extend(["-L","module-null-sink sink_name=tone1600 rate=48000 sink_properties=device.description=FlyPin-S1600"])
     pulse=launch("pulse","pulseaudio","-n","--daemonize=no","--exit-idle-time=-1","--use-pid-file=no",*startup,
                  "-L","module-native-protocol-unix socket="+str(socket))
@@ -280,7 +282,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
     def sources():
         if not follow:
             assert ctl("get-default-source")==default_source,"unexpected default input change"
-        if output or quick:
+        if output or mixed:
             assert ctl("get-default-sink")==expected_sink,"unexpected default playback change"
         if output:
             monitors=json.loads(ctl("-f","json","list","sources"))
@@ -374,7 +376,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
         return launch(str(hz)+suffix,"pacat","--playback","--raw","--format=s16le","--channels=1","--rate=48000",
                       "--latency-msec=70",f"--device=tone{hz}",home/f"{hz}.raw")
 
-    if output or quick:
+    if output or mixed:
         ctl("set-default-sink","tone800")
     if not output:
         remap(800,default_source,"FlyPin-M800")
@@ -385,12 +387,12 @@ def seat(stack,out,loss,x11,output,manual,quick):
     active=[initial[default_source if default_stream else selected_source][0]]
     if follow:
         sinks=sorted(row[2] for row in initial.values())
-    elif quick:
+    elif mixed:
         monitor,=[s["index"] for s in json.loads(ctl("-f","json","list","sources")) if s["name"]=="tone1600.monitor"]
         if not default_stream: active.append(monitor)
         sinks=sorted(s["index"] for s in json.loads(ctl("-f","json","list","sinks")))
         assert len(sinks)==3
-    for hz in ((800,1200,1600) if quick and not follow else (800,1200)):
+    for hz in ((800,1200,1600) if mixed and not follow else (800,1200)):
         wave=array.array("h",(round(8400*math.sin(math.tau*hz*n/48000)) for n in range(48000//hz)))
         raw=home/f"{hz}.raw"
         raw.write_bytes(wave.tobytes()*hz*60)
@@ -414,6 +416,55 @@ def seat(stack,out,loss,x11,output,manual,quick):
             witness_before=guard.stat().st_size//2
     else:
         assert not routes(),"premature capture"
+    if muted_retake:
+        assert playback()==sinks and not Path("named.mp4").exists()
+        Path("request-pause").touch()
+        wait(Path("manual-paused").is_file,"paused and muted")
+        original,=root.glob(".FlyPin-*/"+Path("manual-paused").read_text())
+        def verify(path,cut=None):
+            n,pcm=decode_samples(path)
+            peak=check_colors(path,n,n if cut is None else 0)
+            if cut is None:
+                normal=levels(pcm,n,(800,1200,1600))
+                assert normal[0][1]<300 and min(normal[1][0],normal[2][0])>1000,normal
+                return n,peak,normal
+            assert n==sum(segments)
+            muted=pcm[:4000*cut]
+            unmuted=pcm[4000*cut:]
+            # Check the very first output samples too. Interior-frame probes
+            # alone would miss a short leak before the new worker received mute.
+            mic=max(bands(muted,1200))
+            playback=min(bands(muted,1600))
+            after=levels(unmuted,n-cut,(1200,1600))
+            assert mic<300 and playback>1000 and min(pair[0] for pair in after)>1000,(mic,playback,after)
+            assert max(bands(pcm,800))<300,"default route mixed in"
+            return n,peak,mic,playback,after
+        before=verify(shutil.copy2(original,out/"before.mkv"))
+        assert not routes()
+        Path("request-retake").touch()
+        wait(Path("editing").is_file,"retake then explicitly unmute and resume",22)
+        assert not original.exists() and not routes() and playback()==sinks and sources()==initial
+        a,b=sorted(root.glob(".FlyPin-*/clip-*.mkv"))
+        segments=tuple(map(int,Path("segments.txt").read_text().split()))
+        assert segments==tuple(int(p.stem.split("-")[2]) for p in (a,b)) and min(segments)>=14
+        for p in (a,b): shutil.copy2(p,out/p.name)
+        n,silenced=decode_samples(a)
+        assert n==segments[0] and check_colors(a,n,0)<=12
+        muted_peak=max(bands(silenced,1200))
+        assert muted_peak<300 and min(bands(silenced,1600))>1000,muted_peak
+        n,restored=decode_samples(b)
+        assert n==segments[1] and check_colors(b,n,0)<=12
+        assert min(pair[0] for pair in levels(restored,n,(1200,1600)))>1000
+        Path("verified").touch()
+        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+        assert not list(root.glob(".FlyPin-*")) and all(p.poll() is None for p in players)
+        result=verify(shutil.copy2("named.mp4",out/"named.mp4"),segments[0])
+        text=(f"Weston routed UI, synthetic frames, private Pulse. Blue before {before}, green replacement {segments}, "
+              f"muted MKV 1200Hz peak {muted_peak}, MP4 frames/color peak/muted mic peak/system min/"
+              f"explicit unmute 1200/1600 Hz {result}.")
+        (out/"result.txt").write_text(text+"\n")
+        print("::notice title=Wayland F09-15 muted retake::"+text)
+        return
     def export_original(clip,digest,stamp):
         import hashlib
         unchanged=watch_sealed(stack,clip)
@@ -934,7 +985,7 @@ if __name__=="__main__":
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-mix-loss","x11-quick-mix-loss")
-    loss=x11 or output or manual or quick or sys.argv[-1]=="loss"
+    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted")
     try:
         if len(sys.argv)==2+int(loss):
             supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11)

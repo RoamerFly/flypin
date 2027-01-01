@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace;
+    private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -36,12 +36,13 @@ internal sealed class WaylandAudioReconnect : Application
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         pulseStop=args is ["x11-pulse-stop"];
         retakeRace=args is ["retake-audio-race"];
+        mutedRetake=args is ["retake-muted"];
         x11=pulseStop || retakeRace || args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=args is ["quick-mix-loss" or "x11-quick-mix-loss"];
         pipewire=args is ["pipewire-mix-loss"];
-        loss=x11 || output || manual || quick || pipewire || args is ["loss"];
+        loss=x11 || output || manual || quick || pipewire || mutedRetake || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
@@ -78,7 +79,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop,retakeRace); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -118,7 +119,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop,bool retakeRace)
+        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop,bool retakeRace,bool mutedRetake)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -230,9 +231,9 @@ public partial class SaveWindow
             notices++;
             savedOnOpen=File.Exists(movie) && new FileInfo(movie).Length>1024;
         },RoutingStrategies.Direct,true):null;
-        if (pipewire)
+        if (pipewire || mutedRetake)
         {
-            Step("PipeWire: choose named speaker alongside named microphone");
+            Step("choose named speaker alongside named microphone");
             Field<CheckBox>("systemAudio").IsChecked=true;
             unused.SelectedIndex=Named(unused,"tone1600");
             Check(dialog.Source==3 && unused.IsEffectivelyEnabled && unused.SelectedIndex>0 &&
@@ -288,7 +289,7 @@ public partial class SaveWindow
         Step(defaultMonitor?"Start before moving default output":defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
-        var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire?"tone1600":null,"flypin_selected");
+        var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire || mutedRetake?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
@@ -372,10 +373,10 @@ public partial class SaveWindow
                 Check(clips.Length==count && clips[0]==first && Hash(clips[0])==digest,"first clip changed");
                 var lengths=clips.Select(path=>int.Parse(Path.GetFileNameWithoutExtension(path).Split('-')[2]));
                 File.WriteAllText("segments.txt",string.Join(" ",lengths));
-                if (count==1 || pipewire)
+                if (count==1 || pipewire || mutedRetake)
                 {
                     Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
-                    Step(retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
+                    Step(mutedRetake?"inspect muted and unmuted replacement clips":retakeRace?"inspect original after failed retake":pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
                         "inspect single sealed clip in editor without reconnecting playback");
                     File.WriteAllText("editing","");
                     await Wait(()=>File.Exists(pipewire?"clips-checked":"verified"));
@@ -415,6 +416,46 @@ public partial class SaveWindow
                 await Wait(()=>ExitPrompt()==null);
                 Check(!question.IsVisible && Controller()==bar && !File.Exists(movie) && editors==0 && notices==0,
                     "audio loss accepted discard, exported or changed controller");
+            }
+            if (mutedRetake)
+            {
+                Step("pause and mute before replacing the recording");
+                await Wait(()=>File.Exists("request-pause"));
+                Click(Command("pause"));
+                await Wait(()=>Status().StartsWith("已暂停") && HasCommand("pause","继续"));
+                var oldClip=SealedClips(1).Single();
+                Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="关闭麦克风"));
+                await Wait(Muted);
+                video.Phase=2;
+                File.WriteAllText("manual-paused",Path.GetFileName(oldClip));
+                await Wait(()=>File.Exists("request-retake"));
+                Click(Command("restart"));
+                Window? Prompt()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
+                await Wait(()=>Prompt()?.ClientSize.Width>0);
+                var question=Prompt()!;
+                Check(question.Owner==bar && File.Exists(oldClip),"missing previous take before confirmation");
+                Step("confirm replacement without enabling microphone");
+                Click(question.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="是" && b.IsDefault));
+                await Wait(()=>Recording() && HasCommand("pause","暂停") && !File.Exists(oldClip));
+                Check(Controller()==bar && Muted(),"successful retake enabled muted microphone");
+                await Task.Delay(1700,token);
+                Check(Muted() && Recording(),"replacement lost mute");
+                Click(Command("pause"));
+                await Wait(()=>Status().StartsWith("已暂停") && HasCommand("pause","继续"));
+                first=SealedClips(1).Single();
+                digest=Hash(first);
+                Step("unmute explicitly and resume the replacement");
+                Check(first!=oldClip && Muted(),"missing muted replacement");
+                Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="开启麦克风"));
+                await Wait(()=>bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyEnabled &&
+                    b.IsEffectivelyVisible && b.Content as string=="关闭麦克风"));
+                Click(Command("pause"));
+                await Wait(()=>Recording() && HasCommand("pause","暂停"));
+                await Task.Delay(1700,token);
+                Check(Controller()==bar && Recording() && !Muted(),"explicit unmute lost");
+                await StopAndExport(2);
+                Step("done");
+                return;
             }
             if (retakeRace)
             {
