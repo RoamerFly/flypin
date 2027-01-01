@@ -23,6 +23,9 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
+wheel = env.get("FLYPIN_GNOME_PIN_WHEEL")=="1"
+if wheel and (case!="grip" or sys.flags.optimize):
+    raise SystemExit("Expected the GNOME grip fixture with assertions enabled")
 no_file = real and env.get("FLYPIN_GNOME_NO_FILE")=="1"
 mixed=env.get("FLYPIN_GNOME_MIXED")=="1"
 pixel=env.get("FLYPIN_GNOME_PIXEL")=="1"
@@ -71,6 +74,7 @@ nudge = case in ("nudge","grip","second","select","retake")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/("retake" if retake else "select-real" if real else "unplug" if unplug else case)
+if wheel: result=result/"wheel"
 if left: result=result/("left-"+left)
 if edge_grip: result=result/"grip"
 if pixel: result=result/("pixel-"+pixel_scale)
@@ -112,6 +116,26 @@ def drive_nudge(client):
     start=(x,y,w,h)
     print(f"::notice title=GNOME pin start::{start}")
     assert start==(480,261,360,230),("selected image with 10 px glow",start)
+    if wheel:
+        # Image (340x210) excludes the ten-point glow. At 110% the
+        # source pixel (240,80) must remain under the same desktop point.
+        def verify(label,expected):
+            try:
+                wait(lambda:frame()[1:]==(1,*expected),label+" expected "+str(expected))
+            except RuntimeError:
+                print(f"::notice title=GNOME wheel::{label} last Mutter frame={frame()}")
+                raise
+            seen=frame()[0]
+            wait(lambda:frame()[0]>=seen+6,label+" settle")
+            actual=frame()[1:]
+            print(f"::notice title=GNOME wheel::{label} actual={actual} expected={expected}")
+            assert actual==(1,*expected)
+        xd("mousemove","--window",stage,str(x+250),str(y+90),"sleep","0.2","click","4")
+        verify("zoom in",(x-24,y-8,w+34,h+21))
+        xd("key","--delay","90","Right")
+        verify("nudge",(x-23,y-8,w+34,h+21))
+        (root/"done").touch()
+        return
     if case=="grip":
         def drag(px,py,dx,dy,expected):
             xd("mousemove","--window",stage,str(px),str(py),"sleep","0.2","mousedown","1")
@@ -528,6 +552,7 @@ per-window=false
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
+        if wheel: passed="GNOME wheel anchor and right arrow" in checks
         if pixel: passed="F01-14" in checks
         if unplug: passed="F04-07 GNOME unplug" in checks
         if retake: passed="F05-18 GNOME unplug" in checks

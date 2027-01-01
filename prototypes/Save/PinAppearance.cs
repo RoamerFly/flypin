@@ -326,6 +326,33 @@ internal sealed partial class PinWindow
         catch (Exception) { /* Keep the compositor's default placement. */ }
     }
 
+    private int wheelShiftX, wheelShiftY;
+    private bool sendingWheel;
+
+    // Coalesce high-frequency wheel input while an earlier relative move
+    // is in flight. Never replay that move if its reply times out.
+    private async Task AnchorGnomeWheel(int dx,int dy)
+    {
+        wheelShiftX += dx;
+        wheelShiftY += dy;
+        if (sendingWheel) return;
+        sendingWheel = true;
+        try
+        {
+            while ((wheelShiftX != 0 || wheelShiftY != 0) && IsActive && IsVisible && !locked && resizing == null)
+            {
+                (dx,dy) = (wheelShiftX,wheelShiftY);
+                wheelShiftX = wheelShiftY = 0;
+                await AnchorGnomeResize(dx,dy);
+            }
+        }
+        finally
+        {
+            wheelShiftX = wheelShiftY = 0;
+            sendingWheel = false;
+        }
+    }
+
     private async Task AnchorGnomeResize(int dx,int dy)
     {
         if (DBusAddress.Session is not { } address) return;

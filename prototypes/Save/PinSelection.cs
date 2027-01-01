@@ -123,7 +123,19 @@ internal sealed partial class PinWindow
         var start = InputOrigin();
         double stepSize = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .01 : .1;
         ResizeTo(Math.Clamp(zoom * RenderScaling + stepSize * e.Delta.Y, .1, 8) / RenderScaling);
-        if (locked || DesktopCapture.UsesPortal) return;
+        if (locked) return;
+        if (DesktopCapture.UsesPortal)
+        {
+            if (PinInput.IsGnomeWayland(this))
+            {
+                // Mutter frame coordinates and Avalonia window sizes are logical.
+                cancelPlacement = true;
+                int Offset(double at, double before, double after) => (int)Math.Round(
+                    (before - after) * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
+                _ = AnchorGnomeWheel(Offset(point.X, w, Width), Offset(point.Y, h, Height));
+            }
+            return;
+        }
         int Shift(double at, double before, double after) => (int)Math.Round(
             (after - before) * MacPointer.DesktopScale(RenderScaling) * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
         PositionAfterGesture(new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y+clippedTop, h, Height)));

@@ -497,6 +497,12 @@ internal sealed partial class PinWindow
         }
         if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="grip")
         {
+            if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_WHEEL")=="1")
+            {
+                Check(File.Exists(Path.Combine(Root,"done")) && observed.SequenceEqual(new[]{"Right 0"}) &&
+                    !locked && StoredTop(true) && IsVisible,"F04-07 GNOME wheel anchor and right arrow");
+                return;
+            }
             Check(File.Exists(Path.Combine(Root,"done")) && observed.Count==0 && !locked && IsVisible,
                 "F04-07 GNOME physical grip and opposite edge");
             return;
