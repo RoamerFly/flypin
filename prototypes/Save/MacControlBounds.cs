@@ -6,6 +6,7 @@ namespace FlyPin.Desktop;
 
 internal static partial class MacPointer
 {
+    internal const int AxDeniedExit=5, AxUnavailableExit=7;
     private const string Services = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     [DllImport(Services)] private static extern byte AXIsProcessTrusted();
     [DllImport(Services)] private static extern nint AXUIElementCreateApplication(int pid);
@@ -46,6 +47,14 @@ internal static partial class MacPointer
 
     private sealed class AxTree : IControlTree, IDisposable
     {
+        internal int Unavailable { get; private set; }
+        private bool Failed(int status)
+        {
+            // A blocked AX provider is not a window with no controls.
+            if (status==-25211) Unavailable=AxDeniedExit; // kAXErrorAPIDisabled
+            if (status==-25204 && Unavailable==0) Unavailable=AxUnavailableExit; // kAXErrorCannotComplete
+            return status!=0;
+        }
         private const uint Utf8 = 0x08000100;
         private readonly Dictionary<string,nint> keys = [];
         internal nint Key(string name)
@@ -69,7 +78,7 @@ internal static partial class MacPointer
                 0,limit,out var values);
             if (!windows && status==-25205) // kAXErrorAttributeUnsupported
                 status = AXUIElementCopyAttributeValues(item,Key("AXChildren"),0,limit,out values);
-            if (status!=0 || values==0) yield break;
+            if (Failed(status) || values==0) yield break;
             try
             {
                 int count = (int)CFArrayGetCount(values);
@@ -84,7 +93,7 @@ internal static partial class MacPointer
 
         private Pair? ReadPair(nint item,string name,int kind)
         {
-            if (AXUIElementCopyAttributeValue(item,Key(name),out var value)!=0 || value==0) return null;
+            if (Failed(AXUIElementCopyAttributeValue(item,Key(name),out var value)) || value==0) return null;
             try
             {
                 return CFGetTypeID(value)==AXValueGetTypeID() && AXValueGetValue(value,kind,out var pair)!=0
@@ -99,7 +108,7 @@ internal static partial class MacPointer
 
         public string Role(nint item)
         {
-            if (AXUIElementCopyAttributeValue(item,Key("AXRole"),out var value)!=0 || value==0) return "";
+            if (Failed(AXUIElementCopyAttributeValue(item,Key("AXRole"),out var value)) || value==0) return "";
             try
             {
                 var buffer = new byte[96];
@@ -149,7 +158,7 @@ internal static partial class MacPointer
         using var input = new BinaryReader(Console.OpenStandardInput());
         var window = new SnapWindow((nint)input.ReadInt64(),input.ReadUInt32(),
             new(input.ReadInt32(),input.ReadInt32(),input.ReadInt32(),input.ReadInt32()));
-        if (!CanReadControls()) return 5;
+        if (!CanReadControls()) return AxDeniedExit;
         bool Current()
         {
             var windows = new Dictionary<int,SnapWindow>();
@@ -169,6 +178,8 @@ internal static partial class MacPointer
                 using var tree = new AxTree();
                 var controls = ControlRects(tree,app,window.Bounds);
                 if (!Current()) return 3;
+                if (tree.Unavailable==AxDeniedExit || controls.Count==0 && tree.Unavailable!=0)
+                    return tree.Unavailable;
                 using var output = new BinaryWriter(Console.OpenStandardOutput());
                 foreach (var r in controls)
                 {

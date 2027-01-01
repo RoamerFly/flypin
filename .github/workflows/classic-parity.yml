@@ -2318,6 +2318,40 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xvfb xauth x11-xserver-utils ffmpeg
           dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r linux-x64 --self-contained true -p:FlyPinDiagnostics=true -p:NuGetAudit=false -o "$RUNNER_TEMP/recorder"
           python3 -B prototypes/Recording/verify_stall.py "$RUNNER_TEMP/recorder/FlyPin.Recording"
+  mac-control-ax:
+    if: contains(github.event.head_commit.message, '[mac-control-ax]')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify selection over a separate AppKit process
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          export FLYPIN_MAC_SNAP_PEER="$RUNNER_TEMP/mac-snap-peer" FLYPIN_CHECK_INCREMENT=mac-snap
+          xcrun clang -fobjc-arc -framework Cocoa tests/PickerChecks/mac_snap_peer.m -o "$FLYPIN_MAC_SNAP_PEER"
+          failed=0
+          for route in timeout denied move cancel; do
+            FLYPIN_MAC_SNAP_ROUTE=$route dotnet "$PWD/artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll" "$PWD/artifacts/parity/mac-control/$route" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-mac-control-${{ matrix.runner }}
+          path: artifacts/parity/mac-control/
+          retention-days: 7
   mac-bundle-guard:
     if: contains(github.event.head_commit.message, '[mac-bundle-guard]')
     strategy:

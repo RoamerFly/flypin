@@ -22,6 +22,8 @@ internal sealed class ClassicDesktopCheck : Application
     {
         if (args is ["--live-window-worker"]) return SaveWindow.RunPrivateLiveWindowWorker();
         if (args is ["--live-pin-fixture"]) return SaveWindow.RunPrivateLivePinFixture();
+        if (args is ["--snap-controls"] && OperatingSystem.IsMacOS())
+            return MacSnapCase.Worker();
         if (args is ["--snap-controls"] && Environment.GetEnvironmentVariable("FLYPIN_SNAP_DENIED_WIN")=="denied")
             return SaveWindow.RunSnapDeniedWorker();
         if (args is ["--snap-controls"]) return SaveWindow.RunWinSnapLatencyWorker();
@@ -136,6 +138,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "ink-x-cues" => host.CheckX11Cues(app),
                     "x11-bar" => host.CheckX11Bar(app),
                     "portal-bar" => host.CheckSharedBar(app),
+                    "mac-snap" => MacSnapCase.Run(app),
                     "mac-bar" => host.CheckMacBar(app),
                     "mac-cues" => host.CheckMacCues(app),
                     "record-origin-x11" => host.CheckRecordOriginX11(app),

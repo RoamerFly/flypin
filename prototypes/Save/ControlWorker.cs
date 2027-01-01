@@ -65,7 +65,10 @@ internal static partial class DesktopCapture
             await worker.StandardOutput.BaseStream.CopyToAsync(data,timeout.Token);
             await worker.WaitForExitAsync(timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
-            bool denied=OperatingSystem.IsWindows() && worker.ExitCode==RestrictedControlsExit;
+            if (OperatingSystem.IsMacOS() && worker.ExitCode==MacPointer.AxUnavailableExit)
+                throw new OperationCanceledException("macOS accessibility provider unavailable",token);
+            bool denied=OperatingSystem.IsWindows() && worker.ExitCode==RestrictedControlsExit ||
+                OperatingSystem.IsMacOS() && worker.ExitCode==MacPointer.AxDeniedExit;
             if ((OperatingSystem.IsWindows() && !SameSnapWindow(window)) || (worker.ExitCode!=0 && !denied) ||
                 data.Length%16!=0 || data.Length>16*SnapBox.Limit) return ([],false);
             data.Position = 0;

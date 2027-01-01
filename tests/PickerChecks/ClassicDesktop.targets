@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)ClassicDesktopCheck.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacSnapCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PickerDetailCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinEditorKeysCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecognitionLayoutCase.cs" />
