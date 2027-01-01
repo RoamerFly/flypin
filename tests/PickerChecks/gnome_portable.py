@@ -282,6 +282,8 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         finally:
             slow.unlink()
         wait((home/"restored").exists,"restore Shell animation speed")
+        assert (home/"restored").read_text()=="ok"
+        report["screenshotAnimation"]={"closeFactor":5,"restored":True}
         if missing:
             report["loaded"]=loaded(editor,app,"FlyPin.Save",["FlyPin.Save.dll","FlyPin.Core.dll",
                 "libcoreclr.so","libSkiaSharp.so","Avalonia.Wayland.dll"])
