@@ -164,7 +164,7 @@ def seat(stack,out,portal=None):
     worker_env=dict(os.environ,FLYPIN_RECORD_OUTPUT_ID="chosen")
     if camera:
         worker_env.update(FLYPIN_XVFB_TEST="1",FLYPIN_XVFB_CAMERA="1")
-    pip=["--pip","0","--camera","fixture"] if camera else []
+    pip=["--pip",os.getenv("CLOCK_CORNER","0"),"--camera","fixture"] if camera else []
     worker=start("worker",home/"env/recorder/FlyPin.Recording",folder,"False","--selected-audio",
                  *source,"--monitor",*pip,"--region",origin,origin,"320","128",stdin=sp.PIPE,stdout=sp.PIPE,
                  text=True,env=worker_env)

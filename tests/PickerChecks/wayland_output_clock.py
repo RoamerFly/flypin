@@ -100,6 +100,8 @@ class Monitor:
         # Both segments open a new diagnostic camera. Check actual FFV1
         # fragments and the exported cut, including the first frame of each.
         dropped=os.getenv("CLOCK_CAMERA_DROP")=="1"
+        corner=int(os.getenv("CLOCK_CORNER","0"))
+        assert 0<=corner<=3
         counts=[]
         startup=[]
         for take in (1,2):
@@ -129,7 +131,7 @@ class Monitor:
         expected=["CAMERA_CONNECTED","CAMERA_LOST","CAMERA_CONNECTED"] if dropped else ["CAMERA_CONNECTED"]*2
         assert events==expected,events
         first,second=sorted(folder.glob("clip-*.mkv"))
-        report=dict(frames=counts,startupMs=startup,delayMs=700,events=events,clips=[])
+        report=dict(corner=corner,frames=counts,startupMs=startup,delayMs=700,events=events,clips=[])
         for source,n in [(first,counts[0]),(second,counts[1]),(folder/"output.mp4",total)]:
             movie=out/source.name
             shutil.copy2(source,movie)
@@ -137,9 +139,14 @@ class Monitor:
                 return sp.check_output(["ffmpeg","-nostdin","-v","error","-i",movie,*args,"pipe:1"],timeout=12)
             raw=decode("-map","0:v:0","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo")
             frames=np.frombuffer(raw,np.uint8).reshape(n,128,320,3)
-            # A 4:3 camera fills the lower right 42x32. Sample its interior
-            # and the blue screen independently, away from the corner stamps.
-            pip=frames[:,102:120,286:312].mean(axis=(1,2))
+            # Windows order: lower right, lower left, upper right, upper left.
+            # Stay inside the 42x32 camera and clear of the desktop timestamps.
+            samples=[frames[:,y:y+18,x:x+26].mean(axis=(1,2))
+                     for y in (102,8) for x in (286,8)]
+            for index,other in enumerate(samples):
+                if index!=corner:
+                    assert np.all((other[:,2]>200)&(other[:,0]<50)&(other[:,1]<90)),(movie.name,index,other)
+            pip=samples[corner]
             desk=frames[:,48:80,128:192].mean(axis=(1,2))
             red=(pip[:,0]>220)&(pip[:,1]<30)&(pip[:,2]<30)
             if dropped and source!=second:
@@ -174,6 +181,8 @@ class Monitor:
 
 def launch(binary,provider):
     out=Path.cwd()/"artifacts/parity/wayland-input/wayland-output-clock"
+    if os.getenv("CLOCK_CORNER") is not None:
+        out=out/f"corner-{int(os.environ['CLOCK_CORNER'])}"
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="pinned-",dir=os.environ["RUNNER_TEMP"]) as work:
         home=Path(work)
