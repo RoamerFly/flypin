@@ -511,6 +511,12 @@ internal sealed class RecordingOptions : Window
 
     private static async Task<Dictionary<string,string>> ListCameras()
     {
+#if FLYPIN_WAYLAND_CAMERA_OBSERVER
+        if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1" &&
+            Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_NATIVE_PAUSED")=="1" &&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted")
+            return new() { ["fixture"]="测试视频" };
+#endif
         if (OperatingSystem.IsWindows())
             return await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"));
         if (OperatingSystem.IsMacOS())

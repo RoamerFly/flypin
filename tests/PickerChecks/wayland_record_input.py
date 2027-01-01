@@ -400,7 +400,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                     from wayland_record_revoked import check_revoked
                     paused=name=="record-revoked-paused"
                     detail=check_revoked(name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
-                                         cx,cy,move,click,wait,settle,snap,observed,pause if paused else None)
+                                         cx,cy,move,click,wait,settle,snap,observed,pause if paused else None,key)
                     assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
                     assert actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if paused else []),actions
                     return detail

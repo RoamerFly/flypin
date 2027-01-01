@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess as sp
+import time
 
 import numpy as np
 from PIL import Image
@@ -13,20 +14,34 @@ from wayland_ink_input import locate,save_portal
 from wayland_record_input import active_links
 
 
-def verify(out,movie,expected):
+def verify(out,movie,expected,camera=False):
     path=shutil.copy2(movie,out/movie.name)
     info=json.loads(sp.check_output(["ffprobe","-v","error","-show_entries",
         "stream=codec_name,width,height","-of","json",path],timeout=8))
-    assert info["streams"]==[{"codec_name":"h264","width":420,"height":166}],info
+    codec="ffv1" if path.suffix==".mkv" else "h264"
+    assert info["streams"]==[{"codec_name":codec,"width":420,"height":166}],info
     raw=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",path,"-an",
                          "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
     # The final row is H.264 padding outside the 420x165 approved crop.
     frames=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
     assert len(frames)>=8 and (expected is None or len(frames)==expected),(len(frames),expected)
-    errors=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=(1,2,3))
+    errors=np.abs(frames.astype(np.int16)-[0,255,0]).max(axis=3)
+    if camera:
+        # A red 4:3 camera is scaled into the lower-right 54x40 area.
+        # Keep the 4:2:0 transition separate from the flat-colour probes.
+        red=frames[:,132:156,374:414].astype(np.int16)
+        red_error=np.abs(red-[255,0,0]).max(axis=(1,2,3))
+        assert red_error.max()<=12,("missing camera",red_error.tolist())
+        assert frames[:,:,:,2].max()<80,"blue or magenta leaked into the approved take"
+        errors=np.maximum(errors[:,:112,:].max(axis=(1,2)),errors[:,:,:352].max(axis=(1,2)))
+    else:
+        errors=errors.max(axis=(1,2))
     assert errors.max()<=12,("post-revocation pixels",errors.tolist())
     for index in (0,len(frames)-1):
-        Image.fromarray(frames[index]).save(out/f"revoked-{index}.png")
+        prefix=codec+"-" if camera else ""
+        Image.fromarray(frames[index]).save(out/f"{prefix}revoked-{index}.png")
+    if camera:
+        return f"silent {codec} {len(frames)} frames, green peak error={errors.max()}, lower right camera peak error={red_error.max()}"
     return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
 
 
@@ -39,11 +54,14 @@ def timestamps(path,count):
     return pts
 
 
-def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed,pause=None):
+def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed,pause=None,key=None):
     assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
     assert Path.cwd()==Path.home()/"FlyPin" and os.getenv("FLYPIN_WAYLAND_REVOCATION")=="1"
     movie=Path.home()/("撤回快速.mp4" if quick else "撤回剪辑.mp4")
     chooser=save_portal(bus,root,movie,quick=quick)
+    camera=os.getenv("CLOCK_CAMERA_UI")=="1"
+    def camera_sockets():
+        return [p for p in Path.home().glob("flypin-camera-*/v") if p.is_socket()]
 
     def lines():
         seen=[s for s in observed() if s.startswith("revoked ")]
@@ -70,12 +88,26 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
             assert not emitted("clicked "+button),button
 
     assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
+    if camera:
+        assert pause and key and not quick and Path(os.environ["TMPDIR"])==Path.home()
+        assert not camera_sockets()
+        # The load button and Cancel share the same recording options body.
+        click(cx+8,cy-183)
+        wait(lambda:"camera opened 2" in observed(),"camera choices including off")
+        key("Down")
+        key("Return")
+        wait(lambda:"camera closed fixture corner=0" in observed(),"camera selection confirmed")
+        assert "options start clicked" not in observed() and not camera_sockets()
+        snap("camera-selected")
     if quick:
         click(cx,cy-52)
     click(cx+143,cy)
     move(1380,830)
     wait(lambda:any(s.startswith("revoked running ") for s in lines()),"active hidden recording",20)
     assert observed().count("options start clicked")==1 and not movie.exists()
+    if camera:
+        assert "camera start fixture corner=0 audio=0" in observed(),observed()
+        first_socket,=camera_sockets()
     assert chooser==(["SaveFile"] if quick else []),chooser
     settle(1.55)
     directory=Path.home() if quick else Path("env/temp")
@@ -89,7 +121,7 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         wait(lambda:any(s.startswith("revoked native paused ") for s in lines()),"real F1 paused controller")
         move(1430,840)
         settle(.25)
-        locate(out,"sealed","paused-before-revocation",snap,settle)
+        paused_bar=locate(out,"sealed","paused-before-revocation",snap,settle)
         # Native monitor availability plus one remote excludes the GStreamer
         # fallback, which requires its own second OpenPipeWireRemote call.
         assert cast.count("OpenPipeWireRemote")==1 and cast[-1]=="OpenPipeWireRemote"
@@ -102,6 +134,16 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         source.update(Image.new("RGB",source.size,"blue"))
         wait(lambda:source.sent>=2,"still live while paused")
         assert active_links(node)==1 and not chooser and not movie.exists()
+        if camera:
+            assert not camera_sockets()
+            original_result=verify(out,sealed,count,True)
+            press(paused_bar,"continue")
+            wait(camera_sockets,"second camera warming on actual Continue",6)
+            second_socket,=camera_sockets()
+            assert second_socket!=first_socket
+            # The diagnostic camera delays its first frame by 700 ms.
+            age=(time.time_ns()-second_socket.stat().st_ctime_ns)/1_000_000
+            assert 0<=age<700,("missed warm-up",age)
     # The source stays alive. Session.Closed must end the active take or
     # leave the existing, paused take intact and prevent another segment.
     revoke()
@@ -129,15 +171,20 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
             assert (clip==sealed and expected==count and clip.stat().st_mtime_ns==modified and
                     clip.read_bytes()==original and np.array_equal(pts,timestamps(clip,count)))
         stamp=clip.stat()
-        for button in ("resume","restart"):
-            press(bar,button,False)
-        press(bar,"discard")
-        confirm=surface("confirm")
-        press(confirm,"cancel")
-        wait(lambda:emitted("confirm closed"),"discard cancelled")
-        move(1430,840)
-        settle(.3)
-        again=locate(out,"controller","revoked-restored",snap,settle)
+        if camera:
+            assert not list(Path.home().glob("flypin-camera-*"))
+            assert lines().count("revoked clicked continue")==1
+            again=bar
+        else:
+            for button in ("resume","restart"):
+                press(bar,button,False)
+            press(bar,"discard")
+            confirm=surface("confirm")
+            press(confirm,"cancel")
+            wait(lambda:emitted("confirm closed"),"discard cancelled")
+            move(1430,840)
+            settle(.3)
+            again=locate(out,"controller","revoked-restored",snap,settle)
         assert list(session.glob("*.mkv"))==[clip] and clip.stat().st_size==stamp.st_size
         assert clip.stat().st_mtime_ns==stamp.st_mtime_ns and not chooser and not movie.exists()
         assert sum(s.startswith("revoked running ") for s in lines())==1
@@ -149,6 +196,8 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         press(editor,"export")
         wait(lambda:emitted("editor closed"),"recording exported from editor",22)
         result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
+        if camera:
+            result="camera selected, Continue clicked, continue/restart disabled, stopped into actual editor and exported"
     wait(lambda:emitted("controller closed") and "Close" in cast and movie.exists() and not session.exists(),
          "recording session released",15)
     assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
@@ -157,5 +206,7 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
     if pause:
         assert np.max(np.abs(pts-timestamps(movie,count)))<.001
         phase="while F1 paused, native libflypin-portal.so + serial, original bytes, mtime and PTS preserved"
-    return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected)}, "
+    if camera:
+        phase=f"during camera warm-up ({age:.1f} ms after socket), one sealed clip unchanged, {original_result}"
+    return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected,camera)}, "
             f"links {linked}/0/0, provider writes after revoke={source.sent}, grant released")

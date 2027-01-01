@@ -1,4 +1,7 @@
 <Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
+    <DefineConstants>$(DefineConstants);FLYPIN_WAYLAND_CAMERA_OBSERVER</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)WaylandInputObserver.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)WaylandRecordObserver.cs" />

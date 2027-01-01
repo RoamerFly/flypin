@@ -212,6 +212,8 @@ internal sealed partial class RegionPicker
                         pausedImage.Save(Path.Combine(AppContext.BaseDirectory,"ink-sealed.png"),new PngBitmapEncoderOptions());
                         if (!HasText("点继续录制，或停止并剪辑") || HasText("重新打开 FlyPin 可暂停"))
                             throw new IOException("Paused monitor still offers a pause command");
+                        if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1")
+                            ButtonState("continue",Caption("继续"));
                         Log("revoked native paused "+state);
                         previous="paused";
                         continue;
@@ -430,6 +432,13 @@ internal sealed partial class RegionPicker
             }
             cancel.Click += (_,_) => Log("options cancel clicked");
             start.Click += (_,_) => Log("options start clicked");
+            if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1")
+            {
+                var camera=Field<ComboBox>("cameraDevice");
+                camera.DropDownOpened+=(_,_)=>Log($"camera opened {camera.ItemCount}");
+                camera.DropDownClosed+=(_,_)=>Log($"camera closed {dialog.Camera} corner={dialog.Corner}");
+                start.Click+=(_,_)=>Log($"camera start {dialog.Camera} corner={dialog.Corner} audio={dialog.Source}");
+            }
             string[] names = ["systemAudio","microphone","systemAudioDevice","microphoneDevice",
                 "loadCameras","cameraCorner","inputCues","quick","cancel","start"];
             foreach (string name in names)

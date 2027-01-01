@@ -133,6 +133,9 @@ def run_cases():
             if name in RECORD_SCENARIOS:
                 import wayland_record_input as recorder
                 recorder.prepare(binary,app,env)
+            if env.get("CLOCK_CAMERA_UI")=="1":
+                assert name=="record-revoked-paused" and env.get("CLOCK_CAMERA_DROP")!="1"
+                env.update(TMPDIR=temp,CLOCK_CAMERA="1",FLYPIN_XVFB_TEST="1",FLYPIN_XVFB_CAMERA="1")
             if name in ("record-monitor","record-gnome-ink",*REVOKE_SCENARIOS):
                 env["FLYPIN_WAYLAND_MONITOR"] = "1"
             if name in REVOKE_SCENARIOS:
