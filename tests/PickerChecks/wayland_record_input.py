@@ -19,6 +19,11 @@ def prepare(binary,app,env):
         if k.startswith(("PIPEWIRE_","PULSE_","FLYPIN_XVFB")):
             del env[k]
     env["FLYPIN_WAYLAND_RECORD"] = "1"
+    if env.get("FLYPIN_REVOKE_AUDIO_UI")=="1":
+        pulse=Path(env["HOME"])/"pulse"
+        pulse.mkdir(mode=0o700)
+        env.update(PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),
+                   PULSE_STATE_PATH=str(pulse),PULSE_COOKIE=str(pulse/"cookie"))
     worker = binary.parent.parent/"FlyPin.Recording"/"release"
     required = [worker/("FlyPin.Recording"+ext) for ext in ("",".deps.json",".runtimeconfig.json",".dll")]
     missing = [str(p) for p in required if not p.is_file() or not p.stat().st_size]
@@ -90,6 +95,21 @@ def stream(stack,out,wait,settle,source=None):
     wait(sock.is_socket,"private PipeWire socket")
     manager = start("wireplumber")
     settle(.7)
+    if os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1":
+        import array, math
+        assert os.environ["FLYPIN_WAYLAND_NATIVE_PAUSED"]=="1"
+        private=Path.home()/"pulse"/"native"
+        assert os.environ["PULSE_SERVER"]=="unix:"+str(private) and not private.exists()
+        daemon=start("pulseaudio","-n","--daemonize=no","--exit-idle-time=-1","--use-pid-file=no",
+                     "-L","module-null-sink sink_name=tone800 rate=48000",
+                     "-L","module-native-protocol-unix socket="+str(private))
+        wait(private.is_socket,"private Pulse socket")
+        tone=Path.home()/"tone.raw"
+        tone.write_bytes(array.array("h",(round(8400*math.sin(math.tau*n/60)) for n in range(60))).tobytes()*800*90)
+        player=start("pacat","--playback","--raw","--format=s16le","--channels=1","--rate=48000",
+                     "--latency-msec=70","--device=tone800",stdin=stack.enter_context(tone.open("rb")))
+        settle(.7)
+        assert daemon.poll() is None and player.poll() is None
     sink = ["!","pipewiresink","mode=provide","stream-properties=props,media.class=Video/Source"]
     if os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1":
         driver=Path(os.environ["RUNNER_TEMP"])/"flypin-resize-source"
@@ -388,7 +408,12 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
             else:
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
-                check()
+                if os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1":
+                    # Opening options queries the real worker --audio-devices.
+                    # No encoder, audio reader or movie may exist before Start.
+                    assert set(check(allow_staging=True))=={"FlyPin.Recording"}
+                else:
+                    check()
                 def pause():
                     wait(lambda:origin.is_active(),"GTK receiver ready for physical pause shortcut")
                     before=actions.count("F1")
@@ -406,7 +431,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
                     from wayland_record_revoked import check_revoked
                     paused=name=="record-revoked-paused"
-                    detail=check_revoked(name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
+                    detail=check_revoked(stack,name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
                                          cx,cy,move,click,wait,settle,snap,observed,pause if paused else None,key)
                     assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
                     assert actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if paused else []),actions

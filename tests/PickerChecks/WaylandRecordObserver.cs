@@ -255,7 +255,8 @@ internal sealed partial class RegionPicker
                         }
                         else if (Environment.GetEnvironmentVariable("FLYPIN_RETAKE_GRANT")=="1")
                             ButtonState("retake",Caption("重录"));
-                        else if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1")
+                        else if (Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1" ||
+                                 Environment.GetEnvironmentVariable("FLYPIN_REVOKE_AUDIO_UI")=="1")
                             ButtonState("continue",Caption("继续"));
                         Log("revoked native paused "+state);
                         previous="paused";
@@ -519,6 +520,16 @@ internal sealed partial class RegionPicker
             }
             var point = cancel.TranslatePoint(new Point(cancel.Bounds.Width/2,cancel.Bounds.Height/2),dialog)
                 ?? throw new IOException("Detached cancel");
+            if (Environment.GetEnvironmentVariable("FLYPIN_REVOKE_AUDIO_UI")=="1")
+            {
+                var box=Field<CheckBox>("systemAudio");
+                if (!box.IsEffectivelyEnabled || !box.IsEffectivelyVisible || box.IsChecked!=false)
+                    throw new IOException("Expected available system audio, initially off");
+                var toggle=box.TranslatePoint(new Point(10,box.Bounds.Height/2),dialog)
+                    ?? throw new IOException("Detached system audio");
+                Log($"audio toggle {Math.Round(toggle.X-point.X)} {Math.Round(toggle.Y-point.Y)}");
+                start.Click+=(_,_)=>Log($"audio start {dialog.Source} noCamera={dialog.Camera==null}");
+            }
             if (Environment.GetEnvironmentVariable("FLYPIN_MONITOR_CUE_GUIDE")=="1")
             {
                 var cues=Field<CheckBox>("inputCues");

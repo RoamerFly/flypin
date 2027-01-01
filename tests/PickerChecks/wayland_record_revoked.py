@@ -14,12 +14,15 @@ from wayland_ink_input import locate,save_portal
 from wayland_record_input import active_links
 
 
-def verify(out,movie,expected,camera=False,missing=0):
+def verify(out,movie,expected,camera=False,missing=0,audio=False):
     path=shutil.copy2(movie,out/movie.name)
     info=json.loads(sp.check_output(["ffprobe","-v","error","-show_entries",
         "stream=codec_name,width,height","-of","json",path],timeout=8))
     codec="ffv1" if path.suffix==".mkv" else "h264"
-    assert info["streams"]==[{"codec_name":codec,"width":420,"height":166}],info
+    streams=[{"codec_name":codec,"width":420,"height":166}]
+    if audio:
+        streams.append({"codec_name":"pcm_s16le" if codec=="ffv1" else "aac"})
+    assert info["streams"]==streams,info
     raw=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",path,"-an",
                          "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
     # The final row is H.264 padding outside the 420x165 approved crop.
@@ -45,10 +48,19 @@ def verify(out,movie,expected,camera=False,missing=0):
         errors=errors.max(axis=(1,2))
     assert errors.max()<=12,("post-revocation pixels",errors.tolist())
     for index in (0,len(frames)-1):
-        prefix=codec+"-" if camera else ""
+        prefix=codec+"-" if camera or audio else ""
         Image.fromarray(frames[index]).save(out/f"{prefix}revoked-{index}.png")
     if camera:
         return f"silent {codec} {len(frames)} frames, green peak error={errors.max()}, lower right camera peak error={red_error.max()}, absent first {missing}"
+    if audio:
+        from wayland_audio_reconnect import levels
+        pcm=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",path,"-vn",
+                             "-ac","1","-ar","48000","-f","s16le","-"],timeout=12)
+        samples=np.frombuffer(pcm,"<i2")
+        assert abs(len(samples)-4000*len(frames))<(1 if codec=="ffv1" else 2400),(len(samples),len(frames))
+        tone,noise=levels(samples.tolist(),len(frames))
+        assert tone[0]>=1000 and noise[1]<300,(tone,noise)
+        return f"{codec} {len(frames)} green frames, {len(samples)} samples, 800Hz {tone}, 1200Hz {noise}"
     return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
 
 
@@ -61,12 +73,25 @@ def timestamps(path,count):
     return pts
 
 
-def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed,pause=None,key=None):
+def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wait,settle,snap,observed,pause=None,key=None):
     assert Path(os.environ["XDG_RUNTIME_DIR"])==Path.home() and "DISPLAY" not in os.environ
     assert Path.cwd()==Path.home()/"FlyPin" and os.getenv("FLYPIN_WAYLAND_REVOCATION")=="1"
     movie=Path.home()/("撤回快速.mp4" if quick else "撤回剪辑.mp4")
     chooser=save_portal(bus,root,movie,quick=quick)
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
+    audio=os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1"
+    if audio:
+        assert pause and not quick and not camera
+        assert os.environ["PULSE_SERVER"]=="unix:"+str(Path.home()/"pulse"/"native")
+        def pulse_list(kind):
+            return json.loads(sp.check_output(["pactl","-f","json","list",kind],timeout=3))
+        monitor,=pulse_list("sources")
+        assert monitor["name"]=="tone800.monitor"
+        def readers():
+            rows=pulse_list("source-outputs")
+            assert all(r["source"]==monitor["index"] for r in rows),rows
+            return [r["index"] for r in rows]
+        assert not readers()
     retake=os.getenv("FLYPIN_RETAKE_GRANT")=="1"
     late=os.getenv("FLYPIN_RETAKE_RACE")=="1"
     if late: assert retake and not (Path.home()/"retake-ready").exists()
@@ -99,6 +124,11 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
             assert not emitted("clicked "+button),button
 
     assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
+    if audio:
+        toggle,=[s.split() for s in observed() if s.startswith("audio toggle ")]
+        click(cx+int(toggle[2]),cy+int(toggle[3]))
+        settle(.25)
+        snap("system-audio-selected")
     if camera:
         assert pause and key and not quick and Path(os.environ["TMPDIR"])==Path.home()
         assert not camera_sockets()
@@ -116,6 +146,9 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
     move(1380,830)
     wait(lambda:any(s.startswith("revoked running ") for s in lines()),"active hidden recording",20)
     assert observed().count("options start clicked")==1 and not movie.exists()
+    if audio:
+        assert "audio start 1 noCamera=True" in observed() and emitted("audio ready 1"),observed()
+        first_reader,=readers()
     if camera:
         assert "camera start fixture corner=0 audio=0" in observed(),observed()
         first_socket,=camera_sockets()
@@ -145,6 +178,16 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         source.update(Image.new("RGB",source.size,"blue"))
         wait(lambda:source.sent>=2,"still live while paused")
         assert active_links(node)==1 and not chooser and not movie.exists()
+        if audio:
+            from wayland_audio_reconnect import watch_sealed
+            assert not readers()
+            original_result=verify(out,sealed,count,audio=True)
+            unchanged=watch_sealed(stack,sealed)
+            press(paused_bar,"continue")
+            wait(lambda:emitted("audio ready 2"),"second AUDIO_READY",10)
+            second_reader,=readers()
+            assert first_reader!=second_reader and not emitted("audio cancelled")
+            unchanged()
         if camera:
             assert not camera_sockets()
             original_result=verify(out,sealed,count,True)
@@ -197,7 +240,12 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
             assert (clip==sealed and expected==count and clip.stat().st_mtime_ns==modified and
                     clip.read_bytes()==original and np.array_equal(pts,timestamps(clip,count)))
         stamp=clip.stat()
-        if camera:
+        if audio:
+            assert emitted("audio cancelled") and not readers()
+            assert lines().count("revoked clicked continue")==1
+            unchanged()
+            again=bar
+        elif camera:
             assert not list(Path.home().glob("flypin-camera-*"))
             if retake:
                 assert lines().count("revoked clicked replace")==1
@@ -227,6 +275,8 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
         press(editor,"export")
         wait(lambda:emitted("editor closed"),"recording exported from editor",22)
         result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
+        if audio:
+            result=f"monitor readers {first_reader}/none/{second_reader}/none, no staging, continue/restart disabled, editor export"
         if camera:
             action="Retake confirmed, replacement retired" if retake else "Continue clicked"
             result=f"camera selected, {action}, continue/restart disabled, stopped into actual editor and exported"
@@ -241,5 +291,7 @@ def check_revoked(quick,source,node,out,bus,root,cast,revoke,cx,cy,move,click,wa
     if camera:
         moment="after first encoded frame" if late else "during camera warm-up"
         phase=f"{moment} (+{age:.1f} ms), one sealed clip unchanged, {original_result}"
-    return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected,camera)}, "
+    if audio:
+        phase=f"at Continue AUDIO_READY, no camera, original bytes, mtime and PTS preserved, {original_result}"
+    return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected,camera,audio=audio)}, "
             f"links {linked}/0/0, provider writes after revoke={source.sent}, grant released")
