@@ -8,6 +8,7 @@ import operator
 import os
 import subprocess as sp
 import sys
+import traceback
 import wave
 
 RATE=48000
@@ -49,7 +50,7 @@ def analyze(tool,source,out,count,parts):
         else: raise AssertionError((source,"unexpected color or paused frame",i,colors))
     pcm=array("h",decode("-map","0:a:0","-f","s16le"))
     exported=source.suffix==".mp4"
-    assert abs(len(pcm)-4000*count)<=(1024 if exported else 0),(source,count,len(pcm))
+    assert abs(len(pcm)-4000*count)<=(1024 if exported else 0),("sample count",source,count,len(pcm))
     # Confirm the on-disk clock, including the edit list. MKV timestamps are
     # quantized to milliseconds, MP4 timestamps are checked in sample units.
     crc=decode("-map","0:v:0","-map","0:a:0","-vf","scale=1:1,format=gray","-fps_mode","passthrough",
@@ -61,7 +62,8 @@ def analyze(tool,source,out,count,parts):
         track,_,pts,duration,size=map(int,row.split(b",")[:5])
         step=4000 if track==0 else size//2
         tolerance=0 if exported else 48
-        assert abs(pts-ticks[track])<=tolerance and abs(duration-step)<=tolerance and duration>0,(source,row,ticks)
+        assert abs(pts-ticks[track])<=tolerance and abs(duration-step)<=tolerance and duration>0,(
+            "PTS/duration",source.name,row,ticks,step)
         ticks[track]+=step
     assert ticks==[4000*count,len(pcm)],ticks
     def level(samples,cos,sin):
@@ -80,11 +82,11 @@ def analyze(tool,source,out,count,parts):
              offsetsMs=offsets,carrierMin=min(carrier[8:-8]),pausedMax=max(paused))
     (out/(source.stem+".json")).write_text(json.dumps(row,indent=2))
     print("::notice title=F09-25 system clock::"+json.dumps(row),flush=True)
-    assert not green[0] and not green[-1] and len(video)==len(audio)==6*parts,row
-    assert row["pausedMax"]<1500 and row["carrierMin"]>1200,row
+    assert not green[0] and not green[-1] and len(video)==len(audio)==6*parts,("pulse count",row)
+    assert row["pausedMax"]<1500 and row["carrierMin"]>1200,("pause/carrier",row)
     for i in range(0,len(video),2):
-        assert 10<=video[i+1]-video[i]<=14 and 45<=audio[i+1]-audio[i]<=55,row
-        if i%6: assert abs(video[i]-video[i-2]-132)<=2 and abs(audio[i]-audio[i-2]-550)<=5,row
+        assert 10<=video[i+1]-video[i]<=14 and 45<=audio[i+1]-audio[i]<=55,("width",i,row)
+        if i%6: assert abs(video[i]-video[i-2]-132)<=2 and abs(audio[i]-audio[i-2]-550)<=5,("spacing",i,row)
     return row
 
 
@@ -93,15 +95,34 @@ def verify(tool,out):
     assert len(clips)==2
     counts=[int(p.stem.split("-")[-1]) for p in clips]
     assert all(300<=n<=540 for n in counts),counts
-    raw=[analyze(tool,p,out,n,1) for p,n in zip(clips,counts)]
-    final=analyze(tool,out/"output/clock.mp4",out,sum(counts),2)
-    assert final["videoFrames"]==raw[0]["videoFrames"]+[counts[0]+v for v in raw[1]["videoFrames"]]
-    for row in [*raw,final]:
+    rows,errors=[],[]
+    # Inspect the export even when one raw clip failed. A public Actions log
+    # must distinguish source drift from a muxer or edit-list discrepancy.
+    for path,n,parts in [*( (p,k,1) for p,k in zip(clips,counts) ),(out/"output/clock.mp4",sum(counts),2)]:
+        try:
+            rows.append(analyze(tool,path,out,n,parts))
+        except Exception as exc:
+            errors.append(path.name)
+            annotate(path.name,exc)
+    if errors:
+        raise AssertionError(("measurements failed",errors))
+    first,second,final=rows
+    expected=first["videoFrames"]+[counts[0]+v for v in second["videoFrames"]]
+    assert final["videoFrames"]==expected,("export edges",expected,final["videoFrames"])
+    for row in rows:
         d=row["offsetsMs"]
-        assert max(map(abs,d))<250 and max(max(x)-min(x) for x in (d[::2],d[1::2]))<150,row
+        peak=max(map(abs,d))
+        spread=max(max(x)-min(x) for x in (d[::2],d[1::2]))
+        assert peak<250 and spread<150,("peak/spread ms",peak,spread,row)
     d=final["offsetsMs"]
     print(f"::notice title=F09-25 {os.getenv('RID')}::SCK system only {counts}, 12 edges, "
           f"max {max(map(abs,d))} ms, last-first rise/fall {d[-2]-d[0]:.2f}/{d[-1]-d[1]:.2f} ms")
+
+
+def annotate(name,exc):
+    where=traceback.extract_tb(exc.__traceback__)[-1]
+    detail=f"{name} {where.name} line {where.lineno} {type(exc).__name__} {exc}"
+    print("::error title=F09-25 Mac clock::"+detail[:1250].replace("%","%25").replace("\n"," / ").replace("\r"," "),flush=True)
 
 
 def main():
@@ -117,10 +138,20 @@ def main():
     assert (tools/"mac-pause-fixtures.txt").read_text().splitlines()==[hashlib.sha256(p.read_bytes()).hexdigest() for p in files]
     prepare(app)
     env=dict(os.environ,FLYPIN_CHECK_INCREMENT="capture-mac-clock",FLYPIN_TEST_MIC="tone",FLYPIN_CI_MAC_PAUSE="native")
-    sp.run(["dotnet",app/"FlyPin.Save.dll",out],env=env,timeout=155,stdin=sp.DEVNULL,check=True)
+    run=sp.run(["dotnet",app/"FlyPin.Save.dll",out],env=env,timeout=155,stdin=sp.DEVNULL,stderr=sp.PIPE)
+    stderr=run.stderr.decode(errors="replace")
+    if out.is_dir(): (out/"capture.log").write_text(stderr)
+    traces=[line for line in stderr.splitlines() if "SCK clock" in line or "ScreenCaptureKit underrun" in line]
+    print("::notice title=F09-25 capture clock::"+(" / ".join(traces[:8]) or "no alignment trace"),flush=True)
+    if run.returncode:
+        raise RuntimeError(f"app exit {run.returncode} {stderr[-850:]}")
     assert (out/"checks.txt").read_text().endswith("PASS\n")
     verify(app/"env/bin/ffmpeg",out)
 
 
 if __name__=="__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        annotate(os.getenv("RID"),error)
+        raise

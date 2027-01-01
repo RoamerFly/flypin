@@ -24,6 +24,12 @@ static void sendBytes(const uint8_t *bytes, size_t remaining) {
 // Both callback types and the frame clock use the same serial queue.
 // Bound the backlog to avoid replaying old audio after an encoder stall.
 enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
+// Keep the time and length of a PCM buffer in the same units. SCK timestamps
+// are on the host clock; callback arrival can lag it by several pictures.
+static int64_t sampleTick(CMTime time) {
+    if (!CMTIME_IS_NUMERIC(time)) return 0;
+    return CMTimeConvertScale(time, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+}
 @interface FrameSource : NSObject <SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, strong) NSData *latest;
 @property(nonatomic, strong) NSMutableData *pcm;
@@ -31,6 +37,9 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
 @property(nonatomic) NSUInteger silentSamples;
 @property(nonatomic) BOOL probe;
 @property(nonatomic, strong) NSMutableArray<NSData *> *pending;
+@property(nonatomic, strong) NSMutableArray<NSNumber *> *centers;
+@property(nonatomic) int64_t audioEnd;
+@property(nonatomic) BOOL aligned;
 @property(nonatomic) BOOL armed;
 @property(nonatomic) BOOL stopping;
 - (void)drain:(BOOL)finishing;
@@ -71,6 +80,8 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
         }
     }
     if (backing) CFRelease(backing);
+    int64_t start = sampleTick(CMSampleBufferGetPresentationTimeStamp(sample));
+    self.audioEnd = start > 0 ? start + count : 0;
     if (self.pcm.length > MaxSamples * 2)
         [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
     if (!self.receivedAudio) {
@@ -98,14 +109,39 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
 // up to four pictures under jitter. A stalled device cannot block the desktop.
 - (void)drain:(BOOL)finishing {
     while (self.pending.count) {
+        // Use the time the picture was sampled, not the time we finally
+        // write it to the encoder. This also handles a delayed first batch.
+        int64_t center = self.centers.firstObject.longLongValue;
+        int64_t available = (int64_t)self.pcm.length / 2;
+        int64_t lag = center - self.audioEnd;
+        BOOL timed = self.audioEnd > 0 && center > 0 && llabs(lag) < 48000;
+        int64_t trim = available - SamplesPerFrame/2 + (timed ? lag : 0);
+        // Preserve continuous PCM through ordinary scheduling jitter. Only
+        // rebase after a whole missed frame (e.g. a blocked encoder pipe).
+        if (self.aligned && (!timed || trim < SamplesPerFrame)) trim = 0;
+        if (timed && trim > 0 && available - trim < SamplesPerFrame) {
+            if (!finishing && self.pending.count <= 4) break;
+            trim = MAX(0,available - SamplesPerFrame);
+        }
+        if (trim > 0)
+            [self.pcm replaceBytesInRange:NSMakeRange(0, (NSUInteger)trim * 2) withBytes:NULL length:0];
+        if (!timed && !self.aligned) {
+            if (self.probe) fprintf(stderr,"SCK clock fallback, incompatible timestamps\n");
+            self.aligned = YES;
+        }
         if (self.pcm.length < SamplesPerFrame * 2) {
             if (!finishing && self.pending.count <= 4) break;
             if (finishing && !self.pcm.length) break;
         }
+        if (self.probe && (!self.aligned || trim > 0))
+            fprintf(stderr,"SCK clock timed=%d lag=%lld available=%lld trim=%lld held=%lu\n",
+                    timed, (long long)lag, (long long)available, (long long)trim, (unsigned long)self.pending.count);
+        self.aligned = YES;
         NSData *image = self.pending.firstObject;
         sendBytes(image.bytes, image.length);
         [self sendAudio];
         [self.pending removeObjectAtIndex:0];
+        [self.centers removeObjectAtIndex:0];
     }
 }
 
@@ -192,6 +228,7 @@ int main(int argc, char **argv) {
             frames.probe = [NSProcessInfo.processInfo.environment[@"GITHUB_ACTIONS"] isEqualToString:@"true"];
             frames.pcm = [NSMutableData data];
             frames.pending = [NSMutableArray array];
+            frames.centers = [NSMutableArray array];
         }
         frames.width=width;
         frames.height=height;
@@ -227,15 +264,16 @@ int main(int argc, char **argv) {
                     sendBytes(image.bytes, image.length);
                     return;
                 }
+                int64_t center = sampleTick(CMClockGetTime(CMClockGetHostTimeClock()));
                 if (!frames.armed) {
                     // Wait for actual audio callbacks before acknowledging start.
-                    // Centre the first audio period on the first video sample.
-                    // The first half is already available; wait for the rest.
                     if (frames.pcm.length < SamplesPerFrame * 4) return;
-                    [frames.pcm replaceBytesInRange:NSMakeRange(0, frames.pcm.length - SamplesPerFrame)
-                                         withBytes:NULL length:0];
+                    if (frames.probe)
+                        fprintf(stderr,"SCK clock arm available=%lu audioAgeMs=%.2f\n",
+                                (unsigned long)frames.pcm.length/2, (center-frames.audioEnd)/48.0);
                     frames.armed = YES;
                 }
+                [frames.centers addObject:@(center)];
                 [frames.pending addObject:image];
                 [frames drain:NO];
             }
