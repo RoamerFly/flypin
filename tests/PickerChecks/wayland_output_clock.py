@@ -1,0 +1,120 @@
+"""F09-25. Selected Pulse output and a private native PipeWire monitor grant."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+from gi.repository import Gio,GLib
+from pinned_output_clock import seat
+from wayland_record_input import active_links,pipewire_snapshot
+from wayland_scroll_pointer import grant
+
+
+class Monitor:
+    expected=["CreateSession","SelectSources","Start","OpenPipeWireRemote"]
+
+    def wait(self,test,reason,timeout=12):
+        until=time.monotonic()+timeout
+        while True:
+            for _ in range(30):
+                if not GLib.MainContext.default().iteration(False): break
+            if test(): return
+            assert time.monotonic()<until and (self.app is None or self.app.poll() in (None,0)),(reason,self.calls)
+            time.sleep(.025)
+
+    def paint(self,on):
+        temporary=Path("state.tmp")
+        temporary.write_text(("200" if on else "0")+" 20 20 0\n")
+        temporary.replace("state.txt")
+
+    def open(self,home,start):
+        self.calls=[]
+        self.app=None
+        start("weston","weston","--backend=headless-backend.so","--socket=flypin-clock","--no-config",
+              "--width=1600","--height=1000","--idle-time=0",stdout=sp.DEVNULL)
+        self.wait((home/"flypin-clock").is_socket,"Weston socket")
+        self.bus=Gio.bus_get_sync(Gio.BusType.SESSION)
+        db="org.freedesktop.DBus"
+        assert self.bus.call_sync(db,"/org/freedesktop/DBus",db,"RequestName",
+            GLib.Variant("(su)",("org.freedesktop.portal.Desktop",4)),None,0,2500,None).unpack()==(1,)
+        start("pipewire","pipewire",stdout=sp.DEVNULL)
+        self.wait((home/"pipewire-0").is_socket,"PipeWire socket")
+        start("wireplumber","wireplumber",stdout=sp.DEVNULL)
+        time.sleep(.8)
+        Path("page.bgrx").write_bytes(bytes((234,61,22,0))*320*200+bytes((46,228,18,0))*320*240)
+        self.paint(False)
+        start("provider",home/"clock-source",home/"page.bgrx",home/"state.txt","--no-cursor",stdout=sp.DEVNULL)
+        def connected():
+            sources=[n for n in pipewire_snapshot() if n["type"]=="PipeWire:Interface:Node" and
+                     n["info"]["props"].get("node.name")=="flypin-cursor-test"]
+            if not sources: return False
+            src,=sources
+            self.node=src["id"]
+            self.serial=int(src["info"]["props"]["object.serial"])
+            return True
+        self.wait(connected,"controlled monitor")
+        self.revoke=grant(self.bus,self.node,self.serial,self.calls,"clock-monitor")
+        self.app=start("desktop",home/"FlyPin.Save",stdout=sp.DEVNULL)
+        self.wait(Path("socket.ready").is_file,"portal crop socket",22)
+        self.address=Path("socket.ready").read_text()
+        assert Path(self.address).is_socket() and Path(self.address).parent.parent==home
+        self.probe()
+
+    def probe(self):
+        assert self.calls==self.expected and active_links(self.node)==1,self.calls
+        src,=[n for n in pipewire_snapshot() if n["id"]==self.node]
+        assert int(src["info"]["props"]["object.serial"])==self.serial
+
+    def close(self):
+        self.probe()
+        Path("end").touch()
+        self.wait(lambda:self.app.poll() is not None,"portal release")
+        assert self.app.returncode==0 and self.calls==self.expected+["Close"] and active_links(self.node)==0,self.calls
+
+
+def launch(binary,provider):
+    out=Path.cwd()/"artifacts/parity/wayland-input/wayland-output-clock"
+    out.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="pinned-",dir=os.environ["RUNNER_TEMP"]) as work:
+        home=Path(work)
+        shutil.copytree(binary,home,dirs_exist_ok=True,ignore=shutil.ignore_patterns("env"))
+        shutil.copytree(binary.parent.parent/"FlyPin.Recording/release",home/"env/recorder")
+        (home/"env/bin").mkdir()
+        shutil.copy2(binary/"libflypin-portal.so",home/"env/bin")
+        shutil.copy2(provider,home/"clock-source")
+        shutil.copy2(shutil.which("ffmpeg"),home/"env/bin/ffmpeg")
+        pulse=home/"pulse"
+        pulse.mkdir(mode=0o700)
+        env={k:v for k,v in os.environ.items() if k not in ("DISPLAY","XAUTHORITY","SWAYSOCK") and not
+             k.startswith(("PULSE_","DBUS_","XDG_","WAYLAND_","FLYPIN_","PIPEWIRE_"))}
+        env.update(HOME=work,TMPDIR=work,XDG_RUNTIME_DIR=work,XDG_CONFIG_HOME=work+"/config",XDG_DATA_HOME=work+"/data",
+                   XDG_CACHE_HOME=work+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-clock",
+                   PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),
+                   PULSE_STATE_PATH=str(pulse),PULSE_COOKIE=str(pulse/"cookie"),LANG="C.UTF-8",
+                   NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1")
+        sp.run(["dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",out],
+               cwd=home,env=env,timeout=168,check=True)
+
+
+if __name__=="__main__":
+    assert __debug__ and sys.platform=="linux" and os.geteuid()!=0
+    assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
+    if sys.argv[1]!="--seat":
+        launch(Path(sys.argv[1]).resolve(strict=True),Path(sys.argv[2]).resolve(strict=True))
+    else:
+        out=Path(sys.argv[2])
+        try:
+            source=Monitor()
+            with ExitStack() as stack:
+                result=seat(stack,out,source)
+            print(f"::notice title=F09-25 Wayland clock::Weston private PipeWire {source.serial}, one grant, "
+                  f"25fps generated monitor, 12fps output, detached, 800 Hz default, selected 1200 + 1800 Hz. {result}")
+        except Exception as exc:
+            tail=" / ".join(p.read_text(errors="replace")[-350:] for p in
+                [out/"desktop.log",out/"worker.log",out/"provider.log",out/"pulse.log"] if p.exists())
+            print(f"::error title=F09-25 Wayland clock::{type(exc).__name__} {exc} {tail}".replace("\n"," / ")[:1500])
+            raise

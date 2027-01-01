@@ -48,7 +48,7 @@ def verify(out,frames,elapsed,reference):
     colors=np.frombuffer(pixels,np.uint8).reshape(-1,4,3).mean(axis=1)
     blue=(colors[:,2]>190)&(colors[:,1]<100)
     green=(colors[:,1]>190)&(colors[:,2]<100)
-    assert len(colors)==frames and np.all(blue|green),("unexpected X11 frame",colors[~(blue|green)][:3])
+    assert len(colors)==frames and np.all(blue|green),("unexpected captured frame",colors[~(blue|green)][:3])
     pcm=decode("-map","0:a:0","-f","s16le")
     samples=len(pcm)//2
     assert abs(samples-4000*frames)<=1024,(frames,samples)
@@ -94,11 +94,15 @@ def verify(out,frames,elapsed,reference):
     return report
 
 
-def seat(stack,out):
+def seat(stack,out,portal=None):
     home=Path.home()
     assert home.name.startswith("pinned-") and home.parent==Path(os.environ["RUNNER_TEMP"])
-    assert Path.cwd()==home==Path(os.environ["XDG_RUNTIME_DIR"]) and os.environ["XAUTHORITY"]==str(home/"xauth")
-    assert os.environ["DISPLAY"].startswith(":") and not os.environ.get("WAYLAND_DISPLAY")
+    assert Path.cwd()==home==Path(os.environ["XDG_RUNTIME_DIR"])
+    if portal is None:
+        assert os.environ["XAUTHORITY"]==str(home/"xauth")
+        assert os.environ["DISPLAY"].startswith(":") and not os.environ.get("WAYLAND_DISPLAY")
+    else:
+        assert not os.getenv("DISPLAY") and os.getenv("WAYLAND_DISPLAY")=="flypin-clock"
     socket=home/"pulse/native"
     assert os.environ["PULSE_SERVER"]=="unix:"+str(socket) and not socket.exists()
     processes=[]
@@ -131,6 +135,8 @@ def seat(stack,out):
     sinks={s["name"]:s["index"] for s in listing("sinks")}
     monitors={s["name"]:s["index"] for s in listing("sources")}
     assert set(sinks)=={"baseline","chosen"} and set(monitors)=={"baseline.monitor","chosen.monitor"}
+    if portal is not None:
+        portal.open(home,start)
     def pacat(label,device,record=False):
         start(label,"pacat","--record" if record else "--playback","--raw","--format=s16le",
               "--channels=1","--rate=48000","--latency-msec=60","--stream-name="+label,
@@ -148,11 +154,14 @@ def seat(stack,out):
     mark=str(sources["tone1800"]["index"])
     ctl("set-sink-input-mute",mark,"1")
     def paint(on):
+        if portal is not None: return portal.paint(on)
         sp.run(["xsetroot","-solid","#12e42e" if on else "#163dea"],check=True,timeout=2)
     paint(False)
     folder=home/"take"
+    source=["--x11"] if portal is None else ["--portal-window",portal.address]
+    origin="20" if portal is None else "0"
     worker=start("worker",home/"env/recorder/FlyPin.Recording",folder,"False","--selected-audio",
-                 "--x11","--monitor","--region","20","20","320","128",stdin=sp.PIPE,stdout=sp.PIPE,
+                 *source,"--monitor","--region",origin,origin,"320","128",stdin=sp.PIPE,stdout=sp.PIPE,
                  text=True,env=dict(os.environ,FLYPIN_RECORD_OUTPUT_ID="chosen"))
     def reply(cmd,expected,timeout=12):
         if cmd: print(cmd,file=worker.stdin,flush=True)
@@ -179,6 +188,7 @@ def seat(stack,out):
         route,=routes()
         assert route["source"]==monitors["chosen.monitor"] and str(route["properties"]["application.process.id"])==str(worker.pid)
         indices.append(route["index"])
+        if portal is not None: portal.probe()
         for stamp,on in ((target,True),(target+1,False)):
             deadline(stamp)
             ctl("set-sink-input-mute",mark,"0" if on else "1")
@@ -189,6 +199,7 @@ def seat(stack,out):
     frames=int(reply("pause","PAUSED 1 ").split()[2])
     assert len(set(indices))==1 and not routes(),"monitor reconnected or leaked"
     witness=(home/"control.raw").read_bytes()
+    if portal is not None: portal.close()
     assert reply("export","EXPORTED ",30)==f"EXPORTED {frames}"
     print("quit",file=worker.stdin,flush=True)
     assert worker.wait(timeout=6)==0

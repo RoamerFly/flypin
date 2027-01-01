@@ -26,6 +26,11 @@ enum { WIDTH=320, HEIGHT=200, ROWS=440 };
 #endif
 enum { STRIDE=4*WIDTH, FRAME=STRIDE*HEIGHT,
        ICON=19, HOT=9, CURSOR=sizeof(struct spa_meta_cursor)+sizeof(struct spa_meta_bitmap)+4*ICON*ICON };
+#ifdef FLYPIN_TEST_SYNC
+enum { FRAME_HZ=25 };
+#else
+enum { FRAME_HZ=10 };
+#endif
 static uint8_t page[ROWS*STRIDE];
 static const char *control;
 static struct pw_main_loop *main_loop;
@@ -135,7 +140,7 @@ static void produce(void *unused)
 #endif
     *plane->chunk=(struct spa_chunk){.size=bytes,.stride=STRIDE};
     struct spa_meta_header *header=spa_buffer_find_meta_data(frame,SPA_META_Header,sizeof(*header));
-    if (header) *header=(struct spa_meta_header){.seq=serial,.pts=(int64_t)serial*100000000};
+    if (header) *header=(struct spa_meta_header){.seq=serial,.pts=(int64_t)serial*(1000000000/FRAME_HZ)};
     if (!no_cursor) set_cursor(cursor,x,y,mode);
     else if (cursor) memset(cursor,0,CURSOR);
     if (pw_stream_queue_buffer(stream,buffer)<0) { fail("frame submission"); return; }
@@ -178,7 +183,7 @@ static void state(void *unused,enum pw_stream_state old,enum pw_stream_state nex
 {
     (void)unused; (void)old;
     struct pw_loop *loop=pw_main_loop_get_loop(main_loop);
-    struct timespec first={.tv_nsec=1},period={.tv_nsec=100000000};
+    struct timespec first={.tv_nsec=1},period={.tv_nsec=1000000000/FRAME_HZ};
     if (next==PW_STREAM_STATE_ERROR) fail(error ? error : "stream error");
     if (next==PW_STREAM_STATE_STREAMING) pw_loop_update_timer(loop,timer,&first,&period,false);
     if (next==PW_STREAM_STATE_PAUSED) pw_loop_update_timer(loop,timer,NULL,NULL,false);
@@ -224,7 +229,7 @@ int main(int argc,char **argv)
         SPA_FORMAT_mediaSubtype,SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
         SPA_FORMAT_VIDEO_format,SPA_POD_Id(SPA_VIDEO_FORMAT_BGRx),
         SPA_FORMAT_VIDEO_size,SPA_POD_Rectangle(&SPA_RECTANGLE(WIDTH,HEIGHT)),
-        SPA_FORMAT_VIDEO_framerate,SPA_POD_Fraction(&SPA_FRACTION(10,1)));
+        SPA_FORMAT_VIDEO_framerate,SPA_POD_Fraction(&SPA_FRACTION(FRAME_HZ,1)));
     if (pw_stream_connect(stream,PW_DIRECTION_OUTPUT,PW_ID_ANY,
         PW_STREAM_FLAG_MAP_BUFFERS|PW_STREAM_FLAG_DRIVER,&format,1)<0) return 2;
     if (pw_main_loop_run(main_loop)<0) result=1;

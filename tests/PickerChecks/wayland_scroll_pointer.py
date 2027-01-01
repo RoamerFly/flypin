@@ -67,11 +67,12 @@ def grant(bus,node,serial,calls,mode):
     </interface>
     <interface name="org.freedesktop.portal.Session"><method name="Close"/></interface>
     </node>""")
+    monitor=mode=="clock-monitor"
     client=session=None
     reads=[]
     def prop(conn,sender,path,interface,key):
         reads.append(key)
-        return V("u",{"AvailableCursorModes":1 if mode=="unsupported" else 5,"AvailableSourceTypes":2,"version":5}[key])
+        return V("u",{"AvailableCursorModes":1 if mode=="unsupported" else 5,"AvailableSourceTypes":3 if monitor else 2,"version":5}[key])
 
     def receive(conn,sender,path,interface,method,args,reply):
         nonlocal client,session
@@ -104,14 +105,14 @@ def grant(bus,node,serial,calls,mode):
                 conn.register_object(session,schema.interfaces[1],receive)
                 values["session_handle"]=V("s",session)
             elif method=="SelectSources":
-                assert opts["types"]==2 and not opts["multiple"] and not opts.get("persist_mode",0),opts
-                if mode=="unsupported" or mode.startswith("pin-"):
+                assert opts["types"]==(3 if monitor else 2) and not opts["multiple"] and not opts.get("persist_mode",0),opts
+                if monitor or mode=="unsupported" or mode.startswith("pin-"):
                     assert "cursor_mode" not in opts,opts
                 else:
                     assert opts.get("cursor_mode",1)==(1 if mode=="disabled" else 4),("cursor_mode",opts)
-                assert mode=="disabled" or mode.startswith("pin-") or "AvailableCursorModes" in reads,reads
+                assert monitor or mode=="disabled" or mode.startswith("pin-") or "AvailableCursorModes" in reads,reads
             elif method=="Start":
-                values["streams"]=V("a(ua{sv})",[(node,{"source_type":V("u",2),"pipewire-serial":V("t",serial)})])
+                values["streams"]=V("a(ua{sv})",[(node,{"source_type":V("u",1 if monitor else 2),"pipewire-serial":V("t",serial)})])
             calls.append(method)
             reply.return_value(V("(o)",(request,)))
             conn.emit_signal(sender,request,"org.freedesktop.portal.Request","Response",V("(ua{sv})",(0,values)))
