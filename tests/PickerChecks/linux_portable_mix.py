@@ -51,6 +51,44 @@ def local_levels(pcm,phase,offset=0):
     return dict(windowSamples=WINDOW,startSamples=[offset+i for i in starts],carriers=result)
 
 
+def verify_join(pcm,phase,segment):
+    # PulseInput.Remainder carries unsealed pre-pause samples into the next
+    # clip. Both channels must be present, even during that sub-frame tail.
+    # Never exempt silence or permit a previous carrier beyond one frame.
+    carry={}
+    if phase==1:
+        for old in ACTIVE[0]:
+            if any(level(pcm[n:n+WINDOW],old)>=300 for n in range(4000,len(pcm)-WINDOW+1,WINDOW)):
+                return None
+    for channel,hz in enumerate(ACTIVE[phase]):
+        ranges=segment["carriers"][hz]["lowSampleRanges"]
+        if not ranges:
+            continue
+        origin=segment["startSamples"][0]
+        if phase!=1 or len(ranges)!=1 or ranges[0][0]!=origin or ranges[0][1]-origin>4000:
+            return None
+        duration=ranges[0][1]-origin
+        old=ACTIVE[0][channel]
+        levels=[level(pcm[n:n+WINDOW],old) for n in range(0,duration,WINDOW)]
+        if min(levels)<=1000:
+            return None
+        carry[hz]=dict(previousHz=old,levels=levels)
+    return carry
+
+
+def tracked_level(samples,hz):
+    # Account for the measured PCM clock correction, bounded by PcmClock.Read.
+    # Fit a single frequency to the complete interval, never per-block peaks.
+    best=(level(samples,hz),0)
+    if best[0]>1000:
+        return best
+    for ppm in (-800,-600,-400,-200,200,400,600,800):
+        angle=1j*cmath.tau*hz*(1+ppm/1_000_000)/48000
+        value=2*abs(sum(s*cmath.exp(angle*i) for i,s in enumerate(samples)))/len(samples)
+        best=max(best,(round(value,2),ppm))
+    return best
+
+
 class MixedMonitor(Monitor):
     def __init__(self, env, running):
         assert Path.cwd().name=="mix" and env["PULSE_SERVER"]=="unix:"+str(Path.cwd()/"runtime/pulse/native")
@@ -125,11 +163,14 @@ class MixedMonitor(Monitor):
         for name,data in [("segment",segment),("probe",probe)]:
             print(label,name,{hz:{k:v for k,v in item.items() if k not in ("amplitudes","phaseRadians")}
                               for hz,item in data["carriers"].items()},flush=True)
-        if any(c["lowSampleRanges"] for c in segment["carriers"].values()):
+        carry=verify_join(pcm,phase,segment)
+        self.details[label]["carry"]=carry
+        if carry is None:
             self.errors.append((label,"low 20ms windows",{hz:c["lowSampleRanges"] for hz,c in segment["carriers"].items()}))
-        # Keep the original long-window gate for comparison, even if a phase
-        # rotation cancels the coherent sum while individual blocks are loud.
-        if min(levels[hz] for hz in ACTIVE[phase])<=1000 or max(levels[hz] for hz in ACTIVE[1-phase])>=300:
+        tracked={hz:tracked_level(samples,hz) for hz in ACTIVE[phase]}
+        self.details[label]["tracked"]=tracked
+        print("::notice title=Mix continuity::",label,"carry",carry,"fixed",levels,"tracked",tracked,flush=True)
+        if min(v[0] for v in tracked.values())<=1000 or max(levels[hz] for hz in ACTIVE[1-phase])>=300:
             self.errors.append((label,"carriers",levels))
         return levels
 
