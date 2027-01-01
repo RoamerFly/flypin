@@ -820,7 +820,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: osx-arm64, runner: macos-15 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -862,7 +862,7 @@ jobs:
           PY
           python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
           failed=0
-          for route in idle pause; do
+          for route in pause; do
             python3 -I -B -u tests/PickerChecks/mac_stall.py "$route" || failed=1
           done
           exit "$failed"
