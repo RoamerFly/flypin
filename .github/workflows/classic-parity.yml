@@ -2821,7 +2821,11 @@ jobs:
       fail-fast: false
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
-        include: ${{ fromJSON(contains(github.event.head_commit.message, '[mac-arm-only]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' || '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]') }}
+        include: >-
+          ${{ fromJSON(
+            contains(github.event.head_commit.message, '[mac-arm-only]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
+            contains(github.event.head_commit.message, '[mac-intel-only]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
+            '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]') }}
     name: ${{ matrix.rid }} ${{ matrix.audio_mode }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
