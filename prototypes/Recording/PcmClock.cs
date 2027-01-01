@@ -1,4 +1,4 @@
-// Mono 48 kHz PCM from pacat and the macOS microphone helper.
+// One 48 kHz channel. Paired streams share identical queue sizes and clocks.
 // The owner serializes access and controls startup, mute and device changes.
 internal sealed class PcmClock(int capacity)
 {
@@ -71,5 +71,49 @@ internal sealed class PcmClock(int capacity)
     {
         if (!mix) output.Clear();
         else for (int i = 0; i < output.Length; i++) output[i] /= 2;
+    }
+}
+
+// Clock correction depends only on the queue depth. Feed both channels in
+// lockstep and never interpolate across the left/right sample boundary.
+// The owner serializes access. Microphone callback and mixer sizes can differ.
+internal sealed class StereoQueue(int capacity, int maxBlock)
+{
+    private readonly PcmClock left = new(capacity), right = new(capacity);
+    private readonly short[] l = new short[maxBlock], r = new short[maxBlock];
+    internal int Count => left.Count;
+    internal void Reset() { left.Reset(); right.Reset(); }
+    internal void TrimStartup(int keep) { left.TrimStartup(keep); right.TrimStartup(keep); }
+
+    internal void Push(ReadOnlySpan<short> input)
+    {
+        int n = input.Length / 2;
+        if ((input.Length & 1) != 0 || n > l.Length) throw new ArgumentException(nameof(input));
+        for (int i = 0; i < n; i++)
+        {
+            l[i] = input[2*i];
+            r[i] = input[2*i+1];
+        }
+        left.Push(l.AsSpan(0,n));
+        right.Push(r.AsSpan(0,n));
+    }
+
+    internal void Read(Span<short> output, bool mix = false)
+    {
+        int n = output.Length / 2;
+        if ((output.Length & 1) != 0 || n > l.Length) throw new ArgumentException(nameof(output));
+        if (mix)
+            for (int i = 0; i < n; i++)
+            {
+                l[i] = output[2*i];
+                r[i] = output[2*i+1];
+            }
+        left.Read(l.AsSpan(0,n), mix);
+        right.Read(r.AsSpan(0,n), mix);
+        for (int i = 0; i < n; i++)
+        {
+            output[2*i] = l[i];
+            output[2*i+1] = r[i];
+        }
     }
 }

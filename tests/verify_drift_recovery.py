@@ -53,7 +53,9 @@ def decode_levels(tool, movie):
     return samples, levels
 
 
-def verify_timestamps(tool, movie, frames, samples):
+def verify_timestamps(tool, movie, frames, samples, channels=1):
+    assert channels in (1,2)
+    layout = b"stereo" if channels==2 else b"mono"
     # Raw decoding drops the media timeline. Preserve PTS to catch a shifted
     # track or an edit-list gap even when all the marker samples are present.
     args = [tool, "-nostdin", "-v", "error", "-xerror", "-copyts", "-i", movie,
@@ -73,7 +75,7 @@ def verify_timestamps(tool, movie, frames, samples):
                 stream, _, pts, duration, size = map(int, row.split(b",")[:5])
                 assert stream in (0, 1)
                 assert pts == ticks[stream], ("presentation timestamp", stream, pts, ticks[stream])
-                step = 4000 if stream == 0 else size // 2
+                step = 4000 if stream == 0 else size // (2 * channels)
                 assert step > 0 and duration == step, ("packet duration", stream, duration, step)
                 ticks[stream] += step
             if decoder.wait():
@@ -83,7 +85,7 @@ def verify_timestamps(tool, movie, frames, samples):
             if decoder.poll() is None:
                 decoder.kill()
     assert {b"#tb 0: 1/48000", b"#tb 1: 1/48000", b"#sample_rate 1: 48000",
-            b"#channel_layout_name 1: mono", b"#codec_id 1: pcm_s16le"} <= headers, headers
+            b"#channel_layout_name 1: "+layout, b"#codec_id 1: pcm_s16le"} <= headers, headers
     assert ticks == [frames*4000, samples], ticks
     print("PASS continuous video and audio timestamps (48 kHz ticks)", ticks)
 
@@ -101,11 +103,11 @@ def video_intervals(tool, movie, info, markers):
     return video
 
 
-def verify(tool, movie, info, markers):
+def verify(tool, movie, info, markers, channels=1):
     video = video_intervals(tool, movie, info, markers)
     samples, levels = decode_levels(tool, movie)
     assert abs(samples-info["frames"]*4000)<=1024, samples
-    verify_timestamps(tool, movie, info["frames"], samples)
+    verify_timestamps(tool, movie, info["frames"], samples, channels)
     verify_markers(video, levels)
     print("PASS drift recovery",rid,"frames",info["frames"],"samples",samples,
           "SHA256",digest(movie))
@@ -216,7 +218,8 @@ def main(root, package, lecture=False, cancel=False, source_only=False, bundled=
         assert hashes(session)==hashes(original)==manifest["hashes"]
         movie, = folder.glob("FlyPin_*.mp4")
         assert set(folder.iterdir())=={session,movie}
-        verify(tool,movie,manifest,markers)
+        profile = (original / "format.txt").read_text().strip() if (original / "format.txt").exists() else ""
+        verify(tool,movie,manifest,markers,2 if profile=="ffv1-12-pcm48-stereo" else 1)
 
 
 if __name__=="__main__":

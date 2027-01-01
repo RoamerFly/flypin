@@ -2,6 +2,8 @@
 #include <Availability.h>
 #include <unistd.h>
 #include <time.h>
+#include <string.h>
+#include <math.h>
 
 static NSString *deviceKey(NSString *identifier) {
     return [@"av:" stringByAppendingString:[[identifier dataUsingEncoding:NSUTF8StringEncoding]
@@ -23,11 +25,19 @@ static NSArray<AVCaptureDevice *> *microphones(void) {
 }
 #endif
 
-// stdout is signed 16-bit mono PCM. The control pipe is owned by the recorder.
-static void emit(CMBlockBufferRef data, size_t bytes) {
-    int16_t block[24000];
-    if (!data || !bytes || bytes > sizeof(block) || CMBlockBufferGetDataLength(data) != bytes ||
+// stdout is signed 16-bit interleaved PCM. Preserve the legacy mono
+// command and expand a native mono source only in the new stereo protocol.
+static void emit(CMBlockBufferRef data, size_t frames, UInt32 channels, BOOL stereo) {
+    int16_t block[24000*2];
+    if (!data || !frames || frames > 24000 || (channels != 1 && channels != 2)) _exit(4);
+    size_t bytes = frames * channels * sizeof(int16_t);
+    if (CMBlockBufferGetDataLength(data) != bytes ||
         CMBlockBufferCopyDataBytes(data, 0, bytes, block) != noErr) _exit(4);
+    if (stereo && channels == 1) {
+        for (size_t i=frames; i>0; --i)
+            block[2*i-1] = block[2*i-2] = block[i-1];
+        bytes *= 2;
+    }
     for (size_t sent = 0; sent < bytes;) {
         ssize_t n = write(STDOUT_FILENO, (uint8_t *)block + sent, bytes - sent);
         if (n <= 0) _exit(5);
@@ -37,6 +47,8 @@ static void emit(CMBlockBufferRef data, size_t bytes) {
 
 @interface Input : NSObject <AVCaptureAudioDataOutputSampleBufferDelegate>
 @property(nonatomic,strong) AVCaptureSession *session;
+@property(nonatomic) BOOL stereo;
+@property(nonatomic) UInt32 channels;
 @end
 
 @implementation Input
@@ -46,10 +58,12 @@ static void emit(CMBlockBufferRef data, size_t bytes) {
     const AudioStreamBasicDescription *f = CMAudioFormatDescriptionGetStreamBasicDescription(
         CMSampleBufferGetFormatDescription(sample));
     if (!f || f->mFormatID != kAudioFormatLinearPCM || f->mSampleRate != 48000 ||
-        f->mChannelsPerFrame != 1 || f->mBitsPerChannel != 16 ||
+        f->mChannelsPerFrame != self.channels || f->mBitsPerChannel != 16 ||
+        f->mBytesPerFrame != self.channels * sizeof(int16_t) ||
+        (self.channels == 2 && (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved)) ||
         !(f->mFormatFlags & kAudioFormatFlagIsSignedInteger) ||
         (f->mFormatFlags & kAudioFormatFlagIsBigEndian)) _exit(3);
-    emit(CMSampleBufferGetDataBuffer(sample), CMSampleBufferGetNumSamples(sample)*2);
+    emit(CMSampleBufferGetDataBuffer(sample), CMSampleBufferGetNumSamples(sample), self.channels, self.stereo);
 }
 - (void)start:(AVCaptureDevice *)device {
     if (!device || !device.isConnected) _exit(2);
@@ -60,8 +74,14 @@ static void emit(CMBlockBufferRef data, size_t bytes) {
     AVCaptureAudioDataOutput *output = [AVCaptureAudioDataOutput new];
     if (![self.session canAddOutput:output]) _exit(2);
     [self.session addOutput:output];
+    // A mono device must remain centered at its original level. For a
+    // multichannel input ask AVFoundation for its stereo presentation.
+    CMFormatDescriptionRef format = device.activeFormat.formatDescription;
+    const AudioStreamBasicDescription *native = format && CMFormatDescriptionGetMediaType(format)==kCMMediaType_Audio
+        ? CMAudioFormatDescriptionGetStreamBasicDescription(format) : NULL;
+    self.channels = self.stereo && (!native || native->mChannelsPerFrame != 1) ? 2 : 1;
     output.audioSettings = @{AVFormatIDKey:@(kAudioFormatLinearPCM), AVSampleRateKey:@48000,
-        AVNumberOfChannelsKey:@1, AVLinearPCMBitDepthKey:@16, AVLinearPCMIsFloatKey:@NO,
+        AVNumberOfChannelsKey:@(self.channels), AVLinearPCMBitDepthKey:@16, AVLinearPCMIsFloatKey:@NO,
         AVLinearPCMIsBigEndianKey:@NO, AVLinearPCMIsNonInterleaved:@NO};
     [output setSampleBufferDelegate:self queue:dispatch_queue_create("flypin.mic", DISPATCH_QUEUE_SERIAL)];
     [self.session startRunning];
@@ -71,9 +91,11 @@ static void emit(CMBlockBufferRef data, size_t bytes) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc > 2) return 2;
-        NSString *selection = argc == 2 ? [NSString stringWithUTF8String:argv[1]] : nil;
-        if (argc == 2 && !selection.length) return 2;
+        BOOL stereo = argc >= 2 && !strcmp(argv[1], "--stereo");
+        int index = stereo ? 2 : 1;
+        if (argc > index+1) return 2;
+        NSString *selection = argc > index ? [NSString stringWithUTF8String:argv[index]] : nil;
+        if ((argc > index && !selection.length) || (stereo && [selection isEqualToString:@"--list"])) return 2;
         NSMutableDictionary *names = [NSMutableDictionary dictionary];
 #ifdef FLYPIN_MIC_FIXTURE
         names[deviceKey(@"fixture-one")] = @"测试麦克风";
@@ -106,11 +128,22 @@ int main(int argc, char **argv) {
         // The hosted interruption test selects the first of two same-name
         // virtual inputs. A silent fallback to default must fail immediately.
         if (simulateLoss && ![selection isEqualToString:[names.allKeys sortedArrayUsingSelector:@selector(compare:)].firstObject]) return 3;
-        int16_t samples[960];
-        for (int i=0; i<960; ++i) samples[i]=lrint(11000*sin(2*M_PI*i/40));
+        BOOL independent=[NSProcessInfo.processInfo.environment[@"FLYPIN_MIC_STEREO_TEST"] isEqualToString:@"1"];
+        if (independent && !stereo) return 2;
+        UInt32 channels = independent ? 2 : 1;
+        int16_t samples[960*2];
+        for (int i=0; i<960; ++i) {
+            if (independent) {
+                double tick=2*M_PI*i/48000;
+                int anti=lrint(6000*sin(1000*tick));
+                samples[2*i]=lrint(11000*sin(1200*tick))+anti;
+                samples[2*i+1]=lrint(11000*sin(1600*tick))-anti;
+            } else samples[i]=lrint(11000*sin(2*M_PI*i/40));
+        }
         CMBlockBufferRef data = NULL;
-        if (CMBlockBufferCreateWithMemoryBlock(NULL,samples,sizeof(samples),kCFAllocatorNull,NULL,
-            0,sizeof(samples),0,&data) != noErr) return 4;
+        size_t size = 960 * channels * sizeof(int16_t);
+        if (CMBlockBufferCreateWithMemoryBlock(NULL,samples,size,kCFAllocatorNull,NULL,
+            0,size,0,&data) != noErr) return 4;
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
         dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 20*NSEC_PER_MSEC, NSEC_PER_MSEC);
         // A delayed dispatch callback can represent several 20 ms hardware periods.
@@ -131,7 +164,7 @@ int main(int argc, char **argv) {
                         atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             }
             while (sent < due) {
-                emit(data, 1920);
+                emit(data, 960, channels, stereo);
                 if (++sent==145 && simulateLoss) _exit(4);
             }
         });
@@ -139,6 +172,7 @@ int main(int argc, char **argv) {
         dispatch_main();
 #else
         __attribute__((objc_precise_lifetime)) Input *mic = [Input new];
+        mic.stereo = stereo;
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
             if (!granted) _exit(2);
             [mic start:selection ? selected : [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio]];

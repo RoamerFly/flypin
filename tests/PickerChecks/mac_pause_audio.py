@@ -154,13 +154,14 @@ def stage():
     print(f"::notice title={rid} pause inputs::ScreenCaptureKit preflight only, virtual microphone, no camera")
 
 
-def check_stereo(movie, parts, trace):
+def check_stereo(movie, parts, trace, mic_only=False):
     # No channel override. A mono file or a duplicated downmix must fail.
     pcm = array("h", sp.check_output([app / "env/bin/ffmpeg", "-v", "error", "-nostdin",
         "-protocol_whitelist", "file", "-i", movie, "-map", "0:a:0", "-f", "s16le", "pipe:1"], timeout=10))
     assert abs(len(pcm) - sum(n for _, n in parts)*8000) <= (2048 if movie.suffix == ".mp4" else 0)
     offset = 0
-    basis = [[cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)] for hz in (800,1600,1000,1200)]
+    hz_left, witness = (1200,800) if mic_only else (800,1200)
+    basis = [[cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)] for hz in (hz_left,1600,1000,witness)]
     for index, frames in parts:
         windows = []
         for frame in range(1, frames-1):
@@ -171,10 +172,11 @@ def check_stereo(movie, parts, trace):
                             abs(left[2]),abs(right[2]),abs(left[2]+right[2]),
                             abs(left[3]),abs(right[3]),abs(left[3]-right[3])])
         values = [round(median(series)) for series in zip(*windows)]
-        print(movie.name,index,"L800 R1600 L1600 R800 L1000 R1000 antiSum micL micR micDiff",values,file=trace,flush=True)
+        labels = f"L{hz_left} R1600 L1600 R{hz_left} L1000 R1000 antiSum L{witness} R{witness} diff{witness}"
+        print(movie.name,index,labels,values,file=trace,flush=True)
         assert min(values[:2])>2500 and max(values[2:4])<500,values
         assert min(values[4:6])>1500 and values[6]<500,values
-        assert (max(values[7:9])<300 if index==1 else min(values[7:9])>2500) and values[9]<500,values
+        assert (max(values[7:9])<300 if mic_only or index==1 else min(values[7:9])>2500) and values[9]<500,values
         offset += frames
 
 
@@ -189,13 +191,16 @@ def inspect(output, mode, switching):
         return
     pcm = sp.check_output([app / "env/bin/ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
                            "-i", movie, "-vn", "-af", "pan=mono|c0=c0", "-ar", "48000", "-f", "s16le", "pipe:1"], timeout=8)
-    if switching:
+    mic_only = os.getenv("FLYPIN_MIC_STEREO_TEST") == "1"
+    if mic_only:
+        assert mode == 2 and not switching
+    if switching or mic_only:
         clips = sorted(output.glob("clip-*.mkv"))
         assert len(clips) == 3
         with (output / "stereo.txt").open("w") as trace:
             for index, clip in enumerate(clips):
-                check_stereo(clip, [(index, segments[index])], trace)
-            check_stereo(movie, list(enumerate(segments)), trace)
+                check_stereo(clip, [(index, segments[index])], trace, mic_only)
+            check_stereo(movie, list(enumerate(segments)), trace, mic_only)
     samples = array("h", pcm)
     if abs(len(samples)-4000*sum(segments)) >= 2400:
         raise RuntimeError(f"Audio duration {len(samples)} samples vs {segments} frames")
@@ -252,6 +257,8 @@ def inspect(output, mode, switching):
 
 def run():
     case = os.environ["FLYPIN_CHECK_INCREMENT"]
+    if case != "capture-pauses-mic":
+        os.environ.pop("FLYPIN_MIC_STEREO_TEST",None)
     is_origin = case == "record-origin-mac"
     if is_origin:
         route = os.environ["FLYPIN_RECORD_ORIGIN_MAC"]

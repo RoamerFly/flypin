@@ -30,38 +30,7 @@ internal sealed class PulseInput : IAsyncDisposable
     // The capture and mixer clocks are independent. Keep two spare 20 ms
     // blocks for delivery jitter, including after a device reconnect.
     private const int StartBlocks = 3;
-    // A PcmClock advances according to queue depth, not sample values.
-    // Feed both channels in lockstep so interpolation never crosses from
-    // left to right and neither channel can drift relative to the other.
-    private sealed class StereoQueue
-    {
-        private readonly PcmClock left = new(7 * BlockSamples), right = new(7 * BlockSamples);
-        private readonly short[] l = new short[BlockSamples], r = new short[BlockSamples];
-        internal int Count => left.Count;
-        internal void Reset() { left.Reset(); right.Reset(); }
-        internal void TrimStartup(int keep) { left.TrimStartup(keep); right.TrimStartup(keep); }
-        internal void Push(ReadOnlySpan<short> input)
-        {
-            for (int i = 0; i < BlockSamples; i++)
-            {
-                l[i] = input[2*i];
-                r[i] = input[2*i+1];
-            }
-            left.Push(l);
-            right.Push(r);
-        }
-        internal void Read(Span<short> output)
-        {
-            left.Read(l, false);
-            right.Read(r, false);
-            for (int i = 0; i < BlockSamples; i++)
-            {
-                output[2*i] = l[i];
-                output[2*i+1] = r[i];
-            }
-        }
-    }
-    private readonly StereoQueue samples = new();
+    private readonly StereoQueue samples = new(7 * BlockSamples, BlockSamples);
     private bool muted, playing;
     private int underruns;
     private readonly byte[]? prefix;

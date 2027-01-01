@@ -9,8 +9,8 @@ internal sealed class MacMicrophone : IAsyncDisposable
     // Mirror the capture helper's twelve queued picture periods plus its
     // two-period startup reserve. A slow pipe must not evict the matching
     // microphone samples while SCK keeps buffering their system audio.
-    private readonly PcmClock queue = new(14 * (48000 / RecordingExport.Fps));
-    private readonly short[] mono = new short[48000 / RecordingExport.Fps];
+    private const int Period = 48000 / RecordingExport.Fps;
+    private readonly StereoQueue queue = new(14 * Period, Period);
     private bool muted, started, stalled;
     private readonly SemaphoreSlim available = new(0, 1);
     private void Signal()
@@ -49,6 +49,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
     {
         this.muted = muted;
         var info = Helper();
+        info.ArgumentList.Add("--stereo");
         if (selectedMic != null) info.ArgumentList.Add(selectedMic);
         child = Process.Start(info) ?? throw new IOException("Cannot open microphone");
         pump = Pump();
@@ -58,7 +59,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
 
     private async Task Pump()
     {
-        byte[] block = new byte[1920];
+        byte[] block = new byte[960 * 2 * sizeof(short)];
         try
         {
             while (!closing)
@@ -117,7 +118,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
         {
             lock (queue)
             {
-                if (muted || stalled || queue.Count >= mono.Length) break;
+                if (muted || stalled || queue.Count >= Period) break;
                 if (Environment.TickCount64 >= limit)
                 {
                     stalled = true;
@@ -138,18 +139,10 @@ internal sealed class MacMicrophone : IAsyncDisposable
             // Discard time spent opening the display. Leave one period for callback jitter.
             if (!started)
             {
-                queue.TrimStartup(mono.Length * 2);
+                queue.TrimStartup(Period * 2);
                 started = true;
             }
-            // Consume exactly one mono period, then center the microphone.
-            // The two system channels never pass through the microphone clock.
-            queue.Read(mono, false);
-            for (int i = 0; i < mono.Length; i++)
-            {
-                int j = i * 2;
-                samples[j] = system ? (short)((samples[j] + mono[i]) / 2) : mono[i];
-                samples[j+1] = system ? (short)((samples[j+1] + mono[i]) / 2) : mono[i];
-            }
+            queue.Read(samples, system);
         }
     }
 

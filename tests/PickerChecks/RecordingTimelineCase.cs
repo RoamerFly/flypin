@@ -382,7 +382,8 @@ public partial class SaveWindow
                 string[] all=Directory.GetFiles(Sessions().Single(),"clip-*.mkv").Order().ToArray();
                 if (all.Length!=3) throw new IOException("Expected three segments");
                 counts.Add(await Decode(all[2],markers[2]));
-                if (mac && operation=="capture-pauses-switch")
+                if (mac && (operation=="capture-pauses-switch" ||
+                    operation=="capture-pauses-mic" && Env("FLYPIN_MIC_STEREO_TEST")=="1"))
                     foreach (string file in all) File.Copy(file,Path.Combine(Root,Path.GetFileName(file)));
                 await cutter.Export(movie).WaitAsync(token);
                 if (cutter.LastExport!=movie) throw new IOException("Pause output missing");
