@@ -51,6 +51,50 @@ def verify(path,entry):
         assert (w>h)==(entry!="pin"),(entry,w,h)
 
 
+def preferences(dialog,entry):
+    def button(win,name):
+        match,=[c for c in win.descendants(control_type="Button")
+                if c.window_text().replace("&","").rstrip(".")==name and c.is_enabled()]
+        assert win.process_id()==dialog.process_id()
+        match.click_input()
+    def wait(parent):
+        for _ in range(35):
+            others=[w for w in desktop.windows(process=dialog.process_id(),visible_only=True)
+                    if w.class_name()=="#32770" and w.handle not in {parent.handle,dialog.handle}]
+            if others:
+                time.sleep(.55)
+                return others[0]
+            time.sleep(.15)
+        raise RuntimeError("Missing preferences "+str([w.window_text() for w in desktop.windows(process=dialog.process_id())]))
+    def trace(win):
+        fields=win.descendants()
+        report=" / ".join(f"{c.element_info.control_type}={c.window_text()}" for c in fields)
+        print(f"::notice title={win.window_text()}::"+report[:930])
+    button(dialog,"Preferences")
+    pref=wait(dialog)
+    trace(pref)
+    orientation="Portrait" if entry=="pin" else "Landscape"
+    combos=pref.descendants(control_type="ComboBox")
+    assert combos
+    combos[0].select(orientation)
+    time.sleep(.25)
+    button(pref,"Advanced")
+    advanced=wait(pref)
+    trace(advanced)
+    paper=next(c for c in advanced.descendants(control_type="TreeItem") if "Paper Size" in c.window_text())
+    paper.click_input()
+    time.sleep(.25)
+    trace(advanced)
+    combo,=advanced.descendants(control_type="ComboBox")
+    combo.select("A4")
+    time.sleep(.35)
+    print(f"::notice title={entry} settings::orientation={orientation} paper={combo.texts()[:3]}")
+    button(advanced,"OK")
+    time.sleep(.5)
+    button(pref,"OK")
+    time.sleep(.45)
+
+
 def run(entry,accept):
     name=entry+("-print" if accept else "-cancel")
     root=out/name
@@ -86,6 +130,9 @@ def run(entry,accept):
                 combo.select("FlyPin Other")
                 time.sleep(.45)
                 assert "FlyPin Other" in combo.texts()
+            if accept:
+                preferences(dialog,entry)
+                assert choice.is_selected()
             assert initial==queues() and not output.exists()
             labels=("Print","OK") if accept else ("Cancel",)
             button,=[c for c in dialog.descendants(control_type="Button")
@@ -116,7 +163,7 @@ def run(entry,accept):
 for arg in sys.argv[1:]:
     assert arg in options
     try:
-        run(arg,False)
+        if arg!="selection": run(arg,False)
         run(arg,True)
     except Exception as exc:
         import traceback
