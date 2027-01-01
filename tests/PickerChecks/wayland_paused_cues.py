@@ -28,7 +28,7 @@ def insert_paused(out,cut,board,canvas,layers,press,click,key,wait,settle,snap,o
     wait(lambda:footer("单击画面插入右键圆环"),"right cue armed")
     left,top,right,bottom=canvas
     click(board[0]+round(left+334.5*(right-left)/420),board[1]+round(top+76.5*(bottom-top)/165))
-    wait(lambda:footer("已插入右键提示"),"paused right cue")
+    wait(lambda:footer("已插入 右键 提示"),"paused right cue")
     assert [int(p.stem[4:]) for p in layers()]==[0,cut,cut+6]
     snap("paused-right")
 
