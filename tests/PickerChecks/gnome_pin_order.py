@@ -450,6 +450,18 @@ per-window=false
                                     expected=requested,observed=actual[1:],above=actual[0])))
                             assert target==requested
                         assert actual==(1,*target)
+                        if env.get("FLYPIN_GNOME_SEAM_GRIP")=="1":
+                            assert real and fraction and not left and not unplug
+                            (root/"begin-grip").touch()
+                            for _ in range(100):
+                                if (root/"grip.png").exists(): break
+                                time.sleep(.05)
+                            assert (root/"grip.png").exists(),"Missing compositor grip screenshot"
+                            observed=tuple(map(int,(root/"grip-rect").read_text().split()))
+                            x,y,w,h=target
+                            expected=(x+72,y+36,w-72,h-36)
+                            print(f"::notice title=GNOME mixed grip::{observed} expected={expected} original={target}")
+                            assert observed==expected and observed[0]<1600<observed[0]+observed[2]
                         if unplug: removable.detach(child)
                         (root/"done").touch()
                     else: drive_nudge(child)

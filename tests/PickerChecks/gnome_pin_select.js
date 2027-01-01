@@ -19,6 +19,8 @@ export default class Selection extends Extension {
         const pixel=real && GLib.getenv('FLYPIN_GNOME_PIXEL')==='1';
         const seam=real && GLib.getenv('FLYPIN_GNOME_SEAM')==='1';
         const fractional=GLib.getenv('FLYPIN_GNOME_FRACTION')==='1';
+        const grip=fractional && seam && GLib.getenv('FLYPIN_GNOME_SEAM_GRIP')==='1';
+        let motion=0;
         const layout=GLib.getenv('FLYPIN_GNOME_LEFT');
         const reversed=fractional && (layout==='seam' || layout==='edge');
         const primaryX=reversed?1280:0;
@@ -197,6 +199,21 @@ export default class Selection extends Extension {
                 GLib.file_set_contents(root+'/goal',(fractional?[left-2,top-2,width+4,204]:[left,top,width,200]).join(' '));
                 GLib.file_set_contents(root+'/rect',[stable,1,r.x,r.y,r.width,r.height].join(' '));
                 this.shot(root).catch(e=>console.error('flypin screenshot '+e));
+            }
+            if (grip && stable>9 && w.get_wm_class()==='org.flypin.pin' && w.is_above() &&
+                GLib.file_test(root+'/begin-grip',GLib.FileTest.EXISTS)) {
+                const x=left+13, y=top+13;
+                switch (++motion) {
+                    case 1: pointer.notify_absolute_motion(now,x,y); break;
+                    case 2: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
+                    case 3: case 4: case 5: case 6:
+                        pointer.notify_absolute_motion(now,x+18*(motion-2),y+9*(motion-2)); break;
+                    case 7: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
+                    case 16:
+                        GLib.file_set_contents(root+'/grip-rect',[r.x,r.y,r.width,r.height].join(' '));
+                        this.shot(root,'grip.png').catch(e=>note('grip error '+e));
+                        break;
+                }
             }
             return GLib.SOURCE_CONTINUE;
         });

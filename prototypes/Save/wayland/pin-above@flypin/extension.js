@@ -141,16 +141,15 @@ export default class PinAbove extends Extension {
                         const y = absolute ? dy : rect.y+dy;
                         // The transparent glow may extend beyond a display.
                         // Only accept an unambiguous target for the visible image.
-                        const fits = area => x+10>=area.x && y+10>=area.y &&
-                            x+rect.width-10<=area.x+area.width && y+rect.height-10<=area.y+area.height;
                         const displays = Array.from({length: global.display.get_n_monitors()},
                             (_, i) => pin.get_work_area_for_monitor(i));
                         // A selected image may span adjacent work areas. Require
                         // full coverage and a Shell raster matching
-                        // the current outputs. Preserve the existing grip policy.
+                        // the current outputs when placing from a screenshot.
+                        // Grip deltas are already in compositor coordinates.
                         const covered = () => {
                             const scales = displays.map((_, i) => global.display.get_monitor_scale(i));
-                            if (Math.max(...scales) !== raster || scales.some(s => ![1,1.25,1.5,1.75,2].includes(s)))
+                            if ((absolute && Math.max(...scales) !== raster) || scales.some(s => ![1,1.25,1.5,1.75,2].includes(s)))
                                 return false;
                             const inset = raster===1.25 || raster===1.75 ? 12 : 10;
                             const parts = [];
@@ -168,7 +167,7 @@ export default class PinAbove extends Extension {
                             }
                             return area > 0 && area === (rect.width-2*inset)*(rect.height-2*inset);
                         };
-                        if ((!absolute && !anchor) || (absolute ? covered() : displays.filter(fits).length === 1)) {
+                        if ((!absolute && !anchor) || covered()) {
                             // These requests follow an explicit selection, grip or
                             // arrow gesture. An automatic placement is clamped at
                             // the glow, shifting the actual image away from the edge.

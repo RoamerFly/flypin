@@ -244,16 +244,18 @@ internal sealed partial class PinWindow
             {
                 // Wayland gives us surface-local pointer coordinates. Moving
                 // the surface mid-drag would feed the offset back into zoom.
-                if (resizing is { } finished && !locked && RenderScaling==1 && PinInput.IsGnomeWayland(this))
+                int dx=0,dy=0;
+                if (resizing is { } finished && !locked && PinInput.IsGnomeWayland(this))
                 {
                     int Shift(double diff,int direction)=>(int)Math.Round(diff)*(1-direction)/2;
-                    int dx=Shift(finished.Width-Width,finished.X);
-                    int dy=Shift(finished.Height-Height,finished.Y);
-                    if (dx!=0 || dy!=0) _ = AnchorGnomeResize(dx,dy);
+                    // Window sizes and Mutter frame positions are both logical.
+                    dx=Shift(finished.Width-Width,finished.X);
+                    dy=Shift(finished.Height-Height,finished.Y);
                 }
                 EndGrip();
                 e.Pointer.Capture(null);
                 e.Handled = true;
+                if (dx!=0 || dy!=0) _ = AnchorGnomeResize(dx,dy);
             }
             else if (e.InitialPressMouseButton == MouseButton.Middle && !Editing)
             {
