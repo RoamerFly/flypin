@@ -227,6 +227,20 @@ public partial class SaveWindow
                     }
                     Console.WriteLine($"MULTI grip {start}x->{end}x dx={dx} actual={pin.MultiBounds()}@{pin.RenderScaling}");
                 }
+                // On a fresh runner Activate() may leave the process in the
+                // background. Focus only the verified test window by click.
+                await Task.Delay(250,token);
+                if (!pin.IsActive && pin.IsVisible && pin.MultiBounds()==box)
+                {
+                    int x=box.X+box.Width/2,y=box.Y+box.Height/2;
+                    await MacMulti.Mouse(5,x,y);
+                    MacPointer.CheckTarget(MacPointer.PinChangeNumber(pin),true);
+                    await Task.Run(async () =>
+                    {
+                        try { await MacMulti.Mouse(1,x,y); }
+                        finally { await MacMulti.Mouse(2,x,y); }
+                    },token);
+                }
                 await Check(0,start);
                 await Task.Delay(300,token);
                 await Check(0,start);
