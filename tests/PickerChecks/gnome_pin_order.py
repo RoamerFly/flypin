@@ -24,8 +24,14 @@ assert runner.is_file()
 
 def drive_nudge(client):
     assert env["DISPLAY"].startswith(":") and "xvfb-run." in env["XAUTHORITY"]
-    tree=sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
-    stage,=re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s1600x1000[+-]",tree,re.M)
+    for attempt in range(50):
+        tree=sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
+        large=[(win,w,h) for win,w,h in re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s(\d+)x(\d+)[+-]",tree,re.M)
+               if int(w)>=800 and int(h)>=600]
+        if len(large)==1: break
+        time.sleep(.1)
+    print("::notice title=GNOME nested display::"+tree[-730:].replace("\n"," / "))
+    (stage,_,_),=large
     def xd(*args):
         sp.run(["xdotool",*args],check=True,timeout=3)
     xd("windowfocus",stage)
