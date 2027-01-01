@@ -375,6 +375,7 @@ internal sealed partial class PinWindow : Window
 
     internal void Display(int index)
     {
+        PixelPoint? recoveredOrigin = null;
         RefreshAppearance();
         if (initialSelection is { } bounds)
             PositionSelection(bounds, Screens.ScreenFromPoint(bounds.Position)?.Scaling ?? RenderScaling);
@@ -420,7 +421,8 @@ internal sealed partial class PinWindow : Window
                         // origin. Our shadow is inside the native window.
                         var area = primary.WorkingArea;
                         var inset = InsetPixels(MacPointer.DesktopScale(primary.Scaling));
-                        Position = new PixelPoint(area.X-inset, area.Y-inset);
+                        recoveredOrigin = new PixelPoint(area.X-inset,area.Y-inset);
+                        Position = recoveredOrigin.Value;
                     }
                 }
             }
@@ -441,6 +443,10 @@ internal sealed partial class PinWindow : Window
             try { Show(); }
             finally { if (passive) ShowActivated = true; }
         }
+        // AppKit clamps the initial outer frame below the menu bar.
+        // Once shown, only the transparent glow may extend above the work area.
+        if (OperatingSystem.IsMacOS() && IsVisible && recoveredOrigin is { } origin)
+            MacPointer.CoverDisplay(this,new PixelRect(origin,PixelSize.FromSize(new Size(Width,Height),1)));
         if (initialSelection is { } selectedBounds)
         {
             PositionSelection(selectedBounds, RenderScaling);
