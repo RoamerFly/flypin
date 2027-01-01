@@ -19,7 +19,8 @@ def verify(stack,out,launch):
     direct=out.name=="scroll-mask-secondary-direct"
     confirm=out.name=="scroll-mask-secondary-confirm"
     unplug=out.name=="scroll-mask-secondary-unplug"
-    assert (confirm or direct or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+    live=out.name=="scroll-mask-record-gnome-ink-live"
+    assert (live or confirm or direct or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     env=seat.profile(dict(os.environ),out)
     observer=home/"data/gnome-shell/extensions/geometry@flypin"
     observer.mkdir()
@@ -106,7 +107,7 @@ def verify(stack,out,launch):
     monitor=launch("portal",["stdbuf","-oL","dbus-monitor","--session",
         "interface='org.freedesktop.portal.ScreenCast'","interface='org.freedesktop.portal.Request'",
         "interface='org.freedesktop.portal.Session'","interface='org.freedesktop.impl.portal.ScreenCast'",
-        "interface='org.flypin.Scroll'"])
+        "interface='org.flypin.Scroll'","interface='org.flypin.Recording'"])
 
     # GTK owns the complete secondary output. The primary must remain unshaded.
     window=Gtk.Window(title="FlyPin GTK document")
@@ -140,9 +141,13 @@ def verify(stack,out,launch):
         return True
 
     panel.add_events(Gdk.EventMask.SCROLL_MASK|Gdk.EventMask.SMOOTH_SCROLL_MASK|Gdk.EventMask.BUTTON_PRESS_MASK)
-    panel.connect("button-press-event",lambda _,e:clicks.append((round(e.x),round(e.y),e.button)) or True)
+    if not live:
+        panel.connect("button-press-event",lambda _,e:clicks.append((round(e.x),round(e.y),e.button)) or True)
     panel.connect("scroll-event",wheel)
-    paint(0)
+    if live:
+        import gnome_ink_live as ink
+        ink.paint(view,0)
+    else: paint(0)
     window.fullscreen_on_monitor(screen,geometry.index((1600,0,1280,720)))
     window.show_all()
     wait(window.is_active,"secondary GTK foreground")
@@ -151,12 +156,15 @@ def verify(stack,out,launch):
     original=snap("desktop")
     left_edge=920 if direct else 960
     crop=(1600+left_edge,220,1920+left_edge,420)
-    assert original.crop(crop).tobytes()==page.crop((left_edge,220,left_edge+320,420)).tobytes(),"GTK secondary content"
-    Path("crop").write_text("960 220")
+    if live:
+        ink.verify_screen(original,0)
+    else:
+        assert original.crop(crop).tobytes()==page.crop((left_edge,220,left_edge+320,420)).tobytes(),"GTK secondary content"
+        Path("crop").write_text("960 220")
     assert monitor.poll() is None
     if confirm:
         original.crop((0,0,1600,1000)).save("primary.png")
-    app=launch("flypin",["./FlyPin.Save","secondary-direct" if direct else "secondary-unplug" if unplug else "secondary-confirm" if confirm else "secondary"])
+    app=launch("flypin",["./FlyPin.Save","record-gnome-ink-live" if live else "secondary-direct" if direct else "secondary-unplug" if unplug else "secondary-confirm" if confirm else "secondary"])
 
     def chooser():
         info=state()
@@ -211,6 +219,14 @@ def verify(stack,out,launch):
         share=next(i for i in controls() if i[1].lower()=="share")
         click(share)
     seat.drive("mousemove",400,500)
+    if live:
+        try:
+            ink.run(out,app,window,view,events,snap,wait,settle)
+        finally:
+            if Path("wayland-input.txt").is_file():
+                shutil.copy2("wayland-input.txt",out/"wayland-input.txt")
+                print("::notice title=GNOME live ink::"+Path("wayland-input.txt").read_text()[-580:].replace("\n"," / "))
+        return
     if direct:
         wait(Path("drag-ready").is_file,"native secondary selector",14)
         scene=state()

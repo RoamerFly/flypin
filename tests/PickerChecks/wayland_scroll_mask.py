@@ -32,7 +32,13 @@ def supervise(binary,mode):
             if key.startswith(("DBUS_","WAYLAND_","FLYPIN_WAYLAND_","PULSE_","PIPEWIRE_")) or key in (
                     "DISPLAY","SWAYSOCK","XDG_CURRENT_DESKTOP"):
                 env.pop(key)
-        if mode in ("secondary","secondary-confirm","secondary-direct","secondary-unplug"):
+        if mode=="record-gnome-ink-live":
+            from wayland_record_input import prepare
+            prepare(binary,app,env)
+            shutil.copy2(binary/"libflypin-portal.so",app/"env/bin")
+            env.update(FLYPIN_WAYLAND_OBSERVE="1",FLYPIN_WAYLAND_MONITOR="1",
+                       FLYPIN_WAYLAND_MONITOR_INK="1",FLYPIN_GNOME_INK_SECONDARY="1")
+        if mode in ("secondary","secondary-confirm","secondary-direct","secondary-unplug","record-gnome-ink-live"):
             env.pop("NO_AT_BRIDGE",None)
             env.pop("AT_SPI_BUS_ADDRESS",None)
             env.update(XDG_CURRENT_DESKTOP="GNOME",XDG_SESSION_DESKTOP="gnome",DESKTOP_SESSION="gnome",
@@ -72,7 +78,7 @@ def run(stack,out,mode):
         stack.callback(stop)
         return proc
 
-    if mode in ("secondary","secondary-confirm","secondary-direct","secondary-unplug"):
+    if mode in ("secondary","secondary-confirm","secondary-direct","secondary-unplug","record-gnome-ink-live"):
         from gnome_scroll_secondary import verify
         verify(stack,out,launch)
         return
@@ -339,13 +345,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary","secondary-confirm","secondary-direct","secondary-unplug","wrong-origin","wrong-size",*EDGES)
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary","secondary-confirm","secondary-direct","secondary-unplug","record-gnome-ink-live","wrong-origin","wrong-size",*EDGES)
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary","secondary-confirm","secondary-direct","secondary-unplug","wrong-origin","wrong-size",*EDGES)
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary","secondary-confirm","secondary-direct","secondary-unplug","record-gnome-ink-live","wrong-origin","wrong-size",*EDGES)
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""

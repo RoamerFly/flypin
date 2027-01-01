@@ -68,7 +68,7 @@ export default class CaptureObserver extends Extension {
                 if (id === this._taken) GLib.file_set_contents(root + '/owner-hits', String(++hits));
             }, this);
         }
-        const inline = GLib.path_get_basename(root) === 'record-gnome-ink';
+        const inline = ['record-gnome-ink','scroll-mask-record-gnome-ink-live'].includes(GLib.path_get_basename(root));
         const secondaryInk = inline && GLib.getenv('FLYPIN_GNOME_INK_SECONDARY')==='1';
         if (secondaryInk) this._secondary=true;
         let owner = null;
