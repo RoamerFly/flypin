@@ -102,6 +102,10 @@ int main(int argc, char **argv) {
 #ifdef FLYPIN_MIC_FIXTURE
         // Test binaries never access a runner microphone or request TCC permission.
         if (![NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC"] isEqualToString:@"tone"]) return 2;
+        BOOL simulateLoss=[NSProcessInfo.processInfo.environment[@"FLYPIN_MAC_MULTI_ROUTE"] isEqualToString:@"micloss"];
+        // The hosted interruption test selects the first of two same-name
+        // virtual inputs. A silent fallback to default must fail immediately.
+        if (simulateLoss && ![selection isEqualToString:[names.allKeys sortedArrayUsingSelector:@selector(compare:)].firstObject]) return 3;
         int16_t samples[960];
         for (int i=0; i<960; ++i) samples[i]=lrint(11000*sin(2*M_PI*i/40));
         CMBlockBufferRef data = NULL;
@@ -114,7 +118,10 @@ int main(int argc, char **argv) {
         __block uint64_t sent = 0;
         dispatch_source_set_event_handler(timer, ^{
             uint64_t due = 1 + (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start)/(20*NSEC_PER_MSEC);
-            while (sent < due) { emit(data, 1920); sent++; }
+            while (sent < due) {
+                emit(data, 1920);
+                if (++sent==145 && simulateLoss) _exit(4);
+            }
         });
         dispatch_resume(timer);
         dispatch_main();

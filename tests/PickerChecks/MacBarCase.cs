@@ -24,6 +24,7 @@ public partial class SaveWindow
         // Like 1.0.1 CaptureTools.cs:286, reserve a full toolbar on the
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
+        bool micLoss=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="micloss";
         bool encoder=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="encoderchange";
         bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
@@ -200,8 +201,16 @@ public partial class SaveWindow
             if (quickLoss) dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
             Field<CheckBox>("quick").IsChecked=quickLoss;
             Field<CheckBox>("inputCues").IsChecked=false;
+            if (micLoss)
+            {
+                var mic=Field<CheckBox>("microphone");
+                mic.IsChecked=true;
+                var device=Field<ComboBox>("microphoneDevice");
+                await Until(()=>device.ItemCount==3 && device.IsEffectivelyEnabled,"two same-name microphones");
+                device.SelectedIndex=1;
+            }
             var notice=Field<TextBlock>("deviceNotice").Text ?? "";
-            Check(dialog.Source==0 && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
+            Check(dialog.Source==(micLoss?2:0) && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
                 (!compact || notice.Contains("F8")),label+" x"+scale+" "+pixels+" "+notice);
             if (narrow)
             {
@@ -256,7 +265,7 @@ public partial class SaveWindow
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
                     if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
                         (host==dialog ? !narrow || tool!=Field<Button>("start") :
-                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
+                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
                         !MacPointer.MacBarTarget(host,at))
@@ -371,11 +380,11 @@ public partial class SaveWindow
                         return;
                     }
                     Geometry("暂停");
-                    if (encoder)
+                    if (encoder || micLoss)
                     {
-                        await Until(()=>State().StartsWith("编码器中断·重连后") &&
+                        await Until(()=>State().StartsWith(micLoss?"音频设备中断·重连后":"编码器中断·重连后") &&
                             ButtonFor("继续")!=null && ButtonFor("停止并剪辑")!=null,"encoder loss "+pass);
-                        Check(Directory.GetFiles(Root,"armed-*.part.mkv").Length==pass+1,
+                        if (!micLoss) Check(Directory.GetFiles(Root,"armed-*.part.mkv").Length==pass+1,
                             "F09-15 timer armed on live encoder "+pass);
                         bar!.Activate();
                         await Until(()=>bar.IsActive,"interrupted controls");
@@ -439,13 +448,41 @@ public partial class SaveWindow
             await editor.ClipReady(token);
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
-                label+" final silent MP4"+(compact?", two real F8 events released":""));
+                label+(micLoss?" final mic MP4":" final silent MP4")+(compact?", two real F8 events released":""));
             foreach (var (state,phases) in samples)
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
+                if (micLoss)
+                {
+                    var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+                    {
+                        UseShellExecute=false,RedirectStandardOutput=true,
+                        ArgumentList={"-nostdin","-v","error","-i",movie,"-map","0:a:0","-ac","1","-ar","48000","-f","s16le","pipe:1"}
+                    };
+                    using var decoder=Process.Start(info)!;
+                    using var pcm=new MemoryStream();
+                    await decoder.StandardOutput.BaseStream.CopyToAsync(pcm,token);
+                    await decoder.WaitForExitAsync(token);
+                    var pcmBytes=pcm.ToArray();
+                    double Amplitude(int begin)
+                    {
+                        double sine=0,cos=0;
+                        for(int i=0;i<24000;i++)
+                        {
+                            var a=BitConverter.ToInt16(pcmBytes,(begin+i)*2);
+                            sine+=a*Math.Sin(i*Math.PI/20);
+                            cos+=a*Math.Cos(i*Math.PI/20);
+                        }
+                        return Math.Sqrt(sine*sine+cos*cos)/12000;
+                    }
+                    if (decoder.ExitCode!=0 || pcmBytes.Length<48000*3*2) throw new IOException("Missing mic track");
+                    double first=Amplitude(24000),last=Amplitude(pcmBytes.Length/2-48000);
+                    Check(first>1800 && last>1800,$"F09-15 virtual mic 1200Hz {first:F0}/{last:F0}");
+                    Console.WriteLine($"::notice title=Mac F09-15::selected microphone exited twice, resume and stop/edit, samples={pcmBytes.Length/2} 1200Hz={first:F0}/{last:F0}");
+                }
+                else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
                 else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
                 else if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
                 else if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
