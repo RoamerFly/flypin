@@ -67,7 +67,7 @@ public partial class SaveWindow
             await Wait(()=>Content()=="A ","X11 English prefix");
         }
         if (await Run("ibus","engine")!="libpinyin")
-            await Run("ibus","engine","libpinyin");
+            await Run("python3","-Ic","import gi; gi.require_version('IBus','1.0'); from gi.repository import IBus; IBus.init(); bus=IBus.Bus.new(); assert bus.is_connected() and bus.set_global_engine('libpinyin')");
         await Task.Delay(600,token);
         if (await Run("ibus","engine")!="libpinyin") throw new IOException("Wrong IBus engine");
         var prefix=edit?"A 你好\n":"A ";
