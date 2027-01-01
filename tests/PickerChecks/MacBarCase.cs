@@ -81,6 +81,9 @@ public partial class SaveWindow
         var pixels=new PixelRect((area.X-screen.X)*scale,(area.Y-screen.Y)*scale,area.Width*scale,area.Height*scale);
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
         bool scope=Env("FLYPIN_MAC_BAR_SCOPE")=="1";
+        bool stages=Env("FLYPIN_MAC_BAR_STAGES")=="1";
+        if (stages && (!full || scope || scale!=1 || screen.Position!=default))
+            throw new IOException("Stage comparison requires one unscaled full screen");
         var control=new PixelRect(screen.Width/2-223,screen.Height/2-96,446,192);
         if (scope && (!full || screen.Position!=default || scale!=1 || screen.Width%2!=0 ||
             screen.Height%2!=0 || !work.Contains(new PixelRect(control.X-16,control.Y-16,478,224))))
@@ -614,9 +617,30 @@ public partial class SaveWindow
             await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
             var editor=Visible<VideoExportDialog>()!;
             await editor.ClipReady(token);
+            // The editor removes sealed clips on success. Decode them while
+            // still held, retaining only the positions of errors above 12.
+            var masks=new List<byte[]>();
+            int split=0;
+            if (stages)
+            {
+                var session=Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();
+                var clips=Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
+                if (clips.Length!=2) throw new IOException("Expected two sealed clips");
+                foreach (var clip in clips)
+                {
+                    int count=int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-').Last());
+                    await ReadBarStage(clip,pixels,masks,split==0?count:0,count,false,token);
+                    if (split==0) split=count;
+                }
+            }
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
                 label+(withMic?" final mic MP4":" final silent MP4")+(compact?", two real F8 events released":""));
+            if (stages)
+            {
+                await ReadBarStage(movie,pixels,masks,split,masks.Count,true,token);
+                CompareBarStages(pixels,masks,split);
+            }
             foreach (var (state,phases) in samples)
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
             try
@@ -652,6 +676,81 @@ public partial class SaveWindow
             if (simulated) MacRecordingWorkspace.TestWork=null;
             page.Close();
         }
+    }
+
+    private static async Task ReadBarStage(string path,PixelRect pixels,List<byte[]> masks,
+        int blue,int expected,bool exported,CancellationToken token)
+    {
+        using var decoder=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")){
+            UseShellExecute=false,RedirectStandardOutput=true,
+            ArgumentList={"-nostdin","-v","error","-xerror","-i",path,"-map","0:v:0","-threads","1",
+                "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
+        }) ?? throw new IOException("No stage decoder");
+        try
+        {
+            int count=0,n=pixels.Width*pixels.Height,probe=3*((pixels.Height/4)*pixels.Width+pixels.Width/2);
+            var frame=new byte[n*3];
+            var stream=decoder.StandardOutput.BaseStream;
+            while (await stream.ReadAsync(frame.AsMemory(0,1),token)>0)
+            {
+                await stream.ReadExactlyAsync(frame.AsMemory(1),token);
+                bool green=count>=blue;
+                if (count>=expected || (frame[probe+1]>frame[probe+2])!=green)
+                    throw new IOException($"Unexpected stage phase or extra frame {path} #{count+1}");
+                var mask=exported?masks[count]:new byte[n];
+                if (!exported) masks.Add(mask);
+                byte bit=exported?(byte)4:(byte)2;
+                for (int i=0,j=0;i<n;i++,j+=3)
+                    if (frame[j]>12 || (green ? frame[j+1]<243 || frame[j+2]>12 : frame[j+1]>12 || frame[j+2]<243))
+                        mask[i]|=bit;
+                count++;
+            }
+            await decoder.WaitForExitAsync(token);
+            if (decoder.ExitCode!=0 || count==0 || count!=expected)
+                throw new IOException($"Stage decode {path} frames={count}/{expected} exit={decoder.ExitCode}");
+        }
+        finally { if (!decoder.HasExited) decoder.Kill(); }
+    }
+
+    private static void CompareBarStages(PixelRect pixels,List<byte[]> masks,int split)
+    {
+        string trace=Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"artifacts","checks","bar-native.txt");
+        var raw=File.ReadAllLines(trace);
+        var data=File.ReadAllBytes(trace+".mask");
+        File.Delete(trace+".mask");
+        int stride=(pixels.Width*pixels.Height+7)/8;
+        if (raw.Length!=masks.Count || data.Length!=stride*masks.Count)
+            throw new IOException($"Stage alignment SCK={raw.Length} bytes={data.Length} decoded={masks.Count}");
+        // Mutually exclusive bins. Bit 1 = SCK send buffer, 2 = decoded
+        // FFV1, 4 = decoded MP4. Each bin compares the same frame and pixel.
+        const string bins="S\tF\tSF\tM\tSM\tFM\tSFM";
+        var lines=new List<string>{"segment\tframe\thostMs\t"+bins+"\tout_"+bins.Replace("\t","\tout_")};
+        long[] total=new long[8],outside=new long[8];
+        for (int f=0;f<masks.Count;f++)
+        {
+            int segment=f<split?0:1,number=f+1-segment*split;
+            var row=raw[f].Split(' ');
+            if (int.Parse(row[0])!=segment || int.Parse(row[1])!=number || long.Parse(row[2])<=0)
+                throw new IOException($"Unaligned SCK sample {f+1} {raw[f]}");
+            int[] all=new int[8],other=new int[8];
+            var mask=masks[f];
+            for (int i=0;i<mask.Length;i++)
+            {
+                int code=mask[i]|((data[f*stride+(i>>3)]>>(i&7))&1);
+                if (code==0) continue;
+                all[code]++;
+                if (i>=48*pixels.Width || i%pixels.Width<pixels.Width-64) other[code]++;
+            }
+            static int Native(int[] a)=>a[1]+a[3]+a[5]+a[7];
+            if (Native(other)!=int.Parse(row[4]) || Native(all)-Native(other)!=int.Parse(row[3]))
+                throw new IOException($"SCK mask mismatch {f+1}");
+            lines.Add($"{segment}\t{number}\t{row[2]}\t"+string.Join("\t",all[1..])+"\t"+string.Join("\t",other[1..]));
+            for (int k=1;k<=7;k++) { total[k]+=all[k]; outside[k]+=other[k]; }
+        }
+        File.WriteAllLines(Path.Combine(Root,"bar-stages.tsv"),lines);
+        static string Summary(long[] a)=>$"SCK/FFV1/MP4={a[1]+a[3]+a[5]+a[7]}/{a[2]+a[3]+a[6]+a[7]}/{a[4]+a[5]+a[6]+a[7]} "+
+            $"FFV1(+{a[2]+a[6]} -{a[1]+a[5]}) MP4(+{a[4]+a[5]} -{a[2]+a[3]})";
+        Console.WriteLine($"::notice title=Mac F09-09 stages::frames={split}+{masks.Count-split} all {Summary(total)} outside {Summary(outside)}");
     }
 
     internal sealed record BarSurface(string Kind,int Level,double X,double Y,double W,double H);
