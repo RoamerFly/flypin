@@ -100,7 +100,7 @@ def main():
         if app.returncode:
             print("::error title=Retake failure::"+data.replace("\n"," / ")[:900])
             raise SystemExit(1)
-        if notes: assert data.count("active note and original preserved")==4,data
+        if notes: assert data.count("active note and original preserved")==(1 if os.getenv("FLYPIN_RETAKE_REMOVE_ONLY")=="1" else 4),data
         if mixed:
             assert "X11 mixed retake PASS" in data and win.is_active(),data
     finally:

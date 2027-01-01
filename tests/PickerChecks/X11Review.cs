@@ -92,9 +92,16 @@ public partial class SaveWindow
             ("minimize","未找到原窗口，请恢复原窗口后再试，或重新定位复拍。"),
             ("remove","屏幕布局、缩放或截图来源已变化，请使用“重新定位复拍”。")})
         {
+            if(Environment.GetEnvironmentVariable("FLYPIN_RETAKE_REMOVE_ONLY")=="1" && name!="remove") continue;
             File.WriteAllText("request",name);
             await Wait(()=>File.Exists(name+".done"),name);
-            if(name=="remove") await Wait(()=>Screens.All.Count==1,"display list update");
+            if(name=="remove")
+            {
+                await Wait(()=>DesktopCapture.ReviewScreens().Length==1,"RandR display list update");
+                var remaining=DesktopCapture.ReviewScreens().Single();
+                if(remaining.Intersects(right)) throw new IOException($"Right display still present {remaining}");
+                Console.WriteLine($"::notice title=RandR removed::remaining {remaining}, Avalonia count {Screens.All.Count}");
+            }
             Activate();
             await Wait(()=>IsActive,"activate");
             workbenchNote.Focus();

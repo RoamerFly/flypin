@@ -1951,6 +1951,9 @@ jobs:
           target=X11Live
           if [[ "${{ contains(github.event.head_commit.message, '[review-notes]') }}" == true ]]; then
             export FLYPIN_RETAKE_NOTES=1
+            if [[ "${{ contains(github.event.head_commit.message, '[review-remove-only]') }}" == true ]]; then
+              export FLYPIN_RETAKE_REMOVE_ONLY=1
+            fi
             target=X11Review
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[review-mixed]') }}" == true ]]; then
