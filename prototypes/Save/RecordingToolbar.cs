@@ -266,7 +266,7 @@ internal static class RecordingToolbar
         // Only a definitive disconnect in the current segment counts.
         // Ordinary recordings pause for recovery. Quick MP4 seals the readable
         // track immediately. Retries and default-device changes do neither.
-        object? audioSegment = null;
+        object? mediaSegment = null;
         bool layoutLost = false, layoutInterrupted = false, startingSegment = false;
         bool lossPending = false, pausedForInput = false, encoderLost = false;
         bool emptyStart = false, pendingStart = false;
@@ -556,6 +556,10 @@ internal static class RecordingToolbar
 
         void UpdateCameraHint()
         {
+            // Pausing closes the camera even if its first frame never arrived.
+            // Do not invite the user to wait for an inactive capture session.
+            if (!recording && !busy && cameraWarning.Text == "正在连接摄像头")
+                cameraWarning.Text = "摄像头未连接";
             if (cameraWarning.IsVisible)
                 CameraHint(cameraWarning,toggle,recording,busy || sealedRecording || completed.Task.IsCompleted ||
                     ShareEnded() || layoutLost || resized || boundWarning!=null || pausedForInput);
@@ -717,7 +721,7 @@ internal static class RecordingToolbar
             pendingStart = reason == "UNCONFIRMED_START";
             pausedForInput = true;
             encoderLost = false;
-            Volatile.Write(ref audioSegment,null);
+            Volatile.Write(ref mediaSegment,null);
             await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             if ((emptyStart || pendingStart || fastPath != null) && child.ExitCode != 3)
                 throw new IOException("无法确认续录状态。");
@@ -918,10 +922,10 @@ internal static class RecordingToolbar
                         if (e.Data is "MONITOR_RETRY" or "MONITOR_DISCONNECTED" or "MONITOR_CONNECTED" or "MONITOR_CHANGED"
                             or "MIC_RETRY" or "MIC_DISCONNECTED" or "MIC_CONNECTED")
                         {
-                            var segment = Volatile.Read(ref audioSegment);
+                            var segment = Volatile.Read(ref mediaSegment);
                             if (segment == null) return; // Late notification after sealing or cancelling a take.
                             Dispatcher.UIThread.Post(() => {
-                                if (!ReferenceEquals(sender, child) || !ReferenceEquals(segment,audioSegment) ||
+                                if (!ReferenceEquals(sender, child) || !ReferenceEquals(segment,mediaSegment) ||
                                     sealedRecording || completed.Task.IsCompleted) return;
                                 if (e.Data.StartsWith("MONITOR_", StringComparison.Ordinal))
                                 {
@@ -943,8 +947,12 @@ internal static class RecordingToolbar
                             });
                         }
                         if (e.Data is "CAMERA_LOST" or "CAMERA_CONNECTED" or "CAMERA_WAITING" or "CAMERA_DENIED" or "CAMERA_RESTRICTED")
+                        {
+                            var segment = Volatile.Read(ref mediaSegment);
+                            if (segment == null) return;
                             Dispatcher.UIThread.Post(() => {
-                                if (!ReferenceEquals(sender, child)) return;
+                                if (!ReferenceEquals(sender, child) || !ReferenceEquals(segment,mediaSegment) ||
+                                    sealedRecording || completed.Task.IsCompleted) return;
                                 if (replacement != null && session != replacement)
                                 {
                                     pendingCameraState = e.Data;
@@ -957,6 +965,7 @@ internal static class RecordingToolbar
                                 }
                                 ApplyCameraStatus(e.Data);
                             });
+                        }
                     };
                     child.BeginErrorReadLine();
                 }
@@ -1058,8 +1067,8 @@ internal static class RecordingToolbar
             // F8 remains registered for the entire segment, visible or hidden.
             if (compact && OperatingSystem.IsWindows() && !windowsPattern && pauseKey!=null)
                 windowsControls?.RevealProtected(bar);
-            if (source != 0)
-                Volatile.Write(ref audioSegment,new object());
+            if (source != 0 || camera != null)
+                Volatile.Write(ref mediaSegment,new object());
             startingSegment = true;
             string reply;
             string startCommand = feed == null ? "start" : camera != null ? "start-camera" :
@@ -1068,7 +1077,7 @@ internal static class RecordingToolbar
             finally { startingSegment = false; }
             if (reply is "CAMERA_CANCELLED" or "AUDIO_CANCELLED")
             {
-                Volatile.Write(ref audioSegment,null);
+                Volatile.Write(ref mediaSegment,null);
                 return; // Handle completes the normal grant-loss or resize path.
             }
             if (reply is "NO_INPUT" or "EMPTY_START" or "UNCONFIRMED_START")
@@ -1085,7 +1094,7 @@ internal static class RecordingToolbar
                 if (initialSizeGeneration != Volatile.Read(ref resizeGeneration)) resized = true;
                 if (lossPending || resized || ShareEnded() || layoutInterrupted || layoutLost || completed.Task.IsCompleted)
                 {
-                    Volatile.Write(ref audioSegment,null);
+                    Volatile.Write(ref mediaSegment,null);
                     windowsControls?.ReleaseProtection(bar);
                     return;
                 }
@@ -1210,7 +1219,7 @@ internal static class RecordingToolbar
 
         async Task Pause()
         {
-            Volatile.Write(ref audioSegment,null);
+            Volatile.Write(ref mediaSegment,null);
             pausedForInput = lossPending && fastPath == null;
             lossPending = false;
             timer.Stop();

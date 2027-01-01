@@ -28,7 +28,6 @@ internal sealed class CameraInput : IAsyncDisposable
     internal async Task WarmUp()
     {
         await Task.WhenAny(firstFrame.Task, Task.Delay(1500, stop.Token));
-        if (!OperatingSystem.IsMacOS()) return;
         // Serialize the timeout with both possible first-frame outcomes. A
         // delayed continuation must not replace a connected or failed state.
         lock (gate)
@@ -99,6 +98,9 @@ internal sealed class CameraInput : IAsyncDisposable
 #if FLYPIN_DIAGNOSTICS
             if (device == "fixture" && Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA") == "1")
             {
+                if (Environment.GetEnvironmentVariable("FLYPIN_CAMERA_WAIT_PAUSE")=="1" &&
+                    Interlocked.Exchange(ref interruptedFixture,1)==0)
+                    await Task.Delay(4500,token);
                 if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "missing" &&
                     Interlocked.Exchange(ref interruptedFixture,1)==0) return;
                 if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "1")

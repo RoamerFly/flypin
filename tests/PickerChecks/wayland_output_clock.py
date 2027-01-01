@@ -101,6 +101,7 @@ class Monitor:
         # Both segments open a new diagnostic camera. Check actual FFV1
         # fragments and the exported cut, including the first frame of each.
         small=os.getenv("CLOCK_SMALL_PIP")=="1"
+        waiting=os.getenv("FLYPIN_CAMERA_WAIT_PAUSE")=="1"
         dropped=os.getenv("CLOCK_CAMERA_DROP")=="1"
         revoke=os.getenv("CLOCK_CAMERA_REVOKE")=="1"
         audio_ready=os.getenv("CLOCK_REVOKE_AUDIO")=="1"
@@ -157,7 +158,7 @@ class Monitor:
                 assert self.app.returncode==0 and self.calls==self.expected+["Close"],self.calls
                 revoked=dict(phase="audio ready" if audio_ready else "camera warm-up",sha256=original[2],calls=self.calls)
                 break
-            if revoke or small:
+            if revoke or small or waiting:
                 assert reply("start-camera","CAMERA_READY")=="CAMERA_READY"
                 assert not routes() and len(list(folder.glob("*.mkv")))==take-1
                 reply("commit","AUDIO_READY")
@@ -184,6 +185,9 @@ class Monitor:
         log=(out/"worker.log").read_text().splitlines()
         events=[e for e in log if e.startswith("CAMERA_")]
         expected=["CAMERA_CONNECTED","CAMERA_LOST","CAMERA_CONNECTED"] if dropped else ["CAMERA_CONNECTED"]*2
+        if waiting:
+            assert startup[0]>=1500
+            expected=["CAMERA_WAITING","CAMERA_CONNECTED"]
         assert events==expected,events
         if revoke:
             assert sealed()==original and active_links(self.node)==0
@@ -221,7 +225,11 @@ class Monitor:
             pip=samples[corner]
             desk=(frames[:,14:30,20:40] if small else frames[:,48:80,128:192]).mean(axis=(1,2))
             red=(pip[:,0]>220)&(pip[:,1]<30)&(pip[:,2]<30)
-            if dropped and source!=sources[1]:
+            if waiting:
+                cut=0 if source==sources[1] else counts[0]
+                blue=(pip[:,2]>200)&(pip[:,0]<50)&(pip[:,1]<90)
+                assert blue[:cut].all() and red[cut:].all(),(movie.name,pip)
+            elif dropped and source!=sources[1]:
                 blue=(pip[:,2]>200)&(pip[:,0]<50)&(pip[:,1]<90)
                 if source==first:
                     # The camera may leave at a different frame on a slow runner.
@@ -274,6 +282,8 @@ def launch(binary,provider):
         pulse.mkdir(mode=0o700)
         env={k:v for k,v in os.environ.items() if k not in ("DISPLAY","XAUTHORITY","SWAYSOCK") and not
              k.startswith(("PULSE_","DBUS_","XDG_","WAYLAND_","FLYPIN_","PIPEWIRE_"))}
+        if os.getenv("FLYPIN_CAMERA_WAIT_PAUSE")=="1" and os.getenv("CLOCK_CAMERA")=="1":
+            env["FLYPIN_CAMERA_WAIT_PAUSE"]="1"
         env.update(HOME=work,TMPDIR=work,XDG_RUNTIME_DIR=work,XDG_CONFIG_HOME=work+"/config",XDG_DATA_HOME=work+"/data",
                    XDG_CACHE_HOME=work+"/cache",XDG_SESSION_TYPE="wayland",WAYLAND_DISPLAY="flypin-clock",
                    PULSE_SERVER="unix:"+str(pulse/"native"),PULSE_RUNTIME_PATH=str(pulse),

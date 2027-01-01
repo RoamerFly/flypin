@@ -54,6 +54,8 @@ public partial class SaveWindow
         }
         string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
         bool cameraAuth=Env("FLYPIN_MAC_CAMERA_AUTH")=="1";
+        bool cameraWaitPause=Env("FLYPIN_CAMERA_WAIT_PAUSE")=="1";
+        if (cameraWaitPause && !cameraAuth) throw new IOException("Camera pause requires the isolated Mac fixture");
         bool macPrompt=Env("FLYPIN_MAC_PROMPT_INTERRUPT")=="1";
         if (macPrompt && (!mac || operation!="capture-retake" || cameraAuth ||
             Env("FLYPIN_MAC_MULTI_ROUTE")!="encoderchange" || Env("FLYPIN_MAC_QUICK_LOSS")=="1"))
@@ -130,7 +132,7 @@ public partial class SaveWindow
                 if (options.Camera!="av:b25l") Field<ComboBox>("cameraDevice").SelectedIndex=2;
                 Check(options.Camera=="av:b25l" && options.Source==0,"F09-08 simulated camera one, silent");
                 Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_DELAY","1");
-                Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_OPEN","denied");
+                Environment.SetEnvironmentVariable("FLYPIN_TEST_CAMERA_OPEN",cameraWaitPause ? null : "denied");
             }
             screen?.CheckSource();
             Press(Field<Button>("start"));
@@ -189,11 +191,43 @@ public partial class SaveWindow
                     await Wait(()=>!Directory.Exists(previous) && Active(),"live replacement "+(mode??"restore"));
                 }
                 await Observe("正在连接摄像头","waiting");
-                await Observe("摄像头未授权","denied");
-                await Replace("restricted");
-                await Observe("摄像头受限","restricted");
-                await Source(37);
-                await Replace(null);
+                string? pausedClip=null;
+                byte[]? pausedBytes=null;
+                DateTime pausedTime=default;
+                int pausedFrames=0;
+                if (cameraWaitPause)
+                {
+                    // Keep both segment markers visible while the first camera open
+                    // is still pending. Pause must cancel that open, not the take.
+                    var controller=Bar();
+                    await Task.Delay(500,token);
+                    Check(Active() && Notice() is { IsEffectivelyVisible:true, Text:"正在连接摄像头" },
+                        "F09-08 pause before camera first frame");
+                    Press(ButtonFor("暂停")!);
+                    await Wait(()=>ButtonFor("继续")!=null && ButtonFor(stop)!=null,"camera paused while waiting");
+                    bool Paused()=>Bar()==controller && Notice() is { IsEffectivelyVisible:true, Text:"摄像头未连接" } t &&
+                        ToolTip.GetTip(t) as string=="请检查摄像头权限和连接。点继续可重试原摄像头。";
+                    Check(Paused(),"F09-08 stopped waiting, retry hint available");
+                    await ClassicDesktopCheck.Snap(controller!,"camera-paused");
+                    var folder=Sessions().Single();
+                    pausedClip=Directory.GetFiles(folder,"clip-*.mkv").Single();
+                    pausedBytes=File.ReadAllBytes(pausedClip);
+                    pausedTime=File.GetLastWriteTimeUtc(pausedClip);
+                    pausedFrames=await Decode(pausedClip,42);
+                    await Source(37);
+                    await Task.Delay(1200,token);
+                    Check(Paused() && !Directory.EnumerateFiles(folder,"*.part.mkv").Any(),
+                        "F09-08 no late camera transition or automatic restart");
+                    Press(ButtonFor("继续")!);
+                }
+                else
+                {
+                    await Observe("摄像头未授权","denied");
+                    await Replace("restricted");
+                    await Observe("摄像头受限","restricted");
+                    await Source(37);
+                    await Replace(null);
+                }
                 await Observe("正在连接摄像头","reconnecting");
                 await Observe(null,"connected");
                 await Task.Delay(1150,token);
@@ -201,8 +235,17 @@ public partial class SaveWindow
                 await Wait(()=>app.Windows.OfType<VideoExportDialog>().Any(w=>w.IsVisible),"camera editor");
                 var editor=app.Windows.OfType<VideoExportDialog>().Single(w=>w.IsVisible);
                 await editor.ClipReady(token);
+                int[]? cameraIds=null;
+                if (cameraWaitPause)
+                {
+                    var clips=Directory.GetFiles(Sessions().Single(),"clip-*.mkv").Order().ToArray();
+                    Check(clips.Length==2 && clips[0]==pausedClip && File.GetLastWriteTimeUtc(clips[0])==pausedTime &&
+                        File.ReadAllBytes(clips[0]).SequenceEqual(pausedBytes!),"F09-08 same session and unchanged first clip");
+                    int resumed=await Decode(clips[1],37);
+                    cameraIds=[..Enumerable.Repeat(42,pausedFrames),..Enumerable.Repeat(37,resumed)];
+                }
                 await editor.Export(movie).WaitAsync(token);
-                await Decode(movie,37);
+                await Decode(movie,37,cameraIds);
                 return await running.WaitAsync(token);
             }
             await Live("start");
@@ -572,8 +615,10 @@ public partial class SaveWindow
                 // A bright source stripe at this inset becomes red or magenta
                 // only after the delayed fixture starts returning actual frames.
                 int[] levels=Enumerable.Range(0,frames).Select(n=>(int)raw[(n*180+155)*320+290]).ToArray();
-                Check(levels[0]>190 && levels.TakeLast(5).All(value=>value<150),
-                    $"F09-08 bottom right camera absent then visible, gray levels {string.Join(",",levels)}");
+                bool firstOnly=cameraWaitPause && wanted==null && expected==42;
+                int before=firstOnly ? frames : (wanted?.TakeWhile(id=>id==42).Count() ?? 0)+1;
+                Check(levels.Take(before).All(value=>value>190) && (firstOnly || levels.TakeLast(5).All(value=>value<150)),
+                    $"F09-08 camera absent for first {before} frames, restored={!firstOnly}, gray levels {string.Join(",",levels)}");
             }
             if (wanted!=null && wanted.Length!=frames) throw new IOException("Frame count mismatch "+frames+" vs "+wanted.Length);
             for (int n=0;n<frames;n++)

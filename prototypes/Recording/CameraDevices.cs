@@ -149,25 +149,44 @@ internal static class CameraDevices
     internal static Dictionary<string, string> ParseDevices(string report)
     {
         var devices = new Dictionary<string, string>(StringComparer.Ordinal);
-        string? label = null;
-        bool unknown = false;
-        foreach (var line in report.Split('\n'))
+        const string failed = "摄像头列表读取失败，请刷新设备后重试。";
+        string? label = null, type = null;
+        bool enumerated = false;
+        foreach (var raw in report.Split('\n'))
         {
-            var name = Regex.Match(line, @"""([^""]+)"" \((video|audio|none)\)");
-            if (name.Success)
+            // FFmpeg exits nonzero for the dummy input even on success. Only
+            // accept evidence from the DirectShow device listing itself.
+            var entry = Regex.Match(raw, @"^\s*\[dshow @ [^\]]+\]\s*(.*?)\s*$");
+            if (!entry.Success) continue;
+            string line = entry.Groups[1].Value;
+            if (line == "Could not enumerate system devices.") throw new IOException(failed);
+            if (line == "Could not enumerate video devices (or none found).")
             {
-                unknown = name.Groups[2].Value == "none";
-                label = name.Groups[2].Value == "audio" ? null : name.Groups[1].Value;
+                enumerated = true;
                 continue;
             }
-            if (label == null) continue;
-            var alt = Regex.Match(line, @"Alternative name ""([^""]+)""");
-            if (!alt.Success) continue;
+            var name = Regex.Match(line, @"^""(.+)"" \((video|audio|none|video, audio)\)$");
+            if (name.Success)
+            {
+                // A truncated list must not mark a still-selected device as
+                // unplugged, even if an earlier entry was complete.
+                if (label != null) throw new IOException(failed);
+                type = name.Groups[2].Value;
+                label = name.Groups[1].Value;
+                continue;
+            }
+            if (line.StartsWith('"')) throw new IOException(failed);
+            if (!line.StartsWith("Alternative name", StringComparison.Ordinal)) continue;
+            var alt = Regex.Match(line, @"^Alternative name ""([^""]+)""$");
+            if (!alt.Success || label == null) throw new IOException(failed);
+            enumerated = true;
             string id = alt.Groups[1].Value;
-            if (IsSelection(id) && (!unknown || id.Contains("860BB310", StringComparison.OrdinalIgnoreCase)))
+            if (type != "audio" && IsSelection(id) &&
+                (type != "none" || id.Contains("860BB310", StringComparison.OrdinalIgnoreCase)))
                 devices.TryAdd(id, label);
             label = null;
         }
+        if (!enumerated || label != null) throw new IOException(failed);
         return devices;
     }
 
@@ -191,11 +210,7 @@ internal static class CameraDevices
             {
                 var read = process.StandardError.ReadToEndAsync(deadline.Token);
                 await process.WaitForExitAsync(deadline.Token);
-                // DirectShow enumeration normally exits nonzero for the
-                // dummy input. A missing report is not an empty device list.
-                string report = await read;
-                if (string.IsNullOrWhiteSpace(report)) throw new IOException(failed);
-                return ParseDevices(report);
+                return ParseDevices(await read);
             }
             finally { if (!process.HasExited) process.Kill(); }
         }

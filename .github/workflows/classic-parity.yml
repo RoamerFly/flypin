@@ -607,6 +607,7 @@ jobs:
           CLOCK_CAMERA_REVOKE: ${{ contains(github.event.head_commit.message, '[camera-revoke]') && '1' || '0' }}
           CLOCK_SMALL_PIP: ${{ contains(github.event.head_commit.message, '[tiny-linux]') && '1' || '0' }}
           CLOCK_CAMERA_DROP: ${{ contains(github.event.head_commit.message, '[camera-interrupt]') && '1' || '0' }}
+          FLYPIN_CAMERA_WAIT_PAUSE: ${{ contains(github.event.head_commit.message, '[camera-wait-pause]') && '1' || '0' }}
           CLOCK_CAMERA: ${{ contains(github.event.head_commit.message, '[clock-camera]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
@@ -3410,6 +3411,7 @@ jobs:
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[camera-open-mac]') }}" == true ]]; then
             export FLYPIN_MAC_CAMERA_AUTH=1
+            if [[ "${{ contains(github.event.head_commit.message, '[camera-wait-pause]') }}" == true ]]; then export FLYPIN_CAMERA_WAIT_PAUSE=1; fi
             camera="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/recorder/FlyPin.Camera"
             test ! -e "$camera"
             xcrun clang -fobjc-arc -mmacosx-version-min=13.0 -DFLYPIN_CAMERA_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics prototypes/Recording/mac_camera.m -o "$camera"

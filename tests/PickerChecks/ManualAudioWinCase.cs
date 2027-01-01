@@ -18,10 +18,13 @@ public partial class SaveWindow
     {
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
-        bool camera=route=="retake-camera";
+        bool waitingCamera=route=="camera-wait-pause";
+        bool camera=waitingCamera || route=="retake-camera";
         bool lost=route=="retake-lost";
-        if (route is not ("resume" or "offline-mute" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-muted" or "retake-camera" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "offline-mute" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-muted" or "retake-camera" or "camera-wait-pause" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE")!=null ||
+            waitingCamera && (Environment.GetEnvironmentVariable("FLYPIN_CAMERA_WAIT_PAUSE")!="1" ||
+                Environment.GetEnvironmentVariable("FLYPIN_TEST_CAMERA_SHAPE")!="wide") ||
             camera && (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA")!="1" ||
                 Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP")!=null) ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
@@ -32,11 +35,11 @@ public partial class SaveWindow
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
             throw new IOException("Requires a manual audio retry or retake route on an isolated Windows diagnostics pattern worker");
         bool mutedRetake=route=="retake-muted";
-        bool replaceTake=camera || mutedRetake || route=="retake-success";
+        bool replaceTake=route=="retake-camera" || mutedRetake || route=="retake-success";
         bool ink=route=="retake-ink";
         bool offlineMute=route=="offline-mute";
         bool resume=offlineMute || ink || route is "resume" or "retake-resume", retake=ink || replaceTake || lost || route is "retake" or "retake-resume";
-        string tag="F09-15 manual pause "+route;
+        string tag=waitingCamera ? "F09-08 camera wait pause" : "F09-15 manual pause "+route;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink || camera || lost ? 25 : 15));
         var token=limit.Token;
         string target=Directory.CreateDirectory(Path.Combine(Root,"manual-"+route)).FullName;
@@ -71,8 +74,10 @@ public partial class SaveWindow
         Press(options.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="start"));
         await Wait(()=>Live() && RecordingToolbar.DropPatternInput!=null,"start pattern");
         var original=Bar()!;
-        TextBlock Warning()=>original.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Text=="摄像头不可用");
-        if (camera) Check(!Warning().IsEffectivelyVisible,tag+" initial camera available");
+        TextBlock Warning()=>original.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingCamera");
+        if (waitingCamera)
+            await Wait(()=>Warning() is { IsEffectivelyVisible:true, Text:"正在连接摄像头" },"waiting for camera");
+        else if (camera) Check(!Warning().IsEffectivelyVisible,tag+" initial camera available");
         if (ink)
         {
             // Drive the recording toolbar and its actual overlay. The pattern
@@ -94,7 +99,9 @@ public partial class SaveWindow
             await Wait(()=>Tool("inkUndo").IsEnabled,"committed pen stroke");
             Press(Tool("ink-"));
         }
-        await Task.Delay(1250,token);
+        await Task.Delay(waitingCamera?750:1250,token);
+        if (waitingCamera) Check(Live() && Warning() is { IsEffectivelyVisible:true, Text:"正在连接摄像头" } &&
+            Warning().Bounds.Width>0,tag+" pause before any camera frame");
         Press(Find("暂停")!);
         await Wait(()=>Find("继续")!=null && Status()?.StartsWith("已暂停")==true,"manual pause");
         string session=Directory.GetDirectories(Path.Combine(Root,"env","temp"),".FlyPin-*").Single();
@@ -147,7 +154,20 @@ public partial class SaveWindow
         };
         try
         {
-            for (int attempt=1;attempt<=(resume || retake ? 1 : 2);attempt++)
+            if (waitingCamera)
+            {
+                RecordingToolbar.RefusePatternResume=null;
+                var warning=Warning();
+                Check(warning.IsEffectivelyVisible && warning.Text=="摄像头未连接" && warning.Bounds.Width>0 &&
+                    ToolTip.GetTip(warning) as string=="请检查摄像头权限和连接。点继续可重试原摄像头。" &&
+                    Find("停止并剪辑")!=null,tag+" paused controller offers retry or edit");
+                Press(Find("继续")!);
+                await Wait(()=>Live() && !warning.IsEffectivelyVisible,"resume with camera");
+                await Task.Delay(1250,token);
+                Check(Bar()==original && Live() && !warning.IsEffectivelyVisible &&
+                    File.GetLastWriteTimeUtc(firstClip)==originalTime,tag+" camera connected in same session");
+            }
+            for (int attempt=1;!waitingCamera && attempt<=(resume || retake ? 1 : 2);attempt++)
             {
                 if (retake)
                 {
@@ -238,13 +258,14 @@ public partial class SaveWindow
                     tag+" only replacement in editor");
                 first=Count(clips[0]);
             }
-            else Check(starts==(retake && !resume ? 1 : 2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
+            else Check(starts==(waitingCamera ? 0 : retake && !resume ? 1 : 2) && clips.Length==(resume || waitingCamera?2:1) && clips[0]==firstClip &&
                 File.ReadAllBytes(firstClip).SequenceEqual(before) && !File.Exists(movie),
                 $"{tag} original clip in editor, {total} total frames across {clips.Length} clips");
             await editor.Export(movie).WaitAsync(token);
             await running.WaitAsync(token);
             Check(lastRecording==movie && editor.LastExport==movie && File.Exists(movie) &&
                 !Directory.Exists(session) && RecordingToolbar.DropPatternInput==null,tag+" exported and closed");
+            if (waitingCamera) await CheckWaitingCamera(movie,first,total,token);
             if (ink) await CheckRetakeInk(movie,inkFrame,first,total,token);
             if (resume || mutedRetake) await CheckManualResumeTones(movie,first,total,token,mutedRetake);
             else await CheckLossMedia(movie,tag,first,total,token);
@@ -255,6 +276,33 @@ public partial class SaveWindow
             if (camera) Environment.SetEnvironmentVariable("FLYPIN_CAMERA_DROP",null);
             RecordingToolbar.RefusePatternResume=null;
         }
+    }
+
+    private static async Task CheckWaitingCamera(string movie,int cut,int total,CancellationToken token)
+    {
+        // The pattern worker records a green desktop and a red 16:9 camera.
+        // Sample inside the bottom-right picture and just outside its box.
+        string rgb=movie+".rgb";
+        var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"))
+        {
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,
+            ArgumentList={"-nostdin","-n","-v","error","-protocol_whitelist","file","-i",movie,
+                "-map","0:v:0","-an","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo",rgb}
+        };
+        info.Environment.Remove("FFREPORT");
+        if (!await FlyPin.Core.VideoExport.Encode(info,token)) throw new IOException("Cannot decode waiting camera");
+        var data=await File.ReadAllBytesAsync(rgb,token);
+        File.Delete(rgb);
+        if (data.Length!=total*320*160*3 || total-cut<6) throw new IOException("Unexpected camera resume length");
+        for (int frame=0;frame<total;frame++)
+            foreach (int x in new[]{220,280})
+            {
+                int i=((frame*160+140)*320+x)*3;
+                bool red=frame>=cut && x==280;
+                if (Math.Abs(data[i]-(red?255:0))>18 || Math.Abs(data[i+1]-(red?0:128))>18 || data[i+2]>18)
+                    throw new IOException($"Unexpected camera at frame {frame}, x={x}: {data[i]}/{data[i+1]}/{data[i+2]}");
+            }
+        Check(true,$"F09-08 {cut} frames without camera, {total-cut} resumed frames with camera at bottom right");
     }
 
     private static async Task CheckRetakeInk(string movie,int from,int cut,int total,CancellationToken token)
