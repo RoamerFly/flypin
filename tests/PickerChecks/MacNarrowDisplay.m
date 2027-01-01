@@ -1,0 +1,93 @@
+// Test helper only. The ephemeral display is held for one hosted test.
+// No change to permanent display configuration or to an existing monitor.
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <unistd.h>
+
+@interface FPDescriptor : NSObject
+@property(nonatomic, strong) dispatch_queue_t queue;
+@property(nonatomic, copy) NSString *name;
+@property(nonatomic) unsigned int vendorID, productID, serialNum;
+@property(nonatomic) unsigned int maxPixelsWide, maxPixelsHigh;
+@property(nonatomic) CGSize sizeInMillimeters;
+@end
+@interface FPMode : NSObject
+- (instancetype)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)rate;
+@end
+@interface FPSettings : NSObject
+@property(nonatomic, copy) NSArray *modes;
+@property(nonatomic) unsigned int hiDPI;
+@end
+@interface FPDisplay : NSObject
+- (instancetype)initWithDescriptor:(FPDescriptor *)descriptor;
+- (BOOL)applySettings:(FPSettings *)settings;
+@property(nonatomic, readonly) CGDirectDisplayID displayID;
+@end
+
+static int fail(NSString *reason) {
+    fprintf(stderr,"::error title=Mac native narrow::%s\n",reason.UTF8String);
+    return 1;
+}
+
+int main(void) {
+    @autoreleasepool {
+        NSDictionary *env=NSProcessInfo.processInfo.environment;
+        if (![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
+            ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
+            ![env[@"MAC_CASES"] isEqual:@"capture-mac-bar-narrow"] ||
+            ![env[@"GITHUB_WORKSPACE"] isEqual:NSFileManager.defaultManager.currentDirectoryPath] ||
+            getuid()==0) return 2;
+        [NSApplication sharedApplication];
+        uint32_t initial=0;
+        CGDirectDisplayID main=CGMainDisplayID();
+        CGRect old=CGDisplayBounds(main);
+        if (CGGetActiveDisplayList(0,NULL,&initial)!=kCGErrorSuccess || initial!=1 ||
+            !CGPreflightScreenCaptureAccess() || !CGPreflightPostEventAccess())
+            return fail(@"Expected an isolated single desktop with existing capture and input access");
+        @try {
+            Class descriptor=NSClassFromString(@"CGVirtualDisplayDescriptor");
+            Class mode=NSClassFromString(@"CGVirtualDisplayMode");
+            Class settings=NSClassFromString(@"CGVirtualDisplaySettings");
+            Class display=NSClassFromString(@"CGVirtualDisplay");
+            if (!descriptor || !mode || !settings || !display) return fail(@"Virtual display API unavailable");
+            FPDescriptor *d=[descriptor new];
+            d.queue=dispatch_get_main_queue();
+            d.name=@"FlyPin CI Portrait";
+            d.vendorID=0x4650;
+            d.productID=340;
+            d.serialNum=340;
+            d.maxPixelsWide=390;
+            d.maxPixelsHigh=840;
+            d.sizeInMillimeters=CGSizeMake(102,220);
+            FPDisplay * __attribute__((objc_precise_lifetime)) screen=[(FPDisplay *)[display alloc] initWithDescriptor:d];
+            FPSettings *s=[settings new];
+            s.hiDPI=0;
+            s.modes=@[[(FPMode *)[mode alloc] initWithWidth:390 height:840 refreshRate:60.0]];
+            if (!screen || ![screen applySettings:s]) return fail(@"WindowServer rejected portrait display");
+            CGDirectDisplayID sid=screen.displayID;
+            for(int i=0;i<50;i++) {
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+                if (CGDisplayIsActive(sid) && NSScreen.screens.count==2 && i>12) break;
+            }
+            CGRect rect=CGDisplayBounds(sid);
+            printf("::notice title=WindowServer::main=%s, test=%s, active=%d, mirror=%d\n",
+                   NSStringFromRect(old).UTF8String,NSStringFromRect(rect).UTF8String,
+                   CGDisplayIsActive(sid),CGDisplayIsInMirrorSet(sid));
+            fflush(stdout);
+            if(main!=CGMainDisplayID() || !CGRectEqualToRect(old,CGDisplayBounds(main)) ||
+               !CGDisplayIsActive(sid) || CGDisplayIsInMirrorSet(sid) || CGRectIntersectsRect(old,rect) ||
+               rect.size.width!=390 || rect.size.height!=840 || NSScreen.screens.count!=2)
+                return fail(@"No separate 390x840 display");
+            NSTask *child=[NSTask new];
+            child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];
+            child.arguments=@[@"python3",@"tests/PickerChecks/classic_native.py",env[@"RID"],env[@"MAC_CASES"]];
+            NSMutableDictionary *childEnv=env.mutableCopy;
+            childEnv[@"FLYPIN_NATIVE_PORTRAIT"]=@"1";
+            child.environment=childEnv;
+            NSError *error=nil;
+            if(![child launchAndReturnError:&error]) return fail(error.localizedDescription);
+            while(child.running) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            return child.terminationStatus;
+        } @catch(NSException *exception) { return fail(exception.reason); }
+    }
+}

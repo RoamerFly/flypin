@@ -1350,7 +1350,8 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full' }
+          - { rid: osx-arm64, runner: macos-15, package: false, mac: 'capture-mac-bar-narrow' }
+          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -1524,12 +1525,19 @@ jobs:
             fi
           fi
       - name: Check outstanding Mac interactions
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         if: always() && !cancelled() && runner.os == 'macOS' && matrix.mac
         run: |
           # Check the actual execution architecture before accepting UI results.
           [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
-          python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+          if [[ "$MAC_CASES" == capture-mac-bar-narrow ]]; then
+            xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/narrow"
+            "$RUNNER_TEMP/narrow"
+          else
+            python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+          fi
       - name: Check sharing ends and unsaved lesson in a disposable browser
         timeout-minutes: 4
         if: always() && !cancelled() && (matrix.lesson || matrix.lesson_wayland)

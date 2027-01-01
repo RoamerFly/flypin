@@ -20,6 +20,10 @@ public partial class SaveWindow
         string mode=Env("FLYPIN_MAC_BAR") ?? "";
         bool full=mode=="full", narrow=mode=="narrow", compact=full || narrow;
         var rid=ProfileTestDesktop.RequireProfileDesktop();
+        bool portrait=narrow && Env("FLYPIN_NATIVE_PORTRAIT")=="1";
+        var native=MacPointer.ActiveDisplays();
+        var monitor=Screens.All.SingleOrDefault(m=>portrait
+            ? m.Bounds.Width==390 && m.Bounds.Height==840 : m.Bounds.Position==default);
         if (!OperatingSystem.IsMacOS() || mode is not ("normal" or "full" or "narrow") || rid!=Env("RID") ||
             Path.GetFileName(Root)!="capture-mac-bar-"+mode ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
@@ -28,8 +32,9 @@ public partial class SaveWindow
             registered.Count!=0 || testRecordingPause!=null || recordingPause!=null || TestRecordDialog ||
             !RecordingToolbar.Available || RecordingHost.Fixture || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() || !MacPointer.MacPauseAllowed() ||
-            Screens.All is not [var monitor] || MacPointer.ActiveDisplays() is not [var screen] ||
-            monitor.Bounds!=screen || screen.Position!=default || monitor.Scaling is not (1 or 2))
+            monitor==null || Screens.All.Count!=(portrait?2:1) || native.Length!=Screens.All.Count ||
+            !native.Contains(monitor.Bounds) || monitor.Scaling is not (1 or 2) ||
+            portrait && (monitor.WorkingArea.Width>=446 || monitor.Bounds.Position==default))
             throw new IOException("Isolated Mac recording desktop required");
         // Require the preflight-only ScreenCaptureKit child and virtual mic
         // built by mac_pause_audio.py. No test on the user's installed app.
@@ -41,6 +46,7 @@ public partial class SaveWindow
             if (input.LinkTarget!=null || Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(input.FullName)))!=hashes[index])
                 throw new IOException("Expected the staged native "+file);
         }
+        var screen=monitor.Bounds;
         int scale=(int)monitor.Scaling;
         var work=monitor.WorkingArea;
         bool simulated=narrow && work.Width>=446;
@@ -58,7 +64,7 @@ public partial class SaveWindow
         }
         var area=full ? screen : narrow ? new PixelRect(work.X+(work.Width-260)/2,work.Bottom-240,260,128)
             : new PixelRect(work.X+52,work.Y+65,320,128);
-        var pixels=new PixelRect(area.X*scale,area.Y*scale,area.Width*scale,area.Height*scale);
+        var pixels=new PixelRect((area.X-screen.X)*scale,(area.Y-screen.Y)*scale,area.Width*scale,area.Height*scale);
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
         var layout=RecordingToolbar.Layout(screen,size,pixels,1);
         if ((!full && !work.Contains(area)) || layout.Actual!=area || !narrow && (layout.Placement==null)!=full ||
@@ -80,7 +86,7 @@ public partial class SaveWindow
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
             .FirstOrDefault(t=>t.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
         bool OwnsSource()=>page.IsVisible && page.PointToScreen(default)==area.Position &&
-            PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area);
+            PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area,portrait);
         string InkState()
         {
             if (!full || inkOpened==null) return "";
@@ -192,7 +198,7 @@ public partial class SaveWindow
                 var inset=new PixelRect(client.X+8,client.Y+8,client.Width-16,client.Height-16);
                 Check(frameBox is { } actual && work.Contains(actual) && work.Contains(client) &&
                     client.Width==work.Width && client.Height==(int)Math.Floor(work.Width/455d*406) &&
-                    MacPointer.MacPauseOwns(dialog,inset) &&
+                    MacPointer.MacPauseOwns(dialog,inset,portrait) &&
                     new[]{Field<Button>("start"),Field<Button>("cancel")}.All(b=>Accessible(dialog,b)),
                     $"{label} options native={frameBox} client={client} in {work}, start and cancel");
             }
@@ -218,7 +224,7 @@ public partial class SaveWindow
                 var inside=new PixelRect(box.X+8,box.Y+8,box.Width-16,box.Height-16);
                 var expected=narrow ? new PixelSize(work.Width,(int)Math.Floor(work.Width/446d*192)) : new PixelSize(446,192);
                 Check(visible.IsVisible && visible.Topmost && screen.Contains(box) && box.Size==expected &&
-                    (compact || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside) &&
+                    (compact || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside,portrait) &&
                     (!narrow || work.Contains(box) && MacPointer.MacBarWindowBox(visible)==box && box.Intersects(area) &&
                         new[]{"继续","重录","停止并剪辑","画笔","箭头","操作桌面"}.All(name=>
                             ButtonFor(name) is { } b && Accessible(visible,b))) &&
@@ -313,7 +319,7 @@ public partial class SaveWindow
                         : new PixelRect(screen.Width/2-8,screen.Height/2-8,16,16);
                     await Until(()=>Visible<RecordingInkBoard>() is { IsHitTestVisible:true } board &&
                         board.PointToScreen(default)==area.Position && PixelSize.FromSize(board.ClientSize,1)==area.Size &&
-                        MacPointer.MacPauseOwns(board,sample),"native drawing layer");
+                        MacPointer.MacPauseOwns(board,sample,portrait),"native drawing layer");
                     Geometry("继续");
                     Check(Visible<RecordingInkBoard>()?.MacRecordingArea==area,label+" full-size layer"+InkState());
                     if (narrow) await ClickTool("箭头");
