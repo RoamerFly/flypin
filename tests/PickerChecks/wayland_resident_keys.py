@@ -9,8 +9,9 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
     gi.require_version("Atspi","2.0")
     from gi.repository import Atspi,GLib
     home=Path.home()
-    assert name in ("resident-keys","resident-fresh") and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
-    fresh=name=="resident-fresh"
+    assert name in ("resident-keys","resident-fresh","resident-rebind") and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
+    rebind=name=="resident-rebind"
+    fresh=name!="resident-keys"
     assert home.parent==Path(os.environ["RUNNER_TEMP"]) and Path.cwd()==home/"FlyPin"
     assert Path(os.environ["XDG_DATA_HOME"])==home/"data" and os.environ["GSETTINGS_BACKEND"]=="memory"
     desktop=home/"data/applications/flypin.desktop"
@@ -115,46 +116,47 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         assert "member=BindShortcuts" in log.read_text(errors="replace")
         settle(.6)
         wait(origin.is_active,"foreground after grant")
-        events.clear()
-        key("F1")
-        settle(2)
-        trace=log.read_text(errors="replace")
-        activations=trace.count("interface=org.freedesktop.portal.GlobalShortcuts; member=Activated")
-        captures=trace.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")
-        snap("activated")
-        if captures==1 and "picker" not in states()[-1]:
-            # Interactive screenshot consent belongs to GNOME. Complete it
-            # before changing any tray option. It can retain GTK focus.
-            key("Return")
-            settle(1.7)
-            snap("approved")
-        note(("F1",activations,captures,events,states()[-5:]))
-        if not origin.is_active() or states()[-1]!="-": key("Escape")
-        settle(.8)
-        if "412x" in states()[-1]:
-            # Screenshot error dialog may have a 1x1 owner in front on Mutter.
-            import wayland_gnome_input as shell
-            shell.drive("mousemove",795,490,"click",1)
-            settle(.35)
-            key("Return")
-        wait(lambda:states()[-1]=="-" and origin.is_active(),"capture finished",5)
-        click(label)
-        wait(disabled,"tray release")
-        settle(1)
-        if not origin.is_active():
-            import wayland_gnome_input as shell
-            shell.drive("mousemove",130,200,"click",1)
-        wait(origin.is_active,"GTK refocus")
-        events.clear()
-        key("F1")
-        assert events==["F1"],events
-        assert activations==captures==1,"one native F1 must yield a single portal request"
-        assert any("picker" in s for s in states()),"no actual selection surface"
-        assert not (data/"wayland-shortcuts-on-start").exists()
-        if fresh:
-            assert not any("workbench" in s or "save" in s for s in states())
-            assert not (data/"settings.xml").exists() and not (data/"shortcuts.json").exists()
-            note("F10-01 clean start, GTK pixels and focus intact, one SNI, one actual F1 frame, picker without workbench, disable returns F1")
+        if not rebind:
+            events.clear()
+            key("F1")
+            settle(2)
+            trace=log.read_text(errors="replace")
+            activations=trace.count("interface=org.freedesktop.portal.GlobalShortcuts; member=Activated")
+            captures=trace.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")
+            snap("activated")
+            if captures==1 and "picker" not in states()[-1]:
+                # Interactive screenshot consent belongs to GNOME. Complete it
+                # before changing any tray option. It can retain GTK focus.
+                key("Return")
+                settle(1.7)
+                snap("approved")
+            note(("F1",activations,captures,events,states()[-5:]))
+            if not origin.is_active() or states()[-1]!="-": key("Escape")
+            settle(.8)
+            wait(lambda:states()[-1]=="-" and origin.is_active(),"capture finished",5)
+            click(label)
+            wait(disabled,"tray release")
+            settle(1)
+            if not origin.is_active():
+                import wayland_gnome_input as shell
+                shell.drive("mousemove",130,200,"click",1)
+            wait(origin.is_active,"GTK refocus")
+            events.clear()
+            key("F1")
+            assert events==["F1"],events
+            assert activations==captures==1,"one native F1 must yield a single portal request"
+            assert any("picker" in s for s in states()),"no actual selection surface"
+            assert not (data/"wayland-shortcuts-on-start").exists()
+            if fresh:
+                assert not any("workbench" in s or "save" in s for s in states())
+                assert not (data/"settings.xml").exists() and not (data/"shortcuts.json").exists()
+                note("F10-01 clean start, GTK pixels and focus intact, one SNI, one actual F1 frame, picker without workbench, disable returns F1")
+            else:
+                assert (data/"settings.xml").read_bytes()==legacy
+        else:
+            click(label)
+            wait(disabled,"release before rebind")
+            settle(.7)
             click("重新注册快捷键")
             settle(4)
             snap("rebind")
@@ -170,23 +172,27 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             again=log.read_text(errors="replace")
             for interface,method in (("GlobalShortcuts","CreateSession"),("GlobalShortcuts","BindShortcuts"),
                                     ("GlobalShortcuts","Activated"),("Screenshot","Screenshot")):
-                assert again.count(f"interface=org.freedesktop.portal.{interface}; member={method}")==2,method
+                assert again.count(f"interface=org.freedesktop.portal.{interface}; member={method}")==(1 if method in ("Activated","Screenshot") else 2),method
             assert not events and "interface=org.freedesktop.portal.Session; member=Close" in again
             key("Escape")
-            settle(1)
-            if "412x" in states()[-1]:
-                import wayland_gnome_input as shell
-                shell.drive("mousemove",795,490,"click",1)
-                settle(.35)
-                key("Return")
-            wait(lambda:states()[-1]=="-" and origin.is_active(),"end second request",5)
+            wait(lambda:"uint32 2" in log.read_text(errors="replace").split("member=Screenshot")[-1],
+                 "no GNOME error response",6)
+            wait(lambda:states()[-1].startswith("unexpected*:412x"),"active screenshot warning",5)
+            settle(.7)
+            snap("warning")
+            assert states()[-1].startswith("unexpected*:412x") and not origin.is_active(),states()
+            assert not any("1x1" in s or "," in s or "picker" in s or "workbench" in s for s in states()),states()
+            key("Escape")
+            wait(lambda:states()[-1]=="-" and origin.is_active(),"warning dismissed and focus returned",5)
+            key("F6")
+            assert events==["F6"],events
             assert not (data/"wayland-shortcuts-on-start").exists()
-        else:
-            assert (data/"settings.xml").read_bytes()==legacy
+            note(("one Escape closed active warning, no 1x1 owner, GTK F6",states()[-5:]))
         click("退出 FlyPin")
         wait(lambda:app.poll() is not None,"resident exit")
         assert app.returncode==0 and len(registrations)==1
-        if fresh: return "clean no-args startup, actual GNOME grant, one picker, F1 released then re-registered, one new F1 request, cancelled"
+        if rebind: return "GNOME re-registered all bindings, one F1, native Esc returned 2, warning closed by Esc, GTK refocused"
+        if fresh: return "clean no-args startup, actual GNOME grant, one picker, F1 released to GTK"
         note("tray release returned F1 to GTK, legacy unchanged")
         return "legacy cold start, installed GNOME GlobalShortcuts grant via SNI, one F1 capture, disable returns F1 to GTK, XML unchanged"
     finally:
@@ -200,5 +206,5 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         failures=[s for s in (out/"seat.log").read_text(errors="replace").splitlines()
                   if "portal" in s.lower() or "shortcut" in s.lower()]
         important=[s for s in failures if "shortcut" in s.lower() or "portal-gnome" in s or "failed" in s.lower()]
-        if not any("picker" in s for s in states()):
+        if not rebind and not any("picker" in s for s in states()):
             note(" / ".join((important or failures)[-8:])[-660:])

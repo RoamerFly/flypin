@@ -280,9 +280,9 @@ public partial class SaveWindow
             !closed && !capturing && !IsVisible && CaptureDialog == null) ActivateEditor(false);
     }
 
-    internal async void ShowDesktopError(string message) => await ShowDesktopNotice(message,"截图");
+    internal async void ShowDesktopError(string message) => await ShowDesktopNotice(message,"截图",captureError:true);
 
-    private async Task ShowDesktopNotice(string message, string title, bool repeat = false)
+    private async Task ShowDesktopNotice(string message, string title, bool repeat = false, bool captureError = false)
     {
         if (closed) return;
         Report(message);
@@ -293,7 +293,9 @@ public partial class SaveWindow
         ok.IsDefault = true;
         dialog.Content = new StackPanel { Margin = new Thickness(18), Spacing = 18,
             Children = { ClassicText(message), ok } };
-        bool standalone = repeat && WaylandTrayDialog;
+        // A hidden Wayland workbench has no mapped parent. Creating a 1x1
+        // owner after a portal failure can take focus from this error dialog.
+        bool standalone = (repeat || captureError) && WaylandTrayDialog;
         if (!standalone) dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(); };
         if (repeat) launchNotice = (dialog, new(TaskCreationOptions.RunContinuationsAsynchronously));
         try

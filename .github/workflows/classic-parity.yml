@@ -1124,7 +1124,7 @@ jobs:
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets" >compile.log 2>&1 || { echo "::error title=GNOME compile::$(tail -n 7 compile.log | tr '\n' ' ')"; exit 1; }
           echo "::notice title=GNOME build::compiled"
           export FLYPIN_FOCUS_COMPOSITOR=gnome
-          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" resident-fresh
+          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" resident-rebind
       - uses: actions/upload-artifact@v6
         if: always()
         with:
