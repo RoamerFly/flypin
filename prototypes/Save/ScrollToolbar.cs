@@ -272,7 +272,15 @@ internal static class ScrollToolbar
                     var end=auto.PointToScreen(new Point(auto.Bounds.Width,auto.Bounds.Height));
                     startButton=new PixelRect(origin.X,origin.Y,end.X-origin.X,end.Y-origin.Y);
                 }
-                driver = new ScrollDriver(area, desktop, region, cast, horizontal, direction, capture.Token,virtualWheel?.Invoke())
+                IScrollWheel? target=virtualWheel?.Invoke();
+                if (OperatingSystem.IsMacOS() && cast==null && virtualWheel==null)
+                {
+                    // Bind while the user enables scrolling, before the next
+                    // capture can yield to a different foreground window.
+                    try { target=new MacScrollWheel(ScrollDriver.Center(area,desktop,region)); }
+                    catch (IOException ex) { StopAuto(ex.Message); return; }
+                }
+                driver = new ScrollDriver(area, desktop, region, cast, horizontal, direction, capture.Token,target)
                     { X11StartButton=startButton };
                 take = false;
                 next.IsEnabled = false;
