@@ -110,7 +110,14 @@ def run_cases():
                 env["FLYPIN_WAYLAND_OBSERVE"] = "1"
             if name=="resident-keys":
                 env.pop("NO_AT_BRIDGE",None)
-                env.update(GSETTINGS_BACKEND="memory",GTK_A11Y="atspi")
+                # GNOME itself can activate the portal during session startup,
+                # before the GTK test window exists. Set its D-Bus environment
+                # and desktop backend preference before starting the private bus.
+                env.update(GSETTINGS_BACKEND="memory",GTK_A11Y="atspi",XDG_CURRENT_DESKTOP="GNOME",
+                           XDG_SESSION_DESKTOP="gnome",DESKTOP_SESSION="gnome",WAYLAND_DISPLAY="flypin-test")
+                config=home/"config/xdg-desktop-portal"
+                config.mkdir(parents=True)
+                (config/"portals.conf").write_text("[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.GlobalShortcuts=gnome\n")
             if name in QUESTION_SCENARIOS:
                 env["FLYPIN_WAYLAND_QUESTION"] = "1"
                 env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
@@ -244,6 +251,9 @@ def seat(name, out):
     backend = compositor_for(name)
     if backend=="gnome":
         import wayland_gnome_input as gnome
+        if name=="resident-keys":
+            host.pop("WAYLAND_DISPLAY")
+            os.environ.pop("WAYLAND_DISPLAY")
         env = gnome.profile(host,out,resident=name in RESIDENT_SCENARIOS)
         command = ["gnome-shell","--headless","--virtual-monitor=1600x1000@60"]
         options = sp.check_output(["gnome-shell","--help-all"],env=env,text=True,timeout=4)

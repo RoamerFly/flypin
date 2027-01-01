@@ -82,7 +82,13 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
     try:
         desc=sp.check_output(["gdbus","introspect","--session","--dest",portal,"--object-path",root],timeout=24,text=True)
         (out/"interfaces.txt").write_text(desc)
-        note((Path(f"/proc/{pid(portal)}/exe").resolve().name,"GlobalShortcuts" in desc,"host.portal.Registry" in desc))
+        options=Path("/usr/share/xdg-desktop-portal/portals/gnome.portal").read_text()
+        note(("GNOME manifest", "GlobalShortcuts" in options, "frontend", "GlobalShortcuts" in desc,
+              "Registry", "host.portal.Registry" in desc, Path(f"/proc/{pid(portal)}/exe").resolve().name))
+        if "org.freedesktop.portal.GlobalShortcuts" not in desc:
+            backend=sp.run(["gdbus","introspect","--session","--dest","org.freedesktop.impl.portal.desktop.gnome",
+                            "--object-path",root],capture_output=True,text=True,timeout=15)
+            note(("gnome backend",backend.returncode, "GlobalShortcuts" in backend.stdout,backend.stderr[:200]))
         assert "org.freedesktop.portal.GlobalShortcuts" in desc,"No GlobalShortcuts portal"
         settle(.5)
         before=snap("before").crop((120,198,1470,902))
@@ -122,8 +128,8 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
                 proc.terminate()
                 proc.wait(timeout=5)
         trace=log.read_text(errors="replace")
-        note([line.strip() for line in trace.splitlines() if "member=" in line or "string " in line][:20])
-        note(trace[-690:])
+        if "method call" in trace: note(trace[-690:])
         failures=[s for s in (out/"seat.log").read_text(errors="replace").splitlines()
                   if "portal" in s.lower() or "shortcut" in s.lower()]
-        note(" / ".join(failures[-8:])[-660:])
+        important=[s for s in failures if "shortcut" in s.lower() or "portal-gnome" in s or "failed" in s.lower()]
+        note(" / ".join((important or failures)[-8:])[-660:])
