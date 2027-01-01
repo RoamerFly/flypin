@@ -80,6 +80,11 @@ public partial class SaveWindow
             : new PixelRect(work.X+52,work.Y+65,320,128);
         var pixels=new PixelRect((area.X-screen.X)*scale,(area.Y-screen.Y)*scale,area.Width*scale,area.Height*scale);
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
+        bool scope=Env("FLYPIN_MAC_BAR_SCOPE")=="1";
+        var control=new PixelRect(screen.Width/2-223,screen.Height/2-96,446,192);
+        if (scope && (!full || screen.Position!=default || scale!=1 || screen.Width%2!=0 ||
+            screen.Height%2!=0 || !work.Contains(new PixelRect(control.X-16,control.Y-16,478,224))))
+            throw new IOException("Expected one unscaled full screen with room for the test controller");
         var layout=RecordingToolbar.Layout(screen,size,pixels,1);
         if ((!full && !wholeSide && !work.Contains(area)) || layout.Actual!=area || !narrow && (layout.Placement==null)!=full ||
             (pixels.Width&1)!=0 || (pixels.Height&1)!=0)
@@ -93,8 +98,16 @@ public partial class SaveWindow
             Width=area.Width,Height=area.Height,CanResize=false,Background=Brushes.Blue };
         Window? bar=null;
         string? inkOpened=null;
+        int positives=0;
+        var presence=new List<(int Segment,long Time,bool Visible)>();
+        nint controlNumber=0;
         using var observer=Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
             if (w.Title==(quickLoss?"FlyPin · 快速 MP4":"FlyPin · 录屏")) bar??=w;
+            if (scope && w==bar)
+            {
+                w.Position=control.Position;
+                controlNumber=MacPointer.MacBarIdentity(w);
+            }
             if (full && w is RecordingInkBoard) inkOpened=$"{w.Position}/{w.ClientSize}";
         },RoutingStrategies.Direct,true);
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
@@ -131,6 +144,8 @@ public partial class SaveWindow
             long begin=Now();
             bool found=MacPointer.MacBarCoverage(page,screen,out _,surfaces)=="found";
             timeline.Add(new(segment,begin,Now(),found,MacPointer.InkCursor(),surfaces));
+            if (scope && controlNumber>0)
+                presence.Add((segment,Now(),MacPointer.MacBarOnScreen(controlNumber)));
         }
         layerTimer.Tick+=(_,_)=>Snapshot();
         var baseline=new HashSet<PixelRect>();
@@ -412,10 +427,21 @@ public partial class SaveWindow
                 if (compact)
                 {
                     await Until(()=>!bar!.IsVisible && recordingPause!=null,"hidden with F8");
-                    if (full) MacPointer.MacBarBackdrop(page,screen,true);
+                    if (scope)
+                    {
+                        // No raised cover over the bar in this probe. Leave menu and Dock untouched.
+                        MacPointer.MacBarBackdrop(page,screen,false);
+                        page.Activate();
+                        if (controlNumber<=0) controlNumber=MacPointer.MacBarIdentity(bar!);
+                        if (controlNumber<=0 || !MacPointer.MacBarNormalSource(page))
+                            throw new IOException("Missing controller ID or elevated background");
+                        Snapshot();
+                    }
+                    else if (full) MacPointer.MacBarBackdrop(page,screen,true);
                     else page.Activate(); // The test's own source is the only allowed key target.
                 }
-                await Until(()=>State().StartsWith("录制中") && OwnsSource() &&
+                await Until(()=>State().StartsWith("录制中") &&
+                    (scope ? MacPointer.MacPauseOwns(page,control) : OwnsSource()) &&
                     (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor(quickLoss?"停止并保存":"暂停")!=null),
                     "recording "+pass);
                 if (full || wholeSide)
@@ -431,7 +457,8 @@ public partial class SaveWindow
                 else await Task.Delay(1150,token);
                 if (compact)
                 {
-                    if (bar!.IsVisible || recordingPause==null || !OwnsSource()) throw new IOException("F8 route changed");
+                    if (bar!.IsVisible || recordingPause==null ||
+                        !(scope ? MacPointer.MacPauseOwns(page,control) : OwnsSource())) throw new IOException("F8 route changed");
                     Trace("F8 "+pass);
                     if (full) { Snapshot(); stops[pass]=Now(); }
                     MacPointer.MacBarF8(page);
@@ -525,6 +552,36 @@ public partial class SaveWindow
                 }
                 await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
                 await Task.Delay(190,token);
+                if (scope)
+                {
+                    if (bar!.Position!=control.Position) bar.Position=control.Position;
+                    await Until(()=>bar.IsActive && MacPointer.MacBarWindowBox(bar)==control,"centered paused controller");
+                    await Task.Delay(240,token);
+                    Geometry("继续");
+                    controlNumber=MacPointer.MacBarIdentity(bar!);
+                    if (!MacPointer.MacBarOnScreen(controlNumber) || !MacPointer.MacBarNormalSource(page))
+                        throw new IOException("Visible native controller over normal source required");
+                    using var positive=await DesktopCapture.Grab(control,true,token) ??
+                        throw new IOException("Missing paused controller positive");
+                    int changed=0;
+                    if (positive.Width!=control.Width || positive.Height!=control.Height)
+                        throw new IOException("Positive controller bounds changed");
+                    for (int y=0;y<control.Height;y++)
+                    for (int x=0;x<control.Width;x++)
+                    {
+                        var c=positive.GetPixel(x,y);
+                        if (c.Red>12 || Math.Abs(c.Blue-(pass==0?255:0))>12 ||
+                            Math.Abs(c.Green-(pass==0?0:255))>12) changed++;
+                    }
+                    Check(changed>control.Width*control.Height/2 && MacPointer.MacBarOnScreen(controlNumber),
+                        $"F09-09 positive {pass} live controller id={controlNumber} box={control} changed={changed}");
+                    Console.WriteLine($"::notice title=Mac F09-09 positive::pass={pass} id={controlNumber} box={control} changed={changed} sourceLevel=0");
+                    positives++;
+                    if (pass==1) break;
+                    page.Background=Brushes.Lime;
+                    await Task.Delay(380,token);
+                    continue;
+                }
                 Geometry("继续");
                 if (pass==1) break;
                 if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
@@ -564,6 +621,13 @@ public partial class SaveWindow
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
             try
             {
+                if (scope)
+                {
+                    if (positives!=2 || !bars.SetEquals([control]))
+                        throw new IOException("Both positive controls required");
+                    await DescribeMacBarError(movie,pixels,scale,bars,[],timeline,stops,token,presence);
+                    return;
+                }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
                 if (withMic) await VerifyMicTrack();
                 else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
@@ -595,7 +659,8 @@ public partial class SaveWindow
     private sealed record BarDelta(int Segment,int Number,int Count,int Peak,PixelRect Box,string Rgb);
 
     private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
-        HashSet<PixelRect> bars,HashSet<PixelRect> system,List<BarSnapshot> timeline,long[] stops,CancellationToken token)
+        HashSet<PixelRect> bars,HashSet<PixelRect> system,List<BarSnapshot> timeline,long[] stops,CancellationToken token,
+        List<(int Segment,long Time,bool Visible)>? presence=null)
     {
         using var decoder=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")){
             UseShellExecute=false,RedirectStandardOutput=true,
@@ -607,7 +672,9 @@ public partial class SaveWindow
             var stream=decoder.StandardOutput.BaseStream;
             int total=0,affected=0,first=0,last=0,minX=pixels.Width,minY=pixels.Height,maxX=-1,maxY=-1;
             int blue=0,green=0,peak=0,otherPeak=0;
-            int pre=0,post=0,barPeak=0;
+            int pre=0,post=0,barPeak=0,haloPeak=0;
+            bool scope=presence!=null;
+            var roi=scope?bars.Single():default;
             bool reversed=false;
             long bad=0,outside=0;
             var deltas=new List<BarDelta>();
@@ -615,7 +682,8 @@ public partial class SaveWindow
             while (await stream.ReadAsync(frame.AsMemory(0,1),token)>0)
             {
                 await stream.ReadExactlyAsync(frame.AsMemory(1),token);
-                bool after=frame[1]>frame[2];
+                int phasePixel=scope ? 3*((pixels.Height/4)*pixels.Width+pixels.Width/2) : 0;
+                bool after=frame[phasePixel+1]>frame[phasePixel+2];
                 if (after) post++;
                 else { pre++; if (post>0) reversed=true; }
                 total++;
@@ -633,6 +701,8 @@ public partial class SaveWindow
                 for (int x=0;x<pixels.Width;x++,i+=3)
                 {
                     int error=Math.Max(frame[i],Math.Max(after?255-frame[i+1]:frame[i+1],after?frame[i+2]:255-frame[i+2]));
+                    if (scope && x>=roi.X-16 && x<roi.Right+16 && y>=roi.Y-16 && y<roi.Bottom+16 &&
+                        (x<roi.X || x>=roi.Right || y<roi.Y || y>=roi.Bottom)) haloPeak=Math.Max(haloPeak,error);
                     bool corner=x>=pixels.Width-64*scale && y<48*scale;
                     if (!corner) otherPeak=Math.Max(otherPeak,error);
                     if (error<=12) continue;
@@ -664,13 +734,41 @@ public partial class SaveWindow
             Console.WriteLine($"::notice title=Mac F09-09 strict RGB::threshold=12 affected={affected}/{total} "+
                 $"blue={blue} green={green} first={first} last={last} pixels={bad} bounds={minX},{minY}..{maxX},{maxY} "+
                 $"peak={peak} rgb={color} outside top-right 64x48pt={outside} otherPeak={otherPeak}");
-            var mismatch=new PixelRect(minX,minY,maxX-minX+1,maxY-minY+1);
+            var mismatch=bad==0 ? default : new PixelRect(minX,minY,maxX-minX+1,maxY-minY+1);
             var matched=system.Select(r=>new PixelRect(r.X*scale,r.Y*scale,r.Width*scale,r.Height*scale))
                 .Where(r=>r.Contains(mismatch)).ToArray();
             if (bars.Count==0)
             {
                 Console.WriteLine($"::notice title=Mac F09-09 second screen::frames={pre}+{post} ordered={!reversed} "+
                     $"mismatch={mismatch} systemPixels={string.Join('/',matched)} fullRGB=FAIL");
+                return;
+            }
+            if (presence!=null)
+            {
+                var path=Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"artifacts","checks","bar-native.txt");
+                var pairs=File.ReadAllLines(path).Select(row=>row.Split(' ')).ToArray();
+                if (pairs.Length!=total || total<10 || pairs.Any(row=>row.Length!=10))
+                    throw new IOException($"Incomplete native scope samples {pairs.Length}/{total}");
+                int rawPeak=pairs.Max(row=>int.Parse(row[8])),rawHalo=pairs.Max(row=>int.Parse(row[9]));
+                int observed=0,shown=0;
+                var log=new List<string>();
+                for (int i=0;i<total;i++)
+                {
+                    var row=pairs[i];
+                    var delta=deltas[i];
+                    long t=long.Parse(row[2]);
+                    if (int.Parse(row[0])!=delta.Segment || int.Parse(row[1])!=delta.Number || t<=0)
+                        throw new IOException("Raw/decoded segment alignment failed");
+                    var nearest=presence.Where(s=>s.Segment==delta.Segment).OrderBy(s=>Math.Abs(s.Time-t)).FirstOrDefault();
+                    if (Math.Abs(nearest.Time-t)<=125) { observed++; if (nearest.Visible) shown++; }
+                    log.Add($"{i} {string.Join(' ',row)} nearest={nearest.Time} visible={nearest.Visible}");
+                }
+                File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"controller-frames.txt"),log);
+                string summary=$"F09-09 scoped frames={pre}+{post} ROI={roi} raw={rawPeak}/{rawHalo} mp4={barPeak}/{haloPeak} "+
+                    $"sampled={observed}/{total} shown={shown} absoluteRGB={(bad==0?"PASS":"FAIL")}";
+                Console.WriteLine("::notice title=Mac F09-09 scope::"+summary);
+                Check(!reversed && pre>=5 && post>=5 && rawPeak<=12 && rawHalo<=12 && barPeak<=12 && haloPeak<=12 &&
+                    observed==total && shown==0,summary);
                 return;
             }
             bool clean=bars.Count>0 && barPeak<=12 && !reversed && pre>=5 && post>=5 &&
@@ -830,6 +928,22 @@ internal static partial class MacPointer
     }
 
     [DllImport(CG,EntryPoint="CGEventGetFlags")] private static extern ulong BarEventFlags(nint evt);
+    internal static nint MacBarIdentity(Window host)=>Send(NativeWindow(host),sel_registerName("windowNumber"));
+    internal static bool MacBarNormalSource(Window host)=>Send(NativeWindow(host),sel_registerName("level"))==0;
+    internal static bool MacBarOnScreen(nint number)
+    {
+        if (number<=0) throw new IOException("Missing native bar identity");
+        var list=CGWindowListCopyWindowInfo(1|16,0);
+        if (list==0) throw new IOException("Missing native window list");
+        try
+        {
+            for (nint i=0;i<CFArrayGetCount(list);i++)
+                if (GetInteger(CFDictionaryGetValue(CFArrayGetValueAtIndex(list,i),WindowKeys.Number),
+                    sel_registerName("intValue"))==number) return true;
+            return false;
+        }
+        finally { CFRelease(list); }
+    }
     internal static PixelRect? MacBarWindowBox(Window host)
     {
         var number=Send(NativeWindow(host),sel_registerName("windowNumber"));

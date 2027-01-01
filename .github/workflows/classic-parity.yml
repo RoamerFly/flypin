@@ -2267,10 +2267,8 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'quick' }
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'quick' }
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'regular' }
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'regular' }
+          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-full', audio_mode: 'scope' }
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full', audio_mode: 'scope' }
     name: ${{ matrix.rid }} ${{ matrix.audio_mode }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -2278,6 +2276,7 @@ jobs:
       X11_CASES: ${{ matrix.x11 }}
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
+      FLYPIN_MAC_BAR_SCOPE: '1'
       RID: ${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v6
