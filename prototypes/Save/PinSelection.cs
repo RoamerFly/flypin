@@ -262,8 +262,15 @@ internal sealed partial class PinWindow
                     // AppKit can switch the owning display between a resize
                     // and a move. Keep the borderless frame in global points
                     // and apply both changes in a single native operation.
-                    macDragFrame = new PixelRect(target,PixelSize.FromSize(new Size(Width,Height),1));
-                    MacPointer.CoverDisplay(this,macDragFrame.Value);
+                    var frame = new PixelRect(target,PixelSize.FromSize(new Size(Width,Height),1));
+                    // setFrame can itself generate a stationary mouse move.
+                    // Avoid re-entering the same backing transition.
+                    if (frame != macDragFrame && (this.PointToScreen(default)!=target ||
+                        PixelSize.FromSize(ClientSize,1)!=frame.Size))
+                    {
+                        macDragFrame = frame;
+                        MacPointer.CoverDisplay(this,frame);
+                    }
                 }
                 else Position = target;
             }
