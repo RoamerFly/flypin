@@ -92,12 +92,13 @@ internal static class RecordingExport
         if (ext == ".mp4" && hasAudio)
         {
             // Even at 1x the tempo filter can discard the first 1024 samples.
-            // Preserve the original PCM timing for unmodified and recovered clips.
+            // Matroska rounds each segment to milliseconds. Rebuild the
+            // continuous trimmed PCM timeline in exact sample units before AAC.
             string tempo = speed < 0.5 ? "atempo=0.5,atempo=" + Num(speed / 0.5)
                            : speed > 2 ? "atempo=2,atempo=" + Num(speed / 2)
                                        : "atempo=" + Num(speed);
             filter += ";[0:a]atrim=start=" + Num(first / (double)Fps) + ":end=" + Num(end / (double)Fps) +
-                      ",asetpts=PTS-STARTPTS" + (speed == 1 ? "" : "," + tempo) + ",apad[a]";
+                      ",asettb=1/sr,asetpts=N" + (speed == 1 ? "" : "," + tempo) + ",apad[a]";
             audio = "-map \"[a]\" -c:a aac -b:a 160k";
         }
         return inputs + " -filter_complex " + Quote(filter) +

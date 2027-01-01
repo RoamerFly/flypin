@@ -5,6 +5,8 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #include <unistd.h>
+#include <math.h>
+#include <stdlib.h>
 #import <AudioToolbox/AudioToolbox.h>
 
 static void fail(NSString *message) {
@@ -27,8 +29,8 @@ enum { SamplesPerFrame = 4000, MaxSamples = 20000 };
 // Keep the time and length of a PCM buffer in the same units. SCK timestamps
 // are on the host clock; callback arrival can lag it by several pictures.
 static int64_t sampleTick(CMTime time) {
-    if (!CMTIME_IS_NUMERIC(time)) return 0;
-    return CMTimeConvertScale(time, 48000, kCMTimeRoundingMethod_RoundHalfAwayFromZero).value;
+    double seconds = CMTimeGetSeconds(time);
+    return isfinite(seconds) && seconds > 0 ? llround(seconds * 48000) : 0;
 }
 @interface FrameSource : NSObject <SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, strong) NSData *latest;
@@ -121,7 +123,7 @@ static int64_t sampleTick(CMTime time) {
         if (self.aligned && (!timed || trim < SamplesPerFrame)) trim = 0;
         if (timed && trim > 0 && available - trim < SamplesPerFrame) {
             if (!finishing && self.pending.count <= 4) break;
-            trim = MAX(0,available - SamplesPerFrame);
+            trim = available > SamplesPerFrame ? available - SamplesPerFrame : 0;
         }
         if (trim > 0)
             [self.pcm replaceBytesInRange:NSMakeRange(0, (NSUInteger)trim * 2) withBytes:NULL length:0];
@@ -273,7 +275,7 @@ int main(int argc, char **argv) {
                                 (unsigned long)frames.pcm.length/2, (center-frames.audioEnd)/48.0);
                     frames.armed = YES;
                 }
-                [frames.centers addObject:@(center)];
+                [frames.centers addObject:@((long long)center)];
                 [frames.pending addObject:image];
                 [frames drain:NO];
             }

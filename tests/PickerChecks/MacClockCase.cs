@@ -34,7 +34,9 @@ internal sealed partial class MacPauseScreen
     {
         double last=ClockTime();
         if (last is <0 or >9) throw new IOException("Missed marker pre-roll "+last);
-        int nextCheck=0;
+        // The nine ownership probes can require a WindowServer round trip.
+        // Keep them halfway between the player's integer-second color edges.
+        double nextCheck=Math.Floor(last)+.5;
         using var trace=new StreamWriter(Path.Combine(Root,$"source-{segment}.txt")) { AutoFlush=true };
         foreach (int edge in new[]{10,11,21,22,32,33,36})
         {
@@ -45,7 +47,7 @@ internal sealed partial class MacPauseScreen
                 now=ClockTime();
                 if (now<last) throw new IOException("Playback stopped or reversed");
                 last=now;
-                if (now>=nextCheck) { CheckSource(); nextCheck=(int)now+1; }
+                if (now>=nextCheck && now<edge-.2) { CheckSource(); nextCheck=Math.Floor(now)+1.5; }
             } while (now<edge);
             Fill(edge is 10 or 21 or 32 ? Brushes.Lime : Brushes.Blue);
             double shown=ClockTime();
