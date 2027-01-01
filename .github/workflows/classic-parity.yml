@@ -2506,7 +2506,8 @@ jobs:
     runs-on: ${{ contains(github.event.head_commit.message, '[windows-balloon]') && 'windows-2022' || 'windows-2025' }}
     env:
       FLYPIN_QUICK_NOTICE: ${{ contains(github.event.head_commit.message, '[windows-balloon]') && 'native' || 'auto' }}
-    timeout-minutes: 12
+      FLYPIN_WAIT_NATIVE: ${{ contains(github.event.head_commit.message, '[wait-native]') && '1' || '0' }}
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[wait-native]') && 80 || 12 }}
     steps:
       - uses: actions/checkout@v6
         with:

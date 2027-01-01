@@ -304,6 +304,9 @@ def run(mode):
             wait(lambda: event("shell click"), "native NIN_BALLOONUSERCLICK", 4)
             require(event("shell show"), "Missing native NIN_BALLOONSHOW")
             result = "native"
+        elif mode=="native" and os.getenv("FLYPIN_WAIT_NATIVE")=="1":
+            note("LIMITED native delivery unavailable, fallback left untouched")
+            return "limited"
         else:
             _, handle, x, y = ready.split()
             hwnd, point = int(handle), (int(x), int(y))
@@ -356,7 +359,16 @@ def main():
     require(mode in ("auto", "native", "fallback"), "Unknown notice mode")
     if sys.getwindowsversion().build == 20348:
         require(mode == "native", "Only test the outstanding native balloon")
-        if context() != "accepts":
+        state=context()
+        if state=="quiet-time" and os.getenv("FLYPIN_WAIT_NATIVE")=="1":
+            # New profiles can begin in a shell-imposed quiet period.
+            # Do not request any notification until the shell itself permits it.
+            until=time.monotonic()+65*60
+            while state=="quiet-time" and time.monotonic()<until:
+                time.sleep(60)
+                desktop()
+                state=context()
+        if state != "accepts":
             note("LIMITED notifications unavailable. No click or repeat of quiet-time coverage.")
             return 2
     note("starting "+mode)
