@@ -309,7 +309,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15-intel, rid: osx-x64, route: nudge2x }
+          - { runner: macos-15, rid: osx-arm64, route: scroll }
+          - { runner: macos-15-intel, rid: osx-x64, route: scroll }
+          - { runner: macos-15, rid: osx-arm64, route: nudge2x }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:

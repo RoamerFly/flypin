@@ -54,12 +54,23 @@ static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main) {
     CGRect initial=CGDisplayBounds(sid);
     if (initial.size.width!=390 || initial.size.height!=840) {
         CGDisplayConfigRef config=NULL;
-        if (CGBeginDisplayConfiguration(&config)!=kCGErrorSuccess) return NO;
-        if (CGConfigureDisplayWithDisplayMode(config,sid,selected,NULL)!=kCGErrorSuccess) {
-            CGCancelDisplayConfiguration(config);
-            return NO;
-        }
-        if (CGCompleteDisplayConfiguration(config,kCGConfigureForAppOnly)!=kCGErrorSuccess) return NO;
+        CGError begin=CGBeginDisplayConfiguration(&config);
+        CGError mode=begin==kCGErrorSuccess ? CGConfigureDisplayWithDisplayMode(config,sid,selected,NULL) : begin;
+        CGError origin=mode;
+#if defined(__arm64__)
+        // Shrinking the left-hand display in place would leave a 390-point
+        // gap. Keep its right edge touching the unchanged primary display.
+        if (mode==kCGErrorSuccess && initial.origin.x<0 && CGRectGetMaxX(initial)==0)
+            origin=CGConfigureDisplayOrigin(config,sid,-390,0);
+#endif
+        CGError commit=origin;
+        if (origin==kCGErrorSuccess)
+            commit=CGCompleteDisplayConfiguration(config,kCGConfigureForAppOnly);
+        else if (begin==kCGErrorSuccess) CGCancelDisplayConfiguration(config);
+        printf("::notice title=Portrait configure::begin=%d mode=%d origin=%d commit=%d\n",
+               begin,mode,origin,commit);
+        fflush(stdout);
+        if (commit!=kCGErrorSuccess) return NO;
     }
     for (int i=0;i<40;i++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];

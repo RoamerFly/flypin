@@ -110,6 +110,28 @@ internal sealed class ScrollAlignment
             else if (e < second)
                 second = e;
         }
+        // A regular sampling stride can miss every transition of a repeated
+        // row. Resolve exact sampled ties using all rows, but never guess
+        // between periodic matches or scan a long list of competing shifts.
+        if (best > 0 && low == 0 && second - low < .12)
+        {
+            int candidates = 0;
+            double fullLow = double.MaxValue, fullSecond = double.MaxValue;
+            for (int shift = 1; shift <= end - top - minOverlap; shift++)
+            {
+                if (Error(reference, next, shift, top, end, 60, left, right) >= .12) continue;
+                if (++candidates > 8) return 0;
+                double e = Error(reference, next, shift, top, end, height, left, right);
+                if (e < fullLow)
+                {
+                    fullSecond = fullLow;
+                    fullLow = e;
+                    best = shift;
+                }
+                else if (e < fullSecond) fullSecond = e;
+            }
+            return fullLow == 0 && fullSecond - fullLow >= .12 ? best : 0;
+        }
         if (best == 0 || low > 3 || second - low < .12 ||
             Error(reference, next, best, top, end, height, left, right) > 3)
             return 0;
