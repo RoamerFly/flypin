@@ -428,6 +428,10 @@ def run(mode,interruption=None):
         intact(second,[clip])
         require(hashlib.sha256(clip.read_bytes()).digest()==digest,"Resume rewrote sealed clip")
         note(f"F09-09 manual pause sealed only {clip.name}, Continue showed processing caption")
+        # Keep this take for strict full-frame inspection of the dialogs.
+        if mode=="confirm-full":
+            settle(.6,guard)
+            return buttons
         mark=question(0,second,[clip],True)
         wait(lambda:not session.exists() and len(sessions())==1,"replacement committed",20)
         same,buttons=state(False,mark,1)
@@ -534,7 +538,7 @@ def run(mode,interruption=None):
             verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
             note(f"PASS F09-15 {mode} {clip}, published before notice, no rewrite or editor, {checks} checks")
             return
-        if mode=="confirm":
+        if mode in ("confirm","confirm-full"):
             buttons=confirm_recording(bar)
         elif interruption:
             buttons=interruption.interrupt(app,bar,guard,paint)
@@ -548,7 +552,7 @@ def run(mode,interruption=None):
             paint(1)
             settle(.38,guard)
             paint(2)
-        if mode!="confirm" and (not interruption or interruption.resume):
+        if mode not in ("confirm","confirm-full") and (not interruption or interruption.resume):
             since=len(events())
             tap(bar,position(buttons[0]))
             same,buttons=state(False,since,2)

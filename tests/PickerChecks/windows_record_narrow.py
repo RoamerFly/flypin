@@ -35,6 +35,8 @@ def main():
             event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8-sig"))
             if "[confirm-bar]" in (event.get("head_commit") or {}).get("message",""):
                 cases=["confirm"]
+            if "[confirm-full]" in (event.get("head_commit") or {}).get("message",""):
+                cases=(cases if cases==["confirm"] else [])+["confirm-full"]
         selected=sys.argv[2:] or cases
         require(set(selected)<=set(cases) and len(selected)==len(set(selected)),"Invalid controller cases")
     else:

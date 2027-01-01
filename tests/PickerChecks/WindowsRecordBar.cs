@@ -16,7 +16,7 @@ public partial class SaveWindow
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string? mode=Env("FLYPIN_RECORD_BAR");
-        if (!OperatingSystem.IsWindows() || mode is not ("standard" or "confirm" or "full" or "narrow" or
+        if (!OperatingSystem.IsWindows() || mode is not ("standard" or "confirm" or "confirm-full" or "full" or "narrow" or
             "private-full" or "fallback-full" or "fallback-narrow" or
             "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout" or "quick-combined") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
@@ -104,12 +104,6 @@ public partial class SaveWindow
             if (w.Title!=(quick ? "FlyPin · 快速 MP4" : "FlyPin · 录屏")) return;
             if (bar!=null && bar!=w) Emit("failure","controller replaced");
             bar=w;
-            clock=Element<TextBlock>(w,"recordingStatus");
-            if (mode=="confirm" && clock!=null)
-                clock.PropertyChanged+=(_,change)=>{
-                    if (change.Property==TextBlock.TextProperty)
-                        Emit("caption",clock.Text?.Replace(" ","")??"-");
-                };
         },RoutingStrategies.Direct | RoutingStrategies.Bubble);
         DispatcherTimer.Run(()=>{
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
@@ -153,7 +147,7 @@ public partial class SaveWindow
                             $"notice={hint?.Text?.Contains("按 F8 暂停并调出控制条")==true && PointOf(hint)!="-"}");
                         Emit("hint",hint?.Text?.ReplaceLineEndings(" ")??"-");
                     }
-                    else if (mode=="confirm" && window.Title is ("重新录制" or "退出录屏"))
+                    else if ((mode is "confirm" or "confirm-full") && window.Title is ("重新录制" or "退出录屏"))
                     {
                         var buttons=window.GetVisualDescendants().OfType<Button>().ToArray();
                         var no=buttons.SingleOrDefault(b=>b.Content as string=="否" && b.IsCancel);
@@ -178,7 +172,16 @@ public partial class SaveWindow
                 }
                 if (bar!=null && bar.TryGetPlatformHandle() is { Handle:var hwnd } && hwnd!=0)
                 {
-                    clock??=Element<TextBlock>(bar,"recordingStatus");
+                    // WindowOpened may fire before the banner body joins the visual tree.
+                    if (clock == null && Element<TextBlock>(bar,"recordingStatus") is { } attached)
+                    {
+                        clock=attached;
+                        if (mode is "confirm" or "confirm-full")
+                            attached.PropertyChanged+=(_,change)=>{
+                                if (change.Property==TextBlock.TextProperty)
+                                    Emit("caption",attached.Text?.Replace(" ","")??"-");
+                            };
+                    }
                     string state=clock?.Text?.Replace(" ","")??"-";
                     if (compact)
                     {
@@ -219,7 +222,7 @@ public partial class SaveWindow
                         var buttons=bar.GetVisualDescendants().OfType<Button>()
                             .Where(b=>b.Content is string && PointOf(b)!="-").ToArray();
                         string Action(string id)=>PointOf(buttons.SingleOrDefault(b=>b.Name==id));
-                        if (mode=="confirm")
+                        if ((mode is "confirm" or "confirm-full"))
                             Emit("change",$"{Action("restart")} {PointOf(buttons.SingleOrDefault(b=>Equals(b.Content,"×")))}");
                         Emit("buttons",$"{Action("pause")} {Action("stop")} "+
                             string.Join(",",buttons.Select(b=>(string)b.Content!)));
