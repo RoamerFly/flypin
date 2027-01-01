@@ -9,6 +9,7 @@ import sys
 import time
 import uuid
 
+import pywintypes
 import win32con
 import win32event
 import win32gui
@@ -30,7 +31,13 @@ def probe(app, picture, expect_resident):
         deadline = time.monotonic()+30
         while time.monotonic()<deadline:
             assert win32event.WaitForSingleObject(proc, 0)!=0, win32process.GetExitCodeProcess(proc)
-            windows = [h for h in desktop.EnumDesktopWindows() if win32process.GetWindowThreadProcessId(h)[1]==pid
+            try:
+                handles = desktop.EnumDesktopWindows()
+            except pywintypes.error as error:
+                if error.winerror:
+                    raise
+                handles = []
+            windows = [h for h in handles if win32process.GetWindowThreadProcessId(h)[1]==pid
                        and win32gui.IsWindowVisible(h) and win32gui.GetWindowText(h)=="FlyPin · 截图与复拍"]
             if windows:
                 break
