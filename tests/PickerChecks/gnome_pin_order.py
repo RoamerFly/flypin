@@ -35,8 +35,10 @@ left=env.get("FLYPIN_GNOME_LEFT","")
 if left=="0": left=""
 edge_grip=left=="selector" and env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"
 if left and (left not in ("seam","edge","selector") or not fraction):
-    raise SystemExit("Expected a 125% secondary display on the left, seam, edge or selector")
-secondary=(1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
+    raise SystemExit("Expected a fractional secondary display on the left, seam, edge or selector")
+high=env.get("FLYPIN_GNOME_175")=="1"
+if high and not edge_grip: raise SystemExit("Expected left-edge selector")
+secondary=(2240,1260,1.75) if high else (1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
 if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
     raise SystemExit("Expected private cross-display selection")
 if real or unplug:
@@ -309,8 +311,8 @@ def check_screenshot():
             start=0 if edge_grip else 16
             assert points==[(start,248),(start+80,288),(start+160,328)],points
             assert "native screenshot Ctrl+T opens only one pin" in (root/"checks.txt").read_text()
-            print(f"::notice title=GNOME left selector::picker on 125% secondary, actual drag {points}, Ctrl+T")
-    factor=1.25 if fraction else 2 if mixed else 1
+            print(f"::notice title=GNOME left selector::picker on {secondary[2]:.0%} secondary, actual drag {points}, Ctrl+T")
+    factor=secondary[2] if fraction else 2 if mixed else 1
     bounds=tuple(round(v*factor) for v in bounds)
     crop_size=(bounds[2]-bounds[0],bounds[3]-bounds[1])
     def load(file,full=True):
@@ -320,20 +322,21 @@ def check_screenshot():
     ref=load(result/"reference.png")
     if left: ref.save(result/"reference-crop.png")
     if edge_grip:
-        # 288x144 logical pixels at 125%, inset 12, anchored at bottom right.
+        # 288x144 logical pixels, inset 12, anchored at bottom right.
         with Image.open(root/"grip.png") as screen:
-            assert screen.size==(3600,1250)
-            small=screen.crop((90,355,450,535)).convert("RGB")
+            assert screen.size==(2880*factor,1000*factor)
+            small=screen.crop(tuple(round(v*factor) for v in (72,284,360,428))).convert("RGB")
         small.save(result/"shrunk-crop.png")
         spots=[(40,40),(100,51),(160,65),(300,100),(312,145),(230,90)]
-        colors=[ref.getpixel((round(x*factor),round(y*factor))) for x,y in spots]
+        spots=[(round(x*factor/1.25),round(y*factor/1.25)) for x,y in spots]
+        colors=[ref.getpixel((round(x*1.25),round(y*1.25))) for x,y in spots]
         assert len(set(colors))==3 and [small.getpixel(p) for p in spots]==colors,colors
         restored=load(root/"restored.png")
         restored.save(result/"restored-crop.png")
         diff=ImageChops.difference(ref,restored).getbbox()
         assert not diff,("restored",diff)
         assert not ImageChops.difference(ref,load(saved,False)).getbbox(),"pin file changed"
-        print("::notice title=GNOME left grip::6 scaled landmarks and 101250 restored desktop pixels exact")
+        print(f"::notice title=GNOME left grip::6 scaled landmarks and {ref.width*ref.height} restored desktop pixels exact")
         return
     assert len({ref.getpixel((round(x*factor),round(y*factor))) for x,y in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
     for name,image in [("portal",load(path)),("saved",load(saved,False)),("shown",load(root/"rendered.png"))]:
