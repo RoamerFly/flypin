@@ -265,7 +265,10 @@ internal sealed partial class RegionPicker
             picker.targets=scene;
             Move(slow.Row);
             var query=scene.MacSnapToken;
-            await InkUndoCase.Until(()=>File.Exists(marker),"AX worker never started",token);
+            // Send F2 while the lookup is pending, including the 65ms
+            // debounce. A worker that has already timed out cannot be
+            // canceled. The separate timeout case waits for its start.
+            if (route!="native") await InkUndoCase.Until(()=>File.Exists(marker),"AX worker never started",token);
             Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_BLOCKED",null);
             Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_SIMULATE_DENIAL",null);
             if (route=="native")
@@ -279,6 +282,9 @@ internal sealed partial class RegionPicker
                         throw new IOException("Native list target lost");
                 }
                 Check(scene.MacSnapBusy && scene.Elements,"F2 starts over pending AX provider");
+                host.AddHandler(InputElement.KeyDownEvent,(_,e)=>Console.WriteLine(
+                    $"::notice title=Mac native key::{e.Key} mods={e.KeyModifiers} pending={scene.MacSnapBusy} canceled={query.IsCancellationRequested} elements={scene.Elements}"),
+                    RoutingStrategies.Tunnel,true);
                 MacPointer.SnapKey(120,Guard);
                 await InkUndoCase.Until(()=>!scene.Elements && !scene.MacSnapBusy &&
                     query.IsCancellationRequested && picker.hover==slow.Window.Bounds && picker.hoverMode=="整窗",
