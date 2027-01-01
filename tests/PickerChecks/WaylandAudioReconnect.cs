@@ -36,8 +36,8 @@ internal sealed class WaylandAudioReconnect : Application
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         pulseStop=args is ["x11-pulse-stop"];
         retakeRace=args is ["retake-audio-race"];
-        mutedRetake=args is ["retake-muted"];
-        x11=pulseStop || retakeRace || args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        mutedRetake=args is ["retake-muted" or "x11-retake-muted"];
+        x11=pulseStop || retakeRace || args is ["x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=args is ["quick-mix-loss" or "x11-quick-mix-loss"];
@@ -426,7 +426,13 @@ public partial class SaveWindow
                 var oldClip=SealedClips(1).Single();
                 Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="关闭麦克风"));
                 await Wait(Muted);
-                video.Phase=2;
+                if (page!=null)
+                {
+                    page.Background=Brushes.Lime;
+                    await Task.Delay(350,token);
+                    await VerifyDesktop(SKColors.Lime);
+                }
+                else video.Phase=2;
                 File.WriteAllText("manual-paused",Path.GetFileName(oldClip));
                 await Wait(()=>File.Exists("request-retake"));
                 Click(Command("restart"));

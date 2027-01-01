@@ -200,7 +200,7 @@ def stop_private_pulse(pulse,path):
 def seat(stack,out,loss,x11,output,manual,quick):
     default_stream=os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1"
     follow=os.getenv("FLYPIN_DEFAULT_MONITOR")=="1"
-    muted_retake=sys.argv[-1]=="retake-muted"
+    muted_retake=sys.argv[-1] in ("retake-muted","x11-retake-muted")
     mixed=quick or muted_retake
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
     modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
@@ -459,11 +459,12 @@ def seat(stack,out,loss,x11,output,manual,quick):
         assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
         assert not list(root.glob(".FlyPin-*")) and all(p.poll() is None for p in players)
         result=verify(shutil.copy2("named.mp4",out/"named.mp4"),segments[0])
-        text=(f"Weston routed UI, synthetic frames, private Pulse. Blue before {before}, green replacement {segments}, "
+        seat_name="Xvfb x11grab 320x128" if x11 else "Weston synthetic frames"
+        text=(f"{seat_name} routed UI, private Pulse. Blue before {before}, green replacement {segments}, "
               f"muted MKV 1200Hz peak {muted_peak}, MP4 frames/color peak/muted mic peak/system min/"
               f"explicit unmute 1200/1600 Hz {result}.")
         (out/"result.txt").write_text(text+"\n")
-        print("::notice title=Wayland F09-15 muted retake::"+text)
+        print(f"::notice title={platform} F09-15 muted retake::"+text)
         return
     def export_original(clip,digest,stamp):
         import hashlib
@@ -981,7 +982,7 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
+    x11=sys.argv[-1] in ("x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-mix-loss","x11-quick-mix-loss")
