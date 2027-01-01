@@ -53,20 +53,25 @@ function cut(rect, hole) {
 export class MonitorLayout {
     outputs() {
         const monitors = [];
+        let eligible = false;
         for (let i = 0; i < global.display.get_n_monitors(); i++) {
-            if (global.display.get_monitor_scale(i) !== 1) return [];
+            const scale = global.display.get_monitor_scale(i);
+            if (!Number.isFinite(scale) || scale <= 0) return [];
+            if (scale === 1) eligible = true;
             const r = global.display.get_monitor_geometry(i);
             if (monitors.some(m => r.x < m.x + m.width && m.x < r.x + r.width &&
                 r.y < m.y + m.height && m.y < r.y + r.height)) return [];
             monitors.push(r);
         }
-        return monitors;
+        // Preserve Mutter indices and check overlap against every output.
+        return eligible ? monitors : [];
     }
 
     monitor(screen) {
         const outputs = this.outputs();
         if (!screen) return outputs.length === 1 && !outputs[0].x && !outputs[0].y ? 0 : -1;
-        return outputs.findIndex(m => inside(screen, m) && inside(m, screen));
+        const index = outputs.findIndex(m => inside(screen, m) && inside(m, screen));
+        return index >= 0 && global.display.get_monitor_scale(index) === 1 ? index : -1;
     }
 }
 

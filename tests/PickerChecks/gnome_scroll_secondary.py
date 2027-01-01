@@ -14,6 +14,27 @@ import wayland_gnome_input as seat
 from wayland_record_input import pipewire_snapshot
 
 
+def mixed_outputs(bus, Gio, GLib):
+    service="org.gnome.Mutter.DisplayConfig"
+    def call(method,args=None):
+        return bus.call_sync(service,"/org/gnome/Mutter/DisplayConfig",service,method,args,
+                             None,Gio.DBusCallFlags.NONE,5000,None).unpack()
+    serial,monitors,_,props=call("GetCurrentState")
+    layout=[]
+    assert len(monitors)==2
+    for x,w,h,scale in [(0,2000,1250,1.25),(1600,1280,720,1.)]:
+        (connector,mode,scales),=[(spec[0],m[0],m[5]) for spec,modes,_ in monitors
+            for m in modes if tuple(m[1:3])==(w,h) and m[-1].get("is-current")]
+        print("mixed output",connector,mode,scales)
+        assert scale in scales
+        layout.append((x,0,scale,0,x==0,[(connector,mode,{})]))
+    options={"layout-mode":GLib.Variant("u",1)} if props.get("supports-changing-layout-mode") else {}
+    call("ApplyMonitorsConfig",GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",(serial,1,layout,options)))
+    _,_,live,props=call("GetCurrentState")
+    print("::notice title=Live GNOME outputs::"+str(live))
+    assert props.get("layout-mode")==1 and sorted(tuple(r[:5]) for r in live)==[r[:5] for r in layout]
+
+
 def verify(stack,out,launch):
     home=Path.home()
     direct=out.name=="scroll-mask-secondary-direct"
@@ -31,6 +52,11 @@ def verify(stack,out,launch):
     shutil.copyfile(Path(__file__).with_name("gnome_cast_live.js"),observer/"extension.js")
     (home/"schemas/99_zcast.gschema.override").write_text("[org.gnome.shell]\n"
         "enabled-extensions=['pin-above@flypin','capture-observer@flypin','geometry@flypin']\n")
+    mixed=os.environ.get("FLYPIN_GNOME_MIXED_CAST")=="1"
+    if mixed:
+        assert live or direct
+        (home/"schemas/99_mixed.gschema.override").write_text(
+            "[org.gnome.mutter]\nexperimental-features=['scale-monitor-framebuffer']\n")
     sp.run(["glib-compile-schemas",home/"schemas"],check=True)
     os.environ.pop("DISPLAY")
     import gi
@@ -80,7 +106,8 @@ def verify(stack,out,launch):
     wait((home/"pipewire-0").is_socket,"private PipeWire")
     launch("wireplumber",["wireplumber"])
     fixed=[] if unplug else ["--virtual-monitor=1280x720@60"]
-    shell=launch("gnome",["gnome-shell","--headless","--virtual-monitor=1600x1000@60",
+    primary="2000x1250" if mixed else "1600x1000"
+    shell=launch("gnome",["gnome-shell","--headless",f"--virtual-monitor={primary}@60",
         *fixed,"--wayland","--no-x11","--wayland-display=flypin-test"],env)
     wait(lambda:(home/"flypin-test").is_socket() and (out/"shell-ready").exists(),"GNOME",26)
     os.environ["WAYLAND_DISPLAY"]="flypin-test"
@@ -98,6 +125,10 @@ def verify(stack,out,launch):
             GLib.Variant("(s)",(service,)),None,0,2500,None).unpack()[0]
 
     assert pid("org.gnome.Shell")==shell.pid
+    if mixed:
+        assert pid("org.gnome.Mutter.DisplayConfig")==shell.pid
+        mixed_outputs(bus,Gio,GLib)
+        settle(1)
     if unplug:
         from gnome_pin_unplug import VirtualOutput
         assert pid(VirtualOutput.cast)==pid(VirtualOutput.config)==shell.pid

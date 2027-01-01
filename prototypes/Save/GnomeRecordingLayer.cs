@@ -23,7 +23,7 @@ internal sealed class GnomeRecordingLayer
         PixelSize frame,PixelRect crop)
     {
         if (source is not WindowCast { HideRecordingControls:true,Monitor:{ } monitor } ||
-            !PinInput.IsGnomeWayland(owner) || !ScrollMask.Supported(owner) ||
+            !PinInput.IsGnomeWayland(owner) || !ScrollMask.Supported(owner,monitor.Logical) ||
             monitor.Match(owner.Screens.All.Select(s=>(s.Bounds,s.Scaling))) is not { } match ||
             match.Area!=monitor.Logical || frame!=match.Area.Size ||
             owner.Screens.All.FirstOrDefault(s=>s.Bounds==match.Area) is not { } output ||
@@ -38,7 +38,7 @@ internal sealed class GnomeRecordingLayer
         WaylandProperties.SetAppId(window,(controller ? "org.flypin.controls.i" : "org.flypin.ink.i")+id);
 
     internal bool Matches(Window window) => !revoked.IsCancellationRequested &&
-        window.Screens.All.Count==outputs && ScrollMask.Supported(window) &&
+        window.Screens.All.Count==outputs && ScrollMask.Supported(window,screen) &&
         window.Screens.All.Any(output=>output.Bounds==screen && output.WorkingArea.Contains(Area));
 
     private MessageBuffer Request(DBusConnection connection,bool place,bool controlsOnly)

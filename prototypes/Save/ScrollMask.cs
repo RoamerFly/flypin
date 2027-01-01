@@ -12,17 +12,17 @@ public partial class SaveWindow
         if (!allowScrollMask || !DesktopCapture.UsesPortal) return false;
         if (!PinInput.IsGnomeWayland(this) || !ScrollMask.Supported(this) ||
             !await ScrollMask.Available(token))
-            throw new IOException("长图遮罩需要 FlyPin 的 GNOME 扩展，所有显示器需为 100% 缩放且互不重叠。可在设置 → 截图中关闭遮罩。");
+            throw new IOException("长图遮罩需要 FlyPin 的 GNOME 扩展，共享屏需为 100% 缩放，各屏布局不能重叠。其他屏使用不同缩放时需第 19 版或更高的扩展。可在设置 → 截图中关闭遮罩。");
         return true;
     }
 
     private PixelRect SharedScrollArea(WindowCast? cast, PixelSize size)
     {
-        if (cast is { HideRecordingControls:true, Monitor:{ } output } && ScrollMask.Supported(this) &&
+        if (cast is { HideRecordingControls:true, Monitor:{ } output } && ScrollMask.Supported(this,output.Logical) &&
             output.Match(Screens.All.Select(s => (s.Bounds,s.Scaling))) is { } screen &&
             screen.Area==output.Logical && screen.Area.Size==size)
             return screen.Area;
-        throw new IOException("无法核实所共享显示器的位置或大小，请重新选择显示器。");
+        throw new IOException("无法核实共享屏的位置、尺寸或缩放，请选择 100% 缩放的显示器。");
     }
 }
 
@@ -46,16 +46,21 @@ internal sealed class ScrollMask : IDisposable
         WaylandProperties.SetAppId(bar,"org.flypin.scroll.i"+id);
     }
 
-    internal static bool Supported(Window window)
+    internal static bool Supported(Window window,PixelRect? target=null)
     {
+        // Before consent, look for an eligible output. After consent, only
+        // the exact shared screen can satisfy the 1:1 mapping requirement.
         var screens=window.Screens.All;
+        bool found=false;
         for (int i=0; i<screens.Count; i++)
         {
-            if (screens[i].Scaling!=1) return false;
+            double scale=screens[i].Scaling;
+            if (!double.IsFinite(scale) || scale<=0) return false;
+            if (scale==1 && (target==null || screens[i].Bounds==target.Value)) found=true;
             for (int j=0; j<i; j++)
                 if (screens[i].Bounds.Intersects(screens[j].Bounds)) return false;
         }
-        return screens.Count>0;
+        return found;
     }
 
     private static MessageBuffer Request(DBusConnection bus,string method,ScrollMask? mask=null)
@@ -105,7 +110,7 @@ internal sealed class ScrollMask : IDisposable
             while (host.IsVisible)
             {
                 await Task.Delay(60,limit.Token);
-                if (!Supported(host) || !host.Screens.All.Any(s=>s.Bounds==output)) throw new IOException(failure);
+                if (!Supported(host,output)) throw new IOException(failure);
                 bool placed=await connection.CallMethodAsync(Placement(connection,id,output),
                     static (reply,_)=>reply.GetBodyReader().ReadBool()).WaitAsync(limit.Token);
                 if (placed && host.ClientSize==new Size(output.Width,output.Height)) return;
@@ -131,7 +136,7 @@ internal sealed class ScrollMask : IDisposable
 
     private async Task<uint> Check(CancellationToken token,bool start=false)
     {
-        if (!bar.IsVisible || !Supported(bar) || !bar.Screens.All.Any(s=>s.Bounds==screen))
+        if (!bar.IsVisible || !Supported(bar,screen))
             throw new IOException(Failure);
         try
         {

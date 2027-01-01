@@ -746,6 +746,7 @@ jobs:
       - name: Private desktop live-ink
         env:
           FLYPIN_GNOME_SECONDARY_MIC: ${{ contains(github.event.head_commit.message, '[secondary-mic]') && '1' || '0' }}
+          FLYPIN_GNOME_MIXED_CAST: ${{ contains(github.event.head_commit.message, '[mixed-cast]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -2427,6 +2428,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_SCROLL_GROW: ${{ contains(github.event.head_commit.message, '[scroll-grow]') && '1' || '0' }}
+          FLYPIN_GNOME_MIXED_CAST: ${{ contains(github.event.head_commit.message, '[mixed-cast]') && '1' || '0' }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           failed=0
