@@ -77,7 +77,8 @@ internal sealed class MacMulti : Application
 
     internal static async Task Key(Window host,ushort code,ulong modifiers = 0)
     {
-        if (!host.IsVisible || !host.IsActive) throw new IOException("Picker is not active");
+        if (!host.IsVisible || !host.IsActive || !MacPointer.MultiTarget(host))
+            throw new IOException("Picker is not the foreground key window");
         foreach (byte down in new byte[] { 1,0 })
         {
             var value = CGEventCreateKeyboardEvent(0,code,down);
@@ -86,6 +87,20 @@ internal sealed class MacMulti : Application
             finally { CFRelease(value); }
             await Task.Delay(60);
         }
+    }
+}
+
+internal static partial class MacPointer
+{
+    internal static bool MultiTarget(Window host)
+    {
+        var front = Send(Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace")),
+            sel_registerName("frontmostApplication"));
+        var key = Send(Send(objc_getClass("NSApplication"),sel_registerName("sharedApplication")),
+            sel_registerName("keyWindow"));
+        bool own = GetInteger(front,sel_registerName("processIdentifier")) == Environment.ProcessId;
+        Console.WriteLine($"MULTI foreground={own} keyWindow={key!=0 && key==NativeWindow(host)}");
+        return own && key!=0 && key==NativeWindow(host);
     }
 }
 

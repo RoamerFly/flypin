@@ -23,7 +23,7 @@ internal static partial class MacPointer
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate nint Monitor(nint block, nint evt);
         private static readonly Monitor callback = Handle;
-        private static readonly nint block = CreateBlock();
+        private static readonly nint block = CreateBlock(callback);
         private static StatusClick? current;
         private readonly TrayIcon icon;
         private readonly Action click;
@@ -37,7 +37,7 @@ internal static partial class MacPointer
 
         // One process-lifetime global block with no captured object. The
         // monitor token and managed tray reference live only with the tray.
-        private static nint CreateBlock()
+        internal static nint CreateBlock(Delegate callback)
         {
             var system = NativeLibrary.Load("/usr/lib/libSystem.B.dylib");
             var memory = Marshal.AllocHGlobal(48);

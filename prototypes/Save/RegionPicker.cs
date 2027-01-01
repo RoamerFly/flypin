@@ -1104,6 +1104,8 @@ internal sealed partial class RegionPicker : Decorator
             host.Activate();
             picker.Focus();
         }
+        using var macSwitch = OperatingSystem.IsMacOS() && switchScreen != null && !picker.passive
+            ? MacPointer.ScreenSwitch.Listen(host) : null;
         using var registration = revoked.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => {
             if (host.IsVisible) host.Close();
         }));
