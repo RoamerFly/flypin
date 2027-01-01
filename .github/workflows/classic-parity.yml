@@ -2914,7 +2914,7 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include: >-
           ${{ fromJSON(
-            contains(github.event.head_commit.message, '[mac-side]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"}]' ||
+            contains(github.event.head_commit.message, '[mac-side]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"}]' ||
             contains(github.event.head_commit.message, '[mac-arm-only]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
             contains(github.event.head_commit.message, '[mac-intel-only]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' ||
             '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]') }}
