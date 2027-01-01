@@ -1968,6 +1968,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CHECK_PIN_ORIGIN: ${{ contains(github.event.head_commit.message, '[gnome-pin-origin]') }}
           FLYPIN_GNOME_MIXED: ${{ contains(github.event.head_commit.message, '[gnome-mixed]') && '1' || '0' }}
+          FLYPIN_GNOME_FRACTION: ${{ contains(github.event.head_commit.message, '[gnome-fraction]') && '1' || '0' }}
           FLYPIN_GNOME_PIXEL: ${{ contains(github.event.head_commit.message, '[gnome-pixel]') && '1' || '0' }}
           PIXEL_SCALES: ${{ contains(github.event.head_commit.message, '[only-125]') && '125' || contains(github.event.head_commit.message, '[only-200]') && '200' || '125 200' }}
         run: |

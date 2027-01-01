@@ -18,7 +18,9 @@ export default class Selection extends Extension {
         const real=GLib.getenv('FLYPIN_GNOME_REAL_SHOT')==='1';
         const pixel=real && GLib.getenv('FLYPIN_GNOME_PIXEL')==='1';
         const seam=real && GLib.getenv('FLYPIN_GNOME_SEAM')==='1';
-        const left=seam?1412:2510;
+        const fractional=GLib.getenv('FLYPIN_GNOME_FRACTION')==='1';
+        const left=fractional?1430:seam?1412:2510;
+        const top=fractional?238:220, width=fractional?380:371;
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
             GLib.path_get_dirname(GLib.get_home_dir())!==GLib.getenv('RUNNER_TEMP') ||
             GLib.getenv('DISPLAY') || ![null,'flypin-check'].includes(GLib.getenv('WAYLAND_DISPLAY')))) {
@@ -49,7 +51,7 @@ export default class Selection extends Extension {
                 pointer.notify_absolute_motion(GLib.get_monotonic_time(),300,450);
                 if (real) {
                     if (!this.landmarks) {
-                        this.landmarks=new St.Widget({x:pixel?2420:left,y:220,width:371,height:200,
+                        this.landmarks=new St.Widget({x:pixel?2420:left,y:top,width,height:200,
                             style:'background-color: #316879;',reactive:false});
                         // Four distinct neighbours meet at logical (2520,320) on the scaled output.
                         const patches=pixel ? [[0,0,100,100,'#ff4500'],[100,0,100,100,'#adff2f'],
@@ -67,6 +69,8 @@ export default class Selection extends Extension {
                     }
                     if (!GLib.file_test(parent+'/reference.png',GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
                     note('desktop reference captured');
+                    if (fractional) note('monitor scales '+[0,1].map(i=>global.display.get_monitor_scale(i)).join(',')+
+                        ' stage '+global.stage.width+'x'+global.stage.height);
                     // Headless software compositors can suppress animations.
                     // Observe the two competing Shell events without changing
                     // either the screenshot handler or the portal response.
@@ -164,10 +168,10 @@ export default class Selection extends Extension {
                     return GLib.SOURCE_CONTINUE;
                 }
                 switch (step++) {
-                    case 0: pointer.notify_absolute_motion(now,seam?790:1400,350); break;
+                    case 0: pointer.notify_absolute_motion(now,fractional?800:seam?790:1400,fractional?360:350); break;
                     case 1: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
                     case 2: pointer.notify_absolute_motion(now,seam?880:1490,400); break;
-                    case 3: pointer.notify_absolute_motion(now,seam?985:1595,450); break;
+                    case 3: pointer.notify_absolute_motion(now,fractional?1000:seam?985:1595,fractional?460:450); break;
                     case 4: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
                     case 8: key(Clutter.KEY_Control_L,true); break;
                     case 9: key(Clutter.KEY_t,true); break;
@@ -179,7 +183,7 @@ export default class Selection extends Extension {
                 step++;
             }
             if (step>=11 && w.get_wm_class()==='org.flypin.pin' && w.is_above() && ++stable===9) {
-                GLib.file_set_contents(root+'/goal',left+' 220 371 200');
+                GLib.file_set_contents(root+'/goal',[left,top,width,200].join(' '));
                 GLib.file_set_contents(root+'/rect',[stable,1,r.x,r.y,r.width,r.height].join(' '));
                 this.shot(root).catch(e=>console.error('flypin screenshot '+e));
             }

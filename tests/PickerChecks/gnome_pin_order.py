@@ -28,7 +28,9 @@ pixel=env.get("FLYPIN_GNOME_PIXEL")=="1"
 pixel_scale=env.get("FLYPIN_PIXEL_SCALE","200")
 if pixel and (not mixed or pixel_scale not in ("125","200")):
     raise SystemExit("Expected a private mixed-scale seat")
-secondary=(1600,900,1.25) if pixel and pixel_scale=="125" else (2560,1440,2.)
+fraction=env.get("FLYPIN_GNOME_FRACTION")=="1"
+if fraction and (pixel or not mixed): raise SystemExit("Expected a fractional mixed pin selection")
+secondary=(1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
 if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
     raise SystemExit("Expected private cross-display selection")
 if real or unplug:
@@ -281,20 +283,22 @@ def check_screenshot():
     saved,=(root/"top/env/data/auto-pins").glob("*.png")
     seam=env.get("FLYPIN_GNOME_SEAM")=="1"
     bounds=(1422,230,1773,410) if seam else (2520,230,2871,410)
-    factor=2 if mixed else 1
-    bounds=tuple(v*factor for v in bounds)
+    if fraction: bounds=(1440,248,1800,428)
+    factor=1.25 if fraction else 2 if mixed else 1
+    bounds=tuple(round(v*factor) for v in bounds)
+    crop_size=(bounds[2]-bounds[0],bounds[3]-bounds[1])
     def load(file,full=True):
         with Image.open(file) as image:
-            assert image.size==((2880*factor,1000*factor) if full else (351*factor,180*factor)),(file,image.size)
+            assert image.size==((2880*factor,1000*factor) if full else crop_size),(file,image.size)
             return (image.crop(bounds) if full else image).convert("RGB")
     ref=load(result/"reference.png")
-    assert len({ref.getpixel((x*factor,y*factor)) for x,y in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
+    assert len({ref.getpixel((round(x*factor),round(y*factor))) for x,y in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
     for name,image in [("portal",load(path)),("saved",load(saved,False)),("shown",load(root/"rendered.png"))]:
         image.save(result/(name+"-crop.png"))
         diff=ImageChops.difference(ref,image).getbbox()
         print("::notice title=GNOME crop::",name,image.size,diff)
         assert not diff,(name,diff)
-    print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, "+str(63180*factor*factor)+" desktop, portal, persisted and shown RGB pixels exact")
+    print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, "+str(crop_size[0]*crop_size[1])+" desktop, portal, persisted and shown RGB pixels exact")
 
 
 with (nullcontext(env["HOME"]) if real or unplug else tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"])) as temp:
@@ -423,6 +427,7 @@ per-window=false
                         print(f"::notice title=GNOME secondary::compositor={actual} selection target={target}")
                         if real:
                             requested=(1412 if env.get("FLYPIN_GNOME_SEAM")=="1" else 2510,220,371,200)
+                            if fraction: requested=(1430,238,380,200)
                             assert target==requested
                         assert actual==(1,*target)
                         if unplug: removable.detach(child)
