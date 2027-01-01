@@ -15,6 +15,59 @@ env:
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  camera-native:
+    if: contains(github.event.head_commit.message, '[camera-native]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, arch: arm64}
+          - {runner: macos-15-intel, arch: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the shipping camera helper and check enumeration without capture
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          EXPECT_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = "$EXPECT_ARCH"
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          xcrun clang -fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics -Wl,-sectcreate,__TEXT,__info_plist,prototypes/Recording/Camera.plist prototypes/Recording/mac_camera.m -o "$RUNNER_TEMP/FlyPin.Camera"
+          test "$(lipo -archs "$RUNNER_TEMP/FlyPin.Camera")" = "$EXPECT_ARCH"
+          python3 -IB - <<'PY'
+          import base64,json,os,plistlib,re,subprocess,uuid
+          from pathlib import Path
+          app=Path(os.environ["RUNNER_TEMP"])/"FlyPin.Camera"
+          data=app.read_bytes()
+          raw=Path("prototypes/Recording/Camera.plist").read_bytes()
+          plist=plistlib.loads(raw)
+          assert raw in data and plist["CFBundleIdentifier"]=="app.flypin.camera" and plist["NSCameraUsageDescription"].strip()
+          assert b"FLYPIN_TEST_CAMERA_" not in data
+          def invoke(argument):
+              return subprocess.run([app,argument],stdin=subprocess.DEVNULL,capture_output=True,timeout=5)
+          result=invoke("--list")
+          assert result.returncode in (0,7,8),result.returncode
+          names=json.loads(result.stdout) if result.returncode==0 else {}
+          assert isinstance(names,dict) and all(re.fullmatch("av:[A-Za-z0-9+/]{2,2048}={0,2}",k) and isinstance(v,str) and v.strip() for k,v in names.items())
+          absent="av:"+base64.b64encode(str(uuid.uuid4()).encode()).decode()
+          assert absent not in names
+          missing=invoke(absent)
+          assert not missing.stdout and missing.returncode==(result.returncode or 2),missing.returncode
+          proof=dict(revision=os.environ["GITHUB_SHA"],arch=os.environ["EXPECT_ARCH"],usageDescription=True,fixture=False,
+                     listExit=result.returncode,listed=len(names),absentExit=missing.returncode,frames=0)
+          Path("camera-native.json").write_text(json.dumps(proof))
+          print("::notice title=F09-08::"+json.dumps(proof))
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: camera-native-${{ matrix.arch }}
+          path: camera-native.json
+          retention-days: 7
   linux-device-errors:
     if: contains(github.event.head_commit.message, '[linux-device-errors]')
     runs-on: ubuntu-24.04
