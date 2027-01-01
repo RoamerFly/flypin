@@ -40,7 +40,7 @@ for k in ("FLYPIN_TEST_SYNC_WINDOW", "CLOCK_CAMERA_DROP", "FLYPIN_CAMERA_DROP"):
     env.pop(k, None)
 if mac:
     (proof/"frame-id").write_text("42")
-    env["FLYPIN_CHECK_INCREMENT"]="capture-retake"
+    env.update(FLYPIN_CHECK_INCREMENT="capture-retake", FLYPIN_ODD_CAMERA="1")
 elif not win:
     env.update(HOME=str(home), TMPDIR=str(home), XDG_RUNTIME_DIR=str(home))
 
@@ -92,8 +92,9 @@ def record(width, height):
         server.listen()
         threading.Thread(target=feed, args=(server,width,height), daemon=True).start()
         args = ["--portal-window", str(path)]
+    start = "40" if mac else "0"
     cmd = [worker, session, "False", *args, "--pip", "0", "--camera", "av:b25l" if mac else "fixture",
-           "--region", "0", "0", str(width), str(height)]
+           "--region", start, start, str(width), str(height)]
     with ThreadPoolExecutor(1) as pool, (proof/(name+".log")).open("wb") as log, sp.Popen(
             cmd, cwd=home, env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE, stderr=log) as proc:
         def expect(prefix, command=None):

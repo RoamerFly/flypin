@@ -8,11 +8,16 @@ import time
 
 
 def main():
+    odd = os.getenv("FLYPIN_ODD_CAMERA") == "1"
+    if odd and os.getenv("FLYPIN_CHECK_INCREMENT") != "capture-retake":
+        return 2
+    sizes = [(321,181),(321,180),(320,181)] if odd else [(320,180)]
+    allowed = [f"0 0 960 540 960 540 40 40 {w} {h} 12".split() for w,h in sizes]
     if (sys.platform != "darwin" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.getenv("FLYPIN_CHECK_INCREMENT") not in ("record-stop","capture-retake","capture-quick")
             or os.getenv("RID") not in ("osx-x64", "osx-arm64")
-            or sys.argv[1:] != "0 0 960 540 960 540 40 40 320 180 12".split()):
+            or sys.argv[1:] not in allowed):
         return 2
 
     # Match RecordStopCase. The middle row always identifies this source
@@ -24,9 +29,10 @@ def main():
         marker = int(path.read_text())
         if marker not in (37,42):
             return 2
+    width,height = map(int,sys.argv[-3:-1])
     row = b"".join(bytes([232 if (marker >> bit) & 1 else 24]) * 3 + b"\0"
-                   for bit in (x * 6 // 320 for x in range(320)))
-    frames = [row * 172 + bytes([value, value, value, 0]) * (8 * 320)
+                   for bit in (x * 6 // width for x in range(width)))
+    frames = [row * (height-8) + bytes([value, value, value, 0]) * (8 * width)
               for value in (24, 232)]
     start = time.monotonic()
     for n in range(30 * 12):
