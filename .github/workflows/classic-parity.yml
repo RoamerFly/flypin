@@ -2197,6 +2197,9 @@ jobs:
           PIXEL_SCALES: ${{ contains(github.event.head_commit.message, '[only-125]') && '125' || contains(github.event.head_commit.message, '[only-200]') && '200' || '125 200' }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
+          if [[ "$FLYPIN_GNOME_175" == 1 && -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+            sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
+          fi
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome python3-gi pipewire pipewire-bin wireplumber gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base python3-pil dbus-daemon x11-utils xdotool gnome-session-bin gnome-settings-daemon dbus-x11 xvfb xauth libgl1-mesa-dri fonts-noto-cjk
           echo "::notice title=GNOME version::$(gnome-shell --version)"
