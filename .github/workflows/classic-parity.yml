@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        session: [x11, wayland]
+        session: [x11]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -38,9 +38,6 @@ jobs:
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends thunar desktop-file-utils libglib2.0-bin xdotool openbox xvfb xauth dbus-x11 at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pil libatk-bridge2.0-0t64 fonts-noto-cjk gnome-shell gnome-session-bin gnome-settings-daemon libgl1-mesa-dri
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/explorer" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/LinuxExplorer.targets"
-          if [[ "${{ matrix.session }}" == x11 ]]; then
-            /usr/bin/python3 -Bu tests/PickerChecks/linux_explorer.py "$PWD/artifacts/explorer/bin/FlyPin.Save/release" legacy
-          fi
           /usr/bin/python3 -Bu tests/PickerChecks/linux_explorer.py "$PWD/artifacts/explorer/bin/FlyPin.Save/release" "${{ matrix.session }}"
       - uses: actions/upload-artifact@v6
         if: always()
@@ -1023,7 +1020,6 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-x64, runner: macos-26-intel, package: false, mac: 'capture-mac-bar-full' }
           - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}

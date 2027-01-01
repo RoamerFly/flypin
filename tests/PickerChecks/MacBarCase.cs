@@ -94,6 +94,20 @@ public partial class SaveWindow
             $"registered={recordingPause!=null} state={State()}{InkState()}\n");
         var samples=new Dictionary<string,List<string>>();
         var bars=new HashSet<PixelRect>();
+        var timeline=new List<BarSnapshot>();
+        var watch=Stopwatch.StartNew();
+        int segment=-1;
+        var stops=new long[2];
+        var layerTimer=new Avalonia.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(40) };
+        void Snapshot()
+        {
+            if (!full || segment<0) return;
+            var surfaces=new List<BarSurface>();
+            long begin=watch.ElapsedMilliseconds;
+            bool found=MacPointer.MacBarCoverage(page,screen,out _,surfaces)=="found";
+            timeline.Add(new(segment,begin,watch.ElapsedMilliseconds,found,MacPointer.InkCursor(),surfaces));
+        }
+        layerTimer.Tick+=(_,_)=>Snapshot();
         var baseline=new HashSet<PixelRect>();
         HashSet<PixelRect>? recordingOverlays=null;
         void Sample(string phase)
@@ -246,6 +260,12 @@ public partial class SaveWindow
                 ButtonFor(caption) ?? throw new IOException("Missing "+caption),caption,true);
             for (int pass=0;pass<2;pass++)
             {
+                if (full)
+                {
+                    segment=pass;
+                    Snapshot();
+                    layerTimer.Start();
+                }
                 if (narrow && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
                 else if (narrow) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
                 else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -275,8 +295,10 @@ public partial class SaveWindow
                 {
                     if (bar!.IsVisible || recordingPause==null || !OwnsSource()) throw new IOException("F8 route changed");
                     Trace("F8 "+pass);
+                    if (full) { Snapshot(); stops[pass]=watch.ElapsedMilliseconds; }
                     MacPointer.MacBarF8(page);
                     await Until(()=>recordingPause==null && bar.IsVisible,"F8 restore");
+                    if (full) { layerTimer.Stop(); Snapshot(); segment=-1; }
                     if (full) MacPointer.MacBarBackdrop(page,screen,false);
                 }
                 else { Geometry("暂停"); Press("暂停"); }
@@ -322,20 +344,25 @@ public partial class SaveWindow
                 // Keep the original all-pixel assertion. Diagnose the whole
                 // video separately so a failing edge pixel cannot hide a bar.
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                try { await DescribeMacBarError(movie,pixels,scale,bars,recordingOverlays ?? [],limit.Token); }
+                try { await DescribeMacBarError(movie,pixels,scale,bars,recordingOverlays ?? [],timeline,stops,limit.Token); }
                 catch (Exception cause) { Console.WriteLine("::warning title=Mac F09-09 analysis::"+cause.Message); }
                 throw;
             }
         }
         finally
         {
+            layerTimer.Stop();
             if (simulated) MacRecordingWorkspace.TestWork=null;
             page.Close();
         }
     }
 
+    internal sealed record BarSurface(string Kind,int Level,double X,double Y,double W,double H);
+    private sealed record BarSnapshot(int Segment,long Begin,long End,bool Found,PixelPoint? Cursor,List<BarSurface> Layers);
+    private sealed record BarDelta(int Segment,int Number,int Count,int Peak,PixelRect Box,string Rgb);
+
     private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
-        HashSet<PixelRect> bars,HashSet<PixelRect> system,CancellationToken token)
+        HashSet<PixelRect> bars,HashSet<PixelRect> system,List<BarSnapshot> timeline,long[] stops,CancellationToken token)
     {
         using var decoder=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")){
             UseShellExecute=false,RedirectStandardOutput=true,
@@ -350,6 +377,7 @@ public partial class SaveWindow
             int pre=0,post=0,barPeak=0;
             bool reversed=false;
             long bad=0,outside=0;
+            var deltas=new List<BarDelta>();
             string color="";
             while (await stream.ReadAsync(frame.AsMemory(0,1),token)>0)
             {
@@ -366,6 +394,8 @@ public partial class SaveWindow
                     barPeak=Math.Max(barPeak,Math.Max(frame[k],
                         Math.Max(after?255-frame[k+1]:frame[k+1],after?frame[k+2]:255-frame[k+2])));
                 int count=0;
+                int n=0,l=pixels.Width,t=pixels.Height,r=-1,b=-1,worst=0;
+                string rgb="-";
                 for (int y=0,i=0;y<pixels.Height;y++)
                 for (int x=0;x<pixels.Width;x++,i+=3)
                 {
@@ -380,9 +410,16 @@ public partial class SaveWindow
                         peak=error;
                         color=$"{frame[i]}/{frame[i+1]}/{frame[i+2]}@{x},{y}";
                     }
-                    if (!corner) outside++;
+                    if (!corner)
+                    {
+                        outside++;
+                        n++;
+                        l=Math.Min(l,x); r=Math.Max(r,x); t=Math.Min(t,y); b=Math.Max(b,y);
+                        if (error>worst) { worst=error; rgb=$"{frame[i]}/{frame[i+1]}/{frame[i+2]}@{x},{y}"; }
+                    }
                     count++;
                 }
+                deltas.Add(new(after?1:0,after?post:pre,n,worst,n==0 ? default : new PixelRect(l,t,r-l+1,b-t+1),rgb));
                 if (count==0) continue;
                 if (first==0) first=total;
                 last=total;
@@ -403,6 +440,38 @@ public partial class SaveWindow
                 $"frames={pre}+{post} ordered={!reversed} bars={string.Join('/',bars)} "+
                 $"mismatch={mismatch} same system rect covers all mismatches={matched.Length>0} "+
                 $"systemPixels={string.Join('/',matched)} fullRGB=FAIL");
+            var lines=new List<string>();
+            foreach (var s in timeline)
+                lines.Add($"sample {s.Segment} {s.Begin}..{s.End} source={s.Found} cursor={s.Cursor} "+string.Join(" / ",s.Layers));
+            var abnormal=new List<string>();
+            foreach (var d in deltas)
+            {
+                // The decoded MP4 has no shared host clock. Align each
+                // 12 fps segment to its own F8 event and retain the full
+                // sample history for checking adjacent frames and latency.
+                var end=stops[d.Segment];
+                var estimate=end-((d.Segment==0 ? pre : post)-d.Number)*1000L/12;
+                var group=timeline.Where(s=>s.Segment==d.Segment && s.Found).ToArray();
+                var near=group.OrderBy(s=>Math.Abs((s.Begin+s.End)/2-estimate)).FirstOrDefault();
+                string line=$"{d.Segment}:{d.Number} n={d.Count} box={d.Box} peak={d.Peak} rgb={d.Rgb} ~ms={estimate} f8={end}";
+                if (d.Count!=0)
+                {
+                    bool Overlap(BarSurface w)=>w.X*scale<d.Box.Right && w.Y*scale<d.Box.Bottom &&
+                        (w.X+w.W)*scale>d.Box.X && (w.Y+w.H)*scale>d.Box.Y;
+                    var hits=group.Where(s=>Math.Abs((s.Begin+s.End)/2-estimate)<=125)
+                        .SelectMany(s=>s.Layers.Where(Overlap).Select(w=>$"{w.Kind}@{w.Level}[{w.X},{w.Y},{w.W},{w.H}]")).Distinct();
+                    line+=$" nearest={near?.Begin} cursor={near?.Cursor} +/-125ms=[{string.Join('/',hits)}]";
+                    abnormal.Add(line);
+                }
+                lines.Add(line);
+            }
+            File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"frame-layers.txt"),lines);
+            Console.WriteLine("::notice title=Mac F09-09 outside per frame::blue then green >12 counts "+
+                string.Join(" / ",deltas.GroupBy(d=>d.Segment).Select(g=>string.Join(',',g.Select(d=>d.Count))))+
+                $" layers={timeline.Count} absent={timeline.Count(s=>!s.Found)}. F8 alignment approximate.");
+            if (abnormal.Count>0)
+                Console.WriteLine("::notice title=Mac F09-09 outside samples::"+
+                    string.Join(" / ",abnormal.Take(2).Append(abnormal.Last()).Distinct().Select(x=>x[..Math.Min(x.Length,265)])));
         }
         finally { if (!decoder.HasExited) decoder.Kill(); }
     }
@@ -438,7 +507,8 @@ internal static partial class MacPointer
         internal static readonly nint OwnerName=Marshal.ReadIntPtr(
             NativeLibrary.GetExport(NativeLibrary.Load(CG),"kCGWindowOwnerName"));
     }
-    internal static string MacBarCoverage(Window page,PixelRect screen,out HashSet<PixelRect> system)
+    internal static string MacBarCoverage(Window page,PixelRect screen,out HashSet<PixelRect> system,
+        List<SaveWindow.BarSurface>? snapshot=null)
     {
         system=[];
         var source=NativeWindow(page);
@@ -448,7 +518,7 @@ internal static partial class MacPointer
         var corner=new PixelRect(screen.Right-64,screen.Y,64,48);
         var samples=new PixelPoint[]{new(screen.Right-12,4),new(screen.Right-12,10),new(screen.Right-8,8),
             new(screen.Right-22,14),new(screen.Right-48,24),new(24,6),new(screen.Right/2,screen.Bottom/2)};
-        var hits=string.Concat(samples.Select(p=>ScrollWindowAt(p)==number ? "1":"0"));
+        var hits=snapshot==null ? string.Concat(samples.Select(p=>ScrollWindowAt(p)==number ? "1":"0")) : "";
         var owners=new List<string>();
         var list=CGWindowListCopyWindowInfo(1|16,0);
         if (list==0) throw new IOException("No active window list");
@@ -464,7 +534,7 @@ internal static partial class MacPointer
                 var bounds=CFDictionaryGetValue(w,WindowKeys.Frame);
                 if (bounds==0 || CGRectMakeWithDictionaryRepresentation(bounds,out var box)==0) continue;
                 var frame=new PixelRect((int)box.Origin.X,(int)box.Origin.Y,(int)box.Size.X,(int)box.Size.Y);
-                if (!frame.Intersects(corner)) continue;
+                if (!frame.Intersects(snapshot==null ? corner : screen)) continue;
                 int pid=Value(WindowKeys.Owner);
                 var app=WithObject(objc_getClass("NSRunningApplication"),sel_registerName("runningApplicationWithProcessIdentifier:"),pid);
                 var bundle=Send(app,sel_registerName("bundleIdentifier"));
@@ -480,11 +550,17 @@ internal static partial class MacPointer
                     "replayd" or "screencaptureui"=>label,
                     _=>name?.StartsWith("com.apple.",StringComparison.Ordinal)==true ? name : "other"
                 };
+                if (snapshot!=null)
+                {
+                    snapshot.Add(new(kind,Value(WindowKeys.Layer),box.Origin.X,box.Origin.Y,box.Size.X,box.Size.Y));
+                    continue;
+                }
                 if (kind is not ("self" or "other")) system.Add(frame);
                 owners.Add($"{kind}@{Value(WindowKeys.Layer)}[{frame}]");
             }
         }
         finally { CFRelease(list); }
+        if (snapshot!=null) return found?"found":"absent";
         return $"source={found} level={Send(source,sel_registerName("level"))} ownHits={hits} "+
             $"cornerAbove={string.Join('/',owners.Take(4))} count={owners.Count} cursor={InkCursor()}";
     }

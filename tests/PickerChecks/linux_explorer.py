@@ -161,8 +161,18 @@ def run(stack,out):
         frames=[w for w in scan() if w.get_role()==Atspi.Role.FRAME and visible(w)]
         assert len(frames)==1 and "Pictures" in frames[0].get_name(),str(labels(frames))
         if backend=="x11":
-            sp.run(["xdotool","search","--all","--onlyvisible","--pid",str(proc.pid),"--name","Pictures",
-                    "windowactivate","--sync","key","Home","sleep",".3","key","Menu"],timeout=5,check=True)
+            def xd(*args):
+                return sp.check_output(["xdotool",*map(str,args)],timeout=5,text=True).strip()
+            wid,=xd("search","--all","--onlyvisible","--pid",proc.pid,"--name","Pictures").splitlines()
+            xd("windowactivate","--sync",wid)
+            time.sleep(.45)
+            assert xd("getwindowpid",xd("getactivewindow"))==str(proc.pid)
+            xd("key","--clearmodifiers","ctrl+a")
+            time.sleep(.45)
+            before=labels(scan())
+            note("selected "+str([s for s in before if name in s or "634 bytes" in s]))
+            assert any(name in s for s in before), "expected selected Chinese image"
+            xd("key","--clearmodifiers","shift+F10")
         else:
             shell.drive("key","--delay",100,"Home")
             time.sleep(.3)
@@ -171,9 +181,9 @@ def run(stack,out):
         nodes=scan()
         names=labels(nodes)
         (out/f"menu-{enabled}.txt").write_text("\n".join(names))
-        note(f"Thunar enabled={enabled}, visible menu "+str(names[-24:]))
         menuitems=[n for n in nodes if n.get_role() in (Atspi.Role.MENU,Atspi.Role.MENU_ITEM)
                    and n.get_name() and visible(n)]
+        note(f"Thunar enabled={enabled}, menu "+str([n.get_name() for n in menuitems][:28]))
         assert any("Open" in n.get_name() for n in menuitems), "missing file menu"
         hits=[n for n in nodes if label in (n.get_name() or "")]
         assert bool(hits)==enabled,("Thunar action mismatch",[(n.get_name(),visible(n)) for n in hits])
