@@ -14,6 +14,10 @@ from wayland_record_input import active_links,pipewire_snapshot
 from wayland_scroll_pointer import grant
 
 
+LARGE=os.getenv("CLOCK_4K")=="1"
+WIDTH,HEIGHT=(3840,2160) if LARGE else (320,200)
+
+
 class Monitor:
     expected=["CreateSession","SelectSources","Start","OpenPipeWireRemote"]
 
@@ -28,7 +32,7 @@ class Monitor:
 
     def paint(self,on):
         temporary=Path("state.tmp")
-        temporary.write_text(("200" if on else "0")+" 20 20 0\n")
+        temporary.write_text((str(HEIGHT) if on else "0")+" 20 20 0\n")
         temporary.replace("state.txt")
 
     def open(self,home,start):
@@ -45,7 +49,7 @@ class Monitor:
         self.wait((home/"pipewire-0").is_socket,"PipeWire socket")
         start("wireplumber","wireplumber",stdout=sp.DEVNULL)
         time.sleep(.8)
-        Path("page.bgrx").write_bytes(bytes((234,61,22,0))*320*200+bytes((46,228,18,0))*320*240)
+        Path("page.bgrx").write_bytes(bytes((234,61,22,0))*WIDTH*HEIGHT+bytes((46,228,18,0))*WIDTH*(HEIGHT if LARGE else 240))
         self.paint(False)
         start("provider",home/"clock-source",home/"page.bgrx",home/"state.txt","--no-cursor",stdout=sp.DEVNULL)
         def connected():
@@ -115,7 +119,7 @@ if __name__=="__main__":
             with ExitStack() as stack:
                 result=seat(stack,out,source)
             print(f"::notice title=F09-25 Wayland clock::Weston private PipeWire {source.serial}, one grant, "
-                  f"25fps generated monitor, 12fps output, detached, 800 Hz default, selected 1200 + 1800 Hz. {result}")
+                  f"{WIDTH}x{HEIGHT} 25fps generated monitor, 12fps output, detached, 800 Hz default, selected 1200 + 1800 Hz. {result}")
         except Exception as exc:
             tail=" / ".join(p.read_text(errors="replace")[-350:] for p in
                 [out/"desktop.log",out/"worker.log",out/"provider.log",out/"pulse.log"] if p.exists())

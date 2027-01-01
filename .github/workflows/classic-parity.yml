@@ -452,9 +452,9 @@ jobs:
           dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
-          cc -std=gnu11 -O2 -DFLYPIN_TEST_SYNC tests/PickerChecks/wayland_cursor_source.c -o "$RUNNER_TEMP/clock-source" $(pkg-config --cflags --libs libpipewire-0.3)
+          cc -std=gnu11 -O2 -DFLYPIN_TEST_SYNC ${{ contains(github.event.head_commit.message, '[clock-4k]') && '-DFLYPIN_TEST_4K' || '' }} tests/PickerChecks/wayland_cursor_source.c -o "$RUNNER_TEMP/clock-source" $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=weston
-          /usr/bin/python3 -Bu tests/PickerChecks/wayland_output_clock.py "$dir" "$RUNNER_TEMP/clock-source"
+          CLOCK_4K=${{ contains(github.event.head_commit.message, '[clock-4k]') && '1' || '0' }} /usr/bin/python3 -Bu tests/PickerChecks/wayland_output_clock.py "$dir" "$RUNNER_TEMP/clock-source"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

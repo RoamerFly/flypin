@@ -19,7 +19,9 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#ifdef FLYPIN_TEST_MONITOR
+#ifdef FLYPIN_TEST_4K
+enum { WIDTH=3840, HEIGHT=2160, ROWS=2*HEIGHT };
+#elif defined(FLYPIN_TEST_MONITOR)
 enum { WIDTH=1600, HEIGHT=1000, ROWS=HEIGHT };
 #else
 enum { WIDTH=320, HEIGHT=200, ROWS=440 };
