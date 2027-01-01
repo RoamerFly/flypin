@@ -205,12 +205,13 @@ public partial class SaveWindow
                 bitmap.SetPixel(x,y,color);
             }
             return new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,Avalonia.Platform.AlphaFormat.Premul,
-                bitmap.GetPixels(),new PixelSize(780,880),new Vector(192,192),bitmap.RowBytes);
+                bitmap.GetPixels(),new PixelSize(780,880),new Vector(96,96),bitmap.RowBytes);
         }
         using var detail=mixed ? MakeDetail() : null;
         Control content=patch;
         if (detail!=null)
         {
+            // Keep the source in raw pixels. Apply backing scale only at the destination.
             content=new Image { Source=detail,Stretch=Stretch.Fill };
             RenderOptions.SetBitmapInterpolationMode(content,BitmapInterpolationMode.None);
         }
@@ -435,6 +436,31 @@ public partial class SaveWindow
                     app.Windows.Any(w=>w.IsVisible && (w.Title is "跨屏取景" or "选择截图区域"))))
                     throw new IOException("Enter left a picker, pin or editor open");
                 if (!painted) throw new IOException($"Enter copied {pixels.Length} source pixels but displayed seam overlay is incomplete");
+                if (mixed && primarySource!=null)
+                {
+                    // An ordinary crop confined to the low-density screen must
+                    // retain native pixels while R remembers the desktop region.
+                    var box=new PixelRect(side.X<0 ? 8 : primary.Right-128,260,120,108);
+                    var region=new PixelRect((box.X-area.X)*scale,(box.Y-area.Y)*scale,box.Width*scale,box.Height*scale);
+                    var capture=Capture(cancel:token);
+                    var again=await Picker(area);
+                    await Drag(again.Picker,box,region);
+                    await MacMulti.Key(again.Host,36);
+                    await capture.WaitAsync(token);
+                    using var native=await Clipboard!.TryGetBitmapAsync() ?? throw new IOException("Missing native primary crop");
+                    using var saved=new MemoryStream();
+                    native.Save(saved,new PngBitmapEncoderOptions());
+                    using var actual=SKBitmap.Decode(saved.ToArray());
+                    if (actual.Width!=box.Width || actual.Height!=box.Height)
+                        throw new IOException($"Low-density crop enlarged: {actual.Info}");
+                    for (int y=0;y<box.Height;y++) for (int x=0;x<box.Width;x++)
+                        if (actual.GetPixel(x,y)!=primarySource.GetPixel(box.X+x,box.Y+y))
+                            throw new IOException($"Primary crop shifted at {x},{y}");
+                    var space=new RegionSpace(area,frame,areas,ReviewAnchor.CurrentBackend);
+                    if (!RegionHistory.Load(Portable.Data,space).Areas.Contains(region))
+                        throw new IOException($"Primary selection not remembered in combined pixels {region}");
+                    Console.WriteLine($"MULTI F01-03 1x native copy {box}, history {region} exact");
+                }
                 Console.WriteLine($"MULTI F01-03 cross-display drag={cross} pixels={expected} primary=1x secondary={sideScale}x output={scale}x Enter copy={pixels.Length}");
             }
         }

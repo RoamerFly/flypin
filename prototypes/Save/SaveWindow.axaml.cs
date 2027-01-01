@@ -922,15 +922,15 @@ public partial class SaveWindow : Window
                         using var native=OperatingSystem.IsMacOS() && combined && layers?.Selected==null &&
                             shape==null && annotations.Length==0 && horizontal==null && !record
                             ? MacPointer.NativeSelection(selectedFrame,area,displays,r,out nativeArea,out nativeBox) : null;
-                        if (native!=null)
-                            space=new RegionSpace(nativeArea,nativeArea.Size,displays,ReviewAnchor.CurrentBackend);
+                        // R reopens on the full picker, even when the delivered
+                        // image uses the original pixel density of one monitor.
                         await UseSelection(native ?? selectedFrame, native==null ? area : nativeArea,
                             native==null ? r : nativeBox, horizontal, record, cast, space: space,
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
                             historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor,
-                            copyTarget:copyTarget, pinLayout:pinLayout);
+                            copyTarget:copyTarget, pinLayout:pinLayout, pickerRegion:r);
                         if (!closed && !selection.IsCancellationRequested && selectedAction is { } chosen)
                             completed?.Invoke(chosen);
                     }
@@ -989,7 +989,7 @@ public partial class SaveWindow : Window
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
         RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null,
         ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null,
-        GnomeFullscreen.CopyTarget? copyTarget = null, PixelRect[]? pinLayout = null)
+        GnomeFullscreen.CopyTarget? copyTarget = null, PixelRect[]? pinLayout = null, PixelRect? pickerRegion = null)
     {
         if (record)
         {
@@ -1051,7 +1051,7 @@ public partial class SaveWindow : Window
         }
         if (!nested && historyPage == null && space != null)
         {
-            try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(r))); }
+            try { await Task.Run(() => RegionHistory.Remember(Portable.Data, space.Entry(pickerRegion ?? r))); }
             catch (Exception error) { warning += "选区记忆失败。" + error.Message; }
         }
         if (closed) { captured.Dispose(); return; }
