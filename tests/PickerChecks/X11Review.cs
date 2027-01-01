@@ -42,6 +42,13 @@ internal static class X11Review
         var scene=await SnapTargets.Read(screen,screen.Size,token,true);
         Console.WriteLine($"::notice title=X11 client::{scene.ReviewTargets()}");
         var target=scene.LiveTarget(crop.Position,crop) ?? throw new IOException("no source");
+        scene.Elements=false;
+        var full=new PixelRect(176,180,480,300);
+        var whole=scene.LiveTarget(crop.Position,full);
+        if(whole?.Window!=target.Window || scene.LiveTarget(crop.Position,new PixelRect(175,180,481,300))!=null)
+            throw new IOException("F2: client identity mismatch or frame overreach");
+        Console.WriteLine("::notice title=Retake F2::480x300 exact client identity, overreach refused");
+        if(Environment.GetEnvironmentVariable("FLYPIN_RETAKE_F2")=="1") return 0;
         var anchor=new ReviewAnchor(screen,screen.Size,crop,"x11") { ActiveWindow=target };
         var saved=ReviewAnchor.Read(new XElement("ReviewInfo",anchor.Xml()),screens);
         try { saved.Resolve(screens); throw new InvalidOperationException("stale archive"); }

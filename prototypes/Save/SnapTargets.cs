@@ -140,7 +140,7 @@ internal sealed partial class SnapTargets
             .OrderBy(r => (long)r.Width*r.Height).ToList();
     }
 
-    private (int Chosen,int Client) Match(PixelPoint point)
+    private (int Chosen,int Client) Match(PixelPoint point,bool findClient=false)
     {
         int chosen = -1, client = -1;
         for (int i = 0; i < boxes.Count; i++)
@@ -149,14 +149,16 @@ internal sealed partial class SnapTargets
             if (boxes[i].Parent != chosen || point.X < r.X || point.Y < r.Y || point.X >= r.Right || point.Y >= r.Bottom) continue;
             if (windows.ContainsKey(i)) client = i;
             chosen = i;
-            if (!Elements) break;
+            if (!Elements && !findClient) break;
         }
         return (chosen,client);
     }
 
     internal LivePinTarget? LiveTarget(PixelPoint point, PixelRect region)
     {
-        int root = Match(point).Client;
+        // On X11, F2 selects the outer frame. Retakes still need the
+        // reparented client, and must never bind its decoration or a sibling.
+        int root = Match(point,findClient:OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal).Client;
         if (root < 0 || !windows.TryGetValue(root,out var window) || boxes[root].Rect.Intersect(region) != region)
             return null;
         return LivePinTarget.FromHit(window,map,region);
