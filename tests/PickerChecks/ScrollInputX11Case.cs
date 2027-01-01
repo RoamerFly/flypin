@@ -63,6 +63,7 @@ public partial class SaveWindow
             await Task.Delay(350,token);
             var target=new PixelRect(receiver.PointToScreen(default),new PixelSize(240,160));
             Check(receiver.RenderScaling==1 && target.X<800 && target.Right>800,"F06-19 selection across future seam "+target);
+            await XInput("mousemove 800 500 sleep 0.15",token);
             using var first=await DesktopCapture.Grab(target,false,token) ?? throw new IOException("No X11 seed");
             var session=new ScrollSession(first,false);
             Canvas.SetTop(image,-20);
@@ -81,6 +82,12 @@ public partial class SaveWindow
             Button Find(string name)=>bar.GetVisualDescendants().OfType<Button>().Single(c=>c.Name==name);
             await InkUndoCase.Until(()=>status.Text=="240 × 180","second native frame stitched",token);
             using var retained=session.Finish();
+            var (atCursor,icon)=ScrollPointer.ReadX11(target) ?? throw new IOException("XFixes pointer outside source");
+            using var cursor=icon;
+            using var expected=retained.Copy();
+            using (var canvas=new SKCanvas(expected)) canvas.DrawBitmap(cursor,atCursor.X,atCursor.Y+20);
+            Check(!expected.GetPixelSpan().SequenceEqual(retained.GetPixelSpan()),
+                $"F06-19 original pointer captured at {atCursor} plus 20 rows");
             await RandR("--setmonitor","left","800/212x1000/265+0+0","screen");
             left=true;
             await RandR("--setmonitor","right","800/212x1000/265+800+0","none");
@@ -107,13 +114,15 @@ public partial class SaveWindow
             await XInput($"mousemove {at.X} {at.Y} sleep 0.12 click 1",token);
             using var result=await capture.WaitAsync(TimeSpan.FromSeconds(4),token) ?? throw new IOException("No X11 retained output");
             Check(reads==1 && clicks==1 && !bar.IsVisible && scrollController==null && result.Width==240 &&
-                result.Height==180 && retained.GetPixelSpan().SequenceEqual(result.GetPixelSpan()),
-                "F06-19 XTEST Done, no extra reads, 43200 retained pixels unchanged");
+                result.Height==180,
+                $"F06-19 XTEST Done, reads={reads} clicks={clicks} size={result.Width}x{result.Height} visible={bar.IsVisible} released={scrollController==null}");
+            Check(expected.GetPixelSpan().SequenceEqual(result.GetPixelSpan()),
+                "F06-19 43200 retained pixels including the last in-bounds cursor exact");
             for (int y=0;y<180;y++)
             {
                 var input=y<160 ? first : second!;
                 int row=y<160 ? y : y-20;
-                if (!result.GetPixelSpan().Slice(y*result.RowBytes,960).SequenceEqual(input.GetPixelSpan().Slice(row*input.RowBytes,960)))
+                if (!retained.GetPixelSpan().Slice(y*retained.RowBytes,960).SequenceEqual(input.GetPixelSpan().Slice(row*input.RowBytes,960)))
                     throw new IOException("Native source mismatch at row "+y);
             }
             using var png=result.Encode(SKEncodedImageFormat.Png,100);

@@ -16,6 +16,7 @@ internal static class ScrollToolbar
     // asking the native capture backend for a desktop, cursor or wheel.
     internal static Func<CancellationToken,Task<SKBitmap?>>? SyntheticScrollFrame;
     internal static Func<bool>? TestScrollPermission { get; set; }
+    internal static Func<Window,(string?,PixelRect,double,bool,int)[]>? TestScrollScreens;
 #endif
     // Recorder placement is deliberately separate. Its compact mode depends
     // on a null result and the recorder has a different inset and alignment.
@@ -418,8 +419,13 @@ internal static class ScrollToolbar
                 KeepResult(detail,"屏幕录制权限已撤回");
                 return true;
             }
-            if (originalLayout==null || originalLayout.SequenceEqual(RecordingControlsWin.LayoutOf(bar)) &&
-                x11Layout?.Matches()!=false) return false;
+            if (originalLayout==null) return false;
+#if CLASSIC_NATIVE
+            var current=TestScrollScreens?.Invoke(bar) ?? RecordingControlsWin.LayoutOf(bar);
+#else
+            var current=RecordingControlsWin.LayoutOf(bar);
+#endif
+            if (originalLayout.SequenceEqual(current) && x11Layout?.Matches()!=false) return false;
             KeepResult(detail,"屏幕布局已改变");
             var screens=bar.Screens;
             var bounds=new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));

@@ -21,7 +21,7 @@ public partial class SaveWindow
         string[] groups=["wheel","move","corner"];
         var runs=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_CONTROLS_WIN")?.Split(',',StringSplitOptions.TrimEntries) ?? groups;
         string[] edges=["recall-top","recall-bottom","recall-left","recall-right"];
-        if (runs.Except(groups).Except(edges).Any() || runs.Distinct().Count()!=runs.Length || app.MainWindow!=this ||
+        if (runs.Except(groups).Except(edges).Except(["layout"]).Any() || runs.Distinct().Count()!=runs.Length || app.MainWindow!=this ||
             app.Windows.Any(w=>w.IsVisible) || !workbench || canReactivate || capturing || tray!=null || registered.Count!=0 ||
             scrollController!=null || Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
@@ -82,13 +82,27 @@ public partial class SaveWindow
                     points.Add(viewer.PointToScreen(e.GetPosition(viewer)));
                 },RoutingStrategies.Tunnel);
                 Window? Preview()=>app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="长图预览");
-                using var seed=id=="move"?ScrollPattern(false,0,region.Height,region.Width):
+                using var seed=id is "move" or "layout"?ScrollPattern(false,0,region.Height,region.Width):
                     new SKBitmap(region.Width,region.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
-                if (id!="move") seed.Erase(SKColors.AliceBlue);
+                if (id is not ("move" or "layout")) seed.Erase(SKColors.AliceBlue);
                 var session=new ScrollSession(seed,false);
                 async Task<SKBitmap?> Read(CancellationToken cancel)
                 {
                     int n=++reads;
+                    if (id=="layout")
+                    {
+                        if (n>2) throw new IOException("Read after display change");
+                        if (n==2)
+                        {
+                            await Task.Yield();
+                            ScrollToolbar.TestScrollScreens=w=>{
+                                var screens=RecordingControlsWin.LayoutOf(w);
+                                screens[0].Item3+=.25;
+                                return screens;
+                            };
+                        }
+                        return ScrollPattern(false,40*n,region.Height,region.Width);
+                    }
                     if (id=="move" && n==1)
                     {
                         await gate.Task.WaitAsync(cancel);
@@ -109,6 +123,27 @@ public partial class SaveWindow
                 bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
                 T Find<T>(string name) where T:Control=>bar.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
                 await Wait(()=>bar.IsVisible && bar.ClientSize.Width>0 && (id=="corner" || reads>0),"toolbar ready");
+                if (id=="layout")
+                {
+                    await Wait(()=>bar.Title=="FlyPin · 长截图已停止","layout stop");
+                    var done=Find<Button>("done");
+                    string? reason=AutomationProperties.GetHelpText(Find<TextBlock>("dimensions"));
+                    Check(reads==2 && session.Length==280 && session.Position==40 &&
+                        reason=="屏幕布局已改变 · 已保留 280 px，可保存或完成" &&
+                        done.IsEffectivelyEnabled && !Find<Button>("restart").IsEnabled,
+                        $"F06-19 Windows simulated scaling change during second read, {reason}");
+                    await Snap(bar,"changed");
+                    ScrollToolbar.TestScrollScreens=null;
+                    await Task.Delay(650,token);
+                    Click(done);
+                    using var retained=await operation.WaitAsync(token);
+                    operation=null;
+                    using var expected=ScrollPattern(false,0,280,400);
+                    Check(reads==2 && retained!=null && retained.Width==400 && retained.Height==280 &&
+                        retained.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()),
+                        "F06-19 source restored without reacquisition, 112000 retained pixels exact");
+                    continue;
+                }
                 var preview=Find<Button>("toggleLongPreview");
                 var initial=BoundsOf(bar);
                 if (id=="wheel")
@@ -228,6 +263,7 @@ public partial class SaveWindow
             }
             finally
             {
+                ScrollToolbar.TestScrollScreens=null;
                 gate.TrySetResult();
                 hiddenGate.TrySetResult();
                 if (bar?.IsVisible==true) bar.Close();
