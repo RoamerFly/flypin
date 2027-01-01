@@ -7,6 +7,18 @@ import subprocess as sp
 import wayland_gnome_input as seat
 
 
+def client_origin(row,width,height):
+    # Mutter reports the frame, but all target coordinates are client-relative.
+    # The Avalonia Wayland title bar adds 30 px inside a one-pixel border.
+    # The compact recording bar must remain undecorated.
+    _,x,y,w,h,title=row
+    if (w,h)==(width,height):
+        return x,y
+    if title in ("录制选项","剪辑录屏") and (w,h)==(width+2,height+32):
+        return x+1,y+31
+    raise AssertionError((row,"expected client",width,height))
+
+
 def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
     env=pulse.env
     tools=app/"env/bin/ffmpeg"
@@ -19,8 +31,9 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
         wait(lambda:visible(title),title,20)
         settle(.64)
         row,=visible(title)
-        assert row[3:5]==[width,height],row
-        return row[1:3]
+        origin=client_origin(row,width,height)
+        print("::notice title=GNOME recording client::",title,row[1:5],origin,width,height)
+        return origin
 
     def click(origin,x,y):
         seat.drive("mousemove",origin[0]+x,origin[1]+y,"sleep",.12,"click",1)
