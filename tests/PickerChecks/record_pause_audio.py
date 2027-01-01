@@ -79,7 +79,29 @@ def run():
     if paired:
         mic.unlink()
     if os.getenv('FLYPIN_BOARD_MIC')=='1':
-        assert mode==2 and output.name=='capture-pauses-mic' and not list(output.rglob('*.mp4'))
+        assert mode==2 and output.name=='capture-pauses-mic'
+        movie,=output.rglob('*.mp4')
+        rgb=sp.check_output([binary/'env/bin/ffmpeg','-v','error','-nostdin','-i',movie,
+                             '-pix_fmt','rgb24','-f','rawvideo','-'],timeout=10)
+        size=320*180*3
+        assert len(rgb)%size==0
+        visible=[]
+        for index in range(len(rgb)//size):
+            frame=rgb[index*size:(index+1)*size]
+            gold=[(i//3%320,i//960) for i in range(0,size,3)
+                  if frame[i]>145 and frame[i+1]>115 and frame[i+1]-frame[i+2]>65]
+            if not gold:
+                continue
+            xs,ys=zip(*gold)
+            bounds=min(xs),max(xs),min(ys),max(ys)
+            assert len(gold)>150 and max(abs(a-b) for a,b in zip(bounds,(118,150,64,96)))<=2,(index,len(gold),bounds)
+            assert all(11<=math.hypot(x-134,y-80)<=19 for x,y in gold),index
+            visible.append(index)
+        assert len(visible)==6 and visible==list(range(visible[0],visible[0]+6)),visible
+        assert visible[0]>0 and visible[-1]+1<len(rgb)//size
+        result=f"F09-14 gold ring (134,80) radius 15 frames {visible}, total {len(rgb)//size}"
+        (output/'ring.txt').write_text(result)
+        print("::notice::"+result)
         return
     segments = list(map(int,(output/'segments.txt').read_text().split()))
     assert len(segments)==3 and min(segments)>=6

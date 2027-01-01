@@ -10,6 +10,18 @@ using static FlyPin.Desktop.ClassicDesktopCheck;
 
 namespace FlyPin.Desktop;
 
+internal sealed partial class RecordingInkBoard
+{
+    internal void PlacePendingRing(int x,int y)
+    {
+        if (!InsertingCue) throw new IOException("Pending click lost");
+        using var mouse=new ShapePointer(board,p=>new Point(p.X,p.Y));
+        mouse.Start(x,y,x,y);
+        mouse.End(x,y);
+        if (InsertingCue) throw new IOException("Click not consumed");
+    }
+}
+
 public partial class SaveWindow
 {
     // F09-11 & F09-17: let the production worker seal and encode the movie.
@@ -175,19 +187,40 @@ public partial class SaveWindow
                     if (boardMic)
                     {
                         var original=Board()!;
+                        var ring=original.GetVisualDescendants().OfType<Button>().Single(x=>x.Content as string=="右键提示");
+                        Press(ring);
+                        Check(original.InsertingCue && ring.Classes.Contains("accent"),"F09-14 right cue selected");
                         bool closing=false;
                         original.PropertyChanged+=(_,e)=>{ if (e.Property==Visual.IsVisibleProperty && !original.IsVisible) closing=true; };
                         foreach (bool mute in new[]{true,false})
                         {
                             Press(ButtonFor(mute?"关闭麦克风":"开启麦克风") ?? throw new IOException("mic action unavailable"));
                             await Wait(()=>ButtonFor(mute?"开启麦克风":"关闭麦克风")!=null,"microphone switched");
-                            Check(!closing && Board()==original && ButtonFor("暂停")!=null,
+                            Check(!closing && Board()==original && original.InsertingCue &&
+                                ring.Classes.Contains("accent") && ButtonFor("暂停")!=null,
                                 "F09-09 same board remains visible, muted="+mute);
                             await ClassicDesktopCheck.Snap(Bar()!,mute?"muted":"unmuted");
                         }
                     }
+                    if (boardMic)
+                    {
+                        await Task.Delay(600,token);
+                        Board()!.PlacePendingRing(134,80);
+                        await ClassicDesktopCheck.Snap(Board()!,"placed-ring");
+                        await Task.Delay(1250,token);
+                    }
                     Board()!.Close();
                     await Wait(()=>Board()==null && ButtonFor("×")!=null,"return to controller");
+                }
+                if (boardMic)
+                {
+                    Press(ButtonFor(stop)!);
+                    await Wait(()=>app.Windows.OfType<VideoExportDialog>().Any(w=>w.IsVisible),"edit ring recording");
+                    var export=app.Windows.OfType<VideoExportDialog>().Single(w=>w.IsVisible);
+                    await export.ClipReady(token);
+                    await export.Export(movie).WaitAsync(token);
+                    Check(export.LastExport==movie,"F09-14 pending ring exported");
+                    return await running.WaitAsync(token);
                 }
                 var close=ButtonFor("×")!;
                 await ClassicDesktopCheck.Snap(Bar()!,"recording-close");
@@ -701,7 +734,7 @@ public partial class SaveWindow
                 if (!IsVisible) Show();
             }
             string? result=await Run(false);
-            if (closeOnly)
+            if (closeOnly && !boardMic)
             {
                 Check(result==null && !File.Exists(movie) && Sessions().Length==0 && pick==0,
                     "F09-09 close confirmed, no movie or scratch session");
