@@ -29,7 +29,7 @@ def rect(hwnd):
     return bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top
 
 
-def verify(ffmpeg, movie, width, height, interruption=None):
+def verify(ffmpeg, movie, width, height, interruption=None, *, replacement=False):
     # The silent progress fixture intentionally holds its first segment
     # beyond 128 frames. Keep the original bound on the resumed tail and
     # require EOF before that limit so a partial decode cannot pass.
@@ -69,7 +69,9 @@ def verify(ffmpeg, movie, width, height, interruption=None):
     if interruption:
         require(counts[0]==interruption.first_frames and not interruption.session.exists(),
                 "First segment changed at export or session not released")
-    if interruption and not interruption.resume:
+    if replacement:
+        require(order==[2], "Export included frames from the discarded take")
+    elif interruption and not interruption.resume:
         require(order==[0] and counts[0]>=6, "Unexpected extra frames after interruption")
     else:
         require(order==[0,2] and min(counts[0],counts[2])>=6, "Missing or unordered real segments")
@@ -373,6 +375,68 @@ def run(mode,interruption=None):
         require("已暂停" in row("state")[1] and row("state")[0]==str(bar),"Drawing resumed recording")
         note(f"F09-09 {mode} paused pen and arrow hit recording layer, same HWND below controller, desktop released page")
 
+    def confirm_recording(bar):
+        def sessions():
+            return list((app/"env/temp").glob(".FlyPin-*"))
+        session,=sessions()
+        first,=session.glob("pending-000000-*.part.mkv")
+        busy="real caption 正在处理录制片段…"
+        def intact(pending,clips):
+            guard()
+            require(sessions()==[session] and list(session.glob("*.part.mkv"))==[pending] and
+                    list(session.glob("clip-*.mkv"))==clips, "Unexpected cut or replacement before Yes")
+        def question(index,pending,clips,accept=False):
+            title=("重新录制","退出录屏")[index]
+            actions=wait(lambda:row("change") if len(row("change"))==2 and "-" not in row("change") else None,
+                         "restart and close enabled")
+            mark=len(events())
+            tap(bar,position(actions[index]))
+            def shown():
+                intact(pending,clips)
+                q=row("question",mark)
+                if len(q)==6 and q[0]==title and "-" not in q and q[4:]==["True","410x149"] and q[1].isdigit():
+                    hwnd=int(q[1])
+                    if (hwnd,title) in win.visible() and u.GetForegroundWindow()==hwnd:
+                        return hwnd,position(q[3 if accept else 2])
+            hwnd,answer=wait(shown,title)
+            settle(.45,lambda:intact(pending,clips))
+            require(busy not in events()[mark:], "Unexpected pause before answering")
+            since=len(events())
+            tap(hwnd,answer)
+            wait(lambda:not u.IsWindow(ptr(hwnd)),title+" dismissed")
+            if not accept:
+                settle(.45,lambda:intact(pending,clips))
+                require(busy not in events()[mark:] and row("state")[1].startswith("录制中"),
+                        title+" No interrupted recording")
+            note(f"F09-09 {title} 410x149, intact active fragment until {'Yes' if accept else 'No and after'}")
+            return since
+        question(0,first,[])
+        question(1,first,[])
+        mark=len(events())
+        pause(bar,row("buttons"))
+        same,buttons=state(True,mark,1)
+        clip,=session.glob("clip-000000-*.mkv")
+        require(same==bar and not list(session.glob("*.part.mkv")) and len(list(session.glob("clip-*.mkv")))==1,
+                "Expected exactly one sealed segment after manual pause")
+        digest=hashlib.sha256(clip.read_bytes()).digest()
+        paint(2)
+        mark=len(events())
+        tap(bar,position(buttons[0]))
+        same,buttons=state(False,mark,2)
+        require(same==bar and busy in events()[mark:], "Continue missing processing caption")
+        second,=session.glob("pending-000001-*.part.mkv")
+        intact(second,[clip])
+        require(hashlib.sha256(clip.read_bytes()).digest()==digest,"Resume rewrote sealed clip")
+        note(f"F09-09 manual pause sealed only {clip.name}, Continue showed processing caption")
+        mark=question(0,second,[clip],True)
+        wait(lambda:not session.exists() and len(sessions())==1,"replacement committed",20)
+        same,buttons=state(False,mark,1)
+        new,=sessions()
+        require(same==bar and new!=session and len(list(new.glob("pending-000000-*.part.mkv")))==1 and
+                not list(new.glob("clip-*.mkv")), "Expected a fresh unsealed replacement")
+        settle(.5,guard)
+        return buttons
+
     try:
         back=u.CreateWindowExW(0x08000088,cls.name,"Controller background",0x80000000,*screen,
                                None,None,cls.instance,None)
@@ -470,7 +534,9 @@ def run(mode,interruption=None):
             verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
             note(f"PASS F09-15 {mode} {clip}, published before notice, no rewrite or editor, {checks} checks")
             return
-        if interruption:
+        if mode=="confirm":
+            buttons=confirm_recording(bar)
+        elif interruption:
             buttons=interruption.interrupt(app,bar,guard,paint)
         else:
             since=len(events())
@@ -482,7 +548,7 @@ def run(mode,interruption=None):
             paint(1)
             settle(.38,guard)
             paint(2)
-        if not interruption or interruption.resume:
+        if mode!="confirm" and (not interruption or interruption.resume):
             since=len(events())
             tap(bar,position(buttons[0]))
             same,buttons=state(False,since,2)
@@ -509,7 +575,7 @@ def run(mode,interruption=None):
             require((preference.read_bytes()==b"1" if privacy else not preference.exists()) and
                     not u.IsWindow(ptr(bar)), "Privacy preference changed or controller survived export")
             note(f"{case} {mode} privacy preference unchanged, original HWND destroyed, F8 released")
-        verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
+        verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption,replacement=mode=="confirm")
         if layout:
             if not mode.startswith("layout-both-"): require(row("boundaries")==["1"],"Layout change did not trim exactly one live segment")
             require(row("limits")==["1",str(interruption.first_frames)],"Pending frame limit did not match sealed clip")

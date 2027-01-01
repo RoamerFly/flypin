@@ -351,31 +351,70 @@ public partial class SaveWindow
             if (!quick)
             {
                 string old=Sessions().Single();
-                async Task Confirm(bool yes)
+                var status=Bar()!.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus");
+                string[] SealedClips()=>Directory.GetFiles(old,"clip-*.mkv");
+                string[] Pending()=>Directory.GetFiles(old,"pending-*.part.mkv");
+                bool SameTake(string pending,int count)=>Sessions().Single()==old && SealedClips().Length==count &&
+                    Pending().Single()==pending && status.Text?.StartsWith("录制中")==true;
+                async Task Switch(Button action,string stage,bool replace)
                 {
-                    Press(ButtonFor("重录")!);
-                    Window? Question()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
-                    await Wait(()=>Question()?.ClientSize.Width>0,"retake confirmation");
+                    // The worker can acknowledge a transition between two polling ticks.
+                    bool processing=false;
+                    void Observe(object? sender,AvaloniaPropertyChangedEventArgs change)
+                    {
+                        if (change.Property==TextBlock.TextProperty && status.Text=="正在处理录制片段…" &&
+                            status.IsEffectivelyVisible && ButtonFor("暂停")==null && ButtonFor("继续")==null &&
+                            ButtonFor("重录")==null && ButtonFor(stop)==null) processing=true;
+                    }
+                    status.PropertyChanged+=Observe;
+                    try
+                    {
+                        Press(action);
+                        await Wait(()=>ButtonFor("暂停")!=null && ButtonFor("重录")!=null && ButtonFor(stop)!=null &&
+                            status.Text?.StartsWith("录制中")==true && (!replace || !Directory.Exists(old)),stage);
+                        Check(processing,"F09-09 "+stage+" processing label and disabled controls");
+                    }
+                    finally { status.PropertyChanged-=Observe; }
+                    await Live(stage+" live");
+                }
+                async Task Confirm(bool discard,bool yes)
+                {
+                    string pending=Pending().Single();
+                    string title=discard?"退出录屏":"重新录制";
+                    string prompt=discard?"放弃本次录制及所有片段？":"从头录制并放弃前面的片段？";
+                    Press(ButtonFor(discard?"×":"重录")!);
+                    Window? Question()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title==title);
+                    await Wait(()=>Question()?.ClientSize.Width>0,title);
                     var contents=Question()!.GetVisualDescendants().ToArray();
-                    Check(contents.OfType<TextBlock>().Any(t=>t.Text=="从头录制并放弃前面的片段？") &&
+                    Check(contents.OfType<TextBlock>().Any(t=>t.Text==prompt) &&
                         contents.OfType<Button>().Any(b=>b.Content as string=="否" && !b.IsDefault && b.IsCancel) &&
                         contents.OfType<Button>().Any(b=>b.Content as string=="是" && b.IsDefault && !b.IsCancel),
-                        "F09-11 original question and default Yes");
-                    var files=Directory.GetFiles(old,"clip-*.mkv").Order().ToArray();
-                    Check(files.Length==(yes?2:1),"F09-11 sealed segments "+files.Length);
+                        "F09-11 "+title+" original question and default Yes");
+                    await Task.Delay(350,token);
+                    Check(SameTake(pending,yes?1:0),"F09-11 "+title+" no pause while awaiting the answer");
+                    var answer=contents.OfType<Button>().Single(b=>b.Content as string==(yes?"是":"否"));
                     if (yes)
                     {
-                        foreach (var file in files) await Decode(file,42);
                         await Source(37);
+                        await Switch(answer,"confirmed retake",true);
+                        Check(Question()==null && Sessions().Single()!=old && !Directory.Exists(old),
+                            "F09-11 old take replaced only after confirmation");
+                        return;
                     }
-                    Press(contents.OfType<Button>().Single(b=>b.Content as string==(yes?"是":"否")));
-                    await Wait(()=>Question()==null && (yes?!Directory.Exists(old):Sessions().Single()==old),"retake choice");
-                    await Live(yes?"confirmed":"cancelled");
-                    Check(yes ? Sessions().Single()!=old && !Directory.Exists(old) :
-                        Sessions().Single()==old && File.Exists(files[0]),"F09-11 old take retained exactly until confirmation");
+                    Press(answer);
+                    await Wait(()=>Question()==null && ButtonFor("暂停")!=null && ButtonFor("重录")!=null &&
+                        ButtonFor(stop)!=null,"cancel "+title);
+                    Check(SameTake(pending,0),"F09-11 old take still recording in same segment after cancelling "+title);
                 }
-                await Confirm(false);
-                await Confirm(true);
+                await Confirm(discard:false,yes:false);
+                await Confirm(discard:true,yes:false);
+                Press(ButtonFor("暂停")!);
+                await Wait(()=>ButtonFor("继续")!=null && status.Text?.StartsWith("已暂停")==true,"explicit pause");
+                string original=SealedClips().Single();
+                Check(Pending().Length==0 && await Decode(original,42)>=6,"F09-11 old take sealed once on explicit pause");
+                await Switch(ButtonFor("继续")!,"resume",false);
+                Check(SealedClips().Single()==original,"F09-11 resume preserves original clip");
+                await Confirm(discard:false,yes:true);
             }
             Press(ButtonFor(stop)!);
             if (!quick)

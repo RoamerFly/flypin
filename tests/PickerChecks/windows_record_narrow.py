@@ -1,6 +1,7 @@
 """F09-09. Reserve a transient, test-owned Shell appbar on hosted Windows only."""
 import ctypes as c
 from ctypes import wintypes as w
+import json
 import os
 from pathlib import Path
 import sys
@@ -30,6 +31,10 @@ def work():
 def main():
     if sys.argv[1:2]==["--visible"]:
         cases=["full","private-full","fallback-full","narrow","fallback-narrow"]
+        if len(sys.argv)==2 and os.getenv("GITHUB_EVENT_PATH"):
+            event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8-sig"))
+            if "[confirm-bar]" in (event.get("head_commit") or {}).get("message",""):
+                cases=["confirm"]
         selected=sys.argv[2:] or cases
         require(set(selected)<=set(cases) and len(selected)==len(set(selected)),"Invalid controller cases")
     else:
@@ -57,7 +62,7 @@ def main():
         settle(.5)
         check_host()
     for mode in selected:
-        if mode.endswith("full"):
+        if mode.endswith("full") or mode=="confirm":
             exercise_bar(mode)
         require(work()==before,"Initial workspace changed before narrow case")
     if not any(mode.endswith("narrow") for mode in selected):

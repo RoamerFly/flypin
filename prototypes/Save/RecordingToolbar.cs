@@ -1181,23 +1181,33 @@ internal static class RecordingToolbar
                 return;
             }
             if (resized && !(discard && CanWaitForSize())) return;
-            bool resume = recording;
-            bool saveOnCancel = recording && lossPending && fastPath != null;
-            if (recording) await Pause();
             string question = discard
                 ? fastPath != null ? "放弃本次快速录制？" : "放弃本次录制及所有片段？"
                 : "从头录制并放弃前面的片段？";
-            bool accepted = await RecordingRetake.Confirm(bar,discard ? "退出录屏" : "重新录制",question);
+            var prompt = SaveWindow.RecordingQuestion(bar,discard ? "退出录屏" : "重新录制",question);
+            // Keep the same live segment until Yes. A compact bar can cover
+            // the captured area, so its separate dialog needs its own exclusion.
+            bool shieldPause = recording && compact && windowsControls?.ProtectQuestion(prompt) != true;
+            bool saveOnCancel = shieldPause && lossPending && fastPath != null;
+            if (shieldPause) await Pause();
+            bool accepted = await RecordingRetake.Confirm(bar,prompt);
             if (completed.Task.IsCompleted || ShareEnded() && !discard || resized && !(discard && CanWaitForSize())) return;
             if (!accepted)
             {
                 // Cancel keeps this take. A failed quick capture has no
                 // resume button, so finish the recovered take as usual.
                 if (saveOnCancel || ((encoderLost || layoutInterrupted) && fastPath != null)) await FinishAndReport(true);
-                else if (resume && !resized && !pausedForInput && !layoutInterrupted && !layoutLost) await Start();
+                else if (shieldPause && !resized && !pausedForInput && !layoutInterrupted && !layoutLost)
+                {
+                    status.Text = "正在处理录制片段…";
+                    await Start();
+                }
                 return;
             }
+            if (recording) await Pause();
+            if (completed.Task.IsCompleted || !discard && (ShareEnded() || resized)) return;
             if (!discard && (layoutLost || !SameLayout())) { OnLayout(true); return; }
+            status.Text = "正在处理录制片段…";
             await QuitWorker();
 #if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
             if (windowsPattern && !discard) PatternLayoutRace?.Invoke("retake");
@@ -1343,7 +1353,12 @@ internal static class RecordingToolbar
                 }
                 bool interrupted = recording && lossPending && fastPath != null;
                 if (recording) await Pause();
-                else if (!done) { status.Text = "准备录制…"; await Start(); }
+                else if (!done)
+                {
+                    status.Text = clock.SealedCount > 0 ? "正在处理录制片段…" : "准备录制…";
+                    await Start();
+                }
+                else status.Text = "正在处理录制片段…";
                 interrupted |= !recording && (encoderLost || layoutInterrupted || (resized || ShareEnded()) && clock.SealedCount > 0) && fastPath != null;
                 if (!done && !interrupted) return;
                 if (child == null && !pausedForInput) { completed.TrySetResult(null); return; }

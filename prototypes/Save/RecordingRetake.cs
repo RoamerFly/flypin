@@ -46,8 +46,10 @@ public partial class SaveWindow
 internal static class RecordingRetake
 {
     internal static Task<bool> Confirm(Window owner, string title, string prompt)
+        => Confirm(owner,SaveWindow.RecordingQuestion(owner,title,prompt));
+
+    internal static Task<bool> Confirm(Window owner, Window dialog)
     {
-        var dialog = SaveWindow.RecordingQuestion(owner,title,prompt);
         // The floating recorder has no owner chain back to the hidden editor.
         // Register F1 with the editor while keeping the toolbar as modal owner.
         var editor = owner as SaveWindow ??

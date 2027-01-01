@@ -16,7 +16,7 @@ public partial class SaveWindow
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string? mode=Env("FLYPIN_RECORD_BAR");
-        if (!OperatingSystem.IsWindows() || mode is not ("standard" or "full" or "narrow" or
+        if (!OperatingSystem.IsWindows() || mode is not ("standard" or "confirm" or "full" or "narrow" or
             "private-full" or "fallback-full" or "fallback-narrow" or
             "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout" or "quick-combined") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
@@ -105,6 +105,11 @@ public partial class SaveWindow
             if (bar!=null && bar!=w) Emit("failure","controller replaced");
             bar=w;
             clock=Element<TextBlock>(w,"recordingStatus");
+            if (mode=="confirm" && clock!=null)
+                clock.PropertyChanged+=(_,change)=>{
+                    if (change.Property==TextBlock.TextProperty)
+                        Emit("caption",clock.Text?.Replace(" ","")??"-");
+                };
         },RoutingStrategies.Direct | RoutingStrategies.Bubble);
         DispatcherTimer.Run(()=>{
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
@@ -147,6 +152,15 @@ public partial class SaveWindow
                                 Element<CheckBox>(options,"quick")?.IsChecked==false} "+
                             $"notice={hint?.Text?.Contains("按 F8 暂停并调出控制条")==true && PointOf(hint)!="-"}");
                         Emit("hint",hint?.Text?.ReplaceLineEndings(" ")??"-");
+                    }
+                    else if (mode=="confirm" && window.Title is ("重新录制" or "退出录屏"))
+                    {
+                        var buttons=window.GetVisualDescendants().OfType<Button>().ToArray();
+                        var no=buttons.SingleOrDefault(b=>b.Content as string=="否" && b.IsCancel);
+                        var yes=buttons.SingleOrDefault(b=>b.Content as string=="是" && b.IsDefault);
+                        string prompt=window.Title=="重新录制" ? "从头录制并放弃前面的片段？" : "放弃本次录制及所有片段？";
+                        bool exact=window.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible && t.Text==prompt);
+                        Emit("question",$"{window.Title} {window.TryGetPlatformHandle()?.Handle} {PointOf(no)} {PointOf(yes)} {exact} {window.ClientSize.Width}x{window.ClientSize.Height}");
                     }
                     else if (quick && window.Title=="快速 MP4")
                     {
@@ -205,6 +219,8 @@ public partial class SaveWindow
                         var buttons=bar.GetVisualDescendants().OfType<Button>()
                             .Where(b=>b.Content is string && PointOf(b)!="-").ToArray();
                         string Action(string id)=>PointOf(buttons.SingleOrDefault(b=>b.Name==id));
+                        if (mode=="confirm")
+                            Emit("change",$"{Action("restart")} {PointOf(buttons.SingleOrDefault(b=>Equals(b.Content,"×")))}");
                         Emit("buttons",$"{Action("pause")} {Action("stop")} "+
                             string.Join(",",buttons.Select(b=>(string)b.Content!)));
                     }

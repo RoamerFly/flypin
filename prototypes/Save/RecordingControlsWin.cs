@@ -154,6 +154,18 @@ internal sealed class RecordingControlsWin(PixelRect work, PixelRect target, Pix
         ReleaseProtection(bar);
     }
 
+    internal bool ProtectQuestion(Window dialog)
+    {
+        if (excluded == 0 || !OperatingSystem.IsWindows() ||
+            dialog.TryGetPlatformHandle() is not { Handle:var hwnd } || hwnd == 0 ||
+            IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd,out uint pid)==0 ||
+            pid != Environment.ProcessId) return false;
+        // The dialog owns this HWND until it closes. Do not change the
+        // application preference or release the live toolbar's exclusion.
+        return SetWindowDisplayAffinity(hwnd,CapturePrivacy.ExcludeFromCapture) &&
+            SetWindowPos(hwnd,0,0,0,0,0,0x17) && HasExclusion(hwnd);
+    }
+
     internal void GuardProtection(Window bar)
     {
         if (excluded==0 || (bar.TryGetPlatformHandle()?.Handle==excluded && HasExclusion(excluded))) return;
