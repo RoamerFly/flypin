@@ -129,6 +129,14 @@ internal sealed partial class PinWindow
             return new PixelPoint(origin.X + (int)Math.Round(at.X*scale),
                 origin.Y + (int)Math.Round(at.Y*scale));
         }
+        DesktopCapture.X11GripPointer? pointer = null;
+        void EndGrip()
+        {
+            resizing = null;
+            pointer?.Dispose();
+            pointer = null;
+        }
+        Closed += (_,_) => EndGrip();
         view.PointerWheelChanged += (_, e) => Wheel(e);
         view.PointerPressed += (_, e) =>
         {
@@ -139,6 +147,9 @@ internal sealed partial class PinWindow
             // 1.0.1 starts each resize at the actual client width. The last
             // requested zoom can differ by a fraction of a pixel after layout.
             int pixels = Math.Max(1,(int)Math.Round(ClientSize.Width * RenderScaling) - 2 * InsetPixels(RenderScaling));
+            EndGrip();
+            if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && e.Pointer.Type == PointerType.Mouse)
+                pointer = new DesktopCapture.X11GripPointer();
             resizing = new(e.Pointer, GripPosition(at), Position, Width, Height, edge.X, edge.Y,
                 pixels / (double)SnapshotSize.Width);
             e.Pointer.Capture(view);
@@ -161,7 +172,7 @@ internal sealed partial class PinWindow
                 return;
             }
             if (grip.Pointer != e.Pointer || locked) return;
-            var p = GripPosition(at);
+            var p = pointer?.Read() ?? GripPosition(at);
             // 1.0.1 Pin.OnMouseMove keeps the grabbed pixel under the cursor.
             // The centre of a still image moves without entering Win32's
             // modal move loop, snapping to a screen edge or changing its zoom.
@@ -190,7 +201,7 @@ internal sealed partial class PinWindow
         {
             if (resizing?.Pointer == e.Pointer && e.InitialPressMouseButton == MouseButton.Left)
             {
-                resizing = null;
+                EndGrip();
                 e.Pointer.Capture(null);
                 e.Handled = true;
             }
@@ -200,6 +211,6 @@ internal sealed partial class PinWindow
                 e.Handled = true;
             }
         };
-        view.PointerCaptureLost += (_, e) => { if (resizing?.Pointer == e.Pointer) resizing = null; };
+        view.PointerCaptureLost += (_, e) => { if (resizing?.Pointer == e.Pointer) EndGrip(); };
     }
 }

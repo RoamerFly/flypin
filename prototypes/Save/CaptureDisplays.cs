@@ -20,6 +20,22 @@ internal static partial class DesktopCapture
         public int Primary, Automatic, Count, X, Y, Width, Height, MmWidth, MmHeight;
         public nint Outputs;
     }
+    // X11 sends synthetic motion on ConfigureNotify. During an anchored
+    // drag its window-relative coordinates can refer to an earlier position.
+    internal sealed class X11GripPointer : IDisposable
+    {
+        private nint display = XOpenDisplay(0);
+        internal PixelPoint? Read() => display != 0 &&
+            XQueryPointer(display,XDefaultRootWindow(display),out _,out _,out int x,out int y,out _,out _,out _) != 0
+                ? new PixelPoint(x,y) : null;
+        public void Dispose()
+        {
+            if (display == 0) return;
+            XCloseDisplay(display);
+            display = 0;
+        }
+    }
+
     private const string RandR = "libXrandr.so.2";
     [DllImport(RandR)] private static extern int XRRQueryVersion(nint display, out int major, out int minor);
     [DllImport(RandR)] private static extern nint XRRGetMonitors(nint display, nint root, int active, out int count);
