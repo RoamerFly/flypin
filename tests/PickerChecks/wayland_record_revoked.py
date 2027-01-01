@@ -1,4 +1,4 @@
-"""F09-15: revoke or resize only the Weston test seat's generated monitor grant."""
+"""F09-15: revoke or resize only the Weston test seat's generated window or monitor grant."""
 import json
 import os
 from pathlib import Path
@@ -61,7 +61,7 @@ def verify(out,movie,expected,camera=False,missing=0,audio=False):
         tone,noise=levels(samples.tolist(),len(frames))
         assert tone[0]>=1000 and noise[1]<300,(tone,noise)
         return f"{codec} {len(frames)} green frames, {len(samples)} samples, 800Hz {tone}, 1200Hz {noise}"
-    return f"silent H264 {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
+    return f"silent {codec} {len(frames)} green frames, peak RGB error={errors.max()}, no magenta"
 
 
 def timestamps(path,count):
@@ -81,6 +81,9 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     audio=os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1"
     resize=os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+    modal=os.getenv("FLYPIN_REVOKE_MODAL_UI")=="1"
+    if modal:
+        assert not (quick or pause or audio or camera or resize)
     if resize:
         assert audio
         changed=Path.home()/"audio-resized"
@@ -154,7 +157,7 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         click(cx,cy-52)
     click(cx+143,cy)
     move(1380,830)
-    wait(lambda:any(s.startswith("revoked running ") for s in lines()),"active hidden recording",20)
+    wait(lambda:any(s.startswith("revoked running ") for s in lines()),"active shared recording",20)
     assert observed().count("options start clicked")==1 and not movie.exists()
     if audio:
         assert "audio start 1 noCamera=True" in observed() and emitted("audio ready 1"),observed()
@@ -169,6 +172,14 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     assert not movie.exists() and cast[-1]=="OpenPipeWireRemote"
     linked=active_links(node)
     assert linked==1,("unexpected live connections",linked)
+    if modal:
+        pending,=session.glob("pending-000000-*.part.mkv")
+        live_inode=pending.stat().st_ino
+        press(surface("bar"),"ask")
+        surface("retake")
+        assert not emitted("retake closed") and not emitted("clicked replace")
+        assert active_links(node)==1 and list(directory.glob(".FlyPin-*"))==[session]
+        assert list(session.glob("*.mkv"))==[pending] and pending.stat().st_ino==live_inode
     if pause:
         assert not quick and Path("env/bin/libflypin-portal.so").is_file()
         pause()
@@ -241,11 +252,17 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         # The source stays alive. Session.Closed must end the active take or
         # leave the existing, paused take intact and prevent another segment.
         revoke()
+        if modal:
+            revoked_at=time.monotonic()
         bus.flush_sync(None)
         source.update(Image.new("RGB",source.size,"magenta"))
         # PipeWire can stop requesting frames once the last link disconnects.
         # Require that exact source to remain available, with no consumers,
         # before acknowledging the notice or giving any further input.
+        if modal:
+            wait(lambda:emitted("retake closed"),"retake dismissed without answering",5)
+            dismissed_ms=round(1000*(time.monotonic()-revoked_at),1)
+            assert not emitted("clicked replace")
         wait(lambda:active_links(node)==0,"revoke detached the active PipeWire transport",5)
         assert cast[-1]=="Closed",cast
     expected=None
@@ -270,7 +287,14 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
             assert (clip==sealed and expected==count and clip.stat().st_mtime_ns==modified and
                     clip.read_bytes()==original and np.array_equal(pts,timestamps(clip,count)))
         stamp=clip.stat()
-        if audio:
+        if modal:
+            from wayland_audio_reconnect import watch_sealed
+            assert list(directory.glob(".FlyPin-*"))==[session] and stamp.st_ino==live_inode
+            unchanged=watch_sealed(stack,clip)
+            original_result=verify(out,clip,expected)
+            pts=timestamps(clip,expected)
+            again=bar
+        elif audio:
             assert emitted("audio resized" if resize else "audio cancelled") and not readers()
             assert lines().count("revoked clicked continue")==1
             unchanged()
@@ -302,9 +326,15 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         assert not movie.exists() and not chooser
         if pause:
             assert sealed.stat().st_mtime_ns==modified and sealed.read_bytes()==original
+        if modal:
+            unchanged()
+            assert clip.stat().st_mtime_ns==stamp.st_mtime_ns and list(session.glob("*.mkv"))==[clip]
         press(editor,"export")
         wait(lambda:emitted("editor closed"),"recording exported from editor",22)
         result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
+        if modal:
+            assert np.max(np.abs(pts-timestamps(movie,expected)))<.001
+            result=f"prompt auto-dismissed in {dismissed_ms} ms, one original inode, {original_result}, continue/restart disabled, editor export"
         if audio:
             controls="continue enabled, restart disabled" if resize else "continue/restart disabled"
             result=f"monitor readers {first_reader}/none/{second_reader}/none, no staging, {controls}, editor export"
@@ -315,7 +345,7 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
          "recording session released",15)
     assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
     assert active_links(node)==0,"grant reconnected"
-    phase="during capture"
+    phase="during retake question, live window" if modal else "during capture"
     if pause:
         assert np.max(np.abs(pts-timestamps(movie,count)))<.001
         phase="while F1 paused, native libflypin-portal.so + serial, original bytes, mtime and PTS preserved"

@@ -177,6 +177,9 @@ def bind_cast(bus,root,calls,node):
     </interface>
     <interface name="org.freedesktop.portal.Session"><method name="Close"/></interface>
     </node>""")
+    # The ordinary revoke scenarios use a monitor. A separate window grant
+    # keeps the control bar visible while its modal question is open.
+    monitor = os.getenv("FLYPIN_WAYLAND_MONITOR")=="1" and os.getenv("FLYPIN_REVOKE_MODAL_UI")!="1"
     client = session = None
     def receive(conn,sender,path,interface,method,args,reply):
         nonlocal client,session
@@ -213,13 +216,13 @@ def bind_cast(bus,root,calls,node):
                     assert opts["types"]==1 and not opts["multiple"],opts
                 else:
                     assert opts["types"] in (2,3) and not opts["multiple"],opts
-                if os.getenv("FLYPIN_WAYLAND_MONITOR")=="1":
+                if monitor:
                     assert opts["types"] & 1,opts
             elif method=="Start":
                 if node is None:
                     status = 1
                 else:
-                    kind = 1 if os.getenv("FLYPIN_WAYLAND_MONITOR")=="1" else 2
+                    kind = 1 if monitor else 2
                     metadata = {"source_type":V("u",kind)}
                     if os.getenv("FLYPIN_WAYLAND_NATIVE_PAUSED")=="1":
                         assert kind==1

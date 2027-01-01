@@ -206,6 +206,21 @@ internal sealed partial class RegionPicker
                 }
                 if (part=="controller")
                 {
+                    if (Environment.GetEnvironmentVariable("FLYPIN_REVOKE_MODAL_UI")=="1" &&
+                        previous=="" && state.StartsWith("录制中",StringComparison.Ordinal) &&
+                        buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled))
+                    {
+                        if (owner.PauseSharedScreen!=null || !window.Topmost || window.ClientSize!=new Size(446,192))
+                            throw new IOException("Expected visible window recording controls");
+                        ButtonState("ask",Caption("重录"));
+                        using var live=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
+                        live.Render(window);
+                        live.Save(Path.Combine(AppContext.BaseDirectory,"ink-bar.png"),new PngBitmapEncoderOptions());
+                        Log("revoked running "+state);
+                        Log("revoked bar ready");
+                        previous="running";
+                        continue;
+                    }
                     bool encoder=Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_ENCODER_LIVE")=="1";
                     bool resumeResize=(Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1" ||
                         Environment.GetEnvironmentVariable("FLYPIN_REVOKE_AUDIO_UI")=="1") &&
