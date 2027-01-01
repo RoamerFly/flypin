@@ -284,7 +284,7 @@ internal sealed partial class RegionPicker
                 Check(scene.MacSnapBusy && scene.Elements,"F2 starts over pending AX provider");
                 host.AddHandler(InputElement.KeyDownEvent,(_,e)=>Console.WriteLine(
                     $"::notice title=Mac native key::{e.Key} mods={e.KeyModifiers} pending={scene.MacSnapBusy} canceled={query.IsCancellationRequested} elements={scene.Elements}"),
-                    RoutingStrategies.Tunnel,true);
+                    Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
                 MacPointer.SnapKey(120,Guard);
                 await InkUndoCase.Until(()=>!scene.Elements && !scene.MacSnapBusy &&
                     query.IsCancellationRequested && picker.hover==slow.Window.Bounds && picker.hoverMode=="整窗",
