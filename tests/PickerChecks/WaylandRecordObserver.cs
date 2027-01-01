@@ -173,11 +173,14 @@ internal sealed partial class RegionPicker
                 if (part=="controller")
                 {
                     bool encoder=Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_ENCODER_LIVE")=="1";
-                    if (encoder || Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1")
+                    bool cameraResize=Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1" &&
+                        Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1";
+                    if (encoder || Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1" &&
+                        !(cameraResize && state.StartsWith("已暂停",StringComparison.Ordinal)))
                     {
                         bool combined=Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_BOTH")=="1";
                         string expected=combined ? "共享尺寸已改变 · 编码器中断，已暂停" : encoder ? "编码器中断 · 重连后点继续，也可停止并剪辑" : "共享尺寸已改变 · 已暂停";
-                        if (previous!="running" || state!=expected ||
+                        if ((previous!="running" && !(cameraResize && previous=="paused")) || state!=expected ||
                             buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled) ||
                             buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled!=encoder)) continue;
                         if (!PortalMonitor.Available || !HasText(state) || !window.Topmost ||

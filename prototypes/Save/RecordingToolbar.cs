@@ -563,6 +563,12 @@ internal static class RecordingToolbar
             {
                 // Recheck permission after warm-up, before starting audio,
                 // accepting a video connection or creating the next clip.
+                if (!completed.Task.IsCompleted && !ShareEnded() && !resized)
+                {
+                    try { await feed!.CheckAfterWarmUp(); }
+                    catch (WindowRecording.SizeChanged) { resized = true; }
+                    catch (Exception ex) when (ShareEnded() && ex is IOException or OperationCanceledException) { }
+                }
                 if (completed.Task.IsCompleted || ShareEnded() || resized)
                     return await Expect("CAMERA_CANCELLED", "cancel");
                 return await Expect("RECORDING", "commit");

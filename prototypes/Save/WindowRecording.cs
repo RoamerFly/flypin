@@ -126,6 +126,24 @@ internal sealed class WindowRecording : IAsyncDisposable
         finally { reader.Release(); }
     }
 
+    // The encoder has not connected yet, so Feed cannot observe a resize
+    // during camera warm-up. Sample the same grant without waiting for a
+    // second control-bar animation. Static sources may have no new frame.
+    internal async Task CheckAfterWarmUp()
+    {
+        var cancel = stop.Token;
+        await reader.WaitAsync(cancel);
+        try
+        {
+            var monitor = cast as WindowCast;
+            using var frame = monitor?.CanPollMonitor == true
+                ? await monitor.PollMonitor(cancel) : await cast.Read(false,cancel);
+            cancel.ThrowIfCancellationRequested();
+            if (frame != null) Copy(frame,pixels,normalizeAlpha:monitor?.CanPollMonitor==true);
+        }
+        finally { reader.Release(); }
+    }
+
     private async Task Feed(NetworkStream stream, CancellationToken cancel)
     {
         // A static window may send no updates. Sample at the clip clock even in that case.

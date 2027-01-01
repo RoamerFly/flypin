@@ -62,7 +62,7 @@ os.execv(binary,[str(binary),*sys.argv[1:]])
     env["FLYPIN_WAYLAND_ENCODER_LIVE"]="1"
 
 
-def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source,request_pause=None):
+def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source,request_pause=None,key=None):
     both=os.getenv("FLYPIN_INTERRUPT_BOTH")=="1"
     encoder=source is not None
     assert not both or not encoder
@@ -72,6 +72,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     movie=Path.home()/("中断续录.mp4" if encoder else "改尺寸续录.mp4")
     quick=os.getenv("FLYPIN_INTERRUPT_QUICK")=="1"
     stall=os.getenv("FLYPIN_INTERRUPT_STALL")=="1"
+    camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     assert not stall or (encoder and not quick and not both and request_pause is not None)
     chooser=save_portal(bus,root,movie,quick=quick)
     log=out/"flypin-resize-source.log"
@@ -87,11 +88,16 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         assert not any(s.startswith("revoked error") for s in history),history[-8:]
         return [s for s in history if s.startswith("revoked "+prefix)]
 
-    def mode(index):
+    def mode(index,warming=None):
         tmp=out/"mode.tmp"
         tmp.write_text(str(index))
         tmp.replace(out/"source-mode")
         try:
+            if warming is not None:
+                wait(lambda:f"mode={index} frame=" in log.read_text(),"changed frame before camera ready",2)
+                age=(time.time_ns()-warming)/1_000_000
+                assert 0<=age<700,("missed camera warm-up",age)
+                print(f"::notice title=F09-15 camera::704x500 frame observed {age:.1f} ms after second socket")
             wait(lambda:log.read_text().count(f"mode={index} frame=")>=4,f"renegotiated {index}",7)
         finally:
             print(f"::notice title=F09-15 PipeWire mode {index}::"+' / '.join(log.read_text().splitlines()[-4:]))
@@ -161,6 +167,19 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
             os.close(fd)
         return pause(index)
 
+    def camera_sockets():
+        return [p for p in Path.home().glob("flypin-camera-*/v") if p.is_socket()]
+
+    if camera:
+        assert not (quick or stall or encoder or both) and request_pause and key
+        assert Path(os.environ["TMPDIR"])==Path.home() and not camera_sockets()
+        click(cx+8,cy-183)
+        wait(lambda:"camera opened 2" in observed(),"camera list")
+        key("Down")
+        key("Return")
+        wait(lambda:"camera closed fixture corner=0" in observed(),"lower-right camera selected")
+        assert not camera_sockets() and "options start clicked" not in observed()
+        snap("camera-selected")
     if quick: click(cx,cy-52)
     click(cx+143,cy)
     move(1380,830)
@@ -199,9 +218,45 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
             state=(fragment.stat().st_mtime_ns,fragment.read_bytes())
             assert pending.setdefault(fragment,state)==state
         print(f"::notice title=F09-15 encoder::{index} interrupted originals and {index} sealed MKV intact, native link retained")
-    if not encoder:
+    if camera:
+        import ctypes as ct
+        from wayland_record_revoked import verify
+        assert "camera start fixture corner=0 audio=0" in observed()
+        first_socket,=camera_sockets()
+        request_pause()
+        wait(lambda:lines("native paused "),"F1 paused with camera")
+        move(1430,840)
+        settle(.3)
+        before=locate(out,"sealed","camera-paused",snap,settle)
+        first,n=sealed(0)
+        assert not camera_sockets()
+        original=first.read_bytes()
+        stamp=first.stat().st_mtime_ns
+        print("::notice title=F09-15 camera original::"+verify(out,first,n,True))
+        # Watch private staging, including a transient file deleted before
+        # the failed attempt returns to the controller.
+        libc=ct.CDLL(None,use_errno=True)
+        fd=libc.inotify_init1(os.O_CLOEXEC|os.O_NONBLOCK)
+        assert fd>=0,ct.get_errno()
+        try:
+            assert libc.inotify_add_watch(fd,os.fsencode(session),0x100|0x80)>=0,ct.get_errno()
+            press(before,"continue")
+            wait(camera_sockets,"second camera warm-up",7)
+            second,=camera_sockets()
+            assert second!=first_socket
+            mode(1,second.stat().st_ctime_ns)
+            bar=pause(1)
+            assert not camera_sockets() and list(session.glob("*.mkv"))==[first]
+            assert first.read_bytes()==original and first.stat().st_mtime_ns==stamp
+            if select.select([fd],[],[],0)[0]:
+                created=os.read(fd,65536)
+                assert b".mkv" not in created,("unexpected staging before manual resume",created)
+        finally:
+            os.close(fd)
+    elif not encoder:
         mode(1)
-    bar=stalled_pause(1) if stall else pause(1)
+    if not camera:
+        bar=stalled_pause(1) if stall else pause(1)
     first,n=sealed(0)
     if stall: assert n>=12*14,n
     if both: check_fragments(1)
@@ -249,11 +304,22 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     raw=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",movie,"-an",
                          "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=16)
     rgb=np.frombuffer(raw,np.uint8).reshape(n+m,166,420,3)[:,:165].astype(np.int16)
-    peak=max(np.abs(rgb[:n]-[0,255,0]).max(),np.abs(rgb[n:]-[0,0,255]).max())
+    if camera:
+        # Exclude only the chroma transition around the lower-right inset
+        # from the flat probes. Check every frame on both sides of the cut.
+        red=np.abs(rgb[:,132:156,374:414]-[255,0,0]).max()
+        def background(frames,color):
+            error=np.abs(frames-color)
+            return max(error[:,:112].max(),error[:,:,:352].max())
+        peak=max(background(rgb[:n],[0,255,0]),background(rgb[n:],[0,0,255]),red)
+        assert not np.any((rgb[:,:,:,0]>170)&(rgb[:,:,:,2]>170)),"magenta leaked during resize"
+    else:
+        peak=max(np.abs(rgb[:n]-[0,255,0]).max(),np.abs(rgb[n:]-[0,0,255]).max())
     assert peak<=12,(n,m,peak)
     story=("two live FFmpeg exits, intact fragments, manual resume then stop to editor" if encoder else
            "800x500 -> 704x500 retry refused -> 800x500 manually resumed -> 800x416 stop to editor")
     if both: story+=" with two concurrent FFmpeg exits"
+    if camera: story+="; F1 then resize during camera warm-up, no new staging, red camera on all exported frames"
     if stall: story="static green over 15s, two suspended FFmpeg writers, automatic then F1 pause, manual resume and editor"
     return (f"F09-15 native PipeWire serial {identity}, Weston {story}. Original MKV bytes+mtime "
             f"unchanged. {n}+{m} green/blue frames 12fps, RGB peak {peak}, zero magenta, links 1/0.")
