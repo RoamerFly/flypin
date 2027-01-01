@@ -81,11 +81,25 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
     shutil.copyfile(Path(__file__).with_name("gnome_cast_live.js"),observer/"extension.js")
     # Restrict extra virtual keys and the screenshot-ready signal to this disposable Shell.
     module=observer.parent/"capture-observer@flypin/extension.js"
-    source=module.read_text()
+    source="import St from 'gi://St';\n"+module.read_text()
+    settings=home/"schemas/99_flypin.gschema.override"
+    settings.write_text(settings.read_text().replace("enable-animations=false","enable-animations=true"))
     assert source.count("'Return','z']")==1 and source.count("const path = home + '/command';")==1
     module.write_text(source.replace("'Return','z']","'Return','z','g','s','Down','Right','Left','End','Control_L','a','l','e','d','i','t','m','p','period','4']")
         .replace("const path = home + '/command';","""
             const ui=Main.screenshotUI;
+            // GNOME 46 may close the chooser before writing the approved file.
+            // Only adjust transition duration in this isolated headless session.
+            const slow=GLib.file_test(home+'/slow-close',GLib.FileTest.EXISTS);
+            if (slow && this.normalSpeed===undefined) {
+                this.normalSpeed=St.Settings.get().slow_down_factor;
+                St.Settings.get().slow_down_factor=5;
+                GLib.file_set_contents(home+'/adjusted','5');
+            } else if (!slow && this.normalSpeed!==undefined) {
+                St.Settings.get().slow_down_factor=this.normalSpeed;
+                this.normalSpeed=undefined;
+                GLib.file_set_contents(home+'/restored','ok');
+            }
             if (ui?.visible && ui.mapped && Main.modalCount>0)
                 GLib.file_set_contents(home+'/selection', JSON.stringify(ui._areaSelector?.getGeometry?.() ?? []));
             const path = home + '/command';"""))
@@ -145,7 +159,7 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
     start("pipewire",["pipewire"])
     wait((home/"pipewire-0").is_socket,"PipeWire")
     start("wireplumber",["wireplumber"])
-    shell=start("gnome",["gnome-shell","--headless","--virtual-monitor=1600x1000@60",
+    shell=start("gnome",["gnome-shell","--headless","--force-animations","--virtual-monitor=1600x1000@60",
         "--wayland","--no-x11","--wayland-display=flypin-test"],env)
     wait(lambda:(home/"flypin-test").is_socket() and (out/"shell-ready").exists(),"GNOME",26)
     os.environ["WAYLAND_DISPLAY"]="flypin-test"
@@ -258,8 +272,16 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
                    "sleep",.15,"mousemove",0,999,"sleep",.18,"mouseup",1)
         wait(lambda:json.loads(bounds.read_text())==[0,0,1600,1000],"Shell whole screen")
         snap("screenshot")
-        key("Return")
-        picker()
+        slow=home/"slow-close"
+        slow.touch()
+        wait((home/"adjusted").exists,"isolated Shell animation factor")
+        print("::notice title=GNOME 46::screenshot close factor 5 only during authorization")
+        try:
+            key("Return")
+            picker()
+        finally:
+            slow.unlink()
+        wait((home/"restored").exists,"restore Shell animation speed")
         if missing:
             report["loaded"]=loaded(editor,app,"FlyPin.Save",["FlyPin.Save.dll","FlyPin.Core.dll",
                 "libcoreclr.so","libSkiaSharp.so","Avalonia.Wayland.dll"])
