@@ -161,13 +161,33 @@ internal static partial class MacPointer
             {
                 int restore=TISSelectInputSource(original);
                 await Task.Delay(180);
-                int disable=added ? TISDisableInputSource(source) : 0;
-                int disableEngine=enableEngine ? TISDisableInputSource(engine) : 0;
                 if (active!=0) CFRelease(active);
-                await Task.Delay(180);
-                if (restore!=0 || disable!=0 || disableEngine!=0 || Current()!=Name(original) || Enabled(source)==added ||
-                    enableEngine && Enabled(engine))
-                    throw new IOException($"Failed restoring keyboard source, select={restore}, disable={disable}");
+                bool RestoreState(string target,bool disable)
+                {
+                    var list=TISCreateInputSourceList(0,1);
+                    if (list==0) throw new IOException("Cannot query current TIS input sources");
+                    try
+                    {
+                        var fresh=Enumerable.Range(0,(int)CFArrayGetCount(list))
+                            .Select(i=>CFArrayGetValueAtIndex(list,i)).FirstOrDefault(s=>Name(s)==target);
+                        if (fresh==0) throw new IOException("Missing TIS mode "+target);
+                        if (disable && Enabled(fresh))
+                        {
+                            int code=TISDisableInputSource(fresh);
+                            Console.WriteLine($"::notice title=F02-09 IME::disable {target} result={code}");
+                        }
+                        return Enabled(fresh);
+                    }
+                    finally { CFRelease(list); }
+                }
+                if (added) RestoreState(name,true);
+                await Task.Delay(200);
+                if (enableEngine) RestoreState("com.apple.inputmethod.SCIM",true);
+                await Task.Delay(300);
+                bool stillOn=RestoreState(name,false);
+                bool engineOn=engine!=0 && RestoreState("com.apple.inputmethod.SCIM",false);
+                if (restore!=0 || Current()!=Name(original) || stillOn==added || engine!=0 && engineOn==enableEngine)
+                    throw new IOException($"Failed restoring input select={restore} current={Current()} original={Name(original)} mode={stillOn} engine={engineOn}");
                 Console.WriteLine("::notice title=F02-09 IME::original keyboard source restored");
             }
         }
