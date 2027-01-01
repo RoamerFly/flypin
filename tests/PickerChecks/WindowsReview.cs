@@ -77,6 +77,12 @@ internal static class WindowsReview
         var first=new ReviewCapture(null,anchor);
         async Task Capture(ReviewCapture shot,PixelRect expected,int pass)
         {
+            var native=new Dictionary<int,SnapWindow>();
+            var boxes=DesktopCapture.WindowsBoxes(native);
+            Report($"pass {pass} source={source} peer={peer} z-order="+string.Join(" / ",
+                native.Where(pair=>boxes[pair.Key].Rect.Intersects(expected) ||
+                    pair.Value.Handle==source || pair.Value.Handle==peer)
+                      .Take(7).Select(pair=>$"{pair.Value.Handle}@{boxes[pair.Key].Rect}")));
             await shot.CheckWindow(Screens(),false,token);
             var actual=shot.Fixed!.Selection;
             Check(actual==expected,$"Expected {expected}, got {actual}");

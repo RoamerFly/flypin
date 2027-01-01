@@ -1,5 +1,6 @@
 """F05-18 hosted Windows source and same-title peer with independent resolution restoration."""
 import ctypes as c
+from ctypes import wintypes as w
 import os
 from pathlib import Path
 import subprocess as sp
@@ -30,6 +31,23 @@ def exercise():
     peer.configure(bg="#d807dc")
     u.GetAncestor.restype=c.c_void_p
     u.GetForegroundWindow.restype=c.c_void_p
+    u.WindowFromPoint.restype=c.c_void_p
+
+    def check_front(x,y,expected):
+        # Tk child handles differ over the colored patch. Check their actual
+        # native top-level owner before allowing the GDI request to proceed.
+        for dx,dy in ((0,0),(189,0),(0,79),(189,79),(45,18),(95,40)):
+            hit=u.WindowFromPoint(w.POINT(x+dx,y+dy))
+            top=u.GetAncestor(c.c_void_p(hit),2)
+            require(top==expected,f"Unexpected crop owner at {x+dx},{y+dy}: {top} expected {expected}")
+
+    def raise_pair():
+        # These two disposable HWNDs must be contiguous in front of the
+        # runner shell. Leave the peer above the source even when they overlap.
+        for hwnd in (source,other):
+            require(u.SetWindowPos(c.c_void_p(hwnd),c.c_void_p(-1),0,0,0,0,0x13),
+                    "Could not order fixture windows")
+        settle(.15)
 
     def settle(seconds):
         deadline=time.monotonic()+seconds
@@ -45,12 +63,15 @@ def exercise():
         peer.lift()
         peer.focus_force()
         settle(.25)
+        raise_pair()
         require(u.GetForegroundWindow()==other and handle(root)==source and handle(peer)==other,
                 "Unexpected identity or foreground")
 
     settle(.45)
     source,other=handle(root),handle(peer)
     require(source and other and source!=other,"Expected two source windows")
+    raise_pair()
+    check_front(120,150,source)
     child=sp.Popen([exe,str(source),str(other)],cwd=app)
     try:
         deadline=time.monotonic()+55
@@ -77,6 +98,10 @@ def exercise():
                 restore(original)
                 root.geometry("320x220+520+280")
             focus(520 if cmd=="cover" else 100,280 if cmd=="cover" else 120)
+            if cmd in ("move","restore","cover"):
+                check_front(540,310,other if cmd=="cover" else source)
+            if cmd=="move":
+                check_front(120,150,other)
             (app/(cmd+".done")).touch()
         while child.poll() is None:
             require(time.monotonic()<deadline,"timeout completing review")
