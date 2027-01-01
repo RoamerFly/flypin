@@ -99,7 +99,11 @@ export default class Selection extends Extension {
                             auth=12;
                             return GLib.SOURCE_CONTINUE;
                         }
-                        note('system picker '+bounds+' confirmed by Return');
+                        // Only the private CI seat. Give software rasterization
+                        // time before Shell's animated close completes.
+                        this.oldSpeed=St.Settings.get().slow_down_factor;
+                        St.Settings.get().slow_down_factor=5;
+                        note('system picker '+bounds+' confirmed by Return, animation factor '+St.Settings.get().slow_down_factor);
                         send(Clutter.KEY_Return,true);
                         keyboard.notify_keyval(now+1,Clutter.KEY_Return,Clutter.KeyState.RELEASED);
                         GLib.file_set_contents(parent+'/confirmed',bounds.join(' '));
@@ -110,6 +114,7 @@ export default class Selection extends Extension {
             }
             if (real && this.landmarks) {
                 if (Main.screenshotUI?.visible) return GLib.SOURCE_CONTINUE;
+                St.Settings.get().slow_down_factor=this.oldSpeed;
                 this.landmarks.destroy();
                 this.landmarks=null;
                 note('reference landmarks removed before FlyPin selection');
@@ -159,6 +164,7 @@ export default class Selection extends Extension {
     }
     disable() {
         if (this.timer) GLib.Source.remove(this.timer);
+        if (this.oldSpeed!==undefined) St.Settings.get().slow_down_factor=this.oldSpeed;
         Main.screenshotUI?.disconnectObject(this);
         this.landmarks?.destroy();
     }
