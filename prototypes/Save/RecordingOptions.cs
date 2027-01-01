@@ -238,9 +238,8 @@ internal sealed class RecordingOptions : Window
                 }
                 if (Camera is string id)
                 {
-                    var connected = await cameraDevices();
+                    var connected = await ReadCameraChoices();
                     if (!IsVisible) return;
-                    cameraProblem = null;
                     if (!connected.ContainsKey(id))
                     {
                         PopulateCamera(connected,id);
@@ -494,7 +493,11 @@ internal sealed class RecordingOptions : Window
         if (serviceProblem!=null) warnings.Add(serviceProblem.Notice +
             (unavailable ? "，请刷新设备或关闭不可用的音源。" : "，恢复后请刷新设备。"));
         if (audioProblem!=null) warnings.Add(audioProblem);
-        if (cameraProblem!=null) warnings.Add(cameraProblem);
+        if (cameraProblem!=null)
+        {
+            if (cameraProblem==CameraDevices.MissingStableIdException.Notice) warnings.Insert(0,cameraProblem);
+            else warnings.Add(cameraProblem);
+        }
         Notice(warnings.Count==0 ? normalHint : string.Join(" ",warnings));
     }
 
@@ -510,6 +513,12 @@ internal sealed class RecordingOptions : Window
         // repair and refresh buttons share this row with the message.
         if (restoredHint != null && value != restoredHint)
         {
+            if (value.StartsWith(CameraDevices.MissingStableIdException.Notice,StringComparison.Ordinal))
+            {
+                hint.Text = "视频设备缺少稳定标识 · " + (restoredHint.Contains("F8") ? "F8 暂停" : "重开可暂停");
+                ToolTip.SetTip(hint,restoredHint + " " + value);
+                return;
+            }
             var action = restoredHint.Contains("F8") ? "按 F8 暂停 · " : "重新打开 FlyPin 可暂停 · ";
             hint.Text = action + (value switch
             {
@@ -536,7 +545,24 @@ internal sealed class RecordingOptions : Window
             return await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"));
         if (OperatingSystem.IsMacOS())
             return await CameraDevices.MacList(Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Camera"));
-        return CameraDevices.List().ToDictionary(id=>id,id=>Path.GetFileName(id).Replace("-video-index0",""));
+        return CameraDevices.LinuxChoices().ToDictionary(id=>id,id=>Path.GetFileName(id).Replace("-video-index0",""));
+    }
+
+    private async Task<Dictionary<string,string>> ReadCameraChoices()
+    {
+        try
+        {
+            var found=await cameraDevices();
+            cameraProblem=null;
+            return found;
+        }
+        catch (CameraDevices.MissingStableIdException error)
+        {
+            // The scan succeeded with no stable IDs. Let both refresh and
+            // preflight retain a previous selection as missing, not active.
+            cameraProblem=error.Message;
+            return [];
+        }
     }
 
     private void PopulateCamera(Dictionary<string,string> found,string? wanted)
@@ -545,7 +571,7 @@ internal sealed class RecordingOptions : Window
         camera.IsDropDownOpen=false;
         camera.IsVisible=!empty;
         load.IsVisible=empty;
-        if (empty) load.Content="未发现摄像头，点击重试";
+        if (empty) load.Content=cameraProblem==null ? "未发现摄像头，点击重试" : "重新读取摄像头";
         Populate(camera,"关闭摄像头",found.Select(x=>(x.Key,x.Value)),wanted);
     }
 
@@ -592,9 +618,8 @@ internal sealed class RecordingOptions : Window
             if (!cameraRequested) return;
             if (availability.Camera!=null) throw new IOException("画中画组件不可用，请先修复组件。");
             var wanted=(camera.SelectedItem as Device)?.Id;
-            var found=await cameraDevices();
+            var found=await ReadCameraChoices();
             if (!IsVisible) return;
-            cameraProblem=null;
             PopulateCamera(found,wanted);
             if (camerasOnly && camera.IsVisible)
             {

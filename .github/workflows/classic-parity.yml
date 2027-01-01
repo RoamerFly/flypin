@@ -3055,6 +3055,7 @@ jobs:
         include: >-
           ${{ fromJSON(
             contains(github.event.head_commit.message, '[rescan-weston]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"device-choice"}]' ||
+            contains(github.event.head_commit.message, '[camera-linux-id]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[device-rescan]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[camera-open-mac]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"}]' ||
@@ -3088,6 +3089,9 @@ jobs:
       - name: Check only a failed rescan after removal
         if: contains(github.event.head_commit.message, '[device-rescan]')
         run: echo "FLYPIN_DEVICE_CHOICE=removed-scan-failed" >> "$GITHUB_ENV"
+      - name: Select only the Linux camera identity case
+        if: contains(github.event.head_commit.message, '[camera-linux-id]')
+        run: echo "FLYPIN_DEVICE_CHOICE=linux-camera-id" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
         with:
           persist-credentials: false

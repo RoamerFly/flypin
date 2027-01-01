@@ -27,6 +27,7 @@ public partial class SaveWindow
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
         if (list.Except(all).Any(s=>s is not ("removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+            !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
@@ -49,6 +50,7 @@ public partial class SaveWindow
             var delayed=new TaskCompletionSource<Dictionary<string,string>>();
             int audioReads=0, videoReads=0;
             bool audioFailed=false, videoFailed=false;
+            string? mockDev=null;
             Task<RecordingAudioDevice[]> ReadAudio()
             {
                 audioReads++;
@@ -60,6 +62,12 @@ public partial class SaveWindow
             {
                 videoReads++;
                 if (route=="pending") return delayed.Task;
+                if (route=="linux-camera-id" && videoFailed)
+                {
+                    var root=mockDev ?? throw new IOException("Missing private video directory");
+                    var ids=CameraDevices.LinuxChoices(Path.Combine(root,"v4l","by-id"),root);
+                    return Task.FromResult(ids.ToDictionary(id=>id,id=>id));
+                }
                 if (route=="linux-scan-failed" && videoFailed)
                 {
                     // Exercise the Linux enumerator against a file instead
@@ -134,6 +142,70 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "linux-camera-id":
+                    {
+                        ProfileTestDesktop.RequireProfileDesktop();
+                        mockDev=Directory.CreateDirectory(Path.Combine(Root,"mock-dev-"+Guid.NewGuid().ToString("N"))).FullName;
+                        File.WriteAllText(Path.Combine(mockDev,"video0"),"private fixture");
+                        speaker.IsChecked=mic.IsChecked=false;
+                        void CheckNotice()
+                        {
+                            options.UpdateLayout();
+                            Check(notice.IsEffectivelyVisible && notice.Bounds.Width>0 && notice.Bounds.Height>0 &&
+                                notice.Text=="视频设备缺少稳定标识，请重试。" &&
+                                notice.TextLayout.TextLines.Any() && !notice.TextLayout.TextLines.Any(l=>l.HasCollapsed),
+                                $"F09-08 visible Linux camera notice width={notice.Bounds.Width} text={notice.Text}");
+                        }
+                        videoFailed=true;
+                        Click("loadCameras");
+                        await Wait(()=>videoReads==1 && load.IsEffectivelyEnabled,"initial Linux camera probe");
+                        CheckNotice();
+                        Check(load.IsEffectivelyVisible && load.Content as string=="重新读取摄像头" &&
+                            !camera.IsVisible && !corner.IsEnabled && options.Camera==null && start.IsEnabled,
+                            "F09-08 private video0 without by-id offers retry and screen only, no default camera");
+                        await Snap(options,"camera-no-id");
+
+                        // Recovery uses two same-name in-memory IDs. Never fabricate a /dev symlink.
+                        videoFailed=false;
+                        Click("refreshDevices");
+                        await Wait(()=>camera.IsEffectivelyVisible && camera.ItemCount==3,"stable camera IDs restored");
+                        Check(camera.SelectedIndex==0 && options.Camera==null && !corner.IsEnabled &&
+                            !notice.Text!.Contains("稳定标识"),"F09-08 refresh does not auto-select a camera");
+                        await Open(camera,Key.Enter);
+                        Press(camera,Key.Down);
+                        Press(camera,Key.Down);
+                        await Close(camera,Key.Enter,2);
+                        corner.SelectedIndex=2;
+                        Check(options.Camera=="cam-b" && corner.IsEnabled && start.IsEnabled,
+                            "F09-08 selected second same-name camera");
+
+                        // Lose the by-id entry only when Start repeats its preflight.
+                        videoFailed=true;
+                        Click("start");
+                        await Wait(()=>videoReads==3 && refresh.IsEffectivelyEnabled,"camera identity preflight");
+                        CheckNotice();
+                        Check(options.IsVisible && !modal.IsCompleted && !start.IsEnabled && options.Camera==null &&
+                            !corner.IsEnabled && options.Corner==2 && camera.SelectedItem?.ToString()?.Contains("不可用")==true,
+                            "F09-08 unstable selected ID blocks Start and retains camera position");
+                        await Snap(options,"camera-id-lost");
+                        videoFailed=false;
+                        Click("refreshDevices");
+                        Check(videoReads==4 && options.Camera=="cam-b" && options.Corner==2 && corner.IsEnabled &&
+                            start.IsEnabled && !notice.Text!.Contains("稳定标识"),
+                            "F09-08 same ID and corner restored without choosing the first duplicate");
+                        videoFailed=true;
+                        Click("refreshDevices");
+                        CheckNotice();
+                        Check(videoReads==5 && !start.IsEnabled && options.Camera==null && !corner.IsEnabled,
+                            "F09-08 refresh also blocks a selected camera that lost its ID");
+                        await Open(camera,Key.Enter);
+                        for (int i=camera.SelectedIndex;i>0;i--) Press(camera,Key.Up);
+                        await Close(camera,Key.Enter,0);
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Camera==null && options.Source==0 && videoReads==5,
+                            "F09-08 explicit camera off accepts screen-only options without reopening video0");
+                        break;
+                    }
                     case "removed-scan-failed":
                     {
                         speaker.IsChecked=mic.IsChecked=true;

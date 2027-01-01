@@ -251,6 +251,32 @@ internal static class CameraDevices
 
     internal static string[] List() => Enabled ? LinuxList("/dev/v4l/by-id") : [];
 
+    internal sealed class MissingStableIdException : IOException
+    {
+        internal const string Notice = "视频设备缺少稳定标识，请重试。";
+        internal MissingStableIdException() : base(Notice) { }
+    }
+
+    internal static string[] LinuxChoices() => Enabled ? LinuxChoices("/dev/v4l/by-id","/dev") : [];
+
+    internal static string[] LinuxChoices(string directory,string deviceDirectory)
+    {
+        var stable = LinuxList(directory);
+        if (stable.Length != 0) return stable;
+        // A numbered node can be reassigned or provide only metadata. Use
+        // its name to explain an empty list, never as an input or fallback.
+        bool hasVideoNode;
+        try
+        {
+            hasVideoNode = Directory.EnumerateFiles(deviceDirectory,"video*")
+                .Any(path => Regex.IsMatch(Path.GetFileName(path), @"^video[0-9]+\z"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new IOException("摄像头列表读取失败，请刷新设备后重试。", ex); }
+        if (hasVideoNode) throw new MissingStableIdException();
+        return stable;
+    }
+
     internal static string[] LinuxList(string directory)
     {
         try
