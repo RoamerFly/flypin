@@ -1873,9 +1873,11 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'camera-rescan-mac' }
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'camera-rescan-mac' }
-    name: ${{ matrix.rid }}
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'quick' }
+          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'quick' }
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'regular' }
+          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow', audio_mode: 'regular' }
+    name: ${{ matrix.rid }} ${{ matrix.audio_mode }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -2057,7 +2059,12 @@ jobs:
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
           if [[ "$MAC_CASES" == capture-mac-bar-narrow ]]; then
             xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/narrow"
-            FLYPIN_TEST_MIC=tone FLYPIN_MAC_MULTI_ROUTE=micloss "$RUNNER_TEMP/narrow"
+            bin="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/bin"
+            test -x "$bin/ffmpeg" && test ! -e "$bin/ffmpeg-original" || exit 1
+            mv "$bin/ffmpeg" "$bin/ffmpeg-original"
+            install -m755 tests/PickerChecks/mac_encoder_timer.py "$bin/ffmpeg"
+            if [[ "${{ matrix.audio_mode }}" == quick ]]; then export FLYPIN_MAC_QUICK_LOSS=1; fi
+            FLYPIN_TEST_MIC=tone FLYPIN_MAC_MULTI_ROUTE=encoderchange FLYPIN_MAC_ENCODER_AUDIO=1 "$RUNNER_TEMP/narrow"
           else
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           fi
@@ -2290,7 +2297,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: classic-proof-${{ matrix.rid }}
+          name: classic-proof-${{ matrix.rid }}-${{ matrix.audio_mode }}
           path: |
             artifacts/parity/
             artifacts/ci-macos-evidence/

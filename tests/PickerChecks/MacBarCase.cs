@@ -26,6 +26,10 @@ public partial class SaveWindow
         if (portrait) compact=false;
         bool micLoss=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="micloss";
         bool encoder=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="encoderchange";
+        bool encoderAudio=Env("FLYPIN_MAC_ENCODER_AUDIO")=="1";
+        if (encoderAudio && (!encoder || Env("FLYPIN_TEST_MIC")!="tone"))
+            throw new IOException("Encoder audio requires the native portrait timer and virtual microphone");
+        bool withMic=micLoss || encoderAudio;
         bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
@@ -205,6 +209,65 @@ public partial class SaveWindow
                     return Math.Sqrt(sine*sine+cos*cos)*2/length;
                 }
                 if (decoder.ExitCode!=0 || pcmBytes.Length<48000*(quickLoss?1:3)*2) throw new IOException("Missing mic track");
+                if (encoderAudio)
+                {
+                    // VerifyBarPixels has already verified every pixel. Decode one 2x2 block per
+                    // stored frame without rate conversion to locate the exact blue/green cut.
+                    var video=new ProcessStartInfo(info.FileName)
+                    {
+                        UseShellExecute=false,RedirectStandardOutput=true,
+                        ArgumentList={"-nostdin","-v","error","-xerror","-i",movie,"-map","0:v:0",
+                            "-vf","crop=2:2:0:0","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1"}
+                    };
+                    using var frames=Process.Start(video) ?? throw new IOException("No encoder audio video decoder");
+                    var block=new byte[12];
+                    int blue=0,green=0;
+                    try
+                    {
+                        var stream=frames.StandardOutput.BaseStream;
+                        while (await stream.ReadAsync(block.AsMemory(0,1),token)>0)
+                        {
+                            await stream.ReadExactlyAsync(block.AsMemory(1),token);
+                            if (block[1]>240 && block[2]<15) green++;
+                            else if (block[2]>240 && block[1]<15 && green==0) blue++;
+                            else throw new IOException("Unexpected frame at encoder recovery cut");
+                        }
+                        await frames.WaitForExitAsync(token);
+                        if (frames.ExitCode!=0 || blue<5 || (quickLoss ? green!=0 : green<5))
+                            throw new IOException($"Invalid encoder recovery frames {blue}+{green}");
+                    }
+                    finally { if (!frames.HasExited) frames.Kill(); }
+
+                    const int samplesPerFrame=48000/12, window=2400; // 50 ms, 60 cycles
+                    int pcmCount=pcmBytes.Length/2,cut=blue*samplesPerFrame;
+                    int expected=cut+green*samplesPerFrame;
+                    int end=Math.Min(pcmCount,expected);
+                    if (pcmBytes.Length%2!=0 || Math.Abs(pcmCount-expected)>1024)
+                        throw new IOException($"Encoder recovery PCM {pcmCount}, expected {expected} from {blue}+{green} frames");
+                    // Exclude final AAC padding. Include a full window against each segment
+                    // boundary, even when the cut is not a whole number of 50 ms windows.
+                    double Minimum(int start,int stop)
+                    {
+                        double low=Amplitude(stop-window,window);
+                        for (int i=start;i+window<=stop;i+=window)
+                            low=Math.Min(low,Amplitude(i,window));
+                        return low;
+                    }
+                    double before=Minimum(0,quickLoss?end:cut),tail=Amplitude(end-window,window);
+                    double minimum=before;
+                    string join="";
+                    if (!quickLoss)
+                    {
+                        double after=Minimum(cut,end);
+                        minimum=Math.Min(before,after);
+                        join=$" secondMin={after:F0} cut={Amplitude(cut-window,window):F0}/{Amplitude(cut,window):F0}";
+                    }
+                    string summary=$"F09-15 encoder audio quick={quickLoss} frames={blue}+{green} samples={pcmCount} "+
+                        $"delta={pcmCount-expected} 1200Hz 50ms firstMin={before:F0}{join} tail={tail:F0}";
+                    Console.WriteLine("::notice title=Mac F09-15::"+summary);
+                    Check(minimum>1800,summary);
+                    return;
+                }
                 double first=Amplitude(quickLoss?12000:24000),last=Amplitude(pcmBytes.Length/2-(quickLoss?36000:48000));
                 if (quickLoss)
                 {
@@ -239,7 +302,7 @@ public partial class SaveWindow
             if (quickLoss) dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
             Field<CheckBox>("quick").IsChecked=quickLoss;
             Field<CheckBox>("inputCues").IsChecked=false;
-            if (micLoss)
+            if (withMic)
             {
                 var mic=Field<CheckBox>("microphone");
                 mic.IsChecked=true;
@@ -248,7 +311,7 @@ public partial class SaveWindow
                 device.SelectedIndex=1;
             }
             var notice=Field<TextBlock>("deviceNotice").Text ?? "";
-            Check(dialog.Source==(micLoss?2:0) && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
+            Check(dialog.Source==(withMic?2:0) && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
                 (!compact || notice.Contains("F8")),label+" x"+scale+" "+pixels+" "+notice);
             if (narrow)
             {
@@ -416,7 +479,7 @@ public partial class SaveWindow
                             File.GetLastWriteTimeUtc(movie)==stamp && File.ReadAllBytes(movie).SequenceEqual(before),
                             "F09-15 no rewrite after notice");
                         await VerifyBarPixels(movie,"Mac quick",pixels,token,blueOnly:true);
-                        if (micLoss) await VerifyMicTrack();
+                        if (withMic) await VerifyMicTrack();
                         Console.WriteLine($"::notice title=Mac F09-15::quick saved {before.Length} bytes before confirmation, no rewrite, {expected}");
                         return;
                     }
@@ -489,13 +552,13 @@ public partial class SaveWindow
             await editor.ClipReady(token);
             await editor.Export(movie).WaitAsync(token);
             Check(await run.WaitAsync(token)==movie && File.Exists(movie) && recordingPause==null,
-                label+(micLoss?" final mic MP4":" final silent MP4")+(compact?", two real F8 events released":""));
+                label+(withMic?" final mic MP4":" final silent MP4")+(compact?", two real F8 events released":""));
             foreach (var (state,phases) in samples)
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (micLoss) await VerifyMicTrack();
+                if (withMic) await VerifyMicTrack();
                 else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
                 else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
                 else if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
