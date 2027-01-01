@@ -3089,6 +3089,7 @@ jobs:
       FLYPIN_MAC_BAR_SCOPE: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
       FLYPIN_PORTRAIT_FULL: ${{ matrix.audio_mode == 'side-drag' && '1' || '0' }}
       FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: ${{ matrix.audio_mode == 'side-drag' && '0' || '1' }}
+      FLYPIN_MAC_BAR_CONFIRM: ${{ contains(github.event.head_commit.message, '[mac-bar-confirm]') && '1' || '0' }}
       FLYPIN_MAC_BAR_DRAG: ${{ contains(github.event.head_commit.message, '[mac-drag]') && '1' || '0' }}
       RID: ${{ matrix.rid }}
     steps:

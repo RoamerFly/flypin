@@ -85,6 +85,9 @@ public partial class SaveWindow
         bool stages=Env("FLYPIN_MAC_BAR_STAGES")=="1";
         bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
         bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
+        bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
+        if (confirms && (!full || !nativeSpace || !scope || drag))
+            throw new IOException("Native full-screen confirmation route required");
         bool sideDrag=drag && wholeSide;
         if (drag && !nativeSpace && !sideDrag) throw new IOException("Native drag requires a full display");
         if (nativeSpace && (!scope || !full || stages))
@@ -449,7 +452,9 @@ public partial class SaveWindow
                     token.ThrowIfCancellationRequested();
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
                     if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
-                        (host==dialog ? !narrow || tool!=Field<Button>("start") :
+                        (host==dialog ? !(narrow || confirms) || tool!=Field<Button>("start") :
+                            confirms && host!=bar ? host.Owner!=bar || !host.IsActive ||
+                                host.Title is not ("重新录制" or "退出录屏") || tool.Content as string!=caption :
                             host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
@@ -541,6 +546,18 @@ public partial class SaveWindow
                 }
                 Console.WriteLine($"::notice title=Mac F09-09 drag::{phase} {box} to {host.Position} via native pointer");
             }
+            async Task Confirm(string trigger,string title,string choice)
+            {
+                await ClickNative(bar!,ButtonFor(trigger)!,trigger,false);
+                Window? Modal()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.IsActive && w.Owner==bar && w.Title==title);
+                await Until(()=>Modal()!=null,"open "+title);
+                var modal=Modal()!;
+                Button Action(string name)=>modal.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string==name);
+                await Until(()=>Accessible(modal,Action("取消")) && Accessible(modal,Action(title=="退出录屏"?"放弃录制":"重录")),"buttons "+title);
+                Check(Action("取消").IsDefault && Action("取消").IsCancel,"F09-09 safe default "+title);
+                await ClickNative(modal,Action(choice),choice,false);
+            }
+            string? firstClip=null;
             for (int pass=0;pass<2;pass++)
             {
                 if (full)
@@ -549,7 +566,8 @@ public partial class SaveWindow
                     Snapshot();
                     layerTimer.Start();
                 }
-                if (narrow && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
+                if (confirms && pass==1) await Confirm("重录","重新录制","重录");
+                else if ((narrow || confirms) && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
                 else if (pass!=0 && (narrow || drag)) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
                 else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else Press("继续");
@@ -692,6 +710,32 @@ public partial class SaveWindow
                 }
                 await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
                 await Task.Delay(190,token);
+                if (confirms)
+                {
+                    await Until(()=>bar!.IsActive && Accessible(bar,ButtonFor("重录")!) && Accessible(bar,ButtonFor("×")!),"paused actions");
+                    Geometry("继续");
+                    var clips=Directory.GetFiles(Portable.Workspace("temp"),"clip-*.mkv",SearchOption.AllDirectories);
+                    string clip=clips.Single();
+                    if (new FileInfo(clip).Length==0) throw new IOException("No paused media");
+                    if (pass==0)
+                    {
+                        firstClip=clip;
+                        byte[] before=SHA256.HashData(File.ReadAllBytes(clip));
+                        var stamp=File.GetLastWriteTimeUtc(clip);
+                        await Confirm("重录","重新录制","取消");
+                        await Until(()=>bar!.IsActive && ButtonFor("继续")!=null && ButtonFor("重录")!=null,"cancel returns");
+                        Check(State().StartsWith("已暂停") && recordingPause==null && stamp==File.GetLastWriteTimeUtc(clip) &&
+                            before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(clip))),"F09-09 native start, F8, cancel retake preserved original clip and pause");
+                        page.Background=Brushes.Lime;
+                        await Task.Delay(300,token);
+                        continue;
+                    }
+                    Check(firstClip!=null && firstClip!=clip && !File.Exists(firstClip),"F09-09 native retake, F8 reached new clip only");
+                    await Confirm("×","退出录屏","放弃录制");
+                    Check(await run.WaitAsync(token)==null && !File.Exists(clip) && recordingPause==null &&
+                        Visible<VideoExportDialog>()==null,"F09-09 native discard cleans replacement, no editor or pause shortcut");
+                    return;
+                }
                 if (scope)
                 {
                     if (drag)
