@@ -3148,6 +3148,7 @@ jobs:
             contains(github.event.head_commit.message, '[history-bound]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"history-bound","wayland":"history-bound"}]' ||
             contains(github.event.head_commit.message, '[mac-stereo-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-mic capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-mic capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[mac-sck-source]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
+            contains(github.event.head_commit.message, '[x11-tray-pause]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-full"}]' ||
             contains(github.event.head_commit.message, '[mac-tray-pause]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[pip-mac]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
@@ -3163,6 +3164,7 @@ jobs:
     timeout-minutes: 40
     env:
       X11_CASES: ${{ matrix.x11 }}
+      FLYPIN_X11_TRAY_PAUSE: ${{ contains(github.event.head_commit.message, '[x11-tray-pause]') && '1' || '0' }}
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
       FLYPIN_COMPACT_MIC: ${{ contains(github.event.head_commit.message, '[compact-mic]') && '1' || '0' }}
@@ -3385,7 +3387,7 @@ jobs:
             xcrun clang -fobjc-arc -DFLYPIN_MIC_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/flypin-mic-fixture"
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[mac-tray-pause]') }}" == true ]]; then
-            export FLYPIN_MAC_TRAY_PAUSE=1
+            export FLYPIN_MAC_TRAY_PAUSE=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
             xcrun clang -fobjc-arc -mmacosx-version-min=14.0 -dynamiclib -framework AppKit -framework ApplicationServices tests/PickerChecks/mac_status_input.m -o "$PWD/artifacts/checks/bin/FlyPin.Save/release/libMacStatusInput.dylib"
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           elif [[ "$MAC_CASES" == capture-mac-bar-narrow ]]; then
@@ -3504,7 +3506,11 @@ jobs:
               sleep .4
               kill -0 "$compositor"
             fi
-            python3 tests/PickerChecks/classic_native.py x11 $X11_CASES
+            if [[ "$FLYPIN_X11_TRAY_PAUSE" == 1 ]]; then
+              /usr/bin/python3 -Bu tests/PickerChecks/x11_bar_tray.py
+            else
+              python3 tests/PickerChecks/classic_native.py x11 $X11_CASES
+            fi
           '
           exit "${narrow_failed:-0}"
       - name: Check Wayland window layout in Weston

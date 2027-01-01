@@ -22,6 +22,13 @@ public partial class SaveWindow
             !RecordingHost.LocalX11 || DesktopCapture.UsesPortal ||
             screen!=(narrow ? new PixelRect(0,0,390,700) : new PixelRect(0,0,1600,1000)))
             throw new IOException("Unexpected recording desktop: "+screen);
+        bool trayPause = Environment.GetEnvironmentVariable("FLYPIN_X11_TRAY_PAUSE")=="1";
+        if (trayPause)
+        {
+            if (mode!="full" || tray!=null) throw new IOException("Expected a fresh fullscreen X11 seat");
+            InstallTray();
+            if (tray==null) throw new IOException("Unable to register the X11 recording tray");
+        }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(29));
         var token = timeout.Token;
         var area = mode=="full" ? screen : new PixelRect(50,60,narrow ? 260 : 320,128);
@@ -81,7 +88,13 @@ public partial class SaveWindow
                 await Until(()=>State().StartsWith("录制中") && (compact ? !bar!.IsVisible && recordingPause!=null :
                     ButtonFor("暂停")!=null),"running");
                 await Task.Delay(1150,token);
-                if (compact)
+                if (trayPause)
+                {
+                    // The private watcher verifies this process owns the item
+                    // before dispatching a real primary click through DBus.
+                    await File.WriteAllTextAsync(Path.Combine(Root,$"pause-{pass}.pid"),Environment.ProcessId.ToString(),token);
+                }
+                else if (compact)
                 {
                     using var key=Process.Start("/usr/bin/xdotool","key F8")!;
                     await key.WaitForExitAsync(token);
@@ -91,6 +104,12 @@ public partial class SaveWindow
                 await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
                 await Task.Delay(150,token);
                 Geometry("继续");
+                if (trayPause)
+                {
+                    await Until(()=>File.Exists(Path.Combine(Root,$"sent-{pass}")),"SNI Activate reply");
+                    Check(!IsVisible && !capturing && tray!=null,
+                        $"F09-09 SNI Activate {pass+1} paused fullscreen without opening a capture");
+                }
                 if (pass==1) break;
                 if (compact)
                 {
@@ -125,7 +144,7 @@ public partial class SaveWindow
             await VerifyBarPixels(movie,mode,area,token);
             Check(!compact || notice.Contains("F8"),"F09-09 compact notice: "+notice);
         }
-        finally { page.Close(); }
+        finally { if (trayPause) RemoveTray(); page.Close(); }
     }
 
     private static async Task VerifyBarPixels(string movie,string mode,PixelRect area,CancellationToken token,bool blueOnly=false)
