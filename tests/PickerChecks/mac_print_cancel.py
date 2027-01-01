@@ -104,7 +104,9 @@ def verify(stage, count=0):
     expected = []
     for sock,(q,uri) in zip(sockets,created):
         ip,port = sock.getsockname()
-        assert ip=="127.0.0.1" and sock.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN)
+        assert ip=="127.0.0.1" and sock.fileno() >= 0
+        with socket.create_connection((ip, port), timeout=2) as probe:
+            assert probe.getpeername() == sock.getsockname()
         assert uri==f"socket://127.0.0.1:{port}"
         expected.append(f"device for {q}: {uri}")
     assert sorted(status("-e").splitlines())==sorted(queues)
