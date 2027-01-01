@@ -5,11 +5,12 @@ param(
     [switch]$FirstLaunch,
     [switch]$OfflineOcr,
     [switch]$OfflineRecording,
-    [switch]$MissingEncoderCapture
+    [switch]$MissingEncoderCapture,
+    [switch]$DriveProfile
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if ([int]$FirstLaunch.IsPresent + [int]$OfflineOcr.IsPresent + [int]$OfflineRecording.IsPresent + [int]$MissingEncoderCapture.IsPresent -gt 1) {
+if ([int]$FirstLaunch.IsPresent + [int]$OfflineOcr.IsPresent + [int]$OfflineRecording.IsPresent + [int]$MissingEncoderCapture.IsPresent + [int]$DriveProfile.IsPresent -gt 1) {
     throw 'Select one portable check per run'
 }
 if (!$IsWindows -or $env:RUNNER_ARCH -ne 'X64' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -177,6 +178,9 @@ try {
         [ordered]@{ before=$before; after=$after; removed=$true } | ConvertTo-Json -Depth 4 |
             Set-Content -LiteralPath "$evidence/ocr-firewall.json" -Encoding utf8NoBOM
         Write-Host '::notice title=Windows F11-03::Bundled Node OCR and six cells passed with outbound block on Domain, Private, Public. Temporary profile directories only.'
+    }
+    if ($DriveProfile) {
+        python -I -B -u tests/PickerChecks/windows_profile_drive.py $expanded
     }
     if ($FirstLaunch) {
         # Block only this disposable executable. Do not change host firewall profiles.
