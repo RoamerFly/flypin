@@ -60,7 +60,6 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
                 assert len(nodes)<700
                 nodes.extend(children(node))
             names=[n.get_name() for n in nodes if n.get_name()]
-            note((exe,names[:30]))
             # This GNOME dialog names the action rather than its application.
             # Only accept the isolated FlyPin request for one specific chord.
             if not {"Add Keyboard Shortcuts","截图","F1"}.issubset(names): continue
@@ -68,7 +67,6 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             assert 'string "flypin"' in trace and 'string "capture"' in trace and 'string "F1"' in trace
             buttons=[n for n in nodes if n.get_name()=="Add" and
                      n.get_role()==Atspi.Role.PUSH_BUTTON and n.get_state_set().contains(Atspi.StateType.SHOWING)]
-            note([(n.get_role_name(),n.get_state_set().contains(Atspi.StateType.SHOWING)) for n in nodes if n.get_name()=="Add"])
             for button in buttons:
                 action=button.get_action_iface()
                 if action and action.get_n_actions() and action.do_action(0): return True
@@ -88,8 +86,8 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         desc=sp.check_output(["gdbus","introspect","--session","--dest",portal,"--object-path",root],timeout=24,text=True)
         (out/"interfaces.txt").write_text(desc)
         options=Path("/usr/share/xdg-desktop-portal/portals/gnome.portal").read_text()
-        note(("GNOME manifest", "GlobalShortcuts" in options, "frontend", "GlobalShortcuts" in desc,
-              "Registry", "host.portal.Registry" in desc, Path(f"/proc/{pid(portal)}/exe").resolve().name))
+        assert "GlobalShortcuts" in options and "host.portal.Registry" in desc
+        assert Path(f"/proc/{pid(portal)}/exe").resolve().name=="xdg-desktop-portal"
         if "org.freedesktop.portal.GlobalShortcuts" not in desc:
             backend=sp.run(["gdbus","introspect","--session","--dest","org.freedesktop.impl.portal.desktop.gnome",
                             "--object-path",root],capture_output=True,text=True,timeout=15)
@@ -104,13 +102,12 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         assert origin.is_active() and disabled() and set(states())=={"-"}
         assert before.tobytes()==snap("legacy").crop((120,198,1470,902)).tobytes()
         assert not menu()[2]["全屏时暂停快捷键"][1].get("enabled",True)
-        note("legacy background unchanged, one resident SNI, no unexpected startup grant")
         click(label)
         settle(4)
         snap("request")
         if disabled() and allow(): settle(1)
         wait(lambda:not disabled(),"system grant",7)
-        note("actual system grant "+str(list(menu()[2])[:8]))
+        assert "截图    Press F1" in menu()[2]
         assert "member=BindShortcuts" in log.read_text(errors="replace")
         settle(.6)
         wait(origin.is_active,"foreground after grant")
@@ -120,10 +117,23 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         trace=log.read_text(errors="replace")
         activations=trace.count("interface=org.freedesktop.portal.GlobalShortcuts; member=Activated")
         captures=trace.count("interface=org.freedesktop.portal.Screenshot; member=Screenshot")
-        note(("F1",activations,captures,events,states()[-3:]))
         snap("activated")
-        if not origin.is_active(): key("Escape")
+        if captures==1 and "picker" not in states()[-1]:
+            # Interactive screenshot consent belongs to GNOME. Complete it
+            # before changing any tray option. It can retain GTK focus.
+            key("Return")
+            settle(1.7)
+            snap("approved")
+        note(("F1",activations,captures,events,states()[-5:]))
+        if not origin.is_active() or states()[-1]!="-": key("Escape")
         settle(.8)
+        if "412x" in states()[-1]:
+            # Screenshot error dialog may have a 1x1 owner in front on Mutter.
+            import wayland_gnome_input as shell
+            shell.drive("mousemove",795,490,"click",1)
+            settle(.35)
+            key("Return")
+        wait(lambda:states()[-1]=="-" and origin.is_active(),"capture finished",5)
         click(label)
         wait(disabled,"tray release")
         settle(1)
@@ -134,11 +144,14 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         events.clear()
         key("F1")
         assert events==["F1"],events
+        assert activations==captures==1,"one native F1 must yield a single portal request"
         assert not (data/"wayland-shortcuts-on-start").exists() and (data/"settings.xml").read_bytes()==legacy
         click("退出 FlyPin")
         wait(lambda:app.poll() is not None,"resident exit")
         assert app.returncode==0 and len(registrations)==1
-        return "legacy cold start, installed GNOME GlobalShortcuts grant via SNI, disable returns F1 to GTK, XML unchanged"
+        note("tray release returned F1 to GTK, legacy unchanged")
+        assert any("picker" in s for s in states()),"no actual selection surface"
+        return "legacy cold start, installed GNOME GlobalShortcuts grant via SNI, one F1 capture, disable returns F1 to GTK, XML unchanged"
     finally:
         for proc in (app,monitor):
             if proc and proc.poll() is None:
@@ -146,8 +159,9 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
                 proc.wait(timeout=5)
         trace=log.read_text(errors="replace")
         if "method call" in trace:
-            note([s.split("member=")[-1] for s in trace.splitlines() if "member=" in s])
+            note([s.split("member=")[-1] for s in trace.splitlines() if "member=" in s or "uint32" in s][-22:])
         failures=[s for s in (out/"seat.log").read_text(errors="replace").splitlines()
                   if "portal" in s.lower() or "shortcut" in s.lower()]
         important=[s for s in failures if "shortcut" in s.lower() or "portal-gnome" in s or "failed" in s.lower()]
-        note(" / ".join((important or failures)[-8:])[-660:])
+        if not any("picker" in s for s in states()):
+            note(" / ".join((important or failures)[-8:])[-660:])
