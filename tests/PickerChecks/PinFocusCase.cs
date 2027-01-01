@@ -479,6 +479,14 @@ internal sealed partial class PinWindow
             throw new IOException("Private Wayland session required");
         await UntilText(()=>IsVisible && Bounds.Width>0,"GNOME visible pin");
         Check(RenderScaling==1 && !locked && StoredTop(true),"F04-07 scale 1 and unlocked");
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_WHEEL")=="1")
+        {
+            void Trace(string s) => File.AppendAllText(Path.Combine(Root,"pointer.txt"),s+Environment.NewLine);
+            AddHandler(PointerMovedEvent,(_,e)=>Trace($"move {e.GetPosition(this)} {e.Source}"),RoutingStrategies.Tunnel,true);
+            AddHandler(PointerWheelChangedEvent,(_,e)=>Trace($"wheel {e.GetPosition(this)} {e.Delta} {e.Source}"),
+                RoutingStrategies.Tunnel,true);
+            SizeChanged+=(_,e)=>Trace($"size {e.NewSize}");
+        }
         var observed=new List<string>();
         AddHandler(KeyUpEvent,(_,e)=>{
             if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down or Key.L)) return;

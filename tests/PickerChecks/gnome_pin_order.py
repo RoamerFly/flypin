@@ -124,13 +124,16 @@ def drive_nudge(client):
                 wait(lambda:frame()[1:]==(1,*expected),label+" expected "+str(expected))
             except RuntimeError:
                 print(f"::notice title=GNOME wheel::{label} last Mutter frame={frame()}")
+                if (root/"pointer.txt").exists():
+                    print("::notice::"+" / ".join((root/"pointer.txt").read_text().splitlines()[-5:]))
                 raise
             seen=frame()[0]
             wait(lambda:frame()[0]>=seen+6,label+" settle")
             actual=frame()[1:]
             print(f"::notice title=GNOME wheel::{label} actual={actual} expected={expected}")
             assert actual==(1,*expected)
-        xd("mousemove","--window",stage,str(x+250),str(y+90),"sleep","0.2","click","4")
+        xd("mousemove","--window",stage,str(x+230),str(y+90),"sleep","0.2",
+           "mousemove_relative","--","20","0","sleep","0.3","click","4")
         verify("zoom in",(x-24,y-8,w+34,h+21))
         xd("key","--delay","90","Right")
         verify("nudge",(x-23,y-8,w+34,h+21))
