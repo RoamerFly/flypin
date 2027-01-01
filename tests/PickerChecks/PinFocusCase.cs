@@ -17,6 +17,50 @@ using static FlyPin.Desktop.TextFixtures;
 
 namespace FlyPin.Desktop;
 
+internal sealed partial class RegionPicker
+{
+    internal async Task<string> CheckGnomePixels(CancellationToken cancel)
+    {
+        using var reference=SKBitmap.Decode(Path.Combine(Root,"..","reference.png"));
+        int width=reference.Width, height=reference.Height;
+        if (width*1000!=height*2880 || selectionSize!=new PixelSize(width,height) ||
+            Bounds.Size!=new Size(1600,1000) || snapPixels==null)
+            throw new IOException($"Unexpected GNOME frame {width}x{height} picker {selectionSize} {Bounds}");
+        // A 2880x1000 logical stage letterboxed in the 1600x1000 picker.
+        // The physical mouse starts at (1400,400), over the secondary display in the frame.
+        int startX=2520*width/2880, startY=320*height/1000;
+        var samples=new List<object>();
+        var colors=new HashSet<string>();
+        foreach (var (key,x,y) in new[]{("mouse",startX,startY),("W",startX,startY-1),
+            ("A",startX-1,startY-1),("S",startX-1,startY),("D",startX,startY),
+            ("restore",2610*width/2880,410*height/1000)})
+        {
+            File.WriteAllText(Path.Combine(Root,$"pixel-{samples.Count}"),key);
+            bool local=key is not ("mouse" or "restore");
+            var point=new PixelPoint(x,y);
+            long deadline=Environment.TickCount64+4500;
+            while (!hasPointer || virtualFrom.HasValue!=local || SamplePoint(ContentRect(),selectionSize)!=point)
+            {
+                if (Environment.TickCount64>deadline)
+                    throw new IOException($"{key} expected {point} actual {SamplePoint(ContentRect(),selectionSize)} cursor={cursor} origin={virtualFrom}");
+                await Task.Delay(25,cancel);
+            }
+            var color=reference.GetPixel(x,y);
+            string hex=$"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
+            string rgb=$"rgb({color.Red}, {color.Green}, {color.Blue})";
+            if (CursorColor()!=hex || CursorColor(true)!=rgb || anchor!=null || recalled!=null ||
+                (local && virtualFrom!=new Point(1400,400)) ||
+                (!local && cursor!=(key=="mouse" ? new Point(1400,400) : new Point(1450,450))))
+                throw new IOException($"{key} {point} expected {hex} {rgb}, actual {CursorColor()} {CursorColor(true)} cursor={cursor}");
+            samples.Add(new {key,x,y,hex,rgb});
+            if (local) colors.Add(hex);
+        }
+        if (colors.Count!=4) throw new IOException("Expected four distinct source pixel colours on the scaled output");
+        File.WriteAllText(Path.Combine(Root,"pixel-6"),"Escape");
+        return JsonSerializer.Serialize(new {width,height,samples});
+    }
+}
+
 public partial class SaveWindow
 {
     internal async Task CheckPinFocus(IClassicDesktopStyleApplicationLifetime app)
@@ -62,7 +106,7 @@ public partial class SaveWindow
         await pin.CheckOutsideUndo();
     }
 
-    private async Task CheckSecondaryPinSelection(IClassicDesktopStyleApplicationLifetime app)
+    private static void CheckSecondaryPlacement()
     {
         PixelRect primary=new(0,0,1600,1000), secondary=new(1600,0,1280,720);
         PixelRect[] original=[primary,secondary];
@@ -75,9 +119,6 @@ public partial class SaveWindow
             !new PortalPinOrigin([primary],new(351,180)).Matches([primary]) &&
             new PortalPinOrigin([primary],primary.Size).Matches([primary]),
             "F04-01 only full unscaled grants can map into an unchanged desktop layout");
-        if (!DesktopCapture.UsesPortal || Screens.All.Count!=2 ||
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
-            Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT")) throw new IOException("Hosted dual display only");
         var twice=new PortalPinOrigin(original,new(5760,2000));
         var pixels=new PixelRect(2844,460,702,360);
         Check(twice.DoubleRasterSelection(original,pixels)==new PixelRect(1422,230,351,180) &&
@@ -85,6 +126,17 @@ public partial class SaveWindow
             twice.DoubleRasterSelection([primary],pixels)==null &&
             layout.DoubleRasterSelection(original,pixels)==null,
             "F04-01 exact logical placement for unchanged double raster only");
+    }
+
+    private async Task CheckSecondaryPinSelection(IClassicDesktopStyleApplicationLifetime app)
+    {
+        if (!DesktopCapture.UsesPortal || Screens.All.Count!=2 ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT")) throw new IOException("Hosted dual display only");
+        bool pixel=Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIXEL")=="1";
+        if (!pixel) CheckSecondaryPlacement();
+        else if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_REAL_SHOT")!="1")
+            throw new IOException("Pixel check requires an actual portal screenshot");
         Console.WriteLine("GNOME outputs "+string.Join(" / ",Screens.All.Select(s=>$"{s.Bounds} scale={s.Scaling}")));
         var previous=testCaptureSource;
         int calls=0;
@@ -102,6 +154,26 @@ public partial class SaveWindow
             File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId}));
             File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(38));
+            if (pixel)
+            {
+                var capture=Capture(cancel:limit.Token);
+                Window? Selector()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
+                while (!capture.IsCompleted && Selector() is not { IsActive:true, ClientSize.Width:1600 })
+                    await Task.Delay(40,limit.Token);
+                if (capture.IsCompleted) await capture;
+                var host=Selector() ?? throw new IOException("Expected a visible pixel picker "+Message.Text);
+                host.UpdateLayout();
+                var panel=host.GetVisualDescendants().OfType<RegionPicker>().Single();
+                var result=await panel.CheckGnomePixels(limit.Token);
+                await capture.WaitAsync(limit.Token);
+                Check(Selector()==null && !IsVisible && !opened.Contains(nameof(PinWindow)) &&
+                    !opened.Contains(nameof(SaveWindow)) && testCaptureSource==null &&
+                    !Directory.EnumerateFiles(Portable.Data,"*.png",SearchOption.AllDirectories).Any(),
+                    "F01-14 GNOME WASD source pixels, HEX/RGB, mouse restored, Esc without pin");
+                File.WriteAllText(Path.Combine(Root,"pixel.tmp"),result);
+                File.Move(Path.Combine(Root,"pixel.tmp"),Path.Combine(Root,"pixel.json"));
+                return;
+            }
             // Do not inject a capture source. The external observer compares
             // the desktop and the portal response after FlyPin has finished.
             if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_NO_FILE")=="1")

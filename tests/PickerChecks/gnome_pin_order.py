@@ -24,6 +24,11 @@ workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
 no_file = real and env.get("FLYPIN_GNOME_NO_FILE")=="1"
 mixed=env.get("FLYPIN_GNOME_MIXED")=="1"
+pixel=env.get("FLYPIN_GNOME_PIXEL")=="1"
+pixel_scale=env.get("FLYPIN_PIXEL_SCALE","200")
+if pixel and (not mixed or pixel_scale not in ("125","200")):
+    raise SystemExit("Expected a private mixed-scale seat")
+secondary=(1600,900,1.25) if pixel and pixel_scale=="125" else (2560,1440,2.)
 if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
     raise SystemExit("Expected private cross-display selection")
 if real or unplug:
@@ -56,6 +61,7 @@ nudge = case in ("nudge","grip","second","select","retake")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/("retake" if retake else "select-real" if real else "unplug" if unplug else case)
+if pixel: result=result/("pixel-"+pixel_scale)
 field=env.get("GNOME_FIELD","")
 if field:
     assert field in ("note","save","draft","result","tray") and case=="ime"
@@ -164,7 +170,7 @@ def configure_mixed(shell):
     serial,monitors,_,props=call("GetCurrentState")
     layout=[]
     assert len(monitors)==2
-    for x,w,h,scale in [(0,1600,1000,1.),(1600,2560,1440,2.)]:
+    for x,w,h,scale in [(0,1600,1000,1.),(1600,*secondary)]:
         (connector,mode,scales),=[(spec[0],m[0],m[5]) for spec,modes,_ in monitors
             for m in modes if tuple(m[1:3])==(w,h) and m[-1].get("is-current")]
         print("mixed output",connector,mode,scales)
@@ -250,6 +256,28 @@ def check_screenshot():
     path=Path(unquote(urlparse(uri).path)).resolve(strict=True)
     assert path.is_relative_to(Path.home())
     assert (result/"confirmed").is_file()
+    if pixel:
+        import json
+        data=json.loads((root/"pixel.json").read_text())
+        with Image.open(path) as source:
+            assert (data["width"],data["height"])==source.size
+            source=source.convert("RGB")
+        with Image.open(result/"reference.png") as image:
+            assert image.size==source.size
+            reference=image.convert("RGB")
+        samples=data["samples"]
+        print("::notice title=GNOME picker::",pixel_scale,data)
+        assert [s["key"] for s in samples]==["mouse","W","A","S","D","restore"]
+        for s in samples:
+            x,y=s["x"],s["y"]
+            assert x*2880>=1600*source.width and y*1000<720*source.height
+            c=source.getpixel((x,y))
+            assert reference.getpixel((x,y))==c
+            assert s["hex"].upper()=="#%02X%02X%02X"%c and s["rgb"]=="rgb(%d, %d, %d)"%c
+        assert [(b["x"]-a["x"],b["y"]-a["y"]) for a,b in zip(samples,samples[1:5])]==[(0,-1),(-1,0),(0,1),(1,0)]
+        assert len({s["hex"] for s in samples[:5]})>=3
+        assert not list((root/"top/env/data/auto-pins").glob("*.png"))
+        return
     saved,=(root/"top/env/data/auto-pins").glob("*.png")
     seam=env.get("FLYPIN_GNOME_SEAM")=="1"
     bounds=(1422,230,1773,410) if seam else (2520,230,2871,410)
@@ -328,7 +356,7 @@ per-window=false
         removable=runpy.run_path(str(Path(__file__).with_name("gnome_pin_unplug.py")))["VirtualOutput"](isolated,result,root)
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
-        if mixed: mode[-1]="--virtual-monitor=2560x1440@60"
+        if mixed: mode[-1]=f"--virtual-monitor={secondary[0]}x{secondary[1]}@60"
         if unplug: mode=["--headless","--virtual-monitor=1600x1000@60"]
         options=sp.check_output(["gnome-shell","--help-all"],env=isolated,text=True,timeout=4)
         mode.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
@@ -374,6 +402,9 @@ per-window=false
                     if real: authorize(child)
                     if retake:
                         retake_unplug(child,removable)
+                    elif pixel:
+                        child.wait(timeout=40)
+                        assert (root/"pixel.json").is_file(),"missing picker observations"
                     elif no_file:
                         child.wait(timeout=35)
                     elif case in ("second","select"):
@@ -412,6 +443,7 @@ per-window=false
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
+        if pixel: passed="F01-14" in checks
         if unplug: passed="F04-07 GNOME unplug" in checks
         if retake: passed="F05-18 GNOME unplug" in checks
         if case=="ime":
@@ -433,7 +465,11 @@ per-window=false
         elif retake:
             print("::notice title=GNOME F05-18::"+" / ".join(checks.splitlines()))
             sys.exit(0)
-        elif real: check_screenshot()
+        elif real:
+            check_screenshot()
+            if pixel:
+                print("::notice title=GNOME F01-14::"+" / ".join(checks.splitlines()))
+                sys.exit(0)
         print(("::notice title=GNOME F04-07::" if unplug else "::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:

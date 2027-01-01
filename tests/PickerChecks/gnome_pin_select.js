@@ -16,6 +16,7 @@ export default class Selection extends Extension {
             GLib.getenv('WAYLAND_DISPLAY')==='wayland-0') return;
         const parent=GLib.path_get_dirname(root);
         const real=GLib.getenv('FLYPIN_GNOME_REAL_SHOT')==='1';
+        const pixel=real && GLib.getenv('FLYPIN_GNOME_PIXEL')==='1';
         const seam=real && GLib.getenv('FLYPIN_GNOME_SEAM')==='1';
         const left=seam?1412:2510;
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
@@ -48,9 +49,13 @@ export default class Selection extends Extension {
                 pointer.notify_absolute_motion(GLib.get_monotonic_time(),300,450);
                 if (real) {
                     if (!this.landmarks) {
-                        this.landmarks=new St.Widget({x:left,y:220,width:371,height:200,
+                        this.landmarks=new St.Widget({x:pixel?2420:left,y:220,width:371,height:200,
                             style:'background-color: #316879;',reactive:false});
-                        for (const [x,y,width,height,color] of [[23,37,162,45,'#ff4500'],[295,84,37,86,'#adff2f']])
+                        // Four distinct neighbours meet at logical (2520,320) on the scaled output.
+                        const patches=pixel ? [[0,0,100,100,'#ff4500'],[100,0,100,100,'#adff2f'],
+                            [0,100,100,100,'#d220ae'],[100,100,100,100,'#2030f0']]
+                            : [[23,37,162,45,'#ff4500'],[295,84,37,86,'#adff2f']];
+                        for (const [x,y,width,height,color] of patches)
                             this.landmarks.add_child(new St.Widget({x,y,width,height,reactive:false,
                                 style:'background-color: '+color+';'}));
                         Main.layoutManager.addChrome(this.landmarks);
@@ -137,6 +142,27 @@ export default class Selection extends Extension {
             if (w.get_title()==='选择截图区域' && r.x===0 && r.y===0 && r.width===1600 && r.height===1000) {
                 if (++settled<6) return GLib.SOURCE_CONTINUE;
                 const key=(v,d)=>keyboard.notify_keyval(now,v,d?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
+                if (pixel) {
+                    // Wait for the picker to acknowledge each source pixel before sending another event.
+                    if (step>6 || !GLib.file_test(root+'/pixel-'+step,GLib.FileTest.EXISTS))
+                        return GLib.SOURCE_CONTINUE;
+                    if (step>0) {
+                        const [x,y]=global.get_pointer();
+                        if (x!==(step===6?1450:1400) || y!==(step===6?450:400)) {
+                            note('unexpected pointer at '+step+' '+x+' '+y);
+                            return GLib.SOURCE_CONTINUE;
+                        }
+                    }
+                    if (step===0 || step===5)
+                        pointer.notify_absolute_motion(now,step===0?1400:1450,step===0?400:450);
+                    else {
+                        const code=[null,Clutter.KEY_w,Clutter.KEY_a,Clutter.KEY_s,Clutter.KEY_d,null,Clutter.KEY_Escape][step];
+                        key(code,true);
+                        keyboard.notify_keyval(now+1,code,Clutter.KeyState.RELEASED);
+                    }
+                    step++;
+                    return GLib.SOURCE_CONTINUE;
+                }
                 switch (step++) {
                     case 0: pointer.notify_absolute_motion(now,seam?790:1400,350); break;
                     case 1: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
