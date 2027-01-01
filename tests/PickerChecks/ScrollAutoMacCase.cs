@@ -160,6 +160,7 @@ public partial class SaveWindow
             MacPointer.ManualAutoProbeWheel(manual,horizontal,sign,GuardManual);
             await InkUndoCase.Until(()=>File.Exists(Mark("wheel-1")),"manual native wheel",token);
             await Task.Delay(200,token);
+            MacPointer.LimitScrollForCheck=mode=="limited";
             var capture=ScrollToolbar.RunSession(session,area,box,area.Size,screen.Scaling,horizontal,null,null,token,Read,guard:guard);
             var bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
             var field=new Button { Content="焦点" };
@@ -190,7 +191,9 @@ public partial class SaveWindow
                     bar.Activate();
                     await Wait(()=>bar.IsActive && doneButton.IsEffectivelyEnabled,"manual still available");
                     InkUndoCase.KeyPress(bar,Key.A);
-                    Check(auto.IsChecked!=true && Message()==MacPointer.ScrollPermissionHint,
+                    var strip=bar.GetVisualDescendants().OfType<TextBlock>().Single(x=>x.Name=="progress");
+                    Check(strip.IsEffectivelyVisible && strip.Text==MacPointer.ScrollPermissionHint &&
+                        auto.IsChecked!=true && Message()==MacPointer.ScrollPermissionHint,
                         "F06-07 A explains access without sending a wheel");
                     await Task.Delay(780,token);
                     Check(Directory.GetFiles(Root,"wheel-*").Length==1 && !peer.HasExited,"F06-07 only manual input");
@@ -251,6 +254,7 @@ public partial class SaveWindow
         }
         finally
         {
+            MacPointer.LimitScrollForCheck=false;
             if (!peer.HasExited) { peer.Kill(); await peer.WaitForExitAsync(); }
             var native=Directory.GetFiles(Root,"app-event-*").OrderBy(f=>f).Select(File.ReadAllText).ToArray();
             var view=Directory.GetFiles(Root,"wheel-*").OrderBy(f=>f).Select(File.ReadAllText).ToArray();

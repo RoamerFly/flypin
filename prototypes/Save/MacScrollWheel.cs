@@ -72,12 +72,15 @@ internal static partial class MacPointer
                 "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
     }
 
-    internal const string ScrollPermissionHint="自动滚动需要辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 FlyPin，或手动滚动。";
+    internal const string ScrollPermissionHint="可手动滚动。开启自动滚动，请在系统设置 → 隐私与安全性 → 辅助功能中允许 FlyPin。";
 
+#if CLASSIC_NATIVE
+    internal static bool LimitScrollForCheck { private get; set; }
+#endif
     internal static bool CanPostScroll()
     {
 #if CLASSIC_NATIVE
-        if (Environment.GetEnvironmentVariable("FLYPIN_SCROLL_AUTO_MAC")=="limited") return false;
+        if (LimitScrollForCheck) return false;
 #endif
         return CanReadControls() && CGPreflightPostEventAccess()!=0;
     }

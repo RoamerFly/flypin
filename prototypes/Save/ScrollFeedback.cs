@@ -46,7 +46,7 @@ internal sealed class ScrollFeedback : Grid, IDisposable
         ToolTip.SetTip(dimensions,text);
         AutomationProperties.SetHelpText(dimensions,text);
         Dismiss(bar);
-        if (!keep && !text.Contains("超时") && !text.Contains("遮挡") && !text.Contains("不足") &&
+        if (!keep && text!=MacPointer.ScrollPermissionHint && !text.Contains("超时") && !text.Contains("遮挡") && !text.Contains("不足") &&
             !text.Contains("未响应") && !text.Contains("失败") && !text.Contains("上限")) return;
         message.Text=text;
         // Prefer the side away from the selection. The existing capture loop
