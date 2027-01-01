@@ -68,10 +68,10 @@ internal sealed class GnomeRecordingLayer
     {
         // The first pause has no ink surface yet. Wait for Mutter to map the bar.
         if (outputs < 2) return;
-        for (int attempt=0; attempt<5 && bar.IsVisible && Matches(bar); attempt++)
+        for (int attempt=0; attempt<5; attempt++)
         {
-            if (await Call(true,controlsOnly:true)) return;
             await Task.Delay(65);
+            if (!bar.IsVisible || !Matches(bar) || await Call(true,controlsOnly:true)) return;
         }
     }
 

@@ -96,6 +96,7 @@ export class RecordingLayer extends MonitorLayout {
             a+w <= work.x+work.width && b+h <= work.y+work.height;
         const layer = controlsOnly ? null : ink.get_frame_rect();
         const controls = bar.get_frame_rect();
+        if (controlsOnly && (controls.width !== 446 || controls.height !== 192)) return false;
         if (width < 2 || height < 2 || (layer && (width !== layer.width || height !== layer.height)) ||
             !inside(x,y,width,height) || controls.width > 446 || controls.height > 192) return false;
         const free = (a,b) => inside(a,b,controls.width,controls.height) &&

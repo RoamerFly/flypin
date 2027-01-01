@@ -170,9 +170,11 @@ class Overlay:
         display="800x500, crop 354,218 840x330"
         if self.secondary:
             log=(self.out/"placement.log").read_text(errors="replace")
+            controls=log.split("member=PlaceControl\n")[1:]
+            assert len(controls)>=2,log[-560:]
             queries=log.split("member=PlaceMonitor\n")[1:]
             assert queries and "member=Place\n" not in log,log[-560:]
-            for q in queries:
+            for q in controls+queries:
                 values=list(map(int,re.findall(r"\bint32 (-?\d+)",q.split("method call")[0])))
                 assert values==[1600,0,1280,720,1920,180,420,165],values
             display=f"1280x720+1600, PlaceMonitor x{len(queries)}, local 320,180 global 1920,180 420x165"
