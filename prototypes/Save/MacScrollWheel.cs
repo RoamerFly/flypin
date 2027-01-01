@@ -38,7 +38,7 @@ internal sealed class MacScrollWheel : IScrollWheel
             stopped = true;
             if (MacPointer.ScrollTarget(center) != initial)
                 throw new IOException("选区中心的窗口已移动、变更或被遮挡，自动滚动已停止。");
-            MacPointer.PostScroll(initial.Pid, center, horizontal, direction);
+            MacPointer.PostScroll(initial.Pid, initial.Window, center, horizontal, direction);
             stopped = false;
         }
     }
@@ -121,7 +121,10 @@ internal static partial class MacPointer
         finally { CFRelease(list); }
     }
 
-    internal static void PostScroll(int pid, PixelPoint center, bool horizontal, int direction)
+    [DllImport(CG, EntryPoint="CGEventSetIntegerValueField")]
+    private static extern void SetWheelField(nint evt, uint field, long value);
+
+    internal static void PostScroll(int pid, uint window, PixelPoint center, bool horizontal, int direction)
     {
         // Fixed-arity API works on both arm64 and x64. One line per event,
         // with negative Quartz deltas moving down or right.
@@ -132,6 +135,10 @@ internal static partial class MacPointer
         {
             CGEventSetFlags(evt, 0);
             CGEventSetLocation(evt, new Pair { X = center.X, Y = center.Y });
+            // A PID alone can produce a windowless NSEvent that never
+            // reaches the document. Both IDs come from the same hit test.
+            SetWheelField(evt,91,window); // kCGMouseEventWindowUnderMousePointer
+            SetWheelField(evt,92,window); // kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent
             CGEventPostToPid(pid, evt);
         }
         finally { CFRelease(evt); }
