@@ -70,11 +70,11 @@ internal static partial class MacPointer
             }
         }
 
-        private readonly FullscreenSource source;
+        private readonly FullscreenSource? source;
         private readonly nint original, container, drawing;
         private nint panel;
 
-        private PickerPanel(FullscreenSource source,nint original,nint container,nint drawing,nint panel)
+        private PickerPanel(FullscreenSource? source,nint original,nint container,nint drawing,nint panel)
         {
             this.source = source;
             // Avalonia can release the platform handle before the Closed event.
@@ -84,14 +84,22 @@ internal static partial class MacPointer
             this.panel = panel;
         }
 
-        internal bool SourceIsCurrent => FullscreenTarget() == source;
+        internal bool SourceIsCurrent => source == null || FullscreenTarget() == source;
         internal bool OwnsView => panel != 0 && Send(drawing,sel_registerName("window")) == panel &&
             ReadFlag(panel,sel_registerName("isVisible")) != 0;
 
-        internal static PickerPanel? Attach(Window host,PixelRect display,FullscreenSource source)
+        internal static PickerPanel? Attach(Window host,PixelRect display,FullscreenSource source) =>
+            Mount(host,display,source);
+
+        // The main picker owns keyboard focus. Its secondary views have
+        // no external fullscreen source and must never become key windows.
+        internal static PickerPanel? AttachMirror(Window host,PixelRect display) =>
+            Mount(host,display,null);
+
+        private static PickerPanel? Mount(Window host,PixelRect display,FullscreenSource? source)
         {
             ObservePickerPanel($"attach showActivated={host.ShowActivated} active={host.IsActive} top={host.Topmost}");
-            if (host.ShowActivated || !host.Topmost || FullscreenTarget() != source ||
+            if (host.ShowActivated || !host.Topmost || (source != null && FullscreenTarget() != source) ||
                 host.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle) return null;
             var original = handle.NSWindow;
             var view = handle.NSView;

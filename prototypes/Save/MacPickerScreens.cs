@@ -35,6 +35,7 @@ internal sealed class MacPickerScreens : IDisposable
     private static readonly Dictionary<Window,MacPickerScreens> sessions = new();
     private readonly Window host;
     private readonly List<Window> windows = [];
+    private readonly List<MacPointer.PickerPanel> panels = [];
     private bool pending;
 
     private MacPickerScreens(Window host) => this.host=host;
@@ -98,12 +99,15 @@ internal sealed class MacPickerScreens : IDisposable
         surface.PointerMoved+=Forward;
         surface.PointerReleased+=Forward;
         surface.PointerWheelChanged+=Forward;
-        peer.Activated+=(_,_)=>{ if (host.IsVisible && host.IsEnabled) host.Activate(); };
         peer.Closed+=(_,_)=>{ if (sessions.ContainsKey(host) && host.IsVisible) host.Close(); };
         MacPointer.PrepareOverlay(peer,picker:true);
         peer.Show();
         MacPointer.PrepareOverlay(peer,picker:true);
         MacPointer.CoverDisplay(peer,screen);
+        // Reactivating the host after a click is too late. AppKit already
+        // revoked the original picker's drag capture by then.
+        panels.Add(MacPointer.PickerPanel.AttachMirror(peer,screen)
+            ?? throw new IOException("无法在副屏保持取景焦点。"));
     }
 
     private void Listen(bool attach)
@@ -156,6 +160,8 @@ internal sealed class MacPickerScreens : IDisposable
         if (!sessions.Remove(host)) return;
         Listen(false);
         host.Closed-=End;
+        foreach (var panel in panels) panel.Restore(showOriginal:false);
+        panels.Clear();
         foreach (var peer in windows) peer.Close();
         windows.Clear();
     }
