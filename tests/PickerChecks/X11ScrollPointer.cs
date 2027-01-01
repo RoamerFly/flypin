@@ -61,7 +61,14 @@ public partial class SaveWindow
 internal sealed partial class RegionPicker
 {
     internal string ScrollInputState() => CanChooseAction && !anchor.HasValue && recalled is { } box
-        ? $"toolbar {box.X} {box.Y} {box.Width} {box.Height}" : "picker";
+        ? $"toolbar {box.X} {box.Y} {box.Width} {box.Height}"
+        : Environment.GetEnvironmentVariable("FLYPIN_SNAP_TRACE")=="1" && hover is { } h
+        ? $"hover {h.X} {h.Y} {h.Width} {h.Height} {hoverMode} {targets?.SnapQueryState}" : "picker";
+}
+
+internal sealed partial class SnapTargets
+{
+    internal string SnapQueryState => $"pending={pendingRoot} timeout={timedOutRoot} native={controls.Values.Sum(c=>c.Count)}";
 }
 
 internal sealed partial class PinWindow
