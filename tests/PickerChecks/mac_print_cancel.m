@@ -2,6 +2,8 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <unistd.h>
 #include <string.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <math.h>
 
 static pid_t target;
 static int visited;
@@ -81,8 +83,63 @@ static BOOL localApproval(void) {
     if (!fgets(line,sizeof line,stdin)) return NO;
     return [[NSString stringWithUTF8String:line] isEqual:[NSString stringWithFormat:@"LOCAL %d FlyPinA4\n",target]];
 }
+// Offline decoder only. It never creates an AX target or a print operation.
+static int verifyPDF(const char *path,const char *entry) {
+    BOOL pin=!strcmp(entry,"pin"), board=!strcmp(entry,"board");
+    if (!pin && !board && strcmp(entry,"selection")) return 2;
+    NSURL *url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    CGPDFDocumentRef doc=CGPDFDocumentCreateWithURL((__bridge CFURLRef)url);
+    if (!doc) { puts("Cannot read local PDF"); return 4; }
+    size_t count=CGPDFDocumentGetNumberOfPages(doc);
+    CGPDFPageRef page=count==1 ? CGPDFDocumentGetPage(doc,1) : NULL;
+    if (!page) {
+        printf("Expected a single readable page, got %zu\n",count);
+        CGPDFDocumentRelease(doc);
+        return 4;
+    }
+    CGRect box=CGPDFPageGetBoxRect(page,kCGPDFMediaBox);
+    int angle=CGPDFPageGetRotationAngle(page);
+    BOOL swap=(angle%180)!=0;
+    double w=swap?box.size.height:box.size.width;
+    double h=swap?box.size.width:box.size.height;
+    printf("CoreGraphics pages=1 page=%.2fx%.2f rot=%d ",w,h,angle);
+    if (!isfinite(w) || !isfinite(h) || angle%90!=0 ||
+        fabs(fmin(w,h)-595)>=2 || fabs(fmax(w,h)-842)>=2) {
+        puts("Expected A4");
+        CGPDFDocumentRelease(doc);
+        return 4;
+    }
+    size_t width=(size_t)ceil(w),height=(size_t)ceil(h);
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx=CGBitmapContextCreate(NULL,width,height,8,width*4,space,
+        kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!ctx) {
+        puts("No sRGB bitmap");
+        CGPDFDocumentRelease(doc);
+        return 4;
+    }
+    CGRect dest=CGRectMake(0,0,width,height);
+    CGContextSetRGBFillColor(ctx,1,1,1,1);
+    CGContextFillRect(ctx,dest);
+    CGContextConcatCTM(ctx,CGPDFPageGetDrawingTransform(page,kCGPDFMediaBox,dest,0,true));
+    CGContextDrawPDFPage(ctx,page);
+    CGContextFlush(ctx);
+    const unsigned char *rgb=(const unsigned char *)CGBitmapContextGetData(ctx)+
+        (height/2)*CGBitmapContextGetBytesPerRow(ctx)+(width/2)*4;
+    printf("center=(%u,%u,%u)\n",rgb[0],rgb[1],rgb[2]);
+    BOOL match=abs(rgb[0]-(board?255:0))<=30 && abs(rgb[1]-(pin?255:0))<=30 &&
+               abs(rgb[2]-(board?0:255))<=30;
+    CGContextRelease(ctx);
+    CGPDFDocumentRelease(doc);
+    if ((w<h)!=pin) { puts("Wrong page direction"); return 4; }
+    if (!match) { puts("Wrong source image"); return 4; }
+    return 0;
+}
+
 int main(int argc,const char **argv) {
     @autoreleasepool {
+        if (argc==4 && !strcmp(argv[1],"--verify-pdf")) return verifyPDF(argv[2],argv[3]);
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         if (argc!=3 || ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] || ![env[@"FLYPIN_MAC_PRINT_LOOPBACK"] isEqual:@"1"] ||

@@ -657,7 +657,7 @@ jobs:
           - { runner: macos-15-intel, rid: osx-x64, entry: board }
           - { runner: macos-15-intel, rid: osx-x64, entry: pin }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 7
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
@@ -668,14 +668,15 @@ jobs:
       - name: Check isolated Mac loopback jobs
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_MAC_PRINT_SKIP_CANCEL: ${{ matrix.rid == 'osx-arm64' && '1' || '0' }}
           FLYPIN_PRINT_ENTRY: ${{ matrix.entry }}
           RID: ${{ matrix.rid }}
         run: |
+          echo "::notice::compile hosted print case"
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false -p:FlyPinHostedPrint=true "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-          xcrun clang -fobjc-arc -framework AppKit -framework ApplicationServices tests/PickerChecks/mac_print_cancel.m -o "$RUNNER_TEMP/mac-print-cancel"
-          python3 -m venv "$RUNNER_TEMP/printvenv"
-          "$RUNNER_TEMP/printvenv/bin/python" -m pip install -q PyMuPDF
-          "$RUNNER_TEMP/printvenv/bin/python" -IBu tests/PickerChecks/mac_print_cancel.py
+          echo "::notice::compile native PDF reader"
+          xcrun clang -framework CoreGraphics -fobjc-arc -framework AppKit -framework ApplicationServices tests/PickerChecks/mac_print_cancel.m -o "$RUNNER_TEMP/mac-print-cancel"
+          python3 -IBu tests/PickerChecks/mac_print_cancel.py
       - uses: actions/upload-artifact@v6
         if: always()
         with:

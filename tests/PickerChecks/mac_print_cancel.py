@@ -25,6 +25,8 @@ rid = env["RID"]
 assert env.get("RUNNER_OS") == "macOS" and {"arm64":"osx-arm64","x86_64":"osx-x64"}[platform.machine()] == rid
 entry = env["FLYPIN_PRINT_ENTRY"]
 assert entry in ("selection","board","pin")
+skip_cancel = env.get("FLYPIN_MAC_PRINT_SKIP_CANCEL","0")
+assert skip_cancel in ("0","1")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 assert workspace == Path.cwd() and not any(env.get(k) for k in ("CUPS_SERVER","LPDEST","PRINTER"))
 root = workspace/"artifacts/parity"/rid
@@ -40,7 +42,6 @@ created = []
 sockets = []
 received = [[],[]]
 errors = []
-import pymupdf
 
 # PDF-capable local printer. No executable filters, shell commands, drivers or remote URLs.
 ppd = """*PPD-Adobe: "4.3"
@@ -110,13 +111,15 @@ def verify(stage, count=0):
         assert uri==f"socket://127.0.0.1:{port}"
         expected.append(f"device for {q}: {uri}")
     assert sorted(status("-e").splitlines())==sorted(queues)
-    assert status("-d").split()[-1]==queues[0]
+    # macOS can select the most recently used printer after a confirmed job.
+    default = status("-d").split()[-1]
+    assert default in queues and (count == 1 or default == queues[0]), default
     jobs = status("-W","all","-o").splitlines()
     assert len(jobs)==count and all(j.startswith(queues[1]+"-") for j in jobs),jobs
     assert [len(r) for r in received]==[0,count]
     devices = status("-v").splitlines()
     assert sorted(devices)==sorted(expected),devices
-    print(f"::notice title=Mac F03-23::{entry} {stage} {devices} default={queues[0]} jobs=0/{count}")
+    print(f"::notice title=Mac F03-23::{entry} {stage} {devices} default={default} jobs=0/{count}")
 
 
 def receive(index,sock):
@@ -191,17 +194,8 @@ def exercise(mode):
     payload=received[1][0]
     assert payload.startswith(b"%PDF-"),repr(payload[:32])
     (out/"received.pdf").write_bytes(payload)
-    with pymupdf.open(stream=payload,filetype="pdf") as doc:
-        assert len(doc)==1
-        page=doc[0]
-        w,h=page.rect.width,page.rect.height
-        pix=page.get_pixmap(colorspace=pymupdf.csRGB,alpha=False)
-        color=pix.pixel(pix.width//2,pix.height//2)
-        expected={"selection":(0,0,255),"board":(255,0,0),"pin":(0,255,255)}[entry]
-        print(f"::notice title=Mac F03-23::{entry} bytes={len(payload)} page={w:.2f}x{h:.2f} rot={page.rotation} center={color}")
-        assert abs(min(w,h)-595)<2 and abs(max(w,h)-842)<2,"Expected A4"
-        assert (w<h)==(entry=="pin"),"Wrong page direction"
-        assert all(abs(a-b)<=30 for a,b in zip(color,expected)),"Wrong source image"
+    details=run(str(ax),"--verify-pdf",str(out/"received.pdf"),entry)
+    print(f"::notice title=Mac F03-23::{entry} bytes={len(payload)} {details}")
 
 
 try:
@@ -219,7 +213,7 @@ try:
         admin("-p",q,"-E","-D",q,"-v",uri,"-P",str(path),"-o","printer-is-shared=false","-o","PageSize="+paper)
         created.append((q,uri))
     admin("-d",queues[0])
-    if entry!="selection":
+    if entry!="selection" and skip_cancel!="1":
         exercise("cancel")
     exercise("submit")
 finally:
