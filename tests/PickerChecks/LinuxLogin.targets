@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)LinuxLogin.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinuxPrivacy.cs" />
   </ItemGroup>
 </Project>

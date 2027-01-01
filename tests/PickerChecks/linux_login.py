@@ -1,4 +1,4 @@
-"""F10-20. Private XDG startup registrations on real hosted Linux desktops."""
+"""F10-20 and F10-22. Private hosted XDG settings sessions."""
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +11,7 @@ import wayland_gnome_input as shell
 
 
 def supervise(binary):
-    out=Path.cwd()/"artifacts/parity"/backend/"login"
+    out=Path.cwd()/"artifacts/parity"/backend/case
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="flypin-weston-",dir=os.environ["RUNNER_TEMP"]) as temp:
         home=Path(temp)
@@ -26,7 +26,7 @@ def supervise(binary):
             if k.startswith(("WAYLAND_","DBUS_","AT_SPI_")) or k in ("DISPLAY","XDG_CURRENT_DESKTOP","APPDIR","APPIMAGE"):
                 env.pop(k)
         args=["xvfb-run","-a","-s","-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
-              "dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",backend,out]
+              "dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",backend,out,case]
         log=out/"seat.log"
         with log.open("wb") as stream:
             code=sp.run(args,cwd=home,env=env,stdout=stream,stderr=sp.STDOUT,timeout=145).returncode
@@ -34,6 +34,10 @@ def supervise(binary):
         print(result)
         if code:
             raise RuntimeError(result[-1200:])
+        if case=="privacy":
+            print(f"::notice title=F10-22 {backend}::PASS fallback only: disabled with visible hint, "
+                  "main and settings captured, no unsupported writes, cancel + apply preserve both clean and legacy preferences")
+            return
         print(f"::notice title=F10-20 {backend}::PASS settings draft + cancel, apply, 0600 XDG, GIO launch twice, "
               "old path / same-name / symlink protected, recheck, move + reapply, withdraw")
 
@@ -77,6 +81,54 @@ def exercise(home,out):
     assert not (home/".config/autostart"/entry.name).exists()
 
 
+def privacy(home,out):
+    from PIL import Image, ImageChops
+    def capture(name):
+        target=out/(name+".png")
+        if backend=="wayland":
+            shell.send("screen")
+            shutil.copyfile(home/"weston-frame.png",target)
+        else:
+            sp.run(["import","-window","root",target],check=True,timeout=8)
+        with Image.open(target) as frame:
+            return frame.convert("RGB")
+
+    app=home/"原 目录"
+    data=app/"env/data"
+    data.mkdir(parents=True)
+    xml=data/"settings.xml"
+    sample=b"<Preferences><HideFromCapture>true</HideFromCapture></Preferences>"
+    counts=[]
+    for phase in ("empty","legacy"):
+        assert not xml.exists()
+        if phase=="legacy": xml.write_bytes(sample)
+        time.sleep(.5)
+        previous=capture(phase+"-desktop")
+        proc=sp.Popen([app/"FlyPin.Save",phase],cwd=app)
+        try:
+            for label in ("main","settings"):
+                name=phase+"-"+label
+                wait(lambda:(app/(name+".ready")).is_file() or proc.poll() is not None,name)
+                assert proc.poll() is None,name
+                current=capture(name)
+                diff=ImageChops.difference(current,previous).convert("L")
+                changed=sum(diff.histogram()[18:])
+                print(name,"visible changed pixels",changed)
+                assert changed>12000,(name,changed)
+                counts.append(changed)
+                previous=current
+                (app/(name+".done")).touch()
+            assert proc.wait(timeout=25)==0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+        assert not (data/"capture-privacy").exists()
+        if phase=="legacy": assert xml.read_bytes()==sample
+        else: assert not xml.exists()
+    print(f"::notice title=F10-22 {backend} frames::main/settings changed pixels clean and legacy {counts}")
+
+
 def seat(out):
     home=Path.home()
     assert home.parent==Path(os.environ["RUNNER_TEMP"]) and home.name.startswith("flypin-weston-")
@@ -97,7 +149,8 @@ def seat(out):
             else:
                 time.sleep(.8)
             assert proc.poll() is None
-            exercise(home,out)
+            if case=="privacy": privacy(home,out)
+            else: exercise(home,out)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -112,11 +165,14 @@ if __name__=="__main__":
     assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     backend=sys.argv[2]
     assert backend in ("x11","wayland")
+    case=sys.argv[4] if sys.argv[1]=="--seat" else sys.argv[3] if len(sys.argv)>3 else "login"
+    assert case in ("login","privacy")
     if sys.argv[1]=="--seat":
         seat(Path(sys.argv[3]))
     else:
         try: supervise(Path(sys.argv[1]).resolve(strict=True))
         except Exception as exc:
             detail=str(exc).replace("%","%25").replace("\n"," / ").replace("\r"," ")
-            print(f"::error title=F10-20 {backend}::{detail}")
+            code="F10-22" if case=="privacy" else "F10-20"
+            print(f"::error title={code} {backend}::{detail}")
             raise

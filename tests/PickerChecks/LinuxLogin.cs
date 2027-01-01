@@ -22,7 +22,7 @@ internal sealed class LinuxLogin : Application
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             Env("XDG_RUNTIME_DIR")!=home || Env("XDG_CONFIG_HOME")!=Path.Combine(home,"config") ||
             Env("XDG_DATA_HOME")!=Path.Combine(home,"data") || PortableLaunch.Managed ||
-            args is not ([] or ["enable" or "move" or "withdraw"])) return 2;
+            args is not ([] or ["enable" or "move" or "withdraw" or "empty" or "legacy"])) return 2;
         string folder=Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         if (Path.GetDirectoryName(folder)!=home || Path.GetFileName(folder) is not ("原 目录" or "新 目录") ||
             Environment.ProcessPath!=Path.Combine(folder,"FlyPin.Save")) return 3;
@@ -49,7 +49,9 @@ internal sealed class LinuxLogin : Application
                 var host=new SaveWindow();
                 app.MainWindow=host;
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(26));
-                await host.VerifyLinuxLogin(app.Args!.SingleOrDefault() ?? "gio",limit.Token);
+                if (app.Args is ["empty" or "legacy"])
+                    await host.VerifyLinuxPrivacy(app.Args[0]=="legacy",limit.Token);
+                else await host.VerifyLinuxLogin(app.Args!.SingleOrDefault() ?? "gio",limit.Token);
                 app.Shutdown(0);
             }
             catch(Exception e) { Console.Error.WriteLine(e); app.Shutdown(1); }
