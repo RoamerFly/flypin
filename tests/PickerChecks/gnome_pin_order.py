@@ -89,18 +89,19 @@ assert runner.is_file()
 
 def drive_nudge(client):
     assert env["DISPLAY"].startswith(":") and "xvfb-run." in env["XAUTHORITY"]
-    for attempt in range(50):
-        tree=sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
-        large=[(win,w,h) for win,w,h in re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s(\d+)x(\d+)[+-]",tree,re.M)
-               if int(w)>=800 and int(h)>=600]
-        if len(large)==1: break
-        time.sleep(.1)
-    print("::notice title=GNOME nested display::"+tree[-730:].replace("\n"," / "))
-    (stage,_,_),=large
-    assert '"gnome-shell"' in next(line for line in tree.splitlines() if line.strip().startswith(stage+" "))
-    def xd(*args):
-        sp.run(["xdotool",*args],check=True,timeout=3)
-    xd("windowfocus",stage)
+    if not wheel:
+        for attempt in range(50):
+            tree=sp.check_output(["xwininfo","-root","-tree"],timeout=3,text=True)
+            large=[(win,w,h) for win,w,h in re.findall(r"^\s*(0x[0-9a-fA-F]+) .*?\s(\d+)x(\d+)[+-]",tree,re.M)
+                   if int(w)>=800 and int(h)>=600]
+            if len(large)==1: break
+            time.sleep(.1)
+        print("::notice title=GNOME nested display::"+tree[-730:].replace("\n"," / "))
+        (stage,_,_),=large
+        assert '"gnome-shell"' in next(line for line in tree.splitlines() if line.strip().startswith(stage+" "))
+        def xd(*args):
+            sp.run(["xdotool",*args],check=True,timeout=3)
+        xd("windowfocus",stage)
     def wait(check,label,seconds=3):
         deadline=time.monotonic()+seconds
         while not check():
@@ -132,10 +133,9 @@ def drive_nudge(client):
             actual=frame()[1:]
             print(f"::notice title=GNOME wheel::{label} actual={actual} expected={expected}")
             assert actual==(1,*expected)
-        xd("mousemove","--window",stage,str(x+230),str(y+90),"sleep","0.2",
-           "mousemove_relative","--","20","0","sleep","0.3","click","4")
+        (root/"wheel-up").touch()
         verify("zoom in",(x-24,y-8,w+34,h+21))
-        xd("key","--delay","90","Right")
+        (root/"wheel-right").touch()
         verify("nudge",(x-23,y-8,w+34,h+21))
         (root/"done").touch()
         return
@@ -427,8 +427,8 @@ per-window=false
                   MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",XDG_CURRENT_DESKTOP="GNOME",
                   XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",FLYPIN_ORDER_ROOT=str(root))
     monitor=None
-    if real or unplug:
-        isolated.pop("WAYLAND_DISPLAY")
+    if real or unplug or wheel:
+        isolated.pop("WAYLAND_DISPLAY",None)
         isolated.pop("DISPLAY")
     removable=None
     if unplug:
@@ -437,7 +437,7 @@ per-window=false
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
         if mixed: mode[-1]=f"--virtual-monitor={secondary[0]}x{secondary[1]}@60"
-        if unplug: mode=["--headless","--virtual-monitor=1600x1000@60"]
+        if unplug or wheel: mode=["--headless","--virtual-monitor=1600x1000@60"]
         options=sp.check_output(["gnome-shell","--help-all"],env=isolated,text=True,timeout=4)
         mode.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
         if real and env.get("FLYPIN_GNOME_SLOW_CLOSE")=="1": mode.append("--force-animations")

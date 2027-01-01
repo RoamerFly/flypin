@@ -13,7 +13,17 @@ export default class NudgeObserver extends Extension {
             !['nudge','grip','second'].includes(GLib.getenv('FLYPIN_GNOME_PIN_CASE'))) return;
         const parent = GLib.path_get_dirname(root);
         const unplug = GLib.getenv('FLYPIN_GNOME_PIN_UNPLUG')==='1';
-        let pointer, start, step=0;
+        const wheel=GLib.getenv('FLYPIN_GNOME_PIN_WHEEL')==='1';
+        let pointer, keyboard, start, step=0;
+        if (wheel) {
+            if (GLib.getenv('GITHUB_ACTIONS')!=='true' || GLib.getenv('DISPLAY') ||
+                GLib.getenv('FLYPIN_GNOME_PIN_CASE')!=='grip' || unplug ||
+                GLib.getenv('XDG_RUNTIME_DIR')!==GLib.get_home_dir()+'/run') return;
+            const seat=global.backend?.get_default_seat?.() ?? global.backend?.get_clutter_backend?.()?.get_default_seat?.()
+                ?? Clutter.get_default_backend().get_default_seat();
+            pointer=seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+            keyboard=seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        }
         if (unplug) {
             if (GLib.getenv('GITHUB_ACTIONS')!=='true' || GLib.getenv('DISPLAY') ||
                 GLib.getenv('FLYPIN_GNOME_PIN_CASE')!=='second' ||
@@ -69,6 +79,17 @@ export default class NudgeObserver extends Extension {
                 if (unplug && pin.get_monitor()===global.display.get_primary_monitor()) return GLib.SOURCE_CONTINUE;
                 const screen = global.display.get_monitor_geometry(1-global.display.get_primary_monitor());
                 GLib.file_set_contents(root+'/goal',[screen.x+screen.width-354,screen.y+170,360,230].join(' '));
+            }
+            if (wheel && active && GLib.file_test(root+'/wheel-up', GLib.FileTest.EXISTS)) {
+                const now=GLib.get_monotonic_time();
+                if (step===0) pointer.notify_absolute_motion(now,r.x+250,r.y+90);
+                if (step===4) pointer.notify_discrete_scroll(now,Clutter.ScrollDirection.UP,Clutter.ScrollSource.WHEEL);
+                if (step<5) step++;
+                else if (GLib.file_test(root+'/wheel-right',GLib.FileTest.EXISTS)) {
+                    if (step===5) keyboard.notify_keyval(now,Clutter.KEY_Right,Clutter.KeyState.PRESSED);
+                    if (step===7) keyboard.notify_keyval(now,Clutter.KEY_Right,Clutter.KeyState.RELEASED);
+                    step++;
+                }
             }
             const detail = [active, r.x, r.y, r.width, r.height].join(' ');
             if (detail !== previous) {
