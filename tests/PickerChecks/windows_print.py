@@ -67,16 +67,23 @@ def preferences(dialog,entry):
         win.set_focus()
         match.invoke()
     def wait(parent):
-        for _ in range(35):
-            others=[w for w in desktop.windows(visible_only=True)
-                    if w.handle not in {parent.handle,dialog.handle} and w.class_name()=="#32770" and owned(w)]
-            if others:
-                time.sleep(.55)
-                return others[0]
-            time.sleep(.15)
-        names=[(w.window_text(),w.class_name(),w.handle,win32gui.GetWindow(w.handle,4)) for w in desktop.windows(visible_only=True)
-               if w.handle and (w.class_name()=="#32770" or "FlyPin" in w.window_text())]
-        raise RuntimeError("Missing preferences "+str(names))
+        for _ in range(45):
+            handles=[]
+            def collect(hwnd,_):
+                if (win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd)=="#32770"
+                        and hwnd not in {parent.handle,dialog.handle}):
+                    handles.append(hwnd)
+                return True
+            win32gui.EnumWindows(collect,None)
+            for hwnd in handles:
+                win=desktop.window(handle=hwnd).wrapper_object()
+                if owned(win):
+                    time.sleep(.45)
+                    return win
+            time.sleep(.12)
+        names=[(win32gui.GetWindowText(h),h,win32gui.GetWindow(h,4)) for h in handles]
+        trace(dialog)
+        raise RuntimeError(f"Missing preferences {names} parent={parent.handle} foreground={win32gui.GetForegroundWindow()}")
     def trace(win):
         fields=win.descendants()
         report=" / ".join(f"{c.element_info.control_type}={c.window_text()}" for c in fields)
@@ -93,6 +100,7 @@ def preferences(dialog,entry):
     advanced=wait(pref)
     trace(advanced)
     paper=next(c for c in advanced.descendants(control_type="TreeItem") if "Paper Size" in c.window_text())
+    advanced.set_focus()
     paper.click_input()
     time.sleep(.25)
     trace(advanced)
