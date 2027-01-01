@@ -11,7 +11,7 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
-    private static async Task TypeMacPinyin(Window host,TextBox input,bool multiline,CancellationToken token)
+    private static async Task TypeMacPinyin(Window host,TextBox input,bool multiline,CancellationToken token,Func<Task>? edit=null)
     {
         var rid=ProfileTestDesktop.RequireProfileDesktop();
         var workspace=Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!;
@@ -44,7 +44,7 @@ public partial class SaveWindow
                 await Task.Delay(105,token);
             }
         }
-        await MacPointer.WithPinyin(async ()=>
+        async Task Compose()
         {
             if (multiline)
             {
@@ -78,6 +78,12 @@ public partial class SaveWindow
                 await Task.Delay(220,token);
                 Check(input.IsFocused && Content()==before+"你好","F02-09 native Cmd+S kept editing");
             }
+        }
+        if (multiline) await Compose();
+        else await MacPointer.WithPinyin(async ()=>
+        {
+            await Compose();
+            await edit!();
         },token);
     }
 }
@@ -188,7 +194,12 @@ internal static partial class MacPointer
                 if (result!=0) throw new IOException($"TIS select {name} failed {result}");
                 await InkUndoCase.Until(()=>Current()==name,"select "+name,token);
                 await Task.Delay(550,token);
-                await body();
+                try { await body(); }
+                catch (Exception error)
+                {
+                    Console.WriteLine("::error title=Mac input scenario::"+error.Message.ReplaceLineEndings(" "));
+                    throw;
+                }
             }
             finally
             {
@@ -223,11 +234,14 @@ internal static partial class MacPointer
                     RestoreState(name,true);
                     await Task.Delay(300);
                 }
+                await Task.Delay(1200);
                 bool stillOn=RestoreState(name,false);
                 bool engineOn=engine!=0 && RestoreState("com.apple.inputmethod.SCIM",false);
                 // The all-sources catalog retains a preferred child for a disabled
                 // engine. Verify the entire enabled list, not just the selected ID.
                 var after=ActiveModes();
+                Console.WriteLine("::notice title=Mac input difference::added="+string.Join(',',after.Except(baseline))+
+                    " removed="+string.Join(',',baseline.Except(after)));
                 if (stillOn==added)
                     Console.WriteLine($"::warning title=F02-09 catalog::mode={stillOn} engine={engineOn} available={after.Contains(name)}");
                 if (restore!=0 || Current()!=Name(original) || engine!=0 && engineOn==enableEngine ||
