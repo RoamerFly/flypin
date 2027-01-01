@@ -15,6 +15,16 @@ namespace FlyPin.Desktop;
 
 internal static partial class MacPointer
 {
+    [DllImport(Obj,EntryPoint="objc_msgSend")]
+    private static extern double ReadGripScale(nint instance,nint selector);
+    internal static string GripBacking(Window host)
+    {
+        var window=NativeWindow(host);
+        var screen=Send(window,sel_registerName("screen"));
+        var selector=sel_registerName("backingScaleFactor");
+        return $"NSWindow={ReadGripScale(window,selector)} NSScreen={ReadGripScale(screen,selector)}";
+    }
+
     internal static void TraceMultiLayout()
     {
         var screens=objc_getClass("NSScreen");
@@ -241,7 +251,23 @@ public partial class SaveWindow
                         // AppKit chooses the switch point, sometimes before
                         // the majority crosses the seam. Require the new
                         // backing before the final 40-point drag increment.
-                        await Check(dx,dx>=280 ? end : 0);
+                        try { await Check(dx,dx>=280 ? end : 0); }
+                        catch (IOException) when (dx==280 && pin.MultiBounds()==Expected(dx) && pin.RenderScaling!=end)
+                        {
+                            // Preserve the failure, but distinguish OS backing
+                            // selection from a stale Avalonia render scale.
+                            foreach (int probe in new[]{280,320,440,520,560})
+                            {
+                                if (probe!=dx)
+                                {
+                                    moved=probe;
+                                    await MacMulti.Mouse(6,down.X+sign*probe,down.Y+probe/2);
+                                    await Task.Delay(300,token);
+                                }
+                                Console.WriteLine($"MULTI backing dx={probe} expected={Expected(probe)} actual={pin.MultiBounds()}@{pin.RenderScaling} {MacPointer.GripBacking(pin)}");
+                            }
+                            throw;
+                        }
                     }
                 }
                 finally { await MacMulti.Mouse(2,down.X+sign*moved,down.Y+moved/2); }
