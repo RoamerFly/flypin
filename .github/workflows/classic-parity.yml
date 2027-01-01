@@ -2581,11 +2581,6 @@ jobs:
           else
             bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
           fi
-      - name: Launch the offline Mac portable archive and verify packaged OCR
-        if: runner.os == 'macOS'
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: python3 -I -B -u tests/PickerChecks/mac_portable_offline.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID"
       - name: Run the extracted X11 and Wayland portable builds without a network
         if: runner.os == 'Linux'
         env:
@@ -2593,7 +2588,154 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends x11-xserver-utils xclip x11-utils pulseaudio pulseaudio-utils libpulse0 openbox libgtk-3-0t64
           python3 -m pip install --disable-pip-version-check Pillow==11.3.0
-          python3 -Bu tests/PickerChecks/linux_portable_offline.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" editor
+          python3 -Bu tests/PickerChecks/linux_portable_offline.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" mix
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-offline-${{ matrix.rid }}
+          path: |
+            artifacts/parity/${{ matrix.rid }}/mac-portable-offline/
+            artifacts/parity/${{ matrix.rid }}/portable-offline/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
+          retention-days: 7
+  portable-gnome:
+    if: contains(github.event.head_commit.message, '[portable-gnome]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+    name: Offline portable ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble native unsigned packages
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
+      - name: Run the extracted X11 and Wayland portable builds without a network
+        if: runner.os == 'Linux'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o Acquire::Retries=2 install -y --no-install-recommends xauth xvfb dbus-daemon dbus-x11 gnome-shell gnome-session-bin gnome-settings-daemon xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core python3-pil python3-opencv fonts-noto-cjk libgl1-mesa-dri pulseaudio pulseaudio-utils libpulse0 pipewire pipewire-bin wireplumber gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good util-linux
+          /usr/bin/python3 -Bu tests/PickerChecks/gnome_portable.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-offline-${{ matrix.rid }}
+          path: |
+            artifacts/parity/${{ matrix.rid }}/mac-portable-offline/
+            artifacts/parity/${{ matrix.rid }}/portable-offline/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
+          retention-days: 7
+  portable-mac-record:
+    if: contains(github.event.head_commit.message, '[portable-mac-record]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-15-intel }
+    name: Offline portable ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble native unsigned packages
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
+      - name: Record with the offline Mac portable archive
+        if: runner.os == 'macOS'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 -I -B -u tests/PickerChecks/mac_portable_record.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-offline-${{ matrix.rid }}
+          path: |
+            artifacts/parity/${{ matrix.rid }}/mac-portable-record/
+            artifacts/parity/${{ matrix.rid }}/portable-offline/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
+          retention-days: 7
+  fresh-ocr:
+    if: contains(github.event.head_commit.message, '[fresh-ocr]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+    name: Offline portable ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble native unsigned packages
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
+      - name: First use with no system Node and no network
+        run: |
+          set -eu
+          test "${{ runner.environment }}" = github-hosted
+          ctx=$(mktemp -d "$RUNNER_TEMP/ocr.XXXXXX")
+          cp tests/PickerChecks/linux_fresh_ocr.* tests/fixtures/ocr/{baseline,ruled}.png "$ctx"
+          docker build -f "$ctx/linux_fresh_ocr.Dockerfile" -t flypin-ocr "$ctx"
+          dir="$PWD/artifacts/ci-desktop/$RID"
+          package="$dir/FlyPin-$FLYPIN_VERSION-$RID.tar.gz"
+          test "$(jq -r .commit "$dir/candidate.json")" = "$GITHUB_SHA"
+          digest=$(jq -r --arg name "$(basename "$package")" '.artifacts[] | select(.path==$name) | .sha256' "$dir/candidate.json")
+          target="artifacts/parity/$RID/portable-offline"
+          mkdir -p "$target"
+          cid=$(docker create --cap-drop=ALL --security-opt=no-new-privileges --network none --mount "type=bind,src=$package,dst=/candidate.tar.gz,readonly" -e ARCHIVE_SHA="$digest" flypin-ocr)
+          trap 'docker cp "$cid:/home/flypintest/proof/." "$target/" || true; docker rm -f "$cid" >/dev/null' EXIT
+          docker start -a "$cid"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$cid")" = 0
       - uses: actions/upload-artifact@v6
         if: always()
         with:
