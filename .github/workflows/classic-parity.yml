@@ -347,6 +347,7 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(
+            contains(github.event.head_commit.message, '[seam-arm]') && '[{"runner":"macos-26","rid":"osx-arm64","route":"seam"}]' ||
             contains(github.event.head_commit.message, '[seam-intel]') && '[{"runner":"macos-15-intel","rid":"osx-x64","route":"seam"}]' ||
             contains(github.event.head_commit.message, '[nudge-arm]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"nudge2x"}]' ||
             contains(github.event.head_commit.message, '[mac-retake-combined]') && '[{"runner":"macos-15","rid":"osx-arm64","route":"retakecombined"},{"runner":"macos-15-intel","rid":"osx-x64","route":"retakecombined"}]' ||
