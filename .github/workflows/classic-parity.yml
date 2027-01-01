@@ -557,7 +557,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        move: [1]
+        move: [2]
     env:
       FLYPIN_PIN_MOVE: ${{ matrix.move }}
     runs-on: ubuntu-24.04

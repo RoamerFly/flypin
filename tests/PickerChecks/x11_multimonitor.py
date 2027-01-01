@@ -104,7 +104,7 @@ def main():
             active=xd("getactivewindow")
             print("::notice title=Foreground::"+active+" "+run("xprop","-id",active,"_NET_WM_STATE"))
             assert int(active)==window.get_window().get_xid()
-            if os.getenv("FLYPIN_PIN_MOVE")=="1":
+            if os.getenv("FLYPIN_PIN_MOVE") in ("1","2"):
                 def check(label,expected):
                     current=visible()
                     assert len(current)==1 and current[0][1]==expected,(label,current,expected)
@@ -141,9 +141,16 @@ def main():
                 assert left.startswith("Monitors: 1") and "right" not in left,left
                 settle(3.1)
                 x,y,r,b=visible()[0][1]
-                assert 0<=x<r<=1024 and 0<=y<b<=768 and (r-x,b-y)==(404,268),(x,y,r,b)
+                # 1.0.1 Pin.cs:262 uses a 16px visible image threshold.
+                # Openbox can clamp the left edge to 50px before the timer runs.
+                vx,vy=max(0,x+10),max(0,y+10)
+                vw,vh=min(1024,r-10)-vx,min(768,b-10)-vy
+                assert min(vw,vh)>=16,(x,y,r,b)
+                px,py=vx+vw//2,vy+vh//2
+                drag(px,py,160-x,170-y)
+                check("recover from visible image",(160,170,160+r-x,170+b-y))
                 run("scrot",target/"recovered.png")
-                print(f"::notice title=F04-07 X11::Four 1px steps, locked arrow/body/corner, unlocked 125% and move -120,-30. After RandR removal {(x,y,r,b)}.")
+                print(f"::notice title=F04-07 X11::After RandR removal {(x,y,r,b)} visible image {vw}x{vh}, dragged to (160,170) on remaining monitor.")
                 return
             shown=visible()
             print("::notice title=Pin geometry::"+str(shown))
