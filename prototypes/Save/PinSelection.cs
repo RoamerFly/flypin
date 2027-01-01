@@ -157,9 +157,28 @@ internal sealed partial class PinWindow
             return new PixelPoint(origin.X + (int)Math.Round(at.X*scale),
                 origin.Y + (int)Math.Round(at.Y*scale));
         }
+        PixelRect? macDragFrame = null;
+        if (OperatingSystem.IsMacOS())
+        {
+            PositionChanged += (_,e) =>
+            {
+                // A backing switch can deliver a late move relative to the
+                // previous NSScreen. Reassert only the latest held grip,
+                // once per pointer update, after AppKit has finished moving.
+                if (macDragFrame is not { } frame || e.Point==frame.Position) return;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (macDragFrame!=frame || !IsVisible || locked ||
+                        this.PointToScreen(default)==frame.Position) return;
+                    macDragFrame=null;
+                    MacPointer.CoverDisplay(this,frame);
+                },Avalonia.Threading.DispatcherPriority.Render);
+            };
+        }
         DesktopCapture.X11GripPointer? pointer = null;
         void EndGrip()
         {
+            macDragFrame = null;
             resizing = null;
             pointer?.Dispose();
             pointer = null;
@@ -243,7 +262,8 @@ internal sealed partial class PinWindow
                     // AppKit can switch the owning display between a resize
                     // and a move. Keep the borderless frame in global points
                     // and apply both changes in a single native operation.
-                    MacPointer.CoverDisplay(this,new PixelRect(target,PixelSize.FromSize(new Size(Width,Height),1)));
+                    macDragFrame = new PixelRect(target,PixelSize.FromSize(new Size(Width,Height),1));
+                    MacPointer.CoverDisplay(this,macDragFrame.Value);
                 }
                 else Position = target;
             }
