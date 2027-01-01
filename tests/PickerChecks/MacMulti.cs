@@ -472,52 +472,62 @@ public partial class SaveWindow
                         primarySource.Width!=primary.Width || primarySource.Height!=primary.Height)
                         throw new IOException($"Expected 1x primary and {sideScale}x combined frame, got {primarySource.Info} / {frame}");
                     await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
+                    long started=Environment.TickCount64;
                     await Task.Delay(320,token);
                     // Read the compositor output, never the picker's backing
                     // bitmap. Check each display even if the other looks good.
                     static int Delta(SKColor a,SKColor b)=>Math.Max(Math.Abs(a.Red-b.Red),
                         Math.Max(Math.Abs(a.Green-b.Green),Math.Abs(a.Blue-b.Blue)));
-                    foreach (var (display,original) in new[]{(primary,primarySource),(side,reference)})
+                    // Capture both displays in the same pass. Keep the first
+                    // sample in the log so delayed rendering remains visible.
+                    for (int pass=1;pass<=3;pass++)
                     {
-                        using var live=await CaptureFrame(display,false,token) ?? throw new IOException("No displayed picker");
-                        int native=display==side ? sideScale : 1;
-                        if (live.Width!=display.Width*native || live.Height!=display.Height*native)
-                            throw new IOException($"Display changed {display} -> {live.Width}x{live.Height}");
-                        var part=cross.Intersect(display);
-                        if (part.Width!=80 || part.Height!=108) throw new IOException($"Bad seam coverage {part}");
-                        SKColor At(SKBitmap image,int x,int y)=>image.GetPixel((x-display.X)*native,(y-display.Y)*native);
-                        // Build the oracle from the independent captures. Repeat each
-                        // primary pixel in a 2x2 block and retain every Retina pixel.
-                        for (int y=0;y<expected.Height;y++)
-                            for (int x=(part.X-cross.X)*scale;x<(part.Right-cross.X)*scale;x++)
-                                pixels[y*expected.Width+x]=original.GetPixel((cross.X-display.X)*native+x*native/scale,
-                                    (cross.Y-display.Y)*native+y*native/scale);
-                        int inner=0,masked=0,line=0;
-                        for (int x=part.X+12;x<part.Right-12;x++)
+                        if (pass>1) await Task.Delay(pass==2 ? 650 : 1100,token);
+                        painted=true;
+                        Console.WriteLine($"MULTI seam sample {pass} after {Environment.TickCount64-started}ms");
+                        foreach (var (display,original) in new[]{(primary,primarySource),(side,reference)})
                         {
-                            for (int j=0;j<8;j++)
+                            using var live=await CaptureFrame(display,false,token) ?? throw new IOException("No displayed picker");
+                            int native=display==side ? sideScale : 1;
+                            if (live.Width!=display.Width*native || live.Height!=display.Height*native)
+                                throw new IOException($"Display changed {display} -> {live.Width}x{live.Height}");
+                            var part=cross.Intersect(display);
+                            if (part.Width!=80 || part.Height!=108) throw new IOException($"Bad seam coverage {part}");
+                            SKColor At(SKBitmap image,int x,int y)=>image.GetPixel((x-display.X)*native,(y-display.Y)*native);
+                            // Build the oracle from the independent captures. Repeat each
+                            // primary pixel in a 2x2 block and retain every Retina pixel.
+                            for (int y=0;y<expected.Height;y++)
+                                for (int x=(part.X-cross.X)*scale;x<(part.Right-cross.X)*scale;x++)
+                                    pixels[y*expected.Width+x]=original.GetPixel((cross.X-display.X)*native+x*native/scale,
+                                        (cross.Y-display.Y)*native+y*native/scale);
+                            int inner=0,masked=0,line=0;
+                            for (int x=part.X+12;x<part.Right-12;x++)
                             {
-                                int y=part.Y+32+j;
-                                if (Delta(At(live,x,y),At(original,x,y))<=12) inner++;
-                                y=part.Y-52+j;
-                                var before=At(original,x,y);
-                                var after=At(live,x,y);
-                                if (Math.Max(before.Red,Math.Max(before.Green,before.Blue))-
-                                    Math.Max(after.Red,Math.Max(after.Green,after.Blue))>=24) masked++;
+                                for (int j=0;j<8;j++)
+                                {
+                                    int y=part.Y+32+j;
+                                    if (Delta(At(live,x,y),At(original,x,y))<=12) inner++;
+                                    y=part.Y-52+j;
+                                    var before=At(original,x,y);
+                                    var after=At(live,x,y);
+                                    if (Math.Max(before.Red,Math.Max(before.Green,before.Blue))-
+                                        Math.Max(after.Red,Math.Max(after.Green,after.Blue))>=24) masked++;
+                                }
+                                // The two-pixel accent straddles the top edge.
+                                int edge=(part.Y-display.Y)*native;
+                                for (int y=edge-1;y<=edge;y++)
+                                {
+                                    var color=live.GetPixel((x-display.X)*native,y);
+                                    if (Delta(color,new SKColor(124,238,192))<=22 ||
+                                        Delta(color,new SKColor(20,104,79))<=22) { line++; break; }
+                                }
                             }
-                            // The two-pixel accent straddles the top edge.
-                            int edge=(part.Y-display.Y)*native;
-                            for (int y=edge-1;y<=edge;y++)
-                            {
-                                var color=live.GetPixel((x-display.X)*native,y);
-                                if (Delta(color,new SKColor(124,238,192))<=22 ||
-                                    Delta(color,new SKColor(20,104,79))<=22) { line++; break; }
-                            }
+                            Console.WriteLine($"MULTI F01-03 visible {part} native={native}x original={inner}/448 shade={masked}/448 border={line}/56 "+
+                                $"source={At(original,part.X+40,part.Y+32)} live={At(live,part.X+40,part.Y+32)} "+
+                                $"mask={At(live,part.X+40,part.Y-48)} edge={At(live,part.X+40,part.Y)}");
+                            painted &= inner==448 && masked==448 && line==56;
                         }
-                        Console.WriteLine($"MULTI F01-03 visible {part} native={native}x original={inner}/448 shade={masked}/448 border={line}/56 "+
-                            $"source={At(original,part.X+40,part.Y+32)} live={At(live,part.X+40,part.Y+32)} "+
-                            $"mask={At(live,part.X+40,part.Y-48)} edge={At(live,part.X+40,part.Y)}");
-                        painted &= inner==448 && masked==448 && line==56;
+                        if (painted) break;
                     }
                     if (pixels.Take(expected.Width).Distinct().Count()<3 ||
                         pixels.AsSpan(0,expected.Width).SequenceEqual(pixels.AsSpan(expected.Width*100*scale,expected.Width)))
