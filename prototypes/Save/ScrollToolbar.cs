@@ -15,6 +15,7 @@ internal static class ScrollToolbar
     // The private desktop launcher supplies deterministic frames without
     // asking the native capture backend for a desktop, cursor or wheel.
     internal static Func<CancellationToken,Task<SKBitmap?>>? SyntheticScrollFrame;
+    internal static Func<bool>? TestScrollPermission { get; set; }
 #endif
     // Recorder placement is deliberately separate. Its compact mode depends
     // on a null result and the recorder has a different inset and alignment.
@@ -234,6 +235,21 @@ internal static class ScrollToolbar
         using var capture = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, revoked);
         bool accepted = false, take = false, closed = false, previewRequested = false;
         bool reviewing = false, matched = true;
+        // screencapture may be authorized separately from the host. Only a
+        // positive preflight followed by denial establishes a revocation.
+        bool hadPermission=false;
+        bool LostPermission()
+        {
+            if (!OperatingSystem.IsMacOS() || cast!=null) return false;
+#if CLASSIC_NATIVE
+            bool allowed=TestScrollPermission?.Invoke() ?? MacPointer.CanReadScreen();
+#else
+            bool allowed=MacPointer.CanReadScreen();
+#endif
+            hadPermission |= allowed;
+            return hadPermission && !allowed;
+        }
+        const string permissionLost="屏幕录制权限已撤回";
         TaskCompletionSource? resumeAction = null;
         ScrollDriver? driver = null;
         int direction = 1, missed = 0;
@@ -328,7 +344,7 @@ internal static class ScrollToolbar
             UpdateAvailability(false);
             resumeAction?.TrySetResult();
         }
-        void KeepResult(string? detail = null)
+        void KeepResult(string? detail = null, string? reason = null)
         {
             if (reviewing || stop.IsCancellationRequested) return;
             reviewing = true;
@@ -350,7 +366,7 @@ internal static class ScrollToolbar
             UpdateAvailability(!previewRequested);
             ToolTip.SetTip(preview, "预览或保存当前长图，不再读取屏幕");
             bar.Title = "FlyPin · 长截图已停止";
-            Message((revoked.IsCancellationRequested ? "共享已结束" : "取帧已停止") +
+            Message((reason ?? (revoked.IsCancellationRequested ? "共享已结束" : "取帧已停止")) +
                 $" · 已保留 {session.Length} px，可保存或完成");
             if (!string.IsNullOrWhiteSpace(detail)) ToolTip.SetTip(status, Avalonia.Automation.AutomationProperties.GetHelpText(status) + "\n" + detail);
         }
@@ -417,6 +433,7 @@ internal static class ScrollToolbar
             while (!token.IsCancellationRequested)
             {
                 if (revoked.IsCancellationRequested) KeepResult();
+                if (!reviewing && LostPermission()) KeepResult(reason:permissionLost);
                 if (reviewing && !previewRequested)
                 {
                     // No polling or acquisition while reviewing the last good frame.
@@ -590,8 +607,10 @@ internal static class ScrollToolbar
                     timeout.CancelAfter(TimeSpan.FromSeconds(90));
                     if (bar.IsVisible && panels.OverlapsSelection || panels.PreviewOverlapsSelection) continue;
                     int version = panels.CoverageVersion;
+                    if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
                     using var frame = await read(timeout.Token);
                     capture.Token.ThrowIfCancellationRequested();
+                    if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
                     if (version != panels.CoverageVersion || Occluded()) { await Task.Delay(220,token); continue; }
                     if (frame == null)
                     {
@@ -648,6 +667,7 @@ internal static class ScrollToolbar
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     if (cast != null) KeepResult(ex.Message);
+                    else if (LostPermission()) KeepResult(ex.Message,permissionLost);
                     else
                     {
                         StopAuto(ex.Message);

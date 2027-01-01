@@ -20,7 +20,7 @@ public partial class SaveWindow
         string rid=Env("RID")??"", mode=Env("FLYPIN_SCROLL_AUTO_MAC")??"";
         if (!OperatingSystem.IsMacOS() || Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("RUNNER_OS")!="macOS" || Env("FLYPIN_CHECK_INCREMENT")!="scroll-auto-mac" ||
-            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left" or "covered" or "limited") ||
+            rid is not ("osx-arm64" or "osx-x64") || mode is not ("up" or "down" or "left" or "covered" or "limited" or "revoked") ||
             Root!=Path.Combine(Env("GITHUB_WORKSPACE")!,"artifacts","parity",rid,"scroll-auto-"+mode) ||
             app.MainWindow!=this || IsVisible || !workbench || tray!=null || canReactivate || capturing ||
             registered.Count!=0 || scrollController!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
@@ -38,7 +38,7 @@ public partial class SaveWindow
         var box=new PixelRect(center.X-120,center.Y-80,240,160);
         var manual=new PixelPoint(center.X+9,center.Y+7);
         bool horizontal=mode=="left";
-        int sign=mode=="down"?-1:1;
+        int sign=mode is "down" or "revoked"?-1:1;
         int autoSign=mode=="up"?1:-1;
         int limit=horizontal?7:5; // 4 or 2 movements, then exactly three unchanged frames.
         string Mark(string name)=>Path.Combine(Root,name);
@@ -160,6 +160,16 @@ public partial class SaveWindow
             MacPointer.ManualAutoProbeWheel(manual,horizontal,sign,GuardManual);
             await InkUndoCase.Until(()=>File.Exists(Mark("wheel-1")),"manual native wheel",token);
             await Task.Delay(200,token);
+            if (mode=="revoked")
+            {
+                Check(File.ReadAllText(Mark("wheel-1")).StartsWith($"{number} 0 -1 {manual.X} {manual.Y} 80 ",
+                    StringComparison.Ordinal),"F06-19 native AppKit source advanced by 20 px");
+                await CheckRevokedMac(app,seed,session,area,box,guard,Read,token);
+                File.WriteAllText(Mark("stop"),"");
+                await peer.WaitForExitAsync().WaitAsync(token);
+                Check(peer.ExitCode==0 && Directory.GetFiles(Root,"wheel-*").Length==1,"F06-19 no further wheel input");
+                return;
+            }
             MacPointer.LimitScrollForCheck=mode=="limited";
             var capture=ScrollToolbar.RunSession(session,area,box,area.Size,screen.Scaling,horizontal,null,null,token,Read,guard:guard);
             var bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
@@ -262,6 +272,92 @@ public partial class SaveWindow
                 $"NSApp={native.Length} view={view.Length} {string.Join(" / ",native.Take(5))} viewRows={string.Join(" / ",view.Take(3))}");
             if (File.Exists(Mark("paint.txt")))
                 Console.WriteLine($"::notice title=Mac F06-07 paint::{mode} {string.Join(" / ",File.ReadLines(Mark("paint.txt")).Take(5))}");
+        }
+    }
+
+    private async Task CheckRevokedMac(IClassicDesktopStyleApplicationLifetime app,SKBitmap seed,
+        ScrollSession session,PixelRect area,PixelRect box,ScrollVisibility guard,
+        Func<CancellationToken,Task<SKBitmap?>> read,CancellationToken token)
+    {
+        if (ScrollToolbar.TestScrollPermission!=null || !MacPointer.CanReadScreen())
+            throw new IOException("Expected real initial screen recording authorization");
+        int allowed=0,denied=0,reads=0;
+        using var first=seed.Copy(SKColorType.Bgra8888);
+        SKBitmap? second=null;
+        async Task<SKBitmap?> Live(CancellationToken ct)
+        {
+            if (++reads!=1 || denied!=0) throw new IOException("Unexpected additional frame acquisition");
+            var image=await read(ct) ?? throw new IOException("Missing native second frame");
+            second=image.Copy(SKColorType.Bgra8888);
+            return image;
+        }
+        // Observe actual authorization until the native second frame is
+        // stitched. Only the subsequent preflight result is simulated.
+        ScrollToolbar.TestScrollPermission=()=>{
+            if (session.Length==180 && second!=null) { denied++; return false; }
+            allowed++;
+            return MacPointer.CanReadScreen();
+        };
+        Window? bar=null;
+        try
+        {
+            var capture=ScrollToolbar.RunSession(session,area,box,area.Size,1,false,null,null,token,Live,guard:guard);
+            bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
+            var status=bar.GetVisualDescendants().OfType<TextBlock>().Single(c=>c.Name=="dimensions");
+            var auto=bar.GetVisualDescendants().OfType<CheckBox>().Single(c=>c.Name=="auto");
+            Button Find(string name)=>bar.GetVisualDescendants().OfType<Button>().Single(c=>c.Name==name);
+            var done=Find("done");
+            var restart=Find("restart");
+            var save=Find("saveLong");
+            await InkUndoCase.Until(()=>bar.Title=="FlyPin · 长截图已停止","No stopped long screenshot toolbar",token);
+            string? message=AutomationProperties.GetHelpText(status);
+            Check(allowed>0 && denied==1 && reads==1 && session.Position==20 && session.Length==180 &&
+                !auto.IsVisible && !auto.IsEnabled && !restart.IsEnabled && save.IsEffectivelyEnabled &&
+                done.IsEffectivelyEnabled && message=="屏幕录制权限已撤回 · 已保留 180 px，可保存或完成",
+                $"F06-19 simulated preflight denial after two native frames message={message} allowed={allowed} denied={denied}");
+            await Task.Delay(650,token);
+            Check(!capture.IsCompleted && reads==1 && denied==1 && MacPointer.CanReadScreen(),
+                "F06-19 no polling in review, real TCC authorization unchanged");
+            bar.Activate();
+            done.BringIntoView();
+            await Task.Delay(240,token);
+            var point=done.PointToScreen(new Point(done.Bounds.Width/2,done.Bounds.Height/2));
+            void Guard()
+            {
+                token.ThrowIfCancellationRequested();
+                if (!bar.IsVisible || !done.IsEffectivelyVisible || !done.IsEffectivelyEnabled ||
+                    MacPointer.CueNumber(bar)<=0 || MacPointer.ScrollWindowAt(point)!=MacPointer.CueNumber(bar) ||
+                    point!=done.PointToScreen(new Point(done.Bounds.Width/2,done.Bounds.Height/2)))
+                    throw new IOException("Done button lost native input ownership");
+            }
+            int clicks=0;
+            done.Click+=(_,_)=>clicks++;
+            MacPointer.InkMouse(5,point,Guard);
+            await InkUndoCase.Until(()=>MacPointer.InkCursor()==point && done.IsPointerOver,"Done hover missing",token);
+            MacPointer.InkMouse(1,point,Guard);
+            MacPointer.InkMouse(2,point,Guard);
+            using var result=await capture.WaitAsync(TimeSpan.FromSeconds(4),token) ?? throw new IOException("No retained image");
+            Check(clicks==1 && !bar.IsVisible && scrollController==null && reads==1 && denied==1 &&
+                result.Width==240 && result.Height==180 && second!=null,"F06-19 native Done returned 240x180 and released controller");
+            // Compare raw BGRA rows, independent of color-profile conversion.
+            // The second frame must match the full overlap and the new tail.
+            for (int y=0;y<180;y++)
+            {
+                var row=result.GetPixelSpan().Slice(y*result.RowBytes,240*4);
+                if (y<160 && !row.SequenceEqual(first.GetPixelSpan().Slice(y*first.RowBytes,240*4)) ||
+                    y>=20 && !row.SequenceEqual(second!.GetPixelSpan().Slice((y-20)*second.RowBytes,240*4)))
+                    throw new IOException("Unexpected retained pixels at row "+y);
+            }
+            using var png=result.Encode(SKEncodedImageFormat.Png,100);
+            File.WriteAllBytes(Path.Combine(Root,"retained.png"),png.ToArray());
+            Check(true,$"F06-19 native Done at {point}, 43200 pixels and 140 overlap rows exact");
+        }
+        finally
+        {
+            ScrollToolbar.TestScrollPermission=null;
+            if (bar?.IsVisible==true) bar.Close();
+            second?.Dispose();
+            Console.WriteLine($"::notice title=Mac F06-19 preflight::length={session.Length} allowed={allowed} simulatedDenied={denied} reads={reads}");
         }
     }
 }

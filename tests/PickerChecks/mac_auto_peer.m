@@ -49,7 +49,7 @@ int main(int argc,const char **argv) {
         if (argc!=1 || geteuid()==0 || ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] || ![env[@"FLYPIN_CHECK_INCREMENT"] isEqual:@"scroll-auto-mac"] ||
             ![@[@"osx-x64",@"osx-arm64"] containsObject:env[@"RID"]] ||
-            ![@[@"up",@"down",@"left",@"covered",@"limited"] containsObject:env[@"FLYPIN_SCROLL_AUTO_MAC"]]) return 2;
+            ![@[@"up",@"down",@"left",@"covered",@"limited",@"revoked"] containsObject:env[@"FLYPIN_SCROLL_AUTO_MAC"]]) return 2;
         sideways=[env[@"FLYPIN_SCROLL_AUTO_MAC"] isEqual:@"left"];
         root=[NSString stringWithFormat:@"%@/artifacts/parity/%@/scroll-auto-%@",env[@"GITHUB_WORKSPACE"],
             env[@"RID"],env[@"FLYPIN_SCROLL_AUTO_MAC"]];

@@ -9,6 +9,7 @@ internal static partial class MacPointer
 {
     private const string Kit="/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit";
     [DllImport(CG)] private static extern byte CGPreflightScreenCaptureAccess();
+    internal static bool CanReadScreen() => CGPreflightScreenCaptureAccess()!=0;
     [DllImport(CG)] private static extern byte CGRequestScreenCaptureAccess();
     [DllImport(CG)] private static extern nint CGImageRetain(nint image);
     [DllImport(CG)] private static extern void CGImageRelease(nint image);

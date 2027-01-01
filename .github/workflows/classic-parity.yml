@@ -962,6 +962,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { runner: macos-15, rid: osx-arm64 }
           - { runner: macos-15-intel, rid: osx-x64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 7
@@ -972,7 +973,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Route automatic scroll to a local AppKit document
+      - name: Retain a stitched AppKit document when capture access is lost
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RID: ${{ matrix.rid }}
@@ -984,11 +985,11 @@ jobs:
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
           xcrun clang -fobjc-arc -O2 -framework AppKit -framework CoreGraphics tests/PickerChecks/mac_auto_peer.m -o "$RUNNER_TEMP/auto-peer"
           failed=0
-          for mode in up down; do
+          for mode in revoked; do
             out="$PWD/artifacts/parity/$RID/scroll-auto-$mode"
             if ! FLYPIN_SCROLL_AUTO_MAC="$mode" dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll "$out"; then failed=1; fi
             if [[ -f "$out/error.txt" ]]; then echo "::error::$mode $(head -c 590 "$out/error.txt" | tr '\n' ' ')"; fi
-            if [[ -f "$out/checks.txt" ]]; then echo "::notice title=Mac F06-07::$mode $(tr '\n' ' ' < "$out/checks.txt")"; fi
+            if [[ -f "$out/checks.txt" ]]; then echo "::notice title=Mac F06-19::$mode $(tr '\n' ' ' < "$out/checks.txt")"; fi
             grep -q '^PASS$' "$out/checks.txt" || failed=1
           done
           exit "$failed"
