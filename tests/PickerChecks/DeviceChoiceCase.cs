@@ -15,7 +15,8 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     // Stop at the result of the real options dialog. Both enumerators are
-    // in-memory, no capture/recorder, device helper or repair job is started.
+    // in-memory except scan-failed, which probes a nonexistent helper path.
+    // No capture/recorder, device helper or repair job is started.
     internal async Task CheckDeviceChoice(IClassicDesktopStyleApplicationLifetime app)
     {
         if (app.MainWindow!=this || registered.Count!=0 || tray!=null || canReactivate || IsVisible ||
@@ -24,7 +25,7 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
-        if (list.Except(all).Any() || list.Distinct().Count()!=list.Length)
+        if (list.Except(all).Any(s=>s!="scan-failed" || !OperatingSystem.IsWindows()) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
         Task Wait(Func<bool> ready,string stage)=>InkUndoCase.Until(ready,stage,stop.Token);
@@ -56,6 +57,8 @@ public partial class SaveWindow
             {
                 videoReads++;
                 if (route=="pending") return delayed.Task;
+                if (route=="scan-failed" && videoFailed)
+                    return CameraDevices.WindowsList(Path.Combine(Root,"missing-"+Guid.NewGuid().ToString("N"),"ffmpeg.exe"));
                 return videoFailed ? Task.FromException<Dictionary<string,string>>(new IOException(videoRetry))
                     : Task.FromResult(new Dictionary<string,string>(cameras));
             }
@@ -121,6 +124,30 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "scan-failed":
+                    {
+                        ProfileTestDesktop.Require();
+                        await LoadVideo();
+                        corner.SelectedIndex=2;
+                        videoFailed=true;
+                        Click("refreshDevices");
+                        await Wait(()=>refresh.IsEnabled,"camera failure returned");
+                        Check(options.Camera=="cam-b" && camera.SelectedIndex==2 && corner.IsEnabled &&
+                            options.Corner==2 && notice.Text!.Contains("摄像头列表读取失败") && !notice.Text.Contains("已断开"),
+                            $"F09-08 Windows scan failure keeps the selected duplicate and corner, notice={notice.Text}");
+                        Click("start");
+                        await Wait(()=>videoReads==3 && start.IsEffectivelyEnabled,"camera preflight failed");
+                        Check(options.IsVisible && !modal.IsCompleted && options.Camera=="cam-b" &&
+                            notice.Text!.Contains("摄像头列表读取失败"),"F09-08 failed camera preflight rejects silent fallback");
+                        videoFailed=false;
+                        cameras.Remove("cam-b");
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && options.Camera==null && notice.Text!.Contains("摄像头已断开"),
+                            "F09-08 confirmed removal blocks recording even with a same-name device");
+                        Click("cancel");
+                        if (await modal.WaitAsync(stop.Token)) throw new IOException("Camera failure cancellation accepted");
+                        break;
+                    }
                     case "menu":
                     {
                         speaker.IsChecked=mic.IsChecked=true;

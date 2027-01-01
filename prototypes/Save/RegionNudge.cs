@@ -38,9 +38,15 @@ internal sealed partial class RegionPicker
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return false; }
     }
 
-    private static PixelPoint NudgePoint(PixelPoint p, PixelSize bounds, Key key) =>
-        new(Math.Clamp(p.X+(key == Key.A ? -1 : key == Key.D ? 1 : 0),0,bounds.Width-1),
+    private static PixelPoint NudgePoint(PixelPoint p, PixelSize bounds, Key key, PixelRect[]? monitors = null)
+    {
+        var next = new PixelPoint(Math.Clamp(p.X+(key == Key.A ? -1 : key == Key.D ? 1 : 0),0,bounds.Width-1),
             Math.Clamp(p.Y+(key == Key.W ? -1 : key == Key.S ? 1 : 0),0,bounds.Height-1));
+        // A combined frame can contain gaps between staggered monitors. Do
+        // not sample a black filler pixel if the OS clamps the real pointer.
+        if (monitors is { Length: > 0 } && !monitors.Any(m => DesktopCapture.HasPixel(m,next))) return p;
+        return next;
+    }
 
     private void NudgeCursor(Key key)
     {
@@ -55,7 +61,9 @@ internal sealed partial class RegionPicker
             OperatingSystem.IsMacOS() && physical.Value.Size != selectionSize;
         var size = local ? selectionSize : physical!.Value.Size;
         var point = SamplePoint(area, size);
-        var next = NudgePoint(point,size,key);
+        var next = NudgePoint(point,size,key,!local && combinedDisplay && size==selectionSize &&
+            !OperatingSystem.IsMacOS() ? monitorAreas : null);
+        if (combinedDisplay && !local && next==point) return;
         bool warped = !local && MovePointer(physical!.Value.Position + next);
         if (!warped) virtualFrom ??= cursor;
         else virtualFrom = null;

@@ -24,7 +24,7 @@ public partial class SaveWindow
             !RecordingToolbar.Available || RecordingToolbar.EndPatternEncoder!=null ||
             RecordingToolbar.RefusePatternResume!=null || RecordingToolbar.DropPatternInput!=null)
             throw new IOException("Isolated Windows diagnostics pattern worker required");
-        string[] all=["resume","edit","quick","ambiguous","cancel","preserve"];
+        string[] all=["resume","edit","quick","ambiguous","cancel","preserve","anchor-resume","anchor-edit"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_ENCODER_EXIT_WIN")?.Split(',') ?? all;
         if (cases.Except(all).Any() || cases.Distinct().Count()!=cases.Length)
             throw new ArgumentException("Unexpected encoder exit route");
@@ -32,7 +32,7 @@ public partial class SaveWindow
         {
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var token=limit.Token;
-            bool quick=route is "quick" or "cancel" or "preserve",preseal=route is "edit" or "ambiguous";
+            bool quick=route is "quick" or "cancel" or "preserve",preseal=route is "edit" or "ambiguous" or "anchor-edit";
             string tag="F09-15 encoder exit "+route;
             string target=Directory.CreateDirectory(Path.Combine(Root,"encoder-"+route)).FullName;
             string movie=Path.Combine(target,"recovered.mp4");
@@ -162,10 +162,40 @@ public partial class SaveWindow
                     paused.Length==(preseal?2:1) && Count(rebuilt)>=6 && original.Length>0 &&
                     protectedClip.Length>0 && Preserved() && !File.Exists(movie),
                     $"{tag} paused in place, {Count(rebuilt)} recovered frames, original {original.Length} bytes retained");
+                if (route is "anchor-resume" or "anchor-edit")
+                {
+                    // A changed crop after recovery must not start the next
+                    // encoder or destroy the only route back to the editor.
+                    int rejected=0;
+                    RecordingToolbar.PatternLayoutRace=stage=>{
+                        if (stage!="resume-anchor") return;
+                        rejected++;
+                        var display=new PixelRect(0,0,1280,720);
+                        var crop=new PixelRect(40,40,320,160);
+                        var moved=new PixelRect(41,40,320,160);
+                        var anchor=new ReviewAnchor(display,display.Size,crop,ReviewAnchor.CurrentBackend);
+                        ResolveRecordingRegion(anchor,[display],display,display.Size,crop,moved,null);
+                    };
+                    Press(Find("继续")!);
+                    await Wait(()=>Status()=="原窗口已变化 · 恢复后点继续，或停止并剪辑" &&
+                        Find("继续")!=null && Find("停止并剪辑")!=null,"anchor refused");
+                    RecordingToolbar.PatternLayoutRace=null;
+                    await Task.Delay(270,token);
+                    Check(rejected==1 && Bar()==bar && Editor()==null && Find("暂停")==null && Preserved() &&
+                        Directory.GetFiles(session,"*.part.mkv").SequenceEqual([part]) &&
+                        Clips().SequenceEqual(paused) && !File.Exists(movie),
+                        tag+" changed bound crop refused, same controls, no new capture or writes");
+                }
                 if (!preseal)
                 {
                     Press(Find("继续")!);
                     await Wait(Live,"resume same session");
+                    if (route=="anchor-resume")
+                    {
+                        var messages=bar.GetVisualDescendants().OfType<TextBlock>().Select(t=>t.Text).ToArray();
+                        Check(messages.Contains("按 Esc 返回操作桌面") && !messages.Any(s=>s?.Contains("重新框选")==true),
+                            tag+" controller restored the normal hint after a confirmed restart");
+                    }
                     await Task.Delay(1200,token);
                     Check(Bar()==bar && Find("暂停")!=null && Find("关闭麦克风")!=null && Preserved() &&
                         Directory.GetFiles(session,"pending-000001-*.part.mkv").Length==1,

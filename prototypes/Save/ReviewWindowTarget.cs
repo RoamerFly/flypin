@@ -110,6 +110,15 @@ internal sealed partial class SnapTargets
 
 internal sealed partial class ReviewCapture
 {
+    // The same pixel extent can outlive a rotated, disconnected or rescaled
+    // display. A fixed retake must not attach new pixels to the old baseline.
+    internal static void RequireOriginalLayout((string?,PixelRect,double,bool,int)[] original,
+        (string?,PixelRect,double,bool,int)[] current)
+    {
+        if (original.Length == 0 || !original.SequenceEqual(current))
+            throw new ReviewAnchor.LayoutChangedException();
+    }
+
     internal async Task CheckWindow(PixelRect[] displays, bool after, CancellationToken token)
     {
         if (Fixed is not { ActiveWindow: { } target } anchor) return;

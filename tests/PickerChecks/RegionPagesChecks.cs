@@ -11,8 +11,9 @@ namespace FlyPin.Desktop;
 internal sealed partial class RegionPicker
 {
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (args is ["--display-boundaries"]) return CheckDisplayBoundaries();
         var temp = Directory.CreateTempSubdirectory("FlyPin-HistoryPages-");
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
@@ -28,6 +29,52 @@ internal sealed partial class RegionPicker
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally { temp.Delete(true); }
+    }
+
+    // No application startup, desktop change, capture, or pointer warp.
+    private static int CheckDisplayBoundaries()
+    {
+        PixelRect left=new(-1280,200,1280,720), right=new(0,0,1920,1080);
+        if (DesktopCapture.HasPixel(left,new(0,200)) || !DesktopCapture.HasPixel(right,new(0,200)) ||
+            !DesktopCapture.HasPixel(left,new(-1,919)) || DesktopCapture.HasPixel(left,new(-1,920)))
+            throw new IOException("Ambiguous pixel ownership at a negative-origin monitor boundary");
+        PixelRect[] areas=[left.WithX(0), right.WithX(1280)];
+        PixelSize size=new(3200,1080);
+        void Step(int x,int y,Key key,int expectedX,int expectedY)
+        {
+            var actual=NudgePoint(new(x,y),size,key,areas);
+            if (actual!=new PixelPoint(expectedX,expectedY))
+                throw new IOException($"Unexpected {key} from {x},{y}: {actual}");
+        }
+        Step(1280,199,Key.A,1280,199);
+        Step(1280,920,Key.A,1280,920);
+        Step(980,200,Key.W,980,200);
+        Step(800,919,Key.S,800,919);
+        Step(1280,200,Key.A,1279,200);
+        Step(1279,919,Key.D,1280,919);
+        (string?,PixelRect,double,bool,int)[] original=[("left",left,1.25,false,0),("main",right,2,true,0)];
+        ReviewCapture.RequireOriginalLayout(original,[..original]);
+        void Reject(params (string?,PixelRect,double,bool,int)[] changed)
+        {
+            try { ReviewCapture.RequireOriginalLayout(original,changed); }
+            catch (ReviewAnchor.LayoutChangedException) { return; }
+            throw new IOException("Stale desktop layout accepted");
+        }
+        Reject(original[1]);
+        Reject(("new",left,1.25,false,0),original[1]);
+        Reject(("left",left,1.5,false,0),original[1]);
+        Reject(original[0],("main",right,2,true,2));
+        Reject(("left",left.WithY(210),1.25,false,0),original[1]);
+        // 125% to 200%, image width 200 -> 227, glow inset 12 -> 20.
+        // Reverse drag and an odd image width cover both rounding directions.
+        if (PinWindow.MixedDpiOffset(224,267,12,20,-1)!=-35 ||
+            PinWindow.MixedDpiOffset(224,267,12,20,1)!=-8 ||
+            PinWindow.MixedDpiOffset(224,267,12,20,0)!=-21 ||
+            PinWindow.MixedDpiOffset(267,224,20,12,-1)!=35 ||
+            PinWindow.MixedDpiOffset(227,200,0,0,0)!=13)
+            throw new IOException("Cross-DPI grip moved the opposite image edge");
+        Console.WriteLine("PASS negative-origin pixel ownership, steps at 4 gaps and 2 seams; stable retake and 5 changed layouts; 5 DPI grip offsets");
+        return 0;
     }
 
     private static async Task VerifyPages(CancellationToken token)

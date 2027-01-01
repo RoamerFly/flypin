@@ -173,6 +173,8 @@ internal static class CameraDevices
 
     internal static async Task<Dictionary<string, string>> WindowsList(string encoder, CancellationToken token = default)
     {
+        const string failed = "摄像头列表读取失败，请刷新设备后重试。";
+        token.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(encoder)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true,
@@ -182,19 +184,24 @@ internal static class CameraDevices
         try
         {
             using var process = Process.Start(info);
-            if (process == null) return [];
+            if (process == null) throw new IOException(failed);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(5000);
             try
             {
                 var read = process.StandardError.ReadToEndAsync(deadline.Token);
                 await process.WaitForExitAsync(deadline.Token);
-                return ParseDevices(await read);
+                // DirectShow enumeration normally exits nonzero for the
+                // dummy input. A missing report is not an empty device list.
+                string report = await read;
+                if (string.IsNullOrWhiteSpace(report)) throw new IOException(failed);
+                return ParseDevices(report);
             }
             finally { if (!process.HasExited) process.Kill(); }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
-        { return []; }
+        { throw new IOException(failed, e); }
     }
 
     internal static async Task<Dictionary<string, string>> MacList(string helper)

@@ -137,9 +137,14 @@ internal static partial class DesktopCapture
         }
         areas = areas.Distinct().OrderBy(s=>s.X).ThenBy(s=>s.Y).ToArray();
         pointer = cursor;
-        int current = Array.FindIndex(areas, a => a.Contains(cursor ?? primary.Bounds.Position));
+        int current = Array.FindIndex(areas, a => HasPixel(a,cursor ?? primary.Bounds.Position));
         return (areas, Math.Max(0,current));
     }
+
+    // PixelRect.Contains includes the bottom and right edges, but those pixels
+    // belong to the next monitor or to a gap outside this display.
+    internal static bool HasPixel(PixelRect bounds, PixelPoint point) =>
+        point.X >= bounds.X && point.X < bounds.Right && point.Y >= bounds.Y && point.Y < bounds.Bottom;
 
     internal static PixelRect Combined(PixelRect[] displays)
     {

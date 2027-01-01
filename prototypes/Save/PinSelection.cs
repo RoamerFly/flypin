@@ -30,7 +30,16 @@ internal sealed partial class PinWindow
     internal PortalPinOrigin? SelectionOrigin { private get; init; }
     private (double Zoom, double Opacity)? originalView;
     private sealed record ResizeGrip(IPointer Pointer, PixelPoint Down, PixelPoint Origin,
-        double Width, double Height, int X, int Y, double PhysicalZoom);
+        double Width, double Height, int X, int Y, double PhysicalZoom,
+        PixelSize InitialPixels, double InitialScale, int InitialInset);
+
+    // The Win32 reference anchors the image, not its translucent surround.
+    // A DPI change during the drag changes both DIP units and the glow width.
+    internal static int MixedDpiOffset(int before,int after,int oldInset,int newInset,int direction)
+    {
+        int difference = (before-2*oldInset) - (after-2*newInset);
+        return oldInset-newInset + difference*(1-direction)/2;
+    }
     private ResizeGrip? resizing;
     private StandardCursorType? lastGrip;
 
@@ -149,12 +158,15 @@ internal sealed partial class PinWindow
             if ((e.ClickCount == 2 || edge == default) && TryWindowMove(e)) return;
             // 1.0.1 starts each resize at the actual client width. The last
             // requested zoom can differ by a fraction of a pixel after layout.
-            int pixels = Math.Max(1,(int)Math.Round(ClientSize.Width * RenderScaling) - 2 * InsetPixels(RenderScaling));
+            var initial = new PixelSize((int)Math.Round(ClientSize.Width * RenderScaling),
+                (int)Math.Round(ClientSize.Height * RenderScaling));
+            int inset = InsetPixels(RenderScaling);
+            int pixels = Math.Max(1,initial.Width - 2 * inset);
             EndGrip();
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && e.Pointer.Type == PointerType.Mouse)
                 pointer = new DesktopCapture.X11GripPointer();
             resizing = new(e.Pointer, GripPosition(at), Position, Width, Height, edge.X, edge.Y,
-                pixels / (double)SnapshotSize.Width);
+                pixels / (double)SnapshotSize.Width, initial, RenderScaling, inset);
             e.Pointer.Capture(view);
             e.Handled = true;
         };
@@ -195,7 +207,16 @@ internal sealed partial class PinWindow
             // 1.0.1 anchors the opposite edge and uses integer division to
             // centre the other axis. An odd pixel stays on the trailing side.
             int Offset(double diff, int sign) => (int)Math.Round(diff * MacPointer.DesktopScale(RenderScaling)) * (1 - sign) / 2;
-            if (!DesktopCapture.UsesPortal)
+            if (OperatingSystem.IsWindows() && grip.InitialScale!=RenderScaling)
+            {
+                int inset=InsetPixels(RenderScaling);
+                Position = new PixelPoint(
+                    grip.Origin.X + MixedDpiOffset(grip.InitialPixels.Width,(int)Math.Round(Width*RenderScaling),
+                        grip.InitialInset,inset,grip.X),
+                    grip.Origin.Y + MixedDpiOffset(grip.InitialPixels.Height,(int)Math.Round(Height*RenderScaling),
+                        grip.InitialInset,inset,grip.Y));
+            }
+            else if (!DesktopCapture.UsesPortal)
                 Position = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));
             e.Handled = true;

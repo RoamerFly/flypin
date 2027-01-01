@@ -743,6 +743,17 @@ public partial class SaveWindow : Window
                 if (!await DelayedCapture.Wait(request.Plan.Seconds, selection.Token) || closed) return;
             }
             var (displays, current) = DesktopCapture.Displays(Screens,out var pointer);
+            var fixedLayout = review?.Fixed != null && !DesktopCapture.UsesPortal &&
+                (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+                ? RecordingControlsWin.LayoutOf(this) : null;
+            void VerifyRetakeLayout()
+            {
+                if (fixedLayout == null) return;
+                ReviewCapture.RequireOriginalLayout(fixedLayout,RecordingControlsWin.LayoutOf(this));
+                // On X11 RandR can change before Avalonia refreshes Screens.
+                if (OperatingSystem.IsLinux() && !DesktopCapture.Displays(Screens,false).Areas.SequenceEqual(displays))
+                    throw new ReviewAnchor.LayoutChangedException();
+            }
             var plan = request?.Plan is { Placement: > 0 } custom ? custom : null;
             var sourceArea = plan?.Source(displays,current,ReviewAnchor.CurrentBackend);
             bool multiple = displays.Length > 1 && fixture == null && select == null;
@@ -770,6 +781,7 @@ public partial class SaveWindow : Window
                     requestWheel: !record && !shade && horizontal.HasValue && allowSharedWheel, scroll: !record && horizontal.HasValue) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
                 if (review != null) await review.CheckWindow(displays, false, timeout.Token);
+                VerifyRetakeLayout();
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;
                 WindowCast.StillGrant? frozenCursor = null;
@@ -780,8 +792,9 @@ public partial class SaveWindow : Window
                 using var frame = still ? await WindowCast.CaptureStill(timeout.Token, value => frozenCursor = value)
                     : cast == null ? await CaptureFrame(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);
-                if (review != null) await review.CheckWindow(displays, true, timeout.Token);
                 if (frame == null || closed || selection.IsCancellationRequested) return;
+                VerifyRetakeLayout();
+                if (review != null) await review.CheckWindow(displays, true, timeout.Token);
                 using var picker = CancellationTokenSource.CreateLinkedTokenSource(selection.Token, cast?.Revoked ?? default);
                 int? change = null;
                 var size = new PixelSize(frame.Width, frame.Height);
@@ -837,6 +850,8 @@ public partial class SaveWindow : Window
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");
+                if (region != null && fixedLayout != null)
+                    ReviewCapture.RequireOriginalLayout(fixedLayout,RecordingControlsWin.LayoutOf(this));
                 if ((change != null || region != null) && !DesktopCapture.UsesPortal &&
                     !DesktopCapture.Displays(Screens).Areas.SequenceEqual(displays))
                     throw new IOException("显示器布局已变化，请重新截图。");

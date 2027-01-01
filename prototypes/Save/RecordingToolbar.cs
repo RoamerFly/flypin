@@ -310,6 +310,7 @@ internal static class RecordingToolbar
         if (cast == null || placement.HasValue) bar.Position = position;
         if (windowsControls != null) windowsControls.MoveBy(bar,grip);
         else ScrollToolbar.EnableMove(bar,grip);
+        string? boundWarning = null;
         void Hint(string message)
         {
             tips.Text = message;
@@ -623,14 +624,16 @@ internal static class RecordingToolbar
 
         async Task<bool> RecheckBound()
         {
-            if (!bound) return true;
             try
             {
+#if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
+                if (windowsPattern && encoderLost) PatternLayoutRace?.Invoke("resume-anchor");
+#endif
+                if (!bound) return true;
                 await ResolveBoundRegion(region);
                 return !completed.Task.IsCompleted;
             }
-            catch (IOException error) when (!OperatingSystem.IsWindows() && fastPath == null &&
-                !recording && clock.SealedCount > 0)
+            catch (IOException error) when (fastPath == null && !recording && clock.SealedCount > 0)
             {
                 // Keep the worker, sealed clips and confirmed crop. Retrying
                 // must not record another window that moved into this area.
@@ -645,7 +648,8 @@ internal static class RecordingToolbar
                 }
                 toggle.Content = "继续";
                 status.Text = "原窗口已变化 · 恢复后点继续，或停止并剪辑";
-                Hint(error.Message);
+                boundWarning = error.Message;
+                Hint(boundWarning);
                 return false;
             }
         }
@@ -908,6 +912,10 @@ internal static class RecordingToolbar
                 pausedForInput = encoderLost = false;
                 if (!lossPending) { micLost = outputLost = false; UpdateAudio(); }
             }
+            // Clear a stale reselect warning only after the worker accepted
+            // the new segment. Keep any more recent, unrelated notice.
+            if (boundWarning != null && tips.Text == boundWarning) SetMode();
+            boundWarning = null;
             clock.Start();
             recording = true;
             layoutInterrupted |= layoutLost;
