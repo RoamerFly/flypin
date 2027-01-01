@@ -1074,7 +1074,12 @@ internal static class RecordingToolbar
             if (compact && OperatingSystem.IsWindows() && !windowsPattern && pauseKey!=null)
                 windowsControls?.RevealProtected(bar);
             if (source != 0 || camera != null)
+            {
+                // A cancelled warm-up can report loss without ever reaching
+                // Pause. Only failures of this new attempt should stop it.
+                lossPending = false;
                 Volatile.Write(ref mediaSegment,new object());
+            }
             startingSegment = true;
             string reply;
             string startCommand = feed == null ? "start" : camera != null ? "start-camera" :
