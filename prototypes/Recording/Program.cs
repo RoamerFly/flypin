@@ -431,6 +431,29 @@ try
             }
             else Add("-i", FormattableString.Invariant($"{display}+{left},{top}"));
             int nextInput = 1;
+            // Reopen only the explicitly selected camera on each desktop take.
+            // Warm it before the audio backend starts accumulating samples. A failed or slow
+            // camera must still allow the shared desktop to record.
+            if (!mac && device != null)
+            {
+                camera = new CameraInput(device);
+                await camera.WarmUp();
+                // The portal grant can end while the camera opens. Keep the
+                // current session and its sealed clips until the owner commits.
+                if (confirmCamera)
+                {
+                    Console.WriteLine("CAMERA_READY");
+                    var decision = await Console.In.ReadLineAsync();
+                    if (decision == "cancel")
+                    {
+                        await camera.DisposeAsync();
+                        camera = null;
+                        Console.WriteLine("CAMERA_CANCELLED");
+                        continue;
+                    }
+                    if (decision != "commit") return 2;
+                }
+            }
 #if WINDOWS_AUDIO
             if (windows && audio)
             {
@@ -487,29 +510,6 @@ try
                 "(PTS-N/SR/TB-ld(0))*min(1,NB_SAMPLES/SR/30)))'," +
                 "aresample=48000:async=48:min_comp=0:flags=res:min_hard_comp=1000000:comp_duration=4," +
                 "asetpts=N/SR/TB";
-            // Reopen only the explicitly selected camera on each Linux take.
-            // Warm it before Pulse starts accumulating samples. A failed or slow
-            // camera must still allow the shared desktop to record.
-            if (OperatingSystem.IsLinux() && device != null)
-            {
-                camera = new CameraInput(device);
-                await camera.WarmUp();
-                // The portal grant can end while the camera opens. Keep the
-                // current session and its sealed clips until the owner commits.
-                if (confirmCamera)
-                {
-                    Console.WriteLine("CAMERA_READY");
-                    var decision = await Console.In.ReadLineAsync();
-                    if (decision == "cancel")
-                    {
-                        await camera.DisposeAsync();
-                        camera = null;
-                        Console.WriteLine("CAMERA_CANCELLED");
-                        continue;
-                    }
-                    if (decision != "commit") return 2;
-                }
-            }
             // A cancelled retry must not consume the previous cut's PCM tail.
             var priorOutput = pulseRemainder;
             var priorMic = microphoneRemainder;
