@@ -38,7 +38,9 @@ def launch(products, version):
                 "-c","Release","--self-contained","true","-p:NuGetAudit=false","--artifacts-path",
                 root/"build","-o",root/"probe"],check=True,timeout=180)
         failed = []
-        for seat in ("x11","wayland"):
+        seats = sys.argv[3:] or ["x11","wayland","missing"]
+        assert set(seats) <= {"x11","wayland","missing"}
+        for seat in seats:
             folder = root/seat
             folder.mkdir(mode=0o700)
             (folder/"runtime").mkdir(mode=0o700)
@@ -49,7 +51,7 @@ def launch(products, version):
                    "--reuid",str(os.getuid()),"--regid",str(os.getgid()),"--clear-groups","--no-new-privs",
                    "/usr/bin/env","-i","PATH=/usr/bin:/bin","LANG=C.UTF-8","GITHUB_ACTIONS=true",
                    "RUNNER_ENVIRONMENT=github-hosted","HOME="+str(folder/"home"),"XDG_RUNTIME_DIR="+str(folder/"runtime"),
-                   "LD_LIBRARY_PATH="+str(Path(sys.prefix)/"lib"),"XDG_SESSION_TYPE="+seat,
+                   "LD_LIBRARY_PATH="+str(Path(sys.prefix)/"lib"),"XDG_SESSION_TYPE="+("wayland" if seat=="wayland" else "x11"),
                    "xvfb-run","-a","-s","-screen 0 1440x900x24 -dpi 96 -noreset -nolisten tcp","dbus-run-session","--",
                    sys.executable,"-Bu",Path(__file__).resolve(),"--seat",seat,namespace(),str(os.getuid()),
                    archive,output,doc["commit"],entry["sha256"]]
@@ -218,7 +220,10 @@ def run(seat, outer, uid, archive, output, commit, sha):
         with net.socket(family,net.SOCK_DGRAM) as probe:
             # UDP connect checks route selection without sending any packet.
             code=probe.connect_ex((address,9))
-            assert code in (errno.ENETUNREACH,errno.EHOSTUNREACH), (address,code)
+            print("route check",address,errno.errorcode.get(code,code))
+            assert code in (errno.ENETUNREACH,errno.EHOSTUNREACH) or (
+                family==net.AF_INET6 and code==errno.EADDRNOTAVAIL and
+                not Path("/proc/net/if_inet6").read_text().strip()), (address,code)
     base=Path.cwd()/"中文 空格便携版"
     base.mkdir()
     sp.run(["tar","--no-same-owner","-xzf",archive,"-C",base],check=True)
@@ -231,7 +236,10 @@ def run(seat, outer, uid, archive, output, commit, sha):
     report=dict(seat=seat,commit=commit,archive=sha,uid=int(uid),hostNamespace=outer,namespace=namespace(),links=links,flags=flags,routes=routes)
     result=Path(output)/(seat+".json")
     log=Path.cwd()/"weston.log"
-    if seat=="wayland":
+    if seat=="missing":
+        from linux_missing_encoder import check
+        report["missing"]=check(app,env,running)
+    elif seat=="wayland":
         socket="flypin-private"
         with log.open("wb") as trace, running(["weston","--backend=x11-backend.so","--renderer=pixman",
               "--width=1280","--height=800","--no-config","--socket="+socket,"--idle-time=0"],
