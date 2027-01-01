@@ -11,7 +11,8 @@ internal sealed class CameraInput : IAsyncDisposable
 #if FLYPIN_DIAGNOSTICS
     private static int interruptedFixture;
 #endif
-    private const int Bytes = 320 * 240 * 4;
+    private readonly int Bytes;
+    private readonly PictureInPicture pip;
     private readonly CancellationTokenSource stop = new();
     private readonly Socket? listener;
     private readonly NamedPipeServerStream? pipe;
@@ -59,8 +60,10 @@ internal sealed class CameraInput : IAsyncDisposable
 
     internal string Input => pipe == null ? "unix:" + path : path;
 
-    internal CameraInput(string device)
+    internal CameraInput(string device, PictureInPicture pip)
     {
+        this.pip = pip;
+        Bytes = checked(pip.Width * pip.Height * 4);
         if (OperatingSystem.IsWindows())
         {
             string name = "FlyPin-Camera-" + Guid.NewGuid().ToString("N");
@@ -113,6 +116,12 @@ internal sealed class CameraInput : IAsyncDisposable
                         Interlocked.Exchange(ref interruptedFixture, 1) == 0)
                         foreach (var arg in new[] { "-t", "1.25" }) info.ArgumentList.Add(arg);
                 }
+                pattern = Environment.GetEnvironmentVariable("FLYPIN_TEST_CAMERA_SHAPE") switch
+                {
+                    "wide" => "color=red:size=640x360:rate=12",
+                    "tall" => "color=red:size=360x640:rate=12",
+                    _ => pattern
+                };
                 foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", pattern })
                     info.ArgumentList.Add(arg);
             }
@@ -123,7 +132,9 @@ internal sealed class CameraInput : IAsyncDisposable
                 macHelper = true;
                 info = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "FlyPin.Camera")) {
                     RedirectStandardInput = true, RedirectStandardOutput = true,
-                    UseShellExecute = false, ArgumentList = { device }
+                    UseShellExecute = false, ArgumentList = { device,
+                        FormattableString.Invariant($"{pip.Width}"), FormattableString.Invariant($"{pip.Height}"),
+                        FormattableString.Invariant($"{pip.Corner}") }
                 };
             }
             else if (OperatingSystem.IsWindows())
@@ -139,8 +150,7 @@ internal sealed class CameraInput : IAsyncDisposable
                 foreach (var arg in new[] { "-f", "v4l2", "-i", device }) info.ArgumentList.Add(arg);
             }
             if (!OperatingSystem.IsMacOS())
-                foreach (var arg in new[] { "-vf", "fps=12,scale=320:240:force_original_aspect_ratio=decrease," +
-                "format=rgba,pad=320:240:(ow-iw)/2:(oh-ih)/2:color=black@0",
+                foreach (var arg in new[] { "-vf", "fps=12," + pip.CameraFilter(),
                 "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1" })
                 info.ArgumentList.Add(arg);
             token.ThrowIfCancellationRequested();

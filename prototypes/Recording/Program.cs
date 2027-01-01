@@ -134,6 +134,7 @@ if (args.Length >= 4 && args[^2] == "--pip")
     if (!hasCamera || !int.TryParse(args[^1], out corner) || corner is < 0 or > 3) return 2;
     args = args[..^2];
 }
+var pip = PictureInPicture.Fit(width,height,corner);
 string size = FormattableString.Invariant($"{width}x{height}");
 bool mix = args.Length == 3 && args[2] == "--mix";
 bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
@@ -439,7 +440,7 @@ try
             // camera must still allow the shared desktop to record.
             if (!mac && device != null)
             {
-                camera = new CameraInput(device);
+                camera = new CameraInput(device,pip);
                 await camera.WarmUp();
                 // The portal grant can end while the camera opens. Keep the
                 // current session and its sealed clips until the owner commits.
@@ -589,12 +590,12 @@ try
                 else
 #endif
                 {
-                    camera ??= new CameraInput(device!);
+                    camera ??= new CameraInput(device!,pip);
                     if (mac) await camera.WarmUp();
                     Add("-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba",
-                        "-video_size", "320x240", "-framerate", RecordingExport.Fps.ToString(), "-i", camera.Input);
+                        "-video_size", pip.Size, "-framerate", RecordingExport.Fps.ToString(), "-i", camera.Input);
                 }
-                Add("-filter_complex", PictureInPicture.Compose(nextInput, width, height, corner, timeline, pad),
+                Add("-filter_complex", pip.Compose(nextInput,timeline,pad,camera != null),
                     "-map", "[composite]");
             }
             else Add("-map", "0:v:0", "-vf", timeline + "," + pad);

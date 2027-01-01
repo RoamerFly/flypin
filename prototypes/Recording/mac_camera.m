@@ -1,6 +1,9 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreImage/CoreImage.h>
 #include <Availability.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 static NSString *key(NSString *device) {
@@ -35,24 +38,49 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
 @property(nonatomic,strong) AVCaptureSession *session;
 @property(nonatomic,strong) CIContext *context;
 @property(nonatomic,strong) NSMutableData *frame;
+@property(nonatomic) size_t width;
+@property(nonatomic) size_t height;
+@property(nonatomic) int corner;
 @end
 
 @implementation Camera
 - (void)send:(CIImage *)image {
+    const size_t width=self.width, height=self.height;
     if (!self.context) {
         self.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
-        self.frame = [NSMutableData dataWithLength:320*240*4];
+        self.frame = [NSMutableData dataWithLength:width*height*4];
     }
     CGRect bounds = image.extent;
-    if (!self.context || CGRectIsEmpty(bounds)) _exit(4);
-    CGFloat scale = MIN(320/bounds.size.width,240/bounds.size.height);
-    CGAffineTransform fit = CGAffineTransformMake(scale,0,0,scale,
-        160-scale*CGRectGetMidX(bounds),120-scale*CGRectGetMidY(bounds));
+    if (!self.context || !self.frame || CGRectIsEmpty(bounds) || CGRectIsInfinite(bounds)) _exit(4);
+    CGFloat scale = MIN(width/bounds.size.width,height/bounds.size.height);
+    size_t w=MIN(width,(size_t)MAX(1L,lround(bounds.size.width*scale)));
+    size_t h=MIN(height,(size_t)MAX(1L,lround(bounds.size.height*scale)));
+    CGFloat sx=w/bounds.size.width, sy=h/bounds.size.height;
+    CGAffineTransform fit = CGAffineTransformMake(sx,0,0,sy,-sx*CGRectGetMinX(bounds),-sy*CGRectGetMinY(bounds));
     CIImage *scaled = [image imageByApplyingTransform:fit];
+    // Place the image in raw RGBA row order, independent of Core Image's
+    // coordinate origin. Row zero is the top of FFmpeg's frame. Legacy
+    // single-argument clients still expect a centered 320x240 image.
+    int corner=self.corner;
+    size_t x=corner<0 ? (width-w)/2 : (corner&1) ? 0 : width-w;
+    size_t y=corner<0 ? (height-h)/2 : corner<2 ? height-h : 0;
+    uint8_t *pixels=self.frame.mutableBytes;
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    [self.context render:scaled toBitmap:self.frame.mutableBytes rowBytes:320*4
-        bounds:CGRectMake(0,0,320,240) format:kCIFormatRGBA8 colorSpace:color];
+    [self.context render:scaled toBitmap:pixels rowBytes:w*4
+        bounds:CGRectMake(0,0,w,h) format:kCIFormatRGBA8 colorSpace:color];
     CGColorSpaceRelease(color);
+    // Expand in place from the last row, keeping the renderer's write
+    // extent inside the buffer even when the inset is flush right.
+    if (w!=width || h!=height) {
+        for (size_t i=h; i>0; --i) {
+            uint8_t *row=pixels+4*(y+i-1)*width;
+            memmove(row+x*4,pixels+4*(i-1)*w,w*4);
+            memset(row,0,x*4);
+            memset(row+4*(x+w),0,(width-x-w)*4);
+        }
+        memset(pixels,0,4*y*width);
+        memset(pixels+4*(y+h)*width,0,4*(height-y-h)*width);
+    }
     for (size_t pos=0; pos<self.frame.length;) {
         ssize_t n=write(STDOUT_FILENO,(const uint8_t *)self.frame.bytes+pos,self.frame.length-pos);
         if (n<=0) _exit(5);
@@ -71,7 +99,7 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
     self.session=[AVCaptureSession new];
     if (!input || ![self.session canAddInput:input]) _exit(openFailure());
     [self.session addInput:input];
-    if ([self.session canSetSessionPreset:AVCaptureSessionPreset640x480])
+    if (self.corner<0 && [self.session canSetSessionPreset:AVCaptureSessionPreset640x480])
         self.session.sessionPreset=AVCaptureSessionPreset640x480;
     AVCaptureVideoDataOutput *output=[AVCaptureVideoDataOutput new];
     output.alwaysDiscardsLateVideoFrames=YES;
@@ -84,10 +112,24 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
 }
 @end
 
+static int argument(const char *s,int maximum) {
+    char *end;
+    long n=strtol(s,&end,10);
+    return end==s || *end || n<0 || n>maximum ? -1 : (int)n;
+}
+
 int main(int argc,char **argv) {
     @autoreleasepool {
-        if (argc!=2) return 2;
+        if (argc!=2 && argc!=5) return 2;
         NSString *selection=[NSString stringWithUTF8String:argv[1]];
+        int width=320, height=240, corner=-1;
+        if (argc==5) {
+            width=argument(argv[2],8192);
+            height=argument(argv[3],8192);
+            corner=argument(argv[4],3);
+            if (width<2 || height<2 || (width&1) || (height&1) || width*height>2000000 ||
+                corner<0 || [selection isEqualToString:@"--list"]) return 2;
+        }
         // Querying the list must not cause a TCC prompt. A denied camera
         // cannot be treated as a successful scan with zero attached devices.
 #ifdef FLYPIN_CAMERA_FIXTURE
@@ -132,6 +174,9 @@ int main(int argc,char **argv) {
             _exit(0);
         });
         __attribute__((objc_precise_lifetime)) Camera *camera=[Camera new];
+        camera.width=width;
+        camera.height=height;
+        camera.corner=corner;
 #ifdef FLYPIN_CAMERA_FIXTURE
         // The diagnostic opener never requests camera permission. A delayed
         // result exercises warm-up independently of the successful list scan.
@@ -141,6 +186,9 @@ int main(int argc,char **argv) {
         if ([mode isEqualToString:@"denied"]) return permissionCode(AVAuthorizationStatusDenied);
         if ([mode isEqualToString:@"restricted"]) return permissionCode(AVAuthorizationStatusRestricted);
         NSString *drop=NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_DROP"];
+        NSString *shape=env[@"FLYPIN_TEST_CAMERA_SHAPE"];
+        BOOL wide=[shape isEqualToString:@"wide"], tall=[shape isEqualToString:@"tall"];
+        CGRect size=wide ? CGRectMake(0,0,640,360) : tall ? CGRectMake(0,0,360,640) : CGRectMake(0,0,640,480);
         BOOL second=[selection isEqualToString:key(@"two")];
         dispatch_source_t timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
         dispatch_source_set_timer(timer,DISPATCH_TIME_NOW,NSEC_PER_SEC/12,NSEC_PER_MSEC);
@@ -148,8 +196,9 @@ int main(int argc,char **argv) {
         dispatch_source_set_event_handler(timer,^{
             @autoreleasepool {
                 if (drop && [NSFileManager.defaultManager fileExistsAtPath:drop]) _exit(6);
-                CIColor *color=[CIColor colorWithRed:1 green:second ? 1 : 0 blue:(i++/4)%2 alpha:1];
-                [camera send:[[CIImage imageWithColor:color] imageByCroppingToRect:CGRectMake(0,0,640,480)]];
+                CIColor *color=(wide || tall) ? [CIColor colorWithRed:1 green:0 blue:0 alpha:1] :
+                    [CIColor colorWithRed:1 green:second ? 1 : 0 blue:(i++/4)%2 alpha:1];
+                [camera send:[[CIImage imageWithColor:color] imageByCroppingToRect:size]];
             }
         });
         dispatch_resume(timer);
