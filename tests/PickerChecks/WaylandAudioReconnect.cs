@@ -103,7 +103,7 @@ public partial class SaveWindow
         internal int Reads;
         internal volatile int Phase=2;
         public CastMonitor? Monitor=>null;
-        public bool HideRecordingControls=>false;
+        public bool HideRecordingControls { get; init; }
         public CancellationToken Revoked=>CancellationToken.None;
         public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
         internal SKBitmap Frame()
@@ -172,7 +172,7 @@ public partial class SaveWindow
         }
         var movie=Path.Combine(folder,"named.mp4");
         var temp=Portable.Workspace("temp");
-        await using var video=new ReconnectVideo { Phase=loss ? 0 : 2 };
+        await using var video=new ReconnectVideo { Phase=loss ? 0 : 2, HideRecordingControls=quickPaused };
         async Task<string?> Open()
         {
             // The recorder consumes the initial image when capturing starts.
@@ -290,13 +290,13 @@ public partial class SaveWindow
         }
         Step(defaultMonitor?"Start before moving default output":defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
-        await Wait(()=>Controller()!=null);
+        await Wait(()=>quickPaused ? PauseSharedScreen!=null && Controller()==null && video.Reads>=3 : Controller()!=null);
         var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire || mutedRetake?"tone1600":null,"flypin_selected");
         Check(!dialog.IsVisible && dialog.Audio==expectedAudio,"wrong named ID");
         var bar=Controller()!;
         bool Recording()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Name=="recordingStatus" &&
             t.Text?.Replace(" ","").StartsWith("录制中")==true);
-        await Wait(()=>Recording() && (x11 || video.Reads>=3));
+        if (!quickPaused) await Wait(()=>Recording() && (x11 || video.Reads>=3));
         await VerifyDesktop(SKColors.Blue);
         string? first=null,digest=null;
         static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
@@ -321,8 +321,9 @@ public partial class SaveWindow
         }
         if (quick)
         {
-            Check(dialog.FastPath==movie && !File.Exists(movie) && bar.GetVisualDescendants().OfType<Button>()
-                .Any(b=>b.IsEffectivelyVisible && b.Content as string=="停止并保存"),"quick MP4 not recording");
+            Check(dialog.FastPath==movie && !File.Exists(movie) && (quickPaused ? PauseSharedScreen!=null :
+                bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible && b.Content as string=="停止并保存")),
+                "quick MP4 not recording");
             // Fast save deletes the draft before the notice. Observe the worker's
             // atomic rename to obtain the real sealed video length before cleanup.
             var session=Directory.GetDirectories(folder,".FlyPin-*").Single();
@@ -338,7 +339,12 @@ public partial class SaveWindow
                 Step("quick pause before selected mic loss");
                 Button PauseButton()=>bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="pause");
                 await Wait(()=>File.Exists("request-pause"));
-                Click(PauseButton());
+                // Quick MP4 only exposes Pause through monitor recall, not
+                // the ordinary visible stop-only toolbar.
+                Check(Controller()==null && PauseSharedScreen!=null,"expected hidden monitor controls");
+                PauseSharedScreen!();
+                await Wait(()=>Controller()!=null && PauseSharedScreen==null);
+                bar=Controller()!;
                 await Wait(()=>PauseButton().Content as string=="继续" && PauseButton().IsEffectivelyEnabled && !clips.IsEmpty);
                 File.WriteAllText("manual-paused",clips.Single());
                 await Wait(()=>File.Exists("removed"));
