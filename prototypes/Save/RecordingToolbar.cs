@@ -352,7 +352,8 @@ internal static class RecordingToolbar
             finish.Content = fast ? "停止并保存" : "停止并剪辑";
             finish.Width = fast ? 150 : 138;
             finish.Margin = new(fast ? (compact ? 72 : 152) : 4,0,0,0);
-            Hint(fast ? "快速 MP4 · " + Path.GetFileName(fastPath) : compact ? pauseHint : "按 Esc 返回操作桌面");
+            Hint(fast ? "快速 MP4 · " + Path.GetFileName(fastPath) : compact ? pauseHint :
+                cast != null ? "点“标注”打开实时标注画布" : "按 Esc 返回操作桌面");
         }
         SetMode();
         var clock = new RecordingClock(TimeProvider.System);

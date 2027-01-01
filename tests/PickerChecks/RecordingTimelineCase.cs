@@ -161,6 +161,19 @@ public partial class SaveWindow
             {
                 await Wait(()=>ButtonFor("×")!=null && ButtonFor("暂停")!=null && ButtonFor(stop)!=null,"live close button");
                 await Task.Delay(350,token);
+                if (Env("FLYPIN_BOARD_HINT")=="1")
+                {
+                    Check(portal && Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible &&
+                        t.Text=="点“标注”打开实时标注画布"),"F09-09 window share names the live board");
+                    await ClassicDesktopCheck.Snap(Bar()!,"board-hint");
+                    Press(ButtonFor("标注")!);
+                    RecordingInkBoard? Board()=>app.Windows.OfType<RecordingInkBoard>().SingleOrDefault(w=>w.IsVisible);
+                    await Wait(()=>Board()?.ClientSize.Width>0,"open live board");
+                    Check(ButtonFor("暂停")!=null,"F09-09 recording remains live with board open");
+                    await ClassicDesktopCheck.Snap(Board()!,"live-board");
+                    Board()!.Close();
+                    await Wait(()=>Board()==null && ButtonFor("×")!=null,"return to controller");
+                }
                 var close=ButtonFor("×")!;
                 await ClassicDesktopCheck.Snap(Bar()!,"recording-close");
                 var glyph=close.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Text=="×");
