@@ -211,7 +211,9 @@ def verify(stack,out,launch):
              and i[4]>80 and i[5]>45 and i[4]>i[5]]
     print("::notice title=GNOME ScreenCast chooser::"+str([chooser(),buttons,[i for i in items if i[1]][:14]])[:900])
     # The two toggle buttons are laid out in the compositor's geometry.
-    left,right=sorted(buttons,key=lambda i:i[2])
+    # Screen and window tabs may expose identical nodes for both monitors.
+    # Never collapse buttons with a different role, name, or hit rectangle.
+    left,right=sorted(set(buttons),key=lambda i:i[2])
     assert left[2]<right[2] and left[4]>right[4] and left[5]>right[5],buttons
     click(right)
     if chooser():
