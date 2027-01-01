@@ -121,11 +121,17 @@ internal static partial class MacPointer
             var name=Name(source);
             bool added=!Enabled(source);
             Console.WriteLine($"::notice title=F02-09 IME::source={name} previouslyEnabled={!added}");
-            if (added && TISEnableInputSource(source) is int enable && enable!=0)
-                throw new IOException($"TIS enable {name} failed {enable}");
+            var engine=sources.FirstOrDefault(s=>Name(s)=="com.apple.inputmethod.SCIM");
+            bool enableEngine=engine!=0 && !Enabled(engine);
+            Console.WriteLine("::notice title=F02-09 SCIM::"+string.Join(',',sources.Select(Name).Where(n=>n.Contains("SCIM"))));
+            if (enableEngine && TISEnableInputSource(engine)!=0)
+                throw new IOException("Cannot enable system SCIM engine");
             nint active=0;
             try
             {
+                if (enableEngine) await Task.Delay(400,token);
+                if (added && TISEnableInputSource(source) is int enable && enable!=0)
+                    throw new IOException($"TIS enable {name} failed {enable}");
                 // The includeAll list also contains disabled input modes. Re-query
                 // the active list after the system has processed the enable.
                 nint currentMode=0;
@@ -156,9 +162,11 @@ internal static partial class MacPointer
                 int restore=TISSelectInputSource(original);
                 await Task.Delay(180);
                 int disable=added ? TISDisableInputSource(source) : 0;
+                int disableEngine=enableEngine ? TISDisableInputSource(engine) : 0;
                 if (active!=0) CFRelease(active);
                 await Task.Delay(180);
-                if (restore!=0 || disable!=0 || Current()!=Name(original) || Enabled(source)==added)
+                if (restore!=0 || disable!=0 || disableEngine!=0 || Current()!=Name(original) || Enabled(source)==added ||
+                    enableEngine && Enabled(engine))
                     throw new IOException($"Failed restoring keyboard source, select={restore}, disable={disable}");
                 Console.WriteLine("::notice title=F02-09 IME::original keyboard source restored");
             }
