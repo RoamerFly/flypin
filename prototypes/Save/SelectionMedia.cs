@@ -109,7 +109,7 @@ public partial class SaveWindow
         request.CancelAfter(Timeout.Infinite);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel, shared.Revoked);
         if (shade) area = display = SharedScrollArea(shared, new PixelSize(preview.Width,preview.Height));
-        var selected = await MediaRegionConfirmation.Confirm(preview, previous, region, display, lifetime.Token);
+        var selected = await MediaRegionConfirmation.Confirm(preview, previous, region, display, lifetime.Token, shade);
         if (closed || cancel.IsCancellationRequested) return;
         if (shared.Revoked.IsCancellationRequested) throw new IOException("共享已经停止，未启动选区操作。");
         if (selected == null) { Report("已取消共享选区。"); return; }

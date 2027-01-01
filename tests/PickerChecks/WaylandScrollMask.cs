@@ -19,7 +19,7 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "secondary-confirm" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "secondary-confirm" or "secondary-unplug" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
@@ -126,7 +126,8 @@ public partial class SaveWindow
         allowScrollMask=true;
         var p=File.ReadAllText("crop").Split(' ').Select(int.Parse).ToArray();
         bool confirm=app.Args[0]=="secondary-confirm";
-        bool secondary=confirm || app.Args[0]=="secondary";
+        bool unplug=app.Args[0]=="secondary-unplug";
+        bool secondary=confirm || unplug || app.Args[0]=="secondary";
         if (secondary && (Screens.All.Count!=2 || Screens.All.Any(s=>s.Scaling!=1) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(0,0,1600,1000)) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(1600,0,1280,720))))
@@ -223,7 +224,26 @@ public partial class SaveWindow
         else
         {
             await Wait(()=>dimensions.Text=="320 × 248");
-            Publish("appended");
+            if (!unplug) Publish("appended");
+            else
+            {
+                bool removed=false;
+                void Changed(object? sender,EventArgs args)=>removed|=Screens.All.Count==1;
+                Screens.Changed+=Changed;
+                try
+                {
+                    Publish("appended");
+                    await Wait(()=>removed && Screens.All.Count==1 && bar.Title=="FlyPin · 长截图已停止");
+                    var notice=bar.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="progress");
+                    if (Screens.All[0].Bounds!=new PixelRect(0,0,1600,1000) || dimensions.Text!="320 × 248" ||
+                        !notice.IsEffectivelyVisible || notice.Text is not ("共享已结束 · 已保留 248 px，可保存或完成" or
+                            "取帧已停止 · 已保留 248 px，可保存或完成") || capture.IsCompleted || source!=null)
+                        throw new IOException($"Lost appended image on removal: {dimensions.Text} {notice.Text}");
+                    File.WriteAllText("retained",notice.Text);
+                    Publish("stopped");
+                }
+                finally { Screens.Changed-=Changed; }
+            }
         }
         await capture.WaitAsync(token);
         if (clicks!=1 || wheels!=0 || selections!=1 || scrollController!=null || bar.IsVisible ||

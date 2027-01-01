@@ -17,7 +17,8 @@ from wayland_record_input import pipewire_snapshot
 def verify(stack,out,launch):
     home=Path.home()
     confirm=out.name=="scroll-mask-secondary-confirm"
-    assert (confirm or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+    unplug=out.name=="scroll-mask-secondary-unplug"
+    assert (confirm or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     env=seat.profile(dict(os.environ),out)
     observer=home/"data/gnome-shell/extensions/geometry@flypin"
     observer.mkdir()
@@ -56,11 +57,11 @@ def verify(stack,out,launch):
         end=time.monotonic()+seconds
         wait(lambda:time.monotonic()>=end,"settle")
 
-    def snap(label):
+    def snap(label,width=2880):
         seat.send("screen")
         path=home/"weston-frame.png"
         with Image.open(path) as shot:
-            assert shot.size==(2880,1000),shot.size
+            assert shot.size==(width,1000),shot.size
             scene=shot.convert("RGB")
         path.unlink()
         scene.save(out/(label+".png"))
@@ -69,8 +70,9 @@ def verify(stack,out,launch):
     launch("pipewire",["pipewire"])
     wait((home/"pipewire-0").is_socket,"private PipeWire")
     launch("wireplumber",["wireplumber"])
+    fixed=[] if unplug else ["--virtual-monitor=1280x720@60"]
     shell=launch("gnome",["gnome-shell","--headless","--virtual-monitor=1600x1000@60",
-        "--virtual-monitor=1280x720@60","--wayland","--no-x11","--wayland-display=flypin-test"],env)
+        *fixed,"--wayland","--no-x11","--wayland-display=flypin-test"],env)
     wait(lambda:(home/"flypin-test").is_socket() and (out/"shell-ready").exists(),"GNOME",26)
     os.environ["WAYLAND_DISPLAY"]="flypin-test"
     sp.run(["dbus-update-activation-environment","WAYLAND_DISPLAY","DISPLAY=","GDK_BACKEND",
@@ -87,6 +89,13 @@ def verify(stack,out,launch):
             GLib.Variant("(s)",(service,)),None,0,2500,None).unpack()[0]
 
     assert pid("org.gnome.Shell")==shell.pid
+    if unplug:
+        from gnome_pin_unplug import VirtualOutput
+        assert pid(VirtualOutput.cast)==pid(VirtualOutput.config)==shell.pid
+        output=VirtualOutput(dict(os.environ,FLYPIN_GNOME_PIN_UNPLUG="1"),out,Path.cwd())
+        stack.callback(output.close)
+        output.attach()
+        wait(lambda:Gdk.Display.get_default().get_n_monitors()==2,"GTK second output")
     for name,exe in [("org.freedesktop.portal.Desktop","xdg-desktop-portal"),
                      ("org.freedesktop.impl.portal.desktop.gnome","xdg-desktop-portal-gnome")]:
         intro=sp.check_output(["gdbus","introspect","--session","--dest",name,
@@ -145,7 +154,7 @@ def verify(stack,out,launch):
     assert monitor.poll() is None
     if confirm:
         original.crop((0,0,1600,1000)).save("primary.png")
-    app=launch("flypin",["./FlyPin.Save","secondary-confirm" if confirm else "secondary"])
+    app=launch("flypin",["./FlyPin.Save","secondary-unplug" if unplug else "secondary-confirm" if confirm else "secondary"])
 
     def chooser():
         info=state()
@@ -210,7 +219,7 @@ def verify(stack,out,launch):
             # precisely one non-empty FlyPin surface and keyboard focus.
             picker,=[w for w in windows if w[3]>0 and w[4]>0]
             assert picker[5]=="选择截图区域" and scene["focus"]==picker[:5]
-            assert picker[1:5] in ([0,0,1600,1000],[1600,0,1280,720])
+            assert picker[1:5]==[1600,0,1280,720] and "member=PlaceSelector" in events()
             assert not Path("ready").exists() and "member=AttachMonitor" not in events()
             snap(stage)
         verify_picker("mapped")
@@ -261,7 +270,7 @@ def verify(stack,out,launch):
 
     x,y,height=toolbar("initial",0,"ready")
     assert (x,y)==(2186,430) and height>44
-    if not confirm:
+    if not confirm and not unplug:
         seat.drive("mousemove",x+12,y+21,"sleep",.14,"mousedown",1)
         try:
             for i in range(1,7):
@@ -281,17 +290,66 @@ def verify(stack,out,launch):
     assert expanded>height and links()==1
     dx,dy=map(int,Path("appended").read_text().split())
     assert (dx,dy)==(590,22)
+    if unplug:
+        # This is the virtual connector's own session. Do not send Close to
+        # FlyPin's separate, user-authorized stream or disconnect its node.
+        assert node!=output.node and not Path("stopped").exists()
+        session,=set(re.findall(r"/org/freedesktop/portal/desktop/session/[\d_]+/flypin_[\da-f]+",events()))
+        close=f"path={session}; interface=org.freedesktop.portal.Session; member=Close\n"
+        ended=f"path={session}; interface=org.freedesktop.portal.Session; member=Closed\n"
+        assert close not in events() and ended not in events()
+        seat.drive("mousemove",400,500)
+        print(f"::notice title=GNOME removal::connector node={output.node}, granted node={node}, 248 px before stop")
+        output.remove()
+        wait(lambda:screen.get_n_monitors()==1,"GTK output removal")
+        wait(Path("stopped").is_file,"automatic stop after withdrawal",12)
+        wait(lambda:links()==0 and (close in events() or ended in events()),"release before Done")
+        assert app.poll() is None and not Path("result.png").exists()
+        notice=Path("retained").read_text()
+        print(f"::notice title=GNOME retained::{notice} links=0 close={events().count(close)} closed={events().count(ended)}")
+        # A late, entirely different document must never replace the last
+        # valid frame. Also expose an accidentally retained dark shade.
+        late=GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB,False,8,1280,720)
+        late.fill(0xff00ffff)
+        view.set_from_pixbuf(late)
+        settle(.95)
+        scene=np.asarray(snap("retained",1600))
+        windows=[w for w in state().get("windows",[]) if w[0]==app.pid]
+        print("::notice title=GNOME stopped toolbar::"+str(windows))
+        stopped,=windows
+        _,ax,ay,bw,bh,title=stopped
+        assert title=="FlyPin · 长截图已停止" and bw==694 and 0<=ax<=1600-bw and 0<=ay<=1000-bh
+        with Image.open(shutil.copy2("stopped.png",out/"stopped-template.png")) as bar:
+            reference=np.asarray(bar.convert("RGB"))[3:41,3:-3]
+        actual=scene[ay+3:ay+41,ax+3:ax+bw-3]
+        agreement=float(np.mean(cv2.absdiff(actual,reference).max(axis=2)<=9))
+        unshaded=int(np.sum(np.all(scene==[255,0,255],axis=2)))
+        print(f"::notice title=GNOME stopped visible::toolbar={agreement:.3f}, unshaded={unshaded}")
+        assert agreement>.78 and unshaded>400000
+        assert links()==0 and app.poll() is None and output.state()==output.initial
+        dx,dy=map(int,Path("stopped").read_text().split())
+        assert (dx,dy)==(519,22)
     seat.drive("mousemove",ax+dx,ay+dy,"sleep",.15,"click",1)
     wait(lambda:app.poll()!=None,"Done and close",10)
     assert app.returncode==0 and links()==0 and len(clicks)==len(wheels)==1
     assert re.findall(r"interface=org\.freedesktop\.portal\.ScreenCast; member=(\w+)",events())==[
         "CreateSession","SelectSources","Start","OpenPipeWireRemote"]
-    assert events().count("interface=org.freedesktop.portal.Session; member=Close")==1
+    if unplug:
+        assert events().count(close)<=1 and events().count(ended)<=1 and (close in events() or ended in events())
+    else:
+        assert events().count("interface=org.freedesktop.portal.Session; member=Close")==1
     with Image.open(shutil.copy2("result.png",out/"result.png")) as image:
         assert image.size==(320,248)
         assert image.convert("RGBA").tobytes()==page.crop((960,220,1280,468)).convert("RGBA").tobytes()
     app=None
     settle(.4)
+    if unplug:
+        assert output.state()==output.initial and links()==0
+        snap("released",1600)
+        Path("done").touch()
+        print("::notice title=GNOME F06-04 secondary unplug::real monitor grant, 2 to 1, links 1/0 before Done, "
+              "visible retained notice, late magenta ignored, 79360 pixels exact")
+        return
     restored=snap("released")
     assert restored.crop(shade).tobytes()==page.crop((20,438,80,504)).tobytes(),"mask survived completion"
     detail=("injected prior Shell primary 1600x1000 and Scroll action, real mapped preview, Right and Return"

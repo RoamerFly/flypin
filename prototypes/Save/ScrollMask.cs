@@ -81,6 +81,39 @@ internal sealed class ScrollMask : IDisposable
         return writer.CreateMessage();
     }
 
+    private static MessageBuffer Placement(DBusConnection bus,string id,PixelRect output)
+    {
+        using var writer=bus.GetMessageWriter();
+        writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Scroll","org.flypin.Scroll","PlaceSelector","siiii");
+        writer.WriteString(id);
+        writer.WriteInt32(output.X);
+        writer.WriteInt32(output.Y);
+        writer.WriteInt32(output.Width);
+        writer.WriteInt32(output.Height);
+        return writer.CreateMessage();
+    }
+
+    internal static async Task PlaceSelector(Window host,string id,PixelRect output,CancellationToken token)
+    {
+        const string failure="无法在共享显示器上打开选区，请检查屏幕布局及 FlyPin 的 GNOME 扩展版本（需要第 12 版或更高）。";
+        try
+        {
+            using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(2200);
+            using var connection=new DBusConnection(DBusAddress.Session!);
+            await connection.ConnectAsync().AsTask().WaitAsync(limit.Token);
+            while (host.IsVisible)
+            {
+                await Task.Delay(60,limit.Token);
+                if (!Supported(host) || !host.Screens.All.Any(s=>s.Bounds==output)) throw new IOException(failure);
+                bool placed=await connection.CallMethodAsync(Placement(connection,id,output),
+                    static (reply,_)=>reply.GetBodyReader().ReadBool()).WaitAsync(limit.Token);
+                if (placed && host.ClientSize==new Size(output.Width,output.Height)) return;
+            }
+        }
+        catch (Exception error) when (!token.IsCancellationRequested) { throw new IOException(failure,error); }
+    }
+
     internal static async Task<bool> Available(CancellationToken token)
     {
         if (DBusAddress.Session is not { } address) return false;

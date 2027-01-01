@@ -2059,7 +2059,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           failed=0
-          for scenario in secondary-confirm; do
+          for scenario in secondary-confirm secondary-unplug; do
             /usr/bin/python3 -Bu tests/PickerChecks/wayland_scroll_mask.py "$PWD/artifacts/scroll-mask/bin/FlyPin.Save/release" "$scenario" || failed=1
           done
           exit "$failed"

@@ -811,7 +811,7 @@ public partial class SaveWindow : Window
                 var region = request?.Direct == true ? initial :
                     recordingSource != null && cast != null ? await ConfirmWaylandRecording(
                         frame,display,cast,recordingSource,recordingLocation,picker.Token) :
-                    confirmScroll ? await MediaRegionConfirmation.Confirm(frame,size,portalScroll!.Selection,display,picker.Token) :
+                    confirmScroll ? await MediaRegionConfirmation.Confirm(frame,size,portalScroll!.Selection,display,picker.Token,shade) :
                     review?.Fixed is { } anchor ? DesktopCapture.UsesPortal
                         ? await RegionPicker.ConfirmPortal(frame,display,anchor,picker.Token)
                         : anchor.Region(size) :
@@ -832,7 +832,7 @@ public partial class SaveWindow : Window
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
                     isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus, frozenCursor: frozenCursor,
-                    copyTarget: copyTarget)
+                    copyTarget: copyTarget, scrollMonitor:shade)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;
                 if (cast?.Revoked.IsCancellationRequested == true) throw new IOException("窗口共享已结束。");

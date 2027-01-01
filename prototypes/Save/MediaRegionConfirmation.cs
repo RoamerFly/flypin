@@ -36,7 +36,7 @@ internal static class MediaRegionConfirmation
     }
 
     internal static async Task<PixelRect?> Confirm(SKBitmap authorized, PixelSize previousFrame,
-        PixelRect selected, PixelRect display, CancellationToken token)
+        PixelRect selected, PixelRect display, CancellationToken token, bool scrollMonitor=false)
     {
         if (token.IsCancellationRequested) return null;
         if (display.Width <= 0 || display.Height <= 0 || authorized.GetPixels() == IntPtr.Zero)
@@ -49,7 +49,7 @@ internal static class MediaRegionConfirmation
             // Even identical frame sizes can represent different windows.
             // Use the editable rectangle, without history or quick actions.
             var result = await RegionPicker.Select(authorized, display, revoked: token,
-                initial: initial, mediaPrompt: prompt);
+                initial: initial, mediaPrompt: prompt, scrollMonitor:scrollMonitor);
             if (token.IsCancellationRequested || result == null) return null;
             if (!Fits(result.Value, actual))
                 throw new IOException("调整后的选区超出授权画面，请重新框选。");

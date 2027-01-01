@@ -8,6 +8,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const xml = `<node><interface name="org.flypin.Scroll">
   <method name="Available"><arg type="b" direction="out"/></method>
+  <method name="PlaceSelector">
+    <arg type="s" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="b" direction="out"/>
+  </method>
   <method name="Attach">
     <arg type="s" direction="in"/>
     <arg type="i" direction="in"/><arg type="i" direction="in"/>
@@ -71,6 +77,38 @@ export class ScrollLayer {
         const outputs = this.outputs();
         if (!screen) return outputs.length === 1 && !outputs[0].x && !outputs[0].y ? 0 : -1;
         return outputs.findIndex(m => inside(screen, m) && inside(m, screen));
+    }
+
+    PlaceSelectorAsync([id, x, y, width, height], invocation) {
+        const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
+        if (!this.Available() || !/^[a-f0-9]{32}$/.test(id)) return finish(false);
+        const sender = invocation.get_sender();
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [sender]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, 500, null, (bus, result) => {
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    const screen = {x, y, width, height};
+                    const index = this.monitor(screen);
+                    if (index < 0 || pid < 1 || !this.Available()) return finish(false);
+                    const windows = global.get_window_actors().map(a => a.meta_window).filter(w =>
+                        w && w.get_client_type() === Meta.WindowClientType.WAYLAND &&
+                        w.get_pid() === pid && w.get_wm_class() === 'org.flypin.selector.i' + id &&
+                        w.get_title() === '选择截图区域' && w.is_fullscreen() && w.showing_on_its_workspace());
+                    if (windows.length !== 1) return finish(false);
+                    const selector = windows[0];
+                    if (selector.get_monitor() !== index) {
+                        selector.move_to_monitor(index);
+                        return finish(false);
+                    }
+                    const rect = selector.get_frame_rect();
+                    finish(inside(rect, screen) && inside(screen, rect));
+                } catch (e) {
+                    console.warn('FlyPin selector: ' + e.message);
+                    finish(false);
+                }
+            });
     }
 
     AttachAsync(args, invocation) {

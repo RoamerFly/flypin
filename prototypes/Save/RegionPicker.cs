@@ -681,7 +681,7 @@ internal sealed partial class RegionPicker : Decorator
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
         WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
         MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null, WindowCast.StillGrant? frozenCursor = null,
-        GnomeFullscreen.CopyTarget? copyTarget = null)
+        GnomeFullscreen.CopyTarget? copyTarget = null, bool scrollMonitor = false)
     {
         if (mediaPrompt != null && initial == null && reframeRecording == null)
             throw new IOException("缺少待核对的共享选区。");
@@ -727,7 +727,9 @@ internal sealed partial class RegionPicker : Decorator
             // leaving fullscreen, keeping the capture task alive behind it.
             WindowState = manual ? WindowState.Normal : WindowState.FullScreen
         };
-        if (PinInput.IsGnomeWayland(host)) WaylandProperties.SetAppId(host,"org.flypin.selector");
+        string? placement = scrollMonitor && host.Screens.All.Count>1 ? Guid.NewGuid().ToString("N") : null;
+        if (PinInput.IsGnomeWayland(host))
+            WaylandProperties.SetAppId(host,placement==null ? "org.flypin.selector" : "org.flypin.selector.i"+placement);
         // Some X11 sessions have no window manager to honor the fullscreen hint.
         if (manual || OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
         {
@@ -877,7 +879,9 @@ internal sealed partial class RegionPicker : Decorator
             host.Title = "选择截图区域" + (value.depth > 0 ? $" · 第 {value.depth} 层" : "");
             if (!value.passive) value.Focus();
         }
-        host.Content = action == null ? picker : picker.Surface();
+        // Wayland may initially fullscreen on the pointer output. Do not
+        // display shared pixels until Mutter confirms the intended monitor.
+        if (placement==null) host.Content = action == null ? picker : picker.Surface();
         host.Closing += (_, e) => {
             // Alt+F4 / a window close cancels only the current child, like Escape. Accept,
             // access revocation and shutdown still terminate the entire capture session.
@@ -903,6 +907,12 @@ internal sealed partial class RegionPicker : Decorator
             if (e.Key is Key.LeftAlt or Key.RightAlt) picker.SetGuideModifier(false);
         };
         host.KeyDown += async (_, e) => {
+            if (host.Content==null)
+            {
+                e.Handled=true;
+                if (e.Key==Key.Escape) host.Close();
+                return;
+            }
             if (picker.textEntry != null || picker.reviewingText) return;
             if (relocation != null)
             {
@@ -1082,6 +1092,21 @@ internal sealed partial class RegionPicker : Decorator
         sourceFocus?.BeforeShow(host);
         if (!keepFocus) macFocus?.BeforeShow(host);
         host.Show();
+        if (placement!=null)
+        {
+            try
+            {
+                await ScrollMask.PlaceSelector(host,placement,display,revoked);
+                if (!host.IsVisible) { picker.ReleasePreview(); return null; }
+                host.Content=picker;
+            }
+            catch
+            {
+                if (host.IsVisible) host.Close();
+                picker.ReleasePreview();
+                throw;
+            }
+        }
         if (OperatingSystem.IsMacOS())
         {
             MacPointer.PrepareOverlay(host, picker: true);

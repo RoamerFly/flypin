@@ -15,6 +15,13 @@ class VirtualOutput:
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.last = None
         assert env["FLYPIN_GNOME_PIN_UNPLUG"]=="1" and "DISPLAY" not in env
+        if result.name=="scroll-mask-secondary-unplug":
+            # The scroll fixture owns an already running, isolated PipeWire.
+            assert env["GITHUB_ACTIONS"]=="true" and env["RUNNER_ENVIRONMENT"]=="github-hosted"
+            assert Path(env["XDG_RUNTIME_DIR"])==Path.home() and Path.home().parent==Path(env["RUNNER_TEMP"])
+            assert Path.home().name.startswith("flypin-weston-") and (Path.home()/"pipewire-0").is_socket()
+            assert root==Path.home()/"FlyPin" and env["WAYLAND_DISPLAY"]=="flypin-test"
+            return
         assert Path(env["XDG_RUNTIME_DIR"])==Path.home()/"run"
         self.start("pipewire",["pipewire"])
         self.wait((Path.home()/"run/pipewire-0").is_socket,"private PipeWire")
@@ -67,6 +74,7 @@ class VirtualOutput:
         self.call(self.session,".Session","Start")
         self.wait(lambda:ids,"Mutter virtual output node")
         node,=ids
+        self.node=node
         print(f"::notice title=Mutter removable::node={node}")
         self.consumer=self.start("consumer",["gst-launch-1.0","-v","pipewiresrc","path="+str(node),
             "!","video/x-raw,width=1280,height=720","!","fakesink","sync=false"])
