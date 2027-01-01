@@ -922,6 +922,8 @@ public partial class SaveWindow : Window
                         using var native=OperatingSystem.IsMacOS() && combined && layers?.Selected==null &&
                             shape==null && annotations.Length==0 && horizontal==null && !record
                             ? MacPointer.NativeSelection(selectedFrame,area,displays,r,out nativeArea,out nativeBox) : null;
+                        if (OperatingSystem.IsMacOS() && combined && selectedAction == RegionAction.Edit && snapWindow != null)
+                            snapWindow = snapWindow.MacSelection(area,new(selectedFrame.Width,selectedFrame.Height),nativeArea,nativeBox);
                         // R reopens on the full picker, even when the delivered
                         // image uses the original pixel density of one monitor.
                         await UseSelection(native ?? selectedFrame, native==null ? area : nativeArea,

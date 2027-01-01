@@ -10,6 +10,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiLive.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacDisconnect.cs" Condition="'$(FLYPIN_SEAM_RECORD)' != 'primary' And '$(FLYPIN_SEAM_RECORD)' != 'side'" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiRetake.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacRetakeCombined.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiNudge.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacScrollEdge.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacPinChange.cs" Condition="Exists('$(MSBuildThisFileDirectory)MacPinChange.cs')" />

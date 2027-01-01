@@ -10,6 +10,34 @@ internal sealed partial class LivePinTarget
 {
     private readonly WindowProof? proof;
     internal PixelRect Selected => selected;
+    private int? macBacking;
+
+    // The picker sees a common raster. A native crop must rebase both the
+    // window and its selection, preserving the original client identity.
+    internal LivePinTarget MacSelection(PixelRect desktop, PixelSize size, PixelRect nativeArea, PixelRect nativeBox)
+    {
+        int scale = size.Width / desktop.Width;
+        var window = new PixelRect(desktop.X + frame.X / scale, desktop.Y + frame.Y / scale,
+            Window.Width, Window.Height);
+        var result = this;
+        if (nativeArea.Width > 0)
+        {
+            var tile = MacPointer.DisplayPixels(desktop,size,nativeArea);
+            var local = MacPointer.NativeBox(new PixelRect(frame.X-tile.X,frame.Y-tile.Y,frame.Width,frame.Height));
+            if (!local.Contains(nativeBox) || local.Size != window.Size) throw new ReviewAnchor.LayoutChangedException();
+            result = new LivePinTarget(Window,local,nativeBox);
+        }
+        result.macBacking = MacPointer.RetakeBacking(window);
+        return result;
+    }
+
+    internal bool ChangedRetakeScale(PixelRect window, ReviewAnchor anchor)
+    {
+        if (macBacking == null && anchor.Display.Intersects(window)) return false;
+        var current = MacPointer.RetakeBacking(window);
+        return macBacking is int original ? current != original :
+            current * anchor.Display.Width != anchor.Frame.Width || current * anchor.Display.Height != anchor.Frame.Height;
+    }
 
     private readonly record struct WindowProof(long Started, uint Dpi, string Kind)
     {
@@ -48,34 +76,42 @@ internal sealed partial class LivePinTarget
         var moved = FromHit(client,transform,new PixelRect(position,selected.Size));
         if (moved == null || moved.Window != Window || moved.proof != proof || moved.frame.Size != frame.Size)
             throw new IOException("原窗口尺寸、缩放或身份已变化，请重新定位复拍。");
+        moved.macBacking = macBacking;
         return moved;
     }
 }
 
 internal static partial class MacPointer
 {
-    // The original transform is in capture pixels. Once a window moves to
-    // another display its point size alone cannot prove the backing scale.
-    internal static bool ChangedRetakeScale(PixelRect window, ReviewAnchor anchor)
+    // Use the display containing the largest part of the window, not the
+    // maximum density of a combined capture.
+    internal static int RetakeBacking(PixelRect window)
     {
-        if (anchor.Display.Intersects(window)) return false;
         var ids = new uint[64];
-        if (CGGetActiveDisplayList((uint)ids.Length,ids,out var count)!=0) return false;
+        if (CGGetActiveDisplayList((uint)ids.Length,ids,out var count)!=0) throw new ReviewAnchor.LayoutChangedException();
+        long largest = 0;
+        int scale = 0;
         foreach (var id in ids.Take((int)count))
         {
             var b=CGDisplayBounds(id);
             var display=new PixelRect((int)b.Origin.X,(int)b.Origin.Y,(int)b.Size.X,(int)b.Size.Y);
-            if (!display.Contains(window)) continue;
+            var part = display.Intersect(window);
+            long area = (long)part.Width * part.Height;
+            if (area <= largest) continue;
             var mode=CGDisplayCopyDisplayMode(id);
-            if (mode==0) return false;
+            if (mode==0) throw new ReviewAnchor.LayoutChangedException();
             try
             {
-                return (long)CGDisplayModeGetPixelWidth(mode)*anchor.Display.Width != (long)anchor.Frame.Width*display.Width ||
-                       (long)CGDisplayModeGetPixelHeight(mode)*anchor.Display.Height != (long)anchor.Frame.Height*display.Height;
+                int width = checked((int)CGDisplayModeGetPixelWidth(mode));
+                scale = width / display.Width;
+                if (scale < 1 || width != scale * display.Width ||
+                    (long)CGDisplayModeGetPixelHeight(mode) != (long)scale * display.Height)
+                    throw new ReviewAnchor.LayoutChangedException();
+                largest = area;
             }
             finally { CFRelease(mode); }
         }
-        return false;
+        return largest > 0 ? scale : throw new ReviewAnchor.LayoutChangedException();
     }
 }
 
@@ -88,7 +124,7 @@ internal sealed partial class SnapTargets
         foreach (var (index,window) in windows)
         {
             if (window.Handle != target.Window.Handle || window.ProcessId != target.Window.Process) continue;
-            if (OperatingSystem.IsMacOS() && retake!=null && MacPointer.ChangedRetakeScale(window.Bounds,retake))
+            if (OperatingSystem.IsMacOS() && retake!=null && target.ChangedRetakeScale(window.Bounds,retake))
                 throw new IOException("原窗口已移到缩放比例不同的屏幕，请移回原屏幕或重新定位复拍。");
             var moved = target.Moved(window,map);
             if (index >= boxes.Count || boxes[index].Rect.Intersect(moved.Selected) != moved.Selected)

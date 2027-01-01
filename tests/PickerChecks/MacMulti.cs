@@ -77,6 +77,8 @@ internal sealed class MacMulti : Application
                     await host.VerifyMacNudge(app,stop.Token);
                 else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE") is "scroll" or "edgekey")
                     await host.VerifyMacEdges(app,stop.Token);
+                else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="retakecombined")
+                    await host.VerifyRetakeCombined(stop.Token);
                 else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE") is "retakechange" or "retakereturn")
                     await host.VerifyRetakeChange(stop.Token);
                 else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE") is "pinchange" or "pinreturn")

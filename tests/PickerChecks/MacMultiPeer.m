@@ -106,6 +106,7 @@ int main(void) {
         liveMulti=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"livemulti"];
         liveFocus=liveMulti || [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"livefocus"];
         retakeChange=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakechange"] ||
+                     [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakecombined"] ||
                      [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakereturn"];
         if (geteuid()==0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
