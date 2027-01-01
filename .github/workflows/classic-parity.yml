@@ -523,13 +523,14 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Private desktop wayland-clock
         env:
+          CLOCK_CAMERA: ${{ contains(github.event.head_commit.message, '[clock-camera]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston pulseaudio pulseaudio-utils dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandOutputClock.targets"
-          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
+          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=${{ contains(github.event.head_commit.message, '[clock-camera]') && 'true' || 'false' }}
           dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)

@@ -82,7 +82,13 @@ internal sealed class CameraInput : IAsyncDisposable
             {
                 if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP") == "1")
                     foreach (var arg in new[] { "-t", "1.5" }) info.ArgumentList.Add(arg);
-                foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=12" })
+                var pattern = "testsrc2=size=320x240:rate=12";
+                if (OperatingSystem.IsLinux() && RecordingHost.Fixture && Environment.GetEnvironmentVariable("CLOCK_CAMERA") == "1")
+                {
+                    await Task.Delay(700, token);
+                    pattern = "color=red:size=320x240:rate=12";
+                }
+                foreach (var arg in new[] { "-re", "-f", "lavfi", "-i", pattern })
                     info.ArgumentList.Add(arg);
             }
             else

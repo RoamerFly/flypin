@@ -1,5 +1,6 @@
 """F09-25. Selected Pulse output and a private native PipeWire monitor grant."""
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import tempfile
 import time
 
 from gi.repository import Gio,GLib
-from pinned_output_clock import seat
+from pinned_output_clock import levels,seat
 from wayland_record_input import active_links,pipewire_snapshot
 from wayland_scroll_pointer import grant
 
@@ -94,6 +95,58 @@ class Monitor:
         src,=[n for n in pipewire_snapshot() if n["id"]==self.node]
         assert int(src["info"]["props"]["object.serial"])==self.serial
 
+    def camera_take(self,worker,reply,routes,folder,out):
+        import numpy as np
+        # Both segments open a new diagnostic camera. Check actual FFV1
+        # fragments and the exported cut, including the first frame of each.
+        counts=[]
+        startup=[]
+        for take in (1,2):
+            if take==2:
+                Path("prepare").touch()
+                self.wait(Path("prepared").is_file,"prepare camera resume")
+            started=time.monotonic()
+            reply("start","RECORDING")
+            startup.append(round((time.monotonic()-started)*1000))
+            assert startup[-1]>=700,startup
+            self.probe()
+            time.sleep(2)
+            total=int(reply("pause",f"PAUSED {take} ").split()[2])
+            counts.append(total-sum(counts))
+            assert counts[-1]>=20 and not routes(),counts
+            assert not list(Path.cwd().glob("flypin-camera-*")),"camera socket retained after pause"
+        self.close()
+        assert reply("export","EXPORTED ",30)==f"EXPORTED {total}"
+        print("quit",file=worker.stdin,flush=True)
+        assert worker.wait(timeout=6)==0
+        events=[e for e in (out/"worker.log").read_text().splitlines() if e.startswith("CAMERA_")]
+        assert events==["CAMERA_CONNECTED"]*2,events
+        first,second=sorted(folder.glob("clip-*.mkv"))
+        report=dict(frames=counts,startupMs=startup,delayMs=700,clips=[])
+        for source,n in [(first,counts[0]),(second,counts[1]),(folder/"output.mp4",total)]:
+            movie=out/source.name
+            shutil.copy2(source,movie)
+            def decode(*args):
+                return sp.check_output(["ffmpeg","-nostdin","-v","error","-i",movie,*args,"pipe:1"],timeout=12)
+            raw=decode("-map","0:v:0","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo")
+            frames=np.frombuffer(raw,np.uint8).reshape(n,128,320,3)
+            # A 4:3 camera fills the lower right 42x32. Sample its interior
+            # and the blue screen independently, away from the corner stamps.
+            pip=frames[:,102:120,286:312].mean(axis=(1,2))
+            desk=frames[:,48:80,128:192].mean(axis=(1,2))
+            red=(pip[:,0]>220)&(pip[:,1]<30)&(pip[:,2]<30)
+            assert red.all(),(movie.name,np.flatnonzero(~red),pip[~red][:3])
+            assert np.all((desk[:,2]>200)&(desk[:,0]<50)&(desk[:,1]<90)),movie.name
+            pcm=decode("-map","0:a:0","-f","s16le")
+            assert abs(len(pcm)//2-4000*n)<=1024
+            # The tone keeps playing while paused, so its phase may change at the cut.
+            default,chosen,_=np.median(levels(pcm),axis=0).round().astype(int).tolist()
+            assert chosen>1800 and default<300,(chosen,default)
+            report["clips"].append(dict(name=movie.name,cameraFrames=int(red.sum()),first=pip[0].tolist(),
+                last=pip[-1].tolist(),samples=len(pcm)//2,chosen=chosen,default=default))
+        (out/"camera.json").write_text(json.dumps(report,indent=2))
+        return report
+
     def close(self):
         self.probe()
         Path("end").touch()
@@ -139,6 +192,9 @@ if __name__=="__main__":
             source=Monitor()
             with ExitStack() as stack:
                 result=seat(stack,out,source)
+            if os.getenv("CLOCK_CAMERA")=="1":
+                print(f"::notice title=F09-08/25 Wayland camera::PipeWire {source.serial}, one grant, {result}")
+                sys.exit(0)
             print(f"::notice title=F09-25 Wayland clock::Weston private PipeWire {source.serial}, one grant, "
                   f"{WIDTH}x{HEIGHT} 25fps generated monitor, 12fps output, detached, 800 Hz default, selected 1200 + 1800 Hz. {result}")
         except Exception as exc:

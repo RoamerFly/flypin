@@ -160,9 +160,14 @@ def seat(stack,out,portal=None):
     folder=home/"take"
     source=["--x11"] if portal is None else ["--portal-window",portal.address]
     origin="20" if portal is None else "0"
+    camera=portal is not None and os.getenv("CLOCK_CAMERA")=="1"
+    worker_env=dict(os.environ,FLYPIN_RECORD_OUTPUT_ID="chosen")
+    if camera:
+        worker_env.update(FLYPIN_XVFB_TEST="1",FLYPIN_XVFB_CAMERA="1")
+    pip=["--pip","0","--camera","fixture"] if camera else []
     worker=start("worker",home/"env/recorder/FlyPin.Recording",folder,"False","--selected-audio",
-                 *source,"--monitor","--region",origin,origin,"320","128",stdin=sp.PIPE,stdout=sp.PIPE,
-                 text=True,env=dict(os.environ,FLYPIN_RECORD_OUTPUT_ID="chosen"))
+                 *source,"--monitor",*pip,"--region",origin,origin,"320","128",stdin=sp.PIPE,stdout=sp.PIPE,
+                 text=True,env=worker_env)
     def reply(cmd,expected,timeout=12):
         if cmd: print(cmd,file=worker.stdin,flush=True)
         assert select.select([worker.stdout],[],[],timeout)[0],("worker timeout",cmd)
@@ -177,6 +182,8 @@ def seat(stack,out,portal=None):
         return [r for r in readings if r["properties"].get("media.name","").startswith("flypin-")]
     reply(None,"READY 0 0 0")
     assert not routes()
+    if camera:
+        return portal.camera_take(worker,reply,routes,folder,out)
     reply("start","RECORDING")
     t0=time.monotonic()
     def deadline(seconds):

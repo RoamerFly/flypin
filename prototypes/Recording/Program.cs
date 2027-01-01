@@ -486,6 +486,14 @@ try
                 "(PTS-N/SR/TB-ld(0))*min(1,NB_SAMPLES/SR/30)))'," +
                 "aresample=48000:async=48:min_comp=0:flags=res:min_hard_comp=1000000:comp_duration=4," +
                 "asetpts=N/SR/TB";
+            // Reopen only the explicitly selected camera on each portal take.
+            // Warm it before Pulse starts accumulating samples. A failed or slow
+            // camera must still allow the shared desktop to record.
+            if (window != null && device != null)
+            {
+                camera = new CameraInput(device);
+                await camera.WarmUp();
+            }
             if (monitor && !windows && !mac)
             {
                 if (store.Frames > 0) pulseRemainder ??= [];
@@ -540,7 +548,7 @@ try
                 else
 #endif
                 {
-                    camera = new CameraInput(device!);
+                    camera ??= new CameraInput(device!);
                     if (mac) await camera.WarmUp();
                     Add("-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba",
                         "-video_size", "320x240", "-framerate", RecordingExport.Fps.ToString(), "-i", camera.Input);
