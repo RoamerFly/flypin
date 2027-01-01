@@ -219,13 +219,16 @@ def verify(stack,out,launch):
         dim=np.asarray(image.crop(shade)).astype(np.int16)
         expected=np.asarray(page.crop((20,390+offset,80,456+offset)))*.53+np.array([8,19,23])*.47
         assert np.abs(dim-np.rint(expected)).max()<=3,"missing secondary mask"
-        with Image.open(template+".png") as bar:
+        windows=[w for w in state().get("windows",[]) if w[0]==app.pid]
+        print("::notice title=GNOME toolbar::"+str(windows))
+        with Image.open(shutil.copy2(template+".png",out/(template+"-template.png"))) as bar:
             reference=np.asarray(bar.convert("RGB"))[3:41,3:-3]
             height=bar.height
         scene=np.asarray(image)
         _,score,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(scene,reference,cv2.TM_CCOEFF_NORMED))
         x,y=x-3,y-3
         print(f"::notice title=GNOME mask {stage}::global={x},{y} height={height}, match={score}")
+        assert [app.pid,x,y,694,height,"FlyPin 滚动截图"] in windows,windows
         assert score>.73 and 1600<=x<=2880-694 and 0<=y<=720-height
         assert x+694<=2560 or y+height<=220 or y>=420
         return x,y,height

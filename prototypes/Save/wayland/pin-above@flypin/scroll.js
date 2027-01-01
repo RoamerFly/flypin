@@ -113,7 +113,7 @@ export class ScrollLayer {
                         null, () => this.release());
                     this.bar.connectObject('unmanaged', () => this.release(true),
                         'notify::title', () => this.release(), 'notify::minimized', () => this.release(),
-                        'workspace-changed', () => this.release(), 'position-changed', () => this.invalidate(),
+                        'workspace-changed', () => this.workspaceChanged(), 'position-changed', () => this.invalidate(),
                         'size-changed', () => this.invalidate(), this);
                     Main.layoutManager.connectObject('monitors-changed', () => this.release(), this);
                     Main.overview.connectObject('showing', () => this.release(), this);
@@ -144,6 +144,15 @@ export class ScrollLayer {
         invocation.return_value(new GLib.Variant('(u)', [value]));
     }
 
+    workspaceChanged() {
+        // Mutter can make a secondary-output window sticky synchronously
+        // inside move_frame when workspaces are primary-only. A real
+        // workspace switch is independently handled by workspace_manager.
+        if (this.placing && this.bar?.located_on_workspace(global.workspace_manager.get_active_workspace()))
+            return;
+        this.release();
+    }
+
     update() {
         const bar = this.bar, area = this.region, screen = this.screen;
         const index = this.monitor(screen);
@@ -171,7 +180,16 @@ export class ScrollLayer {
                 .map(([x, y]) => [Math.max(work.x, Math.min(x, right)), Math.max(work.y, Math.min(y, bottom))])
                 .find(([x, y]) => free({x, y, width: rect.width, height: rect.height}));
             if (!slot) return this.release();
-            bar.move_frame(false, ...slot);
+            this.placing = true;
+            try {
+                bar.move_frame(false, ...slot);
+            } finally {
+                this.placing = false;
+            }
+            // Signals emitted during placement may already have revoked
+            // the attachment. Never install actors after release.
+            if (bar !== this.bar) return 0;
+            if (!bar.located_on_workspace(global.workspace_manager.get_active_workspace())) return this.release();
             rect = bar.get_frame_rect();
         }
         if (!free(rect) || rect.width > 694 || rect.height > 620) return this.release();
