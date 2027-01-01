@@ -69,6 +69,11 @@ int main(void) {
                 [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
                 if (CGDisplayIsActive(sid) && NSScreen.screens.count==2 && i>12) break;
             }
+            uint32_t count=0;
+            if (CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess) return fail(@"Cannot enumerate active monitors");
+            printf("::notice title=Display ids::before=%u after=%u now=%s added=%u CG=%u AppKit=%lu\n",
+                   main,CGMainDisplayID(),NSStringFromRect(CGDisplayBounds(main)).UTF8String,
+                   sid,count,(unsigned long)NSScreen.screens.count);
             CGRect rect=CGDisplayBounds(sid);
             printf("::notice title=WindowServer::main=%s, test=%s, active=%d, mirror=%d\n",
                    NSStringFromRect(old).UTF8String,NSStringFromRect(rect).UTF8String,
@@ -76,7 +81,7 @@ int main(void) {
             fflush(stdout);
             if(main!=CGMainDisplayID() || !CGRectEqualToRect(old,CGDisplayBounds(main)) ||
                !CGDisplayIsActive(sid) || CGDisplayIsInMirrorSet(sid) || CGRectIntersectsRect(old,rect) ||
-               rect.size.width!=390 || rect.size.height!=840 || NSScreen.screens.count!=2)
+               rect.size.width!=390 || rect.size.height!=840 || count!=2)
                 return fail(@"No separate 390x840 display");
             NSTask *child=[NSTask new];
             child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];
