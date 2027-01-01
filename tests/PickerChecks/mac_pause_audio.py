@@ -82,6 +82,22 @@ def stage():
     if (pcm) completed++;
 """)
                 source=source.replace("if (!freopen(CLOCK_LOG", "firstTake = access(CLOCK_LOG,F_OK)!=0;\n        if (!freopen(CLOCK_LOG")
+                # Preserve SCK input before alignment and mixing. Keep all
+                # disk writes outside the measured interval.
+                receive="    if (backing) CFRelease(backing);"
+                stop="dispatch_async(frames.writer, ^{ exit(0); });"
+                if source.count(receive)!=1 or source.count(stop)!=1:
+                    raise RuntimeError("Unexpected PCM callback or exit barrier")
+                source=source.replace("static int firstTake;", "static int firstTake; static NSMutableData *inPCM;")
+                source=source.replace(receive,"""
+    if (!inPCM) inPCM = [NSMutableData dataWithCapacity:5760000];
+    if (inPCM.length > 9600000) exit(8);
+    [inPCM appendBytes:dest length:count*sizeof(int16_t)];
+"""+receive)
+                source=source.replace(stop,"""dispatch_async(frames.writer, ^{
+                            NSString *name = firstTake ? @CLOCK_LOG ".one" : @CLOCK_LOG ".two";
+                            exit([inPCM writeToFile:name atomically:YES] ? 0 : 9);
+                        });""")
         if "capture-pauses" in os.getenv("MAC_CASES", ""):
             output = "dispatch_async(self.writer, ^{"
             if source.count(output) != 1:

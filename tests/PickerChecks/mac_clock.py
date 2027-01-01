@@ -77,6 +77,21 @@ def analyze(tool,source,out,count,parts,cut=None):
         assert len(block)==WINDOW
         return [level(block,*basis) for basis in BASIS]
     levels=[measure(i) for i in range(0,len(pcm)-WINDOW+1,WINDOW)]
+    if STALL and not exported:
+        number=int(source.stem.split("-")[1])
+        trace=out.parents[2]/"checks"/("mix-sck.log."+("one","two")[number])
+        raw=array("h",trace.read_bytes())
+        (trim,)=json.loads((out/"pressure.json").read_text())[number]["initialTrim"]
+        assert 0<=trim and trim+len(pcm)<=len(raw),(trim,len(raw),len(pcm))
+        values=[level(raw[trim+i:trim+i+WINDOW],*BASIS[0]) for i in range(0,len(pcm)-WINDOW+1,WINDOW)]
+        holes=[i for i,v in enumerate(values) if v<=1200 and 8<=i<len(values)-8]
+        drops=[i for i,v in enumerate(levels) if v[0]<=600 and 8<=i<len(values)-8]
+        delta=[abs(x-y[0]*2) for x,y in zip(values,levels)]
+        line=dict(inputCount=len(raw),trim=trim,windows=len(delta),inputLow=holes,outputLow=drops,
+                  newLow=sorted(set(drops)-set(holes)),maxDelta=max(delta),medianDelta=statistics.median(delta))
+        (out/(source.stem+".input.json")).write_text(json.dumps(line))
+        print(f"::notice title=SCK input vs mix {number}::"+json.dumps(line)[:800],flush=True)
+        assert not line["newLow"],line
     header="sample,carrier800,marker1800,paused2400"+(",microphone1200" if MIX else "")
     (out/(source.stem+".csv")).write_text(header+"\n"+
         "".join(",".join(map(str,[i*WINDOW,*values]))+"\n" for i,values in enumerate(levels)))
