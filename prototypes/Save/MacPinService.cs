@@ -71,15 +71,21 @@ internal static partial class MacPinService
         Release(current, Sel("release"));
     }
 
+    // Implemented only in the isolated AppKit acceptance target.
+    static partial void ServiceTrace(string eventName);
+
     private static void Receive(nint self, nint command, nint board, nint userData, nint error)
     {
         try
         {
+            ServiceTrace("callback");
             string? reason = Accept(self, board);
+            ServiceTrace(reason ?? "accepted");
             if (error != 0) Marshal.WriteIntPtr(error, reason == null ? 0 : Str(reason));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            ServiceTrace(ex.GetType().Name);
             // Managed exceptions must never escape an Objective-C callback.
             if (error != 0) Marshal.WriteIntPtr(error, Str("无法接收图片，请检查 FlyPin 服务设置和文件权限。"));
         }
@@ -103,6 +109,7 @@ internal static partial class MacPinService
             return invalid;
         Dispatcher.UIThread.Post(() =>
         {
+            ServiceTrace(owner == window ? "dispatch" : "closed");
             if (owner == window) window.OpenDocuments([path], forcePin: true);
         });
         return null;

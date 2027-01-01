@@ -68,12 +68,28 @@ def main():
                                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if compile_client.returncode:
                 raise RuntimeError(f"Native client compile failed {compile_client.stdout[-1800:]}")
+        args = [binary / info["CFBundleExecutable"]]
+        logs = [home / "open.out", home / "open.err"]
+        if external:
+            # Use LaunchServices for a discoverable running bundle on Intel
+            # as well as Apple Silicon. Do not seed or rebuild service caches.
+            args = ["/usr/bin/open", "-W", "--stdout", logs[0], "--stderr", logs[1]]
+            env["DOTNET_ROOT"] = str(Path(shutil.which("dotnet")).resolve().parent)
+            for key in ("HOME", "CFFIXED_USER_HOME", "RUNNER_TEMP", "RUNNER_ENVIRONMENT",
+                        "GITHUB_ACTIONS", "DOTNET_ROOT", "FLYPIN_FINDER_EXTERNAL"):
+                args.extend(["--env", f"{key}={env[key]}"])
+            args.append(contents.parent)
+
+        def app_output():
+            return "".join(p.read_text(errors="replace") for p in logs if p.is_file())
+
         try:
-            result = subprocess.run([binary / info["CFBundleExecutable"]], cwd=home, env=env, text=True,
+            result = subprocess.run(args, cwd=home, env=env, text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
         except subprocess.TimeoutExpired as e:
-            annotation("error", (e.stdout or b"").decode(errors="replace")[-1800:])
-            raise
+            log = (e.stdout or b"").decode(errors="replace") + app_output()
+            raise RuntimeError(f"Service timeout {log[-1800:]}") from e
+        result.stdout += app_output()
         print(platform.machine(), result.stdout)
         prefix = "FINDER_EXTERNAL_PASS " if external else "FINDER_RECEIVER_PASS "
         if result.returncode or prefix not in result.stdout:

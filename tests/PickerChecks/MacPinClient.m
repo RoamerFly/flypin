@@ -21,28 +21,51 @@ static BOOL press(id item) {
     return item && AXUIElementPerformAction((__bridge AXUIElementRef)item, kAXPressAction) == kAXErrorSuccess;
 }
 
+static void printFinderAlert(id ax) {
+    for (id window in attribute(ax, kAXWindowsAttribute)) {
+        id sheet = [attribute(window, CFSTR("AXSheets")) firstObject];
+        if (!sheet && ![attribute(window, kAXSubroleAttribute) isEqual:@"AXDialog"]) continue;
+        for (id item in attribute(sheet ?: window, kAXChildrenAttribute))
+            if ([attribute(item, kAXRoleAttribute) isEqual:@"AXStaticText"])
+                printf("Finder alert: %s\n", [[attribute(item, kAXValueAttribute) description] UTF8String]);
+    }
+}
+
 static BOOL clickService(NSURL *file) {
     if (!AXIsProcessTrusted()) { puts("AX unavailable"); return NO; }
     [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[file]];
-    [NSThread sleepForTimeInterval:1.5];
+    for (int i = 0; i < 30; i++) {
+        [NSThread sleepForTimeInterval:0.2];
+        if ([NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:@"com.apple.finder"] &&
+            i >= 6) break;
+    }
     NSRunningApplication *finder = NSWorkspace.sharedWorkspace.frontmostApplication;
     if (![finder.bundleIdentifier isEqual:@"com.apple.finder"]) { puts("Finder not active"); return NO; }
     id ax = CFBridgingRelease(AXUIElementCreateApplication(finder.processIdentifier));
     id menu = child(attribute(ax, kAXMenuBarAttribute), finder.localizedName);
-    if (!press(menu)) { puts("Finder menu unavailable"); return NO; }
-    [NSThread sleepForTimeInterval:0.4];
-    id items = [attribute(menu, kAXChildrenAttribute) firstObject];
-    id services = child(items, @"Services") ?: child(items, @"服务");
-    if (press(services)) {
-        [NSThread sleepForTimeInterval:0.6];
-        id submenu = [attribute(services, kAXChildrenAttribute) firstObject];
-        id entry = child(submenu, command);
-        if ([attribute(entry, kAXEnabledAttribute) boolValue] && press(entry)) {
-            puts("Finder menu pressed");
-            return YES;
+    // The Services submenu is built lazily. Retry discovery only. An AX
+    // press on the command itself must never be sent twice.
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (!press(menu)) { puts("Finder menu unavailable"); return NO; }
+        [NSThread sleepForTimeInterval:0.4];
+        id items = [attribute(menu, kAXChildrenAttribute) firstObject];
+        id services = child(items, @"Services") ?: child(items, @"服务");
+        if (press(services)) {
+            for (int poll = 0; poll < 8; poll++) {
+                [NSThread sleepForTimeInterval:0.2];
+                id submenu = [attribute(services, kAXChildrenAttribute) firstObject];
+                id entry = child(submenu, command);
+                if (![attribute(entry, kAXEnabledAttribute) boolValue]) continue;
+                if (!press(entry)) { puts("Finder press failed"); exit(4); }
+                puts("Finder menu pressed");
+                [NSThread sleepForTimeInterval:1.5];
+                printFinderAlert(ax);
+                return YES;
+            }
         }
+        if (items) AXUIElementPerformAction((__bridge AXUIElementRef)items, kAXCancelAction);
+        [NSThread sleepForTimeInterval:0.4];
     }
-    if (items) AXUIElementPerformAction((__bridge AXUIElementRef)items, kAXCancelAction);
     puts("Service menu item unavailable");
     return NO;
 }

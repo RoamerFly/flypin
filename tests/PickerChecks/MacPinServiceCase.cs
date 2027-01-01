@@ -8,6 +8,13 @@ namespace FlyPin.Desktop;
 
 internal static partial class MacPinService
 {
+    internal static string LastServiceEvent = "no callback";
+    static partial void ServiceTrace(string eventName)
+    {
+        LastServiceEvent = eventName;
+        Console.WriteLine($"Service {eventName}");
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -69,6 +76,7 @@ public partial class SaveWindow
             return true;
         }
         int stage = 0;
+        long pressed = 0;
         System.Diagnostics.Process? client = null;
         DispatcherTimer.Run(() =>
         {
@@ -94,6 +102,7 @@ public partial class SaveWindow
                     Console.WriteLine("External client " + details);
                     if (client.ExitCode != 0) throw new IOException("Service unavailable");
                     client.Dispose();
+                    pressed = Environment.TickCount64;
                     stage = 21;
                 }
                 else if (stage == 21 && !window.openingDocuments &&
@@ -107,6 +116,12 @@ public partial class SaveWindow
                     Console.WriteLine("FINDER_EXTERNAL_PASS single topmost 32256 pixels editor-hidden");
                     app.Shutdown();
                     return false;
+                }
+                else if (stage == 21 && Environment.TickCount64 - pressed > 12000)
+                {
+                    var state = string.Join(",", app.Windows.Select(w => $"{w.GetType().Name}/{w.IsVisible}/{w.Topmost}"));
+                    throw new IOException($"service={MacPinService.LastServiceEvent} provider={FileManagerIntegration.Read()} " +
+                        $"opening={window.openingDocuments} pins={window.pins.Count} source={window.source != null} windows={state}");
                 }
                 else if (stage == 0)
                 {
