@@ -124,7 +124,7 @@ internal static partial class MacPointer
         var window=NativeWindow(host);
         var displays=ActiveDisplays();
         if (!MacPauseAllowed() || window==0 || displays.Length!=(portrait?2:1) ||
-            !displays.Any(s=>s.Contains(area) && (!portrait || s is { Width:390,Height:840 })))
+            !displays.Any(s=>s.Contains(area) && (!portrait || s.Position==default || s is { Width:390,Height:840 })))
             return false;
         var number=Send(window,sel_registerName("windowNumber"));
         if (number<=0) return false;

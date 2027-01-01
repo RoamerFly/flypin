@@ -111,6 +111,8 @@ internal static class RecordingToolbar
             (currentRecording != null && (cast != null || recordingAnchor != null)))
             throw new IOException("请重新选择录屏区域。");
         var initialLayout = cast == null && !portal ? RecordingControlsWin.LayoutOf(owner) : null;
+        using var x11Layout = initialLayout != null && OperatingSystem.IsLinux()
+            ? new DesktopCapture.X11RecordingLayout() : null;
         var original = region;
         var previewSize = new PixelSize(frame.Width, frame.Height);
 #if FLYPIN_DIAGNOSTICS
@@ -226,7 +228,8 @@ internal static class RecordingToolbar
             return null;
         }
 #endif
-        bool SameLayout() => initialLayout == null || initialLayout.SequenceEqual(RecordingControlsWin.LayoutOf(owner));
+        bool SameLayout() => initialLayout == null || initialLayout.SequenceEqual(RecordingControlsWin.LayoutOf(owner))
+            && x11Layout?.Matches() != false;
         if (!SameLayout()) throw new IOException("屏幕布局已变化，请重新选择录屏区域。");
         var position = placement ?? windowsControls?.Position ?? area.Position;
         int source = settings.Source;
@@ -438,6 +441,15 @@ internal static class RecordingToolbar
             Hint("请恢复同一共享画面的原尺寸，再点继续。也可停止并剪辑已录片段。");
         }
         void LayoutChanged(object? sender, EventArgs args) => OnLayout(!SameLayout());
+        // Screens.Changed can miss monitor splits on X11. Keep observing
+        // while paused so restoring the original layout enables Continue.
+        DispatcherTimer? randr = null;
+        void CheckRandR(object? sender, EventArgs args)
+        {
+            if (sealedRecording || completed.Task.IsCompleted) return;
+            bool lost = !SameLayout();
+            if (lost != layoutLost) OnLayout(lost);
+        }
         void OnLayout(bool lost)
         {
             if (completed.Task.IsCompleted || sealedRecording || windowsControls == null) return;
@@ -1151,6 +1163,12 @@ internal static class RecordingToolbar
         try
         {
             if (windowsControls != null) owner.Screens.Changed += LayoutChanged;
+            if (windowsControls != null && x11Layout?.Supported == true)
+            {
+                randr = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+                randr.Tick += CheckRandR;
+                randr.Start();
+            }
             status.Text = "准备录制…";
             bar.Show();
             if (windowsControls != null) bar.Position = position;
@@ -1191,6 +1209,7 @@ internal static class RecordingToolbar
 #if CLASSIC_NATIVE && FLYPIN_DIAGNOSTICS
             if (windowsPattern) { DropPatternInput = null; EndPatternEncoder = null; PatternDisplayLost = null; PatternLayoutRace = null; }
 #endif
+            randr?.Stop();
             if (windowsControls != null) owner.Screens.Changed -= LayoutChanged;
             sampler.Stop();
             timer.Stop();

@@ -1589,10 +1589,11 @@ def exercise(name, out, host, win):
 
     cast = []
     try:
-        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
+        if os.getenv("FLYPIN_CHECK_PASSIVE")=="1" or name=="resident-keys":
             # GNOME 50 may leave a newly mapped private client inactive.
             # Establish a real foreground document before launching FlyPin.
-            wait(lambda:origin.get_mapped() and panel.get_allocated_width()>800,"source mapped")
+            document=origin if name=="resident-keys" else panel
+            wait(lambda:origin.get_mapped() and document.get_allocated_width()>800,"source mapped")
             settle(.6)
             if not origin.is_active():
                 xd("mousemove",722,540,"sleep",.15,"click",1)

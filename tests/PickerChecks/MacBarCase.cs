@@ -21,6 +21,9 @@ public partial class SaveWindow
         bool full=mode=="full", narrow=mode=="narrow", compact=full || narrow;
         var rid=ProfileTestDesktop.RequireProfileDesktop();
         bool portrait=narrow && Env("FLYPIN_NATIVE_PORTRAIT")=="1";
+        // Like 1.0.1 CaptureTools.cs:286, reserve a full toolbar on the
+        // other monitor when recording the narrow secondary display.
+        if (portrait) compact=false;
         var native=MacPointer.ActiveDisplays();
         var monitor=Screens.All.SingleOrDefault(m=>portrait
             ? m.Bounds.Width==390 && m.Bounds.Height==840 : m.Bounds.Position==default);
@@ -49,6 +52,7 @@ public partial class SaveWindow
         var screen=monitor.Bounds;
         int scale=(int)monitor.Scaling;
         var work=monitor.WorkingArea;
+        var controlsWork=portrait ? Screens.All.Single(m=>m.Bounds.Position==default).WorkingArea : work;
         bool simulated=narrow && work.Width>=446;
         if (narrow)
         {
@@ -163,8 +167,9 @@ public partial class SaveWindow
             }
             if (simulated) MacRecordingWorkspace.TestWork=work;
             if (narrow && (MacRecordingWorkspace.Narrow(this,screen)!=work ||
-                RecordingControlsWin.Locate(this,area,false) is not { Placement:null }))
-                throw new IOException("Expected the real compact controller path");
+                RecordingControlsWin.Locate(this,area,false) is not { } expectedBar ||
+                (expectedBar.Placement==null)!=compact))
+                throw new IOException("Unexpected narrow controller placement");
             var run=RecordingToolbar.Run(this,screen,pixels,1,Root,null,frame,false);
             async Task Until(Func<bool> ready,string step)
             {
@@ -207,7 +212,7 @@ public partial class SaveWindow
                 if (TopLevel.GetTopLevel(button)!=host || !button.IsEffectivelyVisible ||
                     !button.IsEffectivelyEnabled || button.Bounds.Width<=0 || button.Bounds.Height<=0) return false;
                 var point=button.PointToScreen(new(button.Bounds.Width/2,button.Bounds.Height/2));
-                return work.Contains(point) && MacPointer.MacBarTarget(host,point);
+                return (host==dialog || !portrait ? work : controlsWork).Contains(point) && MacPointer.MacBarTarget(host,point);
             }
             Button? ButtonFor(string caption)=>bar?.GetVisualDescendants().OfType<Button>()
                 .FirstOrDefault(b=>b.Content as string==caption && b.IsEffectivelyVisible && b.IsEffectivelyEnabled);
@@ -222,12 +227,13 @@ public partial class SaveWindow
                 var box=new PixelRect(visible.PointToScreen(default),PixelSize.FromSize(visible.ClientSize,1));
                 if (full) bars.Add(new(box.X*scale,box.Y*scale,box.Width*scale,box.Height*scale));
                 var inside=new PixelRect(box.X+8,box.Y+8,box.Width-16,box.Height-16);
-                var expected=narrow ? new PixelSize(work.Width,(int)Math.Floor(work.Width/446d*192)) : new PixelSize(446,192);
-                Check(visible.IsVisible && visible.Topmost && screen.Contains(box) && box.Size==expected &&
+                var expected=narrow && !portrait ? new PixelSize(work.Width,(int)Math.Floor(work.Width/446d*192)) : new PixelSize(446,192);
+                Check(visible.IsVisible && visible.Topmost && (portrait ? controlsWork : screen).Contains(box) && box.Size==expected &&
                     (compact || !box.Intersects(area)) && MacPointer.MacPauseOwns(visible,inside,portrait) &&
-                    (!narrow || work.Contains(box) && MacPointer.MacBarWindowBox(visible)==box && box.Intersects(area) &&
+                    (!narrow || (portrait ? controlsWork : work).Contains(box) && MacPointer.MacBarWindowBox(visible)==box &&
+                        box.Intersects(area)==compact && (caption=="暂停" ||
                         new[]{"继续","重录","停止并剪辑","画笔","箭头","操作桌面"}.All(name=>
-                            ButtonFor(name) is { } b && Accessible(visible,b))) &&
+                            ButtonFor(name) is { } b && Accessible(visible,b)))) &&
                     State().Contains($"{pixels.Width}×{pixels.Height}") && State().Contains(':') &&
                     ButtonFor(caption)!=null && ButtonFor("重录")!=null && ButtonFor("停止并剪辑")!=null &&
                     ButtonFor("画笔")!=null && ButtonFor("箭头")!=null,
@@ -239,11 +245,12 @@ public partial class SaveWindow
                 void Guard()
                 {
                     token.ThrowIfCancellationRequested();
-                    if (!compact || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
+                    var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
+                    if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
                         (host==dialog ? !narrow || tool!=Field<Button>("start") :
-                            host!=bar || !State().StartsWith("已暂停") || ButtonFor(caption)!=tool) ||
-                        TopLevel.GetTopLevel(tool)!=host || narrow && !work.Contains(at) ||
-                        !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) || !screen.Contains(at) ||
+                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : "已暂停") || ButtonFor(caption)!=tool) ||
+                        TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
+                        !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
                         !MacPointer.MacBarTarget(host,at))
                         throw new IOException($"Unsafe paused toolbar target {caption} at {at}");
                 }
@@ -307,12 +314,17 @@ public partial class SaveWindow
                     if (full) { layerTimer.Stop(); Snapshot(); segment=-1; }
                     if (full) MacPointer.MacBarBackdrop(page,screen,false);
                 }
-                else { Geometry("暂停"); Press("暂停"); }
+                else
+                {
+                    Geometry("暂停");
+                    if (portrait) await ClickNative(bar!,ButtonFor("暂停")!,"暂停",false);
+                    else Press("暂停");
+                }
                 await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
                 await Task.Delay(190,token);
                 Geometry("继续");
                 if (pass==1) break;
-                if (compact)
+                if (compact || portrait)
                 {
                     await ClickTool("画笔");
                     var sample=narrow ? new PixelRect(area.X+80,area.Y+12,16,16)
@@ -344,7 +356,11 @@ public partial class SaveWindow
                 label+" final silent MP4"+(compact?", two real F8 events released":""));
             foreach (var (state,phases) in samples)
                 Console.WriteLine($"::notice title=Mac F09-09 source::{string.Join(',',phases)} {state}");
-            try { await VerifyBarPixels(movie,"Mac "+mode,pixels,token); }
+            try
+            {
+                await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
+                if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/pen/arrow/desktop/resume/stop, all MP4 pixels checked");
+            }
             catch (IOException error) when (full && error.Message.Contains("contamination frame"))
             {
                 // Keep the original all-pixel assertion. Diagnose the whole

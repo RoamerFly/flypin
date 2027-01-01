@@ -61,6 +61,46 @@ internal static partial class DesktopCapture
         finally { XRRFreeMonitors(list); }
     }
 
+    // RandR 1.5 can change logical monitors without changing any output
+    // modes or the framebuffer. Keep a single connection for this recording.
+    internal sealed class X11RecordingLayout : IDisposable
+    {
+        private nint display;
+        private readonly PixelRect[] original;
+        internal X11RecordingLayout()
+        {
+            display = XOpenDisplay(0);
+            if (display == 0) throw new IOException("无法连接 X11 桌面。");
+            try { original = Read(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+            {
+                original = [];
+                Dispose();
+            }
+            catch { Dispose(); throw; }
+        }
+
+        private PixelRect[] Read() => XMonitors(display,XDefaultRootWindow(display))
+            .OrderBy(r=>r.X).ThenBy(r=>r.Y).ThenBy(r=>r.Width).ThenBy(r=>r.Height).ToArray();
+        internal bool Supported => original.Length > 0;
+        private bool unchanged = true;
+        internal bool Matches()
+        {
+            if (display == 0 || !Supported) return true;
+            // A transient empty monitor list neither proves removal nor
+            // authorizes resuming after a confirmed layout change.
+            var current = Read();
+            if (current.Length > 0) unchanged = original.SequenceEqual(current);
+            return unchanged;
+        }
+        public void Dispose()
+        {
+            if (display == 0) return;
+            XCloseDisplay(display);
+            display = 0;
+        }
+    }
+
     internal static (PixelRect[] Areas, int Current) Displays(Screens screens, bool queryPointer = true) =>
         Displays(screens,out _,queryPointer);
 
