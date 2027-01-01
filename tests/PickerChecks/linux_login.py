@@ -34,6 +34,7 @@ def supervise(binary):
         print(result)
         if code:
             raise RuntimeError(result[-1200:])
+        if case=="quick": return
         if case=="privacy":
             print(f"::notice title=F10-22 {backend}::PASS fallback only: disabled with visible hint, "
                   "main and settings captured, no unsupported writes, cancel + apply preserve both clean and legacy preferences")
@@ -160,6 +161,9 @@ def seat(out):
                 time.sleep(.8)
             assert proc.poll() is None
             if case=="privacy": privacy(home,out)
+            elif case=="quick":
+                from linux_quick import exercise_quick
+                exercise_quick(backend,home,out,wait)
             else: exercise(home,out)
         finally:
             if proc.poll() is None:
@@ -176,13 +180,13 @@ if __name__=="__main__":
     backend=sys.argv[2]
     assert backend in ("x11","wayland")
     case=sys.argv[4] if sys.argv[1]=="--seat" else sys.argv[3] if len(sys.argv)>3 else "login"
-    assert case in ("login","privacy")
+    assert case in ("login","privacy","quick")
     if sys.argv[1]=="--seat":
         seat(Path(sys.argv[3]))
     else:
         try: supervise(Path(sys.argv[1]).resolve(strict=True))
         except Exception as exc:
             detail=str(exc).replace("%","%25").replace("\n"," / ").replace("\r"," ")
-            code="F10-22" if case=="privacy" else "F10-20"
+            code={"privacy":"F10-22","quick":"F03-20","login":"F10-20"}[case]
             print(f"::error title={code} {backend}::{detail}")
             raise
