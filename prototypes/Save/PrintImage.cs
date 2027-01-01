@@ -234,7 +234,7 @@ internal static class PrintOutput
         if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("CUPS_SERVER")=="/run/cups/cups.sock")
             return PrintPortal.Send(owner,image,plan,token);
         if (OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("CUPS_SERVER")=="/private/var/run/cupsd" &&
-            Environment.GetEnvironmentVariable("FLYPIN_MAC_PRINT_CANCEL")=="1")
+            Environment.GetEnvironmentVariable("FLYPIN_MAC_PRINT_LOOPBACK")=="1")
             return PrintMac.Send(image,plan,token);
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);

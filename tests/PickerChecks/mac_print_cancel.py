@@ -1,94 +1,228 @@
-"""Two non-listening loopback queues on a fresh Mac runner. Never submit a job."""
+"""Real AppKit controls, only two private, local CUPS queues on a fresh hosted Mac."""
 import os
 from pathlib import Path
 import platform
+import select
 import socket
 import subprocess as sp
 import sys
+import threading
 import time
-
 import traceback
+
+
 def report(kind, error, tb):
-    print("::error::" + " ".join("".join(traceback.format_exception(kind,error,tb))[-610:].split()))
+    print("::error::" + " ".join("".join(traceback.format_exception(kind,error,tb))[-790:].split()))
     sys.__excepthook__(kind,error,tb)
+
+
 sys.excepthook = report
 env = os.environ
-rid = env["RID"]
 if not __debug__ or sys.platform != "darwin" or os.getuid() == 0:
     raise SystemExit("Isolated unprivileged Mac check with assertions required")
 assert env.get("RUNNER_ENVIRONMENT") == "github-hosted" and env.get("GITHUB_ACTIONS") == "true"
+rid = env["RID"]
 assert env.get("RUNNER_OS") == "macOS" and {"arm64":"osx-arm64","x86_64":"osx-x64"}[platform.machine()] == rid
+entry = env["FLYPIN_PRINT_ENTRY"]
+assert entry in ("selection","board","pin")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
-assert workspace == Path.cwd() and not env.get("CUPS_SERVER") and not env.get("LPDEST") and not env.get("PRINTER")
+assert workspace == Path.cwd() and not any(env.get(k) for k in ("CUPS_SERVER","LPDEST","PRINTER"))
 root = workspace/"artifacts/parity"/rid
-out = root/"mac-print-selection"
 ax = Path(env["RUNNER_TEMP"])/"mac-print-cancel"
 app = workspace/"artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
-assert ax.is_file() and app.is_file() and not out.exists()
+assert ax.is_file() and not ax.is_symlink() and app.is_file()
 root.mkdir(parents=True,exist_ok=True)
 server = "/private/var/run/cupsd"
 child = dict(env, LC_ALL="C", CUPS_SERVER=server, FLYPIN_CHECK_INCREMENT="hosted-print",
-             FLYPIN_PRINT_LOCAL="1", FLYPIN_MAC_PRINT_CANCEL="1", FLYPIN_PRINT_ENTRY="selection")
-queues = ("FlyPinLetter", "FlyPinA4")
+             FLYPIN_PRINT_LOCAL="1", FLYPIN_MAC_PRINT_LOOPBACK="1")
+queues = ("FlyPinLetter","FlyPinA4")
 created = []
 sockets = []
+received = [[],[]]
+errors = []
+import pymupdf
+
+# PDF-capable local printer. No executable filters, shell commands, drivers or remote URLs.
+ppd = """*PPD-Adobe: "4.3"
+*FormatVersion: "4.3"
+*FileVersion: "1.0"
+*LanguageVersion: English
+*LanguageEncoding: ISOLatin1
+*PCFileName: "FLYPIN.PPD"
+*Manufacturer: "FlyPin"
+*Product: "(FlyPin Local)"
+*ModelName: "FlyPin Local"
+*NickName: "FlyPin Local Color PDF"
+*ShortNickName: "FlyPin PDF"
+*ColorDevice: True
+*DefaultColorSpace: RGB
+*FileSystem: False
+*LanguageLevel: "3"
+*PSVersion: "(3010.000) 0"
+*cupsFilter: "application/vnd.cups-pdf 0 -"
+*OpenUI *PageSize/Media Size: PickOne
+*OrderDependency: 10 AnySetup *PageSize
+*DefaultPageSize: MEDIA
+*PageSize A4/A4: "<</PageSize[595 842]>>setpagedevice"
+*PageSize Letter/US Letter: "<</PageSize[612 792]>>setpagedevice"
+*CloseUI: *PageSize
+*OpenUI *PageRegion/Media Region: PickOne
+*OrderDependency: 10 AnySetup *PageRegion
+*DefaultPageRegion: MEDIA
+*PageRegion A4/A4: "<</PageSize[595 842]>>setpagedevice"
+*PageRegion Letter/US Letter: "<</PageSize[612 792]>>setpagedevice"
+*CloseUI: *PageRegion
+*DefaultImageableArea: MEDIA
+*ImageableArea A4: "0 0 595 842"
+*ImageableArea Letter: "0 0 612 792"
+*DefaultPaperDimension: MEDIA
+*PaperDimension A4: "595 842"
+*PaperDimension Letter: "612 792"
+*DefaultResolution: 300dpi
+"""
+
 
 def run(*cmd):
-    p = sp.run(cmd, env=child, capture_output=True, text=True, timeout=15)
+    p = sp.run(cmd,env=child,capture_output=True,text=True,timeout=12)
     if p.stderr.strip():
         print(p.stderr.strip()[:600])
     if p.returncode:
         raise RuntimeError(f"{cmd[0]} {cmd[1:]} failed ({p.returncode}) {p.stdout[:300]}")
     return p.stdout.strip()
 
+
 def admin(*args):
     run("/usr/bin/sudo","-n","/usr/sbin/lpadmin","-h",server,*args)
+
 
 def status(*args):
     return run("/usr/bin/lpstat","-h",server,*args)
 
-def verify(stage):
-    devices = status("-v").splitlines()
-    assert sorted(devices) == sorted(f"device for {q}: {uri}" for q,uri in created),devices
-    assert status("-d").split()[-1] == queues[0]
-    jobs = [status("-W","all","-o",q) for q in queues]
-    assert not any(jobs), "unexpected CUPS job"
-    print(f"::notice title=Mac F03-23::{stage} {devices} default={queues[0]} jobs=0/0")
 
-try:
-    assert "running" in status("-r") and Path(server).is_socket()
-    assert not status("-e") and not status("-W","all","-o"),"Expected fresh runner without printers or jobs"
-    for q,paper in zip(queues,("Letter","A4")):
-        sock = socket.socket()
-        sockets.append(sock)
-        sock.bind(("127.0.0.1",0)) # occupy port, never listen or accept
-        uri = "socket://127.0.0.1:"+str(sock.getsockname()[1])
-        admin("-p",q,"-E","-D",q,"-v",uri,"-m","drv:///sample.drv/generic.ppd",
-              "-o","printer-is-shared=false","-o","PageSize="+paper)
-        created.append((q,uri))
-    admin("-d",queues[0])
-    verify("before")
+def verify(stage, count=0):
+    assert len(created)==len(sockets)==2 and not errors,errors
+    expected = []
+    for sock,(q,uri) in zip(sockets,created):
+        ip,port = sock.getsockname()
+        assert ip=="127.0.0.1" and sock.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN)
+        assert uri==f"socket://127.0.0.1:{port}"
+        expected.append(f"device for {q}: {uri}")
+    assert sorted(status("-e").splitlines())==sorted(queues)
+    assert status("-d").split()[-1]==queues[0]
+    jobs = status("-W","all","-o").splitlines()
+    assert len(jobs)==count and all(j.startswith(queues[1]+"-") for j in jobs),jobs
+    assert [len(r) for r in received]==[0,count]
+    devices = status("-v").splitlines()
+    assert sorted(devices)==sorted(expected),devices
+    print(f"::notice title=Mac F03-23::{entry} {stage} {devices} default={queues[0]} jobs=0/{count}")
+
+
+def receive(index,sock):
+    try:
+        while True:
+            connection,peer = sock.accept()
+            with connection:
+                assert peer[0]=="127.0.0.1"
+                connection.settimeout(2)
+                body = bytearray()
+                while True:
+                    try:
+                        chunk = connection.recv(65536)
+                    except socket.timeout:
+                        break
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                    assert len(body)<=16*1024*1024
+                if body:
+                    received[index].append(bytes(body))
+    except Exception as error:
+        errors.append(repr(error))
+
+
+def drive(pid,mode):
+    path = root/f"mac-print-{entry}-{mode}-ax.txt"
+    with path.open("x") as log, sp.Popen([ax,str(pid),mode],env=child,stdout=sp.PIPE,stdin=sp.PIPE,
+                                         stderr=log,text=True) as driver:
+        try:
+            if mode=="submit":
+                assert select.select([driver.stdout],[],[],39)[0],"AX ready timeout"
+                assert driver.stdout.readline().strip()==f"READY {pid} FlyPinA4","no exact AX selection"
+                # The driver cannot press Print without this one-use reply from its owning parent.
+                verify("immediately before confirmation")
+                driver.stdin.write(f"LOCAL {pid} FlyPinA4\n")
+                driver.stdin.flush()
+            assert driver.wait(timeout=40 if mode=="cancel" else 12)==0,"AX driver failed"
+        finally:
+            if driver.poll() is None:
+                driver.kill()
+                driver.wait(timeout=5)
+            trace=path.read_text()
+            print("::notice::"+" ".join(trace[-1450:].split()))
+    assert ("CANCELLED" if mode=="cancel" else "SUBMITTED")+" FlyPinA4" in trace
+
+
+def exercise(mode):
+    out = root/f"mac-print-{entry}-{mode}"
+    assert not out.exists()
+    verify("before "+mode)
     with sp.Popen(["dotnet",app,out],env=child,stdin=sp.DEVNULL) as p:
         try:
-            with (root/"mac-print-ax.txt").open("x") as log:
-                driver = sp.run([ax,str(p.pid)],env=child,stdout=log,stderr=sp.STDOUT,timeout=42)
-            trace = (root/"mac-print-ax.txt").read_text()
-            print("::notice::" + " ".join(trace[-1150:].split()))
-            driver.check_returncode()
-            assert "CANCELLED FlyPinA4" in trace
-            assert p.wait(timeout=15) == 0
+            drive(p.pid,mode)
+            assert p.wait(timeout=25)==0
         finally:
             if p.poll() is None:
                 p.kill()
                 p.wait(timeout=5)
-    time.sleep(1)
-    verify("after AX cancellation")
-    checks = (out/"checks.txt").read_text().splitlines()
-    assert checks[-1:] == ["PASS"] and any("selection returned to original UI" in s for s in checks)
-    print("::notice title=Mac F03-23::selection changed to FlyPinA4, cancelled, returned, no jobs")
+    checks=(out/"checks.txt").read_text().splitlines()
+    assert checks[-1:]==["PASS"] and any(entry+" returned to original UI" in s for s in checks)
+    if mode=="cancel":
+        time.sleep(1)
+        verify("after cancellation")
+        return
+    limit=time.monotonic()+25
+    while time.monotonic()<limit and (not received[1] or status("-W","not-completed","-o")):
+        time.sleep(.4)
+    print("::notice::"+" ".join((status("-p")+" "+status("-W","all","-o")).split())[:450])
+    assert not status("-W","not-completed","-o"),"Pending local job"
+    verify("after submission",1)
+    payload=received[1][0]
+    assert payload.startswith(b"%PDF-"),repr(payload[:32])
+    (out/"received.pdf").write_bytes(payload)
+    with pymupdf.open(stream=payload,filetype="pdf") as doc:
+        assert len(doc)==1
+        page=doc[0]
+        w,h=page.rect.width,page.rect.height
+        pix=page.get_pixmap(colorspace=pymupdf.csRGB,alpha=False)
+        color=pix.pixel(pix.width//2,pix.height//2)
+        expected={"selection":(0,0,255),"board":(255,0,0),"pin":(0,255,255)}[entry]
+        print(f"::notice title=Mac F03-23::{entry} bytes={len(payload)} page={w:.2f}x{h:.2f} rot={page.rotation} center={color}")
+        assert abs(min(w,h)-595)<2 and abs(max(w,h)-842)<2,"Expected A4"
+        assert (w<h)==(entry=="pin"),"Wrong page direction"
+        assert all(abs(a-b)<=30 for a,b in zip(color,expected)),"Wrong source image"
+
+
+try:
+    assert "running" in status("-r") and Path(server).is_socket()
+    assert not status("-e") and not status("-W","all","-o"),"Expected fresh runner without printers or jobs"
+    for index,(q,paper) in enumerate(zip(queues,("Letter","A4"))):
+        sock=socket.socket()
+        sockets.append(sock)
+        sock.bind(("127.0.0.1",0))
+        sock.listen(3)
+        threading.Thread(target=receive,args=(index,sock),daemon=True).start()
+        uri="socket://127.0.0.1:"+str(sock.getsockname()[1])
+        path=root/f"mac-print-{q}.ppd"
+        path.write_text(ppd.replace("MEDIA",paper),encoding="ascii")
+        admin("-p",q,"-E","-D",q,"-v",uri,"-P",str(path),"-o","printer-is-shared=false","-o","PageSize="+paper)
+        created.append((q,uri))
+    admin("-d",queues[0])
+    if entry!="selection":
+        exercise("cancel")
+    exercise("submit")
 finally:
     for q,uri in reversed(created):
-        if status("-v",q) == f"device for {q}: {uri}":
+        if status("-v",q)==f"device for {q}: {uri}":
             admin("-x",q)
     for sock in sockets:
         sock.close()

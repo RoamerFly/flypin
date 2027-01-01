@@ -644,14 +644,18 @@ jobs:
           name: linux-print-${{ matrix.seat }}
           path: artifacts/parity/linux-print/
 
-  mac-print-cancel:
-    if: contains(github.event.head_commit.message, '[mac-print-cancel]')
+  mac-print-loopback:
+    if: contains(github.event.head_commit.message, '[mac-print-loopback]')
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64 }
-          - { runner: macos-15-intel, rid: osx-x64 }
+          - { runner: macos-15, rid: osx-arm64, entry: selection }
+          - { runner: macos-15, rid: osx-arm64, entry: board }
+          - { runner: macos-15, rid: osx-arm64, entry: pin }
+          - { runner: macos-15-intel, rid: osx-x64, entry: selection }
+          - { runner: macos-15-intel, rid: osx-x64, entry: board }
+          - { runner: macos-15-intel, rid: osx-x64, entry: pin }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 7
     steps:
@@ -661,18 +665,21 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Select another local printer then cancel in the Mac print panel
+      - name: Check isolated Mac loopback jobs
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_PRINT_ENTRY: ${{ matrix.entry }}
           RID: ${{ matrix.rid }}
         run: |
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false -p:FlyPinHostedPrint=true "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
           xcrun clang -fobjc-arc -framework AppKit -framework ApplicationServices tests/PickerChecks/mac_print_cancel.m -o "$RUNNER_TEMP/mac-print-cancel"
-          python3 -IBu tests/PickerChecks/mac_print_cancel.py
+          python3 -m venv "$RUNNER_TEMP/printvenv"
+          "$RUNNER_TEMP/printvenv/bin/python" -m pip install -q PyMuPDF
+          "$RUNNER_TEMP/printvenv/bin/python" -IBu tests/PickerChecks/mac_print_cancel.py
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: mac-print-cancel-${{ matrix.rid }}
+          name: mac-print-loopback-${{ matrix.rid }}-${{ matrix.entry }}
           path: artifacts/parity/${{ matrix.rid }}/mac-print*
           retention-days: 7
 

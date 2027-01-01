@@ -15,7 +15,7 @@ public partial class SaveWindow
         var entry=Env("FLYPIN_PRINT_ENTRY");
         if (!(OperatingSystem.IsWindows() && Env("RUNNER_OS")=="Windows" ||
               OperatingSystem.IsMacOS() && Env("RUNNER_OS")=="macOS" && Env("CUPS_SERVER")=="/private/var/run/cupsd" &&
-              Env("FLYPIN_MAC_PRINT_CANCEL")=="1" ||
+              Env("FLYPIN_MAC_PRINT_LOOPBACK")=="1" ||
               OperatingSystem.IsLinux() && Env("RUNNER_OS")=="Linux" && Env("CUPS_SERVER")=="/run/cups/cups.sock") ||
             Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Env("FLYPIN_PRINT_LOCAL")!="1" || entry is not ("selection" or "board" or "pin"))
@@ -52,7 +52,7 @@ public partial class SaveWindow
                     await InkUndoCase.Until(()=>Save.IsEnabled && IsEnabled && pendingPreview.IsCompleted,
                         "print image ready",deadline.Token);
                     PreviewArea.Focus();
-                    InkUndoCase.KeyPress(this,Key.P,KeyModifiers.Control);
+                    InkUndoCase.KeyPress(this,Key.P,DesktopKeys.Primary);
                     break;
                 case "pin":
                 {
