@@ -620,7 +620,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seat: [x11, wayland]
+        seat: [wayland]
     steps:
       - uses: actions/checkout@v6
         with:

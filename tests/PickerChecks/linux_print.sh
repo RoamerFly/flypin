@@ -7,9 +7,12 @@ if [[ $# == 0 ]]; then
   mkdir -p "$out"
   trap 'echo "::error::print setup failed at line $LINENO"' ERR
   sudo systemctl start cups
-  sudo cupsctl PreserveJobFiles=Yes
+  sudo cupsctl PreserveJobFiles=Yes AccessLogLevel=all
+  # Supply a full PPD even on runners without the sample drivers.
+  model=$(lpinfo -m | awk '/Generic PDF Printer|Generic PostScript Printer/ && !found {print $1;found=1}')
+  echo "::notice::local model=$model"
   for q in FlyPinDefault FlyPinOther; do
-    if ! sudo lpadmin -p "$q" -E -v file:/dev/null -m drv:///sample.drv/generic.ppd >"$out/setup.log" 2>&1; then
+    if ! sudo lpadmin -p "$q" -E -v file:/dev/null -m "${model:-drv:///sample.drv/generic.ppd}" >"$out/setup.log" 2>&1; then
       echo "::notice::$(cat "$out/setup.log")"
       sudo lpadmin -p "$q" -E -v file:/dev/null -m raw 2>&1 | sed 's/^/::notice::/'
     fi
@@ -36,6 +39,6 @@ if [[ $SEAT == x11 ]]; then openbox > "$out/openbox.log" 2>&1 & fi
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 dbus-monitor --session "interface='org.freedesktop.portal.Print'" "interface='org.freedesktop.portal.Request'" > "$out/print.log" &
 if ! /usr/bin/python3 -IBu tests/PickerChecks/linux_print.py "$out"; then
-  grep -E 'member=|uint32|orientation' "$out/print.log" | tail -n 12 | sed 's/^/::notice::/'
+  tail -n 20 "$out/print.log"
   exit 1
 fi

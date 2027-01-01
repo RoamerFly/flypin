@@ -126,6 +126,7 @@ def run(entry, cancel, attempt=1):
             wait(lambda: state(button, 'SENSITIVE'))
             if not cancel and entry != 'pin-default':
                 choose_page(entry)
+                assert table.is_row_selected(row) and cell.get_name() == 'FlyPinOther'
             assert jobs() == before
             queues()
             click(find('Cancel', 'push button') if cancel else button)
@@ -154,6 +155,7 @@ def run(entry, cancel, attempt=1):
             assert rgb == dict(selection=(0, 0, 255), board=(255, 0, 0), pin=(0, 255, 255))[entry]
         except Exception as ex:
             log.flush()
+            print('::notice::' + sp.getoutput("sudo -n tail -n 8 /var/log/cups/access_log").replace('\n', ' ')[-720:])
             trace = (out / 'print.log').read_text()
             print('::notice::portal last messages ' + ' '.join(
                 l.strip().split('member=')[-1] for l in trace.splitlines()
