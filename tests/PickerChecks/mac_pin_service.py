@@ -38,7 +38,8 @@ def check_identity(bundle, rid):
         check_native(binary / "FlyPin.Save", rid)
         if list(binary.glob("*.dll")) or (binary / "FlyPin.Save.runtimeconfig.json").exists():
             raise RuntimeError("Expected managed assemblies embedded in the test apphost")
-        for name in ("libcoreclr.dylib", "libHarfBuzzSharp.dylib", "libSkiaSharp.dylib", "libAvaloniaNative.dylib"):
+        # .NET 10 links CoreCLR into single-file macOS apphosts.
+        for name in ("libHarfBuzzSharp.dylib", "libSkiaSharp.dylib", "libAvaloniaNative.dylib"):
             check_native(binary / name, rid)
         resources.mkdir()
         native = 0
