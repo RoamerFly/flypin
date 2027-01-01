@@ -814,6 +814,63 @@ jobs:
           path: artifacts/parity/osx-x64/capture-mac-overflow/
           retention-days: 7
 
+  mac-stall:
+    if: contains(github.event.head_commit.message, '[mac-stall]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      RID: ${{ matrix.rid }}
+
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: F09-15 native system audio during a suspended encoder
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false -p:NuGetAudit=false -o "$here/env/recorder"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import os, sys, zipfile
+          sys.path.insert(0, 'scripts/ci')
+          from fetch_desktop import encoder, ENCODERS, verify
+          rid = os.environ['RID']
+          _, arch, _, expected = ENCODERS[rid]
+          dest = Path('artifacts/cleanup-input')
+          encoder(rid, dest)
+          tool = Path('artifacts/checks/bin/FlyPin.Save/release/env/bin/ffmpeg')
+          tool.parent.mkdir(exist_ok=True, parents=True)
+          with zipfile.ZipFile(next(dest.glob('*.whl'))) as archive, tool.open('xb') as output:
+              output.write(archive.read('imageio_ffmpeg/binaries/ffmpeg-macos-' + arch))
+          verify(tool, expected)
+          tool.chmod(0o755)
+          PY
+          python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
+          failed=0
+          for route in idle pause; do
+            python3 -I -B -u tests/PickerChecks/mac_stall.py "$route" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-mac-stall-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/mac-stall-*/
+          retention-days: 7
   mac-clock:
     if: contains(github.event.head_commit.message, '[mac-clock-mix]')
     strategy:
