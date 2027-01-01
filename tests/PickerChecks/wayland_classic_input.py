@@ -642,7 +642,34 @@ def exercise(name, out, host, win):
             css.load_from_data(("* { background-color: "+color+"; }").encode())
             widget.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         paint(panel,"#384a62")
-        if refreshing:
+        snap_apps=os.getenv("FLYPIN_SNAP_APPS")=="1"
+        if snap_apps:
+            import gi
+            gi.require_version("WebKit2","4.1")
+            from gi.repository import WebKit2
+            web=WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
+            web.set_size_request(460,280)
+            web.set_can_focus(False)
+            web.load_html("""<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<style>body{margin:0;background:#e9e9e9}button{position:absolute;left:50px;top:64px;width:156px;height:64px;
+background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
+<button>Save</button>""",None)
+            content.put(web,800,240)
+            listing=Gtk.ListBox()
+            listing.set_selection_mode(Gtk.SelectionMode.NONE)
+            listing.set_size_request(240,180)
+            for text,color in (("Monday","#aacafe"),("Tuesday","#5bb88a"),("Wednesday","#eec578")):
+                row=Gtk.ListBoxRow()
+                row.set_can_focus(False)
+                row.set_size_request(240,60)
+                style=Gtk.CssProvider()
+                style.load_from_data(("row { padding:0; border:0; background:"+color+"; }").encode())
+                row.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                row.add(Gtk.Label(label=text))
+                listing.add(row)
+            content.put(listing,256,200)
+        elif refreshing:
             # Two stacked pages in a real GTK viewport. Only a wheel event
             # delivered to this application advances the vertical adjustment.
             panel.set_above_child(True)
@@ -1081,6 +1108,9 @@ def exercise(name, out, host, win):
         expected = [("before",[-1])]
         copied = False
         assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+        if snap_apps:
+            wait(lambda:not web.is_loading(),"local WebKit button ready")
+            commands=("list","browser")
         for step,command in enumerate(commands,1):
             wait(source_ready,"source active before F1")
             xd("mousemove",x+1380,y+830)
@@ -1103,6 +1133,27 @@ def exercise(name, out, host, win):
             assert origin.is_active()==passive, (observed(),focus_changes)
             if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
                 assert passive==full and (not full or focus_changes==[]), (observed(),focus_changes)
+            if snap_apps:
+                assert passive and full and headless
+                assert reference.getpixel((875,330))==(24,95,163)
+                assert reference.getpixel((285,290))==(91,184,138)
+                if step==1:
+                    xd("mousemove",1390,800,"sleep",.18,"click",1)
+                    settle(.35)
+                    assert not any(v.startswith("toolbar") or v=="closed" for v in observed()),observed()
+                xx,yy,box=((285,290,"256,260,240,60") if step==1 else (875,330,"850,304,156,64"))
+                xd("mousemove",xx,yy,"sleep",.25,"click",1)
+                wait(lambda:any(v.startswith("toolbar ") for v in observed()),"click "+command)
+                assert "toolbar "+box in observed(),(command,box,observed())
+                snap("selected-"+command)
+                key("Escape")
+                wait(lambda:"closed" in observed() and source_ready(),"cancel "+command)
+                settle(.25)
+                assert events==released==["F1"] and not focus_changes,(events,released,focus_changes)
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                if step==2:
+                    return "F01-06 GNOME private portal, blank ignored, GTK row 240x60 and local WebKit button 156x64 exactly selected, Esc returned"
+                continue
             if os.getenv("FLYPIN_FOCUS_SNAP")=="1":
                 assert passive and full and headless
                 assert reference.getpixel((375,250))==(34,114,223)
