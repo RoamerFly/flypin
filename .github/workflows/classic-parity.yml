@@ -345,9 +345,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { runner: macos-15, rid: osx-arm64, route: livemulti }
-          - { runner: macos-15-intel, rid: osx-x64, route: livemulti }
+        include: >-
+          ${{ fromJSON(
+            contains(github.event.head_commit.message, '[seam-intel]') && '[{"runner":"macos-15-intel","rid":"osx-x64","route":"seam"}]' ||
+            contains(github.event.head_commit.message, '[mac-seam]') && '[{"runner":"macos-26","rid":"osx-arm64","route":"seam"},{"runner":"macos-15-intel","rid":"osx-x64","route":"seam"}]' ||
+            '[{"runner":"macos-15","rid":"osx-arm64","route":"livemulti"},{"runner":"macos-15-intel","rid":"osx-x64","route":"livemulti"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -361,7 +363,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ contains(github.event.head_commit.message, '[mac-seam]') && 'seam' || matrix.route }}" RID="${{ matrix.rid }}"
+          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           "$RUNNER_TEMP/multi"
   mac-privacy:

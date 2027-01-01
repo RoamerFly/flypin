@@ -12,6 +12,26 @@ using SkiaSharp;
 
 namespace FlyPin.Desktop;
 
+internal static partial class MacPointer
+{
+    internal static void TraceMultiLayout()
+    {
+        var screens=objc_getClass("NSScreen");
+        var selector=sel_registerName("screensHaveSeparateSpaces");
+        Console.WriteLine($"MULTI ui={Dispatcher.UIThread.CheckAccess()} responds={Responds(screens,sel_registerName("respondsToSelector:"),selector)} separate={SeparateSpaces(screens,selector)}");
+        var ids=new uint[64];
+        if (CGGetActiveDisplayList((uint)ids.Length,ids,out var count)!=0) throw new IOException("Display list unavailable");
+        foreach (var id in ids.Take((int)count))
+        {
+            var b=CGDisplayBounds(id);
+            var mode=CGDisplayCopyDisplayMode(id);
+            if (mode==0) throw new IOException("Missing output mode "+id);
+            try { Console.WriteLine($"MULTI mode {id} {b.Size.X}x{b.Size.Y} pixels={CGDisplayModeGetPixelWidth(mode)}x{CGDisplayModeGetPixelHeight(mode)}"); }
+            finally { CFRelease(mode); }
+        }
+    }
+}
+
 internal sealed class MacMulti : Application
 {
     [STAThread]
@@ -152,6 +172,7 @@ public partial class SaveWindow
         var side = areas.Single(a=>a.Width==390 && a.Height==840);
         if (areas.Length != 2 || side == primary || side.Intersect(primary).Width > 0)
             throw new IOException("Unexpected layout");
+        if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="seam") MacPointer.TraceMultiLayout();
         var combined = MacPointer.CombinedFrame(areas);
         Console.WriteLine($"MULTI CG primary={primary} portrait={side} combined={combined?.ToString() ?? "unavailable"}");
         var patch = new Grid { ColumnDefinitions=new("*,*"), RowDefinitions=new("*,*") };
