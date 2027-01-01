@@ -34,6 +34,7 @@ internal sealed partial class WindowCast : IRecordingCast
     private IDisposable? watch;
     private SafeFileHandle? remote;
     private PipeWireVideo? video;
+    private bool windowCrop;
     private PortalMonitor? monitorReader;
     internal bool HasScrollCursor => monitorReader?.ReadsCursor == true;
     internal PortalCursor? ScrollCursor => monitorReader?.Cursor;
@@ -122,10 +123,10 @@ internal sealed partial class WindowCast : IRecordingCast
     }
 
     internal static async Task<WindowCast?> Open(CancellationToken cancel, Action? onStart = null, bool allowMonitor = false,
-        bool requestWheel = false, bool scroll = false)
+        bool requestWheel = false, bool scroll = false, bool windowCrop = false)
     {
         if (requestWheel && allowMonitor) throw new IOException("自动滚动需要共享单个窗口。");
-        var cast = new WindowCast { requestWheel = requestWheel };
+        var cast = new WindowCast { requestWheel = requestWheel, windowCrop = windowCrop };
         bool opened = false;
         try
         {
@@ -322,7 +323,7 @@ internal sealed partial class WindowCast : IRecordingCast
                 await ConnectGStreamer(cancel).ConfigureAwait(false);
             }
         }
-        return await Task.Run(() => video!.Read(first,cancel),cancel).ConfigureAwait(false);
+        return await Task.Run(() => video!.Read(first,cancel,windowCrop),cancel).ConfigureAwait(false);
     }
 
     private async Task ReleaseStream()

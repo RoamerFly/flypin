@@ -28,6 +28,15 @@ internal sealed class PipeWireVideo : IDisposable
     [DllImport(Gst)] private static extern void gst_message_unref(nint message);
     [DllImport(App)] private static extern nint gst_app_sink_try_pull_sample(nint sink,ulong timeout);
     [DllImport(App)] private static extern int gst_app_sink_is_eos(nint sink);
+    [DllImport(Gst)] private static extern nint gst_buffer_get_meta(nint buffer,nuint api);
+    [DllImport("libgstvideo-1.0.so.0")] private static extern nuint gst_video_crop_meta_api_get_type();
+    [StructLayout(LayoutKind.Sequential)]
+    private struct VideoCrop
+    {
+        public uint Flags;
+        public nint Info;
+        public uint X,Y,Width,Height;
+    }
     private readonly nint pipeline, sink, bus;
 
     internal static void Check()
@@ -71,7 +80,7 @@ internal sealed class PipeWireVideo : IDisposable
         finally { if (error!=0) g_error_free(error); }
     }
 
-    internal SKBitmap? Read(bool first, CancellationToken cancel)
+    internal SKBitmap? Read(bool first, CancellationToken cancel, bool windowCrop=false)
     {
         // A static window need not publish another frame. Keep the toolbar responsive.
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -81,7 +90,7 @@ internal sealed class PipeWireVideo : IDisposable
             var sample = gst_app_sink_try_pull_sample(sink,100_000_000);
             if (sample!=0)
             {
-                try { return Copy(sample); }
+                try { return Copy(sample,windowCrop); }
                 finally { gst_sample_unref(sample); }
             }
             var message = gst_bus_pop_filtered(bus,3); // error or EOS
@@ -92,7 +101,7 @@ internal sealed class PipeWireVideo : IDisposable
         throw new IOException("未收到共享画面。请重新选择来源，并在共享的窗口或屏幕上滚动页面或移动窗口。");
     }
 
-    private static SKBitmap Copy(nint sample)
+    private static SKBitmap Copy(nint sample,bool windowCrop)
     {
         nint caps = gst_sample_get_caps(sample), buffer = gst_sample_get_buffer(sample);
         var fields = caps!=0 ? gst_caps_get_structure(caps,0) : 0;
@@ -107,6 +116,31 @@ internal sealed class PipeWireVideo : IDisposable
         {
             image.Dispose();
             throw new IOException("共享窗口像素读取不完整。");
+        }
+        // A compositor can store a window in a monitor-sized buffer. Use only
+        // an explicit crop from this sample, never infer the bounds from colour.
+        if (windowCrop)
+        {
+            try
+            {
+                var ptr=gst_buffer_get_meta(buffer,gst_video_crop_meta_api_get_type());
+                if (ptr!=0)
+                {
+                    var crop=Marshal.PtrToStructure<VideoCrop>(ptr);
+                    if (crop.Width==0 || crop.Height==0 || (long)crop.X+crop.Width>width || (long)crop.Y+crop.Height>height)
+                        throw new IOException("共享窗口的可见范围无效。");
+                    if (crop.Width!=width || crop.Height!=height)
+                    {
+                        var rect=SKRectI.Create((int)crop.X,(int)crop.Y,(int)crop.Width,(int)crop.Height);
+                        using var subset=new SKBitmap();
+                        if (!image.ExtractSubset(subset,rect)) throw new IOException("无法读取共享窗口范围。");
+                        var copy=subset.Copy() ?? throw new IOException("无法复制共享窗口画面。");
+                        image.Dispose();
+                        image=copy;
+                    }
+                }
+            }
+            catch { image.Dispose(); throw; }
         }
         return DesktopCapture.MakeOpaque(image);
     }

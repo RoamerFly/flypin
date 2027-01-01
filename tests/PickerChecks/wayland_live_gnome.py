@@ -134,6 +134,7 @@ lock-enabled=false
     result=out/"result"
     app=start("app",["./FlyPin.Save","--cast-scroll-smoke",source,result],dict(os.environ,FLYPIN_SCROLL_CURSOR=mode))
     wait((result/"initial").is_file,"green frame",20)
+    print("::notice title=Mutter picker extent::"+(result/"size").read_text())
     expected=["CreateSession","SelectSources","Start","OpenPipeWireRemote"]
     assert calls==expected and linked()
     (home/"move").touch()

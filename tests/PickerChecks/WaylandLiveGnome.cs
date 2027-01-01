@@ -19,9 +19,8 @@ public partial class SaveWindow
         void Mark(string name,string data="")=>File.WriteAllText(Path.Combine(folder,name),data);
         var task=ShareWindowPin(size=>{
             Mark("size",size.ToString());
-            // Mutter 46 pads a window stream to the monitor extent. The
-            // selected crop stays inside the original 320 x 200 surface.
-            return size.Width>=320 && size.Height>=200 ?
+            // Only the actual window should reach the region picker.
+            return size.Width==320 && size.Height==200 ?
                 new PixelRect(64,45,192,110) :
                 throw new IOException("Unexpected live extent "+size);
         });

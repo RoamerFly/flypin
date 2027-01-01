@@ -192,7 +192,7 @@ public partial class SaveWindow
             {
                 var target=anchor?.ActiveWindow;
                 if (target != null && DesktopCapture.UsesPortal) throw new IOException("请重新授权共享窗口。");
-                cast=DesktopCapture.UsesPortal ? await WindowCast.Open(limit.Token) :
+                cast=DesktopCapture.UsesPortal ? await WindowCast.Open(limit.Token,windowCrop:true) :
                     await LocalWindowCast.Open(this,limit.Token,target:target);
                 if (cast==null) { Report("已取消窗口共享。"); return; }
                 if (cast is LocalWindowCast) Report("正在读取窗口画面，按 Esc 取消。");
