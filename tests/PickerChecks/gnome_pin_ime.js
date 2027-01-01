@@ -94,6 +94,14 @@ export default class ImeObserver extends Extension {
                 if (!Number.isSafeInteger(next.seq) || !Number.isSafeInteger(next.pid) || next.pid <= 0 ||
                     !Array.isArray(next.keys) || !next.keys.length || next.keys.length > 32 ||
                     next.keys.some(k => !keys.has(k))) throw new Error('Unexpected test input request');
+                if (next.title && next.keys[0].endsWith('-click') &&
+                    (focus?.get_pid() !== next.pid || focus?.get_title() !== next.title)) {
+                    const wanted = global.get_window_actors().map(a=>a.meta_window).find(w=>
+                        w?.get_pid()===next.pid && w.get_title()===next.title && w.showing_on_its_workspace());
+                    record('activate ' + next.title + ' found=' + Boolean(wanted));
+                    if (wanted) Main.activateWindow(wanted);
+                    return;
+                }
                 if (!focus || focus.get_pid() !== next.pid || !focus.showing_on_its_workspace()) {
                     record('await focus ' + next.seq + ' expected=' + next.pid + ' actual=' + focus?.get_pid());
                     return;
@@ -109,10 +117,10 @@ export default class ImeObserver extends Extension {
             let now = GLib.get_monotonic_time();
             const action = current.keys[index];
             if (action.endsWith('-click')) {
-                const r = focus.get_buffer_rect();
+                const r = focus.get_frame_rect();
                 if (!current.moved) {
-                    const x = r.x + current.x, y = r.y + current.y;
-                    record('buffer=' + [r.x,r.y,r.width,r.height] + ' client=' +
+                    const x = r.x + current.x, y = r.y + r.height - current.height + current.y;
+                    record('frame=' + [r.x,r.y,r.width,r.height] + ' client=' +
                         [current.width,current.height] + ' at=' + [x,y]);
                     if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
                         x<r.x || y<r.y || x>=r.x+r.width || y>=r.y+r.height) throw new Error('outside field window');

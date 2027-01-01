@@ -44,14 +44,15 @@ internal static class LinuxFieldInput
     private static async Task Send(Window host,Control field,string[] keys,CancellationToken token,
                                    int x=0,int y=0)
     {
-        if (!host.IsActive || !field.IsEffectivelyVisible || TopLevel.GetTopLevel(field)!=host)
+        if ((!host.IsActive && !keys[0].EndsWith("-click",StringComparison.Ordinal)) ||
+            !field.IsEffectivelyVisible || TopLevel.GetTopLevel(field)!=host)
             throw new IOException("Lost Wayland field window");
         var root=ClassicDesktopCheck.Root;
         var request=Path.Combine(root,"ime-request");
         var done=Path.Combine(root,"ime-done");
         int seq=++requestNumber;
         File.WriteAllBytes(request+".new",JsonSerializer.SerializeToUtf8Bytes(new {
-            seq,pid=Environment.ProcessId,keys,x,y,width=host.ClientSize.Width,height=host.ClientSize.Height
+            seq,pid=Environment.ProcessId,keys,x,y,title=host.Title,width=host.ClientSize.Width,height=host.ClientSize.Height
         }));
         File.Move(request+".new",request,true);
         await InkUndoCase.Until(()=>File.Exists(done) && File.ReadAllText(done)==seq.ToString(),

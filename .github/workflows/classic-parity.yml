@@ -642,7 +642,7 @@ jobs:
               $result = Add-WindowsCapability -Online -Name $name
               Write-Host "::notice title=Provision::reboot required=$($result.RestartNeeded)"
             } catch {
-              Write-Host "::error title=Chinese typing::$(($_.Exception.Message -replace '[\\r\\n]+',' '))"
+              Write-Host "::error title=Chinese typing::$(($_.Exception.Message -replace '[\r\n]+',' '))"
               throw
             }
           }
@@ -655,7 +655,7 @@ jobs:
           }
           $zh = Get-WinUserLanguageList | Where-Object LanguageTag -eq 'zh-CN'
           Write-Host "::notice title=Disposable profile::Chinese tips=$($zh.InputMethodTips -join ',')"
-          if (!($zh.InputMethodTips -match '0804:\\{')) { throw 'No Chinese IME profile' }
+          if (!($zh.InputMethodTips -match '0804:\{')) { throw 'No Chinese IME profile' }
   windows-review:
     if: contains(github.event.head_commit.message, '[windows-review]')
     runs-on: windows-2025
