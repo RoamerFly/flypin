@@ -59,11 +59,57 @@ def main():
         y=180+i*76
         xd("mousemove",220,y+35)
         wait(lambda:state().startswith(f"hover 150 {y} 440 76 元素吸附") and "native=0" not in state(),"row "+str(i))
-    helper=sp.Popen([sys.executable,__file__,"slow"])
+    browser=os.environ.get("FLYPIN_SNAP_BROWSER")
+    if browser:
+        import shutil
+        chrome=shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+        page=Path("case.html").resolve()
+        page.write_text("""<!doctype html><style>html,body{background:#316fab;margin:0;overflow:hidden}
+            button{position:absolute;left:209px;top:156px;width:413px;height:113px;border:0;
+            border-radius:0;background:#ee4279;outline:0}</style><button aria-label="sample"></button>""")
+        helper=sp.Popen([chrome,"--no-first-run","--disable-default-apps","--disable-background-networking",
+            "--disable-gpu","--force-renderer-accessibility","--user-data-dir="+str(Path.home()/"session"),
+            "--window-size=1000,620","--window-position=700,40","--app="+page.as_uri()],stderr=sp.DEVNULL)
+    else:
+        helper=sp.Popen([sys.executable,__file__,"slow"])
     app=sp.Popen(["./FlyPin.Save"])
     try:
         wait(lambda:icons and state()=="resident","tray")
         settle(.8)
+        if browser:
+            from PIL import Image
+            def rect(color):
+                shot=Image.open("source.png").convert("RGB")
+                bands=shot.split()
+                from PIL import ImageChops
+                masks=[b.point(lambda v:255 if v==c else 0) for b,c in zip(bands,color)]
+                return ImageChops.multiply(ImageChops.multiply(*masks[:2]),masks[2]).getbbox()
+            def ready():
+                sp.run(["scrot","-o","source.png"],check=True,timeout=5)
+                return rect((238,66,121))
+            wait(ready,"browser foreground")
+            settle(.55)
+            ready()
+            button=rect((238,66,121))
+            doc=rect((49,111,171))
+            assert doc and button==(doc[0]+209,doc[1]+156,doc[0]+622,doc[1]+269),(button,doc)
+            print("::notice title=Browser source::"+str((button,doc)))
+            disabled=os.getenv("NO_AT_BRIDGE")=="1"
+            for x,y,r,b in ([button] if disabled else [button,doc]):
+                xd("mousemove",600,535,"key","F1")
+                wait(lambda:state()!="resident","browser picker")
+                settle(.55)
+                xd("mousemove",x+82,y+58)
+                settle(1.7)
+                expected=f"{x} {y} {r-x} {b-y}"
+                mode="辅助功能已停用，使用窗口和图像边缘" if disabled else "元素吸附"
+                assert state().startswith(f"hover {expected} {mode}"),(state(),expected)
+                xd("click",1)
+                wait(lambda:state()=="toolbar "+expected,"browser click",3)
+                print(f"::notice title=Browser hit::{expected} {mode}")
+                xd("key","Escape")
+                wait(lambda:state()=="resident","cancel",3)
+            return
         assert win.get_position()==(150,180) and win.get_size()==(440,380),(win.get_position(),win.get_size())
         xd("mousemove",830,620,"key","F1")
         wait(lambda:state()!="resident","picker")

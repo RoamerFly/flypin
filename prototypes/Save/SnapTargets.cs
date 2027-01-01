@@ -53,7 +53,11 @@ internal sealed partial class SnapTargets
                 if (!MacPointer.CanReadControls()) notice = "辅助功能未授权，使用窗口和图像边缘";
             }
             else if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
+            {
                 targets = await DesktopCapture.X11Boxes(windows,token,exclude);
+                if (Environment.GetEnvironmentVariable("NO_AT_BRIDGE") == "1")
+                    notice = "辅助功能已停用，使用窗口和图像边缘";
+            }
         }
         catch (Exception) when (!token.IsCancellationRequested) { }
         token.ThrowIfCancellationRequested();
@@ -85,8 +89,7 @@ internal sealed partial class SnapTargets
     // Called on the picker thread. A window change supersedes the old query.
     internal async Task LoadControls(PixelPoint point,Action refresh)
     {
-        if (windows.Count == 0 || controlNotice != null ||
-            OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("NO_AT_BRIDGE") == "1") return;
+        if (windows.Count == 0 || controlNotice != null) return;
         int root = Elements ? Match(point).Client : -1;
         if (timedOutRoot == root || deniedRoot == root) return;
         timedOutRoot = null;
