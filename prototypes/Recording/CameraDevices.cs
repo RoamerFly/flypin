@@ -239,23 +239,31 @@ internal static class CameraDevices
     {
         try
         {
-            return IsSelection(path) && File.ResolveLinkTarget(path, true) is { Exists: true } target &&
-                Regex.IsMatch(target.FullName, @"^/dev/video[0-9]+\z");
+            if (!IsSelection(path) || File.ResolveLinkTarget(path, true) is not { } target ||
+                !Regex.IsMatch(target.FullName, @"^/dev/video[0-9]+\z")) return false;
+            // Exists also returns false on access errors. Preserve a failed
+            // lookup as such instead of presenting it as an unplugged camera.
+            _ = File.GetAttributes(target.FullName);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
     }
 
-    internal static string[] List()
+    internal static string[] List() => Enabled ? LinuxList("/dev/v4l/by-id") : [];
+
+    internal static string[] LinuxList(string directory)
     {
-        if (!Enabled)
-            return [];
         try
         {
             // Never choose /dev/video0 or another default on behalf of the user.
-            return Directory.GetFiles("/dev/v4l/by-id", "*-video-index0")
+            return Directory.GetFiles(directory, "*-video-index0")
                 .Where(Present)
                 .Order(StringComparer.Ordinal).ToArray();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+        // udev can remove by-id along with the last device. A read failure,
+        // in contrast, must leave the previous list intact for a retry.
+        catch (DirectoryNotFoundException) when (!File.Exists(directory)) { return []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new IOException("摄像头列表读取失败，请刷新设备后重试。", ex); }
     }
 }

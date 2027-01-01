@@ -9,7 +9,9 @@ static async Task<RecordingAudioDevice[]> ListAudioDevices()
 #endif
     if (OperatingSystem.IsMacOS()) devices = await MacMicrophone.ListDevices();
     else if (RecordingHost.LocalAudio || RecordingHost.PortalAudio) devices = await MonitorRoute.ListDevices();
-    else return [];
+    // The service socket may disappear between opening recording options
+    // and pressing Start. No scan is different from a successful empty scan.
+    else throw new IOException("无法连接本地音频服务。");
     return devices.Where(d => d.Valid).DistinctBy(d => (d.System, d.Id)).ToArray();
 }
 

@@ -15,6 +15,43 @@ env:
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  linux-device-errors:
+    if: contains(github.event.head_commit.message, '[linux-device-errors]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Recheck selected devices with unavailable Pulse and camera directory
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_XVFB: '1'
+          XDG_SESSION_TYPE: x11
+          FLYPIN_CHECK_INCREMENT: device-choice
+          FLYPIN_DEVICE_CHOICE: linux-scan-failed,linux-audio-offline
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-daemon fonts-noto-cjk
+          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          app="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          mkdir -p "$app/env/recorder"
+          cp -a artifacts/checks/bin/FlyPin.Recording/release/. "$app/env/recorder/"
+          export PULSE_SERVER="unix:$RUNNER_TEMP/absent-flypin.sock" HOME="$(mktemp -d)"
+          test -x "$app/env/recorder/FlyPin.Recording"
+          if "$app/env/recorder/FlyPin.Recording" --audio-devices; then exit 1; fi
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' dotnet "$app/FlyPin.Save.dll" "$PWD/artifacts/parity/x11/device-errors"
+          cat artifacts/parity/x11/device-errors/checks.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: linux-device-errors
+          path: artifacts/parity/x11/device-errors/*.txt
+          retention-days: 7
   x11-interrupt:
     if: contains(github.event.head_commit.message, '[x11-interrupt]')
     strategy:

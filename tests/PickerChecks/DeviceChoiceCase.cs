@@ -15,8 +15,9 @@ namespace FlyPin.Desktop;
 public partial class SaveWindow
 {
     // Stop at the result of the real options dialog. Both enumerators are
-    // in-memory except scan-failed, which probes a nonexistent helper path.
-    // No capture/recorder, device helper or repair job is started.
+    // in-memory except the missing helper and invalid private directory probes.
+    // The offline audio case uses only --audio-devices with no available
+    // backend. No capture, device enumeration or repair job is started.
     internal async Task CheckDeviceChoice(IClassicDesktopStyleApplicationLifetime app)
     {
         if (app.MainWindow!=this || registered.Count!=0 || tray!=null || canReactivate || IsVisible ||
@@ -25,7 +26,8 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
-        if (list.Except(all).Any(s=>s!="scan-failed" || !OperatingSystem.IsWindows()) || list.Distinct().Count()!=list.Length)
+        if (list.Except(all).Any(s=>s is not ("linux-scan-failed" or "linux-audio-offline") &&
+            (s!="scan-failed" || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
         Task Wait(Func<bool> ready,string stage)=>InkUndoCase.Until(ready,stage,stop.Token);
@@ -50,6 +52,7 @@ public partial class SaveWindow
             Task<RecordingAudioDevice[]> ReadAudio()
             {
                 audioReads++;
+                if (route=="linux-audio-offline" && audioFailed) return RecordingAudioPicker.Query();
                 return audioFailed ? Task.FromException<RecordingAudioDevice[]>(new IOException(audioRetry))
                     : Task.FromResult(devices);
             }
@@ -57,6 +60,13 @@ public partial class SaveWindow
             {
                 videoReads++;
                 if (route=="pending") return delayed.Task;
+                if (route=="linux-scan-failed" && videoFailed)
+                {
+                    // Exercise the Linux enumerator against a file instead
+                    // of a directory. Do not enumerate the host's devices.
+                    var ids=CameraDevices.LinuxList(Path.Combine(Root,"not-a-camera-directory"));
+                    return Task.FromResult(ids.ToDictionary(id=>id,id=>id));
+                }
                 if (route=="scan-failed" && videoFailed)
                     return CameraDevices.WindowsList(Path.Combine(Root,"missing-"+Guid.NewGuid().ToString("N"),"ffmpeg.exe"));
                 return videoFailed ? Task.FromException<Dictionary<string,string>>(new IOException(videoRetry))
@@ -124,9 +134,43 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
-                    case "scan-failed":
+                    case "linux-audio-offline":
                     {
-                        ProfileTestDesktop.Require();
+                        ProfileTestDesktop.RequireProfileDesktop();
+                        // The private Windows harness builds this worker with
+                        // WindowsAudio=false. On Linux require an absent socket.
+                        if (OperatingSystem.IsWindows())
+                        {
+                            if (File.ReadAllText(Path.ChangeExtension(RecordingToolbar.Backend,"deps.json")).Contains("NAudio"))
+                                throw new IOException("Expected a worker without the Windows audio backend");
+                        }
+                        else if (!OperatingSystem.IsLinux() || RecordingHost.LocalAudio || RecordingHost.PortalAudio)
+                            throw new IOException("Requires a private desktop without a Pulse service");
+                        mic.IsChecked=true;
+                        input.SelectedIndex=2;
+                        audioFailed=true;
+                        Click("start");
+                        await Wait(()=>audioReads==1 && (modal.IsCompleted || refresh.IsEffectivelyEnabled),"offline preflight");
+                        Check(options.IsVisible && !modal.IsCompleted && start.IsEnabled && input.SelectedIndex==2 &&
+                            notice.Text!.Contains("未能读取录音设备") && !notice.Text.Contains("已断开"),
+                            $"F09-07 absent audio service keeps the selected duplicate, notice={notice.Text}");
+                        audioFailed=false;
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Audio.Mic=="mic-b" && options.Source==2,
+                            "F09-07 retry confirms the same input without falling back to the default");
+                        break;
+                    }
+                    case "scan-failed":
+                    case "linux-scan-failed":
+                    {
+                        ProfileTestDesktop.RequireProfileDesktop();
+                        if (route=="linux-scan-failed")
+                        {
+                            File.WriteAllText(Path.Combine(Root,"not-a-camera-directory"),"test");
+                            Check(CameraDevices.LinuxList(Path.Combine(Root,"absent-by-id")).Length==0 &&
+                                CameraDevices.LinuxList(Directory.CreateDirectory(Path.Combine(Root,"empty-by-id")).FullName).Length==0,
+                                "F09-08 Linux absent and empty by-id directories mean no cameras");
+                        }
                         await LoadVideo();
                         corner.SelectedIndex=2;
                         videoFailed=true;
@@ -134,7 +178,7 @@ public partial class SaveWindow
                         await Wait(()=>refresh.IsEnabled,"camera failure returned");
                         Check(options.Camera=="cam-b" && camera.SelectedIndex==2 && corner.IsEnabled &&
                             options.Corner==2 && notice.Text!.Contains("摄像头列表读取失败") && !notice.Text.Contains("已断开"),
-                            $"F09-08 Windows scan failure keeps the selected duplicate and corner, notice={notice.Text}");
+                            $"F09-08 {route} keeps the selected duplicate and corner, notice={notice.Text}");
                         Click("start");
                         await Wait(()=>videoReads==3 && start.IsEffectivelyEnabled,"camera preflight failed");
                         Check(options.IsVisible && !modal.IsCompleted && options.Camera=="cam-b" &&
@@ -144,6 +188,14 @@ public partial class SaveWindow
                         Click("refreshDevices");
                         Check(!start.IsEnabled && options.Camera==null && notice.Text!.Contains("摄像头已断开"),
                             "F09-08 confirmed removal blocks recording even with a same-name device");
+                        if (route=="linux-scan-failed")
+                        {
+                            cameras["cam-b"]="视频设备";
+                            Click("refreshDevices");
+                            Check(options.Camera=="cam-b" && options.Corner==2 && start.IsEnabled &&
+                                !notice.Text!.Contains("已断开") && !notice.Text.Contains("读取失败"),
+                                "F09-08 Linux reconnect restores the selected ID, corner and ready state");
+                        }
                         Click("cancel");
                         if (await modal.WaitAsync(stop.Token)) throw new IOException("Camera failure cancellation accepted");
                         break;
