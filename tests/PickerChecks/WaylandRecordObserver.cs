@@ -14,6 +14,23 @@ namespace FlyPin.Desktop;
 // the offline options fixture intentionally skips. Never issue a command.
 internal sealed partial class RegionPicker
 {
+    private static int audioStarts;
+    internal static async Task ObserveAudioReady(CancellationToken revoked)
+    {
+        int number = Interlocked.Increment(ref audioStarts);
+        if (number>2 || revoked.IsCancellationRequested)
+            throw new IOException("Unexpected audio startup");
+        Log("revoked audio ready "+number);
+        if (number==1) return;
+        try { await Task.Delay(8000, revoked); }
+        catch (OperationCanceledException) when (revoked.IsCancellationRequested)
+        {
+            Log("revoked audio cancelled");
+            return;
+        }
+        throw new TimeoutException("Session.Closed missing at second AUDIO_READY");
+    }
+
     private static void ObserveRecording(Window window, RegionPicker? picker)
     {
         if (window is RecordingOptions dialog)

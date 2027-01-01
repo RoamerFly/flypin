@@ -127,7 +127,7 @@ internal sealed class WindowRecording : IAsyncDisposable
     }
 
     // The encoder has not connected yet, so Feed cannot observe a resize
-    // during camera warm-up. Sample the same grant without waiting for a
+    // during camera or audio warm-up. Sample the same grant without waiting for a
     // second control-bar animation. Static sources may have no new frame.
     internal async Task CheckAfterWarmUp()
     {

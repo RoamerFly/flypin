@@ -200,6 +200,8 @@ def stop_private_pulse(pulse,path):
 def seat(stack,out,loss,x11,output,manual,quick):
     default_stream=os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1"
     follow=os.getenv("FLYPIN_DEFAULT_MONITOR")=="1"
+    retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
+    assert not retake_default or (follow and not quick)
     assert not follow or default_stream
     if default_stream:
         assert loss and not (x11 or output or manual) and sys.argv[-1] in ("loss","quick-mix-loss")
@@ -410,6 +412,56 @@ def seat(stack,out,loss,x11,output,manual,quick):
             witness_before=guard.stat().st_size//2
     else:
         assert not routes(),"premature capture"
+    if retake_default:
+        import hashlib
+        ready=home/"retake-audio-ready"
+        assert not ready.exists()
+        Path("request-pause").touch()
+        wait(lambda:Path("manual-paused").is_file() and Path("manual-paused").stat().st_size>0,"original pause")
+        clip,=root.glob(".FlyPin-*/clip-*.mkv")
+        assert clip.name==Path("manual-paused").read_text() and not routes() and sources()==initial
+        digest=hashlib.sha256(clip.read_bytes()).hexdigest()
+        stamp=clip.stat().st_mtime_ns
+        Path("request-retake").touch()
+        wait(ready.is_file,"new take first encoded frame")
+        candidate,=[p for p in root.glob(".FlyPin-*") if p!=clip.parent]
+        pending,=candidate.glob("pending-*.part.mkv")
+        assert pending.is_file() and routes()==active and sources()==initial
+        index=cut_default_stream()
+        wait(lambda:not routes() or index not in [r["index"] for r in recorder_streams()],"candidate audio stopped",2)
+        age=(time.time_ns()-ready.stat().st_mtime_ns)/1_000_000
+        assert 0<=age<3000,("missed replacement window",age)
+        Path("removed").touch()
+        wait(lambda:Path("paused").is_file() and Path("paused").stat().st_size>0,"retry and Stop on original controller")
+        assert not candidate.exists() and list(root.glob(".FlyPin-*"))==[clip.parent]
+        assert not routes() and sources()==initial and playback()==sinks
+        assert list(clip.parent.glob("*.mkv"))==[clip] and Path("paused").read_text()==clip.name
+        unchanged=watch_sealed(stack,clip)
+        Path("stop-original").touch()
+        wait(Path("editing").is_file,"original in editor",15)
+        segments=tuple(map(int,Path("segments.txt").read_text().split()))
+        assert segments==(int(clip.stem.split("-")[2]),),segments
+        def verify_original(path):
+            n,pcm=decode_samples(path)
+            assert n==segments[0]
+            peak=check_colors(path,n,n)
+            observed=levels(pcm,n)
+            assert observed[0][0]>1000 and observed[1][1]<300,observed
+            return n,peak,observed
+        original=verify_original(shutil.copy2(clip,out/clip.name))
+        assert clip.stat().st_mtime_ns==stamp and hashlib.sha256(clip.read_bytes()).hexdigest()==digest
+        unchanged()
+        assert witness.poll() is None and not routes() and not Path("named.mp4").exists()
+        Path("verified").touch()
+        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+        assert not list(root.glob(".FlyPin-*")) and all(p.poll() is None for p in players)
+        report=verify_original(shutil.copy2("named.mp4",out/"named.mp4"))
+        text=(f"Default monitor stream {index} lost {age:.1f} ms after replacement first frame before RECORDING. "
+              f"Original SHA256 {digest} and mtime unchanged, candidate removed, retry and edit available. "
+              f"Original {original}, export {report}.")
+        (out/"result.txt").write_text(text)
+        print("::notice title=Weston F09-15 default monitor retake::"+text)
+        return
     if default_stream:
         if follow:
             original,=recorder_streams()
@@ -822,6 +874,9 @@ def isolated(binary,name,script,args,x11=False):
             env["FLYPIN_DEFAULT_STREAM_LOSS"]="1"
             if os.getenv("FLYPIN_DEFAULT_MONITOR")=="1":
                 env["FLYPIN_DEFAULT_MONITOR"]="1"
+                if os.getenv("FLYPIN_RETAKE_DEFAULT")=="1":
+                    assert args==["loss"]
+                    env["FLYPIN_RETAKE_DEFAULT"]="1"
         command=["dbus-run-session","--",sys.executable,"-Bu",Path(script).resolve(),"--seat",out,*args]
         if x11:
             env.pop("WAYLAND_DISPLAY")

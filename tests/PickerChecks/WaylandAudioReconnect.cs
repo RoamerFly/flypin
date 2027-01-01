@@ -136,6 +136,12 @@ public partial class SaveWindow
         if (defaultStream) Check(loss && !x11 && !output && !manual && !pipewire,"private default input test");
         bool defaultMonitor=defaultStream && Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_MONITOR")=="1";
         if (defaultMonitor) output=true;
+        bool monitorRetake=defaultMonitor && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_DEFAULT")=="1";
+        if (monitorRetake)
+        {
+            Check(!quick,"normal monitor retake expected");
+            retakeRace=true;
+        }
         Step(x11?"X11 profile":"Wayland profile");
         var folder=Directory.GetCurrentDirectory();
         Check(HasWaylandWindow!=x11 && !IsVisible && !capturing && tray==null &&
@@ -293,7 +299,7 @@ public partial class SaveWindow
         {
             int before=Volatile.Read(ref video.Reads);
             File.WriteAllText("selected","");
-            if (!defaultMonitor) return;
+            if (!defaultMonitor || monitorRetake) return;
             Step("default output migration must not pause or save");
             await Wait(()=>
             {
@@ -389,7 +395,7 @@ public partial class SaveWindow
             await SignalRecording();
             if (retakeRace)
             {
-                Step("pause original, confirm replacement with the same selected microphone");
+                Step(monitorRetake?"pause and retake with default output":"pause original, confirm replacement with the same selected microphone");
                 await Wait(()=>File.Exists("request-pause"));
                 Check(Controller()==bar && Recording() && HasCommand("pause","暂停"),"not recording before pause");
                 Click(Command("pause"));
@@ -397,7 +403,8 @@ public partial class SaveWindow
                 first=SealedClips(1).Single();
                 digest=Hash(first);
                 var stamp=File.GetLastWriteTimeUtc(first);
-                page!.Background=Brushes.Magenta;
+                if (monitorRetake) video.Phase=1;
+                else page!.Background=Brushes.Magenta;
                 await Task.Delay(320,token);
                 await VerifyDesktop(SKColors.Magenta);
                 File.WriteAllText("manual-paused",Path.GetFileName(first));
@@ -407,7 +414,7 @@ public partial class SaveWindow
                 await Wait(()=>Confirmation()?.ClientSize.Width>0);
                 var question=Confirmation()!;
                 Check(question.Owner==bar && Hash(first)==digest,"old take lost before confirmation");
-                Step("remove selected microphone during replacement acknowledgement window");
+                Step(monitorRetake?"interrupt default output before RECORDING":"remove selected microphone during replacement acknowledgement window");
                 Environment.SetEnvironmentVariable("FLYPIN_TEST_AUDIO_RACE","1");
                 try
                 {
@@ -424,7 +431,7 @@ public partial class SaveWindow
                 Check(Controller()==bar && Visible<RecordingOptions>()==null && !File.Exists(movie) &&
                     SealedClips(1).Single()==first && Hash(first)==digest && File.GetLastWriteTimeUtc(first)==stamp &&
                     Directory.GetDirectories(temp,".FlyPin-*").Single()==Path.GetDirectoryName(first),
-                    "original take or retry controls changed after microphone loss");
+                    "original take or retry controls changed after audio loss");
                 File.WriteAllText("paused",Path.GetFileName(first));
                 await Wait(()=>File.Exists("stop-original"));
                 await StopAndExport(1);

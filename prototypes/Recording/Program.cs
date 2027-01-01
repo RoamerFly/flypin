@@ -337,8 +337,10 @@ try
         bool export = command is "export" or "export-ink" or "export-fast" or "export-ink-fast";
         if (restoring && !export && command is not ("recover" or "recover-copy" or "quit")) return 2;
         bool confirmCamera = command == "start-camera";
+        bool confirmAudio = command == "start-audio";
         if (confirmCamera && (window == null || device == null || capture != null)) return 2;
-        if ((command == "start" || confirmCamera) && capture == null)
+        if (confirmAudio && (window == null || device != null || !audio || capture != null)) return 2;
+        if ((command == "start" || confirmCamera || confirmAudio) && capture == null)
         {
             // At pause the capture streams are closed. Confirm any explicit
             // route again before opening a new fragment after a hot-unplug.
@@ -537,7 +539,7 @@ try
                 microphone.SetMuted(muted);
                 // A cold Pulse source can take longer than one mixer buffer to
                 // produce its first samples. Do not start with a silent selected mic.
-                if (selection.Mic != null || replacingAudio || store.Frames > 0 && !muted)
+                if (selection.Mic != null || replacingAudio || (store.Frames > 0 || confirmAudio || confirmCamera) && !muted)
                 {
                     try { await microphone.Ready.WaitAsync(TimeSpan.FromSeconds(4)); }
                     catch (Exception e) when (e is IOException or TimeoutException)
@@ -551,7 +553,7 @@ try
                 nextInput++;
             }
 
-            if (confirmCamera && audio)
+            if (confirmAudio || (confirmCamera && audio))
             {
                 // Pulse may take seconds to become ready. Do not open an
                 // encoder or touch staging after the portal grant has ended.
@@ -564,7 +566,7 @@ try
                     if (camera != null) { await camera.DisposeAsync(); camera = null; }
                     pulseRemainder = priorOutput;
                     microphoneRemainder = priorMic;
-                    Console.WriteLine("CAMERA_CANCELLED");
+                    Console.WriteLine(confirmAudio ? "AUDIO_CANCELLED" : "CAMERA_CANCELLED");
                     continue;
                 }
                 if (decision != "encode") return 2;
@@ -668,7 +670,7 @@ try
             {
                 replacingAudio = false;
 #if FLYPIN_DIAGNOSTICS
-                if (OperatingSystem.IsLinux() && selection.Mic != null &&
+                if (OperatingSystem.IsLinux() && (selection.Mic != null || systemSound != null) &&
                     Environment.GetEnvironmentVariable("FLYPIN_TEST_AUDIO_RACE")=="1" &&
                     Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted" &&
                     Environment.GetEnvironmentVariable("HOME") is string testHome)
