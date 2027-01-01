@@ -175,7 +175,8 @@ internal sealed partial class RegionPicker
                     bool encoder=Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_ENCODER_LIVE")=="1";
                     if (encoder || Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1")
                     {
-                        string expected=encoder ? "编码器中断 · 重连后点继续，也可停止并剪辑" : "共享尺寸已改变 · 已暂停";
+                        bool combined=Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_BOTH")=="1";
+                        string expected=combined ? "共享尺寸已改变 · 编码器中断，已暂停" : encoder ? "编码器中断 · 重连后点继续，也可停止并剪辑" : "共享尺寸已改变 · 已暂停";
                         if (previous!="running" || state!=expected ||
                             buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled) ||
                             buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled!=encoder)) continue;
@@ -241,7 +242,9 @@ internal sealed partial class RegionPicker
                 else
                 {
                     var expectedNotice=Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_QUICK")=="1"
-                        ? Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+                        ? Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_BOTH")=="1"
+                            ? "共享画面尺寸已改变，编码器中断。已保存仍可读取的画面和声音。"
+                            : Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
                             ? "共享画面尺寸已改变。已保存仍可读取的画面和声音。"
                             : "录制设备或编码器中断。已保存仍可读取的画面和声音。"
                         : "共享已结束。已保存仍可读取的画面和声音。";

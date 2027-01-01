@@ -28,11 +28,23 @@ base=Path(__file__).resolve().parent
 binary=base/"ffmpeg-original"
 target=Path(sys.argv[-1])
 if target.name.startswith("pending-") and target.name.endswith(".part.mkv"):
-    assert os.getenv("FLYPIN_WAYLAND_ENCODER_LIVE")=="1" and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
+    both=os.getenv("FLYPIN_INTERRUPT_BOTH")=="1"
+    assert (both or os.getenv("FLYPIN_WAYLAND_ENCODER_LIVE")=="1") and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
     assert base==Path.home()/"FlyPin/env/bin"
     assert target.parent.parent==(Path.home() if os.getenv("FLYPIN_INTERRUPT_QUICK")=="1" else base.parent/"temp")
     assert target.parent.name.startswith(".FlyPin-") and "ffv1" in sys.argv
     (target.parent.parent/("armed-"+target.name)).touch(exist_ok=False)
+    if both:
+        # End only our own staging child when the resize requests a seal.
+        import subprocess
+        assert os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+        with subprocess.Popen([str(binary),*sys.argv[1:]],stdin=subprocess.DEVNULL) as child:
+            try:
+                assert sys.stdin.readline().strip()=="q"
+            finally:
+                child.kill()
+                child.wait()
+        sys.exit(93)
     signal.signal(signal.SIGALRM,signal.SIG_DFL)
     signal.setitimer(signal.ITIMER_REAL,2.9)
 os.execv(binary,[str(binary),*sys.argv[1:]])
@@ -42,7 +54,9 @@ os.execv(binary,[str(binary),*sys.argv[1:]])
 
 
 def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source):
+    both=os.getenv("FLYPIN_INTERRUPT_BOTH")=="1"
     encoder=source is not None
+    assert not both or not encoder
     flag="FLYPIN_WAYLAND_ENCODER_LIVE" if encoder else "FLYPIN_WAYLAND_RESIZE_LIVE"
     assert Path.cwd()==Path.home()/"FlyPin" and os.getenv(flag)=="1"
     assert Path("env/bin/libflypin-portal.so").is_file() and cast.count("OpenPipeWireRemote")==1
@@ -83,6 +97,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
 
     def pause(index):
         expected="encoder paused 编码器中断 · 重连后点继续，也可停止并剪辑" if encoder else "resize paused 共享尺寸已改变 · 已暂停"
+        if both: expected="resize paused 共享尺寸已改变 · 编码器中断，已暂停"
         wait(lambda:len(lines(expected))==index,"automatic pause: "+expected,18)
         move(1430,840)
         settle(.4)
@@ -120,7 +135,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         assert chooser==["SaveFile"] and len(lines("notice ready"))==1 and list(directory.glob("*.mp4"))==[movie]
         detail=verify(out,movie,None)
         timestamps(movie,int(detail.split()[2]))
-        return (f"F09-15 PipeWire serial {identity} quick {'encoder exit' if encoder else 'resize'}, {detail}, "
+        return (f"F09-15 PipeWire serial {identity} quick {'resize and encoder exit' if both else 'encoder exit' if encoder else 'resize'}, {detail}, "
                 "12fps, one notice, no rewrite or editor, link released")
 
     pending={}
@@ -138,6 +153,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         mode(1)
     bar=pause(1)
     first,n=sealed(0)
+    if both: check_fragments(1)
     original=first.read_bytes()
     stamp=first.stat().st_mtime_ns
     if encoder:
@@ -153,11 +169,13 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         press(bar,"resume")
         settle(1.4)
         locate(out,"resized","wrong-size-retry",snap,settle)
-        assert len(lines("running "))==1 and list(session.glob("*.mkv"))==[first]
+        assert len(lines("running "))==1 and list(session.glob("clip-*.mkv" if both else "*.mkv"))==[first]
+        if both: check_fragments(1)
         mode(2)
         settle(.7)
         bar=locate(out,"resized","waiting-for-resume",snap,settle)
-        assert len(lines("running "))==1 and list(session.glob("*.mkv"))==[first]
+        assert len(lines("running "))==1 and list(session.glob("clip-*.mkv" if both else "*.mkv"))==[first]
+        if both: check_fragments(1)
     press(bar,"resume")
     wait(lambda:len(lines("running "))==2,"manual resume with original dimensions",12)
     settle(1.7)
@@ -166,7 +184,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     bar=pause(2)
     _,m=sealed(1)
     assert first.read_bytes()==original and first.stat().st_mtime_ns==stamp
-    if encoder:
+    if encoder or both:
         check_fragments(2)
     press(bar,"stop")
     wait(lambda:lines("editor ready"),"stop into real editor",18)
@@ -184,5 +202,6 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     assert peak<=12,(n,m,peak)
     story=("two live FFmpeg exits, intact fragments, manual resume then stop to editor" if encoder else
            "800x500 -> 704x500 retry refused -> 800x500 manually resumed -> 800x416 stop to editor")
+    if both: story+=" with two concurrent FFmpeg exits"
     return (f"F09-15 native PipeWire serial {identity}, Weston {story}. Original MKV bytes+mtime "
             f"unchanged. {n}+{m} green/blue frames 12fps, RGB peak {peak}, zero magenta, links 1/0.")

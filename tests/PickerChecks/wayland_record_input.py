@@ -29,6 +29,10 @@ def prepare(binary,app,env):
     shutil.copytree(worker,app/"env/recorder")
     (app/"env/bin").mkdir()
     shutil.copy2(shutil.which("ffmpeg"),app/"env/bin/ffmpeg")
+    if env.get("FLYPIN_INTERRUPT_BOTH")=="1":
+        from wayland_resize_live import interrupt_private_encoder
+        interrupt_private_encoder(app,env)
+        del env["FLYPIN_WAYLAND_ENCODER_LIVE"]
 
 
 def watch_workers(stack):

@@ -483,6 +483,7 @@ internal static class RecordingToolbar
         void Display()
         {
             status.Text = !recording && ShareEnded() && fastPath == null ? "共享已结束，可停止并剪辑已录片段。" :
+                !recording && resized && encoderLost && CanWaitForSize() ? "共享尺寸已改变 · 编码器中断，已暂停" :
                 !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
                 !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
                 !recording && encoderLost && layoutInterrupted && fastPath==null
@@ -1094,6 +1095,7 @@ internal static class RecordingToolbar
                     catch (InvalidOperationException) { /* Keep the confirmed encoder notice. */ }
                 }
                 string message = ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
+                    : resized && encoderLost ? "共享画面尺寸已改变，编码器中断。已保存仍可读取的画面和声音。"
                     : resized ? "共享画面尺寸已改变。已保存仍可读取的画面和声音。"
                     : layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"
                     : "录制设备或编码器中断。已保存仍可读取的画面和声音。";
