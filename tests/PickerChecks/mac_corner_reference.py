@@ -14,6 +14,37 @@ import sys
 import tempfile
 
 
+def layer_diagnostics(rid, frames, expected):
+    """Reproduce MacBarCase's four (int) casts without changing its evidence."""
+    affected = [r for r in frames if r["spatial"]["bad"]]
+    seen = Counter()
+    exact = truncated = enclosing = simultaneous = 0
+    def historical(layer):
+        x, y, w, h, level = layer
+        return [int(x), int(y), int(w), int(h), level]
+    for row in affected:
+        left, top, right, bottom = row["spatial"]["box"]
+        def contains(layer):
+            x, y, w, h, _ = layer
+            return x <= left <= right < x+w and y <= top <= bottom < y+h
+        # Count frames separately from the number of overlaid rectangles.
+        # A matching layer must itself contain the box in unrounded coordinates.
+        layers = row["layers"]
+        exact += any(v == expected and contains(v) for v in layers)
+        truncated += any(historical(v) == expected for v in layers)
+        enclosing += any(contains(v) for v in layers)
+        simultaneous += any(historical(v) == expected and contains(v) for v in layers)
+        seen.update(sorted(set(map(tuple, layers))))
+    for i, (raw, count) in enumerate(seen.most_common(4), 1):
+        print(f"::notice title={rid} layer {i}::Raw xywh/level {list(raw)} "
+              f"X247 casts {historical(raw)} frames {count}/{len(affected)}.")
+    print(f"::notice title={rid} layer attribution::X247 {expected}, frames {len(affected)}, "
+          f"exact+contains={exact} cast-match={truncated} single-raw-contains={enclosing} "
+          f"cast-match+same-raw-contains={simultaneous}, distinct={len(seen)}. "
+          "Geometry only. Strict full-frame test unchanged.")
+    return exact, truncated, enclosing, simultaneous
+
+
 def spatial(rid,frames,layer,colors):
     phases=("blue","green")
     samples=[r["spatial"] for r in frames]
@@ -102,6 +133,7 @@ def compare(rid,rows):
             f"inside X247={overlap}/{wrong} outsidePeak={outside} toolbarRectPeak={bar} "
             f"outside WindowServer={uncovered} X247 full RGB still FAIL")
     print(f"::notice title={rid} F09-09 reference::{result}")
+    layer_diagnostics(rid, frames, layer)
     spatial(rid,frames,layer,colors)
     print(f"::notice title={rid} F09-09 diagnosis::Localized spatial variation to the upper right "
           "on both unencoded colors within the X247 WindowServer layer. No color correction. "
