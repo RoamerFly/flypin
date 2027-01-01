@@ -278,6 +278,35 @@ def check(mode,out):
 
 def auto_case(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state):
     """Use the normal toolbar, XCB wheel and X11 desktop reader end to end."""
+    # Observe the incoming X11 wire event before GDK's pointer-window check.
+    # This is a process-local filter on the disposable GTK receiver only.
+    class ButtonEvent(c.Structure):
+        _fields_=[("type",c.c_int),("serial",c.c_ulong),("sent",c.c_int),("display",c.c_void_p),
+                  ("window",c.c_ulong),("root",c.c_ulong),("child",c.c_ulong),("time",c.c_ulong),
+                  ("x",c.c_int),("y",c.c_int),("root_x",c.c_int),("root_y",c.c_int),
+                  ("state",c.c_uint),("button",c.c_uint),("same_screen",c.c_int)]
+    raw=[]
+    callback=c.CFUNCTYPE(c.c_int,c.POINTER(ButtonEvent),c.c_void_p,c.c_void_p)
+    @callback
+    def observe(address,event,data):
+        b=address.contents
+        if b.type in (4,5) and b.sent and b.button in (4,5,6,7):
+            raw.append((b.type,b.button,b.root_x,b.root_y,b.window))
+        return 0  # GDK_FILTER_CONTINUE
+    gdk=c.CDLL("libgdk-3.so.0")
+    for func in (gdk.gdk_window_add_filter,gdk.gdk_window_remove_filter):
+        func.argtypes=[c.c_void_p,callback,c.c_void_p]
+        func.restype=None
+    gdk.gdk_window_add_filter(None,observe,None)
+    try:
+        check_auto(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state,raw)
+    finally:
+        gdk.gdk_window_remove_filter(None,observe,None)
+        (out/"x11-events.json").write_text(json.dumps(raw))
+        print(f"::notice title=X11 {mode} native input::{len(raw)} button events {raw[:4]}, GTK {wheels[-5:]}")
+
+
+def check_auto(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state,raw):
     from gi.repository import Gdk,Gtk
     from PIL import Image,ImageChops
     horizontal=mode=="auto-right"
@@ -308,6 +337,23 @@ def auto_case(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state
     ax,ay=map(int,state().split()[2:4])
     assert not (x<=ax<x+480 and y<=ay<y+240)
     xd("mousemove",ax,ay,"sleep",".12","click",1)
+    # A click leaves the physical pointer on FlyPin. GTK 3 may discard
+    # directed events while the pointer is over a different toplevel.
+    # Collect that case separately before moving to a non-central point.
+    wait(lambda:len(raw)>=2 or len(wheels)>before,"X11 ButtonPress/Release at GTK")
+    missed=0
+    pointer_expected=(ax,ay)
+    if len(wheels)==before:
+        wait(lambda:"画面连续未变，已停止自动滚动。" in state(),"off-window endpoint")
+        assert len(wheels)==before and len(raw)==6,(wheels,raw)
+        missed=3
+        print(f"::notice title=X11 {mode} pointer on bar::3 delivered pairs {raw[:2]}, GTK 0, {state()}")
+        # Keep the active toolbar for its A shortcut. Only the test user
+        # moves the pointer. The product must neither warp nor take focus.
+        xd("mousemove",*point)
+        settle(.23)
+        xd("key","a")
+        pointer_expected=point
     wait(lambda:len(wheels)>before,"first directed wheel")
     assert int(xd("getactivewindow"))!=peer and not other.is_active()
     # The first XCB step has already locked the scroll target. Change keyboard
@@ -319,9 +365,10 @@ def auto_case(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state
     settle(.82)
     auto=wheels[before:]
     assert auto==[(button,pos,*center,True,i>0) for i,pos in enumerate(positions)],auto
+    assert raw==[(kind,button,*center,raw[0][-1]) for _ in range(missed+len(positions)) for kind in (4,5)],raw
     assert not stray and other.is_active() and int(xd("getactivewindow"))==peer,(stray,state())
     pointer=dict(row.split("=",1) for row in xd("getmouselocation","--shell").splitlines())
-    assert (int(pointer["X"]),int(pointer["Y"]))==(ax,ay),pointer
+    assert (int(pointer["X"]),int(pointer["Y"]))==pointer_expected,pointer
     assert state().split()[6:8]==["False","True"],state()
     expected=document.crop(crop)
     assert dimensions()==f"{expected.width}×{expected.height}",state()
@@ -341,7 +388,8 @@ def auto_case(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state
     assert wheels[before:]==auto and not stray
     detail=(f"F06-07 X11 {mode} GTK manual {manual}, directed button {button} at {center} "
             f"positions {positions}, focus switched to {peer} after first step, no stray wheel, "
-            f"three stationary reads, clipboard {actual.width}x{actual.height} exact")
+            f"three stationary reads, clipboard {actual.width}x{actual.height} exact, "
+            f"pointer {pointer_expected}, toolbar-only GTK drops {missed}")
     (out/"checks.txt").write_text(detail+"\nPASS\n")
     print(f"::notice title=X11 {mode}::{detail}")
 
