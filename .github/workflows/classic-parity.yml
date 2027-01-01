@@ -613,6 +613,49 @@ jobs:
           name: classic-manual-cues
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  windows-ime:
+    if: contains(github.event.head_commit.message, '[windows-ime]')
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - name: Check the Chinese typing component in a disposable Windows session
+        shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') {
+            throw 'Disposable Windows runner required'
+          }
+          $ErrorActionPreference = 'Stop'
+          $tip = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}\LanguageProfile\0x00000804'
+          function Show-PinyinState {
+            $profiles = @(Get-ChildItem -LiteralPath $tip -ErrorAction SilentlyContinue)
+            $files = @(Get-ChildItem -LiteralPath "$env:windir\System32\InputMethod\CHS" -Filter '*.dll' -ErrorAction SilentlyContinue)
+            Write-Host "::notice title=Windows IME::profiles=$($profiles.PSChildName -join ',') CHS=$($files.Name -join ',') session=$((Get-Process -Id $PID).SessionId)"
+          }
+          Show-PinyinState
+          $name = 'Language.Basic~~~zh-CN~0.0.1.0'
+          $cap = Get-WindowsCapability -Online -Name $name
+          Write-Host "::notice title=Chinese typing::component=$($cap.Name) initial=$($cap.State)"
+          if ($cap.State -eq 'NotPresent') {
+            try {
+              $result = Add-WindowsCapability -Online -Name $name
+              Write-Host "::notice title=Provision::reboot required=$($result.RestartNeeded)"
+            } catch {
+              Write-Host "::error title=Chinese typing::$(($_.Exception.Message -replace '[\\r\\n]+',' '))"
+              throw
+            }
+          }
+          Show-PinyinState
+          if ((Get-WindowsCapability -Online -Name $name).State -ne 'Installed') { throw 'Chinese typing unavailable' }
+          $languages = Get-WinUserLanguageList
+          if ('zh-CN' -notin $languages.LanguageTag) {
+            $languages.Add('zh-CN')
+            Set-WinUserLanguageList -LanguageList $languages -Force
+          }
+          $zh = Get-WinUserLanguageList | Where-Object LanguageTag -eq 'zh-CN'
+          Write-Host "::notice title=Disposable profile::Chinese tips=$($zh.InputMethodTips -join ',')"
+          if (!($zh.InputMethodTips -match '0804:\\{')) { throw 'No Chinese IME profile' }
   windows-review:
     if: contains(github.event.head_commit.message, '[windows-review]')
     runs-on: windows-2025
