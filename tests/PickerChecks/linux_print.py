@@ -11,6 +11,11 @@ from gi.repository import Atspi as A
 out = Path(sys.argv[1])
 assert os.environ['GITHUB_ACTIONS'] == 'true' and os.environ['RUNNER_ENVIRONMENT'] == 'github-hosted'
 assert os.environ['CUPS_SERVER'] == '/run/cups/cups.sock'
+def report(kind, error, tb):
+    import traceback
+    print("::error::" + " ".join("".join(traceback.format_exception(kind,error,tb))[-520:].split()))
+    sys.__excepthook__(kind,error,tb)
+sys.excepthook = report
 c = cups.Connection()
 A.init()
 

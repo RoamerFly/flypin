@@ -9,7 +9,10 @@ if [[ $# == 0 ]]; then
   sudo systemctl start cups
   sudo cupsctl PreserveJobFiles=Yes
   for q in FlyPinDefault FlyPinOther; do
-    sudo lpadmin -p "$q" -v file:/dev/null -m drv:///sample.drv/generic.ppd -E
+    if ! sudo lpadmin -p "$q" -E -v file:/dev/null -m drv:///sample.drv/generic.ppd >"$out/setup.log" 2>&1; then
+      echo "::notice::$(cat "$out/setup.log")"
+      sudo lpadmin -p "$q" -E -v file:/dev/null -m raw 2>&1 | sed 's/^/::notice::/'
+    fi
   done
   sudo lpadmin -d FlyPinDefault
   lpstat -t

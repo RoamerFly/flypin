@@ -631,7 +631,7 @@ jobs:
       - name: Install desktop and local spooler
         run: |
           sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install cups-daemon cups-client cups-filters cups-ppdc cups-server-common python3-cups python3-gi gir1.2-atspi-2.0 at-spi2-core libatk-bridge2.0-0t64 libgtk-3-0t64 gir1.2-gtk-3.0 libglib2.0-bin xdg-desktop-portal xdg-desktop-portal-gtk dbus-x11 gsettings-desktop-schemas xauth xvfb weston openbox libgl1-mesa-dri python3-pil poppler-utils fonts-noto-cjk
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install cups cups-daemon cups-client cups-filters cups-ppdc cups-server-common python3-cups python3-gi gir1.2-atspi-2.0 at-spi2-core libatk-bridge2.0-0t64 libgtk-3-0t64 gir1.2-gtk-3.0 libglib2.0-bin xdg-desktop-portal xdg-desktop-portal-gtk dbus-x11 gsettings-desktop-schemas xauth xvfb weston openbox libgl1-mesa-dri python3-pil poppler-utils fonts-noto-cjk
       - run: dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false -p:FlyPinHostedPrint=true "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
       - name: Check local print dialog and jobs
         env:
