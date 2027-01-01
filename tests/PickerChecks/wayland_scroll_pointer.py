@@ -21,7 +21,7 @@ from wayland_record_input import active_links,pipewire_snapshot
 
 
 def launch(binary,provider,cases):
-    assert cases and set(cases)<={"inside","outside","disabled","unsupported","stationary"} and len(cases)==len(set(cases))
+    assert cases and set(cases)<={"inside","outside","disabled","unsupported","stationary","pin-key","pin-menu","pin-revoke","pin-close"} and len(cases)==len(set(cases))
     native=binary/"env/bin/libflypin-portal.so"
     assert native.is_file() and (binary/"FlyPin.Save").is_file()
     failed=[]
@@ -105,7 +105,7 @@ def grant(bus,node,serial,calls,mode):
                 values["session_handle"]=V("s",session)
             elif method=="SelectSources":
                 assert opts["types"]==2 and not opts["multiple"] and not opts.get("persist_mode",0),opts
-                if mode=="unsupported":
+                if mode=="unsupported" or mode.startswith("pin-"):
                     assert "cursor_mode" not in opts,opts
                 else:
                     assert opts.get("cursor_mode",1)==(1 if mode=="disabled" else 4),("cursor_mode",opts)
@@ -119,6 +119,10 @@ def grant(bus,node,serial,calls,mode):
             calls.append(repr(error))
             reply.return_dbus_error("org.freedesktop.portal.Error.Failed",str(error))
     bus.register_object(root,schema.interfaces[0],receive,prop)
+    def revoke():
+        assert session and client and calls[-1]=="OpenPipeWireRemote"
+        bus.emit_signal(client,session,"org.freedesktop.portal.Session","Closed",V("()",()))
+    return revoke
 
 
 def trial(stack,out,mode,calls):
@@ -191,7 +195,7 @@ def trial(stack,out,mode,calls):
     start("wireplumber",["wireplumber"])
     time.sleep(.7)
     arguments=[home/"wayland-cursor-source",home/"page.bgrx",home/"state.txt"]
-    if mode in ("disabled","unsupported"):
+    if mode in ("disabled","unsupported") or mode.startswith("pin-"):
         arguments.append("--no-cursor")
     start("source",arguments)
     sources=[]
@@ -203,10 +207,48 @@ def trial(stack,out,mode,calls):
     source,=sources
     node=source["id"]
     serial=int(source["info"]["props"]["object.serial"])
-    grant(bus,node,serial,calls,mode)
+    revoke=grant(bus,node,serial,calls,mode)
     original=out/"original.png"
     Image.new("RGB",(160,130),"navy").save(original)
     app=start("app",["./FlyPin.Save","--cast-scroll-smoke",original,result])
+    if mode.startswith("pin-"):
+        expected=["CreateSession","SelectSources","Start","OpenPipeWireRemote"]
+        def check(name,row):
+            with Image.open(result/(name+".png")) as pin:
+                sample=page.crop((20,row+20,300,row+180))
+                assert pin.size==sample.size and pin.convert("RGBA").getchannel("A").getextrema()==(255,255)
+                diff=ImageChops.difference(pin.convert("RGB"),sample).getbbox()
+                assert not diff,(name,diff)
+        wait((result/"first").is_file,"initial live window",16)
+        assert calls==expected and active_links(node)==1,calls
+        check("initial",0)
+        publish((120,100,50,0))
+        wait((result/"updated").is_file,"live replacement")
+        check("next",120)
+        assert calls==expected and active_links(node)==1
+        time.sleep(.4)
+        sp.run(["scrot","-o",out/"pin.png"],env=host,check=True,timeout=4)
+        scene=cv2.imread(str(out/"pin.png"))
+        needle=cv2.imread(str(result/"next.png"))[40:120,80:200]
+        _,score,_,(bx,by)=cv2.minMaxLoc(cv2.matchTemplate(scene,needle,cv2.TM_CCOEFF_NORMED))
+        assert score>.78,("pin on Weston",score)
+        (result/"end").touch()
+        time.sleep(.2)
+        if mode=="pin-key":
+            xd("mousemove",bx+60,by+40,"sleep",".15","click",1,"sleep",".25","key","f")
+        elif mode=="pin-revoke":
+            revoke()
+        wait(lambda:calls==expected+["Close"] and active_links(node)==0,"portal and PipeWire detached")
+        publish((0,30,40,0))
+        wait(lambda:app.poll() is not None,"pin state after stop",12)
+        assert app.returncode==0 and (result/"passed").exists() and calls==expected+["Close"],calls
+        if mode!="pin-close":
+            check("frozen",120)
+        detail=(f"F04-34 {mode} Weston, private window grant, PipeWire serial {serial}, 44800 pixels exact "
+                f"before/after update, desktop match {score:.3f}, one Close and 0 links, "+(result/"passed").read_text())
+        print("::notice title=Wayland live pin::"+detail,flush=True)
+        (out/"passed.txt").write_text(detail)
+        return
     for n,step in enumerate(steps):
         if n:
             publish(step)

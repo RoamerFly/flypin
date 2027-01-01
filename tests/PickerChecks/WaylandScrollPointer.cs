@@ -8,15 +8,78 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    // The scroll test seat also hosts window-only ScreenCast grants. No
+    // scroll controller runs here. Only supply the first frame crop.
+    private async Task CheckPortalLivePin(string folder,string mode)
+    {
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(32));
+        string At(string name)=>Path.Combine(folder,name);
+        var task=ShareWindowPin(size=>size==new PixelSize(320,200) ? new PixelRect(20,20,280,160)
+            : throw new IOException("Unexpected live stream "+size));
+        async Task Wait(Func<bool> ready)
+        {
+            while (!ready())
+            {
+                if (task.IsCompleted) { await task; throw new IOException("Ended prematurely: "+Message.Text); }
+                await Task.Delay(45,limit.Token);
+            }
+        }
+        await Wait(()=>pins.Count==1 && pins.Single().IsLive);
+        var pin=pins.Single();
+        if (!pin.IsVisible || capturing || Message.Text!="正在共享所选窗口 · 按 F 定格，关闭贴图停止共享。")
+            throw new IOException("Live pin not ready: "+Message.Text);
+        var menu=((Border)pin.Content!).ContextMenu!;
+        var freeze=menu.Items.OfType<MenuItem>().Single(item=>item.Header as string=="转为图片贴图");
+        if (!freeze.IsVisible) throw new IOException("No freeze command");
+        var initial=pin.LivePng();
+        File.WriteAllBytes(At("initial.png"),initial);
+        File.WriteAllText(At("first"),"");
+        await Wait(()=>pin.LiveReplacements>0 && !pin.LivePng().SequenceEqual(initial));
+        var next=pin.LivePng();
+        File.WriteAllBytes(At("next.png"),next);
+        File.WriteAllText(At("updated"),"");
+        await Wait(()=>File.Exists(At("end")));
+        if (mode=="pin-menu")
+        {
+            menu.Open((Border)pin.Content!);
+            try
+            {
+                await Wait(()=>freeze.Bounds.Width>0 && freeze.IsEffectivelyEnabled && freeze.IsEffectivelyVisible);
+                freeze.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+            }
+            finally { if (menu.IsOpen) menu.Close(); }
+        }
+        if (mode=="pin-close") pin.Close();
+        await task.WaitAsync(limit.Token);
+        if (pin.IsLive || freeze.IsVisible || capturing || choosingLive!=null) throw new IOException("Live state leaked");
+        if (mode=="pin-close")
+        {
+            if (pins.Count!=0 || pin.IsVisible) throw new IOException("Pin not closed");
+        }
+        else
+        {
+            var count=pin.LiveReplacements;
+            await Task.Delay(550,limit.Token);
+            if (!pin.IsVisible || count!=pin.LiveReplacements || !pin.LivePng().SequenceEqual(next) ||
+                (mode=="pin-revoke" ? Message.Text?.StartsWith("已保留最后一帧。窗口共享已结束")!=true :
+                    Message.Text!="已停止窗口共享，保留最后一帧。"))
+                throw new IOException("Freeze mismatch: "+Message.Text);
+            File.WriteAllBytes(At("frozen.png"),pin.LivePng());
+            pin.Close();
+        }
+        File.WriteAllText(At("passed"),Message.Text);
+    }
+
     // The same opt-in and crop injection as the private cast checks. The
     // producer and publisher of all pixels and cursor metadata are external.
     private async Task VerifyWindowScrollPointer(IClassicDesktopStyleApplicationLifetime desktop,string folder,string mode)
     {
-        if (mode is not ("inside" or "outside" or "disabled" or "unsupported" or "stationary") || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+        if (mode is not ("inside" or "outside" or "disabled" or "unsupported" or "stationary" or "pin-key" or "pin-menu" or "pin-close" or "pin-revoke") || Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
             !HasWaylandWindow || Environment.GetEnvironmentVariable("DISPLAY")!=null ||
             Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="scroll-pointer" ||
             !WindowSharing.IsVisible || WindowSharing.IsChecked==true)
             throw new IOException("Private Wayland cursor desktop required");
+        if (mode.StartsWith("pin-")) { await CheckPortalLivePin(folder,mode); return; }
         new LongCaptureSettings(LongTrimReverse:true,LongIncludeCursor:mode!="disabled").Store(Portable.Data);
         WindowSharing.IsChecked=true;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(35));
