@@ -34,12 +34,13 @@ def launch(products, version):
     output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="flypin-offline-", dir=os.environ["RUNNER_TEMP"]) as tmp:
         root = Path(tmp)
-        sp.run(["dotnet","publish",Path(__file__).with_name("LinuxPortableTrim"),"-r","linux-x64",
-                "-c","Release","--self-contained","true","-p:NuGetAudit=false","--artifacts-path",
-                root/"build","-o",root/"probe"],check=True,timeout=180)
         failed = []
         seats = sys.argv[3:] or ["x11","wayland","missing"]
-        assert set(seats) <= {"x11","wayland","missing","audio"}
+        assert set(seats) <= {"x11","wayland","missing","audio","editor"}
+        if set(seats) & {"x11","audio"}:
+            sp.run(["dotnet","publish",Path(__file__).with_name("LinuxPortableTrim"),"-r","linux-x64",
+                    "-c","Release","--self-contained","true","-p:NuGetAudit=false","--artifacts-path",
+                    root/"build","-o",root/"probe"],check=True,timeout=180)
         for seat in seats:
             folder = root/seat
             folder.mkdir(mode=0o700)
@@ -250,7 +251,13 @@ def run(seat, outer, uid, archive, output, commit, sha):
     report=dict(seat=seat,commit=commit,archive=sha,uid=int(uid),hostNamespace=outer,namespace=namespace(),links=links,flags=flags,routes=routes)
     result=Path(output)/(seat+".json")
     log=Path.cwd()/"weston.log"
-    if seat=="audio":
+    if seat=="editor":
+        from linux_portable_audio import private_monitor
+        from linux_portable_editor import exercise
+        with private_monitor(env,running) as pulse:
+            report["editor"]=exercise(app,pulse,running,Path(output))
+            report["pulse"]=pulse.report
+    elif seat=="audio":
         from linux_portable_audio import private_monitor
         with private_monitor(env,running) as pulse:
             report["capture"]=capture(app,pulse.env,pulse)
