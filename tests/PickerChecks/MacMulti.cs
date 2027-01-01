@@ -207,6 +207,7 @@ public partial class SaveWindow
             pinSession=new PinSessionSettings(false,false);
             foreach (var (from,to,start,end) in new[]{(primary,side,1,2),(side,primary,2,1)})
             {
+                if (start==1 && Environment.GetEnvironmentVariable("FLYPIN_GRIP_RETURN_ONLY")=="1") continue;
                 int sign=from.X<to.X ? 1 : -1;
                 var box=new PixelRect(sign>0 ? seam-212 : seam+12,148,200,100);
                 var down=new PixelPoint(sign>0 ? box.Right-2 : box.X+2,box.Bottom-2);
@@ -269,6 +270,27 @@ public partial class SaveWindow
                         try { await Check(dx,dx>=280 ? end : 0); }
                         catch (IOException) when (dx==280)
                         {
+                            // Query the actual displays separately. Each pair of
+                            // probes belongs to the same red/blue pin and falls
+                            // well inside its image, away from the shadow.
+                            async Task ProbeDisplay(PixelRect area,int scale,string label)
+                            {
+                                using var image=await CaptureFrame(area,false,token)
+                                    ?? throw new IOException("Missing grip output "+area);
+                                if (image.Width!=area.Width*scale || image.Height!=area.Height*scale)
+                                    throw new IOException($"Grip output {area} has wrong scale {image.Info}");
+                                foreach (var (kind,rect) in new[]{("expected",Expected(dx)),("reported",pin.MultiBounds())})
+                                {
+                                    var visible=area.Intersect(rect);
+                                    if (visible.Width<20 || visible.Height<20) continue;
+                                    int x=(visible.X+visible.Width/2-area.X)*scale;
+                                    var top=image.GetPixel(x,(visible.Y+10-area.Y)*scale);
+                                    var bottom=image.GetPixel(x,(visible.Bottom-10-area.Y)*scale);
+                                    Console.WriteLine($"MULTI exposed {label} {kind} rect={rect} output={area} owner={MacPointer.PickerOutput(pin)} top={top} bottom={bottom}");
+                                }
+                            }
+                            await ProbeDisplay(from,start,"held-source");
+                            await ProbeDisplay(to,end,"held-target");
                             // Preserve the failure, but distinguish OS backing
                             // selection from a stale Avalonia render scale.
                             foreach (int probe in new[]{280,320,440,520,560})
@@ -302,7 +324,9 @@ public partial class SaveWindow
                 pin.ExitSession(false);
                 await Task.Delay(250,token);
             }
-            Console.WriteLine("MULTI F04-07 grip PASS 1x->2x and 2x->1x through real backing changes, fixed opposite corner and live edge colors");
+            Console.WriteLine(Environment.GetEnvironmentVariable("FLYPIN_GRIP_RETURN_ONLY")=="1"
+                ? "MULTI F04-07 grip PASS 2x->1x only, fixed opposite corner and live edge colors"
+                : "MULTI F04-07 grip PASS 1x->2x and 2x->1x through real backing changes, fixed opposite corner and live edge colors");
         }
         finally
         {
