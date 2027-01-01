@@ -13,7 +13,8 @@ internal sealed class MacMicrophone : IAsyncDisposable
     {
         if (available.CurrentCount == 0) available.Release();
     }
-    private volatile bool closing;
+    private volatile bool closing, disconnected;
+    internal bool Disconnected => disconnected;
 
     private static ProcessStartInfo Helper() => new(Path.Combine(AppContext.BaseDirectory, "FlyPin.Microphone"))
     {
@@ -76,6 +77,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
         {
             if (!closing)
             {
+                disconnected = true;
                 lock (queue)
                 {
                     stalled = true;

@@ -613,7 +613,9 @@ try
                 drainPcm = true;
             }
 #endif
-            if (!drainPcm)
+            // On microphone loss, stop ScreenCaptureKit immediately. Its pipes
+            // drain before FFmpeg exits. Waiting here captures extra silent frames.
+            if (!drainPcm && !(screen != null && macMic?.Disconnected == true))
             {
                 // Allow a lagging encoder to catch up before 'q' discards frames.
                 for (int i = 0; i < 100 && Volatile.Read(ref latestFrame) < minimum && !progress!.IsCompleted; i++)

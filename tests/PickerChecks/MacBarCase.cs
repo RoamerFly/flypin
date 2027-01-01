@@ -188,19 +188,24 @@ public partial class SaveWindow
                 await decoder.StandardOutput.BaseStream.CopyToAsync(pcm,token);
                 await decoder.WaitForExitAsync(token);
                 var pcmBytes=pcm.ToArray();
-                double Amplitude(int begin)
+                double Amplitude(int begin,int length=24000)
                 {
                     double sine=0,cos=0;
-                    for(int i=0;i<24000;i++)
+                    for(int i=0;i<length;i++)
                     {
                         var a=BitConverter.ToInt16(pcmBytes,(begin+i)*2);
                         sine+=a*Math.Sin(i*Math.PI/20);
                         cos+=a*Math.Cos(i*Math.PI/20);
                     }
-                    return Math.Sqrt(sine*sine+cos*cos)/12000;
+                    return Math.Sqrt(sine*sine+cos*cos)*2/length;
                 }
                 if (decoder.ExitCode!=0 || pcmBytes.Length<48000*(quickLoss?1:3)*2) throw new IOException("Missing mic track");
                 double first=Amplitude(quickLoss?12000:24000),last=Amplitude(pcmBytes.Length/2-(quickLoss?36000:48000));
+                if (quickLoss)
+                {
+                    var tail=Enumerable.Range(0,20).Select(i=>Amplitude(pcmBytes.Length/2-48000+i*2400,2400).ToString("F0"));
+                    Console.WriteLine($"::notice title=Mac F09-15::last second 50ms windows at 1200Hz {string.Join(",",tail)}");
+                }
                 Check(first>1800 && last>1800,$"F09-15 virtual mic 1200Hz {first:F0}/{last:F0}");
                 Console.WriteLine($"::notice title=Mac F09-15::selected virtual microphone, quick={quickLoss}, samples={pcmBytes.Length/2} 1200Hz={first:F0}/{last:F0}");
             }

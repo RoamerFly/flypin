@@ -1581,6 +1581,8 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
+          - { rid: osx-arm64, runner: macos-15, package: false, mac: 'capture-mac-bar-narrow' }
+
           - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-narrow' }
     name: ${{ matrix.rid }}
     runs-on: ${{ matrix.runner }}
@@ -1764,7 +1766,7 @@ jobs:
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
           if [[ "$MAC_CASES" == capture-mac-bar-narrow ]]; then
             xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/narrow"
-            FLYPIN_MAC_QUICK_LOSS=1 FLYPIN_MAC_MULTI_ROUTE=recordchange "$RUNNER_TEMP/narrow"
+            FLYPIN_TEST_MIC=tone FLYPIN_MAC_QUICK_LOSS=1 FLYPIN_MAC_MULTI_ROUTE=micloss "$RUNNER_TEMP/narrow"
           else
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           fi
