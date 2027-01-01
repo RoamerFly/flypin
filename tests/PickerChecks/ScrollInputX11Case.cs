@@ -16,6 +16,119 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
+    private async Task CheckScrollLayoutX11(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
+    {
+        RequirePinXvfb();
+        var area=new PixelRect(0,0,1600,1000);
+        void Layout(params PixelRect[] expected)
+        {
+            var actual=DesktopCapture.Displays(Screens,false).Areas;
+            Check(actual.SequenceEqual(expected),"F06-19 RandR "+string.Join(" / ",actual.Select(a=>a.ToString())));
+        }
+        async Task RandR(params string[] args)
+        {
+            RequirePinXvfb();
+            var info=new ProcessStartInfo("/usr/bin/xrandr") { UseShellExecute=false };
+            foreach (var arg in args) info.ArgumentList.Add(arg);
+            using var command=Process.Start(info) ?? throw new IOException("Missing xrandr");
+            await command.WaitForExitAsync(token);
+            if (command.ExitCode!=0) throw new IOException("RandR "+string.Join(" ",args));
+        }
+        Layout(area);
+        // X11 has no portal revocation. Keep the root framebuffer size unchanged
+        // while replacing the single monitor behind a live selection with two.
+        using var page=new SKBitmap(240,180,SKColorType.Bgra8888,SKAlphaType.Opaque);
+        var random=new Random(1709);
+        for (int y=0;y<180;y++) for (int x=0;x<240;x++)
+            page.SetPixel(x,y,new SKColor((byte)random.Next(256),(byte)random.Next(256),(byte)random.Next(256)));
+        using var data=page.Encode(SKEncodedImageFormat.Png,100);
+        using var stream=data.AsStream();
+        using var bitmap=new Avalonia.Media.Imaging.Bitmap(stream);
+        var image=new Image { Source=bitmap,Width=240,Height=180,Stretch=Stretch.Fill };
+        var receiver=new Window { Title="FlyPin X11 layout fixture",Width=240,Height=160,WindowDecorations=WindowDecorations.None,
+            WindowStartupLocation=WindowStartupLocation.CenterScreen,Content=new Canvas { ClipToBounds=true, Children={image} } };
+        Window? bar=null;
+        SKBitmap? second=null;
+        var left=false;
+        var right=false;
+        async Task Restore()
+        {
+            if (right) { await RandR("--delmonitor","right"); right=false; }
+            if (left) { await RandR("--delmonitor","left"); left=false; }
+        }
+        try
+        {
+            receiver.Show();
+            await InkUndoCase.Until(()=>receiver.IsActive && image.Bounds.Width==240,"layout source",token);
+            await Task.Delay(350,token);
+            var target=new PixelRect(receiver.PointToScreen(default),new PixelSize(240,160));
+            Check(receiver.RenderScaling==1 && target.X<800 && target.Right>800,"F06-19 selection across future seam "+target);
+            using var first=await DesktopCapture.Grab(target,false,token) ?? throw new IOException("No X11 seed");
+            var session=new ScrollSession(first,false);
+            Canvas.SetTop(image,-20);
+            await Task.Delay(250,token);
+            int reads=0;
+            async Task<SKBitmap?> Read(CancellationToken ct)
+            {
+                if (++reads!=1) throw new IOException("Repeated read after monitor loss");
+                var fresh=await DesktopCapture.Grab(target,false,ct) ?? throw new IOException("No X11 second frame");
+                second=fresh.Copy(SKColorType.Bgra8888);
+                return fresh;
+            }
+            var capture=ScrollToolbar.RunSession(session,area,target,area.Size,1,false,null,null,token,Read);
+            bar=app.Windows.Single(w=>w.Title=="FlyPin 滚动截图");
+            var status=bar.GetVisualDescendants().OfType<TextBlock>().Single(c=>c.Name=="dimensions");
+            Button Find(string name)=>bar.GetVisualDescendants().OfType<Button>().Single(c=>c.Name==name);
+            await InkUndoCase.Until(()=>status.Text=="240 × 180","second native frame stitched",token);
+            using var retained=session.Finish();
+            await RandR("--setmonitor","left","800/212x1000/265+0+0","screen");
+            left=true;
+            await RandR("--setmonitor","right","800/212x1000/265+800+0","none");
+            right=true;
+            Layout(new PixelRect(0,0,800,1000),new PixelRect(800,0,800,1000));
+            await InkUndoCase.Until(()=>bar.Title=="FlyPin · 长截图已停止","RandR split did not stop capture",token);
+            string? reason=AutomationProperties.GetHelpText(status);
+            var auto=bar.GetVisualDescendants().OfType<CheckBox>().Single(c=>c.Name=="auto");
+            var done=Find("done");
+            Check(reads==1 && session.Position==20 && session.Length==180 && !auto.IsVisible && !auto.IsEnabled &&
+                !Find("restart").IsEnabled && Find("saveLong").IsEffectivelyEnabled && done.IsEffectivelyEnabled &&
+                reason=="屏幕布局已改变 · 已保留 180 px，可保存或完成","F06-19 X11 "+reason+" reads="+reads);
+            await Snap(bar,"layout-stopped");
+            await Restore();
+            Layout(area);
+            await Task.Delay(700,token);
+            Check(reads==1 && !capture.IsCompleted && !Find("restart").IsEnabled && done.IsEffectivelyEnabled,
+                "F06-19 restoring the display never resumes acquisition");
+            int clicks=0;
+            done.Click+=(_,_)=>clicks++;
+            done.BringIntoView();
+            await Task.Delay(180,token);
+            var at=done.PointToScreen(new Point(done.Bounds.Width/2,done.Bounds.Height/2));
+            await XInput($"mousemove {at.X} {at.Y} sleep 0.12 click 1",token);
+            using var result=await capture.WaitAsync(TimeSpan.FromSeconds(4),token) ?? throw new IOException("No X11 retained output");
+            Check(reads==1 && clicks==1 && !bar.IsVisible && scrollController==null && result.Width==240 &&
+                result.Height==180 && retained.GetPixelSpan().SequenceEqual(result.GetPixelSpan()),
+                "F06-19 XTEST Done, no extra reads, 43200 retained pixels unchanged");
+            for (int y=0;y<180;y++)
+            {
+                var input=y<160 ? first : second!;
+                int row=y<160 ? y : y-20;
+                if (!result.GetPixelSpan().Slice(y*result.RowBytes,960).SequenceEqual(input.GetPixelSpan().Slice(row*input.RowBytes,960)))
+                    throw new IOException("Native source mismatch at row "+y);
+            }
+            using var png=result.Encode(SKEncodedImageFormat.Png,100);
+            File.WriteAllBytes(Path.Combine(Root,"layout-retained.png"),png.ToArray());
+            Check(true,"F06-19 X11 two native sources match 240x180 output exactly");
+        }
+        finally
+        {
+            if (bar?.IsVisible==true) bar.Close();
+            receiver.Close();
+            second?.Dispose();
+            await Restore();
+        }
+    }
+
     internal async Task CheckScrollInputX11(IClassicDesktopStyleApplicationLifetime app)
     {
         void Guard()
@@ -30,6 +143,11 @@ public partial class SaveWindow
             throw new IOException("Expected fresh scroll state");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(19));
         var token = deadline.Token;
+        if (Environment.GetEnvironmentVariable("FLYPIN_SCROLL_LAYOUT")=="1")
+        {
+            await CheckScrollLayoutX11(app,token);
+            return;
+        }
         Task Wait(Func<bool> ready,string detail) => InkUndoCase.Until(ready,detail,token);
         void Trace(string text) => File.AppendAllText(Path.Combine(Root,"steps.txt"),text+"\n");
         static PixelRect Frame(Window w) => new(w.PointToScreen(default),PixelSize.FromSize(w.ClientSize,w.RenderScaling));

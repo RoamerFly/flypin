@@ -254,7 +254,12 @@ internal static class ScrollToolbar
             hadPermission |= allowed;
             return hadPermission && !allowed;
         }
-        const string permissionLost="屏幕录制权限已撤回";
+        // Direct desktop capture uses absolute coordinates. Once the layout
+        // changes they may point at a different source, even on the same root.
+        var originalLayout = cast==null && !DesktopCapture.UsesPortal && !OperatingSystem.IsMacOS()
+            ? RecordingControlsWin.LayoutOf(bar) : null;
+        using var x11Layout = originalLayout!=null && OperatingSystem.IsLinux()
+            ? new DesktopCapture.X11RecordingLayout() : null;
         TaskCompletionSource? resumeAction = null;
         ScrollDriver? driver = null;
         int direction = 1, missed = 0;
@@ -406,6 +411,23 @@ internal static class ScrollToolbar
             }
         },RoutingStrategies.Tunnel);
         const string blocked = "目标被遮挡，请移开其他窗口后继续。";
+        bool StopForSourceLoss(string? detail = null)
+        {
+            if (LostPermission())
+            {
+                KeepResult(detail,"屏幕录制权限已撤回");
+                return true;
+            }
+            if (originalLayout==null || originalLayout.SequenceEqual(RecordingControlsWin.LayoutOf(bar)) &&
+                x11Layout?.Matches()!=false) return false;
+            KeepResult(detail,"屏幕布局已改变");
+            var screens=bar.Screens;
+            var bounds=new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,bar.RenderScaling));
+            if (!screens.All.Any(s=>s.WorkingArea.Intersect(bounds)==bounds) &&
+                (screens.Primary ?? screens.All.FirstOrDefault()) is { } home)
+                bar.Position=home.WorkingArea.Position;
+            return true;
+        }
         bool Occluded()
         {
             if (guard == null || guard.Visible()) return false;
@@ -438,7 +460,7 @@ internal static class ScrollToolbar
             while (!token.IsCancellationRequested)
             {
                 if (revoked.IsCancellationRequested) KeepResult();
-                if (!reviewing && LostPermission()) KeepResult(reason:permissionLost);
+                if (!reviewing) StopForSourceLoss();
                 if (reviewing && !previewRequested)
                 {
                     // No polling or acquisition while reviewing the last good frame.
@@ -510,10 +532,10 @@ internal static class ScrollToolbar
                             int beforeRead = panels.CoverageVersion;
                             // Confirmation and compositor delays can outlive the
                             // original grant. Never replace the last good document.
-                            if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
+                            if (StopForSourceLoss()) continue;
                             using var fresh = await read(request.Token);
                             request.Token.ThrowIfCancellationRequested();
-                            if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
+                            if (StopForSourceLoss()) continue;
                             if (beforeRead != panels.CoverageVersion || Occluded()) continue;
                             if (fresh == null) Message("未获得新画面，已保留原拼接");
                             else if (fresh.Width!=region.Width || fresh.Height!=region.Height)
@@ -524,7 +546,7 @@ internal static class ScrollToolbar
                                 // the old session and axis intact on a failed read.
                                 var replacement = await Task.Run(() => new ScrollSession(fresh,across), request.Token);
                                 request.Token.ThrowIfCancellationRequested();
-                                if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
+                                if (StopForSourceLoss()) continue;
                                 session = replacement;
                                 horizontal=across;
                                 if (changing) directionChanged?.Invoke(horizontal);
@@ -601,7 +623,7 @@ internal static class ScrollToolbar
                         if (pulse != driver || previewRequested) continue;
                         try
                         {
-                            if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
+                            if (StopForSourceLoss()) continue;
                             await pulse.Step();
                             await Task.Delay(280, capture.Token);
                         }
@@ -618,10 +640,10 @@ internal static class ScrollToolbar
                     timeout.CancelAfter(TimeSpan.FromSeconds(90));
                     if (bar.IsVisible && panels.OverlapsSelection || panels.PreviewOverlapsSelection) continue;
                     int version = panels.CoverageVersion;
-                    if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
+                    if (StopForSourceLoss()) continue;
                     using var frame = await read(timeout.Token);
                     capture.Token.ThrowIfCancellationRequested();
-                    if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
+                    if (StopForSourceLoss()) continue;
                     if (version != panels.CoverageVersion || Occluded()) { await Task.Delay(220,token); continue; }
                     if (frame == null)
                     {
@@ -678,7 +700,7 @@ internal static class ScrollToolbar
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     if (cast != null) KeepResult(ex.Message);
-                    else if (LostPermission()) KeepResult(ex.Message,permissionLost);
+                    else if (StopForSourceLoss(ex.Message)) continue;
                     else
                     {
                         StopAuto(ex.Message);
