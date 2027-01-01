@@ -68,9 +68,10 @@ def main():
         settle(.5)
         if offset:
             def geometry():
-                handles=xd("search","--onlyvisible","--name","^选择截图区域$").splitlines()
-                assert len(handles)==1,handles
-                g=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",handles[0]).splitlines())
+                active=xd("getactivewindow")
+                owner=int(xd("getwindowpid",active))
+                assert owner==app.pid,("wrong foreground",owner,app.pid,state())
+                g=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",active).splitlines())
                 return tuple(int(g[k]) for k in ("X","Y","WIDTH","HEIGHT"))
             seen=[geometry()]
             assert seen==[(0,0,2048,768)],seen
