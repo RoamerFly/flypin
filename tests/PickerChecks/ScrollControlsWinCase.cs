@@ -20,7 +20,8 @@ public partial class SaveWindow
         ProfileTestDesktop.Require();
         string[] groups=["wheel","move","corner"];
         var runs=Environment.GetEnvironmentVariable("FLYPIN_SCROLL_CONTROLS_WIN")?.Split(',',StringSplitOptions.TrimEntries) ?? groups;
-        if (runs.Except(groups).Any() || runs.Distinct().Count()!=runs.Length || app.MainWindow!=this ||
+        string[] edges=["recall-top","recall-bottom","recall-left","recall-right"];
+        if (runs.Except(groups).Except(edges).Any() || runs.Distinct().Count()!=runs.Length || app.MainWindow!=this ||
             app.Windows.Any(w=>w.IsVisible) || !workbench || canReactivate || capturing || tray!=null || registered.Count!=0 ||
             scrollController!=null || Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
@@ -64,7 +65,10 @@ public partial class SaveWindow
                 bool Active()=>CaptureFocus.GetActiveWindow()==handle && CaptureFocus.GetFocus()==handle &&
                     viewer.IsKeyboardFocusWithin && receiver.IsActive;
                 await Wait(()=>Active() && viewer.Extent.Height>viewer.Viewport.Height && viewer.Viewport.Height>250,"receiver focus");
-                var region=id=="corner"?new PixelRect(area.Size):new PixelRect((area.Width-400)/2,(area.Height-240)/2,400,240);
+                bool recall=edges.Contains(id);
+                int x=id=="recall-left"?0:id=="recall-right"?area.Width-400:(area.Width-400)/2;
+                int y=id=="recall-top"?0:id=="recall-bottom"?area.Height-240:(area.Height-240)/2;
+                var region=id=="corner"?new PixelRect(area.Size):new PixelRect(x,y,400,240);
                 var target=new PixelRect(area.X+region.X,area.Y+region.Y,region.Width,region.Height);
                 var center=new PixelPoint(target.X+target.Width/2,target.Y+target.Height/2);
                 if (ThroughProbe.Hit(center)!=handle) throw new IOException("Document is not the native hit target");
@@ -151,6 +155,24 @@ public partial class SaveWindow
                     }
                     await Wheel(center,-120);
                     await Wheel(new(target.X+12,target.Y+20),120);
+                }
+                else if (recall)
+                {
+                    Check(area.Contains(initial) && !initial.Intersects(target) && guard.Visible(),
+                        $"F06-04 {id} initial toolbar {initial} outside {target}");
+                    bar.Position=new PixelPoint(initial.X,center.Y-Dip(22));
+                    await Wait(()=>area.Contains(BoundsOf(bar)) && BoundsOf(bar).Contains(center) &&
+                        ThroughProbe.Hit(center)==Hwnd(bar),"toolbar covering document inside work area");
+                    await Wait(()=>clear && !bar.IsVisible,"hidden for clean capture");
+                    scrollController!.Recall();
+                    Check(!bar.IsVisible,$"F06-04 {id} recall deferred while reading");
+                    int before=reads;
+                    hiddenGate.SetResult();
+                    await Wait(()=>bar.IsVisible && BoundsOf(bar)==initial && reads>before,"clear and stable after recall");
+                    Check(guard.Visible() && Preview()!=null && !BoundsOf(Preview()!).Intersects(target),
+                        $"F06-04 {id} controller {BoundsOf(bar)} and preview avoid selection on next read");
+                    Click(preview);
+                    await Wait(()=>preview.IsEnabled && Preview()==null,"preview toggle after recall");
                 }
                 else if (id=="move")
                 {

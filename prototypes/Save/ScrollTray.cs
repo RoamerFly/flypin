@@ -88,6 +88,10 @@ public partial class SaveWindow
         {
             if (!pending || change.Property != Window.IsVisibleProperty || !bar.IsVisible) return;
             pending = false;
+            // A null frame can lead straight into the next read without
+            // yielding to the dispatcher. Move clear before that read, but
+            // defer activation until the native window has finished showing.
+            if (!Blocked) RestorePlacement();
             Dispatcher.UIThread.Post(Recall);
         }
 
@@ -101,23 +105,38 @@ public partial class SaveWindow
             // Only the capture loop knows when it is safe to show it again.
             if (!bar.IsVisible) { pending = true; return; }
             if (bar.WindowState == WindowState.Minimized) bar.WindowState = WindowState.Normal;
+            RestorePlacement();
+            bar.Activate();
+        }
+
+        private void RestorePlacement()
+        {
             if (!DesktopCapture.UsesPortal)
             {
                 var bounds = new PixelRect(bar.Position,PixelSize.FromSize(bar.ClientSize,MacPointer.DesktopScale(bar.RenderScaling)));
-                if (!bar.Screens.All.Any(s=>s.WorkingArea.Contains(bounds)))
+                // Inside the work area a strip dragged over the document is
+                // still hidden on each read. Recall must clear that overlap
+                // too, or it vanishes again as soon as acquisition resumes.
+                bool outside = !bar.Screens.All.Any(s=>s.WorkingArea.Contains(bounds));
+                if (outside || selection is { } selected && bounds.Intersects(selected))
                 {
                     var screen = (selection is { } target ? bar.Screens.ScreenFromPoint(target.Position) : null) ??
                         bar.Screens.Primary ?? bar.Screens.All.FirstOrDefault();
                     if (screen != null)
                     {
                         var work = screen.WorkingArea;
-                        bar.Position = selection is { } box
-                            ? ScrollToolbar.CapturePlacement(work,box,MacPointer.DesktopScale(screen.Scaling),(int)Math.Ceiling(bar.Width),
-                                (int)Math.Ceiling(bar.Height)).Position : work.Position;
+                        if (selection is { } box)
+                        {
+                            var slot = ScrollToolbar.CapturePlacement(work,box,MacPointer.DesktopScale(screen.Scaling),
+                                (int)Math.Ceiling(bar.Width),(int)Math.Ceiling(bar.Height));
+                            // A full-screen manual capture may have no clear
+                            // slot. Preserve a reachable user position then.
+                            if (outside || !slot.Intersects(box)) bar.Position = slot.Position;
+                        }
+                        else bar.Position = work.Position;
                     }
                 }
             }
-            bar.Activate();
         }
 
         internal void Configure()

@@ -48,8 +48,17 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
 
     def paint(color):
         repaint(color)
-        block=stage("paused-"+color[1:]).crop((140,100,460,260))
-        assert block.getcolors(2)==[(51200,tuple(bytes.fromhex(color[1:])))]
+        desktop=stage("paused-"+color[1:])
+        # The paused bar is supposed to be visible and Mutter chooses its
+        # position. Check an unobscured patch of the solid GTK background.
+        # Every recorded 320x160 pixel is still checked after export below.
+        _,x,y,w,h,_=visible("FlyPin · 录屏")[0]
+        for left,top in ((140,100),(1100,650),(140,650),(1100,100)):
+            if left+320<=x-50 or top+160<=y-50 or left>=x+w+50 or top>=y+h+50:
+                block=desktop.crop((left,top,left+320,top+160))
+                assert block.getcolors(2)==[(51200,tuple(bytes.fromhex(color[1:])))],(color,left,top)
+                return
+        raise AssertionError(("no unobscured GTK patch",x,y,w,h))
 
     def ff(*args):
         return sp.check_output([tools,"-v","error","-nostdin","-xerror",*args],env=env,timeout=18)
