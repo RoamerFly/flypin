@@ -1765,11 +1765,7 @@ jobs:
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
           if [[ "$MAC_CASES" == capture-mac-bar-narrow ]]; then
             xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/narrow"
-            bin="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/bin"
-            test -x "$bin/ffmpeg" && test ! -e "$bin/ffmpeg-original" || exit 1
-            mv "$bin/ffmpeg" "$bin/ffmpeg-original"
-            install -m755 tests/PickerChecks/mac_encoder_timer.py "$bin/ffmpeg"
-            FLYPIN_MAC_MULTI_ROUTE=encoderchange "$RUNNER_TEMP/narrow"
+            FLYPIN_MAC_QUICK_LOSS=1 FLYPIN_MAC_MULTI_ROUTE=recordchange "$RUNNER_TEMP/narrow"
           else
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           fi

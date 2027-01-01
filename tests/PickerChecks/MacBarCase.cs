@@ -25,6 +25,7 @@ public partial class SaveWindow
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
         bool encoder=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="encoderchange";
+        bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
         var native=MacPointer.ActiveDisplays();
@@ -87,7 +88,7 @@ public partial class SaveWindow
         Window? bar=null;
         string? inkOpened=null;
         using var observer=Window.WindowOpenedEvent.AddClassHandler<Window>((w,_)=>{
-            if (w.Title=="FlyPin · 录屏") bar??=w;
+            if (w.Title==(quickLoss?"FlyPin · 快速 MP4":"FlyPin · 录屏")) bar??=w;
             if (full && w is RecordingInkBoard) inkOpened=$"{w.Position}/{w.ClientSize}";
         },RoutingStrategies.Direct,true);
         string State()=>bar?.GetVisualDescendants().OfType<TextBlock>()
@@ -195,7 +196,8 @@ public partial class SaveWindow
                 dialog.Closed+=(_,_)=>MacPointer.MacBarBackdrop(page,screen,true,activate:false);
             dialog.UpdateLayout();
             T Field<T>(string name) where T:Control=>dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
-            Field<CheckBox>("quick").IsChecked=false;
+            if (quickLoss) dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
+            Field<CheckBox>("quick").IsChecked=quickLoss;
             Field<CheckBox>("inputCues").IsChecked=false;
             var notice=Field<TextBlock>("deviceNotice").Text ?? "";
             Check(dialog.Source==0 && dialog.Camera==null && Field<Button>("start").IsEffectivelyEnabled &&
@@ -296,7 +298,7 @@ public partial class SaveWindow
                     else page.Activate(); // The test's own source is the only allowed key target.
                 }
                 await Until(()=>State().StartsWith("录制中") && OwnsSource() &&
-                    (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor("暂停")!=null),
+                    (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor(quickLoss?"停止并保存":"暂停")!=null),
                     "recording "+pass);
                 if (full || wholeSide)
                 {
@@ -321,6 +323,31 @@ public partial class SaveWindow
                 }
                 else
                 {
+                    if (quickLoss)
+                    {
+                        if (disconnect) await MacDisconnect.Run(token);
+                        else if (!encoder) throw new IOException("No interruption requested");
+                        Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
+                        await Until(()=>Notice()!=null,"automatic publication");
+                        var alert=Notice()!;
+                        string expected=disconnect?"屏幕布局已变化。已保存仍可读取的画面和声音。":
+                            "录制设备或编码器中断。已保存仍可读取的画面和声音。";
+                        Check(alert.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==expected) &&
+                            Visible<VideoExportDialog>()==null && File.Exists(movie) &&
+                            Directory.GetDirectories(Root,".FlyPin-*").Length==0 &&
+                            (!encoder || Directory.GetFiles(Root,"armed-*.part.mkv").Length==1),
+                            "F09-15 saved before notice "+expected);
+                        var before=File.ReadAllBytes(movie);
+                        var stamp=File.GetLastWriteTimeUtc(movie);
+                        var ok=alert.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"确定"));
+                        ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Check(await run.WaitAsync(token)==movie && Notice()==null &&
+                            File.GetLastWriteTimeUtc(movie)==stamp && File.ReadAllBytes(movie).SequenceEqual(before),
+                            "F09-15 no rewrite after notice");
+                        await VerifyBarPixels(movie,"Mac quick",pixels,token,blueOnly:true);
+                        Console.WriteLine($"::notice title=Mac F09-15::quick saved {before.Length} bytes before confirmation, no rewrite, {expected}");
+                        return;
+                    }
                     Geometry("暂停");
                     if (encoder)
                     {

@@ -128,7 +128,7 @@ public partial class SaveWindow
         finally { page.Close(); }
     }
 
-    private static async Task VerifyBarPixels(string movie,string mode,PixelRect area,CancellationToken token)
+    private static async Task VerifyBarPixels(string movie,string mode,PixelRect area,CancellationToken token,bool blueOnly=false)
     {
         var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
         {
@@ -155,7 +155,7 @@ public partial class SaveWindow
                 }
             }
             await decoder.WaitForExitAsync(token);
-            Check(decoder.ExitCode==0 && blue>=5 && green>=5,
+            Check(decoder.ExitCode==0 && blue>=5 && (blueOnly ? green==0 : green>=5),
                 $"F09-09 {mode} blue={blue} green={green} peak={peak}, no bar or pause pixels");
         }
         finally { if (!decoder.HasExited) decoder.Kill(); }
