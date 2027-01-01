@@ -254,6 +254,13 @@ public partial class SaveWindow
                         return low;
                     }
                     double before=Minimum(0,quickLoss?end:cut),tail=Amplitude(end-window,window);
+                    if (quickLoss)
+                    {
+                        string trace=Path.Combine(Root,"audio-stages.txt");
+                        var windows=Enumerable.Range(0,end/window).Select(i=>(int)Amplitude(i*window,window));
+                        Console.WriteLine($"::notice title=Quick PCM::50ms amplitudes={string.Join(",",windows)}");
+                        if (File.Exists(trace)) Console.WriteLine("::notice title=Quick source::"+string.Join(" / ",File.ReadAllLines(trace)));
+                    }
                     double minimum=before;
                     string join="";
                     if (!quickLoss)

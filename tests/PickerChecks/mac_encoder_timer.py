@@ -22,4 +22,17 @@ if "ffv1" in sys.argv and target.match("pending-*.part.mkv"):
     (root / ("armed-" + target.name)).touch(exist_ok=False)
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
     signal.setitimer(signal.ITIMER_REAL, 3.2)
+if (os.getenv("FLYPIN_MAC_ENCODER_AUDIO")=="1" and os.getenv("FLYPIN_MAC_QUICK_LOSS")=="1"
+        and "-i" in sys.argv and "ffv1" not in sys.argv):
+    import subprocess
+    from array import array
+    root=workspace/"artifacts/parity"/rid/"capture-mac-bar-narrow"
+    source=Path(sys.argv[sys.argv.index("-i")+1])
+    if source.suffix==".mkv" and source.is_file() and source.resolve().is_relative_to(root):
+        raw=subprocess.run([binary,"-nostdin","-v","error","-i",source,"-map","0:a:0",
+            "-ar","48000","-ac","1","-f","s16le","pipe:1"],capture_output=True,timeout=10)
+        audio=array("h",raw.stdout)
+        spans=[i//240 for i in range(0,len(audio)-239,240) if max(map(abs,audio[i:i+240]))<400]
+        with (root/"audio-stages.txt").open("a") as trace:
+            print(source.suffix,source.name[:7],raw.returncode,len(audio),"quiet5ms",spans[:30],file=trace)
 os.execv(binary, [str(binary), *sys.argv[1:]])
