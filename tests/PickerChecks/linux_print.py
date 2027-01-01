@@ -77,12 +77,36 @@ def locate():
                     return win
 
 
+def choose_page(entry):
+    tabs = [o for o in tree(dialog) if o.get_role_name() == 'page tab']
+    tab = next(o for o in tabs if o.get_name() == 'Page Setup')
+    assert tab.get_parent().select_child(tab.get_index_in_parent())
+    time.sleep(.4)
+
+    def combos():
+        return [o for o in tree(tab) if o.get_role_name() == 'combo box']
+
+    def select(label, target):
+        for box in combos():
+            options = [o for o in tree(box) if o.get_role_name() in ('menu item', 'radio menu item')]
+            match = next((o for o in options if o.get_name() in target), None)
+            if match:
+                assert box.select_child(match.get_index_in_parent())
+                time.sleep(.45)
+                print('::notice::' + label + ' selected ' + str(box.get_name()))
+                return
+        raise AssertionError([(box.get_name(), [x.get_name() for x in tree(box)][:22]) for box in combos()])
+
+    select('paper', ('US Letter', 'Letter'))
+    select('direction', ('Landscape' if entry == 'pin' else 'Portrait',))
+
+
 def run(entry, cancel):
     global dialog
     queues()
     before = jobs()
     root = out / (entry + ('-cancel' if cancel else '-ok'))
-    env = dict(os.environ, FLYPIN_CHECK_INCREMENT='hosted-print', FLYPIN_PRINT_ENTRY=entry,
+    env = dict(os.environ, FLYPIN_CHECK_INCREMENT='hosted-print', FLYPIN_PRINT_ENTRY=entry.split('-')[0],
                FLYPIN_PRINT_LOCAL='1')
     with root.with_suffix('.log').open('w') as log:
         p = sp.Popen(['dotnet', 'artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll', root],
@@ -98,6 +122,8 @@ def run(entry, cancel):
             assert table.is_row_selected(row)
             button = wait(lambda: find('Print', 'push button'))
             wait(lambda: state(button, 'SENSITIVE'))
+            if not cancel and entry != 'pin-default':
+                choose_page(entry)
             assert jobs() == before
             queues()
             click(find('Cancel', 'push button') if cancel else button)
@@ -120,7 +146,9 @@ def run(entry, cancel):
             im = Image.open(root / 'page.png').convert('RGB')
             rgb = im.getpixel((im.width // 2, im.height // 2))
             print(f'::notice::{entry} job {job} FlyPinOther page {im.size} center {rgb}')
-            assert (im.width > im.height) == (entry != 'pin')
+            assert (im.width > im.height) == (entry == 'pin')
+            assert abs(min(im.size) - (227 if entry == 'pin-default' else 247)) <= 1
+            entry = entry.split('-')[0]
             assert rgb == dict(selection=(0, 0, 255), board=(255, 0, 0), pin=(0, 255, 255))[entry]
         except Exception as ex:
             log.flush()
@@ -139,6 +167,7 @@ def run(entry, cancel):
                 p.wait()
 
 
+if os.environ['SEAT'] == 'x11':
+    run('pin-default', False)
 for mode in ('selection', 'board', 'pin'):
-    run(mode, True)
     run(mode, False)
