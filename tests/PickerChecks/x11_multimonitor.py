@@ -14,7 +14,9 @@ def main():
     assert Path.home().parent==Path(os.environ["RUNNER_TEMP"]) and Path.cwd()==Path.home()/"FlyPin"
     def run(*args):
         return sp.check_output(list(map(str,args)),text=True,timeout=5).strip()
-    for name,rect,port in (("left","1024/271x768/203+0+0","screen"),("right","1024/271x768/203+1024+0","none")):
+    offset=os.environ.get("FLYPIN_OFFSET_TEST")=="1"
+    right="1024/181x660/116+1024+108" if offset else "1024/271x768/203+1024+0"
+    for name,rect,port in (("left","1024/271x768/203+0+0","screen"),("right",right,"none")):
         run("xrandr","--setmonitor",name,rect,port)
     heads=run("xrandr","--listactivemonitors")
     print("::notice title=X11 RandR::"+" / ".join(heads.splitlines()))
@@ -64,6 +66,34 @@ def main():
         xd("key","F1")
         wait(lambda:state()=="picker","global F1")
         settle(.5)
+        if offset:
+            def geometry():
+                handles=xd("search","--onlyvisible","--name","^选择截图区域$").splitlines()
+                assert len(handles)==1,handles
+                g=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",handles[0]).splitlines())
+                return tuple(int(g[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+            seen=[geometry()]
+            assert seen==[(0,0,2048,768)],seen
+            for key,expected in [("ctrl+shift+a",(1024,108,1024,660)),
+                                 ("ctrl+Tab",(0,0,1024,768)),
+                                 ("ctrl+shift+Tab",(1024,108,1024,660))]:
+                xd("key",key)
+                settle(1.3)
+                wait(lambda:state()=="picker",key)
+                seen.append(geometry())
+                assert seen[-1]==expected,(key,seen)
+            xd("mousemove",1785,535,"sleep",.15,"mousedown",1,"sleep",.15,
+               "mousemove",1500,421,"sleep",.12,"mousemove",1170,247,"sleep",.2,"mouseup",1)
+            wait(lambda:state()=="toolbar 146 139 615 288","reverse selection on offset display")
+            xd("key","Return")
+            wait(clip.wait_is_image_available,"offset PNG")
+            raw=clip.wait_for_image().save_to_bufferv("png",[],[])[1]
+            got=Image.open(io.BytesIO(raw)).convert("RGB")
+            expected=canvas.crop((1170,247,1785,535))
+            assert got.size==expected.size and got.tobytes()==expected.tobytes(),got.size
+            got.save(Path(os.environ["FLYPIN_DUAL_OUTPUT"])/"offset.png")
+            print(f"::notice title=F01-03 offset::single, next, previous {seen}. Reversed 177120 exact RGB pixels.")
+            return
         xd("mousemove",765,170,"sleep",.15,"mousedown",1,"sleep",.15,"mousemove",985,250,
            "sleep",.2,"mousemove",1325,410,"sleep",.2,"mouseup",1)
         wait(lambda:state()=="toolbar 765 170 560 240","selection across seam")
