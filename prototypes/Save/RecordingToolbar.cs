@@ -392,6 +392,11 @@ internal static class RecordingToolbar
         var pausedPanel = monitorLayer?.MultipleOutputs == true ? bar.Content as Control : null;
         if (pausedPanel != null)
         {
+            // On remap, a fractional primary can round the previous surface
+            // width up to 447. Mutter must see the fixed 1x controller size
+            // before moving it to the granted output.
+            bar.MinWidth = bar.MaxWidth = barWidth;
+            bar.MinHeight = bar.MaxHeight = barHeight;
             bar.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
             bar.Background = Brushes.Transparent;
         }
