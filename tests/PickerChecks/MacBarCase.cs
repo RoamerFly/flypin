@@ -176,6 +176,34 @@ public partial class SaveWindow
                 RecordingControlsWin.Locate(this,area,false) is not { } expectedBar ||
                 (expectedBar.Placement==null)!=compact))
                 throw new IOException("Unexpected narrow controller placement");
+            async Task VerifyMicTrack()
+            {
+                var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
+                {
+                    UseShellExecute=false,RedirectStandardOutput=true,
+                    ArgumentList={"-nostdin","-v","error","-i",movie,"-map","0:a:0","-ac","1","-ar","48000","-f","s16le","pipe:1"}
+                };
+                using var decoder=Process.Start(info)!;
+                using var pcm=new MemoryStream();
+                await decoder.StandardOutput.BaseStream.CopyToAsync(pcm,token);
+                await decoder.WaitForExitAsync(token);
+                var pcmBytes=pcm.ToArray();
+                double Amplitude(int begin)
+                {
+                    double sine=0,cos=0;
+                    for(int i=0;i<24000;i++)
+                    {
+                        var a=BitConverter.ToInt16(pcmBytes,(begin+i)*2);
+                        sine+=a*Math.Sin(i*Math.PI/20);
+                        cos+=a*Math.Cos(i*Math.PI/20);
+                    }
+                    return Math.Sqrt(sine*sine+cos*cos)/12000;
+                }
+                if (decoder.ExitCode!=0 || pcmBytes.Length<48000*(quickLoss?1:3)*2) throw new IOException("Missing mic track");
+                double first=Amplitude(quickLoss?12000:24000),last=Amplitude(pcmBytes.Length/2-(quickLoss?36000:48000));
+                Check(first>1800 && last>1800,$"F09-15 virtual mic 1200Hz {first:F0}/{last:F0}");
+                Console.WriteLine($"::notice title=Mac F09-15::selected virtual microphone, quick={quickLoss}, samples={pcmBytes.Length/2} 1200Hz={first:F0}/{last:F0}");
+            }
             var run=RecordingToolbar.Run(this,screen,pixels,1,Root,null,frame,false);
             async Task Until(Func<bool> ready,string step)
             {
@@ -357,7 +385,7 @@ public partial class SaveWindow
                     if (quickLoss)
                     {
                         if (disconnect) await MacDisconnect.Run(token);
-                        else if (!encoder) throw new IOException("No interruption requested");
+                        else if (!encoder && !micLoss) throw new IOException("No interruption requested");
                         Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
                         await Until(()=>Notice()!=null,"automatic publication");
                         var alert=Notice()!;
@@ -378,6 +406,7 @@ public partial class SaveWindow
                             File.GetLastWriteTimeUtc(movie)==stamp && File.ReadAllBytes(movie).SequenceEqual(before),
                             "F09-15 no rewrite after notice");
                         await VerifyBarPixels(movie,"Mac quick",pixels,token,blueOnly:true);
+                        if (micLoss) await VerifyMicTrack();
                         Console.WriteLine($"::notice title=Mac F09-15::quick saved {before.Length} bytes before confirmation, no rewrite, {expected}");
                         return;
                     }
@@ -456,34 +485,7 @@ public partial class SaveWindow
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (micLoss)
-                {
-                    var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
-                    {
-                        UseShellExecute=false,RedirectStandardOutput=true,
-                        ArgumentList={"-nostdin","-v","error","-i",movie,"-map","0:a:0","-ac","1","-ar","48000","-f","s16le","pipe:1"}
-                    };
-                    using var decoder=Process.Start(info)!;
-                    using var pcm=new MemoryStream();
-                    await decoder.StandardOutput.BaseStream.CopyToAsync(pcm,token);
-                    await decoder.WaitForExitAsync(token);
-                    var pcmBytes=pcm.ToArray();
-                    double Amplitude(int begin)
-                    {
-                        double sine=0,cos=0;
-                        for(int i=0;i<24000;i++)
-                        {
-                            var a=BitConverter.ToInt16(pcmBytes,(begin+i)*2);
-                            sine+=a*Math.Sin(i*Math.PI/20);
-                            cos+=a*Math.Cos(i*Math.PI/20);
-                        }
-                        return Math.Sqrt(sine*sine+cos*cos)/12000;
-                    }
-                    if (decoder.ExitCode!=0 || pcmBytes.Length<48000*3*2) throw new IOException("Missing mic track");
-                    double first=Amplitude(24000),last=Amplitude(pcmBytes.Length/2-48000);
-                    Check(first>1800 && last>1800,$"F09-15 virtual mic 1200Hz {first:F0}/{last:F0}");
-                    Console.WriteLine($"::notice title=Mac F09-15::selected microphone exited twice, resume and stop/edit, samples={pcmBytes.Length/2} 1200Hz={first:F0}/{last:F0}");
-                }
+                if (micLoss) await VerifyMicTrack();
                 else if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
                 else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
                 else if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
