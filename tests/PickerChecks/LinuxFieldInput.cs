@@ -1,0 +1,73 @@
+#if CLASSIC_NATIVE
+using Avalonia;
+using Avalonia.Controls;
+using System.Diagnostics;
+
+namespace FlyPin.Desktop;
+
+internal static class LinuxFieldInput
+{
+    internal static void RequireSeat()
+    {
+        SaveWindow.RequirePinXvfb();
+        string? Env(string key)=>Environment.GetEnvironmentVariable(key);
+        var home=Env("HOME")!;
+        if (string.IsNullOrEmpty(home) || Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") ||
+            !Path.GetFileName(home).StartsWith("flypin-ibus-",StringComparison.Ordinal) ||
+            Env("XDG_RUNTIME_DIR")!=Path.Combine(home,"runtime") || Env("XMODIFIERS")!="@im=ibus" ||
+            Env("AVALONIA_IM_MODULE")!="ibus" || Env("FLYPIN_CHECK_INCREMENT")!="mac-fields" ||
+            DesktopCapture.UsesPortal)
+            throw new IOException("Private X11 IBus seat required");
+    }
+
+    private static async Task<string> Run(CancellationToken token,string command,params string[] args)
+    {
+        var info=new ProcessStartInfo("/usr/bin/"+command) { RedirectStandardOutput=true, UseShellExecute=false };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        using var p=Process.Start(info) ?? throw new IOException("Cannot launch "+command);
+        await p.WaitForExitAsync(token);
+        if (p.ExitCode!=0) throw new IOException(command+" failed "+string.Join(' ',args));
+        return (await p.StandardOutput.ReadToEndAsync(token)).Trim();
+    }
+
+    private static string Xid(Window host)
+    {
+        var handle=host.TryGetPlatformHandle();
+        if (handle==null || handle.HandleDescriptor!="XID" || handle.Handle==0)
+            throw new IOException("Missing X11 field window");
+        return handle.Handle.ToString();
+    }
+
+    internal static async Task Focus(Window host,CancellationToken token)
+    {
+        host.UpdateLayout();
+        await Run(token,"xdotool","windowfocus",Xid(host));
+    }
+
+    private static async Task Guard(Window host,Control field,CancellationToken token)
+    {
+        if (await Run(token,"xdotool","getwindowfocus","-f")!=Xid(host) || !host.IsActive ||
+            !field.IsEffectivelyVisible || TopLevel.GetTopLevel(field)!=host)
+            throw new IOException("Lost X11 editor focus");
+    }
+
+    internal static async Task Click(Window host,Control field,PixelPoint at,bool right,CancellationToken token)
+    {
+        await Guard(host,field,token);
+        await Run(token,"xdotool","mousemove",at.X.ToString(),at.Y.ToString(),"sleep","0.11","click",right?"3":"1");
+    }
+
+    internal static async Task Keys(Window host,TextBox field,bool enter,CancellationToken token)
+    {
+        if (!enter)
+        {
+            await Task.Delay(440,token);
+            if (await Run(token,"ibus","engine")!="libpinyin") throw new IOException("Wrong IBus engine");
+        }
+        await Guard(host,field,token);
+        if (!field.IsFocused) throw new IOException("Lost X11 text focus");
+        string[] names=enter?["Return"]:["n","i","h","a","o"];
+        await Run(token,"xdotool",["key","--delay","90",..names]);
+    }
+}
+#endif

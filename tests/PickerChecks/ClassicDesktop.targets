@@ -124,6 +124,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)CameraRescanMac.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LinuxPinyinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacFields.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LinuxFieldInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PinEdgesCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LookHelpCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)DeviceChoiceCase.cs" />

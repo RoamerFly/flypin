@@ -12,13 +12,14 @@ using static FlyPin.Desktop.ClassicDesktopCheck;
 
 namespace FlyPin.Desktop;
 
-// Native inputs are confined to a disposable Mac and to the current foreground
+// Native inputs are confined to a disposable desktop and to the current foreground
 // editor. The Python runner compares TIS state in two independent processes.
 internal static class MacFieldProbe
 {
     private static async Task Pointer(Window host,Control field,bool right,string name,CancellationToken token)
     {
-        if (!host.IsActive) host.Activate();
+        if (OperatingSystem.IsLinux()) await LinuxFieldInput.Focus(host,token);
+        else if (!host.IsActive) host.Activate();
         await InkUndoCase.Until(()=>host.IsActive && field.IsEffectivelyVisible && field.Bounds.Width>10 &&
             field.Bounds.Height>6,"map "+name,token);
         await Task.Delay(220,token);
@@ -28,16 +29,23 @@ internal static class MacFieldProbe
                 !MacPointer.MacCueAllowed()) throw new IOException("Lost Mac editor "+name);
         }
         var at=field.PointToScreen(new Point(Math.Min(13,field.Bounds.Width/2),Math.Min(14,field.Bounds.Height/2)));
-        MacPointer.InkMouse(5,at,Guard);
-        await Task.Delay(110,token);
+        if (!OperatingSystem.IsLinux())
+        {
+            MacPointer.InkMouse(5,at,Guard);
+            await Task.Delay(110,token);
+        }
         bool received=false;
         void Pressed(object? sender,PointerPressedEventArgs e) =>
             received=e.GetCurrentPoint(field).Properties.IsRightButtonPressed==right;
         field.AddHandler(InputElement.PointerPressedEvent,Pressed,RoutingStrategies.Tunnel,true);
         try
         {
-            MacPointer.CueMouse(right,true,at,Guard);
-            MacPointer.CueMouse(right,false,at,Guard);
+            if (OperatingSystem.IsLinux()) await LinuxFieldInput.Click(host,field,at,right,token);
+            else
+            {
+                MacPointer.CueMouse(right,true,at,Guard);
+                MacPointer.CueMouse(right,false,at,Guard);
+            }
             await InkUndoCase.Until(()=>received,"native "+(right?"right":"left")+" click "+name,token);
         }
         finally { field.RemoveHandler(InputElement.PointerPressedEvent,Pressed); }
@@ -84,6 +92,16 @@ internal static class MacFieldProbe
         }
     }
 
+    internal static Task WithPinyin(Func<Task> body,CancellationToken token) =>
+        OperatingSystem.IsLinux()?body():MacPointer.WithPinyin(body,token);
+
+    internal static Task Return(Window host,TextBox field,CancellationToken token)
+    {
+        if (OperatingSystem.IsLinux()) return LinuxFieldInput.Keys(host,field,true,token);
+        MacPointer.ImeKey(host,field,36);
+        return Task.CompletedTask;
+    }
+
     internal static async Task<string> Compose(Window host,TextBox field,string name,Action verify,CancellationToken token)
     {
         var sample=field.Text ?? throw new IOException("No text "+name);
@@ -92,17 +110,21 @@ internal static class MacFieldProbe
         field.SelectionStart=field.SelectionEnd=field.CaretIndex=sample.Length;
         var presenter=field.GetVisualDescendants().OfType<TextPresenter>().Single();
         bool Marked()=>!string.IsNullOrEmpty(presenter.PreeditText);
-        await MacPointer.VerifyEditSource(token);
-        foreach (ushort key in new ushort[]{45,34,4,0,31})
+        if (OperatingSystem.IsLinux()) await LinuxFieldInput.Keys(host,field,false,token);
+        else
         {
-            MacPointer.ImeKey(host,field,key);
-            await Task.Delay(110,token);
+            await MacPointer.VerifyEditSource(token);
+            foreach (ushort key in new ushort[]{45,34,4,0,31})
+            {
+                MacPointer.ImeKey(host,field,key);
+                await Task.Delay(110,token);
+            }
         }
         await Task.Delay(370,token);
         if (!Marked() || field.Text!=sample)
             throw new IOException($"{name} no native preedit marked={Marked()} text length={field.Text?.Length}");
         verify();
-        MacPointer.ImeKey(host,field,36);
+        await MacFieldProbe.Return(host,field,token);
         await Task.Delay(440,token);
         verify();
         // Native Return can accept phonetic text or the selected candidate.
@@ -119,19 +141,22 @@ public partial class SaveWindow
     internal async Task CheckMacFields(IClassicDesktopStyleApplicationLifetime app)
     {
         string? Env(string key)=>Environment.GetEnvironmentVariable(key);
-        var rid=ProfileTestDesktop.RequireProfileDesktop();
+        bool linux=OperatingSystem.IsLinux();
+        if (linux) LinuxFieldInput.RequireSeat();
+        var rid=linux?"x11":ProfileTestDesktop.RequireProfileDesktop();
         var route=Env("FLYPIN_MAC_FIELDS");
         var workspace=Env("GITHUB_WORKSPACE")!;
-        if (!OperatingSystem.IsMacOS() || rid!=Env("RID") || Env("FLYPIN_VERIFY_TIS")!="external" ||
+        if ((!linux && (!OperatingSystem.IsMacOS() || rid!=Env("RID") || Env("FLYPIN_VERIFY_TIS")!="external" ||
+                !MacPointer.MacCueAllowed())) ||
             route is not ("note" or "save" or "draft" or "result") ||
-            Root!=Path.Combine(workspace,"artifacts","parity",rid,"fields-mac-"+route) ||
+            Root!=Path.Combine(workspace,"artifacts","parity",rid,(linux?"fields-linux-":"fields-mac-")+route) ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
                 Path.Combine(workspace,"artifacts","checks","bin","FlyPin.Save","release") ||
-            !MacPointer.MacCueAllowed() || app.MainWindow!=this || !workbench || IsVisible || canReactivate ||
+            app.MainWindow!=this || !workbench || IsVisible || canReactivate ||
             capturing || tray!=null || registered.Count!=0 || source!=null || questions!=null ||
             LanguageService.Vision!=null || EditorClipboardText!=null || Portable.Data!=Path.Combine(Root,"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
-            throw new IOException("Isolated hosted Mac editor required");
+            throw new IOException("Isolated hosted editor required");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(29));
         var token=deadline.Token;
         if (route is "draft" or "result")
@@ -156,13 +181,13 @@ public partial class SaveWindow
             var note=workbenchNote!;
             note.Text="当天记录";
             await MacFieldProbe.Menu(this,note,route,token);
-            await MacPointer.WithPinyin(async ()=>
+            await MacFieldProbe.WithPinyin(async ()=>
             {
                 var text=await MacFieldProbe.Compose(this,note,route,()=>
                 {
                     if (pinEditor!=null || !IsVisible || savingImage) throw new IOException("Unexpected workbench action");
                 },token);
-                MacPointer.ImeKey(this,note,36);
+                await MacFieldProbe.Return(this,note,token);
                 await InkUndoCase.Until(()=>note.Text?.ReplaceLineEndings("\n")==text+"\n","ordinary note newline",token);
                 Check(note.IsFocused && pinEditor==null,"F10-26 ordinary note Return inserts one newline");
             },token);
@@ -188,13 +213,13 @@ public partial class SaveWindow
                     throw new IOException("Unexpected save during composition");
             }
             await MacFieldProbe.Menu(editor,editor.Folder,"path",token);
-            await MacPointer.WithPinyin(async ()=>
+            await MacFieldProbe.WithPinyin(async ()=>
             {
                 var folder=await MacFieldProbe.Compose(editor,editor.Folder,"path",NoSave,token);
                 await MacFieldProbe.Menu(editor,editor.Stem,"filename",token);
                 var stem=await MacFieldProbe.Compose(editor,editor.Stem,"filename",NoSave,token);
                 NoSave();
-                MacPointer.ImeKey(editor,editor.Stem,36);
+                await MacFieldProbe.Return(editor,editor.Stem,token);
                 await opening.WaitAsync(token);
                 Check(folders.SelectMany(f=>Directory.EnumerateFiles(f)).SequenceEqual([Path.Combine(folder,stem+".png")]),
                     "F10-26 ordinary Return saved exactly once to composed folder and filename");
@@ -228,14 +253,14 @@ public partial class QuestionWindow
         connection=ChatConnection.Create("https://chat.invalid/v1/chat/completions","local","");
         Draft.Text="追问";
         await MacFieldProbe.Menu(this,Draft,route,token);
-        await MacPointer.WithPinyin(async ()=>
+        await MacFieldProbe.WithPinyin(async ()=>
         {
             var text=await MacFieldProbe.Compose(this,Draft,route,()=>
             {
                 if (reply.Calls!=0 || running!=null || queue.Count!=0 || history.Count!=0)
                     throw new IOException("Unexpected draft submission");
             },token);
-            MacPointer.ImeKey(this,Draft,36);
+            await MacFieldProbe.Return(this,Draft,token);
             await InkUndoCase.Until(()=>history.Count==1 && queue.Count==0 && running==null,"ordinary submit",token);
             Check(reply.Calls==1 && reply.Last==text,"F10-26 ordinary Return sends one complete draft to memory transport");
         },token);

@@ -14,7 +14,11 @@ if (not __debug__ or sys.platform!="linux" or os.getuid()==0 or
 workspace=Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
 runner=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
 target=workspace/"artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
-out=workspace/"artifacts/parity/x11/controls-ime-linux"
+route=os.getenv("X11_ROUTE","label")
+expected={"label":"multiline edit applied once","draft":"ordinary Return sends","result":"read-only answer unchanged",
+          "note":"ordinary note Return","save":"filename native marked Return"}
+assert route in expected
+out=workspace/"artifacts/parity/x11"/("controls-ime-linux" if route=="label" else "fields-linux-"+route)
 
 
 def exercise():
@@ -35,7 +39,7 @@ def exercise():
             if bus.is_connected(): break
             time.sleep(.15)
         assert bus.is_connected(),"No private IBus"
-        assert bus.set_global_engine("libpinyin"),"Cannot select US keyboard"
+        assert bus.set_global_engine("libpinyin"),"Cannot select libpinyin"
         assert bus.get_global_engine().get_name()=="libpinyin"
         probe=sp.run(["gdbus","call","--session","--dest","org.freedesktop.portal.IBus",
                       "--object-path","/org/freedesktop/IBus","--method",
@@ -50,8 +54,8 @@ def exercise():
         log=out/"checks.txt"
         checks=log.read_text().splitlines() if log.is_file() else []
         print("::notice title=X11 native Pinyin::"+" / ".join(checks))
-        if status.returncode or checks[-1:]!=["PASS"] or not any("multiline edit applied once" in s for s in checks):
-            raise RuntimeError(f"X11 label exit={status.returncode}")
+        if status.returncode or checks[-1:]!=["PASS"] or not any(expected[route] in s for s in checks):
+            raise RuntimeError(f"X11 {route} exit={status.returncode}")
     finally:
         sp.run(["ibus","exit"],timeout=5)
 
@@ -68,6 +72,9 @@ def launch():
                    XMODIFIERS="@im=ibus",GTK_IM_MODULE="ibus",IBUS_USE_PORTAL="0",LC_ALL="C.UTF-8",
                    GSETTINGS_BACKEND="memory",NO_AT_BRIDGE="1",LIBGL_ALWAYS_SOFTWARE="1",
                    FLYPIN_XVFB="1",FLYPIN_CHECK_INCREMENT="ink-controls",FLYPIN_INK_CONTROLS="linux-ime")
+        if route!="label":
+            env.pop("FLYPIN_INK_CONTROLS")
+            env.update(X11_ROUTE=route,FLYPIN_CHECK_INCREMENT="mac-fields",FLYPIN_MAC_FIELDS=route)
         sp.run(["xvfb-run","-a","-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",
                 "dbus-run-session","--",sys.executable,"-IBu",Path(__file__).resolve(),"--seat"],
                timeout=85,env=env,check=True)
