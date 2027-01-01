@@ -2822,11 +2822,11 @@ jobs:
           dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r linux-x64 --self-contained true -p:FlyPinDiagnostics=true -p:NuGetAudit=false -o "$RUNNER_TEMP/recorder"
           python3 -B prototypes/Recording/verify_stall.py "$RUNNER_TEMP/recorder/FlyPin.Recording"
   mac-control-ax:
-    if: contains(github.event.head_commit.message, '[mac-control-ax]') || contains(github.event.head_commit.message, '[mac-control-revoke]')
+    if: contains(github.event.head_commit.message, '[mac-control-ax]') || contains(github.event.head_commit.message, '[mac-control-revoke]') || contains(github.event.head_commit.message, '[mac-control-cache]')
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15-intel, macos-15]
+        runner: ${{ fromJSON(contains(github.event.head_commit.message, '[mac-control-cache]') && '["macos-15-intel","macos-26"]' || '["macos-15-intel","macos-15"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -2847,6 +2847,7 @@ jobs:
           failed=0
           route=native
           if [[ "${{ contains(github.event.head_commit.message, '[mac-control-revoke]') }}" == true ]]; then route=revoked; fi
+          if [[ "${{ contains(github.event.head_commit.message, '[mac-control-cache]') }}" == true ]]; then route=cache; fi
           for route in "$route"; do
             FLYPIN_MAC_SNAP_ROUTE=$route dotnet "$PWD/artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll" "$PWD/artifacts/parity/mac-control/$route" || failed=1
           done

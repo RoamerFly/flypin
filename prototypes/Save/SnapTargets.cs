@@ -106,6 +106,11 @@ internal sealed partial class SnapTargets
     internal void CancelControls()
     {
         nextAccessCheck = 0;
+        CancelQuery();
+    }
+
+    private void CancelQuery()
+    {
         timedOutRoot = null;
         deniedRoot = null;
         pendingRoot = -1;
@@ -122,7 +127,9 @@ internal sealed partial class SnapTargets
         timedOutRoot = null;
         deniedRoot = null;
         if (pendingRoot == root) return;
-        CancelControls();
+        // A cached match or another row under the pointer must not reset
+        // the AX trust timer. Explicit cancellation (F2 or leaving) still does.
+        CancelQuery();
         if (!windows.TryGetValue(root,out var window) || controls.ContainsKey(root)) return;
         pendingRoot = root;
         using var query = pending = new CancellationTokenSource();

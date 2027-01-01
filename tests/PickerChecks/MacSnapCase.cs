@@ -97,7 +97,7 @@ internal static class MacSnapCase
             return;
         }
         if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
-            route is not ("timeout" or "move" or "cancel" or "denied" or "native" or "revoked") ||
+            route is not ("timeout" or "move" or "cancel" or "denied" or "native" or "revoked" or "cache") ||
             Environment.GetEnvironmentVariable("FLYPIN_MAC_SNAP_PEER") is not string exe ||
             !MacPointer.CanReadControls() || app.Windows.Any(w=>w.IsVisible) ||
             MacPointer.ActiveDisplays() is not [var screen] || screen.Position!=default)
@@ -123,6 +123,7 @@ internal sealed partial class SnapTargets
     internal bool MacSnapDenied=>deniedRoot==0;
     internal bool MacSnapBusy=>pending!=null;
     internal bool MacSnapCache(int index)=>controls.ContainsKey(index);
+    internal long MacTrustDeadline=>nextAccessCheck;
     internal CancellationToken MacSnapToken=>pending?.Token ?? throw new IOException("Missing AX request");
     internal string MacSnapState=>$"timeout={timedOutRoot} denied={deniedRoot} pending={pendingRoot} cache={string.Join(',',controls.Keys)} "+
         string.Join(" ",controls.SelectMany(c=>c.Value).Take(10));
@@ -259,6 +260,32 @@ internal sealed partial class RegionPicker
             // later native events cannot move back to an unrelated location.
             await NativeMove(slow.Row);
             await Task.Delay(180,token);
+            if (route=="cache")
+            {
+                picker.targets=scene;
+                Move(slow.Row);
+                await InkUndoCase.Until(()=>scene.MacSnapCache(0) && picker.hover==slow.Row,"native AX row",token);
+                Move(slow.Row);
+                long until=scene.MacTrustDeadline;
+                for (int i=0;i<35;i++) Move(slow.Row);
+                Check(until>0 && scene.MacTrustDeadline>=until &&
+                    (scene.MacTrustDeadline==until || Environment.TickCount64>=until) &&
+                    picker.hover==slow.Row,"F01-06 hover burst respects AX trust interval");
+                scene.RefuseMacAccess=true;
+                await Task.Delay(230,token);
+                Move(slow.Row);
+                Check(!scene.MacSnapCache(0) && picker.hover==slow.Window.Bounds,
+                    "F01-06 trust interval expired, old AX row removed");
+                scene.RefuseMacAccess=false;
+                await Task.Delay(230,token);
+                Move(slow.Row);
+                await InkUndoCase.Until(()=>scene.MacSnapCache(0) && picker.hover==slow.Row,
+                    "AX trust recovery in the same window",token);
+                Check(scene.Mode=="元素吸附","F01-06 same window recovered without F2");
+                InkUndoCase.KeyPress(host,Key.Escape);
+                Check(await selection.WaitAsync(token)==null && !host.IsVisible && delivered==0,"Escape after recovery");
+                return;
+            }
             if (route=="revoked")
             {
                 // Only restrict the picker's trust check. The worker queries
