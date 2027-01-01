@@ -14,7 +14,8 @@ namespace FlyPin.Desktop;
 
 public partial class SaveWindow
 {
-    // Stop at the result of the real options dialog. Both enumerators are
+    // Stop at the result of the real options dialog. Except for the explicit
+    // private Windows inventory route below, both enumerators are
     // in-memory except the missing helper and invalid private directory probes.
     // The offline audio case uses only --audio-devices with no available
     // backend. No capture, device enumeration or repair job is started.
@@ -26,6 +27,11 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
+        if (list is ["windows-inventory"])
+        {
+            await CheckWindowsInventory();
+            return;
+        }
         if (list.Except(all).Any(s=>s is not ("narrow-label" or "stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
@@ -559,6 +565,88 @@ public partial class SaveWindow
                 if (options.IsVisible) options.Close(false);
                 delayed.TrySetResult(new());
             }
+        }
+    }
+
+    // Opt-in only. Enumerate WASAPI endpoints and DirectShow names in an
+    // isolated copy. No recorder session, preview, screenshots or ID logging.
+    private async Task CheckWindowsInventory()
+    {
+        ProfileTestDesktop.Require();
+        var root=Environment.GetEnvironmentVariable("FLYPIN_AUDIT_DIR");
+        if (string.IsNullOrWhiteSpace(root) || !workbench || PortableLaunch.Managed || capturing || source!=null ||
+            !Path.GetFullPath(Root).StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ||
+            !AppContext.BaseDirectory.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Private Windows build and isolated profile required");
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(42));
+        Task Wait(Func<bool> ready,string stage)=>InkUndoCase.Until(ready,stage,stop.Token);
+        var available=await RecordingAvailability.InspectForRecordingAsync(AppContext.BaseDirectory,stop.Token);
+        Check(available.CanRecord && available.Audio==null && available.Camera==null,
+            "Isolated Windows options only, local recording helper and FFmpeg present");
+        var devices=await RecordingAudioPicker.Query();
+        var inputs=devices.Where(d=>!d.System).OrderBy(d=>d.Name).ThenBy(d=>d.Id,StringComparer.Ordinal).ToArray();
+        Check(inputs.Length>=2 && inputs[0].Id!=inputs[1].Id,
+            $"F09-07 Windows --audio-devices returned {inputs.Length} inputs, {devices.Length-inputs.Length} outputs");
+        string? selectedCamera=null;
+        for (int pass=0;pass<2;pass++)
+        {
+            int audioReads=0,videoReads=0;
+            async Task<RecordingAudioDevice[]> Audio()
+            {
+                var found=await RecordingAudioPicker.Query();
+                audioReads++;
+                return found;
+            }
+            async Task<Dictionary<string,string>> Video()
+            {
+                var found=await CameraDevices.WindowsList(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"),stop.Token);
+                selectedCamera??=found.Keys.FirstOrDefault();
+                videoReads++;
+                return found;
+            }
+            var options=new RecordingOptions(available,new(20,30,640,360),Root,false,false,false,true,true,null,
+                devices,Audio,Video);
+            var modal=ShowCapturableDialog<bool>(options,this);
+            try
+            {
+                await Wait(()=>options.IsVisible && options.ClientSize.Width>320,"Windows options");
+                options.UpdateLayout();
+                T Field<T>(string name) where T:Control =>
+                    options.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+                void Click(string name)
+                {
+                    var button=Field<Button>(name);
+                    if (!button.IsEffectivelyVisible || !button.IsEffectivelyEnabled)
+                        throw new IOException("Unavailable options button "+name);
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                Field<CheckBox>("microphone").IsChecked=true;
+                var input=Field<ComboBox>("microphoneDevice");
+                var camera=Field<ComboBox>("cameraDevice");
+                var corner=Field<ComboBox>("cameraCorner");
+                input.SelectedIndex=pass+1;
+                var micLabel=input.SelectedItem?.ToString();
+                Click("loadCameras");
+                await Wait(()=>videoReads==1 && camera.IsDropDownOpen && camera.IsEffectivelyEnabled,"DirectShow menu");
+                camera.SelectedIndex=1;
+                camera.IsDropDownOpen=false;
+                corner.SelectedIndex=pass==0 ? 3 : 1;
+                Check(selectedCamera!=null && options.Camera==selectedCamera && corner.IsEnabled &&
+                    micLabel!=null && input.IsEnabled && options.Source==2,
+                    $"F09-07/08 pass {pass+1} named mic, selected first of {camera.ItemCount-1} DirectShow entries");
+                Click("refreshDevices");
+                await Wait(()=>audioReads==1 && videoReads==2 && Field<Button>("refreshDevices").IsEnabled,"device refresh");
+                Check(input.SelectedIndex>0 && input.SelectedItem?.ToString()==micLabel && options.Camera==selectedCamera &&
+                    options.Corner==(pass==0 ? 3 : 1),"Refresh kept named mic, camera and corner "+options.Corner);
+                // This modal has no recording controller. Acceptance performs
+                // the normal ID preflight and returns directly to this test.
+                Click("start");
+                Check(await modal.WaitAsync(stop.Token) && audioReads==2 && videoReads==3 &&
+                    options.Audio.Mic==inputs[pass].Id && options.Audio.Output==null && options.Source==2 &&
+                    options.Camera==selectedCamera && options.Corner==(pass==0 ? 3 : 1) && !capturing,
+                    $"Pass {pass+1} preflight matched expected input and camera IDs, corner {options.Corner}, no recording");
+            }
+            finally { if (options.IsVisible) options.Close(false); }
         }
     }
 

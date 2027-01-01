@@ -220,10 +220,13 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 return;
             }
             // A driver can stop capture while the endpoint still enumerates.
-            if (id == "stopped")
+            if (id is "stopped" or "stopped-B")
             {
                 lock (gate)
+                {
                     if (current != null) current.Stopped = true;
+                    if (id == "stopped-B") simulated = "B";
+                }
                 return;
             }
 #endif
@@ -256,13 +259,12 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 // must reconnect by ID, never switch to a different endpoint.
                 string? id = synthetic ? simulated : followDefault ? DefaultId(true) : initial;
                 if (!system && id != initial) id = null;
-                if (previous != null && id == previous.Id)
+                if (previous != null)
                 {
-                    if (previous.Active) return;
-                    // RecordingStopped is a real interruption even when the
-                    // same endpoint is already available again. Report loss
-                    // before retrying it on the next poll so the UI can pause.
-                    id = null;
+                    // A device removal can change the default before we poll.
+                    // Only a live old stream permits a seamless handoff.
+                    if (!previous.Active) id = null;
+                    else if (id == previous.Id) return;
                 }
                 if (id != null && !token.IsCancellationRequested)
                     next = new Input(system, synthetic, id, muted);

@@ -1586,6 +1586,8 @@ internal static class RecordingToolbar
                 busy = true;
                 var stopped = Environment.GetEnvironmentVariable("FLYPIN_TEST_STOPPED_STREAM") == "1";
                 var command = (microphone ? "test-mic-" : "test-output-") + (stopped ? "stopped" : "off");
+                if (!microphone && Environment.GetEnvironmentVariable("FLYPIN_RECORD_LOSS") is "output-fallback" or "quick-fallback")
+                    command = "test-output-stopped-B";
                 try { await Expect("ROUTE", command); }
                 finally
                 {

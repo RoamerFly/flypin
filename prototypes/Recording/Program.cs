@@ -753,10 +753,10 @@ try
         }
         else if (pattern && windowsAudio != null && command is
             "test-output-A" or "test-output-B" or "test-output-off" or "test-mic-A" or "test-mic-B" or "test-mic-off" or
-            "test-output-stopped" or "test-mic-stopped")
+            "test-output-stopped" or "test-mic-stopped" or "test-output-stopped-B")
         {
             windowsAudio.Simulate(command.StartsWith("test-output-"), command.EndsWith("-off") ? null :
-                command.EndsWith("-stopped") ? "stopped" : command[^1..]);
+                command == "test-output-stopped-B" ? "stopped-B" : command.EndsWith("-stopped") ? "stopped" : command[^1..]);
             Console.WriteLine("ROUTE");
         }
 #endif

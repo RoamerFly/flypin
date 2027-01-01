@@ -31,14 +31,15 @@ public partial class SaveWindow
         string[] all=["resume","edit","quick","quick-output"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_LOSS")?.Split(',') ?? all;
         bool stall=routes is ["stall" or "quick-stall"];
-        if ((!stall && routes.Except(all).Any()) || routes.Distinct().Count()!=routes.Length ||
+        bool fallback=routes is ["output-fallback" or "quick-fallback"];
+        if ((!stall && !fallback && routes.Except(all).Any()) || routes.Distinct().Count()!=routes.Length ||
             (stall && Environment.GetEnvironmentVariable("FLYPIN_TEST_STOPPED_STREAM")=="1"))
             throw new ArgumentException("Unexpected recording loss route");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token=limit.Token;
         foreach (string route in routes)
         {
-            bool quick=route is "quick" or "quick-output" or "quick-stall",resume=route is "resume" or "stall";
+            bool quick=route is "quick" or "quick-output" or "quick-stall" or "quick-fallback",resume=route is "resume" or "stall" or "output-fallback";
             string tag="F09-15 "+route;
             string target=Directory.CreateDirectory(Path.Combine(Root,"loss-"+route)).FullName;
             string movie=Path.Combine(target,"after-loss.mp4");
@@ -73,7 +74,7 @@ public partial class SaveWindow
             string finish=quick?"停止并保存":"停止并剪辑";
             await Wait(()=>Find(finish)!=null && Text("录制中") && RecordingToolbar.DropPatternInput!=null,"start");
             await Task.Delay(1250,token);
-            await RecordingToolbar.DropPatternInput!(route is not ("edit" or "quick-output")).WaitAsync(token);
+            await RecordingToolbar.DropPatternInput!(!fallback && route is not ("edit" or "quick-output")).WaitAsync(token);
             var elapsed=Stopwatch.StartNew();
             if (stall)
             {

@@ -15,6 +15,32 @@ env:
   DOTNET_NOLOGO: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  odd-camera:
+    if: contains(github.event.head_commit.message, '[odd-camera]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Probe odd Portal video dimensions
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=true
+          python3 -B tests/PickerChecks/odd_camera_edge.py
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: odd-camera
+          path: artifacts/parity/wayland-input/odd-camera
+          retention-days: 7
   mac-output-clock:
     if: contains(github.event.head_commit.message, '[intel-output-clock]')
     runs-on: macos-15-intel
