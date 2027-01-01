@@ -3162,6 +3162,7 @@ jobs:
             contains(github.event.head_commit.message, '[empty-arm]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[empty-intel]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[empty-resume]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
+            contains(github.event.head_commit.message, '[mac-muted-retake]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[mac-tray-pause]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[pip-mac]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
@@ -3410,6 +3411,9 @@ jobs:
             bin="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/bin"
             mv "$bin/ffmpeg" "$bin/ffmpeg-original"
             install -m755 tests/PickerChecks/mac_encoder_timer.py "$bin/ffmpeg"
+            python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+          elif [[ "${{ contains(github.event.head_commit.message, '[mac-muted-retake]') }}" == true ]]; then
+            export FLYPIN_TEST_MIC=tone FLYPIN_MAC_MUTED_RETAKE=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
           elif [[ "${{ contains(github.event.head_commit.message, '[mac-tray-pause]') }}" == true ]]; then
             export FLYPIN_MAC_TRAY_PAUSE=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0

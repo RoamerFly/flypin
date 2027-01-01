@@ -20,7 +20,7 @@ public partial class SaveWindow
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
         bool camera=route=="retake-camera";
         bool lost=route=="retake-lost";
-        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-camera" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-muted" or "retake-camera" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE")!=null ||
             camera && (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA")!="1" ||
                 Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP")!=null) ||
@@ -31,7 +31,8 @@ public partial class SaveWindow
             !File.Exists(Path.Combine(AppContext.BaseDirectory,"pattern-test-only")) ||
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
             throw new IOException("Requires a manual audio retry or retake route on an isolated Windows diagnostics pattern worker");
-        bool replaceTake=camera || route=="retake-success";
+        bool mutedRetake=route=="retake-muted";
+        bool replaceTake=camera || mutedRetake || route=="retake-success";
         bool ink=route=="retake-ink";
         bool resume=ink || route is "resume" or "retake-resume", retake=ink || replaceTake || lost || route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
@@ -123,7 +124,7 @@ public partial class SaveWindow
             if (ink) Check(Directory.GetFiles(session,"ink-*.png").Length==layers.Count &&
                 layers.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),tag+" unchanged ink "+stage);
         }
-        if (resume)
+        if (resume || mutedRetake)
         {
             Press(Find("关闭麦克风")!);
             await Wait(()=>Find("开启麦克风")!=null,"mute while paused");
@@ -164,6 +165,7 @@ public partial class SaveWindow
                         string next=Directory.GetDirectories(Path.GetDirectoryName(session)!,".FlyPin-*").Single();
                         Check(next!=session && Bar()==original && starts==1,tag+" new session with the same controller");
                         session=next;
+                        if (mutedRetake) Check(Find("开启麦克风")!=null,tag+" still muted at replacement start");
                         await Task.Delay(1250,token);
                         if (camera)
                         {
@@ -231,7 +233,7 @@ public partial class SaveWindow
             Check(lastRecording==movie && editor.LastExport==movie && File.Exists(movie) &&
                 !Directory.Exists(session) && RecordingToolbar.DropPatternInput==null,tag+" exported and closed");
             if (ink) await CheckRetakeInk(movie,inkFrame,first,total,token);
-            if (resume) await CheckManualResumeTones(movie,first,total,token);
+            if (resume || mutedRetake) await CheckManualResumeTones(movie,first,total,token,mutedRetake);
             else await CheckLossMedia(movie,tag,first,total,token);
         }
         finally
@@ -275,7 +277,7 @@ public partial class SaveWindow
         Check(true,$"F09-15 decoded {total} frames, stroke from {from} across cut {cut} to end, 9 gold and 9 background probes per marked frame");
     }
 
-    private static async Task CheckManualResumeTones(string movie,int first,int total,CancellationToken token)
+    private static async Task CheckManualResumeTones(string movie,int first,int total,CancellationToken token,bool mutedRetake=false)
     {
         string pcm=movie+".pcm";
         var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg.exe"))
@@ -288,6 +290,20 @@ public partial class SaveWindow
         if (!await FlyPin.Core.VideoExport.Encode(info,token)) throw new IOException("Cannot decode resumed mixer");
         byte[] audio=await File.ReadAllBytesAsync(pcm,token);
         File.Delete(pcm);
+        if (mutedRetake)
+        {
+            if (total<8 || total!=first || Math.Abs(audio.Length/96000d-total/12d)>.05)
+                throw new IOException("Replacement audio duration mismatch");
+            int minSystem=int.MaxValue,maxMic=0;
+            for (int i=0;i<total;i++)
+            {
+                minSystem=Math.Min(minSystem,Amplitude(i*4000+200,3600,800));
+                maxMic=Math.Max(maxMic,Amplitude(i*4000+200,3600,1200));
+            }
+            Check(minSystem>1000 && maxMic<300,
+                $"F09-15 retake muted across {total} frames, 800 Hz min {minSystem}, 1200 Hz max {maxMic}");
+            return;
+        }
         if (total-first<6 || Math.Abs(audio.Length/96000d-total/12d)>.05)
             throw new IOException("Resumed audio does not match both segments");
         int quiet=0,longest=0;

@@ -35,7 +35,8 @@ public partial class SaveWindow
         bool encoderAudio=Env("FLYPIN_MAC_ENCODER_AUDIO")=="1";
         if (encoderAudio && (!encoder || Env("FLYPIN_TEST_MIC")!="tone"))
             throw new IOException("Encoder audio requires the native portrait timer and virtual microphone");
-        bool withMic=micLoss || encoderAudio;
+        bool mutedRetake=Env("FLYPIN_MAC_MUTED_RETAKE")=="1";
+        bool withMic=micLoss || encoderAudio || mutedRetake;
         bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
@@ -93,6 +94,9 @@ public partial class SaveWindow
         bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
         bool trayPause=Env("FLYPIN_MAC_TRAY_PAUSE")=="1";
         bool emptyResume=Env("FLYPIN_MAC_EMPTY_RESUME")=="1";
+        if (mutedRetake && (!simulated || portrait || scope || stages || drag || confirms || trayPause || emptyResume ||
+            Env("FLYPIN_TEST_MIC")!="tone" || Env("MAC_CASES")!="capture-mac-bar-narrow"))
+            throw new IOException("Muted retake requires the isolated virtual microphone");
         if (emptyResume && (trayPause || !simulated || portrait || scope || stages || drag || confirms ||
             Env("MAC_CASES")!="capture-mac-bar-narrow"))
             throw new IOException("Resume EOF requires the isolated single-screen narrow case");
@@ -278,12 +282,12 @@ public partial class SaveWindow
                 RecordingControlsWin.Locate(this,area,false) is not { } expectedBar ||
                 (expectedBar.Placement==null)!=compact))
                 throw new IOException("Unexpected narrow controller placement");
-            async Task VerifyMicTrack()
+            async Task VerifyMicTrack(string? sourceClip=null)
             {
                 var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg"))
                 {
                     UseShellExecute=false,RedirectStandardOutput=true,
-                    ArgumentList={"-nostdin","-v","error","-i",movie,"-map","0:a:0","-ac","1","-ar","48000","-f","s16le","pipe:1"}
+                    ArgumentList={"-nostdin","-v","error","-i",sourceClip ?? movie,"-map","0:a:0","-ac","1","-ar","48000","-f","s16le","pipe:1"}
                 };
                 using var decoder=Process.Start(info)!;
                 using var pcm=new MemoryStream();
@@ -300,6 +304,17 @@ public partial class SaveWindow
                         cos+=a*Math.Cos(i*Math.PI/20);
                     }
                     return Math.Sqrt(sine*sine+cos*cos)*2/length;
+                }
+                if (mutedRetake)
+                {
+                    if (decoder.ExitCode!=0 || pcmBytes.Length<96000) throw new IOException("Missing recorded audio");
+                    int peak=0;
+                    for(int i=0;i<pcmBytes.Length;i+=2)
+                        peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(pcmBytes,i)));
+                    double tone=Amplitude(6000);
+                    Check(sourceClip!=null ? tone>1800 : peak==0,
+                        $"F09-15 {(sourceClip!=null?"original":"muted replacement")} 1200 Hz={tone:F0}, peak={peak}, samples={pcmBytes.Length/2}");
+                    return;
                 }
                 if (decoder.ExitCode!=0 || pcmBytes.Length<48000*(quickLoss?1:3)*2) throw new IOException("Missing mic track");
                 if (encoderAudio)
@@ -467,7 +482,7 @@ public partial class SaveWindow
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
                     if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
                         (host==dialog ? !(narrow || confirms) || tool!=Field<Button>("start") :
-                            confirms && host!=bar ? host.Owner!=bar || !host.IsActive ||
+                            (confirms || mutedRetake) && host!=bar ? host.Owner!=bar || !host.IsActive ||
                                 host.Title is not ("重新录制" or "退出录屏") || tool.Content as string!=caption :
                             host!=bar || !State().StartsWith(expectedState ?? (caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停")) || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
@@ -600,7 +615,7 @@ public partial class SaveWindow
                     Snapshot();
                     layerTimer.Start();
                 }
-                if (confirms && pass==1) await Confirm("重录","重新录制","是");
+                if ((confirms || mutedRetake) && pass==1) await Confirm("重录","重新录制","是");
                 else if ((narrow || confirms) && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
                 else if (pass!=0 && (narrow || drag))
                 {
@@ -785,6 +800,26 @@ public partial class SaveWindow
                 }
                 await Until(()=>State().StartsWith("已暂停") && recordingPause==null && ButtonFor("继续")!=null,"pause");
                 await Task.Delay(190,token);
+                if (mutedRetake)
+                {
+                    var clip=Directory.GetFiles(Portable.Workspace("temp"),"clip-*.mkv",SearchOption.AllDirectories).Single();
+                    if (pass==0)
+                    {
+                        firstClip=clip;
+                        await VerifyMicTrack(clip);
+                        await Until(()=>ButtonFor("关闭麦克风")!=null,"live microphone action");
+                        await ClickNative(bar!,ButtonFor("关闭麦克风")!,"关闭麦克风",false);
+                        await Until(()=>ButtonFor("开启麦克风")!=null,"mute acknowledged");
+                        page.Background=Brushes.Lime;
+                        await Task.Delay(320,token);
+                        bar!.Activate();
+                        await Until(()=>bar.IsActive && ButtonFor("重录")!=null && ButtonFor("开启麦克风")!=null,"muted retake actions");
+                        continue;
+                    }
+                    Check(firstClip!=null && !File.Exists(firstClip) && clip!=firstClip && ButtonFor("开启麦克风")!=null,
+                        "F09-15 retake kept microphone muted in new session");
+                    break;
+                }
                 if (confirms)
                 {
                     await Until(()=>bar!.IsActive && Accessible(bar,ButtonFor("重录")!) && Accessible(bar,ButtonFor("×")!),"paused actions");
@@ -941,6 +976,12 @@ public partial class SaveWindow
                         throw new IOException("Both positive controls required");
                     await DescribeMacBarError(movie,pixels,scale,bars,[],timeline,stops,token,presence,
                         nativeSpace ? masks : null);
+                    return;
+                }
+                if (mutedRetake)
+                {
+                    await VerifyMicTrack();
+                    Console.WriteLine("::notice title=Mac F09-15::native microphone off, retake confirmed, replacement MP4 silent throughout");
                     return;
                 }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
