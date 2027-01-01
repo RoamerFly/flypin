@@ -221,7 +221,9 @@ public partial class SaveWindow
         }
         async Task Drag(RegionPicker p,PixelRect box,PixelRect local)
         {
-            int from=seamTest && side.X>0 ? box.X : box.Right;
+            bool reverse=Environment.GetEnvironmentVariable("FLYPIN_SEAM_REVERSE")=="1";
+            int from=seamTest && (side.X>0)!=reverse ? box.X : box.Right;
+            if (seamTest) Console.WriteLine($"MULTI reverse={reverse} from={from},{box.Bottom}");
             int to=from==box.X ? box.Right : box.X;
             await MacMulti.Mouse(5,from,box.Bottom);
             await MacMulti.Mouse(1,from,box.Bottom);

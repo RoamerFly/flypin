@@ -364,6 +364,7 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
+          export FLYPIN_SEAM_REVERSE="${{ contains(github.event.head_commit.message, '[seam-reverse]') && '1' || '0' }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           "$RUNNER_TEMP/multi"
   mac-privacy:
@@ -2234,6 +2235,7 @@ jobs:
             ${{ contains(github.event.head_commit.message, '[quick-mix-loss]') && 'quick-mix-loss'
             || contains(github.event.head_commit.message, '[x11-quick-mix-loss]') && 'x11-quick-mix-loss'
             || contains(github.event.head_commit.message, '[x11-output-stop]') && 'x11-output-stop'
+            || contains(github.event.head_commit.message, '[x11-pulse-stop]') && 'x11-pulse-stop'
             || 'paused-loss' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |

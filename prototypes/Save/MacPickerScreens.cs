@@ -89,8 +89,11 @@ internal sealed class MacPickerScreens : IDisposable
         foreach (var peer in windows)
         {
             if (peer.Content is not Border { Background:VisualBrush brush } surface) continue;
-            if (brush.Visual!=host.Content) brush.Visual=host.Content as Visual;
-            surface.InvalidateVisual();
+            // A VisualBrush keeps a recorded scene across render roots.
+            // Invalidating the destination alone replays the old selection.
+            surface.Background=new VisualBrush(host.Content as Visual) {
+                SourceRect=brush.SourceRect, Stretch=Stretch.Fill
+            };
         }
     }
 
