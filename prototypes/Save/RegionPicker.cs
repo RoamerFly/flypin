@@ -76,8 +76,8 @@ internal sealed partial class RegionPicker : Decorator
     }
     private bool CanSnap => targets != null && mode is CaptureShapeMode.Rectangle or CaptureShapeMode.Ellipse or CaptureShapeMode.Blocks;
 
-    private PixelRect? Hit(Point point) => CanSnap && ContentRect().Contains(point)
-        ? targets!.Hit(snapPixels!,Pixel(point)) : null;
+    private PixelRect? Hit(Point point, bool commit = false) => CanSnap && ContentRect().Contains(point)
+        ? targets!.Hit(snapPixels!,Pixel(point),commit) : null;
 
     private void Hover(Point point)
     {
@@ -632,7 +632,7 @@ internal sealed partial class RegionPicker : Decorator
         snapHit = null;
         if ((CanSnap || regionAction != null && mode == CaptureShapeMode.Rectangle) && box.Width < 4 && box.Height < 4)
         {
-            box = Hit(cursor) ?? default;
+            box = Hit(cursor,commit:true) ?? default;
             if (mode == CaptureShapeMode.Rectangle && box.Width >= 2 && box.Height >= 2)
                 snapHit = (Pixel(cursor),box);
         }

@@ -97,7 +97,7 @@ internal static class MacSnapCase
             return;
         }
         if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
-            route is not ("timeout" or "move" or "cancel" or "denied" or "native") ||
+            route is not ("timeout" or "move" or "cancel" or "denied" or "native" or "revoked") ||
             Environment.GetEnvironmentVariable("FLYPIN_MAC_SNAP_PEER") is not string exe ||
             !MacPointer.CanReadControls() || app.Windows.Any(w=>w.IsVisible) ||
             MacPointer.ActiveDisplays() is not [var screen] || screen.Position!=default)
@@ -259,6 +259,48 @@ internal sealed partial class RegionPicker
             // later native events cannot move back to an unrelated location.
             await NativeMove(slow.Row);
             await Task.Delay(180,token);
+            if (route=="revoked")
+            {
+                // Only restrict the picker's trust check. The worker queries
+                // a real AX row on a separate AppKit window in every round.
+                picker.targets=scene;
+                Move(slow.Row);
+                Check(scene.MacSnapBusy,"AX query scheduled while authorized");
+                scene.RefuseMacAccess=true;
+                const string denied="辅助功能未授权，使用窗口和图像边缘";
+                await InkUndoCase.Until(()=>!scene.MacSnapBusy && picker.hoverMode==denied,
+                    "Late AX reply was not dropped",token);
+                Check(!scene.MacSnapCache(0) && picker.hover==slow.Window.Bounds,
+                    "F01-06 pending AX result discarded after simulated trust loss");
+                async Task Restore()
+                {
+                    scene.RefuseMacAccess=false;
+                    InkUndoCase.KeyPress(host,Key.F2);
+                    InkUndoCase.KeyPress(host,Key.F2);
+                    await InkUndoCase.Until(()=>scene.MacSnapCache(0) && picker.hover==slow.Row &&
+                        picker.hoverMode=="元素吸附","AX recovery after F2 did not restore AppKit row",token);
+                }
+                await Restore();
+                scene.RefuseMacAccess=true;
+                await Task.Delay(240,token);
+                Move(slow.Row);
+                Check(!scene.MacSnapCache(0) && picker.hover==slow.Window.Bounds && picker.hoverMode==denied,
+                    "F01-06 cached row and hint cleared during same-window hover");
+                await Restore();
+                var at=At(slow.Row);
+                picker.RaiseEvent(new PointerPressedEventArgs(picker,pointer,root,at,2,
+                    new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
+                scene.RefuseMacAccess=true;
+                picker.RaiseEvent(new PointerReleasedEventArgs(picker,pointer,root,at,3,
+                    new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
+                Check(!scene.MacSnapCache(0) && picker.recalled==slow.Window.Bounds &&
+                    picker.snapHit?.Box==slow.Window.Bounds && scene.Mode==denied,
+                    "F01-06 release rechecks authorization without moving the pointer");
+                InkUndoCase.KeyPress(host,Key.Escape);
+                Check(await selection.WaitAsync(token)==null && !host.IsVisible && delivered==0,
+                    "Escape after trust loss, no delivery");
+                return;
+            }
             if (route=="denied") Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_SIMULATE_DENIAL","1");
             else await slow.Gate('b',token);
             Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_BLOCKED",marker);

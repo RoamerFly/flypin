@@ -508,8 +508,12 @@ internal static class ScrollToolbar
                             using var request = CancellationTokenSource.CreateLinkedTokenSource(capture.Token);
                             request.CancelAfter(TimeSpan.FromSeconds(90));
                             int beforeRead = panels.CoverageVersion;
+                            // Confirmation and compositor delays can outlive the
+                            // original grant. Never replace the last good document.
+                            if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
                             using var fresh = await read(request.Token);
                             request.Token.ThrowIfCancellationRequested();
+                            if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
                             if (beforeRead != panels.CoverageVersion || Occluded()) continue;
                             if (fresh == null) Message("未获得新画面，已保留原拼接");
                             else if (fresh.Width!=region.Width || fresh.Height!=region.Height)
@@ -520,6 +524,7 @@ internal static class ScrollToolbar
                                 // the old session and axis intact on a failed read.
                                 var replacement = await Task.Run(() => new ScrollSession(fresh,across), request.Token);
                                 request.Token.ThrowIfCancellationRequested();
+                                if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
                                 session = replacement;
                                 horizontal=across;
                                 if (changing) directionChanged?.Invoke(horizontal);
@@ -596,6 +601,7 @@ internal static class ScrollToolbar
                         if (pulse != driver || previewRequested) continue;
                         try
                         {
+                            if (LostPermission()) { KeepResult(reason:permissionLost); continue; }
                             await pulse.Step();
                             await Task.Delay(280, capture.Token);
                         }

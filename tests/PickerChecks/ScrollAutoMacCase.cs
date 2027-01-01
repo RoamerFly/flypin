@@ -282,11 +282,21 @@ public partial class SaveWindow
         if (ScrollToolbar.TestScrollPermission!=null || !MacPointer.CanReadScreen())
             throw new IOException("Expected real initial screen recording authorization");
         int allowed=0,denied=0,reads=0;
+        string? phase=Environment.GetEnvironmentVariable("FLYPIN_RESTART_DENIAL");
+        int expected=phase=="pending" ? 2 : 1;
+        bool deny=false;
+        Button? restartTrigger=null;
         using var first=seed.Copy(SKColorType.Bgra8888);
         SKBitmap? second=null, beforeDenial=null;
         async Task<SKBitmap?> Live(CancellationToken ct)
         {
-            if (++reads!=1 || denied!=0) throw new IOException("Unexpected additional frame acquisition");
+            if (++reads>expected || denied!=0 || deny) throw new IOException("Unexpected additional frame acquisition");
+            if (reads==2)
+            {
+                var replacement=await read(ct) ?? throw new IOException("Missing restart frame");
+                deny=true;
+                return replacement;
+            }
             var image=await read(ct) ?? throw new IOException("Missing native second frame");
             second=image.Copy(SKColorType.Bgra8888);
             return image;
@@ -294,9 +304,14 @@ public partial class SaveWindow
         // Observe actual authorization until the native second frame is
         // stitched. Only the subsequent preflight result is simulated.
         ScrollToolbar.TestScrollPermission=()=>{
-            if (session.Length==180 && second!=null)
+            if (session.Length==180 && second!=null && beforeDenial==null)
             {
-                beforeDenial ??= session.Finish();
+                beforeDenial=session.Finish();
+                if (phase==null) deny=true;
+                else restartTrigger!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            }
+            if (deny)
+            {
                 denied++;
                 return false;
             }
@@ -314,14 +329,24 @@ public partial class SaveWindow
             var done=Find("done");
             var restart=Find("restart");
             var save=Find("saveLong");
+            restartTrigger=restart;
+            if (phase!=null)
+            {
+                Window? Question()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新开始长截图");
+                await InkUndoCase.Until(()=>Question()?.ClientSize.Width>0,"restart confirmation",token);
+                Check(reads==1 && beforeDenial!=null && session.Length==180,"F06-19 stitched before restart "+phase);
+                deny=phase=="confirm";
+                var confirm=Question()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="重新开始");
+                confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            }
             await InkUndoCase.Until(()=>bar.Title=="FlyPin · 长截图已停止","No stopped long screenshot toolbar",token);
             string? message=AutomationProperties.GetHelpText(status);
-            Check(allowed>0 && denied==1 && reads==1 && session.Position==20 && session.Length==180 &&
+            Check(allowed>0 && denied==1 && reads==expected && session.Position==20 && session.Length==180 &&
                 !auto.IsVisible && !auto.IsEnabled && !restart.IsEnabled && save.IsEffectivelyEnabled &&
                 done.IsEffectivelyEnabled && message=="屏幕录制权限已撤回 · 已保留 180 px，可保存或完成",
-                $"F06-19 simulated preflight denial after two native frames message={message} allowed={allowed} denied={denied}");
+                $"F06-19 simulated preflight denial after two native frames message={message} phase={phase} reads={reads} allowed={allowed} denied={denied}");
             await Task.Delay(650,token);
-            Check(!capture.IsCompleted && reads==1 && denied==1 && MacPointer.CanReadScreen(),
+            Check(!capture.IsCompleted && reads==expected && denied==1 && MacPointer.CanReadScreen(),
                 "F06-19 no polling in review, real TCC authorization unchanged");
             bar.Activate();
             done.BringIntoView();
@@ -342,7 +367,7 @@ public partial class SaveWindow
             MacPointer.InkMouse(1,point,Guard);
             MacPointer.InkMouse(2,point,Guard);
             using var result=await capture.WaitAsync(TimeSpan.FromSeconds(4),token) ?? throw new IOException("No retained image");
-            Check(clicks==1 && !bar.IsVisible && scrollController==null && reads==1 && denied==1 &&
+            Check(clicks==1 && !bar.IsVisible && scrollController==null && reads==expected && denied==1 &&
                 result.Width==240 && result.Height==180 && second!=null,"F06-19 native Done returned 240x180 and released controller");
             using (var png1=first.Encode(SKEncodedImageFormat.Png,100))
             using (var png2=second!.Encode(SKEncodedImageFormat.Png,100))

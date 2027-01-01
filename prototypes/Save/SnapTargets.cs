@@ -17,6 +17,11 @@ internal sealed partial class SnapTargets
     internal bool Elements { get; set; }
     internal bool VisualOnly { get; }
     private string? controlNotice;
+    private const string MacAccessNotice = "辅助功能未授权，使用窗口和图像边缘";
+    private long nextAccessCheck;
+#if CLASSIC_NATIVE
+    internal bool RefuseMacAccess { get; set; }
+#endif
     internal string Mode => VisualOnly
         ? Elements ? "图像识别：内框" : "图像识别：外框"
         : Elements ? controlNotice ?? (deniedRoot!=null ? "此窗口限制控件访问，使用窗口和图像边缘" : "元素吸附") : "整窗";
@@ -50,7 +55,7 @@ internal sealed partial class SnapTargets
             else if (OperatingSystem.IsMacOS())
             {
                 targets = MacPointer.WindowBoxes(windows);
-                if (!MacPointer.CanReadControls()) notice = "辅助功能未授权，使用窗口和图像边缘";
+                if (!MacPointer.CanReadControls()) notice = MacAccessNotice;
             }
             else if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)
             {
@@ -77,8 +82,30 @@ internal sealed partial class SnapTargets
         return new(targets,area,frame,elements,windows) { controlNotice = notice };
     }
 
+    // AX trust is process-wide. Unlike a single provider refusal, losing
+    // trust invalidates every cached row, even for a stationary pointer.
+    private bool CheckMacAccess(bool force)
+    {
+        if (!OperatingSystem.IsMacOS() || !Elements || windows.Count==0) return true;
+        long now = Environment.TickCount64;
+        if (!force && now < nextAccessCheck) return controlNotice == null;
+        bool trusted = MacPointer.CanReadControls();
+#if CLASSIC_NATIVE
+        if (RefuseMacAccess) trusted = false;
+#endif
+        if (!trusted)
+        {
+            CancelControls();
+            controls.Clear();
+        }
+        controlNotice = trusted ? null : MacAccessNotice;
+        nextAccessCheck = now + 200;
+        return trusted;
+    }
+
     internal void CancelControls()
     {
+        nextAccessCheck = 0;
         timedOutRoot = null;
         deniedRoot = null;
         pendingRoot = -1;
@@ -89,7 +116,7 @@ internal sealed partial class SnapTargets
     // Called on the picker thread. A window change supersedes the old query.
     internal async Task LoadControls(PixelPoint point,Action refresh)
     {
-        if (windows.Count == 0 || controlNotice != null) return;
+        if (windows.Count == 0 || !CheckMacAccess(false) || controlNotice != null) return;
         int root = Elements ? Match(point).Client : -1;
         if (timedOutRoot == root || deniedRoot == root) return;
         timedOutRoot = null;
@@ -105,6 +132,7 @@ internal sealed partial class SnapTargets
             await Task.Delay(65,token);
             var result = await Task.Run(() => DesktopCapture.ProbeControls(window,token),token);
             if (token.IsCancellationRequested || !Elements) return;
+            if (!CheckMacAccess(true)) { refresh(); return; }
             CacheControls(root,result.Boxes);
             if (controls[root].Count>0) refresh();
             else if (result.Denied)
@@ -164,8 +192,9 @@ internal sealed partial class SnapTargets
         return LivePinTarget.FromHit(window,map,region);
     }
 
-    internal PixelRect? Hit(SKBitmap image, PixelPoint point)
+    internal PixelRect? Hit(SKBitmap image, PixelPoint point, bool commit = false)
     {
+        if (commit) CheckMacAccess(true);
         var (chosen,root) = Match(point);
         PixelRect? native = chosen < 0 ? null : boxes[chosen].Rect;
         if (!Elements && !VisualOnly) return native;
