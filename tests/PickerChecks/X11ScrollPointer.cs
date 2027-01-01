@@ -44,6 +44,16 @@ public partial class SaveWindow
                 {
                     var label=Center(size);
                     var button=Center(copy);
+                    if (Environment.GetEnvironmentVariable("FLYPIN_X11_AUTO")=="1")
+                    {
+                        var toggle=controls.OfType<CheckBox>().Single(b=>b.Name=="auto");
+                        var axis=controls.OfType<ComboBox>().Single(b=>b.Name=="direction");
+                        var at=Center(toggle);
+                        var feedback=Avalonia.Automation.AutomationProperties.GetHelpText(size);
+                        Note($"long {size.Text?.Replace(" ","")} {at.X} {at.Y} {button.X} {button.Y} "+
+                            $"{toggle.IsChecked} {toggle.IsEffectivelyEnabled} {axis.SelectedIndex} {feedback}");
+                        return true;
+                    }
                     Note($"long {size.Text?.Replace(" ","")} {label.X} {label.Y} {button.X} {button.Y} {bar.IsActive}");
                 }
             }

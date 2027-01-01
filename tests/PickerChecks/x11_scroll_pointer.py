@@ -1,4 +1,4 @@
-"""X215 long-capture pointer endpoints on two fresh, private X11 seats."""
+"""Long-capture pointer and directed-wheel cases on fresh private X11 seats."""
 import ctypes as c
 import io
 import json
@@ -12,8 +12,11 @@ import tempfile
 import time
 
 
+AUTO=("auto-up","auto-down","auto-right")
+
+
 def launch(binary,cases):
-    assert cases and len(set(cases))==len(cases) and set(cases)<={"inside","outside"}
+    assert cases and len(set(cases))==len(cases) and set(cases)<={"inside","outside",*AUTO}
     failed=[]
     for mode in cases:
         out=Path.cwd()/"artifacts/parity/x11"/("scroll-pointer-"+mode)
@@ -23,13 +26,15 @@ def launch(binary,cases):
             shutil.copytree(binary,app,ignore=shutil.ignore_patterns("env"))
             data=app/"env/data"
             data.mkdir(parents=True)
-            (data/"long-capture.json").write_text(json.dumps(dict(LongHorizontal=False,LongTrimReverse=True,
-                LongIncludeCursor=True,LongShortcuts=True)))
+            (data/"long-capture.json").write_text(json.dumps(dict(LongHorizontal=mode=="auto-right",
+                LongTrimReverse=mode not in AUTO,LongIncludeCursor=mode not in AUTO,LongShortcuts=True)))
             env=dict(os.environ,HOME=temp,XDG_RUNTIME_DIR=temp,XDG_CONFIG_HOME=temp+"/config",
                      XDG_CACHE_HOME=temp+"/cache",XDG_DATA_HOME=temp+"/data",GDK_BACKEND="x11",
                      XDG_SESSION_TYPE="x11",FLYPIN_XVFB="1",NO_AT_BRIDGE="1",LANG="C.UTF-8")
             for key in ("DISPLAY","WAYLAND_DISPLAY","WAYLAND_SOCKET","DBUS_SESSION_BUS_ADDRESS","XDG_CURRENT_DESKTOP"):
                 env.pop(key,None)
+            if mode in AUTO:
+                env["FLYPIN_X11_AUTO"]="1"
             try:
                 sp.run(["dbus-run-session","--","xvfb-run","-a","-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",
                         sys.executable,"-Bu",Path(__file__).resolve(),"--seat",mode,out],
@@ -135,6 +140,20 @@ def check(mode,out):
         assert actual==(*point,19,19,9,9) and values==pixels,("wrong GTK cross",actual,point)
 
     bus,icons=tray()
+    horizontal=mode=="auto-right"
+    if mode in AUTO:
+        gi.require_version("GdkX11","3.0")
+        from gi.repository import GdkX11
+        stray=[]
+        other=Gtk.Window(title="FlyPin X11 focus peer")
+        other.set_decorated(False)
+        other.set_default_size(146,88)
+        other.move(12,12)
+        other.add_events(Gdk.EventMask.SCROLL_MASK)
+        other.connect("scroll-event",lambda _,event:stray.append(event.direction) or True)
+        other.show_all()
+        wait(other.is_active,"focus peer mapped")
+        peer=GdkX11.X11Window.get_xid(other.get_window())
     window=Gtk.Window(title="FlyPin X11 scroll receiver")
     window.set_decorated(False)
     window.set_position(Gtk.WindowPosition.CENTER)
@@ -143,19 +162,31 @@ def check(mode,out):
     view=Gtk.Image()
     receiver.add(view)
     receiver.add_events(Gdk.EventMask.SCROLL_MASK)
-    document=Image.frombytes("RGB",(480,360),random.Random(6011).randbytes(480*360*3))
+    size=((720,240) if horizontal else (480,480)) if mode in AUTO else (480,360)
+    document=Image.frombytes("RGB",size,random.Random(6011).randbytes(size[0]*size[1]*3))
     def paint(pos):
         surface=Image.new("RGB",(1100,700),"#384a62")
-        surface.paste(document.crop((0,pos,480,pos+240)),(245,146))
+        rect=(pos,0,pos+480,240) if horizontal else (0,pos,480,pos+240)
+        surface.paste(document.crop(rect),(245,146))
         view.set_from_pixbuf(pixbuf(surface))
     def wheel(_,event):
+        if mode in AUTO:
+            button={Gdk.ScrollDirection.UP:4,Gdk.ScrollDirection.DOWN:5,
+                    Gdk.ScrollDirection.LEFT:6,Gdk.ScrollDirection.RIGHT:7}.get(event.direction,0)
+            before=wheels[-1][1] if wheels else 120
+            pos=max(0,min(240,before+(60 if button in (5,7) else -60)))
+            wheels.append((button,pos,int(event.x_root),int(event.y_root),bool(event.send_event),other.is_active()))
+            (out/"wheels.json").write_text(json.dumps(wheels))
+            if pos!=before:
+                paint(pos)
+            return True
         direction=1 if event.direction==Gdk.ScrollDirection.DOWN else -1 if event.direction==Gdk.ScrollDirection.UP else 0
         pos=(wheels[-1][1] if wheels else 0)+direction*60
         wheels.append((direction,pos))
         paint(pos)
         return True
     receiver.connect("scroll-event",wheel)
-    paint(0)
+    paint(120 if mode in AUTO else 0)
     window.show_all()
     wait(window.is_active,"GTK foreground")
     receiver.get_window().set_cursor(cross)
@@ -182,6 +213,8 @@ def check(mode,out):
             return state().startswith(f"long 480×{h} ")
         wait(lambda:stitched(240),"physical L")
         settle(.65)
+        if mode in AUTO:
+            return auto_case(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state)
         def roll(point,button,next_y):
             move(point)
             count=len(wheels)
@@ -239,6 +272,78 @@ def check(mode,out):
                 app.kill()
                 app.wait()
         window.destroy()
+        if mode in AUTO:
+            other.destroy()
+
+
+def auto_case(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,state):
+    """Use the normal toolbar, XCB wheel and X11 desktop reader end to end."""
+    from gi.repository import Gdk,Gtk
+    from PIL import Image,ImageChops
+    horizontal=mode=="auto-right"
+    manual,button,positions,crop={
+        "auto-up":([(5,180),(4,120),(4,60)],4,[0,0,0,0],(0,0,480,420)),
+        "auto-down":([(4,60),(5,120),(5,180)],5,[240,240,240,240],(0,60,480,480)),
+        # As in 1.0.1, manual left never changes the horizontal auto direction.
+        "auto-right":([(6,60)],7,[120,180,240,240,240,240],(60,0,720,240)),
+    }[mode]
+    point=x+72,y+70
+    center=x+240,y+120
+    def dimensions():
+        return state().split()[1] if state().startswith("long ") else None
+    assert state().split()[7:9]==["True",str(int(horizontal))],state()
+    xd("mousemove",*point)
+    settle(.2)
+    low=high=120
+    for i,(key,pos) in enumerate(manual):
+        xd("click",key)
+        wait(lambda:len(wheels)>i,"manual GTK wheel")
+        assert len(wheels)==i+1 and wheels[i][:5]==(key,pos,*point,False),wheels
+        low,high=min(low,pos),max(high,pos)
+        expected=f"{480+high-low}×240" if horizontal else f"480×{240+high-low}"
+        wait(lambda:dimensions()==expected,"manual stitch "+expected)
+        settle(.65)
+        assert dimensions()==expected,state()
+    before=len(wheels)
+    ax,ay=map(int,state().split()[2:4])
+    assert not (x<=ax<x+480 and y<=ay<y+240)
+    xd("mousemove",ax,ay,"sleep",".12","click",1)
+    wait(lambda:len(wheels)>before,"first directed wheel")
+    assert int(xd("getactivewindow"))!=peer and not other.is_active()
+    # The first XCB step has already locked the scroll target. Change keyboard
+    # focus without moving or covering it before the next step is issued.
+    xd("windowactivate",peer)
+    wait(other.is_active,"GTK peer focus")
+    assert int(xd("getactivewindow"))==peer
+    wait(lambda:"画面连续未变，已停止自动滚动。" in state(),"three unchanged reads",14)
+    settle(.82)
+    auto=wheels[before:]
+    assert auto==[(button,pos,*center,True,i>0) for i,pos in enumerate(positions)],auto
+    assert not stray and other.is_active() and int(xd("getactivewindow"))==peer,(stray,state())
+    pointer=dict(row.split("=",1) for row in xd("getmouselocation","--shell").splitlines())
+    assert (int(pointer["X"]),int(pointer["Y"]))==(ax,ay),pointer
+    assert state().split()[6:8]==["False","True"],state()
+    expected=document.crop(crop)
+    assert dimensions()==f"{expected.width}×{expected.height}",state()
+    bx,by=map(int,state().split()[4:6])
+    xd("mousemove",bx,by,"sleep",".15","click",1)
+    wait(lambda:state()=="resident","close after copying")
+    clip=Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    wait(clip.wait_is_image_available,"X11 clipboard image")
+    data=clip.wait_for_image()
+    assert data
+    with Image.open(io.BytesIO(data.save_to_bufferv("png",[],[])[1])) as png:
+        actual=png.convert("RGB")
+    actual.save(out/"copied.png")
+    expected.save(out/"expected.png")
+    assert actual.size==expected.size,actual.size
+    assert ImageChops.difference(actual,expected).getbbox() is None,"GTK document pixels differ"
+    assert wheels[before:]==auto and not stray
+    detail=(f"F06-07 X11 {mode} GTK manual {manual}, directed button {button} at {center} "
+            f"positions {positions}, focus switched to {peer} after first step, no stray wheel, "
+            f"three stationary reads, clipboard {actual.width}x{actual.height} exact")
+    (out/"checks.txt").write_text(detail+"\nPASS\n")
+    print(f"::notice title=X11 {mode}::{detail}")
 
 
 if __name__=="__main__":
@@ -247,7 +352,7 @@ if __name__=="__main__":
         launch(Path(sys.argv[1]).resolve(strict=True),sys.argv[2:])
     else:
         mode,out=sys.argv[2],Path(sys.argv[3])
-        assert mode in ("inside","outside") and "xvfb-run." in os.environ["XAUTHORITY"]
+        assert mode in ("inside","outside",*AUTO) and "xvfb-run." in os.environ["XAUTHORITY"]
         assert Path.home().parent==Path(os.environ["RUNNER_TEMP"]) and Path.home().name.startswith("flypin-xpointer-")
         assert not os.getenv("WAYLAND_DISPLAY") and Path.cwd()==Path.home()/"FlyPin"
         with (out/"openbox.log").open("wb") as log:
