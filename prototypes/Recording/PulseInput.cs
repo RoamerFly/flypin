@@ -143,7 +143,7 @@ internal sealed class PulseInput : IAsyncDisposable
         {
             if (!initial && route != null)
             {
-                try { name = await route.DefaultOutput(); }
+                try { name = await route.DefaultOutput(token); }
                 catch (Exception e) when (e is IOException or TimeoutException or System.ComponentModel.Win32Exception)
                 {
                     await Task.Delay(400, token);
@@ -187,7 +187,7 @@ internal sealed class PulseInput : IAsyncDisposable
                             if (muted || samples.Count >= StartBlocks * Bytes / 2) ready.TrySetResult();
                 }
             }
-            catch (Exception e) when (e is EndOfStreamException or TimeoutException)
+            catch (Exception e) when (e is IOException or TimeoutException)
             {
                 if (token.IsCancellationRequested) return;
                 if (initial && route != null)

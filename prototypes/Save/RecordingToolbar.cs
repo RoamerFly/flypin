@@ -872,6 +872,7 @@ internal static class RecordingToolbar
                             or "MIC_RETRY" or "MIC_DISCONNECTED" or "MIC_CONNECTED")
                         {
                             var segment = Volatile.Read(ref audioSegment);
+                            if (segment == null) return; // Late notification after sealing or cancelling a take.
                             Dispatcher.UIThread.Post(() => {
                                 if (!ReferenceEquals(sender, child) || !ReferenceEquals(segment,audioSegment) ||
                                     sealedRecording || completed.Task.IsCompleted) return;
@@ -885,8 +886,8 @@ internal static class RecordingToolbar
                                 // A live default stream can change routes without
                                 // interruption. Losing PCM is different, even if
                                 // the same default endpoint is already back.
-                                if (segment != null && (e.Data == "MIC_DISCONNECTED" && (source & 2) != 0 ||
-                                    e.Data == "MONITOR_DISCONNECTED" && (source & 1) != 0))
+                                if ((e.Data == "MIC_DISCONNECTED" && (source & 2) != 0) ||
+                                    (e.Data == "MONITOR_DISCONNECTED" && (source & 1) != 0))
                                 {
                                     lossPending = true;
                                     if (recording && !busy) Handle(false);

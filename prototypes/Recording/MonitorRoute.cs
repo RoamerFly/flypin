@@ -10,8 +10,11 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
     internal string Stream => streamName;
     internal bool Fixed => desktop && selectedOutput != null;
 
-    private static async Task<string> Query(params string[] args)
+    private static Task<string> Query(params string[] args) => Query(CancellationToken.None, args);
+
+    private static async Task<string> Query(CancellationToken stop, params string[] args)
     {
+        stop.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(RecordingHost.AudioToolPath("pactl") ?? throw new IOException("找不到 pactl。"))
         {
             RedirectStandardOutput = true, UseShellExecute = false
@@ -21,20 +24,21 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
         info.Environment.Remove("PULSE_SOURCE");
         info.Environment["LC_ALL"] = "C";
         foreach (string arg in args) info.ArgumentList.Add(arg);
+        stop.ThrowIfCancellationRequested();
         using var command = Process.Start(info) ?? throw new IOException("Audio server unavailable");
         try
         {
             var output = command.StandardOutput.ReadToEndAsync();
-            await command.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            await command.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(3), stop);
             if (command.ExitCode != 0) throw new IOException("Audio routing failed");
             return (await output).Trim();
         }
         finally { if (!command.HasExited) { command.Kill(); command.WaitForExit(); } }
     }
 
-    private async Task<(int Index, int Source)> Current(int pid)
+    private async Task<(int Index, int Source)> Current(int pid, CancellationToken stop)
     {
-        using var list = JsonDocument.Parse(await Query("-f", "json", "list", "source-outputs"));
+        using var list = JsonDocument.Parse(await Query(stop, "-f", "json", "list", "source-outputs"));
         foreach (var stream in list.RootElement.EnumerateArray())
         {
             var props = stream.GetProperty("properties");
@@ -93,10 +97,10 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
         return name;
     }
 
-    internal async Task<string> DefaultOutput()
+    internal async Task<string> DefaultOutput(CancellationToken stop = default)
     {
         if (Fixed) return selectedOutput!;
-        var target = await Query("get-default-sink");
+        var target = await Query(stop, "get-default-sink");
         if (string.IsNullOrWhiteSpace(target) || target.Any(char.IsControl) ||
             (!desktop && target is not ("flypin_test" or "flypin_second")))
             throw new IOException("Unexpected output in isolated session");
@@ -115,9 +119,10 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
             {
                 try
                 {
-                    string target = await DefaultOutput();
+                    string target = await DefaultOutput(stop);
                     if (stop.IsCancellationRequested || (target == previous && !retrying)) continue;
-                    await Move(encoder, target);
+                    await Move(encoder, target, stop);
+                    if (stop.IsCancellationRequested || encoder.HasExited) return;
                     if (retrying) Console.Error.WriteLine(channel + "_CONNECTED");
                     retrying = false;
                     if (target != previous) Console.WriteLine("MONITOR " + target);
@@ -137,21 +142,23 @@ internal sealed class MonitorRoute(bool desktop, string? selectedOutput = null)
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    private async Task Move(Process encoder, string target)
+    private async Task Move(Process encoder, string target, CancellationToken stop)
     {
-        using var sources = JsonDocument.Parse(await Query("-f", "json", "list", "sources"));
+        using var sources = JsonDocument.Parse(await Query(stop, "-f", "json", "list", "sources"));
         var desired = sources.RootElement.EnumerateArray()
             .Single(s => s.GetProperty("name").GetString() == target + ".monitor")
             .GetProperty("index").GetInt32();
-        var current = await Current(encoder.Id);
+        var current = await Current(encoder.Id, stop);
+        if (stop.IsCancellationRequested || encoder.HasExited) return;
         if (current.Source != desired)
         {
-            await Query("move-source-output", current.Index.ToString(CultureInfo.InvariantCulture),
+            await Query(stop, "move-source-output", current.Index.ToString(CultureInfo.InvariantCulture),
                         target + ".monitor");
             for (int i = 0; i < 20; i++)
             {
-                await Task.Delay(50);
-                if ((await Current(encoder.Id)).Source == desired) return;
+                await Task.Delay(50, stop);
+                if (encoder.HasExited) return;
+                if ((await Current(encoder.Id, stop)).Source == desired) return;
             }
             throw new IOException("Output switch was not applied");
         }

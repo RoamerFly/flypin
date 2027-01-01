@@ -134,6 +134,8 @@ public partial class SaveWindow
         bool x11=page!=null;
         bool defaultStream=Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_STREAM_LOSS")=="1";
         if (defaultStream) Check(loss && !x11 && !output && !manual && !pipewire,"private default input test");
+        bool defaultMonitor=defaultStream && Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_MONITOR")=="1";
+        if (defaultMonitor) output=true;
         Step(x11?"X11 profile":"Wayland profile");
         var folder=Directory.GetCurrentDirectory();
         Check(HasWaylandWindow!=x11 && !IsVisible && !capturing && tray==null &&
@@ -230,10 +232,10 @@ public partial class SaveWindow
         }
         if (quick && defaultStream)
         {
-            Step("default microphone only and quick MP4");
+            Step(defaultMonitor?"default playback only and quick MP4":"default microphone only and quick MP4");
             dialog.ChooseQuickPath=()=>Task.FromResult<string?>(movie);
             Field<CheckBox>("quick").IsChecked=true;
-            Check(dialog.Source==2 && !unused.IsEffectivelyEnabled && devices.SelectedIndex==0 &&
+            Check(dialog.Source==(output?1:2) && !unused.IsEffectivelyEnabled && devices.SelectedIndex==0 &&
                 start.IsEffectivelyEnabled && !File.Exists(movie),State());
         }
         else if (quick)
@@ -275,7 +277,7 @@ public partial class SaveWindow
             Check(Labels()=="默认麦克风|FlyPin-A1200|FlyPin-M800" && devices.SelectedIndex==1 &&
                 start.IsEffectivelyEnabled && hint.Text=="同时勾选可混录两路声音，MP4 保留音轨。",State());
         }
-        Step(defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
+        Step(defaultMonitor?"Start before moving default output":defaultStream?"Start before default mic stream disconnect":output || pipewire?"Start before playback device removal":loss?"Start before live microphone removal":"explicit Start with reconnected microphone");
         Click(start);
         await Wait(()=>Controller()!=null);
         var expectedAudio=defaultStream?new RecordingAudioSelection():output?new RecordingAudioSelection("tone1200",null):new RecordingAudioSelection(quick || pipewire?"tone1600":null,"flypin_selected");
@@ -287,6 +289,25 @@ public partial class SaveWindow
         await VerifyDesktop(SKColors.Blue);
         string? first=null,digest=null;
         static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        async Task SignalRecording()
+        {
+            int before=Volatile.Read(ref video.Reads);
+            File.WriteAllText("selected","");
+            if (!defaultMonitor) return;
+            Step("default output migration must not pause or save");
+            await Wait(()=>
+            {
+                Check(Controller()==bar && Recording() && notices==0 && editors==0 && !File.Exists(movie),
+                    "default route change interrupted a live recording");
+                return File.Exists("migrated");
+            });
+            Check(Volatile.Read(ref video.Reads)>=before+3 &&
+                bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
+                    !b.IsEffectivelyEnabled && b.Content as string=="系统声音" && !b.Classes.Contains("audioWarning")),
+                "audio warning or missing frames after default route change");
+            Step("interrupt the migrated default playback stream");
+            File.WriteAllText("migration-confirmed","");
+        }
         if (quick)
         {
             Check(dialog.FastPath==movie && !File.Exists(movie) && bar.GetVisualDescendants().OfType<Button>()
@@ -300,7 +321,7 @@ public partial class SaveWindow
             watch.Created+=(_,e)=>clips.Enqueue(e.Name!);
             watch.EnableRaisingEvents=true;
             Step(defaultStream?"quick default mic, waiting for stream loss":"quick mixed recording, waiting for microphone loss");
-            File.WriteAllText("selected","");
+            await SignalRecording();
             await Wait(()=>File.Exists("removed"));
             Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
             Step("automatic fast save before one notice");
@@ -365,7 +386,7 @@ public partial class SaveWindow
                 && Command(name).Content as string==label;
             string paused=manual?"所选音源不可用 · 重连后点继续，也可停止并剪辑":"音频设备中断 · 重连后点继续，也可停止并剪辑";
             Step(defaultStream?"disconnect default mic stream only":manual?"request manual pause before removal":"detach during recording");
-            File.WriteAllText("selected","");
+            await SignalRecording();
             if (retakeRace)
             {
                 Step("pause original, confirm replacement with the same selected microphone");
@@ -511,7 +532,7 @@ public partial class SaveWindow
                 CheckPaused();
             }
             await VerifyDesktop(SKColors.Magenta);
-            Step(defaultStream?"explicit resume with default microphone":"explicit resume with retained ID");
+            Step(defaultMonitor?"explicit resume with current default output":defaultStream?"explicit resume with default microphone":"explicit resume with retained ID");
             video.Phase=2;
             if (page!=null)
             {
