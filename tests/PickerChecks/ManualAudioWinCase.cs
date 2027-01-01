@@ -20,7 +20,7 @@ public partial class SaveWindow
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
         bool camera=route=="retake-camera";
         bool lost=route=="retake-lost";
-        if (route is not ("resume" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-muted" or "retake-camera" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "offline-mute" or "edit" or "retake" or "retake-resume" or "retake-success" or "retake-muted" or "retake-camera" or "retake-ink" or "retake-lost") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_LOST_ON_RETAKE")!=null ||
             camera && (Environment.GetEnvironmentVariable("FLYPIN_XVFB_CAMERA")!="1" ||
                 Environment.GetEnvironmentVariable("FLYPIN_CAMERA_DROP")!=null) ||
@@ -34,7 +34,8 @@ public partial class SaveWindow
         bool mutedRetake=route=="retake-muted";
         bool replaceTake=camera || mutedRetake || route=="retake-success";
         bool ink=route=="retake-ink";
-        bool resume=ink || route is "resume" or "retake-resume", retake=ink || replaceTake || lost || route is "retake" or "retake-resume";
+        bool offlineMute=route=="offline-mute";
+        bool resume=offlineMute || ink || route is "resume" or "retake-resume", retake=ink || replaceTake || lost || route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(ink || camera || lost ? 25 : 15));
         var token=limit.Token;
@@ -124,7 +125,8 @@ public partial class SaveWindow
             if (ink) Check(Directory.GetFiles(session,"ink-*.png").Length==layers.Count &&
                 layers.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),tag+" unchanged ink "+stage);
         }
-        if (resume || mutedRetake)
+        if (offlineMute) Check(Find("关闭麦克风")!=null,tag+" still live before the failed resume");
+        else if (resume || mutedRetake)
         {
             Press(Find("关闭麦克风")!);
             await Wait(()=>Find("开启麦克风")!=null,"mute while paused");
@@ -202,6 +204,17 @@ public partial class SaveWindow
                     Check(File.GetLastWriteTimeUtc(firstClip)==originalTime &&
                         Directory.GetDirectories(Path.GetDirectoryName(session)!,".FlyPin-*").SequenceEqual([session]),
                         tag+" failed replacement removed, original session and clip timestamp intact");
+            }
+            if (offlineMute)
+            {
+                await Wait(()=>Find("音源不可用·关麦")!=null,"offline mute action");
+                var sound=Find("音源不可用·关麦")!;
+                Press(sound);
+                await Wait(()=>Find("音源不可用·开麦")==sound,"offline mute acknowledged");
+                Check(Bar()==original && starts==1 && sound.Classes.Contains("audioWarning") &&
+                    Status()?.StartsWith("所选音源不可用")==true && Find("继续")!=null && Find("停止并剪辑")!=null &&
+                    Clips().SequenceEqual([firstClip]) && File.GetLastWriteTimeUtc(firstClip)==originalTime &&
+                    !Directory.EnumerateFiles(session,"*.part.mkv").Any(),tag+" muted offline without starting a segment");
             }
             if (resume)
             {

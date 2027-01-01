@@ -2507,6 +2507,13 @@ jobs:
             done
             exit "$result"
           fi
+          if [[ "${{ contains(github.event.head_commit.message, '[mute-reconnect]') }}" == true ]]; then
+            result=0
+            for mode in mute-reconnect x11-mute-reconnect quick-paused-loss; do
+              /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$mode" || result=1
+            done
+            exit "$result"
+          fi
           /usr/bin/python3 -Bu tests/PickerChecks/wayland_audio_reconnect.py "$PWD/artifacts/audio-reconnect/bin/FlyPin.Save/release" "$RECORDING_CASE"
       - uses: actions/upload-artifact@v6
         if: always()

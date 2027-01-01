@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake;
+    private static bool loss,x11,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake,muteReconnect,quickPaused;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -37,12 +37,14 @@ internal sealed class WaylandAudioReconnect : Application
         pulseStop=args is ["x11-pulse-stop"];
         retakeRace=args is ["retake-audio-race"];
         mutedRetake=args is ["retake-muted" or "x11-retake-muted"];
-        x11=pulseStop || retakeRace || args is ["x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        muteReconnect=args is ["mute-reconnect" or "x11-mute-reconnect"];
+        quickPaused=args is ["quick-paused-loss"];
+        x11=pulseStop || retakeRace || args is ["x11-mute-reconnect" or "x11-retake-muted" or "x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
-        quick=args is ["quick-mix-loss" or "x11-quick-mix-loss"];
+        quick=quickPaused || args is ["quick-mix-loss" or "x11-quick-mix-loss"];
         pipewire=args is ["pipewire-mix-loss"];
-        loss=x11 || output || manual || quick || pipewire || mutedRetake || args is ["loss"];
+        loss=x11 || output || manual || quick || pipewire || mutedRetake || muteReconnect || args is ["loss"];
         if (!OperatingSystem.IsLinux() || args.Length!=0 && !loss || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-audio-") ||
@@ -79,7 +81,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop,retakeRace,mutedRetake,muteReconnect,quickPaused); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -119,7 +121,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop,bool retakeRace,bool mutedRetake)
+        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop,bool retakeRace,bool mutedRetake,bool muteReconnect,bool quickPaused)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -331,6 +333,21 @@ public partial class SaveWindow
             watch.EnableRaisingEvents=true;
             Step(defaultStream?"quick default mic, waiting for stream loss":"quick mixed recording, waiting for microphone loss");
             await SignalRecording();
+            if (quickPaused)
+            {
+                Step("quick pause before selected mic loss");
+                Button PauseButton()=>bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="pause");
+                await Wait(()=>File.Exists("request-pause"));
+                Click(PauseButton());
+                await Wait(()=>PauseButton().Content as string=="继续" && PauseButton().IsEffectivelyEnabled && !clips.IsEmpty);
+                File.WriteAllText("manual-paused",clips.Single());
+                await Wait(()=>File.Exists("removed"));
+                Check(Controller()==bar && !File.Exists(movie) && notices==0 && !Recording() &&
+                    PauseButton().Content as string=="继续" && File.Exists(Path.Combine(session,clips.Single())),
+                    "premature publication or lost sealed clip");
+                Step("quick Continue without selected microphone");
+                Click(PauseButton());
+            }
             await Wait(()=>File.Exists("removed"));
             Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
             Step("automatic fast save before one notice");
@@ -553,17 +570,45 @@ public partial class SaveWindow
                 first=SealedClips(1).Single();
                 digest=Hash(first);
             }
+            string warning=manual?"音源不可用·关麦":pipewire?"系统声断开·开麦":output?"系统声断开":"麦克风断开·关麦";
             void CheckPaused()
             {
                 Check(Controller()==bar && Status()==paused && HasCommand("pause","继续") && HasCommand("stop","停止并剪辑") &&
                     bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible &&
-                        b.Content as string==(manual?"音源不可用":pipewire?"系统声断开·开麦":output?"系统声断开":"麦克风断开") && b.Classes.Contains("audioWarning") &&
+                        b.Content as string==warning && b.Classes.Contains("audioWarning") &&
                         (!pipewire || ToolTip.GetTip(b) as string=="系统声音断开，请检查所选播放设备的连接。\n点击开启麦克风。") &&
-                        (!manual || ToolTip.GetTip(b) as string==paused)) &&
+                        (!manual || ToolTip.GetTip(b) as string=="所选音源不可用，重连后点继续。\n点击关闭麦克风。")) &&
                     Visible<RecordingOptions>()==null && SealedClips(1).Single()==first && Hash(first!)==digest,
                     "did not retain paused toolbar and original take "+Status());
             }
             CheckPaused();
+            if (muteReconnect)
+            {
+                async Task ToggleOffline(bool mute)
+                {
+                    var button=bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string==warning);
+                    Click(button);
+                    warning=mute?"麦克风断开·开麦":"麦克风断开·关麦";
+                    await Wait(()=>button.IsEffectivelyEnabled && button.Content as string==warning);
+                    Check(ToolTip.GetTip(button) is string tip && tip.Contains(mute?"点击开启麦克风。":"点击关闭麦克风。"),
+                        "wrong offline mute tooltip");
+                    CheckPaused();
+                }
+                Step("mute disconnected microphone after automatic pause");
+                await ToggleOffline(true);
+                Step("retry while disconnected and retain mute");
+                Click(Command("pause"));
+                paused="所选音源不可用 · 重连后点继续，也可停止并剪辑";
+                await Wait(()=>
+                {
+                    Check(!Recording(),"resumed without the selected microphone");
+                    return Status()==paused && HasCommand("pause","继续");
+                });
+                CheckPaused();
+                Step("unmute and mute again while offline without a worker");
+                await ToggleOffline(false);
+                await ToggleOffline(true);
+            }
             Step(manual?"verify failed retry and preserved clip":"verify automatic pause and frozen first clip");
             File.WriteAllText("paused",Path.GetFileName(first));
             if (modalLoss)
@@ -611,7 +656,7 @@ public partial class SaveWindow
             await Wait(()=>File.Exists("restored"));
             await Task.Delay(600,token);
             CheckPaused();
-            if (manual || pipewire || defaultStream)
+            if (manual || pipewire || defaultStream || muteReconnect)
             {
                 File.WriteAllText("retry-ready","");
                 await Wait(()=>File.Exists("retry-now"));
@@ -631,9 +676,18 @@ public partial class SaveWindow
             Click(Command("pause"));
             await Wait(()=>Recording() && (x11 || Volatile.Read(ref video.Reads)>=reads+3));
             await VerifyDesktop(SKColors.Lime);
-            Check(Controller()==bar && HasCommand("pause","暂停") && (pipewire ? Muted() : !bar.GetVisualDescendants().OfType<Button>()
+            Check(Controller()==bar && HasCommand("pause","暂停") && (pipewire || muteReconnect ? Muted() : !bar.GetVisualDescendants().OfType<Button>()
                 .Any(b=>b.IsEffectivelyVisible && b.Classes.Contains("audioWarning"))) && Hash(first!)==digest,
                 "lost first clip, controller or selected audio during resume");
+            if (muteReconnect)
+            {
+                Step("selected mic reconnected but still muted");
+                await Task.Delay(1550,token);
+                Check(Recording() && Muted(),"reconnected microphone enabled without consent");
+                Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="开启麦克风"));
+                await Wait(()=>Recording() && bar.GetVisualDescendants().OfType<Button>().Any(b=>
+                    b.IsEffectivelyEnabled && b.Content as string=="关闭麦克风" && !b.Classes.Contains("audioWarning")));
+            }
         }
         bool Muted()=>bar.GetVisualDescendants().OfType<Button>().Any(b=>b.IsEffectivelyVisible && b.IsEffectivelyEnabled &&
             b.Content as string=="开启麦克风" && b.Classes.Contains("audioWarning") && ToolTip.GetTip(b) as string=="点击开启麦克风。");

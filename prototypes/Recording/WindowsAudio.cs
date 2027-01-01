@@ -57,7 +57,24 @@ internal sealed class WindowsAudio : IAsyncDisposable
         private readonly int channels;
         private float[] data = [];
         internal volatile bool Stopped;
-        internal bool Active => !Stopped && (device == null || device.State == DeviceState.Active);
+        private readonly bool watchMicrophone;
+        private long lastPacket;
+        // An active endpoint can stop delivering WASAPI packets without a
+        // RecordingStopped event. Silence is valid data. Loopback, unlike a
+        // microphone, can legitimately produce no packets during silence.
+        internal bool Active => !Stopped && (device == null || device.State == DeviceState.Active)
+            && (!watchMicrophone || Environment.TickCount64 - Volatile.Read(ref lastPacket) < 2000);
+        private void Packet(byte[] bytes, int count)
+        {
+            if (count == 0) return;
+            if (watchMicrophone) Volatile.Write(ref lastPacket, Environment.TickCount64);
+            queue.Push(bytes, count);
+        }
+
+#if FLYPIN_DIAGNOSTICS
+        private long gapStart;
+        internal void SimulatePacketLoss() => gapStart = Environment.TickCount64;
+#endif
         internal string Id { get; }
 
         internal Input(bool system, bool synthetic, string id, bool muted)
@@ -65,6 +82,11 @@ internal sealed class WindowsAudio : IAsyncDisposable
             try
             {
                 Id = id;
+                watchMicrophone = !system && !synthetic;
+#if FLYPIN_DIAGNOSTICS
+                if (synthetic && !system && Environment.GetEnvironmentVariable("FLYPIN_RECORD_LOSS") is "stall" or "quick-stall")
+                    watchMicrophone = true;
+#endif
                 WaveFormat format;
                 if (synthetic)
                 {
@@ -95,12 +117,11 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 channels = format.Channels;
                 if (capture != null)
                 {
-                    capture.DataAvailable += (_, e) => {
-                        queue.Push(e.Buffer, e.BytesRecorded);
-                    };
+                    capture.DataAvailable += (_, e) => Packet(e.Buffer, e.BytesRecorded);
                     capture.RecordingStopped += (_, _) => Stopped = true;
                 }
                 data = new float[Block * channels];
+                lastPacket = Environment.TickCount64;
                 capture?.StartRecording();
             }
             catch { Dispose(); throw; }
@@ -112,7 +133,26 @@ internal sealed class WindowsAudio : IAsyncDisposable
         internal void Add(float[] output, float gain)
         {
             if (generator != null)
-                queue.Push(generated, generator.Read(generated, 0, generated.Length));
+            {
+#if FLYPIN_DIAGNOSTICS
+                if (gapStart != 0)
+                {
+                    // Keep the endpoint active. Send 2.7 seconds of actual
+                    // silent packets, skip 600 ms, recover for a second,
+                    // then stop packets without setting Stopped.
+                    long elapsed = Environment.TickCount64 - gapStart;
+                    if (elapsed < 2700)
+                    {
+                        Array.Clear(generated);
+                        Packet(generated, generated.Length);
+                    }
+                    else if (elapsed >= 3300 && elapsed < 4300)
+                        Packet(generated, generator.Read(generated, 0, generated.Length));
+                }
+                else
+#endif
+                    Packet(generated, generator.Read(generated, 0, generated.Length));
+            }
             queue.Read(data);
             for (int i = 0; i < Block; i++)
             {
@@ -174,6 +214,11 @@ internal sealed class WindowsAudio : IAsyncDisposable
         {
             if (!synthetic) throw new InvalidOperationException();
 #if FLYPIN_DIAGNOSTICS
+            if (!system && id == null && Environment.GetEnvironmentVariable("FLYPIN_RECORD_LOSS") is "stall" or "quick-stall")
+            {
+                lock (gate) current!.SimulatePacketLoss();
+                return;
+            }
             // A driver can stop capture while the endpoint still enumerates.
             if (id == "stopped")
             {
@@ -309,7 +354,10 @@ internal sealed class WindowsAudio : IAsyncDisposable
             if (loopback) system = new Route(true, synthetic, false, selectedOutput);
             if (microphone) mic = new Route(false, synthetic, silence, selectedMic);
             if (loopback && microphone) monitorTail = new byte[FrameBytes];
-            pump = Feed(prefix ?? new Tail(new byte[FrameBytes / 2], null), stop.Token);
+            // A mute immediately before Pause may predate creation of this
+            // tail. Never replay microphone samples into a muted segment.
+            var lead = prefix ?? new Tail(new byte[FrameBytes / 2], null);
+            pump = Feed(silence && prefix.HasValue ? lead.Muted() : lead, stop.Token);
             watcher = Watch(stop.Token);
         }
         catch

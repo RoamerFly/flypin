@@ -201,6 +201,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
     default_stream=os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1"
     follow=os.getenv("FLYPIN_DEFAULT_MONITOR")=="1"
     muted_retake=sys.argv[-1] in ("retake-muted","x11-retake-muted")
+    quick_paused=sys.argv[-1]=="quick-paused-loss"
+    mute_reconnect=sys.argv[-1] in ("mute-reconnect","x11-mute-reconnect")
     mixed=quick or muted_retake
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
     modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
@@ -743,13 +745,14 @@ def seat(stack,out,loss,x11,output,manual,quick):
         (out/"result.txt").write_text(text+"\n")
         print("::notice title=X11 F09-15 service outage::"+text)
         return
-    if manual:
+    if manual or quick_paused:
         Path("request-pause").touch()
         wait(lambda:Path("manual-paused").is_file() and Path("manual-paused").stat().st_size>0,"user Pause before unplug")
-        clip,=Path("env/temp").glob(".FlyPin-*/clip-*.mkv")
+        clip,=root.glob(".FlyPin-*/clip-*.mkv")
         assert clip.name==Path("manual-paused").read_text() and not list(clip.parent.glob("*.part.mkv"))
         assert not routes() and sources()==initial,"selected microphone not cleanly released on Pause"
-        unchanged=watch_sealed(stack,clip)
+        if manual: unchanged=watch_sealed(stack,clip)
+        if quick_paused: assert not Path("named.mp4").exists()
         witness_before=guard.stat().st_size//2
     if output:
         assert playback()==sorted(s[2] for s in initial.values()),"incorrect playback routes"
@@ -849,10 +852,10 @@ def seat(stack,out,loss,x11,output,manual,quick):
             print(f"::notice title=Wayland F09-07 unplug::Two virtual mics. Start rejected with disconnect notice, "
                   f"same options, no recording. Same endpoint ID reloaded, Pulse index {old} to {new}.")
         Path("restored").touch()
-        if manual:
+        if manual or mute_reconnect:
             wait(Path("retry-ready").is_file,"same toolbar stays paused after reconnect")
             assert not routes() and sources()==restored,"unexpected automatic retry"
-            unchanged()
+            if manual: unchanged()
             Path("retry-now").touch()
         wait(Path("recording").is_file,"explicit start and "+kind+" stream",18)
         assert routes()==[new],routes()
@@ -897,7 +900,21 @@ def seat(stack,out,loss,x11,output,manual,quick):
         movie=shutil.copy2("named.mp4",out/"named.mp4")
         if not quick:
             segments=tuple(map(int,Path("segments.txt").read_text().split())) if loss else None
-            report=decode(movie,segments,manual,reference)
+            if mute_reconnect:
+                before,after=segments
+                frames,pcm=decode_samples(movie)
+                assert frames==before+after and before>=14 and after>=30,segments
+                peak=check_colors(movie,frames,before)
+                left=levels(pcm[:4000*12],12)[1]
+                muted=pcm[before*4000:(before+12)*4000]
+                unmuted=levels(pcm[(frames-12)*4000:],12)[1]
+                wrong=max(bands(pcm,800))
+                quiet=max(bands(muted,1200))
+                report=(f"{before}+{after} frames, RGB peak {peak}, named 1200 Hz before {left}, "
+                        f"muted first resumed second peak {quiet}, explicit unmute {unmuted}, default peak {wrong}")
+                assert min(left[0],unmuted[0])>=1000 and quiet<300 and wrong<300,report
+            else:
+                report=decode(movie,segments,manual,reference)
             print(f"::notice title={platform} "+("F09-15" if loss else "F09-07")+" MP4::"+report)
     else:
         raise AssertionError(("no MP4",code))
@@ -905,13 +922,15 @@ def seat(stack,out,loss,x11,output,manual,quick):
     assert Path("step.txt").read_text()=="done" and not routes() and sources()==restored,kind+" not released"
     assert all(p.poll() is None for p in players)
     if quick:
-        text=(f"Named mic and playback mixed, mic removed. Auto-save before one notice in {elapsed} ms, "
+        event="Manual Pause, mic removed, explicit Continue" if quick_paused else "Mic removed during recording"
+        text=(f"Named mic and playback mixed. {event}. Auto-save before one notice in {elapsed} ms, "
               f"no editor or retry, hash unchanged on OK, default 800 Hz control {control[0]}, {report}. "
               f"Routed UI controls, private Pulse, {'X11 x11grab 320x128' if x11 else 'synthetic frames'} and private output path.")
     elif loss:
         assert all(index==old for route in seen for index in route),("stream moved after unplug",seen)
         frames="Xvfb 1600x1000 local x11grab, 320x128 actual crop" if x11 else "synthetic frames"
         event="Paused unplug, Continue rejected without creating any new MKV or session" if manual else "Live unplug"
+        if mute_reconnect: event="Live unplug, automatic pause, mute, Continue rejected, offline unmute and mute"
         action="Stop and edit without reconnect, one sealed clip" if stop_only else "explicit Continue with same ID, two sealed clips"
         text=(f"{event}, same paused controller, first clip hash unchanged, {action}, "
               f"default 800 Hz control {control[0]}, {report}. "
@@ -982,11 +1001,11 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
+    x11=sys.argv[-1] in ("x11-mute-reconnect","x11-retake-muted","x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop","retake-audio-race")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
-    quick=sys.argv[-1] in ("quick-mix-loss","x11-quick-mix-loss")
-    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted")
+    quick=sys.argv[-1] in ("quick-paused-loss","quick-mix-loss","x11-quick-mix-loss")
+    loss=x11 or output or manual or quick or sys.argv[-1] in ("loss","retake-muted","mute-reconnect")
     try:
         if len(sys.argv)==2+int(loss):
             supervise(Path(sys.argv[1]).resolve(strict=True),loss,x11)

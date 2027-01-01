@@ -30,13 +30,15 @@ public partial class SaveWindow
             throw new IOException("A private isolated Windows diagnostics pattern worker is required");
         string[] all=["resume","edit","quick","quick-output"];
         var routes=Environment.GetEnvironmentVariable("FLYPIN_RECORD_LOSS")?.Split(',') ?? all;
-        if (routes.Except(all).Any() || routes.Distinct().Count()!=routes.Length)
+        bool stall=routes is ["stall" or "quick-stall"];
+        if ((!stall && routes.Except(all).Any()) || routes.Distinct().Count()!=routes.Length ||
+            (stall && Environment.GetEnvironmentVariable("FLYPIN_TEST_STOPPED_STREAM")=="1"))
             throw new ArgumentException("Unexpected recording loss route");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token=limit.Token;
         foreach (string route in routes)
         {
-            bool quick=route is "quick" or "quick-output",resume=route=="resume";
+            bool quick=route is "quick" or "quick-output" or "quick-stall",resume=route is "resume" or "stall";
             string tag="F09-15 "+route;
             string target=Directory.CreateDirectory(Path.Combine(Root,"loss-"+route)).FullName;
             string movie=Path.Combine(target,"after-loss.mp4");
@@ -72,6 +74,13 @@ public partial class SaveWindow
             await Wait(()=>Find(finish)!=null && Text("录制中") && RecordingToolbar.DropPatternInput!=null,"start");
             await Task.Delay(1250,token);
             await RecordingToolbar.DropPatternInput!(route is not ("edit" or "quick-output")).WaitAsync(token);
+            var elapsed=Stopwatch.StartNew();
+            if (stall)
+            {
+                await Task.Delay(5600,token);
+                Check(Text("录制中") && !File.Exists(movie) && Find(finish)!=null,
+                    tag+" still recording after silent packets, a short gap and recovered packets");
+            }
             int first=0,total=0;
             if (quick)
             {
@@ -79,6 +88,8 @@ public partial class SaveWindow
                 // after the selected output file is complete and readable.
                 Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
                 await Wait(()=>Notice()!=null,"automatic MP4 recovery");
+                if (stall) Check(elapsed.ElapsedMilliseconds is >=6100 and <14500,
+                    tag+" saved after packet timeout at "+elapsed.ElapsedMilliseconds+" ms");
                 var notice=Notice()!;
                 Check(notice.GetVisualDescendants().OfType<TextBlock>().Any(t=>
                     t.Text=="录制设备或编码器中断。已保存仍可读取的画面和声音。")
@@ -95,6 +106,8 @@ public partial class SaveWindow
             {
                 const string notice="音频设备中断 · 重连后点继续，也可停止并剪辑";
                 await Wait(()=>Text(notice) && Find("继续")!=null && Find(finish)!=null,"auto pause");
+                if (stall) Check(elapsed.ElapsedMilliseconds is >=6100 and <10500,
+                    tag+" paused after packet timeout at "+elapsed.ElapsedMilliseconds+" ms");
                 string session=Directory.GetDirectories(Path.Combine(Root,"env","temp"),".FlyPin-*").Single();
                 string[] Clips()=>Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
                 static int Count(string clip)=>int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
@@ -178,6 +191,12 @@ public partial class SaveWindow
                 $"{tag} frames {start}..{end} 800 Hz {output}, 1200 Hz {input}");
         }
         VerifyMix(1,total==0?Math.Min(12,frames-1):first-1,true);
+        if (tag is "F09-15 stall" or "F09-15 quick-stall")
+        {
+            VerifyMix(24,44,false);
+            VerifyMix(59,66,true);
+            VerifyMix(72,(total==0?frames:first)-2,false);
+        }
         if (total>first) VerifyMix(first+2,total-1,true);
     }
 }

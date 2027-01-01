@@ -262,7 +262,7 @@ internal static class RecordingToolbar
         bool showCommands = settings.SupportsCommands;
         var sound = new Button { Width = 138, IsVisible = false, Height = 30, Padding = new(3,0), FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center };
-        bool muted = false, micLost = false, outputLost = false, routing = false;
+        bool muted = false, micLost = false, outputLost = false, routing = false, inputUnavailable = false;
         // Only a definitive disconnect in the current segment counts.
         // Ordinary recordings pause for recovery. Quick MP4 seals the readable
         // track immediately. Retries and default-device changes do neither.
@@ -278,19 +278,19 @@ internal static class RecordingToolbar
         {
             bool withMic = source >= 2;
             string action = muted ? "开启麦克风" : "关闭麦克风";
-            sound.Content = routing && !micLost
-                ? !withMic ? "重试系统声" : muted ? "重试系统声·开麦" : "重试系统声·关麦"
-                : outputLost
-                ? micLost ? "双路断开" : !withMic ? "系统声断开" : muted ? "系统声断开·开麦" : "系统声断开·关麦"
-                : micLost ? "麦克风断开" : withMic ? action : labels[source];
-            sound.Classes.Set("audioWarning", muted || micLost || outputLost || routing);
+            string? warning = micLost ? (outputLost ? "双路断开" : "麦克风断开") :
+                outputLost ? "系统声断开" : routing ? "重试系统声" : inputUnavailable ? "音源不可用" : null;
+            sound.Content = warning != null ? warning + (!withMic ? "" : muted ? "·开麦" : "·关麦")
+                : withMic ? action : labels[source];
+            sound.Classes.Set("audioWarning", muted || warning != null);
             var details = new List<string>();
             if (routing) details.Add("暂时无法确认播放设备，正在重试。请检查系统声音。");
             if (outputLost) details.Add(selectedAudio.Output == null && !pausedForInput ? "系统声音断开，正在重试默认播放设备。"
                 : "系统声音断开，请检查所选播放设备的连接。");
-            if (micLost) details.Add(OperatingSystem.IsMacOS() || pausedForInput
-                ? "检查麦克风连接，暂停后继续录制可重试。"
+            if (micLost) details.Add(pausedForInput ? "检查麦克风连接，重连后点继续。"
+                : OperatingSystem.IsMacOS() ? "检查麦克风连接，暂停后继续录制可重试。"
                 : "麦克风断开，正在重试原设备。请检查连接和权限。");
+            if (inputUnavailable && details.Count == 0) details.Add("所选音源不可用，重连后点继续。");
             if (withMic) details.Add("点击" + action + "。");
             ToolTip.SetTip(sound, details.Count > 0 ? string.Join("\n", details) : labels[source]);
         }
@@ -517,6 +517,7 @@ internal static class RecordingToolbar
             bool previous = layoutLost;
             layoutLost = lost;
             toggle.IsEnabled = retake.IsEnabled = draw.IsEnabled = !lost && !pendingStart;
+            sound.IsEnabled = CanChangeMic();
             if (startingSegment)
             {
                 // The worker may already be capturing before its acknowledgement.
@@ -601,8 +602,13 @@ internal static class RecordingToolbar
         // An endpoint can disappear after the user presses Pause, when the
         // capture routes no longer exist to send a disconnect event. A stopped
         // clock has positive frames only after the worker confirmed PAUSED.
-        bool CanRetryAudio() => fastPath == null && source > 0 && !recording &&
+        bool CanRetryAudio() => source > 0 && !recording &&
             clock.SealedCount > 0 && clock.Frame > 0;
+
+        // An unavailable worker has no live stream. Keep the user's mute
+        // preference locally and send it before the next worker starts.
+        bool CanChangeMic() => source >= 2 && !encoderLost && !pendingStart && !layoutLost &&
+            !ShareEnded() && (child != null || (fastPath == null && pausedForInput && CanRetryAudio()));
 
         async Task<string> Expect(string state, string? command = null)
         {
@@ -713,7 +719,7 @@ internal static class RecordingToolbar
             encoderLost = false;
             Volatile.Write(ref audioSegment,null);
             await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            if ((emptyStart || pendingStart) && child.ExitCode != 3)
+            if ((emptyStart || pendingStart || fastPath != null) && child.ExitCode != 3)
                 throw new IOException("无法确认续录状态。");
             child.Dispose();
             child = null;
@@ -729,7 +735,7 @@ internal static class RecordingToolbar
                 // selected the default output while the bar was hidden.
                 await ShowController(true);
             }
-            if ((emptyStart || pendingStart) && fastPath != null)
+            if (fastPath != null)
             {
                 // No new frames were acknowledged. Export the sealed take
                 // without opening the capture source or creating a new segment.
@@ -740,18 +746,13 @@ internal static class RecordingToolbar
                 encoderLost = true;
                 return;
             }
+            inputUnavailable = reason == "NO_INPUT";
             Display();
             UpdateAudio();
             if (pendingStart)
             {
                 toggle.IsEnabled = retake.IsEnabled = draw.IsEnabled = false;
                 Hint("未确认片段已保留，可在工作台的“恢复录屏”中检查。");
-            }
-            else if (!emptyStart && !micLost && !outputLost)
-            {
-                sound.Content = "音源不可用";
-                sound.Classes.Set("audioWarning",true);
-                ToolTip.SetTip(sound,status.Text);
             }
         }
 
@@ -1104,7 +1105,7 @@ internal static class RecordingToolbar
             }
             if (pausedForInput)
             {
-                emptyStart = pausedForInput = encoderLost = false;
+                inputUnavailable = emptyStart = pausedForInput = encoderLost = false;
                 if (!lossPending) { micLost = outputLost = false; UpdateAudio(); }
             }
             // Clear a stale reselect warning only after the worker accepted
@@ -1456,8 +1457,8 @@ internal static class RecordingToolbar
                 if (restart || discard) { await ConfirmChange(discard); return; }
                 if (changeMic)
                 {
-                    if (child == null || source < 2 || encoderLost) return;
-                    await Expect(muted ? "UNMUTED" : "MUTED", muted ? "unmute" : "mute");
+                    if (!CanChangeMic()) return;
+                    if (child != null) await Expect(muted ? "UNMUTED" : "MUTED", muted ? "unmute" : "mute");
                     muted = !muted;
                     UpdateAudio();
                     return;
@@ -1488,7 +1489,7 @@ internal static class RecordingToolbar
                     (recording || resized || !monitorLayer.Matches(bar)));
                 if (cast == null && recording && !layoutInterrupted && !ShareEnded() && showClicks && !completed.Task.IsCompleted)
                     sampler.Start(showCommands ? actual : null);
-                sound.IsEnabled = source >= 2 && child != null && !encoderLost;
+                sound.IsEnabled = CanChangeMic();
                 bool closeRequested = closeDuringSharedStart;
                 closeDuringSharedStart = false;
                 if (ShareEnded() && !completed.Task.IsCompleted) StopForRevocation();
