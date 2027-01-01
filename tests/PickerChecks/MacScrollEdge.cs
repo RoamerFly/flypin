@@ -67,6 +67,8 @@ public partial class SaveWindow
                             throw new IOException($"Pixel mismatch box={box} at {i},{j+start}");
                 }
                 Compare(first,64,shifted,0,176);
+                var dry=new ScrollSession(first,false).Append(shifted);
+                if (dry!=64) throw new IOException($"Clean pair delta={dry}, first={first.GetPixel(71,84)} second={shifted.GetPixel(71,84)}");
                 var session=new ScrollSession(first,false);
                 var task=ScrollToolbar.Run(session,area,local,area.Size,1,false);
                 await Task.Delay(600,token);
@@ -85,7 +87,18 @@ public partial class SaveWindow
                 Check();
                 doc.Scroll(64);
                 for (var i=0;i<45 && session.Length==240 && !task.IsCompleted;i++) await Task.Delay(100,token);
-                if (session.Length!=304) throw new IOException($"No correct stitch {box} length={session.Length} bar={Frame(bar)}");
+                if (session.Length!=304)
+                {
+                    using var actual=await Read(local,64);
+                    int bad=0,left=232,right=0,top=240,bottom=0;
+                    for (int j=0;j<240;j++) for(int i=0;i<232;i++)
+                        if (actual.GetPixel(i,j)!=shifted.GetPixel(i,j))
+                        {
+                            bad++;left=Math.Min(i,left);right=Math.Max(i,right);top=Math.Min(j,top);bottom=Math.Max(j,bottom);
+                        }
+                    var status=bar.GetVisualDescendants().OfType<TextBlock>().Single(b=>b.Name=="progress").Text;
+                    throw new IOException($"No stitch {box} length={session.Length} bar={Frame(bar)} progress={status} mismatched={bad} [{left},{top}..{right},{bottom}] delta={new ScrollSession(first,false).Append(actual)}");
+                }
                 Check();
                 var done=bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="done");
                 if (!done.IsEffectivelyEnabled) throw new IOException("Cannot complete after recall");

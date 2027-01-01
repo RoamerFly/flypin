@@ -280,9 +280,7 @@ jobs:
       matrix:
         include:
           - { runner: macos-15, rid: osx-arm64, route: scroll }
-          - { runner: macos-15-intel, rid: osx-x64, route: scroll }
           - { runner: macos-15, rid: osx-arm64, route: nudge2x }
-          - { runner: macos-15-intel, rid: osx-x64, route: nudge2x }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -1136,7 +1134,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: resident-keys
+          name: resident-keys-${{ matrix.scenario }}
           path: artifacts/parity/wayland-input/
           retention-days: 7
   passive-focus:

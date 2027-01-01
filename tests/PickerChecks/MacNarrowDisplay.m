@@ -29,6 +29,53 @@ static int fail(NSString *reason) {
     return 1;
 }
 
+// WindowServer can initially choose the native 780x1680 1x mode. Inspect
+// the advertised logical and backing dimensions, and request the exact
+// HiDPI mode only for the temporary output, for this process's lifetime.
+static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main) {
+    if (sid==main || CGMainDisplayID()!=main || !CGDisplayIsActive(sid) ||
+        CGDisplayIsInMirrorSet(sid)) return NO;
+    NSDictionary *options=@{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes:@YES};
+    NSArray * __attribute__((objc_precise_lifetime)) modes=CFBridgingRelease(
+        CGDisplayCopyAllDisplayModes(sid,(__bridge CFDictionaryRef)options));
+    CGDisplayModeRef selected=NULL;
+    NSMutableArray *dimensions=[NSMutableArray array];
+    for (id value in modes) {
+        CGDisplayModeRef mode=(__bridge CGDisplayModeRef)value;
+        size_t w=CGDisplayModeGetWidth(mode), h=CGDisplayModeGetHeight(mode);
+        size_t px=CGDisplayModeGetPixelWidth(mode), py=CGDisplayModeGetPixelHeight(mode);
+        [dimensions addObject:[NSString stringWithFormat:@"%zux%zu/%zux%zu",w,h,px,py]];
+        if (w==390 && h==840 && px==780 && py==1680) selected=mode;
+    }
+    printf("::notice title=Portrait modes::initial=%s available=%s\n",
+           NSStringFromRect(CGDisplayBounds(sid)).UTF8String,[dimensions componentsJoinedByString:@","].UTF8String);
+    fflush(stdout);
+    if (!selected) return NO;
+    CGRect initial=CGDisplayBounds(sid);
+    if (initial.size.width!=390 || initial.size.height!=840) {
+        CGDisplayConfigRef config=NULL;
+        if (CGBeginDisplayConfiguration(&config)!=kCGErrorSuccess) return NO;
+        if (CGConfigureDisplayWithDisplayMode(config,sid,selected,NULL)!=kCGErrorSuccess) {
+            CGCancelDisplayConfiguration(config);
+            return NO;
+        }
+        if (CGCompleteDisplayConfiguration(config,kCGConfigureForAppOnly)!=kCGErrorSuccess) return NO;
+    }
+    for (int i=0;i<40;i++) {
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        for (NSScreen *screen in NSScreen.screens) {
+            if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]!=sid) continue;
+            if (i==39 || (screen.backingScaleFactor==2 && i>=8)) {
+                printf("::notice title=Portrait AppKit::scale=%g frame=%s Quartz=%s\n",screen.backingScaleFactor,
+                       NSStringFromRect(screen.frame).UTF8String,NSStringFromRect(CGDisplayBounds(sid)).UTF8String);
+                fflush(stdout);
+                return screen.backingScaleFactor==2 && NSEqualSizes(screen.frame.size,NSMakeSize(390,840));
+            }
+        }
+    }
+    return NO;
+}
+
 int main(void) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
@@ -73,6 +120,7 @@ int main(void) {
             }
             uint32_t count=0;
             if (CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess) return fail(@"Cannot enumerate active monitors");
+            if (retina && (count!=2 || !useRetinaMode(sid,main))) return fail(@"No native portrait 390x840 @2x mode");
             printf("::notice title=Display ids::before=%u after=%u now=%s added=%u CG=%u AppKit=%lu\n",
                    main,CGMainDisplayID(),NSStringFromRect(CGDisplayBounds(main)).UTF8String,
                    sid,count,(unsigned long)NSScreen.screens.count);
@@ -83,7 +131,7 @@ int main(void) {
             fflush(stdout);
             // The hosted Apple Silicon desktop can negotiate a new primary
             // resolution when it acquires the second output. Do not set a
-            // mode. Require a stable, nonmirrored layout before starting.
+            // primary mode. Require a stable, nonmirrored layout before starting.
             CGRect primary=CGDisplayBounds(main);
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
             if(main!=CGMainDisplayID() || !CGRectEqualToRect(primary,CGDisplayBounds(main)) ||
