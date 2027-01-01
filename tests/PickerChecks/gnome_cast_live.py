@@ -170,22 +170,39 @@ def seat(stack, out):
         cr.paint()
         painted[:] = color
         return True
-    src.connect("draw", paint)
     received=[]
-    if out.name in WHEEL_CASES:
+    changes=[]
+    if out.name=="wheel-grant":
         from gi.repository import Gdk
+        viewport=Gtk.ScrolledWindow()
+        viewport.set_policy(Gtk.PolicyType.EXTERNAL,Gtk.PolicyType.EXTERNAL)
+        content=Gtk.DrawingArea()
+        content.set_size_request(2600,2200)
+        content.connect("draw",paint)
+        viewport.add(content)
+        src.add(viewport)
         def scroll(_,e):
             d=e.direction.value_nick
             if e.direction==Gdk.ScrollDirection.SMOOTH:
                 ok,dx,dy=e.get_scroll_deltas()
-                if not ok or not (dx or dy):return True
-                d=("down" if dy>0 else "up") if dy else ("right" if dx>0 else "left")
-            received.append((d,round(e.x),round(e.y)))
-            return True
-        src.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
-        src.connect("scroll-event",scroll)
+                if not ok or not (dx or dy): return False
+                d=f"s({dx},{dy})"
+            received.append((d,round(e.x_root),round(e.y_root)))
+            return False
+        viewport.connect("scroll-event",scroll)
+    else:
+        src.connect("draw", paint)
     src.show_all()
     pump(.85)
+    if out.name=="wheel-grant":
+        axes=[viewport.get_hadjustment(),viewport.get_vadjustment()]
+        for axis in axes: axis.set_value(900)
+        pump(.6)
+        def position(): return tuple(round(a.get_value()) for a in axes)
+        assert position()==(900,900),position()
+        changes.append(position())
+        for axis in axes:
+            axis.connect("value-changed",lambda _:changes.append(position()))
     assert src.get_mapped() and monitor.poll() is None
 
     def state():
@@ -459,7 +476,14 @@ def seat(stack, out):
             else:
                 assert responses==["0"]*4 and "pointer=True" in text
                 assert remote[3:]==["NotifyPointerMotionAbsolute","NotifyPointerAxisDiscrete"]*12
-                assert received==[(d,160,100) for d in ("down","up","right","left") for _ in range(3)]
+                print(f"::notice title=GTK actual adjustments::{changes[:36]}",flush=True)
+                assert received and all(t[1:]==(160,100) for t in received),received
+                movement=[]
+                for (x,y),(nx,ny) in zip(changes,changes[1:]):
+                    if (x,y)==(nx,ny): continue
+                    assert x==nx or y==ny
+                    movement.append(("down" if ny>y else "up") if ny!=y else ("right" if nx>x else "left"))
+                assert movement==[d for d in ("down","up","right","left") for _ in range(3)],movement
             return
         expected = ["CreateSession", "SelectSources", "Start"]
         if mode in ("cancel","wheel-cancel"):
