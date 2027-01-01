@@ -637,17 +637,6 @@ jobs:
           $name = 'Language.Basic~~~zh-CN~0.0.1.0'
           $cap = Get-WindowsCapability -Online -Name $name
           Write-Host "::notice title=Chinese typing::component=$($cap.Name) initial=$($cap.State)"
-          if ($cap.State -eq 'NotPresent') {
-            try {
-              $result = Add-WindowsCapability -Online -Name $name
-              Write-Host "::notice title=Provision::reboot required=$($result.RestartNeeded)"
-            } catch {
-              Write-Host "::error title=Chinese typing::$(($_.Exception.Message -replace '[\r\n]+',' '))"
-              throw
-            }
-          }
-          Show-PinyinState
-          if ((Get-WindowsCapability -Online -Name $name).State -ne 'Installed') { throw 'Chinese typing unavailable' }
           $languages = Get-WinUserLanguageList
           if ('zh-CN' -notin $languages.LanguageTag) {
             $languages.Add('zh-CN')
@@ -655,7 +644,55 @@ jobs:
           }
           $zh = Get-WinUserLanguageList | Where-Object LanguageTag -eq 'zh-CN'
           Write-Host "::notice title=Disposable profile::Chinese tips=$($zh.InputMethodTips -join ',')"
-          if (!($zh.InputMethodTips -match '0804:\{')) { throw 'No Chinese IME profile' }
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+          using System;
+          using System.Windows.Forms;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("71C6E74E-0F28-11D8-A82A-00065B84435C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          interface IProfiles {
+              [PreserveSig] int ActivateProfile(uint type, ushort language, ref Guid clsid, ref Guid profile, IntPtr keyboard, uint flags);
+          }
+          public class HostedPinyin : TextBox {
+              [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+              [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+              int started;
+              protected override void WndProc(ref Message m) {
+                  if (m.Msg==0x10d) started++;
+                  base.WndProc(ref m);
+              }
+              static void Pump(int ms) {
+                  var until = DateTime.UtcNow.AddMilliseconds(ms);
+                  while (DateTime.UtcNow<until) { Application.DoEvents(); System.Threading.Thread.Sleep(15); }
+              }
+              public static bool Probe() {
+                  if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                      Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return false;
+                  using (var form=new Form()) {
+                      var input=new HostedPinyin();
+                      form.Controls.Add(input);
+                      form.Show(); form.Activate(); input.Focus(); Pump(1200);
+                      var manager=(IProfiles)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
+                      var clsid=new Guid("81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E");
+                      var profile=new Guid("FA550B04-5AD7-411F-A5AC-CA038EC515D7");
+                      var hr=manager.ActivateProfile(1,0x0804,ref clsid,ref profile,IntPtr.Zero,3);
+                      Console.WriteLine("::notice title=TSF::ActivateProfile="+hr.ToString("X8"));
+                      Pump(2400);
+                      foreach (char ch in "NIHAO ") {
+                          if (GetForegroundWindow()!=form.Handle || !input.Focused) throw new Exception("Inactive hosted form");
+                          keybd_event((byte)ch,0,0,UIntPtr.Zero);
+                          keybd_event((byte)ch,0,2,UIntPtr.Zero);
+                          Pump(220);
+                      }
+                      Pump(600);
+                      bool match=input.Text=="\u4f60\u597d";
+                      Console.WriteLine("::notice title=Hosted typing::compositions="+input.started+" length="+input.Text.Length+" nihao="+match);
+                      return match;
+                  }
+              }
+          }
+          '@
+          if (![HostedPinyin]::Probe()) { throw 'No Chinese commit in hosted control' }
   windows-review:
     if: contains(github.event.head_commit.message, '[windows-review]')
     runs-on: windows-2025
