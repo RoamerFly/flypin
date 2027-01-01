@@ -12,6 +12,8 @@ const iface = 'org.flypin.Fullscreen';
 const xml = `<node><interface name="${iface}">
     <method name="Begin"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
     <method name="CopyPng"><arg type="ay" direction="in"/><arg type="b" direction="out"/></method>
+    <method name="WatchPause"><arg type="b" direction="out"/></method>
+    <signal name="Pause"><arg type="u"/></signal>
     <signal name="Change"><arg type="u"/></signal>
 </interface></node>`;
 
@@ -19,6 +21,7 @@ export class FullscreenLayer {
     constructor() {
         if (typeof Meta.Window.prototype.set_type !== 'function') return;
         this.clients = new Set();
+        this.shortcuts = new Map();
         this.object = Gio.DBusExportedObject.wrapJSObject(xml, this);
         this.object.export(Gio.DBus.session, path);
         global.display.connectObject('window-created', (_, w) => {
@@ -37,6 +40,12 @@ export class FullscreenLayer {
         }
         if (this.copy && this.target(this.copy.pid) !== this.copy.source) this.copy = null;
         for (const client of this.clients) client.update();
+        for (const [name, watch] of this.shortcuts) {
+            const active = this.fullscreenFor(watch.pid);
+            if (watch.active === active) continue;
+            watch.active = active;
+            this.pauseState(name, active ? 1 : 0);
+        }
     }
 
     target(pid) {
@@ -68,6 +77,41 @@ export class FullscreenLayer {
         call.return_value(new GLib.Variant('(b)', [ok]));
     }
 
+    // No key grab and no titles, IDs or screen content leave the shell.
+    // The sender's private bus connection owns just one boolean subscription.
+    fullscreenFor(pid) {
+        const w = this.source;
+        return !!w && w.get_pid() > 0 && w.get_pid() !== pid &&
+            w.is_fullscreen() && w.showing_on_its_workspace();
+    }
+
+    pauseState(name, state) {
+        Gio.DBus.session.emit_signal(name, path, iface, 'Pause', new GLib.Variant('(u)', [state]));
+    }
+
+    WatchPauseAsync(_args, call) {
+        const name = call.get_sender();
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [name]), new GLib.VariantType('(u)'),
+            Gio.DBusCallFlags.NONE, 400, null, (bus, result) => {
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    if (!this.object || !pid) throw new Error();
+                    if (!this.shortcuts.has(name)) {
+                        const owner = Gio.bus_watch_name_on_connection(bus, name, Gio.BusNameWatcherFlags.NONE,
+                            null, () => {
+                                if (this.shortcuts.delete(name)) Gio.bus_unwatch_name(owner);
+                            });
+                        this.shortcuts.set(name, {pid, owner, active: this.fullscreenFor(pid)});
+                    }
+                    call.return_value(new GLib.Variant('(b)', [this.shortcuts.get(name).active]));
+                } catch {
+                    call.return_dbus_error('org.flypin.Unavailable', 'Fullscreen state unavailable');
+                }
+            });
+    }
+
     BeginAsync([chat], call) {
         const reply = ok => call.return_value(new GLib.Variant('(b)', [ok]));
         const name = call.get_sender();
@@ -94,6 +138,11 @@ export class FullscreenLayer {
     destroy() {
         if (!this.object) return;
         this.copy = null;
+        for (const [name, watch] of this.shortcuts) {
+            this.pauseState(name, 2);
+            Gio.bus_unwatch_name(watch.owner);
+        }
+        this.shortcuts.clear();
         this.object.unexport();
         this.object = null;
         this.source?.disconnectObject(this);

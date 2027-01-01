@@ -29,9 +29,9 @@ public partial class SaveWindow
         private void ApplyTrayShortcut(bool pause)
         {
             if (busy || !view.IsVisible || !view.IsEnabled || HasCaptureChild(view)) return;
-            if (host.waylandShortcutsReady)
+            if (host.waylandShortcutsReady && !pause)
             {
-                if (!pause) _ = host.ChangeTrayPortalKeys(false,view);
+                _ = host.ChangeTrayPortalKeys(false,view);
                 return;
             }
             host.ToggleTrayShortcuts(pause);
@@ -341,6 +341,15 @@ public partial class SaveWindow
         private void RefreshPortalSwitch()
         {
             if (globalSwitch != null) globalSwitch.IsEnabled = !host.PortalKeysBusy;
+            if (fullscreenSwitch != null)
+            {
+                bool pause=host.PauseFullscreen.IsChecked==true;
+                if (fullscreenSwitch.IsEnabled!=host.CanPausePortal)
+                {
+                    original.Pause=draft.Pause=pause;
+                    Display(page);
+                }
+            }
             // Rebase only actual grant changes, never discard an uncommitted
             // choice because the compositor updated a shortcut description.
             if (host.PortalKeysBusy || original.Global == host.PortalKeysActive) return;
@@ -356,7 +365,8 @@ public partial class SaveWindow
                 globalSwitch.IsEnabled = !host.PortalKeysBusy;
                 Info("仅限本次运行。应用设置后向系统申请或停用快捷键，启动时是否申请可在「系统快捷键」中设置。");
                 fullscreenSwitch = Switch(page == "快捷键与动作" ? "全屏应用前台时暂停快捷键" : "全屏应用前台时暂停",
-                    false,_ => { },"Wayland 不提供其他应用的全屏状态，可在托盘中手动停用快捷键。");
+                    draft.Pause,b=>draft.Pause=b,host.CanPausePortal ? null :
+                    "当前桌面未提供全屏状态。GNOME 可选用 FlyPin 附件，或在托盘中手动停用快捷键。");
                 return;
             }
             string? reason = host.GlobalF1.IsVisible ? null : "当前桌面请通过系统快捷键绑定命令。";

@@ -98,7 +98,7 @@ public partial class SaveWindow
 
     private void ToggleTrayShortcuts(bool pause)
     {
-        if (!GlobalF1.IsVisible) return;
+        if (!GlobalF1.IsVisible && !(pause && CanPausePortal)) return;
         var target = pause ? PauseFullscreen : GlobalF1;
         target.IsChecked = target.IsChecked != true;
         RefreshTrayShortcuts();
@@ -187,7 +187,7 @@ public partial class SaveWindow
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (!closed && !trayExitPending && !capturing &&
-                            (GlobalF1.IsVisible || waylandShortcutsReady && !fullscreen))
+                            (GlobalF1.IsVisible || waylandShortcutsReady && (!fullscreen || CanPausePortal)))
                             editTrayShortcut?.Invoke(fullscreen);
                         RefreshTrayShortcuts();
                     });
@@ -240,7 +240,7 @@ public partial class SaveWindow
         Add("退出 FlyPin", Close, exit: true);
         void RefreshKeys()
         {
-            conflict.Header = TrayShortcutConflict ?? "";
+            conflict.Header = TrayShortcutConflict ?? PortalGrantHint ?? "";
             conflict.IsVisible = !string.IsNullOrEmpty(conflict.Header);
             foreach (var (id, entry) in keys)
             {
@@ -256,7 +256,8 @@ public partial class SaveWindow
             disable.IsEnabled = pause.IsEnabled = retry.IsEnabled = GlobalF1.IsVisible;
             if (waylandShortcutsReady)
             {
-                disable.IsChecked = grantedKeys is not { Count: > 0 };
+                disable.IsChecked = !PortalKeysActive;
+                pause.IsEnabled = CanPausePortal;
                 disable.IsEnabled = !changingPortalKeys || bindingKeys != null;
                 retry.IsEnabled = !changingPortalKeys && bindingKeys == null;
             }

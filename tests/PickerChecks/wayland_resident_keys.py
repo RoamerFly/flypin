@@ -11,6 +11,7 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
     home=Path.home()
     assert name in ("resident-keys","resident-fresh","resident-rebind","resident-conflict") and os.environ["WAYLAND_DISPLAY"]=="flypin-test" and not os.getenv("DISPLAY")
     conflict=name=="resident-conflict"
+    pause=os.getenv("FLYPIN_GNOME_PAUSE")=="1" and name=="resident-fresh"
     rebind=name=="resident-rebind"
     fresh=name in ("resident-fresh","resident-rebind")
     assert home.parent==Path(os.environ["RUNNER_TEMP"]) and Path.cwd()==home/"FlyPin"
@@ -107,7 +108,8 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         settle(.7)
         assert origin.is_active() and disabled() and set(states())=={"-"}
         assert before.tobytes()==snap("fresh" if fresh else "legacy").crop((120,198,1470,902)).tobytes()
-        assert not menu()[2]["全屏时暂停快捷键"][1].get("enabled",True)
+        if not pause:
+            assert not menu()[2]["全屏时暂停快捷键"][1].get("enabled",True)
         if conflict:
             key("F1")
             wait((out/"owner-hits").exists,"foreign F1 before grant")
@@ -119,20 +121,28 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
         if conflict:
             settle(1)
             wait(origin.is_active,"previous owner after grant")
+            hint="系统已授权，1 个按键待验证。若无响应，请检查冲突后重新注册。"
             advertised=not disabled() and "截图    Press F1" in menu()[2]
             key("F1")
             settle(.6)
             assert (out/"owner-hits").read_text()=="2" and not events
             assert "member=Screenshot" not in log.read_text(errors="replace") and states()[-1]=="-"
-            note(("F1 retained by existing GNOME command, no FlyPin capture", "advertised",advertised,list(menu()[2])[:4]))
+            entries=menu()[2]
+            note(("F1 retained by existing GNOME command, no FlyPin capture", "advertised",advertised,list(entries)[:4]))
+            assert advertised and hint in entries and not entries[hint][1].get("enabled",True),list(entries)[:5]
+            assert entries["重新注册快捷键"][1].get("enabled",True)
             (out/"release-f1").touch()
             wait((out/"released").exists,"release conflicting owner")
             click("重新注册快捷键")
             settle(4)
             if disabled() and allow(): settle(1)
+            assert hint in menu()[2],"pending grant was not reset on retry"
         wait(lambda:not disabled(),"system grant",7)
         assert "截图    Press F1" in menu()[2]
         assert "member=BindShortcuts" in log.read_text(errors="replace")
+        if pause:
+            from wayland_pause import exercise
+            return exercise(app,origin,events,menu,click,states,key,wait,settle,snap,log,data,disabled,note,allow)
         settle(.6)
         wait(origin.is_active,"foreground after grant")
         if not rebind:
@@ -153,6 +163,8 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             if not origin.is_active() or states()[-1]!="-": key("Escape")
             settle(.8)
             wait(lambda:states()[-1]=="-" and origin.is_active(),"capture finished",5)
+            if conflict:
+                assert hint not in menu()[2] and "截图    Press F1" in menu()[2],"grant not confirmed after activation"
             click(label)
             wait(disabled,"tray release")
             settle(1)
@@ -167,7 +179,7 @@ def run(name,out,origin,registrations,events,call,key,wait,settle,snap):
             if conflict:
                 assert (out/"owner-hits").read_text()=="2"
                 note("exclusive F1 recovered after releasing owner and retrying, exactly one capture")
-                assert not advertised,"GNOME reported F1 even while reserved by another command"
+                assert hint not in menu()[2] and "截图    Press F1" not in menu()[2],"disabled session retained grant"
             assert any("picker" in s for s in states()),"no actual selection surface"
             assert not (data/"wayland-shortcuts-on-start").exists()
             if fresh:

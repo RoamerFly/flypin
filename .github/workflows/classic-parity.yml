@@ -1103,6 +1103,12 @@ jobs:
           retention-days: 7
   resident-keys:
     if: contains(github.event.head_commit.message, '[resident-keys]')
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [resident-conflict, resident-fresh]
+    env:
+      FLYPIN_GNOME_PAUSE: ${{ matrix.scenario == 'resident-fresh' && '1' || '0' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 12
     steps:
@@ -1126,7 +1132,7 @@ jobs:
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets" >compile.log 2>&1 || { echo "::error title=GNOME compile::$(tail -n 7 compile.log | tr '\n' ' ')"; exit 1; }
           echo "::notice title=GNOME build::compiled"
           export FLYPIN_FOCUS_COMPOSITOR=gnome
-          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" resident-conflict
+          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" "${{ matrix.scenario }}"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

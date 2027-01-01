@@ -107,7 +107,7 @@ public partial class SaveWindow
                 OpenPins = Read("打开图片", () => OpenAsPins.Read(Data), false),
                 Updates = Read("检查更新", StartupEnabled, true),
                 Global = host.waylandShortcutsReady ? host.PortalKeysActive : host.GlobalF1.IsChecked == true,
-                Pause = !host.waylandShortcutsReady && host.PauseFullscreen.IsChecked == true,
+                Pause = host.PauseFullscreen.IsChecked == true,
                 ToolbarOnRelease = RegionReleasePreference.ShowToolbar(),
                 OcrCopy = Read("识字复制", () => OcrCopyPreference.Read(Data), false),
                 Theme = DesktopTheme.Index, Look = DesktopTheme.Appearance,
@@ -251,11 +251,9 @@ public partial class SaveWindow
                     (!QuestionModel.Presets.Any(p => p.Endpoint == next.VisionAddress) || next.VisionKey.Length > 0)
                     ? ChatConnection.Create(next.VisionAddress, next.Model, next.VisionKey) : null;
             original = next.Copy();
-            if (host.GlobalF1.IsVisible)
-            {
-                if (old.Pause != next.Pause) host.PauseFullscreen.IsChecked = next.Pause;
-                if (old.Global != next.Global) host.GlobalF1.IsChecked = next.Global;
-            }
+            if ((host.GlobalF1.IsVisible || host.CanPausePortal) && old.Pause != next.Pause)
+                host.PauseFullscreen.IsChecked = next.Pause;
+            if (host.GlobalF1.IsVisible && old.Global != next.Global) host.GlobalF1.IsChecked = next.Global;
             DesktopTheme.Appearance = next.Look;
             if (host.workbench && old.Look.EditorSky != next.Look.EditorSky)
                 host.workbenchSky.InvalidateVisual();

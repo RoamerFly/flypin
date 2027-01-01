@@ -16,7 +16,8 @@ def profile(host, out, resident=False):
     extensions = home/"data/gnome-shell/extensions"
     extensions.mkdir(parents=True)
     adapter = Path(__file__).resolve().parents[2]/"prototypes/Save/wayland/pin-above@flypin"
-    if not resident:
+    attach = not resident or host.get("FLYPIN_GNOME_PAUSE")=="1"
+    if attach:
         shutil.copytree(adapter,extensions/adapter.name)
     if host.get("FLYPIN_CHECK_PASSIVE")=="1":
         # Only the test copy logs these booleans. No window contents or keys.
@@ -38,7 +39,7 @@ def profile(host, out, resident=False):
     shutil.copyfile(Path(__file__).with_name("gnome_capture_observer.js"),observer/"extension.js")
     schemas = home/"schemas"
     shutil.copytree("/usr/share/glib-2.0/schemas",schemas)
-    enabled = ["capture-observer@flypin"] if resident else [adapter.name,"capture-observer@flypin"]
+    enabled = ["capture-observer@flypin"] if not attach else [adapter.name,"capture-observer@flypin"]
     (schemas/"99_flypin.gschema.override").write_text(f"""[org.gnome.shell]
 enabled-extensions={enabled}
 disable-user-extensions=false
