@@ -54,6 +54,10 @@ public partial class SaveWindow
         }
         string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
         bool cameraAuth=Env("FLYPIN_MAC_CAMERA_AUTH")=="1";
+        bool macPrompt=Env("FLYPIN_MAC_PROMPT_INTERRUPT")=="1";
+        if (macPrompt && (!mac || operation!="capture-retake" || cameraAuth ||
+            Env("FLYPIN_MAC_MULTI_ROUTE")!="encoderchange" || Env("FLYPIN_MAC_QUICK_LOSS")=="1"))
+            throw new IOException("Expected private Mac encoder timer for the live prompt");
         if (cameraAuth)
         {
             string cameraPath=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Camera");
@@ -201,7 +205,7 @@ public partial class SaveWindow
                 return await running.WaitAsync(token);
             }
             await Live("start");
-            if (interrupt)
+            if (interrupt || macPrompt)
             {
                 var session=Sessions().Single();
                 string[] Clips()=>Directory.GetFiles(session,"clip-*.mkv").Order().ToArray();
@@ -254,6 +258,44 @@ public partial class SaveWindow
                     Check(Notice()==null && bytes.SequenceEqual(File.ReadAllBytes(movie)) &&
                         File.GetLastWriteTimeUtc(movie)==stamp,"F09-15 no second write after confirmation");
                     return result;
+                }
+                if (macPrompt)
+                {
+                    // The staged FFmpeg child arms its own one-shot timer before
+                    // exec. Never enumerate or signal the host's processes.
+                    var active=Originals().Single();
+                    var armed=Path.Combine(Root,"armed-"+Path.GetFileName(active));
+                    Check(File.Exists(armed) && Clips().Length==0,"F09-15 live encoder armed on the initial take");
+                    var originalBar=Bar();
+                    Press(ButtonFor("重录")!);
+                    Window? Prompt()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="重新录制");
+                    await Wait(()=>Prompt()?.ClientSize.Width>0,"live retake question");
+                    Check(Prompt()!.Owner==originalBar && Status().StartsWith("录制中") &&
+                        Originals().Single()==active && Clips().Length==0 &&
+                        Prompt()!.GetVisualDescendants().OfType<Button>().Any(b=>b.IsDefault && Equals(b.Content,"是")),
+                        "F09-15 unanswered live prompt before encoder exit");
+                    await Wait(()=>Prompt()==null && ButtonFor("继续")!=null && ButtonFor(stop)!=null &&
+                        Status()=="编码器中断 · 重连后点继续，也可停止并剪辑","automatic prompt cancellation and repair");
+                    var repaired=Clips().Single();
+                    Check(Bar()==originalBar && Sessions().Single()==session && Originals().Single()==active &&
+                        new FileInfo(active).Length>0 && !File.Exists(movie) &&
+                        Directory.GetFiles(Root,"armed-*.part.mkv").Single()==armed,
+                        "F09-11 old take automatically retained, no replacement encoder");
+                    int frames=await Decode(repaired,42);
+                    Check(frames>=6 && frames==int.Parse(Path.GetFileNameWithoutExtension(repaired).Split('-')[2]),
+                        "F09-15 recovered frames "+frames);
+                    var retained=Originals().Concat(Clips()).Select(p=>(p,time:File.GetLastWriteTimeUtc(p),
+                        data:File.ReadAllBytes(p))).ToArray();
+                    Press(ButtonFor(stop)!);
+                    await Wait(()=>app.Windows.OfType<VideoExportDialog>().Any(w=>w.IsVisible),"edit retained original");
+                    var editor=app.Windows.OfType<VideoExportDialog>().Single(w=>w.IsVisible);
+                    await editor.ClipReady(token);
+                    Check(retained.All(v=>File.GetLastWriteTimeUtc(v.p)==v.time &&
+                        File.ReadAllBytes(v.p).SequenceEqual(v.data)),"F09-15 pending and recovered MKV unchanged at edit");
+                    await editor.Export(movie).WaitAsync(token);
+                    Check(editor.LastExport==movie && await Decode(movie,42)==frames,
+                        "F09-15 all retained frames exported after prompt interruption");
+                    return await running.WaitAsync(token);
                 }
                 async Task<int> Interrupted(int index,int id)
                 {

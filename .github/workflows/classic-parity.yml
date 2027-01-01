@@ -3124,6 +3124,7 @@ jobs:
             contains(github.event.head_commit.message, '[mic-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[compact-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-missing-mic"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[history-bound]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"history-bound","wayland":"history-bound"}]' ||
+            contains(github.event.head_commit.message, '[modal-encoder]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-commit]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[small-pip]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-options"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-options"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-options","wayland":"device-options"}]' ||
             contains(github.event.head_commit.message, '[mac-side]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-bar-narrow","audio_mode":"side-drag"}]' ||
@@ -3326,6 +3327,13 @@ jobs:
           # Check the actual execution architecture before accepting UI results.
           [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          if [[ "${{ contains(github.event.head_commit.message, '[modal-encoder]') }}" == true ]]; then
+            export FLYPIN_MAC_PROMPT_INTERRUPT=1 FLYPIN_MAC_MULTI_ROUTE=encoderchange
+            bin="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/bin"
+            test -x "$bin/ffmpeg" && test ! -e "$bin/ffmpeg-original" || exit 1
+            mv "$bin/ffmpeg" "$bin/ffmpeg-original"
+            install -m755 tests/PickerChecks/mac_encoder_timer.py "$bin/ffmpeg"
+          fi
           if [[ "${{ contains(github.event.head_commit.message, '[camera-open-mac]') }}" == true ]]; then
             export FLYPIN_MAC_CAMERA_AUTH=1
             camera="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/recorder/FlyPin.Camera"

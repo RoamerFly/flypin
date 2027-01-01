@@ -16,7 +16,11 @@ assert base == workspace / "artifacts/checks/bin/FlyPin.Save/release/env/bin"
 assert binary.is_file() and not binary.is_symlink()
 if "ffv1" in sys.argv and target.match("pending-*.part.mkv"):
     assert os.environ.get("FLYPIN_MAC_MULTI_ROUTE") == "encoderchange"
-    root = workspace / "artifacts/parity" / rid / "capture-mac-bar-narrow"
+    case = "capture-mac-bar-narrow"
+    if os.getenv("FLYPIN_MAC_PROMPT_INTERRUPT") == "1":
+        assert os.getenv("FLYPIN_CHECK_INCREMENT") == "capture-retake"
+        case = "capture-retake"
+    root = workspace / "artifacts/parity" / rid / case
     assert target.parent.parent.resolve() == (root if os.getenv("FLYPIN_MAC_QUICK_LOSS") == "1" else root / "env/temp")
     assert target.parent.name.startswith(".FlyPin-") and not target.parent.is_symlink()
     (root / ("armed-" + target.name)).touch(exist_ok=False)
