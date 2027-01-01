@@ -13,10 +13,11 @@ import time
 
 
 AUTO=("auto-up","auto-down","auto-right")
+EDGES=("edge-top","edge-bottom","edge-left","edge-right")
 
 
 def launch(binary,cases):
-    assert cases and len(set(cases))==len(cases) and set(cases)<={"inside","outside",*AUTO}
+    assert cases and len(set(cases))==len(cases) and set(cases)<={"inside","outside",*AUTO,*EDGES}
     failed=[]
     for mode in cases:
         out=Path.cwd()/"artifacts/parity/x11"/("scroll-pointer-"+mode)
@@ -27,7 +28,7 @@ def launch(binary,cases):
             data=app/"env/data"
             data.mkdir(parents=True)
             (data/"long-capture.json").write_text(json.dumps(dict(LongHorizontal=mode=="auto-right",
-                LongTrimReverse=mode not in AUTO,LongIncludeCursor=mode not in AUTO,LongShortcuts=True)))
+                LongTrimReverse=mode not in AUTO,LongIncludeCursor=mode not in (*AUTO,*EDGES),LongShortcuts=True)))
             env=dict(os.environ,HOME=temp,XDG_RUNTIME_DIR=temp,XDG_CONFIG_HOME=temp+"/config",
                      XDG_CACHE_HOME=temp+"/cache",XDG_DATA_HOME=temp+"/data",GDK_BACKEND="x11",
                      XDG_SESSION_TYPE="x11",FLYPIN_XVFB="1",NO_AT_BRIDGE="1",LANG="C.UTF-8")
@@ -35,8 +36,12 @@ def launch(binary,cases):
                 env.pop(key,None)
             if mode in AUTO:
                 env["FLYPIN_X11_AUTO"]="1"
+            screen="1600x1000x24"
+            if mode in EDGES:
+                screen="2048x768x24 -noreset"
+                env["FLYPIN_X11_EDGES"]="1"
             try:
-                sp.run(["dbus-run-session","--","xvfb-run","-a","-s","-screen 0 1600x1000x24 -dpi 96 -nolisten tcp",
+                sp.run(["dbus-run-session","--","xvfb-run","-a","-s",f"-screen 0 {screen} -dpi 96 -nolisten tcp",
                         sys.executable,"-Bu",Path(__file__).resolve(),"--seat",mode,out],
                        env=env,cwd=app,check=True,timeout=65)
             except (sp.CalledProcessError,sp.TimeoutExpired):
@@ -389,7 +394,7 @@ if __name__=="__main__":
         launch(Path(sys.argv[1]).resolve(strict=True),sys.argv[2:])
     else:
         mode,out=sys.argv[2],Path(sys.argv[3])
-        assert mode in ("inside","outside",*AUTO) and "xvfb-run." in os.environ["XAUTHORITY"]
+        assert mode in ("inside","outside",*AUTO,*EDGES) and "xvfb-run." in os.environ["XAUTHORITY"]
         assert Path.home().parent==Path(os.environ["RUNNER_TEMP"]) and Path.home().name.startswith("flypin-xpointer-")
         assert not os.getenv("WAYLAND_DISPLAY") and Path.cwd()==Path.home()/"FlyPin"
         with (out/"openbox.log").open("wb") as log:
@@ -401,7 +406,11 @@ if __name__=="__main__":
                 time.sleep(.1)
             else:
                 raise RuntimeError("No Openbox")
-            check(mode,out)
+            if mode in EDGES:
+                from x11_scroll_edges import check_edges
+                check_edges(mode,out,tray)
+            else:
+                check(mode,out)
         except Exception as error:
             lines=Path("scroll-state.txt")
             tail=lines.read_text().splitlines()[-6:] if lines.is_file() else []

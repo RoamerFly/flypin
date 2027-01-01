@@ -44,6 +44,21 @@ public partial class SaveWindow
                 {
                     var label=Center(size);
                     var button=Center(copy);
+                    if (Environment.GetEnvironmentVariable("FLYPIN_X11_EDGES")=="1")
+                    {
+                        static string Box(Window w)
+                        {
+                            var origin=w.PointToScreen(default);
+                            var extent=PixelSize.FromSize(w.ClientSize,w.RenderScaling);
+                            return $"{origin.X} {origin.Y} {extent.Width} {extent.Height}";
+                        }
+                        var grip=Center(controls.OfType<TextBlock>().Single(t=>t.Text=="⠿"));
+                        var preview=app.Windows.FirstOrDefault(w=>w.IsVisible && w.Title=="长图预览");
+                        var panels=preview==null ? "none" : Box(preview);
+                        Note($"edge {size.Text?.Replace(" ","")} {grip.X} {grip.Y} {button.X} {button.Y} "+
+                            $"{Box(bar)} {panels}");
+                        return true;
+                    }
                     if (Environment.GetEnvironmentVariable("FLYPIN_X11_AUTO")=="1")
                     {
                         var toggle=controls.OfType<CheckBox>().Single(b=>b.Name=="auto");
