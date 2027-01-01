@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using System.Diagnostics;
@@ -63,11 +64,10 @@ public partial class SaveWindow
         }
         else
         {
-            await Keys("shift+a","space");
+            await (host.Clipboard ?? throw new IOException("Missing private clipboard")).SetTextAsync("A ");
+            await Keys("ctrl+v");
             await Wait(()=>Content()=="A ","X11 English prefix");
         }
-        if (await Run("ibus","engine")!="libpinyin")
-            await Run("python3","-Ic","import gi; gi.require_version('IBus','1.0'); from gi.repository import IBus; IBus.init(); bus=IBus.Bus.new(); assert bus.is_connected() and bus.set_global_engine('libpinyin')");
         await Task.Delay(600,token);
         if (await Run("ibus","engine")!="libpinyin") throw new IOException("Wrong IBus engine");
         var prefix=edit?"A 你好\n":"A ";

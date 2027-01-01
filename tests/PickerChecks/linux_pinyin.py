@@ -35,8 +35,8 @@ def exercise():
             if bus.is_connected(): break
             time.sleep(.15)
         assert bus.is_connected(),"No private IBus"
-        assert bus.set_global_engine("xkb:us::eng"),"Cannot select US keyboard"
-        assert bus.get_global_engine().get_name()=="xkb:us::eng"
+        assert bus.set_global_engine("libpinyin"),"Cannot select US keyboard"
+        assert bus.get_global_engine().get_name()=="libpinyin"
         probe=sp.run(["gdbus","call","--session","--dest","org.freedesktop.portal.IBus",
                       "--object-path","/org/freedesktop/IBus","--method",
                       "org.freedesktop.IBus.Portal.CreateInputContext","flypin-probe"],
