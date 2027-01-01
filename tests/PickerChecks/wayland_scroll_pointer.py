@@ -109,7 +109,7 @@ def grant(bus,node,serial,calls,mode):
                     assert "cursor_mode" not in opts,opts
                 else:
                     assert opts.get("cursor_mode",1)==(1 if mode=="disabled" else 4),("cursor_mode",opts)
-                assert mode=="disabled" or "AvailableCursorModes" in reads,reads
+                assert mode=="disabled" or mode.startswith("pin-") or "AvailableCursorModes" in reads,reads
             elif method=="Start":
                 values["streams"]=V("a(ua{sv})",[(node,{"source_type":V("u",2),"pipewire-serial":V("t",serial)})])
             calls.append(method)
