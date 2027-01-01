@@ -4,7 +4,7 @@ using Avalonia;
 namespace FlyPin.Desktop;
 
 // A private XCB connection keeps BadWindow local to this scroll session.
-// SendEvent targets one client only and never moves the pointer or the focus.
+// SendEvent targets one client only. A start click can park the pointer on that client.
 internal sealed class X11ScrollWheel : IScrollWheel
 {
     private const string Lib = "libxcb.so.1";
@@ -59,6 +59,20 @@ internal sealed class X11ScrollWheel : IScrollWheel
     private readonly Hit[] original;
     private readonly int recipient;
     private nint connection;
+
+    [DllImport(Lib)] private static extern uint xcb_warp_pointer_checked(nint connection,
+        uint source, uint dest, short left, short top, ushort width, ushort height, short x, short y);
+
+    // GTK drops directed scroll events when the pointer is on another toplevel.
+    // Have X check the start-button rectangle atomically. A user who has
+    // already moved away keeps control of the pointer.
+    internal void LeaveStartButton(PixelRect button)
+    {
+        if (button.X is < 0 or > short.MaxValue || button.Y is < 0 or > short.MaxValue ||
+            button.Width is <= 0 or > ushort.MaxValue || button.Height is <= 0 or > ushort.MaxValue) return;
+        Check(xcb_warp_pointer_checked(connection,root,root,(short)button.X,(short)button.Y,
+            (ushort)button.Width,(ushort)button.Height,x,y));
+    }
 
     internal X11ScrollWheel(PixelPoint center)
     {

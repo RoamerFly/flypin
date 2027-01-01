@@ -150,6 +150,8 @@ internal static class ScrollToolbar
         {
             string label = auto.IsChecked == true ? "停止自动滚动" : "开始自动滚动";
             if (settings.LongShortcuts) label += "（A）";
+            if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && auto.IsChecked != true)
+                label += "。点击后指针移到选区中心";
             ToolTip.SetTip(auto, !auto.IsEnabled ? "在设置 → 截图 → 长截图允许共享窗口滚动，需桌面授权。"
                 : label + "。"+ (cast != null ? "把指针移到共享选区中心并滚动。移回控制栏可停止。"
                 : horizontal ? "向右滚动选区中心的窗口。" : "滚动选区中心的窗口，沿用上一次手动滚动方向。"));
@@ -262,7 +264,16 @@ internal static class ScrollToolbar
             UpdateAutoTip();
             if (auto.IsChecked == true && auto.IsEnabled && !capture.IsCancellationRequested && !previewRequested)
             {
-                driver = new ScrollDriver(area, desktop, region, cast, horizontal, direction, capture.Token,virtualWheel?.Invoke());
+                PixelRect? startButton=null;
+                if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && cast==null &&
+                    virtualWheel==null && auto.IsPointerOver && bar.IsVisible)
+                {
+                    var origin=auto.PointToScreen(default);
+                    var end=auto.PointToScreen(new Point(auto.Bounds.Width,auto.Bounds.Height));
+                    startButton=new PixelRect(origin.X,origin.Y,end.X-origin.X,end.Y-origin.Y);
+                }
+                driver = new ScrollDriver(area, desktop, region, cast, horizontal, direction, capture.Token,virtualWheel?.Invoke())
+                    { X11StartButton=startButton };
                 take = false;
                 next.IsEnabled = false;
                 Message(horizontal ? "正在向右滚动" :

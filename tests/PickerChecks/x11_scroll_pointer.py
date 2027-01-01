@@ -337,24 +337,13 @@ def check_auto(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,stat
     ax,ay=map(int,state().split()[2:4])
     assert not (x<=ax<x+480 and y<=ay<y+240)
     xd("mousemove",ax,ay,"sleep",".12","click",1)
-    # A click leaves the physical pointer on FlyPin. GTK 3 may discard
-    # directed events while the pointer is over a different toplevel.
-    # Collect that case separately before moving to a non-central point.
-    wait(lambda:len(raw)>=2 or len(wheels)>before,"X11 ButtonPress/Release at GTK")
-    missed=0
-    pointer_expected=(ax,ay)
-    if len(wheels)==before:
-        wait(lambda:"画面连续未变，已停止自动滚动。" in state(),"off-window endpoint")
-        assert len(wheels)==before and len(raw)==6,(wheels,raw)
-        missed=3
-        print(f"::notice title=X11 {mode} pointer on bar::3 delivered pairs {raw[:2]}, GTK 0, {state()}")
-        # Keep the active toolbar for its A shortcut. Only the test user
-        # moves the pointer. The product must neither warp nor take focus.
-        xd("mousemove",*point)
-        settle(.23)
-        xd("key","a")
-        pointer_expected=point
     wait(lambda:len(wheels)>before,"first directed wheel")
+    pointer=dict(row.split("=",1) for row in xd("getmouselocation","--shell").splitlines())
+    assert (int(pointer["X"]),int(pointer["Y"]))==center,pointer
+    # Move within the same document after the first wheel. Later steps must
+    # stay centered without moving the physical pointer a second time.
+    pointer_expected=point
+    xd("mousemove",*point)
     assert int(xd("getactivewindow"))!=peer and not other.is_active()
     # The first XCB step has already locked the scroll target. Change keyboard
     # focus without moving or covering it before the next step is issued.
@@ -365,7 +354,7 @@ def check_auto(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,stat
     settle(.82)
     auto=wheels[before:]
     assert auto==[(button,pos,*center,True,i>0) for i,pos in enumerate(positions)],auto
-    assert raw==[(kind,button,*center,raw[0][-1]) for _ in range(missed+len(positions)) for kind in (4,5)],raw
+    assert raw==[(kind,button,*center,raw[0][-1]) for _ in range(len(positions)) for kind in (4,5)],raw
     assert not stray and other.is_active() and int(xd("getactivewindow"))==peer,(stray,state())
     pointer=dict(row.split("=",1) for row in xd("getmouselocation","--shell").splitlines())
     assert (int(pointer["X"]),int(pointer["Y"]))==pointer_expected,pointer
@@ -389,7 +378,7 @@ def check_auto(mode,out,document,x,y,wheels,other,peer,stray,xd,wait,settle,stat
     detail=(f"F06-07 X11 {mode} GTK manual {manual}, directed button {button} at {center} "
             f"positions {positions}, focus switched to {peer} after first step, no stray wheel, "
             f"three stationary reads, clipboard {actual.width}x{actual.height} exact, "
-            f"pointer {pointer_expected}, toolbar-only GTK drops {missed}")
+            f"pointer initially {center}, user move retained at {pointer_expected}")
     (out/"checks.txt").write_text(detail+"\nPASS\n")
     print(f"::notice title=X11 {mode}::{detail}")
 

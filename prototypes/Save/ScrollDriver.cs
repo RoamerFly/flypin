@@ -18,6 +18,7 @@ internal sealed class ScrollDriver : IDisposable
     private readonly int direction;
     private readonly CancellationTokenSource stop;
     private IScrollWheel? wheel;
+    internal PixelRect? X11StartButton { get; init; }
     private int steady;
     private bool sent;
     private bool disposed;
@@ -66,6 +67,11 @@ internal sealed class ScrollDriver : IDisposable
                 : OperatingSystem.IsMacOS() ? new MacScrollWheel(point)
                 : OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal ? new X11ScrollWheel(point)
                 : throw new IOException("当前桌面不支持主动滚动，请手动滚动。");
+            if (wheel is X11ScrollWheel x11 && X11StartButton is PixelRect button)
+            {
+                x11.LeaveStartButton(button);
+                await Task.Delay(80,token);
+            }
         }
         if (wheel is WindowsScrollWheel windows)
         {
