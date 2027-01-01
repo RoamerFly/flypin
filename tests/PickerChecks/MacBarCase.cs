@@ -123,7 +123,7 @@ public partial class SaveWindow
         HashSet<PixelRect>? recordingOverlays=null;
         void Sample(string phase)
         {
-            if (!full) return;
+            if (!full && !wholeSide) return;
             string state=MacPointer.MacBarCoverage(page,screen,out var system);
             if (phase=="before") baseline=system;
             else
@@ -296,7 +296,7 @@ public partial class SaveWindow
                 await Until(()=>State().StartsWith("录制中") && OwnsSource() &&
                     (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor("暂停")!=null),
                     "recording "+pass);
-                if (full)
+                if (full || wholeSide)
                 {
                     var elapsed=Stopwatch.StartNew();
                     foreach (int ms in new[]{0,190,620,1100})
@@ -367,12 +367,13 @@ public partial class SaveWindow
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
                 if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
             }
-            catch (IOException error) when (full && error.Message.Contains("contamination frame"))
+            catch (IOException error) when ((full || wholeSide) && error.Message.Contains("contamination frame"))
             {
                 // Keep the original all-pixel assertion. Diagnose the whole
                 // video separately so a failing edge pixel cannot hide a bar.
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                try { await DescribeMacBarError(movie,pixels,scale,bars,recordingOverlays ?? [],timeline,stops,limit.Token); }
+                try { await DescribeMacBarError(movie,pixels,scale,bars,
+                    (recordingOverlays ?? []).Select(r=>new PixelRect(r.X-screen.X,r.Y-screen.Y,r.Width,r.Height)).ToHashSet(),timeline,stops,limit.Token); }
                 catch (Exception cause) { Console.WriteLine("::warning title=Mac F09-09 analysis::"+cause.Message); }
                 throw;
             }
@@ -462,6 +463,12 @@ public partial class SaveWindow
             var mismatch=new PixelRect(minX,minY,maxX-minX+1,maxY-minY+1);
             var matched=system.Select(r=>new PixelRect(r.X*scale,r.Y*scale,r.Width*scale,r.Height*scale))
                 .Where(r=>r.Contains(mismatch)).ToArray();
+            if (bars.Count==0)
+            {
+                Console.WriteLine($"::notice title=Mac F09-09 second screen::frames={pre}+{post} ordered={!reversed} "+
+                    $"mismatch={mismatch} systemPixels={string.Join('/',matched)} fullRGB=FAIL");
+                return;
+            }
             bool clean=bars.Count>0 && barPeak<=12 && !reversed && pre>=5 && post>=5 &&
                 bars.All(r=>mismatch.Width<r.Width && mismatch.Height<r.Height && !r.Intersects(mismatch));
             Console.WriteLine($"::notice title=Mac F09-09 toolbar only::clean={clean} threshold=12 peak={barPeak} "+
