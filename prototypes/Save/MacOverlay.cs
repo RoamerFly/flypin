@@ -102,6 +102,18 @@ internal static partial class MacPointer
         return behavior & SpaceMask;
     }
 
+    internal static nint? BeginPinResize(Window host)
+    {
+        var window = NativeWindow(host);
+        if (window == 0) return null;
+        var behavior = Send(window, sel_registerName("collectionBehavior"));
+        // Keep the drag in the active Space. A pin joined to all Spaces
+        // can be rebased to the new display origin as its backing changes.
+        if ((behavior & JoinAll) == 0) return null;
+        SetWindowInteger(window, sel_registerName("setCollectionBehavior:"), (behavior & ~JoinAll) | MoveToActive);
+        return behavior & SpaceMask;
+    }
+
     internal static void RestoreSpaces(Window host, nint original)
     {
         var window = NativeWindow(host);
