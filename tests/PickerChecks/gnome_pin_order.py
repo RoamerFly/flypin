@@ -26,6 +26,8 @@ if real:
             home=Path(temp)
             (home/"run").mkdir(mode=0o700)
             (home/"Pictures").mkdir()
+            (home/".config").mkdir()
+            (home/".config/user-dirs.dirs").write_text('XDG_PICTURES_DIR="$HOME/Pictures"\n')
             private=dict(env,HOME=temp,XDG_RUNTIME_DIR=str(home/"run"),XDG_CONFIG_HOME=str(home/".config"),
                          XDG_DATA_HOME=str(home/".local/share"),XDG_CACHE_HOME=str(home/".cache"),
                          WAYLAND_DISPLAY="flypin-check",XDG_SESSION_TYPE="wayland",XDG_CURRENT_DESKTOP="GNOME",
@@ -221,6 +223,11 @@ enable-animations=false
 [org.gnome.desktop.screensaver]
 lock-enabled=false
 """)
+    if real:
+        # Shell waits for the screenshot transition while it writes the file.
+        # Keep the standard animated close on this private desktop.
+        config=schema/"99_flypin.gschema.override"
+        config.write_text(config.read_text().replace("enable-animations=false","enable-animations=true"))
     if case=="ime":
         with (schema/"99_flypin.gschema.override").open("a") as settings:
             settings.write("""[org.gnome.desktop.input-sources]
