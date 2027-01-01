@@ -70,7 +70,7 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
             wait(lambda:log.read_text().count(f"mode={index} frame=")>=4,f"renegotiated {index}",7)
         finally:
             print(f"::notice title=F09-15 PipeWire mode {index}::"+' / '.join(log.read_text().splitlines()[-4:]))
-        assert serial()==identity and active_links(node)==1 and cast[-1]=="OpenPipeWireRemote",cast
+        assert serial()==identity and (quick or active_links(node)==1 and cast[-1]=="OpenPipeWireRemote"),cast
 
     def press(bar,key):
         fields,=lines("button "+key+" ")

@@ -428,6 +428,7 @@ internal static class RecordingToolbar
             resized = true;
             if (busy) return;
             if (recording) { Handle(false); return; }
+            if (fastPath != null && clock.SealedCount > 0) { Handle(true); return; }
             if (!CanWaitForSize()) { Failed("共享画面尺寸已改变，请重新选择录制区域。"); return; }
             if (compact && !bar.IsVisible)
             {
@@ -1094,6 +1095,7 @@ internal static class RecordingToolbar
                     catch (InvalidOperationException) { /* Keep the confirmed encoder notice. */ }
                 }
                 string message = ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
+                    : resized ? "共享画面尺寸已改变。已保存仍可读取的画面和声音。"
                     : layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"
                     : "录制设备或编码器中断。已保存仍可读取的画面和声音。";
                 try { await owner.ShowClassicMessage(bar,"快速 MP4",message); }
@@ -1126,7 +1128,7 @@ internal static class RecordingToolbar
                 bool interrupted = recording && lossPending && fastPath != null;
                 if (recording) await Pause();
                 else if (!done) { status.Text = "准备录制…"; await Start(); }
-                interrupted |= !recording && (encoderLost || layoutInterrupted || ShareEnded() && clock.SealedCount > 0) && fastPath != null;
+                interrupted |= !recording && (encoderLost || layoutInterrupted || (resized || ShareEnded()) && clock.SealedCount > 0) && fastPath != null;
                 if (!done && !interrupted) return;
                 if (child == null && !pausedForInput) { completed.TrySetResult(null); return; }
                 await FinishAndReport(interrupted);

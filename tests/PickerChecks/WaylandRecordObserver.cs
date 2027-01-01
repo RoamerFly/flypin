@@ -241,7 +241,9 @@ internal sealed partial class RegionPicker
                 else
                 {
                     var expectedNotice=Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_QUICK")=="1"
-                        ? "录制设备或编码器中断。已保存仍可读取的画面和声音。"
+                        ? Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+                            ? "共享画面尺寸已改变。已保存仍可读取的画面和声音。"
+                            : "录制设备或编码器中断。已保存仍可读取的画面和声音。"
                         : "共享已结束。已保存仍可读取的画面和声音。";
                     if (!HasText(expectedNotice))
                         throw new IOException("Missing quick export notice");
