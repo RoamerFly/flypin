@@ -57,7 +57,7 @@ internal sealed class WindowRecording : IAsyncDisposable
         catch { listener.Dispose(); stop.Dispose(); directory.Delete(true); throw; }
     }
 
-    private void Copy(SKBitmap frame, byte[] output)
+    private void Copy(SKBitmap frame, byte[] output, bool normalizeAlpha=false)
     {
         if (frame.Width != size.Width || frame.Height != size.Height ||
             frame.ColorType != SKColorType.Bgra8888 || crop.X < 0 || crop.Y < 0 ||
@@ -65,8 +65,12 @@ internal sealed class WindowRecording : IAsyncDisposable
             throw new SizeChanged();
         int length = crop.Width * 4;
         lock (pixels)
+        {
             for (int i = 0; i < crop.Height; i++)
                 Marshal.Copy(frame.GetPixels() + (crop.Y + i) * frame.RowBytes + crop.X * 4, output, i * length, length);
+            if (normalizeAlpha)
+                for (int i=3;i<output.Length;i+=4) output[i]=255;
+        }
     }
 
     // Read only the approved crop. The portal still has a single consumer.
@@ -148,7 +152,7 @@ internal sealed class WindowRecording : IAsyncDisposable
                         frozen = true;
                         resized();
                     }
-                    else if (frame != null) Copy(frame, pixels);
+                    else if (frame != null) Copy(frame, pixels, normalizeAlpha:monitor!=null);
                 }
                 if (!frozen && monitor==null) next ??= cast.Read(false, pending.Token);
                 try { await stream.WriteAsync(pixels, cancel); }

@@ -41,6 +41,14 @@ internal sealed class WaylandOutputClock : Application
         base.OnFrameworkInitializationCompleted();
     }
 
+    private static bool Opaque(SkiaSharp.SKBitmap bitmap)
+    {
+        var pixels=bitmap.GetPixelSpan();
+        for (int i=3;i<pixels.Length;i+=4)
+            if (pixels[i]!=255) return false;
+        return true;
+    }
+
     private static async Task Run()
     {
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(113));
@@ -67,6 +75,9 @@ internal sealed class WaylandOutputClock : Application
             }
             await Task.Delay(50,cancel);
         }
+        using var preview=feed.Preview();
+        if (preview.Width!=320 || preview.Height!=128 ||
+            !Opaque(preview)) throw new IOException("Invalid recorded crop alpha");
         if (fault.Task.IsCompleted) throw new IOException(await fault.Task);
         if (cast.Revoked.IsCancellationRequested) throw new IOException("Unexpected revocation");
     }

@@ -115,7 +115,9 @@ internal sealed class PortalMonitor : IDisposable
                 var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
                 if (!bitmap.InstallPixels(info, pixels, info.RowBytes, (addr, _) => api.Free(addr)))
                     throw new IOException(windowStream ? "无法读取共享窗口画面。" : "无法读取共享显示器画面。");
-                return DesktopCapture.MakeOpaque(bitmap);
+                // Only the recording socket polls. It normalizes BGRx padding
+                // after cropping so small regions never scan a full 4K desktop.
+                return poll ? bitmap : DesktopCapture.MakeOpaque(bitmap);
             }
             catch { bitmap.Dispose(); throw; }
         } while (first && timer.Elapsed.TotalSeconds < 3);
