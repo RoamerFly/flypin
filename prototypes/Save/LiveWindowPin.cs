@@ -12,11 +12,21 @@ internal sealed partial class PinWindow
     private readonly MenuItem stopLive=new() { Header="转为图片贴图",IsVisible=false,InputGesture=new KeyGesture(Key.F) };
     private readonly MenuItem focusSource=new() { Header="切回源窗口",IsVisible=false };
     private DesktopCapture.WinSource? sourceWindow;
+    private MacPointer.LiveSource? macSource;
     private CancellationTokenSource? live;
     private TaskCompletionSource? freezeFrame;
 
     private void FocusSource()
     {
+        if (macSource is { } mac && live is { } session)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () => {
+                if (exiting || live!=session || macSource!=mac) return;
+                if (!await MacPointer.SelectionFocus.ReturnToLive(mac) && !exiting && live==session)
+                    report("无法切回源窗口，请手动切换到原窗口。");
+            });
+            return;
+        }
         if (sourceWindow is not { } target || live==null) return;
         // Let the menu close before requesting foreground activation.
         Avalonia.Threading.Dispatcher.UIThread.Post(() => {
@@ -42,6 +52,7 @@ internal sealed partial class PinWindow
         live=null;
         freezeFrame=null;
         sourceWindow=null;
+        macSource=null;
         focusSource.IsVisible=false;
         stopLive.IsVisible=false;
         UpdateMenu();
@@ -86,7 +97,8 @@ internal sealed partial class PinWindow
         sourceWindow=(cast as LocalWindowCast)?.Source;
         var freeze=freezeFrame=sourceWindow==null ? null :
             new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        focusSource.IsVisible=sourceWindow!=null;
+        macSource=(cast as LocalWindowCast)?.MacSource;
+        focusSource.IsVisible=sourceWindow!=null || macSource!=null;
         stopLive.IsVisible=true;
         Title+=" · 实时";
         keep.Header="定格并在重启后保留";

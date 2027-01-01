@@ -48,6 +48,22 @@ internal static partial class MacPointer
         private static nint ApplicationHandle() => Send(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
         private static uint FrontWindow(int pid) => VisibleWindows().FirstOrDefault(row => row.Value.Pid == pid).Key;
 
+        [DllImport(Obj, EntryPoint = "objc_msgSend")]
+        private static extern nint RunningApp(nint cls,nint selector,int pid);
+
+        internal static async Task<bool> ReturnToLive(LiveSource target)
+        {
+            if (!target.IsOnlyVisibleWindow()) return false;
+            var app=RunningApp(objc_getClass("NSRunningApplication"),
+                sel_registerName("runningApplicationWithProcessIdentifier:"),target.Pid);
+            if (app==0 || Pid(app)!=target.Pid || Flag(app,sel_registerName("isTerminated"))!=0 ||
+                Flag(app,sel_registerName("isHidden"))!=0 || Activate(app,sel_registerName("activateWithOptions:"),0)==0)
+                return false;
+            // Only observe the result. Never steal focus back on a later timer.
+            for (int i=0;i<10 && Pid(Front())!=target.Pid;i++) await Task.Delay(40);
+            return Pid(Front())==target.Pid && target.IsOnlyVisibleWindow();
+        }
+
         internal static SelectionFocus? Remember(QuestionWindow? question = null)
         {
             var app = Front();

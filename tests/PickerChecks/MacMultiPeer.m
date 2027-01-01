@@ -17,7 +17,7 @@
 static NSWindow *target, *cover, *backdrop;
 static NSRect initial, moved;
 static NSInteger number;
-static BOOL retakeChange;
+static BOOL retakeChange, liveFocus;
 
 static NSWindow *make(NSRect frame, BOOL decorated) {
     NSWindowStyleMask style = decorated ? NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable :
@@ -31,7 +31,7 @@ static NSWindow *make(NSRect frame, BOOL decorated) {
     [window setFrame:frame display:NO];
     if (decorated) {
         window.contentView = [MultiSwatch new];
-        if ([NSProcessInfo.processInfo.environment[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"live"])
+        if (liveFocus || [NSProcessInfo.processInfo.environment[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"live"])
             window.title = @"FlyPin Live Source";
     }
     [window orderFrontRegardless];
@@ -44,6 +44,15 @@ static void change(NSString *command) {
         backdrop = make(initial,NO);
         target = make(initial,YES);
         number = target.windowNumber;
+        if (liveFocus) [target makeKeyAndOrderFront:nil];
+    } else if (liveFocus && [command isEqual:@"single"]) {
+        [backdrop close];
+        backdrop=nil;
+    } else if (liveFocus && [command isEqual:@"focus"]) {
+        printf("focus %d %ld %ld\n",NSApp.isActive,(long)NSApp.keyWindow.windowNumber,
+               (long)NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
+        fflush(stdout);
+        return;
     } else if (retakeChange && ([command isEqual:@"main"] || [command isEqual:@"return"])) {
         [target setFrame:[command isEqual:@"main"] ? moved : initial display:YES animate:NO];
         [target orderFrontRegardless];
@@ -87,16 +96,17 @@ static void change(NSString *command) {
 int main(void) {
     @autoreleasepool {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
+        liveFocus=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"livefocus"];
         retakeChange=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakechange"] ||
                      [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"retakereturn"];
         if (geteuid()==0 || ![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             ![env[@"FLYPIN_NATIVE_PORTRAIT"] isEqual:@"1"] ||
-            !(retakeChange || [@[@"live",@"retake"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""]) ||
+            !(liveFocus || retakeChange || [@[@"live",@"retake"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""]) ||
             ![[env[@"HOME"] lastPathComponent] hasPrefix:@"flypin-multi-"] ||
             ![env[@"HOME"] isEqual:NSFileManager.defaultManager.currentDirectoryPath]) return 2;
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp setActivationPolicy:liveFocus ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
         if (NSScreen.screens.count!=2) return 3;
         NSScreen *portrait = nil;
         for (NSScreen *screen in NSScreen.screens)

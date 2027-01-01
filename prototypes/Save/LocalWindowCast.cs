@@ -24,6 +24,7 @@ internal sealed class LocalWindowCast : ILiveWindow
     private readonly byte[] header=new byte[8];
     private readonly LiveFrameBuffer frames=new();
     internal DesktopCapture.WinSource? Source { get; private set; }
+    internal MacPointer.LiveSource? MacSource { get; private set; }
     internal PixelRect? Selection { get; set; }
     public CancellationToken Revoked=>ended.Token;
 
@@ -60,7 +61,7 @@ internal sealed class LocalWindowCast : ILiveWindow
         var instructions=new StackPanel { Spacing=4 };
         instructions.Children.Add(new TextBlock { Text=review ? "框选跟随区域，按比例适应窗口缩放。关闭跟随窗口即可停止共享。" : "选择窗口后框选区域。按 F 定格并停止共享。",
             TextWrapping=Avalonia.Media.TextWrapping.Wrap });
-        if (!review && OperatingSystem.IsWindows())
+        if (!review && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
             instructions.Children.Add(new TextBlock { Text="浏览器停帧时，右键贴图选择「切回源窗口」。最小化会停止共享。",
                 TextWrapping=Avalonia.Media.TextWrapping.Wrap,FontSize=13 });
         grid.Children.Add(instructions);
@@ -142,7 +143,7 @@ internal sealed class LocalWindowCast : ILiveWindow
         {
             string request=Selection is { } r
                 ? FormattableString.Invariant($"area {r.X} {r.Y} {r.Width} {r.Height}") : "frame";
-            bool withSource=!reviewFrames && OperatingSystem.IsWindows() && first && Selection==null;
+            bool withSource=!reviewFrames && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && first && Selection==null;
             await worker.StandardInput.WriteLineAsync(reviewFrames ? "review-frame" : withSource ? "frame-source" : request);
             var stream=worker.StandardOutput.BaseStream;
             await stream.ReadExactlyAsync(header,deadline.Token);
@@ -150,7 +151,14 @@ internal sealed class LocalWindowCast : ILiveWindow
             DesktopCapture.CheckImageSize(width,height);
             int length=checked(width*height*4);
             if (!await frames.ReadChanged(stream,width,height,first,deadline.Token)) return null;
-            if (withSource)
+            if (withSource && OperatingSystem.IsMacOS())
+            {
+                var identity=new byte[24];
+                await stream.ReadExactlyAsync(identity,deadline.Token);
+                MacSource=new MacPointer.LiveSource(BitConverter.ToUInt32(identity),BitConverter.ToInt32(identity,4),
+                    BitConverter.ToDouble(identity,8),BitConverter.ToDouble(identity,16));
+            }
+            else if (withSource)
             {
                 var identity=new byte[16];
                 await stream.ReadExactlyAsync(identity,deadline.Token);

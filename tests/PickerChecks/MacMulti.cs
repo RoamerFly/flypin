@@ -26,7 +26,7 @@ internal sealed class MacMulti : Application
             !CGPreflightPostEventAccess()) return 2;
         if (args is ["--live-window-worker"])
         {
-            if (Env("FLYPIN_MAC_MULTI_ROUTE")!="live" || !Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
+            if (Env("FLYPIN_MAC_MULTI_ROUTE") is not ("live" or "livefocus") || !Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
             File.WriteAllText("reader.pid",Environment.ProcessId.ToString());
             return MacPointer.RunMacWindowWorker();
         }
@@ -59,7 +59,7 @@ internal sealed class MacMulti : Application
                     await host.VerifyRetakeChange(stop.Token);
                 else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE") is "pinchange" or "pinreturn")
                     await host.VerifyPinChange(stop.Token);
-                else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="live")
+                else if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE") is "live" or "livefocus")
                     await host.VerifyMacMultiLive(stop.Token);
                 else await host.VerifyMacMulti(app, stop.Token);
                 app.Shutdown();

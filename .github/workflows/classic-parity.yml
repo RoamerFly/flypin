@@ -309,8 +309,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-15, rid: osx-arm64, route: live }
-          - { runner: macos-15-intel, rid: osx-x64, route: live }
+          - { runner: macos-15, rid: osx-arm64, route: livefocus }
+          - { runner: macos-15-intel, rid: osx-x64, route: livefocus }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -924,11 +924,11 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends at-spi2-core libatk-bridge2.0-0t64 openbox xdotool xauth x11-utils x11-xserver-utils xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk scrot
-          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11Review.targets"
-          export FLYPIN_RETAKE_F2=1 FLYPIN_DUAL_OUTPUT="$PWD/artifacts/parity/dual"
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends at-spi2-core libatk-bridge2.0-0t64 libxcomposite1 libxmu6 openbox xdotool xauth x11-utils x11-xserver-utils xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk scrot
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11Live.targets"
+          export FLYPIN_DUAL_OUTPUT="$PWD/artifacts/parity/dual"
           mkdir -p "$FLYPIN_DUAL_OUTPUT"
-          script="$PWD/tests/PickerChecks/x11_review.py"
+          script="$PWD/tests/PickerChecks/x11_live.py"
           export HOME="$(mktemp -d "$RUNNER_TEMP/dual.XXXXXX")" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 FLYPIN_XVFB=1
           export XDG_RUNTIME_DIR="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
           cp -r artifacts/dual/bin/FlyPin.Save/release "$HOME/FlyPin"

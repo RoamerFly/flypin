@@ -141,6 +141,21 @@ internal static partial class MacPointer
         CGPreflightScreenCaptureAccess()!=0 && VisibleWindows().TryGetValue(source.Id,out var current) &&
         current==(source.Pid,source.Width,source.Height);
 
+    internal readonly record struct LiveSource(uint Id,int Pid,double Width,double Height)
+    {
+        // NSRunningApplication activates a process, not a specific window.
+        // Without an unambiguous owner, a sibling could receive the user's input.
+        internal bool IsOnlyVisibleWindow()
+        {
+            if (!OperatingSystem.IsMacOS() || Pid<=0 || Pid==Environment.ProcessId || CGPreflightScreenCaptureAccess()==0)
+                return false;
+            var windows=VisibleWindows();
+            int owner=Pid;
+            return windows.TryGetValue(Id,out var current) && current==(Pid,Width,Height)
+                && windows.Values.Count(w=>w.Pid==owner)==1;
+        }
+    }
+
     internal static int RunMacWindowWorker()
     {
         if (!OperatingSystem.IsMacOSVersionAtLeast(14) || CGPreflightScreenCaptureAccess()==0) return 5;
@@ -190,7 +205,7 @@ internal static partial class MacPointer
                     SetNumber(settings,sel_registerName("setWidth:"),size.Width);
                     SetNumber(settings,sel_registerName("setHeight:"),size.Height);
                 }
-                if (!DesktopCapture.ReadArea(review ? "frame" : request,size.Width,size.Height,out int x,out int y,out int width,out int height))
+                if (!DesktopCapture.ReadArea(review || request=="frame-source" ? "frame" : request,size.Width,size.Height,out int x,out int y,out int width,out int height))
                     return 3;
                 nint framePool=objc_autoreleasePoolPush(),image=0,ctx=0;
                 GCHandle handle=default;
@@ -220,6 +235,13 @@ internal static partial class MacPointer
                 output.Write(width);
                 output.Write(height);
                 output.Write(buffer);
+                if (request=="frame-source")
+                {
+                    output.Write(selected.Id);
+                    output.Write(selected.Pid);
+                    output.Write(selected.Width);
+                    output.Write(selected.Height);
+                }
                 output.Flush();
             }
             return 0;

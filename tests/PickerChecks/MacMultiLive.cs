@@ -18,7 +18,8 @@ public partial class SaveWindow
         static MenuItem Item(ContextMenu menu,string label) =>
             menu.Items.OfType<MenuItem>().Single(x=>x.Header as string==label);
 
-        foreach (string route in new[]{"freeze","menu","minimize","replace"})
+        bool focusOnly=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="livefocus";
+        foreach (string route in focusOnly ? new[]{"focus"} : new[]{"freeze","menu","minimize","replace"})
         {
             using var peer=Process.Start(new ProcessStartInfo(Path.Combine(Directory.GetCurrentDirectory(),"mac-peer")) {
                 UseShellExecute=false, RedirectStandardInput=true, RedirectStandardOutput=true
@@ -118,6 +119,42 @@ public partial class SaveWindow
                     }
                     return pixels;
                 }
+                if (focusOnly)
+                {
+                    var more=Item(popup,"更多操作");
+                    var focus=more.Items.OfType<MenuItem>().Single(x=>x.Header as string=="切回源窗口");
+                    async Task InvokeFocus()
+                    {
+                        pin.Activate();
+                        await Wait(()=>pin.IsActive,"inactive pin");
+                        popup.Open((Border)pin.Content!);
+                        try
+                        {
+                            await Wait(()=>more.IsEffectivelyVisible && more.Bounds.Width>0,"more menu");
+                            more.IsSubMenuOpen=true;
+                            await Wait(()=>focus.IsEffectivelyVisible && focus.IsEffectivelyEnabled && focus.Bounds.Width>0,"focus menu");
+                            focus.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        }
+                        finally { if (popup.IsOpen) popup.Close(); }
+                    }
+                    async Task<string> State()
+                    {
+                        await peer.StandardInput.WriteLineAsync("focus");
+                        return await peer.StandardOutput.ReadLineAsync(token) ?? "peer closed";
+                    }
+                    await InvokeFocus();
+                    await Wait(()=>Message.Text=="无法切回源窗口，请手动切换到原窗口。","ambiguous source not rejected");
+                    var before=await State();
+                    Require(before.StartsWith("focus 0 ") && before.EndsWith($" {Environment.ProcessId}"),"wrong focus "+before);
+                    await Change("move");
+                    await Change("single");
+                    await InvokeFocus();
+                    await Task.Delay(650,token);
+                    var after=await State();
+                    Require(after==$"focus 1 {original} {peer.Id}" && !reader.HasExited && pin.IsLive,"failed focus "+after);
+                    Console.WriteLine($"MULTI F04-34 FOCUS PASS blocked sibling {before}, activated source {after}, live reader={reader.Id}");
+                    continue;
+                }
                 Check(false);
                 await Change("move");
                 await Wait(()=>pin.LiveReplacements>0,"missing change on move");
@@ -163,6 +200,6 @@ public partial class SaveWindow
                 catch (TimeoutException) { if (!peer.HasExited) peer.Kill(); }
             }
         }
-        Console.WriteLine($"MULTI F04-34 PASS {side} AppKit + ScreenCaptureKit, covered source repaint, F, context menu, minimize and replacement");
+        if (!focusOnly) Console.WriteLine($"MULTI F04-34 PASS {side} AppKit + ScreenCaptureKit, covered source repaint, F, context menu, minimize and replacement");
     }
 }
