@@ -1327,7 +1327,9 @@ internal static class RecordingToolbar
             {
                 if (!recording || busy || child == null) throw new IOException("Pattern worker is not recording");
                 busy = true;
-                try { await Expect("ROUTE", microphone ? "test-mic-off" : "test-output-off"); }
+                var stopped = Environment.GetEnvironmentVariable("FLYPIN_TEST_STOPPED_STREAM") == "1";
+                var command = (microphone ? "test-mic-" : "test-output-") + (stopped ? "stopped" : "off");
+                try { await Expect("ROUTE", command); }
                 finally
                 {
                     busy = false;

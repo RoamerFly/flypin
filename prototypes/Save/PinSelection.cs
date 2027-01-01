@@ -158,15 +158,9 @@ internal sealed partial class PinWindow
                 origin.Y + (int)Math.Round(at.Y*scale));
         }
         DesktopCapture.X11GripPointer? pointer = null;
-        nint? previousSpaces = null;
         void EndGrip()
         {
             resizing = null;
-            if (previousSpaces is { } spaces)
-            {
-                previousSpaces = null;
-                if (IsVisible) MacPointer.RestoreSpaces(this, spaces);
-            }
             pointer?.Dispose();
             pointer = null;
         }
@@ -185,8 +179,6 @@ internal sealed partial class PinWindow
             int inset = InsetPixels(RenderScaling);
             int pixels = Math.Max(1,initial.Width - 2 * inset);
             EndGrip();
-            if (OperatingSystem.IsMacOS() && edge != default && MacPointer.IndependentSpaces)
-                previousSpaces = MacPointer.BeginPinResize(this);
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && e.Pointer.Type == PointerType.Mouse)
                 pointer = new DesktopCapture.X11GripPointer();
             var origin = OperatingSystem.IsMacOS() ? this.PointToScreen(default) : Position;
