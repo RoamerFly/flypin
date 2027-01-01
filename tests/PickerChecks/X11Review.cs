@@ -23,6 +23,94 @@ internal sealed partial class SnapTargets
     internal string ReviewTargets()=>string.Join(" / ",windows.Select(k=>$"{k.Key} {k.Value.Bounds} -> {boxes[k.Key].Rect}").Take(8));
 }
 
+internal sealed class X11NoteRetake : Application
+{
+    public override void Initialize()=>Styles.Add(new Avalonia.Themes.Fluent.FluentTheme());
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app) throw new IOException("Desktop required");
+        app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+        Dispatcher.UIThread.Post(async ()=>
+        {
+            try
+            {
+                DesktopTheme.Initialize(this);
+                var owner=new SaveWindow();
+                owner.ConfigureWorkbench();
+                app.MainWindow=owner;
+                await owner.CheckX11NoteRetake();
+                app.Shutdown();
+            }
+            catch(Exception e) { Console.Error.WriteLine(e); app.Shutdown(1); }
+        });
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+public partial class SaveWindow
+{
+    internal async Task CheckX11NoteRetake()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var token=deadline.Token;
+        async Task Wait(Func<bool> ready,string reason)
+        {
+            for(int i=0;i<130 && !ready();i++) await Task.Delay(40,token);
+            if (!ready()) throw new IOException(reason+" / "+Message.Text);
+        }
+        void Click(string name)
+        {
+            var button=workbenchCommands[name];
+            if (!button.IsEffectivelyVisible || !button.IsEffectivelyEnabled) throw new IOException("Inactive "+name);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        }
+        var right=DesktopCapture.ReviewScreens().Single(r=>r.X==1024);
+        var box=new PixelRect(196,211,190,80);
+        var scene=await SnapTargets.Read(right,right.Size,token,false);
+        var target=scene.LiveTarget(box.Position,box) ?? throw new IOException("GTK target absent");
+        if (target.Window.Process!=uint.Parse(File.ReadAllText("gtk-pid"))) throw new IOException("Unexpected target");
+        var anchor=new ReviewAnchor(right,right.Size,box,"x11") { ActiveWindow=target };
+        using var original=await DesktopCapture.Grab(new PixelRect(right.X+box.X,box.Y,box.Width,box.Height),false,token)
+            ?? throw new IOException("Missing baseline");
+        Show();
+        Position=new PixelPoint(10,36);
+        Activate();
+        await Wait(()=>IsVisible && Bounds.Width>300,"open workbench");
+        LoadSelection(original,null,[],null,anchor);
+        workbenchNote!.Text="副屏原始记录";
+        await pendingPreview.WaitAsync(token);
+        Click("保存为基准");
+        var path=LegacyReview.BaselinePath;
+        await Wait(()=>!savingBaseline && baselineStored && File.Exists(path),"store");
+        await baselineWrites.WaitAsync(token);
+        var previous=source;
+        var stamp=File.GetLastWriteTimeUtc(path);
+        var bytes=File.ReadAllBytes(path);
+        foreach(var (name,expected) in new[]{
+            ("cover","原选区被其他窗口遮挡，请移开遮挡后复拍。"),
+            ("resize","原窗口尺寸、缩放或身份已变化，请重新定位复拍。"),
+            ("minimize","未找到原窗口，请恢复原窗口后再试，或重新定位复拍。"),
+            ("remove","屏幕布局、缩放或截图来源已变化，请使用“重新定位复拍”。")})
+        {
+            File.WriteAllText("request",name);
+            await Wait(()=>File.Exists(name+".done"),name);
+            if(name=="remove") await Wait(()=>Screens.All.Count==1,"display list update");
+            Activate();
+            await Wait(()=>IsActive,"activate");
+            workbenchNote.Focus();
+            await Wait(()=>workbenchNote.IsKeyboardFocusWithin,"note before "+name);
+            Click("复拍原位置");
+            await Wait(()=>!savingBaseline && !capturing && IsVisible && IsActive &&
+                workbenchNote.IsKeyboardFocusWithin,"note after "+name);
+            if (Message.Text!="复拍失败。"+expected || !workbenchCommands["重新定位复拍"].IsEffectivelyEnabled ||
+                workbenchNote.Text!="副屏原始记录" || previous!=source || CurrentReviewAnchor()!=anchor ||
+                File.GetLastWriteTimeUtc(path)!=stamp || !File.ReadAllBytes(path).SequenceEqual(bytes))
+                throw new IOException(name+" changed baseline or hint / "+Message.Text);
+            Console.WriteLine($"::notice title=X11 workbench::{name} active note and original preserved / {Message.Text}");
+        }
+    }
+}
+
 internal static class X11Review
 {
     public static async Task<int> Main(string[] args)
@@ -33,6 +121,11 @@ internal static class X11Review
             Path.GetDirectoryName(home)!=env("RUNNER_TEMP") || env("XAUTHORITY")?.Contains("xvfb-run.")!=true ||
             Environment.CurrentDirectory!=Path.Combine(home,"FlyPin")) return 2;
         if(args is ["--snap-boxes"]) return DesktopCapture.RunSnapWorker();
+        if (env("FLYPIN_RETAKE_NOTES")=="1" && args.Length==0)
+        {
+            Portable.Data=Directory.CreateDirectory(Path.Combine(home,"FlyPin","env","data")).FullName;
+            return AppBuilder.Configure<X11NoteRetake>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+        }
         if (env("FLYPIN_RETAKE_MIXED")=="1")
         {
             if (args.Length!=0 || env("AVALONIA_SCREEN_SCALE_FACTORS")!="1.25;1.5") return 2;

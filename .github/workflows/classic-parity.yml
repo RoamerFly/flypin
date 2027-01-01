@@ -1931,7 +1931,7 @@ jobs:
           path: artifacts/parity/dual/
           retention-days: 7
   review-live:
-    if: contains(github.event.head_commit.message, '[review-live]') || contains(github.event.head_commit.message, '[review-mixed]')
+    if: contains(github.event.head_commit.message, '[review-live]') || contains(github.event.head_commit.message, '[review-mixed]') || contains(github.event.head_commit.message, '[review-notes]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -1949,6 +1949,10 @@ jobs:
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends at-spi2-core libatk-bridge2.0-0t64 libxcomposite1 libxmu6 openbox xdotool xauth x11-utils x11-xserver-utils xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk scrot
           target=X11Live
+          if [[ "${{ contains(github.event.head_commit.message, '[review-notes]') }}" == true ]]; then
+            export FLYPIN_RETAKE_NOTES=1
+            target=X11Review
+          fi
           if [[ "${{ contains(github.event.head_commit.message, '[review-mixed]') }}" == true ]]; then
             export FLYPIN_RETAKE_MIXED=1 AVALONIA_SCREEN_SCALE_FACTORS='1.25;1.5'
             target=X11Review
@@ -2429,6 +2433,9 @@ jobs:
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandAudioReconnect.targets"
           if [[ "${{ contains(github.event.head_commit.message, '[default-loss]') }}" == true ]]; then
             export FLYPIN_DEFAULT_STREAM_LOSS=1
+            if [[ "${{ contains(github.event.head_commit.message, '[default-monitor]') }}" == true ]]; then
+              export FLYPIN_DEFAULT_MONITOR=1
+            fi
             result=0
             for mode in loss quick-mix-loss; do
               if [[ "${{ contains(github.event.head_commit.message, '[only-quick]') }}" == true && "$mode" == loss ]]; then continue; fi

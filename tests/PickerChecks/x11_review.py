@@ -45,6 +45,8 @@ def main():
     win.show_all()
     settle(.75)
     xid=win.get_window().get_xid() if mixed else None
+    notes=os.getenv("FLYPIN_RETAKE_NOTES")=="1"
+    if notes: Path("gtk-pid").write_text(str(os.getpid()))
     if mixed: Path("gtk-window").write_text(f"{os.getpid()} {xid}")
     cover=window(1310,225)
     app=sp.Popen(["./FlyPin.Save"],stdout=sp.PIPE,stderr=sp.STDOUT,text=True)
@@ -79,7 +81,12 @@ def main():
                 win.deiconify()
                 win.present()
                 win.resize(480,300)
-            elif name=="remove": sp.run(["xrandr","--delmonitor","right"],check=True)
+            elif name=="remove":
+                if notes:
+                    win.deiconify()
+                    win.resize(480,300)
+                    settle(.4)
+                sp.run(["xrandr","--delmonitor","right"],check=True)
             else: raise ValueError(name)
             settle(.45)
             print(name,win.get_position(),win.get_size())
@@ -93,6 +100,7 @@ def main():
         if app.returncode:
             print("::error title=Retake failure::"+data.replace("\n"," / ")[:900])
             raise SystemExit(1)
+        if notes: assert data.count("active note and original preserved")==4,data
         if mixed:
             assert "X11 mixed retake PASS" in data and win.is_active(),data
     finally:
