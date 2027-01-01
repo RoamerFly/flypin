@@ -118,15 +118,25 @@ internal sealed partial class RegionPicker
     {
         if (anchor != null || moving != null || regionAction == null || ink?.Active == true) return;
         var monitor = MonitorBounds(area);
-        int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0) + (passive ? 16 : 0) + (depth > 0 ? 32 : 0);
+        bool showSnap = targets != null && depth == 0 && !Browsing && (!passive || passiveSnap);
+        int state = (recalled == null ? 0 : inkMode ? 1 : shape != null ? 2 : 3) + (Dark ? 4 : 0) + (CanStartMedia ? 8 : 0) + (passive ? 16 : 0) + (depth > 0 ? 32 : 0)
+            + (!showSnap ? 0 : targets!.VisualOnly ? 64 : 128);
         if (keyRows == null || state != hintState)
         {
             var rows = new List<(FormattedText Key,FormattedText Action)>();
             void Add(string key, string title) => rows.Add((Caption(key,InkAccent), Caption(title,InkForeground)));
+            void AddSnap()
+            {
+                if (showSnap) Add("F2",targets!.VisualOnly ? "切换图像内框和外框" : "切换元素吸附");
+            }
             if (passive)
             {
                 Add("全屏","键盘留在原窗口");
-                if (recalled == null) Add("左键","拖动框选或单击吸附");
+                if (recalled == null)
+                {
+                    Add("左键","拖动框选或单击吸附");
+                    AddSnap();
+                }
                 else Add("左键",inkMode ? "绘制标注" : "移动选区或点击工具栏");
                 Add("右键",inkMode ? "结束当前操作" : depth == 0 ? "取消截图" : "返回上一层");
             }
@@ -138,7 +148,7 @@ internal sealed partial class RegionPicker
                 {
                     Add("WASD","微移鼠标");
                     if (picked != null) Add("Tab","切换选区形状");
-                    if (targets != null) Add("F2","切换元素吸附");
+                    AddSnap();
                     if (history != null) Add("R / ⇧R","切换历史选区");
                     if (guides.GuideMode == 0) Add("Alt","显示辅助线");
                     Add("M","切换放大镜");

@@ -254,7 +254,7 @@ public partial class SaveWindow
                     Info($"{mod}+Z   撤销标注　{mod}+Y   重做　{mod}+Shift+Z   清空标注\nDelete   删除选中标注　Esc   取消选择或正在绘制的折线");
                     Info($"{mod}+P   打印　{mod}+Shift+P   打印预览 / 分页 PDF");
                     Group("截图选区");
-                    Info($"按住 Alt 显示辅助线，F2 临时切换控件或整窗吸附。\nShift+C 识字，{mod}+T 贴图，{mod}+P 打印。\nL 长截图，G 打开录屏选项。");
+                    Info($"按住 Alt 显示辅助线，{CaptureGuideSettings.SnapShortcut}。\nShift+C 识字，{mod}+T 贴图，{mod}+P 打印。\nL 长截图，G 打开录屏选项。");
                     break;
                 case "鼠标":
                     Group("截图选区");
@@ -383,7 +383,7 @@ public partial class SaveWindow
                 await host.ConfigureRegionToolbar(view, draft.Toolbar, next => draft.Toolbar = next);
                 Display(page);
             });
-            Switch("优先吸附到控件（F2 临时切换）", draft.Guides.CaptureDetectElements, b => draft.Guides = draft.Guides with { CaptureDetectElements = b });
+            Switch(CaptureGuideSettings.SnapPreference, draft.Guides.CaptureDetectElements, b => draft.Guides = draft.Guides with { CaptureDetectElements = b });
             Switch("截图默认包含鼠标指针", draft.Toolbar.IncludeCursor, b => draft.Toolbar = draft.Toolbar with { IncludeCursor = b });
             if (DesktopCapture.UsesPortal && PortalMonitor.SupportsStill)
             {

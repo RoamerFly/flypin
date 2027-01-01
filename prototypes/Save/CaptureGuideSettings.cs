@@ -21,6 +21,11 @@ internal sealed record CaptureGuideSettings(
     [property: JsonRequired] bool NestedCaptureCursor = true)
 {
     internal const string FileName = ProfilePreferences.GuideFile;
+    // A portal screenshot supplies pixels without native window identities.
+    internal static string SnapPreference => DesktopCapture.UsesPortal
+        ? "优先吸附图像内框（F2 临时切换）" : "优先吸附到控件（F2 临时切换）";
+    internal static string SnapShortcut => DesktopCapture.UsesPortal
+        ? "F2 在图像内框和外框之间切换" : "F2 临时切换控件或整窗吸附";
     internal static CaptureGuideSettings Defaults { get; } = new();
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -130,7 +135,7 @@ public partial class SaveWindow
             Grid.SetColumn(guides.Children[i], i % 2);
             Grid.SetRow(guides.Children[i], i / 2);
         }
-        var detect = new CheckBox { Content = "优先吸附到控件（F2 临时切换）" };
+        var detect = new CheckBox { Content = CaptureGuideSettings.SnapPreference };
         var nested = new CheckBox { Content = "多层截图保留十字光标" };
         var body = new ScrollViewer { Content = new StackPanel { Spacing = 10, Margin = new(0, 0, 12, 0),
             Children = { show, guides, new Separator(), detect, nested,
