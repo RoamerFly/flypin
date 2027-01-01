@@ -144,6 +144,12 @@ public partial class SaveWindow
             if (source != previous || closed || capturing) return;
             var anchor = samePlace ? CurrentReviewAnchor() ??
                 ReviewAnchor.Read(seed.Info,DesktopCapture.Displays(Screens,false).Areas) : null;
+            // Unlike History, the workbench has no “窗口复拍” command. Do not
+            // send the user to a relink action that cannot use this binding.
+            if (anchor is { NeedsWindow:true, ActiveWindow:null })
+                _ = RetakePlacement.Create(seed.Size,anchor);
+            if (anchor is { Backend:"window" })
+                throw new IOException("该记录来自窗口共享，请使用“重新定位复拍”重新选择区域。");
             var shot = new ReviewCapture(seed,anchor) {
                 Relocation = samePlace ? null : RetakePlacement.Create(seed.Size,CurrentReviewAnchor())
             };

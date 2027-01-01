@@ -99,8 +99,8 @@ public partial class SaveWindow
                 var bound=shared with { Backend="win",NeedsWindow=true,
                     SavedWindow=new(new(360,280),new(30,15),144) };
                 foreach (var (prior,hint) in new[] {
-                    (shared,"该记录来自窗口共享，请点“窗口复拍”重新选择窗口。"),
-                    (bound,"这条记录绑定了原窗口，重新打开后需重新定位复拍。")
+                    (shared,"该记录来自窗口共享，请使用“重新定位复拍”重新选择区域。"),
+                    (bound,"原窗口信息不可用，请重新截图设为基准。")
                 })
                 {
                     Portable.Data=Directory.CreateDirectory(Path.Combine(Root,prior.Backend,"env","data")).FullName;

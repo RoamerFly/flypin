@@ -19,8 +19,11 @@ def annotation(kind, value):
     print(f"::{kind} title=Finder {platform.machine()}::{text}", flush=True)
 
 
-def check_identity(bundle):
+def check_identity(bundle, rid):
     """Seal only the fresh disposable bundle, without identities or a timestamp service."""
+    from build_macos import check_runtime
+    from mac_signing import MAGICS, check_native
+
     def codesign(*args):
         return subprocess.run(["/usr/bin/codesign", *args, bundle], text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
@@ -28,10 +31,39 @@ def check_identity(bundle):
     verify = codesign("--verify", "--strict", "--verbose=2")
     annotation("notice", f"bundle before verify={verify.returncode} {verify.stdout[-300:]}")
     if verify.returncode:
+        binary = bundle / "Contents/MacOS"
+        resources = bundle / "Contents/Resources"
+        check_runtime(binary, "FlyPin.Save")
+        resources.mkdir()
+        native = 0
+        for item in sorted(binary.iterdir()):
+            if item.is_symlink():
+                raise RuntimeError(f"Unexpected staged link {item.name}")
+            if item.is_file():
+                with item.open("rb") as stream:
+                    macho = stream.read(4) in MAGICS
+                if macho:
+                    check_native(item, rid)
+                    if item.name == "FlyPin.Save":
+                        continue  # Sealed by the outer signature.
+                    if item.name != "createdump" and item.suffix != ".dylib":
+                        raise RuntimeError(f"Unexpected native file {item.name}")
+                    sign = subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
+                                           "--identifier", "app.flypin.desktop." + item.name, item],
+                                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+                    if sign.returncode:
+                        raise RuntimeError(f"ad-hoc {item.name} {sign.stdout[-600:]}")
+                    native += 1
+                    continue
+            # MacOS is a nested code location. Preserve .NET's lookup paths
+            # while sealing managed assemblies as resources, not Mach-O code.
+            item.rename(resources / item.name)
+            item.symlink_to(Path("../Resources") / item.name)
+        annotation("notice", f"RID={rid} signed native dependencies={native} managed resources={len(list(resources.iterdir()))}")
         sign = codesign("--force", "--sign", "-", "--timestamp=none")
         if sign.returncode:
             raise RuntimeError(f"temporary ad-hoc seal {sign.stdout[-900:]}")
-        verify = codesign("--verify", "--strict", "--verbose=2")
+        verify = codesign("--verify", "--deep", "--strict", "--all-architectures", "--verbose=2")
     identity = codesign("--display", "--verbose=3")
     summary = " ".join(line for line in identity.stdout.splitlines() if line.startswith(("Identifier=", "Signature=")))
     annotation("notice", f"bundle verify={verify.returncode} {summary}")
@@ -62,14 +94,18 @@ def main():
     if external or sys.argv[1:] == ["--build"]:
         output = ROOT / "artifacts/finder"
         target = Path(__file__).resolve().with_name("MacPinServiceCase.targets")
-        build = subprocess.run(["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "-c", "Release",
-                                "--artifacts-path", output, "-p:NuGetAudit=false",
-                                f"-p:CustomAfterMicrosoftCommonTargets={target}"], cwd=ROOT, text=True,
+        source = output / "bin/FlyPin.Save/release"
+        cmd = ["dotnet", "publish" if external else "build", "prototypes/Save/FlyPin.Save.csproj", "-c", "Release",
+               "--artifacts-path", output, "-p:NuGetAudit=false", f"-p:CustomAfterMicrosoftCommonTargets={target}"]
+        if external:
+            rid = {"x86_64": "osx-x64", "arm64": "osx-arm64"}[platform.machine()]
+            source = output / "publish/FlyPin.Save/release"
+            cmd.extend(["-r", rid, "--self-contained", "true", "-p:DebugType=None", "-p:DebugSymbols=false", "-o", source])
+        build = subprocess.run(cmd, cwd=ROOT, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(build.stdout)
         if build.returncode:
             raise RuntimeError(f"Build exit={build.returncode} {build.stdout[-1800:]}")
-        source = output / "bin/FlyPin.Save/release"
     else:
         source = Path(sys.argv[1]).resolve(strict=True)
     if source.name != "release" or source.parent.name != "FlyPin.Save" or "Contents" in source.parts:
@@ -93,7 +129,7 @@ def main():
             raise SystemExit("Invalid service declaration")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         if external:
-            check_identity(contents.parent)
+            check_identity(contents.parent, rid)
         before = {p.relative_to(contents): (p.stat().st_size, p.stat().st_mtime_ns)
                   for p in contents.rglob("*") if p.is_file()}
         env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory, RUNNER_TEMP=str(temp),
