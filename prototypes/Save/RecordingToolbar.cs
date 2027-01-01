@@ -176,7 +176,8 @@ internal static class RecordingToolbar
                 catch (IOException error) { queryProblem = error.Message; }
             }
             var dialog = new RecordingOptions(availability,region,folder,windowsPattern,fixture,canSample,
-                hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices);
+                hasAudio && !audioMissing,hasAudio && !audioMissing && !micMissing && issue?.Tool != "pacat",message,devices,
+                boardCues: DesktopCapture.UsesPortal && cast != null && !monitor);
             if (OperatingSystem.IsMacOS() && MacRecordingWorkspace.Narrow(owner,area) is { } work)
                 MacRecordingWorkspace.Fit(dialog,work);
             if (OperatingSystem.IsLinux() && !windowsPattern && !fixture && !RecordingHost.Fixture)
@@ -1167,7 +1168,8 @@ internal static class RecordingToolbar
                 // Never capture the overlay a second time on the live stream.
                 if (!completed.Task.IsCompleted) inline?.Suspend(layoutLost || ShareEnded() || monitorLayer!=null &&
                     (recording || resized || !monitorLayer.Matches(bar)));
-                if (recording && !layoutInterrupted && !ShareEnded() && showClicks && !completed.Task.IsCompleted) sampler.Start(showCommands ? actual : null);
+                if (cast == null && recording && !layoutInterrupted && !ShareEnded() && showClicks && !completed.Task.IsCompleted)
+                    sampler.Start(showCommands ? actual : null);
                 sound.IsEnabled = source >= 2 && child != null && !encoderLost;
                 if (ShareEnded() && !completed.Task.IsCompleted) StopForRevocation();
                 else if (resized && !completed.Task.IsCompleted)
@@ -1183,7 +1185,7 @@ internal static class RecordingToolbar
             try
             {
                 if (recording && !ink.CanDrawLive(bar)) { Handle(false, drawAfterPause: true); return; }
-                ink.Open(bar);
+                ink.Open(bar, showClicks && !ShareEnded() && !layoutInterrupted);
             }
             catch (Exception e)
             {

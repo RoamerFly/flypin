@@ -32,6 +32,7 @@ internal sealed class RecordingOptions : Window
     private readonly Func<Task<Dictionary<string,string>>> cameraDevices;
     private readonly ComboBox output = new() { Name="systemAudioDevice" };
     private readonly ComboBox input = new() { Name="microphoneDevice" };
+    private const string BoardHelp = "仅在实时标注画布内显示点击和常用快捷键。普通输入、暂停期间及其他窗口不显示，可手动插入预设快捷键。";
     private const string DefaultHint="同时勾选可混录两路声音，MP4 保留音轨。";
     private string normalHint;
     private readonly bool cameraAllowed;
@@ -78,7 +79,8 @@ internal sealed class RecordingOptions : Window
 
     internal RecordingOptions(RecordingAvailability availability, PixelRect region, string folder,
         bool pattern, bool fixture, bool canSample, bool canSystem, bool canMic, string? notice, RecordingAudioDevice[] devices,
-        Func<Task<RecordingAudioDevice[]>>? audioQuery = null, Func<Task<Dictionary<string,string>>>? cameraQuery = null)
+        Func<Task<RecordingAudioDevice[]>>? audioQuery = null, Func<Task<Dictionary<string,string>>>? cameraQuery = null,
+        bool boardCues = false)
     {
         this.availability = availability;
         audioDevices = audioQuery ?? (pattern || fixture || RecordingHost.Fixture ? () => Task.FromResult(devices) : RecordingAudioPicker.Query);
@@ -89,16 +91,21 @@ internal sealed class RecordingOptions : Window
         ClassicCaptureFields.Apply(this);
         system.IsEnabled = canSystem;
         mic.IsEnabled = canMic;
-        cues.IsEnabled = canSample;
+        cues.IsEnabled = canSample || boardCues;
         SupportsCommands = canSample && DesktopCapture.RecordingClicks.SupportsShortcuts();
         if (SupportsCommands) cues.Content = "显示点击和快捷键提示";
+        else if (boardCues)
+        {
+            cues.Content = "显示点击和快捷键提示（仅实时标注画布）";
+            AutomationProperties.SetHelpText(cues, BoardHelp);
+        }
         else if (!canSample && DesktopCapture.UsesPortal)
         {
             // Disabled controls cannot reliably show tooltips on Wayland.
             cues.Content = "共享时不自动显示输入提示，可在标注面板手动添加";
             AutomationProperties.SetHelpText(cues,"共享时不采集其他窗口的点击和按键。可手动添加左右键和预设快捷键提示。");
         }
-        ToolTip.SetTip(cues, SupportsCommands
+        ToolTip.SetTip(cues, boardCues ? BoardHelp : SupportsCommands
             ? "仅显示选区内点击，以及与选区相交的前台窗口中的常用快捷键和导航键。普通输入不显示，暂停时停用。"
             : canSample ? "仅显示选区内的点击。按键提示可在标注面板手动插入。"
             : "此录制源请在标注面板手动插入点击和按键提示。");

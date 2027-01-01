@@ -105,7 +105,7 @@ internal sealed class RecordingInkController : IDisposable
 
     internal bool CanDrawLive(Window bar) => WindowShare || Dock(bar) != null;
 
-    internal void Open(Window bar)
+    internal void Open(Window bar, bool showClicks = false)
     {
         if (closed || blocked) return;
         if (board?.IsVisible == true) { board.Activate(); return; }
@@ -133,6 +133,7 @@ internal sealed class RecordingInkController : IDisposable
             board.Position = slot.Point;
         }
         else board.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        board.SetBoardCues(live && WindowShare && showClicks);
         board.Show();
         board.Activate();
         RefreshReference();
@@ -151,6 +152,7 @@ internal sealed class RecordingInkController : IDisposable
     {
         refresh.Stop();
         revision++;
+        board?.SetBoardCues(false);
         board?.Hide();
     }
 
@@ -158,6 +160,7 @@ internal sealed class RecordingInkController : IDisposable
     {
         blocked = busy;
         if (busy) Hide();
+        else if (!recording) board?.SetBoardCues(false);
         live = recording;
     }
 

@@ -419,12 +419,12 @@ internal sealed partial class RegionPicker
             if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1")
             {
                 var cues=Field<CheckBox>("inputCues");
-                if (cues.IsChecked!=false || cues.IsEffectivelyEnabled || !cues.IsEffectivelyVisible ||
-                    dialog.SupportsCommands || dialog.Clicks || cues.Content as string!="共享时不自动显示输入提示，可在标注面板手动添加" ||
-                    AutomationProperties.GetHelpText(cues)?.Contains("预设快捷键")!=true)
-                    throw new IOException("Wayland manual-only option mismatch");
+                if (cues.IsChecked!=false || !cues.IsEffectivelyEnabled || !cues.IsEffectivelyVisible ||
+                    dialog.SupportsCommands || dialog.Clicks || cues.Content as string!="显示点击和快捷键提示（仅实时标注画布）" ||
+                    AutomationProperties.GetHelpText(cues)?.Contains("其他窗口不显示")!=true)
+                    throw new IOException("Wayland board-only option mismatch");
                 start.Click+=(_,_)=>Log($"cue automatic {dialog.Clicks}");
-                Log("cue option disabled");
+                Log("cue option board only");
             }
             cancel.Click += (_,_) => Log("options cancel clicked");
             start.Click += (_,_) => Log("options start clicked");

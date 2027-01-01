@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Input;
 using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
@@ -25,6 +26,25 @@ internal sealed class RecordingShortcutCues
         new("A",65,0), new("C",67,8), new("V",86,9), new("X",88,7),
         new("Z",90,6), new("Y",89,16), new("S",83,1), new("F",70,3)
     ];
+    // Translate only the fixed 1.0.1 commands. No KeySymbol or text input.
+    internal static string? BoardLabel(Key key, KeyModifiers mods)
+    {
+        if ((mods & KeyModifiers.Meta) != 0) return null;
+        bool control = (mods & KeyModifiers.Control) != 0, alt = (mods & KeyModifiers.Alt) != 0;
+        string? name = key switch
+        {
+            Key.A or Key.C or Key.V or Key.X or Key.Z or Key.Y or Key.S or Key.F when control && !alt => key.ToString(),
+            Key.Space when control || alt => "Space",
+            Key.Return => "Enter", Key.Escape => "Esc", Key.Back => "Backspace",
+            Key.PageUp => "Page Up", Key.PageDown => "Page Down",
+            Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.Delete
+                or >= Key.F1 and <= Key.F12 => key.ToString(),
+            _ => null
+        };
+        return name == null ? null : (control ? "Ctrl + " : "") +
+            ((mods & KeyModifiers.Shift) != 0 ? "Shift + " : "") + (alt ? "Alt + " : "") + name;
+    }
+
     private readonly HashSet<Command> held = [];
     private bool primed;
     internal void Reset()

@@ -1,4 +1,4 @@
-"""F09-14. Manual-only Wayland input cues, no global input hooks or text capture."""
+"""F09-14. Manual and drawing-board Wayland input cues, no global input hooks or text capture."""
 import os
 from pathlib import Path
 import shutil
@@ -23,7 +23,7 @@ def verify_movie(out,movie,transitions):
         matches=(np.abs(roi-color).max(axis=3)<80).sum(axis=(1,2))
         counts.append(int(matches.max()))
         measured[matches>75]|=marker
-    # The only foreground below y=120 is the manual Ctrl+C keycap.
+    # The only foreground below y=120 is the Ctrl+C keycap.
     roi=rgb[:,127:155,182:238,:]
     measured[(roi[:,:,:,1]<140).sum(axis=(1,2))>410]|=4
     for i,flag in enumerate((1,2,4)):
@@ -42,11 +42,13 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     # The regular controller supports both pause and explicit editor export.
     # Quick MP4 for a window stream intentionally has no pause button.
     chooser=save_portal(bus,root,movie,quick=False)
-    assert "cue option disabled" in observed()
-    click(cx-180,cy-94)  # The disabled setting must stay off.
+    assert "cue option board only" in observed()
+    automatic=os.getenv("FLYPIN_BOARD_CUES")=="1"
+    if automatic:
+        click(cx-180,cy-94)
     click(cx+143,cy)
     wait(lambda:"ink bar ready" in observed(),"active recording",20)
-    assert not chooser and "cue automatic False" in observed()
+    assert not chooser and f"cue automatic {automatic}" in observed()
     session,=Path("env/temp").glob(".FlyPin-*")
     def layers():
         return sorted(session.glob("ink-??????????.png"))
@@ -77,14 +79,32 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     if paused:
         insert_paused(out,cut,board,(left,top,right,bottom),layers,press,click,key,wait,settle,snap,observed)
     else:
+        if automatic:
+            # An arrow without a drag produces no ink. The click itself must
+            # still be rendered, with the physical button and scaled position.
+            press(board,"ink-arrow")
         for i,(action,x) in enumerate((("ink-left",68),("ink-right",334))):
-            press(board,action)
-            click(board[0]+round(left+(x+.5)*(right-left)/w),board[1]+round(top+76.5*(bottom-top)/h))
-            wait(lambda:len(layers())==3+2*i,"manual "+action)
+            if not automatic:
+                press(board,action)
+            px=board[0]+round(left+(x+.5)*(right-left)/w)
+            py=board[1]+round(top+76.5*(bottom-top)/h)
+            if automatic and i:
+                move(px,py)
+                settle(.15)
+                xd("mousedown",3,"sleep",".12","mouseup",3)
+            else:
+                click(px,py)
+            wait(lambda:len(layers())==3+2*i,"cue "+action)
             snap(action)
             settle(.67)
-        press(board,"ink-key")
-        wait(lambda:len(layers())==7,"preset inserted")
+        if automatic:
+            for k in ("c","p","space","ctrl+p"):
+                key(k)
+            assert len(layers())==5,"ordinary input or unlisted shortcut reached the film"
+            key("ctrl+c")
+        else:
+            press(board,"ink-key")
+        wait(lambda:len(layers())==7,"Ctrl+C inserted")
         settle(1.56)
         timeline=[]
         for i,path in enumerate(layers()):
@@ -100,7 +120,7 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
             else:
                 assert np.all(rgba[:119,:,3]==0) and (rgba[125:156,177:242,:3].min(axis=2)>180).sum()>13
         assert timeline[0]==0
-        print(f"::notice title=F09-14 manual::automatic off, fixed list, mint and gold rings and Ctrl+C on transparent layers {timeline}",flush=True)
+        print(f"::notice title=F09-14 cues::board automatic={automatic}, fixed list, mint and gold rings and Ctrl+C on transparent layers {timeline}",flush=True)
     press(board,"ink-")
     wait(lambda:"ink board hidden" in observed(),"board dismissed")
     if not paused:
@@ -147,5 +167,5 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     if paused:
         return verify_paused(out,movie,cut,second)
     n,counts=verify_movie(out,movie,timeline)
-    return (f"F09-14 manual only: real MP4 {n} frames, left/right 6+6 frames {counts} pixels, "
+    return (f"F09-14 board automatic={automatic}: real MP4 {n} frames, left/right 6+6 frames {counts} pixels, "
             "Ctrl+C 15 frames, GTK click no auto cue, pause/restart clean")
