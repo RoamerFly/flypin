@@ -359,6 +359,70 @@ jobs:
           name: classic-mac-corner-${{ matrix.rid }}
           path: artifacts/parity/${{ matrix.rid }}/
           retention-days: 7
+  intel-srgb:
+    if: contains(github.event.head_commit.message, '[intel-srgb]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{rid: osx-x64, runner: macos-26-intel}]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Compare raw screen frames against both solid backdrops without a recording bar
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RID: ${{ matrix.rid }}
+        run: |
+          here="$PWD/artifacts/checks/bin/FlyPin.Save/release"
+          dotnet publish prototypes/Recording/FlyPin.Recording.csproj -c Release -r "$RID" --self-contained false -p:NuGetAudit=false -o "$here/env/recorder"
+          FLYPIN_CORNER_SRGB=1 python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
+          python3 -I -B -u tests/PickerChecks/mac_corner_reference.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-mac-corner-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/
+          retention-days: 7
+  dual-screen:
+    if: contains(github.event.head_commit.message, '[dual-screen]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Private desktop dual-screen
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends openbox xdotool xauth x11-utils x11-xserver-utils xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk scrot
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/dual" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11ScrollPointer.targets"
+          script="$PWD/tests/PickerChecks/x11_multimonitor.py"
+          export HOME="$(mktemp -d "$RUNNER_TEMP/dual.XXXXXX")" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 FLYPIN_XVFB=1
+          export XDG_RUNTIME_DIR="$HOME" XDG_CONFIG_HOME="$HOME/config" XDG_DATA_HOME="$HOME/data"
+          cp -r artifacts/dual/bin/FlyPin.Save/release "$HOME/FlyPin"
+          cd "$HOME/FlyPin"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 2048x768x24 -dpi 96 -noreset -nolisten tcp' bash -ec 'openbox >/dev/null 2>&1 & sleep 1; /usr/bin/python3 -Bu "$1"' test "$script"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-dual-screen
+          path: artifacts/parity/dual/
+          retention-days: 7
   x11-pointer:
     if: contains(github.event.head_commit.message, '[x11-pointer]')
     runs-on: ubuntu-24.04
