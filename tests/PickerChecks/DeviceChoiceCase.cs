@@ -26,7 +26,7 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
-        if (list.Except(all).Any(s=>s is not ("removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
@@ -142,6 +142,51 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "audio-label":
+                    {
+                        using var mouse=new Pointer(419,PointerType.Mouse,true);
+                        foreach (var toggle in new[] { speaker,mic })
+                        {
+                            var label=Field<TextBlock>(toggle.Name+"Label");
+                            var root=label.GetPresentationSource()?.RootVisual ?? throw new IOException("Audio label not attached");
+                            Point At(double x)=>label.TranslatePoint(new Point(x,label.Bounds.Height/2),root)!.Value;
+                            var inside=At(label.Bounds.Width/2);
+                            var outside=At(label.Bounds.Width+5);
+                            int changes=0;
+                            toggle.IsCheckedChanged+=(_,_)=>changes++;
+                            void Down()
+                            {
+                                int before=changes;
+                                label.RaiseEvent(new PointerPressedEventArgs(label,mouse,root,inside,1,
+                                    new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
+                                Check(mouse.Captured==label && changes==before,"F09-07 "+toggle.Name+" label down unchanged");
+                            }
+                            void Up(Point at)=>label.RaiseEvent(new PointerReleasedEventArgs(label,mouse,root,at,3,
+                                new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
+                            Down();
+                            label.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent,label,mouse,root,outside,2,
+                                new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0));
+                            Up(outside);
+                            Check(mouse.Captured==null && changes==0 && options.Source==0,
+                                "F09-07 "+toggle.Name+" drag outside cancels");
+                            Down();
+                            mouse.Capture(null);
+                            Up(inside);
+                            Check(changes==0 && options.Source==0,"F09-07 "+toggle.Name+" lost capture cancels");
+                            Down();
+                            Up(inside);
+                            Check(changes==1 && options.Source==(toggle==speaker ? 1 : 2) &&
+                                output.IsEnabled==(toggle==speaker && !shared) && input.IsEnabled==(toggle==mic),
+                                "F09-07 "+toggle.Name+" release enables only selected source");
+                            Down();
+                            Up(inside);
+                            Check(changes==2 && options.Source==0 && !output.IsEnabled && !input.IsEnabled,
+                                "F09-07 "+toggle.Name+" second click switches off");
+                        }
+                        Click("cancel");
+                        if (await modal.WaitAsync(stop.Token)) throw new IOException("Audio label cancellation accepted");
+                        break;
+                    }
                     case "linux-camera-id":
                     {
                         ProfileTestDesktop.RequireProfileDesktop();

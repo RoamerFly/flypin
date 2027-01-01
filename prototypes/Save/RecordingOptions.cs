@@ -333,10 +333,27 @@ internal sealed class RecordingOptions : Window
     {
         var caption = new TextBlock { Text=label,Name=toggle.Name+"Label",Height=34,VerticalAlignment=VerticalAlignment.Top,
             Padding=new(0,8,0,0), Cursor=new Cursor(StandardCursorType.Hand) };
+        // A label click commits on release, like the 1.0.1 sound labels.
+        // Dragging off a label must not enable recording from that source.
+        IPointer? pressed = null;
         caption.PointerPressed += (_,e) =>
         {
-            if (!toggle.IsEnabled || !e.GetCurrentPoint(caption).Properties.IsLeftButtonPressed) return;
-            toggle.IsChecked=toggle.IsChecked!=true;
+            if (pressed!=null || !toggle.IsEffectivelyEnabled ||
+                e.GetCurrentPoint(caption).Properties.PointerUpdateKind!=PointerUpdateKind.LeftButtonPressed) return;
+            pressed=e.Pointer;
+            e.Pointer.Capture(caption);
+            e.Handled=true;
+        };
+        caption.PointerCaptureLost += (_,e) => { if (e.Pointer==pressed) pressed=null; };
+        caption.PointerReleased += (_,e) =>
+        {
+            if (pressed!=e.Pointer || e.InitialPressMouseButton!=MouseButton.Left) return;
+            pressed=null;
+            var point=e.GetPosition(caption);
+            e.Pointer.Capture(null);
+            if (toggle.IsEffectivelyEnabled && point.X>=0 && point.X<caption.Bounds.Width &&
+                point.Y>=0 && point.Y<caption.Bounds.Height)
+                toggle.IsChecked=toggle.IsChecked!=true;
             e.Handled=true;
         };
         AutomationProperties.SetName(toggle,label);

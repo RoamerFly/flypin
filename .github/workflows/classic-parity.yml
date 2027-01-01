@@ -3124,6 +3124,7 @@ jobs:
             contains(github.event.head_commit.message, '[mic-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[compact-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-missing-mic"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[history-bound]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"history-bound","wayland":"history-bound"}]' ||
+            contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[modal-encoder]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-commit]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[small-pip]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-options"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-options"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-options","wayland":"device-options"}]' ||
@@ -3152,7 +3153,7 @@ jobs:
         run: echo "FLYPIN_DEVICE_CASES=08-width,08-height,08-min,08-warning" >> "$GITHUB_ENV"
       - name: Check only a failed rescan after removal
         if: contains(github.event.head_commit.message, '[device-rescan]')
-        run: echo "FLYPIN_DEVICE_CHOICE=removed-scan-failed" >> "$GITHUB_ENV"
+        run: echo "FLYPIN_DEVICE_CHOICE=${{ contains(github.event.head_commit.message, '[audio-label]') && 'audio-label' || 'removed-scan-failed' }}" >> "$GITHUB_ENV"
       - name: Select only the Linux camera identity case
         if: contains(github.event.head_commit.message, '[camera-linux-id]')
         run: echo "FLYPIN_DEVICE_CHOICE=linux-camera-id" >> "$GITHUB_ENV"
