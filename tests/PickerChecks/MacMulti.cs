@@ -453,6 +453,8 @@ public partial class SaveWindow
                 var expected = new PixelRect((cross.X-area.X)*scale,(cross.Y-area.Y)*scale,160*scale,108*scale);
                 if (!both.Picker.MultiState.Combined || both.Picker.MultiState.Pixels!=frame) throw new IOException("No combined frame");
                 await Drag(both.Picker,cross,expected);
+                if (seamTest && (!both.Host.IsActive || !MacPointer.MultiTarget(both.Host)))
+                    throw new IOException("Secondary display drag stole picker focus");
                 var pixels=new SKColor[expected.Width*expected.Height];
                 bool painted=true;
                 if (primarySource!=null)
@@ -530,7 +532,8 @@ public partial class SaveWindow
                     app.Windows.Any(w=>w.IsVisible && (w.Title is "跨屏取景" or "选择截图区域"))))
                     throw new IOException("Enter left a picker, pin or editor open");
                 if (!painted) throw new IOException($"Enter copied {pixels.Length} source pixels but displayed seam overlay is incomplete");
-                if (mixed && primarySource!=null)
+                // Reverse runs isolate the secondary-to-primary gesture.
+                if (mixed && primarySource!=null && Environment.GetEnvironmentVariable("FLYPIN_SEAM_REVERSE")!="1")
                 {
                     // An ordinary crop confined to the low-density screen must
                     // retain native pixels while R remembers the desktop region.
