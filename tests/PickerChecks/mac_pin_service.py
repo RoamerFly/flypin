@@ -21,7 +21,6 @@ def annotation(kind, value):
 
 def check_identity(bundle, rid):
     """Seal only the fresh disposable bundle, without identities or a timestamp service."""
-    from build_macos import check_runtime
     from mac_signing import MAGICS, check_native
 
     def codesign(*args):
@@ -33,7 +32,14 @@ def check_identity(bundle, rid):
     if verify.returncode:
         binary = bundle / "Contents/MacOS"
         resources = bundle / "Contents/Resources"
-        check_runtime(binary, "FlyPin.Save")
+        # The apphost carries managed assemblies and their runtime config.
+        # A symlinked primary DLL would relocate AppContext.BaseDirectory
+        # and hostpolicy probing to Resources instead of Contents/MacOS.
+        check_native(binary / "FlyPin.Save", rid)
+        if list(binary.glob("*.dll")) or (binary / "FlyPin.Save.runtimeconfig.json").exists():
+            raise RuntimeError("Expected managed assemblies embedded in the test apphost")
+        for name in ("libcoreclr.dylib", "libHarfBuzzSharp.dylib", "libSkiaSharp.dylib", "libAvaloniaNative.dylib"):
+            check_native(binary / name, rid)
         resources.mkdir()
         native = 0
         for item in sorted(binary.iterdir()):
@@ -55,11 +61,9 @@ def check_identity(bundle, rid):
                         raise RuntimeError(f"ad-hoc {item.name} {sign.stdout[-600:]}")
                     native += 1
                     continue
-            # MacOS is a nested code location. Preserve .NET's lookup paths
-            # while sealing managed assemblies as resources, not Mach-O code.
+            # Only non-executable resources go outside the apphost directory.
             item.rename(resources / item.name)
-            item.symlink_to(Path("../Resources") / item.name)
-        annotation("notice", f"RID={rid} signed native dependencies={native} managed resources={len(list(resources.iterdir()))}")
+        annotation("notice", f"RID={rid} single-file apphost signed native dependencies={native} resources={len(list(resources.iterdir()))}")
         sign = codesign("--force", "--sign", "-", "--timestamp=none")
         if sign.returncode:
             raise RuntimeError(f"temporary ad-hoc seal {sign.stdout[-900:]}")
@@ -100,7 +104,9 @@ def main():
         if external:
             rid = {"x86_64": "osx-x64", "arm64": "osx-arm64"}[platform.machine()]
             source = output / "publish/FlyPin.Save/release"
-            cmd.extend(["-r", rid, "--self-contained", "true", "-p:DebugType=None", "-p:DebugSymbols=false", "-o", source])
+            cmd.extend(["-r", rid, "--self-contained", "true", "-p:PublishSingleFile=true",
+                        "-p:IncludeNativeLibrariesForSelfExtract=false", "-p:PublishTrimmed=false",
+                        "-p:DebugType=None", "-p:DebugSymbols=false", "-o", source])
         build = subprocess.run(cmd, cwd=ROOT, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(build.stdout)
