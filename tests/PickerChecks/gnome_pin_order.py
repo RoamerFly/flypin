@@ -32,6 +32,7 @@ def drive_nudge(client):
         time.sleep(.1)
     print("::notice title=GNOME nested display::"+tree[-730:].replace("\n"," / "))
     (stage,_,_),=large
+    assert '"gnome-shell"' in next(line for line in tree.splitlines() if line.strip().startswith(stage+" "))
     def xd(*args):
         sp.run(["xdotool",*args],check=True,timeout=3)
     xd("windowfocus",stage)
@@ -49,6 +50,7 @@ def drive_nudge(client):
     assert active and w>0 and h>0,frame()
     start=(x,y,w,h)
     print(f"::notice title=GNOME pin start::{start}")
+    assert start==(480,261,360,230),("selected image with 10 px glow",start)
     arrows=[("Right",1,0),("Down",0,1),("Left",-1,0),("Up",0,-1)]
     sequence=arrows+[("l",0,0)]+[(k,0,0) for k,_,_ in arrows]+[("l",0,0),arrows[0],arrows[2]]
     for i,(key,dx,dy) in enumerate(sequence):

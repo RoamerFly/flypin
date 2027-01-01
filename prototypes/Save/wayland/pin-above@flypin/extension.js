@@ -95,9 +95,17 @@ export default class PinAbove extends Extension {
     }
 
     NudgeAsync([id,dx,dy], invocation) {
+        this._movePin(id, dx, dy, invocation, false);
+    }
+
+    PlaceAsync([id,x,y], invocation) {
+        this._movePin(id, x, y, invocation, true);
+    }
+
+    _movePin(id, dx, dy, invocation, absolute) {
         const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
         const pin = global.display.focus_window;
-        if (!this._pins.has(pin) || !/^[a-f0-9]{12}$/.test(id) || Math.abs(dx)+Math.abs(dy) !== 1 ||
+        if (!this._pins.has(pin) || !/^[a-f0-9]{12}$/.test(id) || (!absolute && Math.abs(dx)+Math.abs(dy) !== 1) ||
             pin.get_client_type() !== Meta.WindowClientType.WAYLAND ||
             !pin.get_title()?.startsWith('FlyPin 贴图 · ' + id)) {
             finish(false);
@@ -113,8 +121,15 @@ export default class PinAbove extends Extension {
                     if (pid > 0 && this._pinBus && this._pins.has(pin) && global.display.focus_window === pin &&
                         pin.get_pid() === pid && pin.get_title()?.startsWith('FlyPin 贴图 · ' + id)) {
                         const rect = pin.get_frame_rect();
-                        pin.move_frame(false, rect.x+dx, rect.y+dy);
-                        moved = true;
+                        const x = absolute ? dx : rect.x+dx;
+                        const y = absolute ? dy : rect.y+dy;
+                        const work = pin.get_work_area_current_monitor();
+                        if (!absolute || (global.display.get_n_monitors() === 1 &&
+                            x>=work.x && y>=work.y && x+rect.width<=work.x+work.width &&
+                            y+rect.height<=work.y+work.height)) {
+                            pin.move_frame(false, x, y);
+                            moved = true;
+                        }
                     }
                 } catch (error) { console.warn('FlyPin nudge: ' + error.message); }
                 finish(moved);
@@ -178,6 +193,8 @@ export default class PinAbove extends Extension {
         this._mapping = global.window_manager.connect('map', (_, actor) => apply(actor.meta_window, true));
         for (const actor of global.get_window_actors()) apply(actor.meta_window);
         this._pinBus = Gio.DBusExportedObject.wrapJSObject(`<node><interface name="org.flypin.Pin">
+            <method name="Place"><arg type="s" direction="in"/><arg type="i" direction="in"/>
+                <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="Nudge"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             </interface></node>`, this);

@@ -1,5 +1,6 @@
 // Hosted fixture only. Observe Mutter, never move or activate a client.
 import GLib from 'gi://GLib';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 export default class NudgeObserver extends Extension {
@@ -9,8 +10,11 @@ export default class NudgeObserver extends Extension {
             GLib.getenv('FLYPIN_GNOME_PIN_CASE') !== 'nudge') return;
         const parent = GLib.path_get_dirname(root);
         let serial = 0, previous = '', log = '', target = null;
-        GLib.file_set_contents(parent + '/ready', 'ready');
+        let ready=false;
         this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 60, () => {
+            if (Main.layoutManager._startingUp) return GLib.SOURCE_CONTINUE;
+            if (Main.overview.visible) { Main.overview.hide(); return GLib.SOURCE_CONTINUE; }
+            if (!ready) { GLib.file_set_contents(parent + '/ready','ready'); ready=true; }
             if (!GLib.file_test(root + '/expect', GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
             const request = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(root + '/expect')[1]));
             const pins = global.get_window_actors().map(a=>a.meta_window)
@@ -24,7 +28,7 @@ export default class NudgeObserver extends Extension {
             const detail = [active, r.x, r.y, r.width, r.height].join(' ');
             if (detail !== previous) {
                 previous = detail;
-                log += detail + '\n';
+                log += detail + ' focus='+(global.display.focus_window===pin)+' top='+pin.is_above()+' showing='+pin.showing_on_its_workspace()+'\n';
                 GLib.file_set_contents(parent + '/order.txt', log);
             }
             if (active || serial > 0) GLib.file_set_contents(root + '/rect', (++serial) + ' ' + detail);

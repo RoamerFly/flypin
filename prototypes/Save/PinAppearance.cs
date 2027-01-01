@@ -220,18 +220,46 @@ internal sealed partial class PinWindow
     private readonly Queue<Key> pinSteps = new();
     private bool sendingSteps;
 
-    private MessageBuffer NudgeMessage(DBusConnection connection, Key key)
+    private bool cancelPlacement;
+
+    private MessageBuffer PinMoveMessage(DBusConnection connection,string method,int x,int y)
     {
         using var writer = connection.GetMessageWriter();
-        writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Pin","org.flypin.Pin","Nudge","sii");
+        writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Pin","org.flypin.Pin",method,"sii");
         writer.WriteString(id.ToString("N")[..12]);
-        writer.WriteInt32(key==Key.Left ? -1 : key==Key.Right ? 1 : 0);
-        writer.WriteInt32(key==Key.Up ? -1 : key==Key.Down ? 1 : 0);
+        writer.WriteInt32(x);
+        writer.WriteInt32(y);
         return writer.CreateMessage();
+    }
+
+    // Mutter maps and focuses an xdg_toplevel after Show returns. Wait for
+    // that surface, but never move it back after a pointer or key gesture.
+    private async Task PlaceGnomeSelection(PixelRect bounds)
+    {
+        if (DBusAddress.Session is not { } address || Screens.All is not [var screen] ||
+            screen.Scaling!=1 || !screen.Bounds.Contains(bounds)) return;
+        int margin=InsetPixels(1);
+        try
+        {
+            using var bus=new DBusConnection(address);
+            using var timeout=new CancellationTokenSource(850);
+            await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
+            while (!cancelPlacement && IsVisible && !locked)
+            {
+                await Task.Delay(35,timeout.Token);
+                if (cancelPlacement || !IsVisible || locked) break;
+                if (!IsActive) continue;
+                var request=PinMoveMessage(bus,"Place",bounds.X-margin,bounds.Y-margin);
+                if (await bus.CallMethodAsync(request,static (reply,_)=>reply.GetBodyReader().ReadBool())
+                    .WaitAsync(timeout.Token)) break;
+            }
+        }
+        catch (Exception) { /* Keep the compositor's default placement. */ }
     }
 
     private async Task NudgeGnome(Key key)
     {
+        cancelPlacement=true;
         if (DBusAddress.Session is not { } address || pinSteps.Count>=64) return;
         pinSteps.Enqueue(key);
         if (sendingSteps) return;
@@ -242,7 +270,9 @@ internal sealed partial class PinWindow
             var limit=TimeSpan.FromMilliseconds(700);
             await bus.ConnectAsync().AsTask().WaitAsync(limit);
             while (IsActive && !locked && IsVisible && pinSteps.TryDequeue(out var step))
-                if (!await bus.CallMethodAsync(NudgeMessage(bus,step),static (reply,_)=>reply.GetBodyReader().ReadBool())
+                if (!await bus.CallMethodAsync(PinMoveMessage(bus,"Nudge",
+                    step==Key.Left ? -1 : step==Key.Right ? 1 : 0,
+                    step==Key.Up ? -1 : step==Key.Down ? 1 : 0),static (reply,_)=>reply.GetBodyReader().ReadBool())
                     .WaitAsync(limit)) break;
         }
         catch (Exception) { /* Missing, disabled or older optional extension. */ }

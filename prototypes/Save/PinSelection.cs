@@ -119,6 +119,8 @@ internal sealed partial class PinWindow
 
     private void WireView(Border view)
     {
+        if (DesktopCapture.UsesPortal)
+            AddHandler(PointerPressedEvent,(_,_)=>cancelPlacement=true,Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
         // Converting the full fractional point via PointToScreen truncates
         // coordinates like 331.999999 at 125% scale, making a grip skip a
         // pixel. Round the distance from the window origin instead.

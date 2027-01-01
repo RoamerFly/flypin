@@ -434,6 +434,7 @@ internal sealed partial class PinWindow : Window
         if (initialSelection is { } selectedBounds)
         {
             PositionSelection(selectedBounds, RenderScaling);
+            if (IsVisible && PinInput.IsGnomeWayland(this)) _ = PlaceGnomeSelection(selectedBounds);
             initialSelection = null;
         }
     }

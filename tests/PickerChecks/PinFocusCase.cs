@@ -67,6 +67,8 @@ public partial class SaveWindow
         using var raw=new SKBitmap(340,210,SKColorType.Bgra8888,SKAlphaType.Premul);
         raw.Erase(SKColors.CadetBlue);
         var pin=new PinWindow(CopyPreview(raw),Report);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="nudge")
+            pin.PrepareSelection(new PixelRect(490,271,340,210),[]);
         AddPin(pin);
         if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="nudge")
         {
