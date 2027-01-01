@@ -850,7 +850,8 @@ public partial class SaveWindow : Window
                         value => { refreshedFrame?.Dispose(); refreshedFrame = value; } : null,
                     liveTarget: (ordinary || review != null) && cast == null && !DesktopCapture.UsesPortal && attachment == null
                         ? value => snapWindow = value : null, relocation: review?.Relocation, sourceFocus: sourceFocus,
-                    isRecording: () => selectedAction == RegionAction.Record, macFocus: macFocus, frozenCursor: frozenCursor,
+                    bindRegion: () => selectedAction is RegionAction.Record or RegionAction.Edit ||
+                        review is { Relocation: null }, macFocus: macFocus, frozenCursor: frozenCursor,
                     copyTarget: copyTarget, scrollMonitor:shade)
                     : select(new PixelSize(frame.Width, frame.Height));
                 if (closed || selection.IsCancellationRequested) return;

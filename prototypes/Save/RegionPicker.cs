@@ -700,7 +700,7 @@ internal sealed partial class RegionPicker : Decorator
         ReviewAnchor? confirmation = null, Action<RegionAction>? action = null, string? mediaPrompt = null,
         Action<PinMark[]>? annotated = null, RegionAction primary = RegionAction.Copy,
         Action<SKBitmap>? refreshed = null, Action<LivePinTarget?>? liveTarget = null, RetakePlacement? relocation = null,
-        WindowsSelectionFocus? sourceFocus = null, Func<bool>? isRecording = null,
+        WindowsSelectionFocus? sourceFocus = null, Func<bool>? bindRegion = null,
         MacPointer.SelectionFocus? macFocus = null, Action? reframeRecording = null, WindowCast.StillGrant? frozenCursor = null,
         GnomeFullscreen.CopyTarget? copyTarget = null, bool scrollMonitor = false)
     {
@@ -1169,9 +1169,9 @@ internal sealed partial class RegionPicker : Decorator
         if (choice != null)
         {
             bool first = !picker.Browsing && picker.depth == 0 && picker.shape == null;
-            // 1.0.1 also binds a hand-drawn recording inside the window at
-            // its centre. Live pins continue to require an exact snap click.
-            if (first && !DesktopCapture.UsesPortal && isRecording?.Invoke() == true)
+            // 1.0.1 binds a hand-drawn workbench or recording crop only when
+            // the window at the centre contains the whole selection.
+            if (first && !DesktopCapture.UsesPortal && bindRegion?.Invoke() == true)
                 liveTarget?.Invoke(choice.Value == new PixelRect(picker.selectionSize)
                     ? null : picker.targets?.RecordingTarget(choice.Value));
             else

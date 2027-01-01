@@ -12,12 +12,13 @@ from windows_record_layout import u,require,preflight,change,restore
 
 app=Path(os.environ["RUNNER_TEMP"])/"flypin-review"
 exe=app/"FlyPin.Save.exe"
-focus_only=os.getenv("FLYPIN_WIN_REVIEW_FOCUS")=="1"
+drag_only=os.getenv("FLYPIN_WIN_REVIEW_DRAG")=="1"
+focus_only=not drag_only and os.getenv("FLYPIN_WIN_REVIEW_FOCUS")=="1"
 
 
 def exercise():
     import tkinter as tk
-    if focus_only:
+    if focus_only or drag_only:
         require(u.GetSystemMetrics(80)==1 and (u.GetSystemMetrics(0),u.GetSystemMetrics(1))==(1024,768),
                 "Expected one isolated 1024x768 display")
     else:
@@ -108,7 +109,7 @@ def exercise():
     child=sp.Popen([exe,str(source),str(other)],cwd=app)
     try:
         deadline=time.monotonic()+55
-        commands=("ordinary","top","resize") if focus_only else ("move","cover","minimize","layout","restore")
+        commands=("move",) if drag_only else ("ordinary","top","resize") if focus_only else ("move","cover","minimize","layout","restore")
         for cmd in commands:
             request=app/(cmd+".request")
             while not request.exists() and child.poll() is None:
@@ -161,7 +162,7 @@ def exercise():
 if __name__=="__main__":
     if sys.argv[1:]==["--exercise"]:
         exercise()
-    elif focus_only:
+    elif focus_only or drag_only:
         sp.run([sys.executable,"-I","-B","-X","utf8",str(Path(__file__).resolve()),"--exercise"],
                check=True,timeout=75)
     else:

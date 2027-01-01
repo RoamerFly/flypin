@@ -1,4 +1,11 @@
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using SkiaSharp;
@@ -14,7 +21,8 @@ internal static class WindowsReview
     [DllImport("user32")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32")] private static extern bool SetProcessDpiAwarenessContext(nint mode);
 
-    public static async Task<int> Main(string[] args)
+    [STAThread]
+    public static int Main(string[] args)
     {
         string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         if (!OperatingSystem.IsWindows() || Env("GITHUB_ACTIONS")!="true" ||
@@ -27,7 +35,13 @@ internal static class WindowsReview
         {
             SetProcessDpiAwarenessContext(-4);
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            await Exercise((nint)source,(nint)peer,limit.Token);
+            if (Env("FLYPIN_WIN_REVIEW_DRAG")=="1")
+            {
+                Portable.Data=Directory.CreateDirectory(Path.Combine(temp,"flypin-review","env","data")).FullName;
+                DragReviewApp.Run=app=>Exercise((nint)source,(nint)peer,limit.Token,app);
+                return AppBuilder.Configure<DragReviewApp>().UsePlatformDetect().StartWithClassicDesktopLifetime([]);
+            }
+            Exercise((nint)source,(nint)peer,limit.Token).GetAwaiter().GetResult();
             return 0;
         }
         catch (Exception e)
@@ -37,7 +51,8 @@ internal static class WindowsReview
         }
     }
 
-    private static async Task Exercise(nint source,nint peer,CancellationToken token)
+    private static async Task Exercise(nint source,nint peer,CancellationToken token,
+        IClassicDesktopStyleApplicationLifetime? app=null)
     {
         void Check(bool ok,string reason)
         {
@@ -71,6 +86,15 @@ internal static class WindowsReview
         var display=Screens().Single();
         Check(display.Size==new PixelSize(1024,768),"Unexpected initial resolution");
         var crop=new PixelRect(120,150,190,80);
+        if (app!=null)
+        {
+            var editor=new SaveWindow();
+            editor.ConfigureWorkbench();
+            app.MainWindow=editor;
+            await editor.DragReview(app,crop,source,Pixels,Step,token);
+            Report("Cross-window rectangle unbound; drag to workbench followed original HWND +420,+160 over same-title peer; 15200 exact pixels per frame");
+            return;
+        }
         var scene=await SnapTargets.Read(display,display.Size,token,false);
         var target=scene.LiveTarget(crop.Position,crop) ?? throw new IOException("No live target");
         Check(target.Window.Handle==source,"Bound wrong HWND");
@@ -182,5 +206,91 @@ internal static class WindowsReview
         await Capture(repeat,moved,1);
         Check(GetForegroundWindow()==peer && before.SequenceEqual(File.ReadAllBytes(stored.Path)),"Restore changed focus or baseline");
         Report("restored 1024x768, peer retained focus, original archive unchanged, 15200 exact pixels");
+    }
+}
+
+internal sealed class DragReviewApp : Application
+{
+    internal static Func<IClassicDesktopStyleApplicationLifetime,Task> Run = null!;
+    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app)
+            throw new InvalidOperationException("Windows desktop lifetime required");
+        app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                DesktopTheme.Initialize(this);
+                await Run(app);
+                app.Shutdown(0);
+            }
+            catch (Exception e)
+            {
+                File.WriteAllText("failure.txt",e.ToString());
+                app.Shutdown(1);
+            }
+        });
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal void DragToWorkbench(Window selector,PixelRect crop)
+    {
+        var root=this.GetPresentationSource()?.RootVisual ?? throw new IOException("Detached picker");
+        var area=ContentRect();
+        Point At(int x,int y)=>this.TranslatePoint(new Point(area.X+area.Width*x/selectionSize.Width,
+            area.Y+area.Height*y/selectionSize.Height),root)!.Value;
+        using var pointer=new Pointer(821,PointerType.Mouse,true);
+        var end=At(crop.Right,crop.Bottom);
+        RaiseEvent(new PointerPressedEventArgs(this,pointer,root,At(crop.X,crop.Y),1,
+            new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
+        RaiseEvent(new PointerEventArgs(PointerMovedEvent,this,pointer,root,end,2,
+            new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0));
+        RaiseEvent(new PointerReleasedEventArgs(this,pointer,root,end,3,
+            new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
+        selector.UpdateLayout();
+        if (snapHit!=null || recalled!=crop) throw new IOException($"Expected free drag {crop}, got {recalled}");
+        toolButtons[RegionAction.Edit].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+}
+
+public partial class SaveWindow
+{
+    internal async Task DragReview(IClassicDesktopStyleApplicationLifetime app,PixelRect crop,nint hwnd,
+        Action<SKBitmap,int> pixels,Func<string,Task> step,CancellationToken token)
+    {
+        async Task<ReviewAnchor> Drag(PixelRect rect)
+        {
+            var capture=Capture(cancel:token);
+            Window? selector;
+            while ((selector=app.Windows.SingleOrDefault(w=>w.IsVisible && w.Content is RegionPicker { Bounds.Width:>0 }))==null)
+            {
+                if (capture.IsCompleted) { await capture; throw new IOException("No region picker"); }
+                await Task.Delay(25,token);
+            }
+            ((RegionPicker)selector.Content!).DragToWorkbench(selector,rect);
+            await capture.WaitAsync(token);
+            var anchor=CurrentReviewAnchor();
+            if (anchor?.Selection!=rect) throw new IOException($"No workbench selection for {rect}");
+            return anchor;
+        }
+        // Centre inside the client but right edge outside it.
+        if ((await Drag(new PixelRect(270,150,190,80))).ActiveWindow!=null)
+            throw new IOException("Cross-window drag followed a partial client");
+        if ((await Drag(crop)).ActiveWindow?.Window.Handle!=hwnd)
+            throw new IOException("Hand-drawn crop did not bind original HWND");
+        pixels(source!,0);
+        await step("move");
+        workbenchCommands["复拍原位置"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        while (savingBaseline) await Task.Delay(25,token);
+        var moved=CurrentReviewAnchor();
+        if (moved?.ActiveWindow?.Window.Handle!=hwnd || moved.Selection!=new PixelRect(540,310,190,80) ||
+            workbenchAfter==null) throw new IOException($"Wrong retake anchor {moved?.Selection}");
+        using var after=SKBitmap.Decode(workbenchAfter) ?? throw new IOException("Missing retake image");
+        pixels(after,1);
     }
 }

@@ -9,14 +9,14 @@ internal sealed partial class SnapTargets
     internal LivePinTarget? RecordingTarget(PixelRect region)
     {
         var centre = new PixelPoint(region.X + region.Width/2, region.Y + region.Height/2);
-        int root = Match(centre).Client;
+        int root = Match(centre,findClient:OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal).Client;
         if (root < 0 || boxes[root].Rect.Intersect(region) != region ||
             !windows.TryGetValue(root, out var window) || window.ProcessId == Environment.ProcessId)
             return null;
         // A native window covered the whole selection when the picker opened.
-        // Never turn a failed identity check into an unbound screen recording.
+        // Never turn a failed identity check into a fixed desktop crop.
         return LivePinTarget.FromHit(window, map, region) ??
-            throw new IOException("原窗口已变化，请重新框选录屏区域。");
+            throw new IOException("原窗口已变化，请重新框选区域。");
     }
 }
 
