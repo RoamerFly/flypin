@@ -31,9 +31,11 @@ if (os.getenv("FLYPIN_EMPTY_RESUME") == "1" and "ffv1" in sys.argv and
             # progress pipe. The editor may only use acknowledged clips.
             assert x11 and "pipe:1" in sys.argv
             marker.write_text("pending")
-            with open(os.devnull,"wb") as null:
-                os.dup2(null.fileno(),1)
-            os.execv(binary,[str(binary),*sys.argv[1:-1],"-frames:v","8",sys.argv[-1]])
+            # Keep stdout open until the encoder exits. Closing it in this
+            # launcher would signal EOF before FFmpeg even starts writing.
+            args=sys.argv[1:-1]
+            args[args.index("-progress")+1]=os.devnull
+            os.execv(binary,[str(binary),*args,"-frames:v","8",sys.argv[-1]])
         with marker.open("x") as note:
             note.write("zero" if x11 else "eof")
         if x11:
