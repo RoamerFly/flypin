@@ -25,13 +25,17 @@ public partial class SaveWindow
             throw new IOException("Isolated Windows diagnostics pattern worker required");
         string[] all=["resume","edit","quick","retake","starting"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_DISPLAY_LOSS_WIN")?.Split(',') ?? all;
-        if (cases.Except(all.Append("retake-start")).Any() || cases.Distinct().Count()!=cases.Length)
+        if (cases.Except(all.Concat(["retake-start","zero-edit","zero-resume","zero-eof"])).Any() || cases.Distinct().Count()!=cases.Length)
             throw new ArgumentException("Unexpected display loss route");
         foreach (string route in cases)
         {
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var token=limit.Token;
-            bool quick=route=="quick",resume=route=="resume";
+            bool eof=route=="zero-eof";
+            bool quick=route=="quick",resume=eof || route is "resume" or "zero-resume";
+            bool zero=eof || route is "zero-edit" or "zero-resume";
+            if (zero != (Environment.GetEnvironmentVariable("FLYPIN_TEST_ZERO_WINDOWS_SEGMENT")=="1"))
+                throw new IOException("Unexpected display loss fixture");
             string tag="F09-15 display loss "+route;
             string target=Directory.CreateDirectory(Path.Combine(Root,"display-"+route)).FullName;
             string movie=Path.Combine(target,"recovered.mp4");
@@ -79,6 +83,8 @@ public partial class SaveWindow
             static int Count(string clip)=>int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
             await Task.Delay(1300,token);
             string initial=Directory.GetFiles(session,"pending-000000-*.part.mkv").Single();
+            byte[]? prior=null;
+            DateTime priorTime=default;
             Check(Clips().Length==0 && !File.Exists(movie),tag+" started a single synthetic input");
             // Tell the active test controller the topology changed. No screen
             // settings, hardware, system input or worker commands are used.
@@ -133,7 +139,27 @@ public partial class SaveWindow
                     continue;
                 }
             }
-            else RecordingToolbar.PatternDisplayLost!(true);
+            else
+            {
+                if (zero)
+                {
+                    Press(Find("暂停")!);
+                    await Wait(()=>Find("继续")!=null,"first sealed segment");
+                    if (eof)
+                    {
+                        string firstClip=Clips().Single();
+                        prior=File.ReadAllBytes(firstClip);
+                        priorTime=File.GetLastWriteTimeUtc(firstClip);
+                    }
+                    Press(Find("继续")!);
+                    await Wait(Live,"next segment start");
+                    await Task.Delay(400,token);
+                }
+                // EOF must reach the idle controller without a UI pause or
+                // layout notification. Close only the synthetic PCM producer.
+                if (eof) await RecordingToolbar.EndPatternEncoder!(false).WaitAsync(token);
+                else RecordingToolbar.PatternDisplayLost!(true);
+            }
             int first=0,total=0;
             const string changed="屏幕布局已变化";
             if (quick)
@@ -152,24 +178,34 @@ public partial class SaveWindow
             }
             else
             {
-                bool Held()=>Bar()==bar && Status()?.Contains(changed)==true &&
-                    VisibleButton("继续") is {IsEffectivelyEnabled:false} &&
-                    VisibleButton("重录") is {IsEffectivelyEnabled:false} && Find("停止并剪辑")!=null;
-                await Wait(Held,"automatic pause and disabled resume/retake");
+                bool Held()=>Bar()==bar && Find("停止并剪辑")!=null && (eof
+                    ? Status()?.Contains("屏幕布局已恢复")==true && Find("继续")!=null && Find("重录")!=null
+                    : Status()?.Contains(changed)==true && VisibleButton("继续") is {IsEffectivelyEnabled:false} &&
+                      VisibleButton("重录") is {IsEffectivelyEnabled:false});
+                await Wait(Held,"automatic pause and matching recovery actions");
                 var sealedClip=Clips().Single();
                 first=Count(sealedClip);
                 byte[] before=await File.ReadAllBytesAsync(sealedClip,token);
-                bool Preserved()=>File.Exists(sealedClip) && File.ReadAllBytes(sealedClip).SequenceEqual(before);
+                if (eof) Check(before.SequenceEqual(prior!) && File.GetLastWriteTimeUtc(sealedClip)==priorTime,
+                    tag+" unsolicited FFmpeg EOF preserved earlier bytes and mtime without a UI pause or display event");
+                var skipped=zero ? Directory.GetFiles(session,"pending-000001-*-limit0000000000.part.mkv.unconfirmed").Single() : null;
+                var raw=skipped==null ? null : File.ReadAllBytes(skipped);
+                bool NoticeVisible()=>bar.GetVisualDescendants().OfType<TextBlock>().Any(t=>
+                    t.IsEffectivelyVisible && t.Text?.Contains("本段没有可确认的画面")==true);
+                if (zero) Check(NoticeVisible() && raw!.Length>0,tag+" unconfirmed segment retained and notice shown");
+                bool Preserved()=>File.Exists(sealedClip) && File.ReadAllBytes(sealedClip).SequenceEqual(before) &&
+                    (skipped==null || raw!.Length>0 && File.ReadAllBytes(skipped).SequenceEqual(raw));
                 bool Paused()=>Clips().SequenceEqual([sealedClip]) && Preserved() &&
                     !Directory.EnumerateFiles(session,"*.part.mkv").Any() && !File.Exists(movie) && Editor()==null;
                 // Wait beyond the normal recording status tick so a transient
                 // disabled toolbar during the pause cannot count as protection.
                 await Task.Delay(350,token);
                 Check(Held() && VisibleButton("暂停")==null && first>=6 && before.Length>0 && Paused(),
+                    eof ? $"{tag} held {first} sealed frames, continue and stop/edit available after worker exit" :
                     $"{tag} held {first} sealed frames with only stop/edit available among recording actions");
                 if (resume)
                 {
-                    RecordingToolbar.PatternDisplayLost!(false);
+                    if (!eof) RecordingToolbar.PatternDisplayLost!(false);
                     await Wait(()=>Find("继续")!=null && Find("重录")!=null && Find("停止并剪辑")!=null,
                         "controls after restoring topology");
                     await Task.Delay(250,token);
@@ -178,6 +214,7 @@ public partial class SaveWindow
                     Press(Find("继续")!);
                     await Wait(Live,"restart after user continue");
                     await Task.Delay(1200,token);
+                    if (zero) Check(!NoticeVisible(),tag+" stale notice cleared after resume");
                     Check(Bar()==bar && Find("暂停")!=null && Status()?.Contains(changed)==false &&
                         Directory.GetFiles(session,"pending-000001-*.part.mkv").Length==1 && Preserved(),
                         tag+" recording continued in the original session without rewriting prior frames");

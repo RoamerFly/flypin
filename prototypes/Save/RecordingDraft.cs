@@ -162,6 +162,25 @@ internal sealed class RecordingDraft
         root.Delete();
     }
 
+    internal static FileInfo KeepUnconfirmed(string directory, int slot)
+    {
+        var root = new DirectoryInfo(directory);
+        if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("无法访问原录制目录。");
+        using var lease = File.Open(Path.Combine(directory,"session.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
+        var pending = root.GetFiles(FormattableString.Invariant($"pending-{slot:D6}-*.part.mkv"));
+        if (pending.Length != 1 || !Usable(pending[0]) ||
+            !Regex.IsMatch(pending[0].Name,@"^pending-[0-9]{6}-[0-9a-f]{32}-limit0000000000\.part\.mkv\z"))
+            throw new IOException("无法唯一确认未完成的录制片段。");
+        // Keep the untrusted bytes until export or explicit discard. The next
+        // recording must be able to reuse this slot, including after a crash.
+        string kept = pending[0].FullName + ".unconfirmed";
+        File.Move(pending[0].FullName,kept,overwrite:false);
+        var saved = new FileInfo(kept);
+        if (!Usable(saved)) throw new IOException("无法保留未完成的录制片段。");
+        return saved;
+    }
+
     internal static void Cleanup(string directory, RecordingCueTrack timeline, IReadOnlyList<FileInfo>? repaired = null)
     {
         if (!Directory.Exists(directory) || File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return;
@@ -176,7 +195,7 @@ internal sealed class RecordingDraft
             {
                 var check = new FileInfo(original.FullName);
                 if (!string.Equals(check.DirectoryName,Path.GetFullPath(directory),StringComparison.Ordinal) ||
-                    !Regex.IsMatch(check.Name,@"^pending-[0-9]{6}-[0-9a-f]{32}(?:-limit[0-9]{10})?\.part\.mkv\z") ||
+                    !Regex.IsMatch(check.Name,@"^pending-[0-9]{6}-[0-9a-f]{32}(?:(?:-limit[0-9]{10})?\.part\.mkv|-limit0000000000\.part\.mkv\.unconfirmed)\z") ||
                     !Usable(check) || check.Length != original.Length ||
                     check.CreationTimeUtc != original.CreationTimeUtc ||
                     check.LastWriteTimeUtc != original.LastWriteTimeUtc || !known.Add(check.Name)) return;

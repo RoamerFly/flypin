@@ -19,6 +19,13 @@ internal sealed class RecordingClock(TimeProvider time)
 
     internal void Start() => started = time.GetTimestamp();
 
+    internal void CancelUnconfirmedSegment()
+    {
+        if (!started.HasValue || segments == 0 || frames <= 0)
+            throw new IOException("没有可保留的已录片段。");
+        started = null;
+    }
+
     internal void Pause(string reply)
     {
         string[] fields = reply.Split(' ');

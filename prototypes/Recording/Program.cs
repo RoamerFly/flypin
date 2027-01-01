@@ -625,6 +625,17 @@ try
             }
             if (windows && info.ArgumentList.Contains("desktop"))
                 windowsLayout = new WindowsRecordingLayout();
+#if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS
+            if (pattern && store.Count == 1 &&
+                Environment.GetEnvironmentVariable("FLYPIN_TEST_ZERO_WINDOWS_SEGMENT")=="1" &&
+                !Directory.EnumerateFiles(args[0],"*.unconfirmed").Any())
+            {
+                // Only the first progress batch precedes the simulated mode switch.
+                int observation = 0;
+                windowsLayout = new WindowsRecordingLayout(() =>
+                    [new WindowsRecordingLayout.Monitor("fixture",0,0,++observation <= 2 ? 1280 : 1024,720,0)]);
+            }
+#endif
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
             if (screen != null) transfer = ForwardFrames(screen, capture, macSound, camera, checked(width * height * 4));

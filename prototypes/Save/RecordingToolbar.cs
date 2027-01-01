@@ -271,6 +271,7 @@ internal static class RecordingToolbar
         bool lossPending = false, pausedForInput = false, encoderLost = false;
         var repaired = new List<FileInfo>();
         const string encoderNotice = "编码器中断 · 重连后点继续，也可停止并剪辑";
+        const string unstableNotice = "本段没有可确认的画面，已保留此前片段。";
         const string audioNotice = "音频设备中断 · 重连后点继续，也可停止并剪辑";
         void UpdateAudio()
         {
@@ -653,6 +654,8 @@ internal static class RecordingToolbar
             if (state == "PAUSED" && OperatingSystem.IsWindows() && reply == "NO_STABLE_SCREEN")
             {
                 await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+                if (fastPath == null && clock.SealedCount > 0 && child.ExitCode is 3 or 4)
+                    return reply;
                 throw new IOException("屏幕布局已变化，本段没有可确认的画面。原始片段已保留，若有完整片段，可单独导出。");
             }
             if (reply == "INVALID_INK")
@@ -1075,7 +1078,7 @@ internal static class RecordingToolbar
             }
             // Clear a stale reselect warning only after the worker accepted
             // the new segment. Keep any more recent, unrelated notice.
-            if (boundWarning != null && tips.Text == boundWarning) SetMode();
+            if ((boundWarning != null && tips.Text == boundWarning) || tips.Text == unstableNotice) SetMode();
             boundWarning = null;
             clock.Start();
             recording = true;
@@ -1175,7 +1178,19 @@ internal static class RecordingToolbar
             timer.Stop();
             status.Text = "正在处理录制片段…";
             var reply = await Expect("PAUSED", child!.HasExited ? null : "pause");
-            if (reply == "INTERRUPTED")
+            if (reply == "NO_STABLE_SCREEN")
+            {
+                child.Dispose();
+                child = null;
+                windowsJob?.Dispose();
+                windowsJob = null;
+                repaired.Add(RecordingDraft.KeepUnconfirmed(session,clock.SealedCount));
+                clock.CancelUnconfirmedSegment();
+                pausedForInput = layoutInterrupted = true;
+                encoderLost = false;
+                Hint(unstableNotice);
+            }
+            else if (reply == "INTERRUPTED")
             {
                 await RepairEncoderExit();
                 encoderLost = pausedForInput = true;
