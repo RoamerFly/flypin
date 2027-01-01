@@ -175,6 +175,9 @@ internal sealed partial class PinWindow
             double delta = ((p.X-grip.Down.X)*grip.X*w + (p.Y-grip.Down.Y)*grip.Y*h) / (w*w+h*h);
             if (OperatingSystem.IsMacOS()) delta *= RenderScaling;
             ResizeTo(Math.Clamp(grip.PhysicalZoom + delta, .1, 8) / RenderScaling);
+            // X11 can deliver ConfigureNotify for the move before a deferred
+            // layout sends the resize, restoring the previous client size.
+            if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal) UpdateLayout();
             // 1.0.1 anchors the opposite edge and uses integer division to
             // centre the other axis. An odd pixel stays on the trailing side.
             int Offset(double diff, int sign) => (int)Math.Round(diff * MacPointer.DesktopScale(RenderScaling)) * (1 - sign) / 2;

@@ -76,7 +76,11 @@ internal sealed partial class PinWindow
     internal void ObserveMoves()
     {
         void Log(string s)=>File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"moves.txt"),s+"\n");
-        PositionChanged+=(_,e)=>Log($"position {e.Point}");
+        PositionChanged+=(_,e)=>Log($"pos {e.Point} client={ClientSize} wh={Width}x{Height}");
+        SizeChanged+=(_,e)=>Log($"size {e.NewSize} pos={Position} zoom={zoom}");
+        AddHandler(PointerMovedEvent,(_,e)=>{
+            if(resizing!=null) Log($"move {e.GetPosition(this)} at {Position}");
+        },Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
         AddHandler(KeyDownEvent,(_,e)=>Log($"key {e.Key} {e.KeyModifiers} handled={e.Handled} lock={locked} target={requestedPosition}"),
             Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
     }
