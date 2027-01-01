@@ -88,6 +88,7 @@ def shell_host(hwnd):
         root = Path(os.environ["SystemRoot"])
         return Path(result.value) in (
             root / "explorer.exe", root / "System32/ShellHost.exe",
+            root / "System32/ApplicationFrameHost.exe",
             root / "SystemApps/ShellExperienceHost_cw5n1h2txyewy/ShellExperienceHost.exe",
             root / "SystemApps/MicrosoftWindows.Client.CBS_cw5n1h2txyewy/ShellHost.exe")
     finally:
@@ -136,8 +137,10 @@ def notification(file, stats, only=None):
 
     @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     def collect(hwnd, _):
-        if (u.IsWindowVisible(ptr(hwnd)) and kind(hwnd) not in
-                ("Progman", "WorkerW", "CabinetWClass", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")):
+        # Server desktop builds can host the notification within the taskbar
+        # UIA tree rather than a separate top-level toast. Never click a tray
+        # icon or an approximate location: require the full title and path.
+        if u.IsWindowVisible(ptr(hwnd)) and kind(hwnd) not in ("Progman", "WorkerW", "CabinetWClass"):
             roots.append(hwnd)
         return True
 
@@ -154,7 +157,10 @@ def notification(file, stats, only=None):
             items = root.FindAll(4, ui.CreateTrueCondition())
             candidates = []
             heading = body = False
-            for n in range(-1, min(220, items.Length)):
+            taskbar = kind(hwnd) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+            if taskbar:
+                stats.add("tray-tree-examined")
+            for n in range(-1, min(512 if taskbar else 220, items.Length)):
                 node = root if n == -1 else items.GetElement(n)
                 if node.CurrentIsOffscreen or not node.CurrentIsEnabled:
                     continue
