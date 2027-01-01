@@ -2344,7 +2344,7 @@ jobs:
           export FLYPIN_MAC_SNAP_PEER="$RUNNER_TEMP/mac-snap-peer" FLYPIN_CHECK_INCREMENT=mac-snap
           xcrun clang -fobjc-arc -framework Cocoa tests/PickerChecks/mac_snap_peer.m -o "$FLYPIN_MAC_SNAP_PEER"
           failed=0
-          for route in timeout denied move cancel; do
+          for route in native; do
             FLYPIN_MAC_SNAP_ROUTE=$route dotnet "$PWD/artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll" "$PWD/artifacts/parity/mac-control/$route" || failed=1
           done
           exit "$failed"

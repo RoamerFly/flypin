@@ -10,6 +10,21 @@ using static FlyPin.Desktop.ClassicDesktopCheck;
 
 namespace FlyPin.Desktop;
 
+internal static partial class MacPointer
+{
+    internal static void SnapKey(ushort code,Action guard)
+    {
+        if (!CanDisplayCommands() || code is not (120 or 53)) throw new IOException("Unavailable snap command");
+        foreach (byte down in new byte[]{1,0})
+        {
+            var evt=CGEventCreateKeyboardEvent(0,code,down);
+            if (evt==0) throw new IOException("No test key event");
+            try { CGEventSetFlags(evt,code==120 ? 1UL<<23 : 0); guard(); CGEventPost(0,evt); }
+            finally { CFRelease(evt); }
+        }
+    }
+}
+
 internal static class MacSnapCase
 {
     internal static int Worker()
@@ -82,7 +97,7 @@ internal static class MacSnapCase
             return;
         }
         if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
-            route is not ("timeout" or "move" or "cancel" or "denied") ||
+            route is not ("timeout" or "move" or "cancel" or "denied" or "native") ||
             Environment.GetEnvironmentVariable("FLYPIN_MAC_SNAP_PEER") is not string exe ||
             !MacPointer.CanReadControls() || app.Windows.Any(w=>w.IsVisible) ||
             MacPointer.ActiveDisplays() is not [var screen] || screen.Position!=default)
@@ -253,6 +268,37 @@ internal sealed partial class RegionPicker
             await InkUndoCase.Until(()=>File.Exists(marker),"AX worker never started",token);
             Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_BLOCKED",null);
             Environment.SetEnvironmentVariable("FLYPIN_MAC_SNAP_SIMULATE_DENIAL",null);
+            if (route=="native")
+            {
+                var at=MacPointer.InkCursor() ?? throw new IOException("Missing list cursor");
+                void Guard()
+                {
+                    if (!host.IsVisible || !host.IsActive || host.Title!="选择截图区域" ||
+                        !slow.Row.Contains(at) || MacPointer.InkCursor()!=at ||
+                        MacPointer.CueNumber(host)<=0 || MacPointer.ScrollWindowAt(at)!=MacPointer.CueNumber(host))
+                        throw new IOException("Native list target lost");
+                }
+                Check(scene.MacSnapBusy && scene.Elements,"F2 starts over pending AX provider");
+                MacPointer.SnapKey(120,Guard);
+                await InkUndoCase.Until(()=>!scene.Elements && !scene.MacSnapBusy &&
+                    query.IsCancellationRequested && picker.hover==slow.Window.Bounds && picker.hoverMode=="整窗",
+                    "Native F2 did not cancel the blocked worker",token);
+                await slow.Gate('r',token);
+                await Task.Delay(250,token);
+                Check(!scene.MacSnapCache(0) && picker.hover==slow.Window.Bounds,"Late result ignored");
+                MacPointer.SnapKey(120,Guard);
+                await InkUndoCase.Until(()=>scene.Elements && picker.hover==slow.Row && scene.MacSnapCache(0),
+                    "Native F2 did not restore row targeting",token);
+                MacPointer.InkMouse(1,at,Guard);
+                MacPointer.InkMouse(2,at,Guard);
+                await InkUndoCase.Until(()=>picker.recalled!=null,"Missing native AppKit row click",token);
+                Check(picker.recalled==slow.Row && picker.snapHit?.Box==slow.Row,"Native row click matches AX bounds");
+                MacPointer.SnapKey(53,Guard);
+                Check(await selection.WaitAsync(token)==null && delivered==0 && !host.IsVisible,
+                    "Native Escape left the picker open");
+                Console.WriteLine($"::notice title=Mac native list::F2 canceled pending AX, whole window, F2 row {slow.Row}, native click exact, Escape no delivery");
+                return;
+            }
             if (route is "timeout" or "denied")
             {
                 await InkUndoCase.Until(()=>!scene.MacSnapBusy,"AX worker did not stop",token);
