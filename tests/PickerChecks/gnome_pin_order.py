@@ -17,6 +17,7 @@ assert case in ("order","batch","nudge","grip","second")
 nudge = case in ("nudge","grip","second")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
+if nudge: result=result/case
 result.mkdir(parents=True)
 root = result / "pin"
 runner = workspace / "artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"

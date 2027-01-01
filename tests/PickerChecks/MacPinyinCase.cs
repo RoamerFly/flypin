@@ -48,6 +48,9 @@ public partial class SaveWindow
         {
             if (multiline)
             {
+                // A new native field can restore its document's previous
+                // keyboard. Select Pinyin in the actual target field first.
+                await MacPointer.VerifyEditSource(token);
                 await Type(36); // Return
                 await InkUndoCase.Until(()=>Content()=="A 你好\n","multiline Return",token);
             }
@@ -115,6 +118,10 @@ internal static partial class MacPointer
             finally { CFRelease(evt); }
         }
     }
+    private static Func<CancellationToken,Task>? verifyEditSource;
+    internal static Task VerifyEditSource(CancellationToken token) =>
+        (verifyEditSource ?? throw new IOException("No selected Pinyin source"))(token);
+
     internal static async Task WithPinyin(Func<Task> body,CancellationToken token)
     {
         var lib=NativeLibrary.Load(ImeCarbon);
@@ -194,6 +201,15 @@ internal static partial class MacPointer
                 if (result!=0) throw new IOException($"TIS select {name} failed {result}");
                 await InkUndoCase.Until(()=>Current()==name,"select "+name,token);
                 await Task.Delay(550,token);
+                verifyEditSource=async ct=>
+                {
+                    await Task.Delay(420,ct);
+                    Console.WriteLine($"::notice title=F02-09 edit keyboard::current={Current()} expected={name}");
+                    if (Current()!=name && TISSelectInputSource(currentMode)!=0)
+                        throw new IOException("Cannot select Pinyin for the second document");
+                    await InkUndoCase.Until(()=>Current()==name,"select Pinyin in second editor",ct);
+                    await Task.Delay(350,ct);
+                };
                 try { await body(); }
                 catch (Exception error)
                 {
@@ -203,6 +219,7 @@ internal static partial class MacPointer
             }
             finally
             {
+                verifyEditSource=null;
                 int restore=TISSelectInputSource(original);
                 await Task.Delay(180);
                 if (active!=0) CFRelease(active);
