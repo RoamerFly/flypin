@@ -42,7 +42,8 @@ def check_edges(mode,out,tray):
     if scaled:
         assert mode=="edge-bottom"
         os.environ["AVALONIA_SCREEN_SCALE_FACTORS"]="1.25;1.25"
-        initial=(1024,527-55-10,868,55)
+        # X11 client width truncates 694 * 1.25. Placement reserves 868.
+        initial=(1024,527-55-10,867,55)
     x,y,w,h=target
     source=Image.frombytes("RGB",(w,h+64),random.Random(604).randbytes(w*(h+64)*3))
     bus,icons=tray()
