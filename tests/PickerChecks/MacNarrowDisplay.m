@@ -32,9 +32,10 @@ static int fail(NSString *reason) {
 int main(void) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
+        BOOL multi=[env[@"MAC_CASES"] isEqual:@"native-multi"];
         if (![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
-            ![env[@"MAC_CASES"] isEqual:@"capture-mac-bar-narrow"] ||
+            (!multi && ![env[@"MAC_CASES"] isEqual:@"capture-mac-bar-narrow"]) ||
             ![env[@"GITHUB_WORKSPACE"] isEqual:NSFileManager.defaultManager.currentDirectoryPath] ||
             getuid()==0) return 2;
         [NSApplication sharedApplication];
@@ -92,7 +93,8 @@ int main(void) {
                 return fail(@"No separate 390x840 display");
             NSTask *child=[NSTask new];
             child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];
-            child.arguments=@[@"python3",@"tests/PickerChecks/classic_native.py",env[@"RID"],env[@"MAC_CASES"]];
+            child.arguments=multi ? @[@"python3",@"-B",@"-u",@"tests/PickerChecks/mac_multi.py",env[@"RID"]] :
+                @[@"python3",@"tests/PickerChecks/classic_native.py",env[@"RID"],env[@"MAC_CASES"]];
             NSMutableDictionary *childEnv=env.mutableCopy;
             childEnv[@"FLYPIN_NATIVE_PORTRAIT"]=@"1";
             child.environment=childEnv;
