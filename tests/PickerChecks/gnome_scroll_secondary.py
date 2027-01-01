@@ -206,7 +206,9 @@ def verify(stack,out,launch):
             scene=state()
             windows=[w for w in scene["windows"] if w[0]==app.pid]
             print(f"::notice title=GNOME {stage}::picker={windows}, crop={Path(stage).read_text()}")
-            picker,=windows
+            # Mutter can retain an unmapped 0x0 host actor. Require
+            # precisely one non-empty FlyPin surface and keyboard focus.
+            picker,=[w for w in windows if w[3]>0 and w[4]>0]
             assert picker[5]=="选择截图区域" and scene["focus"]==picker[:5]
             assert picker[1:5] in ([0,0,1600,1000],[1600,0,1280,720])
             assert not Path("ready").exists() and "member=AttachMonitor" not in events()
