@@ -18,7 +18,11 @@ export default class Selection extends Extension {
         const real=GLib.getenv('FLYPIN_GNOME_REAL_SHOT')==='1';
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
             GLib.path_get_dirname(GLib.get_home_dir())!==GLib.getenv('RUNNER_TEMP') ||
-            GLib.getenv('DISPLAY') || GLib.getenv('WAYLAND_DISPLAY'))) return;
+            GLib.getenv('DISPLAY') || ![null,'flypin-check'].includes(GLib.getenv('WAYLAND_DISPLAY')))) {
+            console.error('Private GNOME observer rejected session environment');
+            return;
+        }
+        if (real) GLib.file_set_contents(parent+'/observer.txt','private compositor confirmed');
         const seat=global.backend?.get_default_seat?.() ?? global.backend?.get_clutter_backend?.()?.get_default_seat?.()
             ?? Clutter.get_default_backend().get_default_seat();
         const pointer=seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);

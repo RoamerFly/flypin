@@ -2298,6 +2298,23 @@ jobs:
           name: windows-quick-notice
           path: ${{ runner.temp }}/flypin-quick-proof/
           retention-days: 7
+  mac-bundle-guard:
+    if: contains(github.event.head_commit.message, '[mac-bundle-guard]')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify a valid component ZIP cannot modify an app bundle
+        run: dotnet run --project tests/MacBundleRepair/MacBundleRepair.csproj -c Release -p:NuGetAudit=false
   native:
     if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:
@@ -2305,8 +2322,7 @@ jobs:
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
         include:
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-full', audio_mode: 'scope' }
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full', audio_mode: 'scope' }
+          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full', audio_mode: 'stages' }
     name: ${{ matrix.rid }} ${{ matrix.audio_mode }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -2314,7 +2330,7 @@ jobs:
       X11_CASES: ${{ matrix.x11 }}
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
-      FLYPIN_MAC_BAR_SCOPE: '1'
+      FLYPIN_MAC_BAR_STAGES: '1'
       RID: ${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v6
