@@ -165,9 +165,43 @@ public partial class SaveWindow
             // second connector is the only 1280x720 mode. Mutter independently
             // verifies that this is not its primary display.
             var bounds=Screens.All.Single(s=>s.Bounds.Width==1280 && s.Bounds.Height==720).Bounds;
+            bool unplug=Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_UNPLUG")=="1";
+            if (unplug)
+                for(int y=0;y<raw.Height;y++) for(int x=0;x<raw.Width;x++)
+                    raw.SetPixel(x,y,new SKColor((byte)(x%251),(byte)y,(byte)((x+3*y)%241)));
             PinSelection(raw,new PixelRect(bounds.Right-344,bounds.Y+180,340,210),[],null);
             var selected=app.Windows.OfType<PinWindow>().Single();
-            await selected.ObserveGnomeKeys();
+            if (unplug)
+            {
+                bool changed=false;
+                void OnChanged(object? sender,EventArgs e) => changed |= Screens.All.Count==1;
+                Screens.Changed+=OnChanged;
+                try
+                {
+                    await selected.ObserveGnomeKeys(async ()=>
+                    {
+                        for(int i=0;i<260 && !(changed && File.Exists(Path.Combine(Root,"removed")));i++)
+                            await Task.Delay(50);
+                        Check(changed && File.Exists(Path.Combine(Root,"removed")) && Screens.All.Count==1 &&
+                            Screens.All.Single().Bounds==new PixelRect(0,0,1600,1000),"F04-07 GNOME output removed and Screens.Changed");
+                        RestoreInteraction(this,new RoutedEventArgs(Button.ClickEvent));
+                        await Task.Delay(300);
+                        Check(app.Windows.OfType<PinWindow>().Single()==selected && selected.IsVisible &&
+                            selected.IsHitTestVisible && selected.WindowState==WindowState.Normal,"F04-07 GNOME original pin interactive");
+                        File.WriteAllText(Path.Combine(Root,"recover"),"ready");
+                    });
+                }
+                finally { Screens.Changed-=OnChanged; }
+                using var shot=SKBitmap.Decode(Path.Combine(Root,"moved.png"));
+                var rect=File.ReadAllText(Path.Combine(Root,"moved")).Split(' ').Select(int.Parse).ToArray();
+                Check(shot.Width==1600 && shot.Height==1000 && rect[2]==360 && rect[3]==230,"F04-07 GNOME final dimensions");
+                for(int y=0;y<raw.Height;y++) for(int x=0;x<raw.Width;x++)
+                    if (shot.GetPixel(rect[0]+10+x,rect[1]+10+y)!=raw.GetPixel(x,y))
+                        throw new IOException($"F04-07 GNOME moved pixel differs at {x},{y}");
+                Check(selected.IsVisible && selected.IsActive && selected.IsHitTestVisible && selected.Topmost &&
+                    app.Windows.OfType<PinWindow>().Single()==selected,"F04-07 GNOME unplug 2 to 1, recover and drag, 71400 exact pixels");
+            }
+            else await selected.ObserveGnomeKeys();
             Check(!IsVisible && !app.Windows.OfType<SaveWindow>().Any(w=>w.IsVisible),"GNOME secondary display no workbench");
             return;
         }
@@ -331,7 +365,7 @@ internal sealed partial class PinWindow
     internal bool StoredTop(bool expected) => persisted && automatic && Topmost==expected &&
         topItem.IsChecked==expected && JsonSerializer.Deserialize<Layout>(File.ReadAllBytes(FileName(".json")))?.TopMost==expected;
 
-    internal async Task ObserveGnomeKeys()
+    internal async Task ObserveGnomeKeys(Func<Task>? afterMapped=null)
     {
         if (!OperatingSystem.IsLinux() || !DesktopCapture.UsesPortal ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
@@ -351,6 +385,7 @@ internal sealed partial class PinWindow
         },Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
         File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId,title=Title}));
         File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
+        if (afterMapped!=null) await afterMapped();
         for (int i=0;i<500 && !File.Exists(Path.Combine(Root,"done"));i++) await Task.Delay(50);
         if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="second")
         {

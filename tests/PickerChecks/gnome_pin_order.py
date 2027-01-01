@@ -8,19 +8,24 @@ import subprocess as sp
 import tempfile
 import time
 import sys
+import runpy
 from urllib.parse import unquote,urlparse
 
 env = os.environ
 real = env.get("FLYPIN_GNOME_REAL_SHOT")=="1"
-seat = real and sys.argv[1:]==["--private-screenshot"]
+unplug = env.get("FLYPIN_GNOME_PIN_UNPLUG")=="1"
+private_arg = "--private-unplug" if unplug else "--private-screenshot"
+seat = (real or unplug) and sys.argv[1:]==[private_arg]
 if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted" or
         env.get("RUNNER_OS") != "Linux" or (env.get("WAYLAND_DISPLAY") and not seat) or not env.get("XAUTHORITY")):
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
 no_file = real and env.get("FLYPIN_GNOME_NO_FILE")=="1"
-if real:
-    assert case=="select" and "xvfb-run." in env["XAUTHORITY"] and not env.get("GNOME_FIELD")
+if real or unplug:
+    if sys.flags.optimize or real==unplug or case!=("second" if unplug else "select"):
+        raise SystemExit("Expected exactly one private desktop scenario")
+    assert "xvfb-run." in env["XAUTHORITY"] and not env.get("GNOME_FIELD")
     if not seat:
         assert not sys.flags.optimize
         with tempfile.TemporaryDirectory(prefix="flypin-real-pin-",dir=env["RUNNER_TEMP"]) as temp:
@@ -38,7 +43,7 @@ if real:
                 if key.startswith(("DBUS_","PIPEWIRE_","PULSE_")) or key in ("WAYLAND_SOCKET","AT_SPI_BUS_ADDRESS"):
                     del private[key]
             raise SystemExit(sp.run(["dbus-run-session","--",sys.executable,"-IBu",Path(__file__).resolve(),
-                                     "--private-screenshot"],env=private,timeout=110).returncode)
+                                     private_arg],env=private,timeout=110).returncode)
     assert not sys.flags.optimize and Path.home().name.startswith("flypin-real-pin-")
     assert Path.home().parent==Path(env["RUNNER_TEMP"]) and env["WAYLAND_DISPLAY"]=="flypin-check"
     assert Path(env["XDG_RUNTIME_DIR"])==Path.home()/"run" and env.get("DBUS_SESSION_BUS_ADDRESS")
@@ -46,7 +51,7 @@ assert case in ("order","batch","nudge","grip","second","select","ime")
 nudge = case in ("nudge","grip","second","select")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
-if nudge: result=result/("select-real" if real else case)
+if nudge: result=result/("select-real" if real else "unplug" if unplug else case)
 field=env.get("GNOME_FIELD","")
 if field:
     assert field in ("note","save","draft","result","tray") and case=="ime"
@@ -197,10 +202,10 @@ def check_screenshot():
     print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, 63180 desktop, portal, persisted and shown RGB pixels exact")
 
 
-with (nullcontext(env["HOME"]) if real else tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"])) as temp:
+with (nullcontext(env["HOME"]) if real or unplug else tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"])) as temp:
     home = Path(temp)
     runtime = home / "run"
-    runtime.mkdir(mode=0o700,exist_ok=real)
+    runtime.mkdir(mode=0o700,exist_ok=real or unplug)
     extensions = home / ".local/share/gnome-shell/extensions"
     extensions.mkdir(parents=True)
     uuid = "pin-above@flypin"
@@ -243,11 +248,15 @@ per-window=false
                   MUTTER_DEBUG_DUMMY_MODE_SPECS="1600x1000",XDG_CURRENT_DESKTOP="GNOME",
                   XDG_SESSION_TYPE="wayland",LIBGL_ALWAYS_SOFTWARE="1",FLYPIN_ORDER_ROOT=str(root))
     monitor=None
-    if real:
+    if real or unplug:
         isolated.pop("WAYLAND_DISPLAY")
         isolated.pop("DISPLAY")
+    removable=None
+    if unplug:
+        removable=runpy.run_path(str(Path(__file__).with_name("gnome_pin_unplug.py")))["VirtualOutput"](isolated,result,root)
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
+        if unplug: mode.pop()
         options=sp.check_output(["gnome-shell","--help-all"],env=isolated,text=True,timeout=4)
         mode.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
         if real and env.get("FLYPIN_GNOME_SLOW_CLOSE")=="1": mode.append("--force-animations")
@@ -263,6 +272,10 @@ per-window=false
         else:
             raise RuntimeError("Shell or private observer did not become ready")
         client=dict(isolated,WAYLAND_DISPLAY="flypin-check")
+        if unplug:
+            for name in ("org.gnome.Mutter.ScreenCast","org.gnome.Mutter.DisplayConfig"):
+                assert bus_pid(name)==shell.pid,name
+            removable.attach()
         if batch:
             client.update(FLYPIN_CHECK_INCREMENT="pin-media",FLYPIN_PIN_MEDIA="open")
         else:
@@ -301,6 +314,7 @@ per-window=false
                             requested=(1412 if env.get("FLYPIN_GNOME_SEAM")=="1" else 2510,220,371,200)
                             assert target==requested
                         assert actual==(1,*target)
+                        if unplug: removable.detach(child)
                         (root/"done").touch()
                     else: drive_nudge(child)
                     output,_=child.communicate(timeout=5)
@@ -318,6 +332,7 @@ per-window=false
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
+        if unplug: passed="F04-07 GNOME unplug" in checks
         if case=="ime":
             passed=("F01-28" if field=="tray" else "F10-26" if field else "Wayland multiline edit applied once") in checks
             if field and not passed or test.returncode:
@@ -335,9 +350,10 @@ per-window=false
             assert "GNOME secondary display failure" in checks
             print("::notice title=GNOME no file::Response 2, visible recovery guidance, no second request")
         elif real: check_screenshot()
-        print(("::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
+        print(("::notice title=GNOME F04-07::" if unplug else "::notice title=GNOME F01-28::" if field=="tray" else f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
+        if removable: removable.close()
         if monitor:
             monitor.terminate()
             monitor.wait(timeout=4)
