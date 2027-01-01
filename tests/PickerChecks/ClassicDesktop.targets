@@ -193,6 +193,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)BalloonWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)VoiceWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)VoiceLinuxCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)VoiceMacCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)BrowserSnapWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ThemeFlowWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)ScrollPointerWinCase.cs" />

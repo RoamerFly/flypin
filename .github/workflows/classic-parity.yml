@@ -852,6 +852,37 @@ jobs:
           path: artifacts/parity/osx-arm64/corner-pair/
           retention-days: 7
 
+  mac-voice:
+    if: contains(github.event.head_commit.message, '[mac-voice]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, rid: osx-arm64 }
+          - { runner: macos-15-intel, rid: osx-x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exercise native local say and inspect synthesized short samples
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RID: ${{ matrix.rid }}
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          python3 -IBu tests/PickerChecks/mac_voice.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mac-voice-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/mac-voice/
+          retention-days: 7
+
   windows-print:
     if: contains(github.event.head_commit.message, '[windows-print]')
     runs-on: windows-2025

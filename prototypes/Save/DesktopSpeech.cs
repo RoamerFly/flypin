@@ -76,6 +76,9 @@ internal static class DesktopSpeech
     internal sealed record WindowsSpeechFixture(Func<string,bool> Allow, Func<object,IDisposable> BindOutput,
         Action<string> Selected, Action<bool> Started, Action<bool> Purged);
     internal static WindowsSpeechFixture? SpeechFixture { get; set; }
+    internal sealed record MacSpeechFixture(Func<string,string,string> Listing, Action<ProcessStartInfo> Output,
+        Action<int> Started);
+    internal static MacSpeechFixture? MacSpeechProbe { get; set; }
 #endif
 
     [SupportedOSPlatform("windows")]
@@ -196,6 +199,9 @@ internal static class DesktopSpeech
             var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null, cancel);
             await Task.WhenAll(listing, errors, child.WaitForExitAsync(cancel));
             if (child.ExitCode != 0) throw MissingVoice(locale);
+#if CLASSIC_NATIVE
+            if (MacSpeechProbe is { } probe) return MacVoice(probe.Listing(await listing,locale),locale);
+#endif
             return MacVoice(await listing, locale);
         }
         finally
@@ -235,6 +241,9 @@ internal static class DesktopSpeech
                 : EspeakVoice(locale, program.EndsWith("-ng", StringComparison.Ordinal)));
         }
         token.ThrowIfCancellationRequested();
+#if CLASSIC_NATIVE
+        if (mac) MacSpeechProbe?.Output(info);
+#endif
         using var child = new Process { StartInfo = info };
         string failure = locale == null ? "本机朗读失败，请检查语音包和音频输出。" :
             $"本机朗读失败，请检查“{CultureInfo.GetCultureInfo(locale).DisplayName}”语音包和音频输出。";
@@ -254,6 +263,9 @@ internal static class DesktopSpeech
         using var stop = token.Register(Stop);
         try
         {
+#if CLASSIC_NATIVE
+            if (mac) MacSpeechProbe?.Started(child.Id);
+#endif
             // Discard engine diagnostics. Some readers echo input fragments.
             var output = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null, token);
             var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
