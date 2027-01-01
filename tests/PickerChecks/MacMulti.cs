@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
+using Avalonia.Input.Platform;
+using Avalonia.Media.Imaging;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -219,58 +221,73 @@ public partial class SaveWindow
                 new[] { reference.GetPixel(105,250), reference.GetPixel(258,250), reference.GetPixel(105,410),
                         reference.GetPixel(258,410) }.Distinct().Count()!=4)
                 throw new IOException($"Expected four screen swatches on {side} got {reference.Width}x{reference.Height} at {pattern.Position}");
-            var session = Capture(cancel:token);
-            var first = await Picker(primary);
-            // Shape-enabled screenshot mode reserves plain Tab for the next
-            // shape. The in-app switcher uses physical Control, not Command.
-            await MacMulti.Key(first.Host,48,1UL<<18);
-            var portrait = await Picker(side,first.Host);
-            if (portrait.Picker.MultiState.Pixels!=side.Size) throw new IOException("Portrait scale changed");
-            var local = new PixelRect(3,260,307,173);
-            var box = new PixelRect(side.X+local.X,side.Y+local.Y,local.Width,local.Height);
-            for (int y=local.Y;y<local.Bottom;y++) for (int x=local.X;x<local.Right;x++)
-                if (reference.GetPixel(x,y)!=portrait.Picker.MultiPixel(x,y)) throw new IOException($"Frozen frame mismatch {x},{y}");
-            await Drag(portrait.Picker,box,local);
-            Console.WriteLine($"MULTI F01-03 Ctrl+Tab switched primary to portrait, absolute={box} local={local} 53111 pixels");
-            if (combined == null)
-                Console.WriteLine("MULTI F01-03 partial, unified picker unavailable under current Spaces/scale configuration");
-            await MacMulti.Key(portrait.Host,17,1UL<<20);
-            await Wait(()=>session.IsCompleted,"Cmd+T");
-            await session;
-            await Wait(()=>pins.Count==1 && pins.Single().IsVisible && pins.Single().ClientSize.Width>0,"pin");
-            await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
-            pattern.Hide();
-            await Task.Delay(450,token);
-            var pin = pins.Single();
-            if (pin.MultiBounds()!=box || !pin.Topmost || pin.Owner!=null || shown || IsVisible || source!=null ||
-                pinEditor!=null || app.Windows.Any(w=>w!=pin && w.IsVisible && w.Opacity>0))
-                throw new IOException($"Expected pin={box} actual={pin.MultiBounds()} outer={pin.Position} topmost={pin.Topmost} editor={shown}");
-            using var image = SKBitmap.Decode(pin.ExportSnapshot(PinOutput.Original).Png);
-            if (image.Width!=box.Width || image.Height!=box.Height) throw new IOException("Pin resized");
-            for (int y=0;y<image.Height;y++) for (int x=0;x<image.Width;x++)
-                if (reference.GetPixel(local.X+x,local.Y+y)!=image.GetPixel(x,y)) throw new IOException($"Pin pixel mismatch {x},{y}");
-            using var live = await CaptureFrame(side,false,token) ?? throw new IOException("No live image");
-            foreach (int x in new[]{105,258}) foreach (int y in new[]{280,410})
-                if (live.GetPixel(x,y)!=reference.GetPixel(x,y)) throw new IOException($"Display pixel mismatch {x},{y}");
-            Console.WriteLine($"MULTI F04-01 PASS Cmd+T topmost={pin.MultiBounds()} 53111 original pixels, four live swatches, editor hidden");
-            pin.ExitSession(false);
+            if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")!="seam")
+            {
+                var session = Capture(cancel:token);
+                var first = await Picker(combined==null ? primary : DesktopCapture.Combined(areas));
+                // Shape-enabled screenshot mode reserves plain Tab for the next
+                // shape. The in-app switcher uses physical Control, not Command.
+                await MacMulti.Key(first.Host,48,1UL<<18);
+                var portrait = await Picker(side,first.Host);
+                if (portrait.Picker.MultiState.Pixels!=side.Size) throw new IOException("Portrait scale changed");
+                var local = new PixelRect(3,260,307,173);
+                var box = new PixelRect(side.X+local.X,side.Y+local.Y,local.Width,local.Height);
+                for (int y=local.Y;y<local.Bottom;y++) for (int x=local.X;x<local.Right;x++)
+                    if (reference.GetPixel(x,y)!=portrait.Picker.MultiPixel(x,y)) throw new IOException($"Frozen frame mismatch {x},{y}");
+                await Drag(portrait.Picker,box,local);
+                Console.WriteLine($"MULTI F01-03 Ctrl+Tab switched primary to portrait, absolute={box} local={local} 53111 pixels");
+                if (combined == null)
+                    Console.WriteLine("MULTI F01-03 partial, unified picker unavailable under current Spaces/scale configuration");
+                await MacMulti.Key(portrait.Host,17,1UL<<20);
+                await Wait(()=>session.IsCompleted,"Cmd+T");
+                await session;
+                await Wait(()=>pins.Count==1 && pins.Single().IsVisible && pins.Single().ClientSize.Width>0,"pin");
+                await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
+                pattern.Hide();
+                await Task.Delay(450,token);
+                var pin = pins.Single();
+                if (pin.MultiBounds()!=box || !pin.Topmost || pin.Owner!=null || shown || IsVisible || source!=null ||
+                    pinEditor!=null || app.Windows.Any(w=>w!=pin && w.IsVisible && w.Opacity>0))
+                    throw new IOException($"Expected pin={box} actual={pin.MultiBounds()} outer={pin.Position} topmost={pin.Topmost} editor={shown}");
+                using var image = SKBitmap.Decode(pin.ExportSnapshot(PinOutput.Original).Png);
+                if (image.Width!=box.Width || image.Height!=box.Height) throw new IOException("Pin resized");
+                for (int y=0;y<image.Height;y++) for (int x=0;x<image.Width;x++)
+                    if (reference.GetPixel(local.X+x,local.Y+y)!=image.GetPixel(x,y)) throw new IOException($"Pin pixel mismatch {x},{y}");
+                using var live = await CaptureFrame(side,false,token) ?? throw new IOException("No live image");
+                foreach (int x in new[]{105,258}) foreach (int y in new[]{280,410})
+                    if (live.GetPixel(x,y)!=reference.GetPixel(x,y)) throw new IOException($"Display pixel mismatch {x},{y}");
+                Console.WriteLine($"MULTI F04-01 PASS Cmd+T topmost={pin.MultiBounds()} 53111 original pixels, four live swatches, editor hidden");
+                pin.ExitSession(false);
+            }
+            else if (combined==null)
+                throw new IOException("No unified overlay available with this Spaces layout or scale");
             if (combined is { } frame)
             {
                 pattern.Show();
                 await Task.Delay(450,token);
                 var next = Capture(cancel:token);
-                var start = await Picker(primary);
-                await MacMulti.Key(start.Host,0,(1UL<<20)|(1UL<<17));
                 var area = DesktopCapture.Combined(areas);
-                var both = await Picker(area,start.Host);
+                var both = await Picker(area);
                 int seam = side.X<0 ? primary.X : primary.Right;
                 int scale = frame.Width/area.Width;
                 var cross = new PixelRect(seam-80,Math.Max(side.Y,primary.Y)+240,160,108);
                 var expected = new PixelRect((cross.X-area.X)*scale,(cross.Y-area.Y)*scale,160*scale,108*scale);
                 if (!both.Picker.MultiState.Combined || both.Picker.MultiState.Pixels!=frame) throw new IOException("No combined frame");
                 await Drag(both.Picker,cross,expected);
-                await MacMulti.Key(both.Host,53);
+                var pixels=new SKColor[expected.Width*expected.Height];
+                for (int y=0;y<expected.Height;y++) for (int x=0;x<expected.Width;x++)
+                    pixels[y*expected.Width+x]=both.Picker.MultiPixel(expected.X+x,expected.Y+y);
+                await MacMulti.Key(both.Host,36);
                 await next.WaitAsync(token);
+                using var read=await Clipboard!.TryGetBitmapAsync() ?? throw new IOException("No cross-display copy");
+                using var stream=new MemoryStream();
+                read.Save(stream,new PngBitmapEncoderOptions());
+                using var copy=SKBitmap.Decode(stream.ToArray());
+                if (copy.Width!=expected.Width || copy.Height!=expected.Height)
+                    throw new IOException("Combined clipboard size changed");
+                for (int y=0;y<expected.Height;y++) for (int x=0;x<expected.Width;x++)
+                    if (copy.GetPixel(x,y)!=pixels[y*expected.Width+x])
+                        throw new IOException($"Combined clipboard mismatch {x},{y}");
                 Console.WriteLine($"MULTI F01-03 cross-display drag={cross} pixels={expected} same-scale={scale}");
             }
         }

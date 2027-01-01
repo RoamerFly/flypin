@@ -759,7 +759,10 @@ public partial class SaveWindow : Window
             bool multiple = displays.Length > 1 && fixture == null && select == null;
             bool allowCombined = multiple && !record && horizontal == null &&
                 (!OperatingSystem.IsMacOS() || MacPointer.CombinedFrame(displays) != null);
-            bool combined = allowCombined && !OperatingSystem.IsMacOS() && !DesktopCapture.UsesPortal && review == null && attachment == null &&
+            // On macOS CombinedFrame already requires a shared Space and
+            // matching backing scales. Keep directed captures on their target.
+            bool combined = allowCombined && (!OperatingSystem.IsMacOS() || request == null && !copyOnly) &&
+                !DesktopCapture.UsesPortal && review == null && attachment == null &&
                 (sourceArea == null || !displays.Contains(sourceArea.Value));
             // Workbench.NoOverlay in 1.0.1 leaves the draft in the tray.
             // An explicit Edit action reopens it. Keep the fallback window

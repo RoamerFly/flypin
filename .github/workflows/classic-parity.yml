@@ -361,7 +361,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
+          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ contains(github.event.head_commit.message, '[mac-seam]') && 'seam' || matrix.route }}" RID="${{ matrix.rid }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           "$RUNNER_TEMP/multi"
   mac-privacy:

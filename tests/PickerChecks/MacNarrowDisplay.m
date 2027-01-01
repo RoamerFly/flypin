@@ -93,6 +93,8 @@ int main(void) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         BOOL multi=[env[@"MAC_CASES"] isEqual:@"native-multi"];
+        if (multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"seam"])
+            printf("::notice title=Desktop configuration::separate Spaces=%d\n", (int)NSScreen.screensHaveSeparateSpaces);
         BOOL retina=multi && [@[@"nudge2x",@"retakechange",@"retakereturn"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""];
         unsigned width=390, height=840;
 #if defined(__arm64__)
