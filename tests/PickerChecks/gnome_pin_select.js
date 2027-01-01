@@ -51,7 +51,7 @@ export default class Selection extends Extension {
                         for (const [x,y,width,height,color] of [[23,37,162,45,'#ff4500'],[295,84,37,86,'#adff2f']])
                             this.landmarks.add_child(new St.Widget({x,y,width,height,reactive:false,
                                 style:'background-color: '+color+';'}));
-                        Main.layoutManager.addChrome(this.landmarks,{affectsInputRegion:false});
+                        Main.layoutManager.addChrome(this.landmarks);
                     }
                     if (++ticks<8) return GLib.SOURCE_CONTINUE;
                     if (!recording) {
