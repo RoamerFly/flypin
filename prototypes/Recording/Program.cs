@@ -230,6 +230,7 @@ Console.WriteLine($"READY {store.Count} {store.Frames} {store.Interrupted}{capab
 Process? capture = null;
 Task? progress = null;
 int latestFrame = 0;
+long advancedAt = 0;
 WindowsRecordingLayout? windowsLayout = null;
 var recordingTime = new Stopwatch();
 async Task Drain(Process p)
@@ -239,11 +240,24 @@ async Task Drain(Process p)
         {
             int count = int.Parse(line[6..]);
             windowsLayout?.Progress(count);
+            if (count > latestFrame) Volatile.Write(ref advancedAt, Stopwatch.GetTimestamp());
             Volatile.Write(ref latestFrame,count);
 #if FLYPIN_WINDOWS_ENCODER_EXIT
             WindowsEncoderExit.OnProgress(p,count);
 #endif
         }
+}
+
+// A wedged encoder can hold both its progress pipe and the unsealed
+// fragment open. Release the writer before allowing offline recovery.
+async Task<int> StalledEncoder(Process encoder, Task drain)
+{
+    Console.Error.WriteLine($"Encoder stalled at frame {Volatile.Read(ref latestFrame)}");
+    if (!encoder.HasExited) encoder.Kill();
+    await encoder.WaitForExitAsync();
+    await drain;
+    Console.WriteLine(windowsLayout?.Finish(store,latestFrame) == 0 ? "NO_STABLE_SCREEN" : "INTERRUPTED");
+    return 4;
 }
 
 // ForwardFrames closes FFmpeg's stdin even on truncated input. Allow a
@@ -271,8 +285,23 @@ try
         {
             // An encoder that closed its progress stream cannot be trusted to
             // keep recording. Notify the toolbar even if the user stays idle.
-            var completed = transfer == null ? await Task.WhenAny(input, progress)
-                : await Task.WhenAny(input, transfer, progress);
+            var next = transfer == null ? Task.WhenAny(input, progress)
+                : Task.WhenAny(input, transfer, progress);
+            // All live inputs deliver 12 fps even on a static desktop.
+            // Count advancing frames, not repeated progress messages. Recheck
+            // after a grace interval to allow queued output after host sleep.
+            while (!next.IsCompleted)
+            {
+                long observed = Volatile.Read(ref advancedAt);
+                if (Stopwatch.GetElapsedTime(observed) >= TimeSpan.FromSeconds(12))
+                {
+                    if (await Task.WhenAny(next, Task.Delay(1000)) == next) break;
+                    if (!next.IsCompleted && observed == Volatile.Read(ref advancedAt))
+                        return await StalledEncoder(capture, progress);
+                }
+                else await Task.WhenAny(next, Task.Delay(1000));
+            }
+            var completed = await next;
             if (completed != input)
             {
                 if (mac && completed == transfer)
@@ -561,6 +590,7 @@ try
             // Drain -progress throughout recording. A full stdout pipe stalls
             // the encoder before it can flush the last second at pause.
             recordingTime.Restart();
+            advancedAt = Stopwatch.GetTimestamp();
             progress = Drain(capture);
             Console.WriteLine("RECORDING");
         }
@@ -677,7 +707,8 @@ try
                 }
                 catch (IOException) { endedEarly = true; }
             }
-            await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            try { await capture.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8)); }
+            catch (TimeoutException) { return await StalledEncoder(capture, progress!); }
             if (camera != null) { await camera.DisposeAsync(); camera = null; }
             await progress!;
             int encodedFrames = latestFrame;
