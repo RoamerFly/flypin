@@ -58,6 +58,13 @@ export default class Selection extends Extension {
                     }
                     if (!GLib.file_test(parent+'/reference.png',GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
                     note('desktop reference captured');
+                    // Headless software compositors can suppress animations.
+                    // Observe the two competing Shell events without changing
+                    // either the screenshot handler or the portal response.
+                    note('animations '+St.Settings.get().enable_animations);
+                    Main.screenshotUI.connectObject(
+                        'screenshot-taken',()=>note('taken '+GLib.get_monotonic_time()),
+                        'closed',()=>note('closed '+GLib.get_monotonic_time()),this);
                 }
                 GLib.file_set_contents(parent+'/ready','ok');
                 ready=true;
@@ -152,6 +159,7 @@ export default class Selection extends Extension {
     }
     disable() {
         if (this.timer) GLib.Source.remove(this.timer);
+        Main.screenshotUI?.disconnectObject(this);
         this.landmarks?.destroy();
     }
 }

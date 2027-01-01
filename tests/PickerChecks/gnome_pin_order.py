@@ -246,6 +246,7 @@ per-window=false
         isolated.pop("DISPLAY")
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
+        if real: mode.append("--force-animations")
         shell=sp.Popen(["gnome-shell",*mode,"--wayland","--no-x11","--wayland-display=flypin-check"],
                        env=isolated,stdout=log,stderr=sp.STDOUT)
     try:
