@@ -141,15 +141,24 @@ internal static partial class MacPointer
                 Flag(app,sel_registerName("isHidden"))!=0) return false;
             if (frame is PixelRect bounds)
             {
-                if (!SelectWindow(target,bounds,true) || FrontWindow(target.Pid)!=target.Id) return false;
+                // Inactive applications can retain their old stacking order
+                // until activation even after AX confirms the new main window.
+                if (!SelectWindow(target,bounds,true)) return false;
             }
             else if (!target.IsOnlyVisibleWindow()) return false;
             if (Pid(Front())!=target.Pid && Activate(app,sel_registerName("activateWithOptions:"),0)==0)
                 return false;
             // Only observe the result. Never steal focus back on a later timer.
             for (int i=0;i<10 && Pid(Front())!=target.Pid;i++) await Task.Delay(40);
-            return Pid(Front())==target.Pid && (frame is PixelRect exact ?
-                FrontWindow(target.Pid)==target.Id && SelectWindow(target,exact,false) : target.IsOnlyVisibleWindow());
+            if (Pid(Front())!=target.Pid) return false;
+            if (frame is not PixelRect exact) return target.IsOnlyVisibleWindow();
+            for (int i=0;i<8 && FrontWindow(target.Pid)!=target.Id;i++)
+            {
+                if (Pid(Front())!=target.Pid || UniqueFrame(target)!=exact) return false;
+                await Task.Delay(20);
+            }
+            return Pid(Front())==target.Pid && FrontWindow(target.Pid)==target.Id &&
+                SelectWindow(target,exact,false);
         }
 
         internal static SelectionFocus? Remember(QuestionWindow? question = null)
