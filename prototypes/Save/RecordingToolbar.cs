@@ -1462,7 +1462,10 @@ internal static class RecordingToolbar
             sampler.Stop();
             compactPrompts?.ClearLiveCues();
             content.IsEnabled = false;
-            ink.Transition(true, recording);
+            // A microphone command does not change the shared window or its
+            // timeline. Keep the separate board and its pending gesture alive.
+            if (!changeMic || cast == null || monitor)
+                ink.Transition(true, recording);
             inline?.Suspend(true);
             try
             {

@@ -78,6 +78,9 @@ def run():
     tone.unlink()
     if paired:
         mic.unlink()
+    if os.getenv('FLYPIN_BOARD_MIC')=='1':
+        assert mode==2 and output.name=='capture-pauses-mic' and not list(output.rglob('*.mp4'))
+        return
     segments = list(map(int,(output/'segments.txt').read_text().split()))
     assert len(segments)==3 and min(segments)>=6
     movie, = output.rglob('*.mp4')

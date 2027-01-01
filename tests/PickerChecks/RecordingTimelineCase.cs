@@ -53,7 +53,8 @@ public partial class SaveWindow
             if (DesktopCapture.Displays(Screens,false).Areas.Single()!=area) throw new IOException("Unexpected X11 desktop");
         }
         string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
-        bool closeOnly=operation=="capture-retake" && Env("FLYPIN_CHECK_CLOSE")=="1";
+        bool boardMic=portal && operation=="capture-pauses-mic" && Env("FLYPIN_BOARD_MIC")=="1";
+        bool closeOnly=boardMic || operation=="capture-retake" && Env("FLYPIN_CHECK_CLOSE")=="1";
         bool cameraAuth=Env("FLYPIN_MAC_CAMERA_AUTH")=="1";
         bool cameraWaitPause=Env("FLYPIN_CAMERA_WAIT_PAUSE")=="1";
         if (cameraWaitPause && !cameraAuth) throw new IOException("Camera pause requires the isolated Mac fixture");
@@ -161,7 +162,7 @@ public partial class SaveWindow
             {
                 await Wait(()=>ButtonFor("×")!=null && ButtonFor("暂停")!=null && ButtonFor(stop)!=null,"live close button");
                 await Task.Delay(350,token);
-                if (Env("FLYPIN_BOARD_HINT")=="1")
+                if (boardMic || Env("FLYPIN_BOARD_HINT")=="1")
                 {
                     Check(portal && Bar()!.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible &&
                         t.Text=="点“标注”打开实时标注画布"),"F09-09 window share names the live board");
@@ -171,6 +172,20 @@ public partial class SaveWindow
                     await Wait(()=>Board()?.ClientSize.Width>0,"open live board");
                     Check(ButtonFor("暂停")!=null,"F09-09 recording remains live with board open");
                     await ClassicDesktopCheck.Snap(Board()!,"live-board");
+                    if (boardMic)
+                    {
+                        var original=Board()!;
+                        bool closing=false;
+                        original.PropertyChanged+=(_,e)=>{ if (e.Property==Visual.IsVisibleProperty && !original.IsVisible) closing=true; };
+                        foreach (bool mute in new[]{true,false})
+                        {
+                            Press(ButtonFor(mute?"关闭麦克风":"开启麦克风") ?? throw new IOException("mic action unavailable"));
+                            await Wait(()=>ButtonFor(mute?"开启麦克风":"关闭麦克风")!=null,"microphone switched");
+                            Check(!closing && Board()==original && ButtonFor("暂停")!=null,
+                                "F09-09 same board remains visible, muted="+mute);
+                            await ClassicDesktopCheck.Snap(Bar()!,mute?"muted":"unmuted");
+                        }
+                    }
                     Board()!.Close();
                     await Wait(()=>Board()==null && ButtonFor("×")!=null,"return to controller");
                 }
