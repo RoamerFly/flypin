@@ -325,27 +325,19 @@ def seat(stack,out,loss,x11,output,manual,quick):
             if "kill-source-output" in ctl("--help"):
                 ctl("kill-source-output",str(index))
             else:
-                # PulseAudio 16 exposes this command in its native CLI only.
-                path=home/"pulse/cli"
-                assert not path.exists()
-                module=ctl("load-module","module-cli-protocol-unix","socket="+str(path))
-                assert module.isdecimal()
+                # Pulse 16 has no pactl kill-source-output. Close only this
+                # worker's pacat reader, pinned across the lineage recheck.
+                import signal
+                pid=int(target["properties"]["application.process.id"])
+                assert pid>1 and pid!=witness.pid
+                fd=os.pidfd_open(pid)
                 try:
-                    with unix.socket(unix.AF_UNIX,unix.SOCK_STREAM) as cli:
-                        check_peer(cli,path)
-                        def prompt():
-                            answer=b""
-                            while b">>>" not in answer:
-                                part=cli.recv(4096)
-                                assert part and len(answer)<8192,answer
-                                answer+=part
-                            return answer
-                        prompt()
-                        assert [s["index"] for s in recorder_streams()]==[index]
-                        cli.sendall(f"kill-source-output {index}".encode()+bytes([10]))
-                        print("private CLI",prompt())
+                    current,=recorder_streams()
+                    assert current["index"]==index and int(current["properties"]["application.process.id"])==pid
+                    signal.pidfd_send_signal(fd,signal.SIGTERM)
+                    print("stopped isolated pacat",pid,index)
                 finally:
-                    ctl("unload-module",module)
+                    os.close(fd)
         return index
 
     def endpoint(label):
