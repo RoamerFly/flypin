@@ -32,7 +32,7 @@ def supervise(binary,mode):
             if key.startswith(("DBUS_","WAYLAND_","FLYPIN_WAYLAND_","PULSE_","PIPEWIRE_")) or key in (
                     "DISPLAY","SWAYSOCK","XDG_CURRENT_DESKTOP"):
                 env.pop(key)
-        if mode=="secondary":
+        if mode in ("secondary","secondary-confirm"):
             env.pop("NO_AT_BRIDGE",None)
             env.pop("AT_SPI_BUS_ADDRESS",None)
             env.update(XDG_CURRENT_DESKTOP="GNOME",XDG_SESSION_DESKTOP="gnome",DESKTOP_SESSION="gnome",
@@ -72,7 +72,7 @@ def run(stack,out,mode):
         stack.callback(stop)
         return proc
 
-    if mode=="secondary":
+    if mode in ("secondary","secondary-confirm"):
         from gnome_scroll_secondary import verify
         verify(stack,out,launch)
         return
@@ -339,13 +339,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary","wrong-origin","wrong-size",*EDGES)
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary","secondary-confirm","wrong-origin","wrong-size",*EDGES)
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary","wrong-origin","wrong-size",*EDGES)
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary","secondary-confirm","wrong-origin","wrong-size",*EDGES)
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""

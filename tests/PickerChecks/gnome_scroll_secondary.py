@@ -16,7 +16,8 @@ from wayland_record_input import pipewire_snapshot
 
 def verify(stack,out,launch):
     home=Path.home()
-    assert out.name=="scroll-mask-secondary" and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+    confirm=out.name=="scroll-mask-secondary-confirm"
+    assert (confirm or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     env=seat.profile(dict(os.environ),out)
     observer=home/"data/gnome-shell/extensions/geometry@flypin"
     observer.mkdir()
@@ -142,7 +143,9 @@ def verify(stack,out,launch):
     assert original.crop(crop).tobytes()==page.crop((960,220,1280,420)).tobytes(),"GTK secondary content"
     Path("crop").write_text("960 220")
     assert monitor.poll() is None
-    app=launch("flypin",["./FlyPin.Save","secondary"])
+    if confirm:
+        original.crop((0,0,1600,1000)).save("primary.png")
+    app=launch("flypin",["./FlyPin.Save","secondary-confirm" if confirm else "secondary"])
 
     def chooser():
         info=state()
@@ -197,6 +200,27 @@ def verify(stack,out,launch):
         share=next(i for i in controls() if i[1].lower()=="share")
         click(share)
     seat.drive("mousemove",400,500)
+    if confirm:
+        wait(Path("mapped").is_file,"authorized monitor confirmation",15)
+        def verify_picker(stage):
+            scene=state()
+            windows=[w for w in scene["windows"] if w[0]==app.pid]
+            print(f"::notice title=GNOME {stage}::picker={windows}, crop={Path(stage).read_text()}")
+            picker,=windows
+            assert picker[5]=="选择截图区域" and scene["focus"]==picker[:5]
+            assert picker[1:5] in ([0,0,1600,1000],[1600,0,1280,720])
+            assert not Path("ready").exists() and "member=AttachMonitor" not in events()
+            snap(stage)
+        verify_picker("mapped")
+        with Image.open(shutil.copy2("authorized.png",out/"authorized.png")) as authorized:
+            assert authorized.size==(1280,720)
+            # Both the initial and edited selections must show the new GTK document.
+            box=(959,220,1280,420)
+            assert authorized.convert("RGB").crop(box).tobytes()==page.crop(box).tobytes(),"wrong confirmation source"
+        seat.drive("key","--delay",90,"Right")
+        wait(Path("adjusted").is_file,"one pixel keyboard adjustment",5)
+        verify_picker("adjusted")
+        seat.drive("key","--delay",90,"Return")
     wait(Path("ready").is_file,"secondary toolbar",17)
     wait(lambda:"interface=org.flypin.Scroll; member=AttachMonitor" in events(),"AttachMonitor")
     stream=re.search(r'string "streams"\s+variant\s+array\s*\[\s*struct\s*\{\s*uint32 (\d+)',events())
@@ -235,15 +259,16 @@ def verify(stack,out,launch):
 
     x,y,height=toolbar("initial",0,"ready")
     assert (x,y)==(2186,430) and height>44
-    seat.drive("mousemove",x+12,y+21,"sleep",.14,"mousedown",1)
-    try:
-        for i in range(1,7):
-            seat.drive("mousemove",x+12-62*i,y+21-52*i,"sleep",.11)
-    finally:
-        seat.drive("mouseup",1)
-    seat.drive("mousemove",400,500)
-    bx,by,_=toolbar("dragged",0,"ready")
-    assert bx<x-260 and by<y-200,"toolbar did not follow the grip"
+    if not confirm:
+        seat.drive("mousemove",x+12,y+21,"sleep",.14,"mousedown",1)
+        try:
+            for i in range(1,7):
+                seat.drive("mousemove",x+12-62*i,y+21-52*i,"sleep",.11)
+        finally:
+            seat.drive("mouseup",1)
+        seat.drive("mousemove",400,500)
+        bx,by,_=toolbar("dragged",0,"ready")
+        assert bx<x-260 and by<y-200,"toolbar did not follow the grip"
     seat.drive("mousemove",2670,324,"sleep",.14,"click",1)
     wait(lambda:clicks,"click through mask")
     seat.drive("mousemove",2670,325,"sleep",.15,"click",5)
@@ -267,5 +292,7 @@ def verify(stack,out,launch):
     settle(.4)
     restored=snap("released")
     assert restored.crop(shade).tobytes()==page.crop((20,438,80,504)).tobytes(),"mask survived completion"
+    detail=("injected prior Shell primary 1600x1000 and Scroll action, real mapped preview, Right and Return"
+            if confirm else "grip drag")
     print("::notice title=GNOME F06-04 secondary::system chooser, main unshaded, secondary 1280x720+1600, "
-          "grip drag, preview growth, GTK click and wheel, Done, 79360 pixels exact, links 1/0")
+          +detail+", preview growth, GTK click and wheel, Done, 79360 pixels exact, links 1/0")

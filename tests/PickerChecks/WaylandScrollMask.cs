@@ -19,7 +19,7 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "secondary-confirm" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
@@ -48,6 +48,23 @@ internal sealed class WaylandScrollMask : Application
             catch (Exception e) { Console.Error.WriteLine(e); app.Shutdown(1); }
         });
         base.OnFrameworkInitializationCompleted();
+    }
+}
+
+internal sealed partial class RegionPicker
+{
+    internal PixelRect CheckSharedMonitorPreview()
+    {
+        if (selectionSize!=new PixelSize(1280,720) || snapPixels is not { Width:1280,Height:720 } ||
+            mediaPrompt!="请核对本次授权的实际画面和选区   ·   1280 × 720 px" ||
+            regionAction!=null || recalled is not PixelRect box)
+            throw new IOException($"No editable monitor confirmation: {mediaPrompt} {selectionSize} {recalled}");
+        if (!File.Exists("authorized.png"))
+        {
+            using var png=snapPixels.Encode(SKEncodedImageFormat.Png,100);
+            File.WriteAllBytes("authorized.png",png.ToArray());
+        }
+        return box;
     }
 }
 
@@ -108,13 +125,26 @@ public partial class SaveWindow
         // page and the toolbar is delivered by the private Mutter seat.
         allowScrollMask=true;
         var p=File.ReadAllText("crop").Split(' ').Select(int.Parse).ToArray();
-        bool secondary=app.Args[0]=="secondary";
+        bool confirm=app.Args[0]=="secondary-confirm";
+        bool secondary=confirm || app.Args[0]=="secondary";
         if (secondary && (Screens.All.Count!=2 || Screens.All.Any(s=>s.Scaling!=1) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(0,0,1600,1000)) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(1600,0,1280,720))))
             throw new IOException("Unexpected outputs "+string.Join(",",Screens.All.Select(s=>s.Bounds)));
         int selections=0, clicks=0, wheels=0;
-        var capture=Capture(horizontal:false,select:size=>
+        async Task FromOrdinarySelection()
+        {
+            // Inject only the prior primary screenshot and the selected media
+            // action. The new source, editable confirmation and result are live.
+            using var previous=SKBitmap.Decode("primary.png");
+            var primary=new PixelRect(0,0,1600,1000);
+            if (previous.Width!=primary.Width || previous.Height!=primary.Height)
+                throw new IOException("Unexpected original frame");
+            var displays=Screens.All.Select(s=>s.Bounds).ToArray();
+            await CaptureMediaSelection(RegionAction.Scroll,previous,primary,new PixelRect(1199,306,400,277),
+                primary,displays,new RegionSpace(primary,primary.Size,displays,"portal"),token);
+        }
+        var capture=confirm ? FromOrdinarySelection() : Capture(horizontal:false,select:size=>
         {
             if (++selections!=1 || size!=(secondary ? new PixelSize(1280,720) : new PixelSize(1600,1000)))
                 throw new IOException("Unexpected monitor "+size);
@@ -143,6 +173,24 @@ public partial class SaveWindow
                 await Task.Delay(45,token);
             }
             await Task.Delay(440,token);
+        }
+        if (confirm)
+        {
+            Window? Picker()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.IsActive &&
+                w.Title=="选择截图区域" && w.Content is RegionPicker { Bounds.Width:>300 });
+            await Wait(()=>Picker()!=null);
+            var host=Picker()!;
+            var picker=(RegionPicker)host.Content!;
+            var initial=picker.CheckSharedMonitorPreview();
+            if (initial!=new PixelRect(959,220,320,200) || Bar()!=null || source!=null)
+                throw new IOException("Unexpected initial confirmation "+initial);
+            File.WriteAllText("mapped",initial.ToString());
+            await Wait(()=>Picker()==host && picker.CheckSharedMonitorPreview()==new PixelRect(960,220,320,200));
+            if (Bar()!=null || source!=null || !host.IsActive)
+                throw new IOException("Premature scroll before accepting the new region");
+            File.WriteAllText("adjusted",picker.CheckSharedMonitorPreview().ToString());
+            await Wait(()=>!host.IsVisible);
+            selections++;
         }
         await Wait(()=>Bar()?.GetVisualDescendants().OfType<Border>()
             .Any(c=>c.Name=="longPreviewDock" && c.IsEffectivelyVisible && c.Bounds.Width>0)==true);

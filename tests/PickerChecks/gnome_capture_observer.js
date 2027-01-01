@@ -23,7 +23,8 @@ export default class CaptureObserver extends Extension {
             // virtual wheel on the private native backend instead.
             this._pointer.notify_discrete_scroll(now, [Clutter.ScrollDirection.UP, Clutter.ScrollDirection.DOWN,
                 Clutter.ScrollDirection.LEFT, Clutter.ScrollDirection.RIGHT][a-4], Clutter.ScrollSource.WHEEL);
-        } else if (op === 'key' && ['F1','F6','F11','Escape','Home','Return','z'].includes(a)) {
+        } else if (op === 'key' && (['F1','F6','F11','Escape','Home','Return','z'].includes(a) ||
+            (this._confirm && a==='Right'))) {
             this._keyboard.notify_keyval(now, Clutter['KEY_' + a],
                 b ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
         } else if (op === 'screen') {
@@ -53,7 +54,8 @@ export default class CaptureObserver extends Extension {
         this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
-        this._secondary = GLib.path_get_basename(root)==='scroll-mask-secondary';
+        this._confirm = GLib.path_get_basename(root)==='scroll-mask-secondary-confirm';
+        this._secondary = this._confirm || GLib.path_get_basename(root)==='scroll-mask-secondary';
         const resident = GLib.path_get_basename(root).startsWith('resident-');
         if (GLib.path_get_basename(root) === 'resident-conflict') {
             // Private Shell only: emulate another desktop command owning F1.
