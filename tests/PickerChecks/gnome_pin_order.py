@@ -443,9 +443,9 @@ per-window=false
                         print(f"::notice title=GNOME secondary::compositor={actual} selection target={target}")
                         if real:
                             requested=(1412 if env.get("FLYPIN_GNOME_SEAM")=="1" else 2510,220,371,200)
-                            if fraction: requested=(1430,238,380,200)
+                            if fraction: requested=(1428,236,384,204)
                             if left:
-                                requested=(1070 if left=="seam" else 26,238,380,200)
+                                requested=(1068 if left=="seam" else 24,236,384,204)
                                 (result/"placement.json").write_text(json.dumps(dict(case=left,
                                     expected=requested,observed=actual[1:],above=actual[0])))
                             assert target==requested

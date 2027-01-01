@@ -152,20 +152,21 @@ export default class PinAbove extends Extension {
                             const scales = displays.map((_, i) => global.display.get_monitor_scale(i));
                             if (Math.max(...scales) !== raster || scales.some(s => ![1,1.25,1.5,1.75,2].includes(s)))
                                 return false;
+                            const inset = raster===1.25 || raster===1.75 ? 12 : 10;
                             const parts = [];
                             let area = 0;
                             for (const a of displays) {
-                                const l = Math.max(x+10, a.x);
-                                const t = Math.max(y+10, a.y);
-                                const r = Math.min(x+rect.width-10, a.x+a.width);
-                                const b = Math.min(y+rect.height-10, a.y+a.height);
+                                const l = Math.max(x+inset, a.x);
+                                const t = Math.max(y+inset, a.y);
+                                const r = Math.min(x+rect.width-inset, a.x+a.width);
+                                const b = Math.min(y+rect.height-inset, a.y+a.height);
                                 if (l >= r || t >= b) continue;
                                 if (parts.some(p => p.l < r && p.r > l && p.t < b && p.b > t))
                                     return false;
                                 parts.push({l,t,r,b});
                                 area += (r-l)*(b-t);
                             }
-                            return area > 0 && area === (rect.width-20)*(rect.height-20);
+                            return area > 0 && area === (rect.width-2*inset)*(rect.height-2*inset);
                         };
                         if ((!absolute && !anchor) || (absolute ? covered() : displays.filter(fits).length === 1)) {
                             // These requests follow an explicit selection, grip or

@@ -30,9 +30,13 @@ internal sealed partial class PinWindow
         ToggleType = MenuItemToggleType.CheckBox, IsChecked = true };
     // A Wayland toplevel cannot offset itself to compensate for changing the
     // frame. Leave its transparent margin in place while the glow is off.
-    private double ShadowPadding => shadowEnabled || DesktopCapture.UsesPortal ? Math.Max(10,9/RenderScaling) : 0;
+    // At 125% and 175%, ten logical points end halfway through a device
+    // pixel. Leave two transparent points outside the original glow so both
+    // image edges land on the native grid, without stretching the bitmap.
+    private int OuterInset => rasterScale is 1.25 or 1.75 ? 12 : 10;
+    private double ShadowPadding => shadowEnabled || DesktopCapture.UsesPortal ? Math.Max(OuterInset,9/RenderScaling) : 0;
     private static int GlowPixels(double scale) => Math.Max(9,(int)Math.Round(10*scale));
-    private int InsetPixels(double scale) => shadowEnabled || DesktopCapture.UsesPortal ? GlowPixels(scale) : 0;
+    private int InsetPixels(double scale) => shadowEnabled || DesktopCapture.UsesPortal ? Math.Max(9,(int)Math.Round(OuterInset*scale)) : 0;
 
     // PinGlow.cs (1.0.1) draws four strips outside the image. Top and bottom
     // include the corners. The first corner pixel is one column past the edge,
@@ -52,7 +56,8 @@ internal sealed partial class PinWindow
         base.Render(context);
         if (!shadowEnabled || editingForSave) return;
         double scale = RenderScaling;
-        int pad = GlowPixels(scale);
+        int pad = InsetPixels(scale);
+        int glow = GlowPixels(scale);
         int width = (int)Math.Round(Bounds.Width * scale), height = (int)Math.Round(Bounds.Height * scale);
         if (width <= 2*pad || height <= 2*pad) return;
         void Fill(IBrush tint,int x,int y,int w,int h) =>
@@ -60,7 +65,7 @@ internal sealed partial class PinWindow
         for (int i=0; i<pad; i++)
         {
             int top=pad-i-1, bottom=height-pad+i;
-            var tint=GlowTint(i*i,pad);
+            var tint=GlowTint(i*i,glow);
             if (tint==glowPalette[0]) break;
             Fill(tint,pad,top,width-2*pad,1);
             Fill(tint,pad,bottom,width-2*pad,1);
@@ -68,7 +73,7 @@ internal sealed partial class PinWindow
             Fill(tint,width-pad+i,pad,1,height-2*pad);
             for (int j=1; j<=pad; j++)
             {
-                var corner=GlowTint(i*i+j*j,pad);
+                var corner=GlowTint(i*i+j*j,glow);
                 if (corner==glowPalette[0]) break;
                 Fill(corner,pad-j,top,1,1);
                 Fill(corner,pad-j,bottom,1,1);

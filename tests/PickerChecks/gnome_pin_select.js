@@ -194,7 +194,7 @@ export default class Selection extends Extension {
                 step++;
             }
             if (step>=11 && w.get_wm_class()==='org.flypin.pin' && w.is_above() && ++stable===9) {
-                GLib.file_set_contents(root+'/goal',[left,top,width,200].join(' '));
+                GLib.file_set_contents(root+'/goal',(fractional?[left-2,top-2,width+4,204]:[left,top,width,200]).join(' '));
                 GLib.file_set_contents(root+'/rect',[stable,1,r.x,r.y,r.width,r.height].join(' '));
                 this.shot(root).catch(e=>console.error('flypin screenshot '+e));
             }

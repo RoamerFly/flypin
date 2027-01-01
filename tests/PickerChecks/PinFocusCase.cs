@@ -205,6 +205,11 @@ public partial class SaveWindow
             Check(!IsVisible && app.Windows.OfType<PinWindow>().Count()==1 &&
                 !opened.Contains(nameof(SaveWindow)) && testCaptureSource==null,
                 "GNOME secondary display native screenshot Ctrl+T opens only one pin "+string.Join(",",opened)+" "+Message.Text);
+            if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_FRACTION")=="1")
+            {
+                var shown=app.Windows.OfType<PinWindow>().Single();
+                Console.WriteLine($"Projected pin {shown.Bounds} scale={shown.RenderScaling} content={(shown.Content as Border)?.Margin}");
+            }
             while (!File.Exists(Path.Combine(Root,"done"))) await Task.Delay(60,limit.Token);
             Check(Directory.GetFiles(Path.Combine(Portable.Data,"auto-pins"),"*.png").Length==1,
                 "GNOME secondary display one persisted pin");
