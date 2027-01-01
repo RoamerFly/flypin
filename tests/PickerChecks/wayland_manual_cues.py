@@ -38,15 +38,15 @@ def verify_movie(out,movie,transitions):
 def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,observed):
     from gi.repository import Gdk
     movie=Path.home()/"manual.mp4"
-    chooser=save_portal(bus,root,movie)
+    # The regular controller supports both pause and explicit editor export.
+    # Quick MP4 for a window stream intentionally has no pause button.
+    chooser=save_portal(bus,root,movie,quick=False)
     assert "cue option disabled" in observed()
     click(cx-180,cy-94)  # The disabled setting must stay off.
-    click(cx,cy-52)
     click(cx+143,cy)
-    wait(lambda:chooser,"MP4 destination")
     wait(lambda:"ink bar ready" in observed(),"active recording",20)
-    assert chooser==["SaveFile"] and "cue automatic False" in observed()
-    session,=Path.home().glob(".FlyPin-*")
+    assert not chooser and "cue automatic False" in observed()
+    session,=Path("env/temp").glob(".FlyPin-*")
     def layers():
         return sorted(session.glob("ink-??????????.png"))
     def press(location,which):
@@ -118,8 +118,17 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     wait(lambda:"cue state 暂停" in observed(),"resumed",12)
     settle(1.3)
     assert "Close" not in cast
-    press(bar,"save")
-    wait(lambda:movie.is_file() and "Close" in cast,"MP4 and stream closed",25)
+    press(bar,"stop")
+    wait(lambda:"revoked editor ready" in observed(),"actual clip editor",20)
+    move(1430,840)
+    settle(.35)
+    editor=locate(out,"editor","clip-editor",snap,settle)
+    export,=[s.split() for s in observed() if s.startswith("revoked button export ")]
+    assert export[-1]=="enabled=True" and not chooser
+    click(editor[0]+int(export[3]),editor[1]+int(export[4]))
+    wait(lambda:movie.is_file() and "Close" in cast and "revoked editor closed" in observed(),
+         "MP4 and stream closed",25)
+    assert chooser==["SaveFile"],chooser
     n,counts=verify_movie(out,movie,timeline)
     return (f"F09-14 manual only: real MP4 {n} frames, left/right 6+6 frames {counts} pixels, "
             "Ctrl+C 15 frames, GTK click no auto cue, pause/restart clean")

@@ -26,6 +26,12 @@ internal sealed partial class RegionPicker
         if (picker == null)
         {
             Log($"other-window {window.GetType().Name} {window.Title}");
+            if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1")
+            {
+                if (window.Title=="剪辑录屏") _ = ObserveRevocation(window); // existing editor observer
+                else if (window is RecordingInkBoard || window.Title=="FlyPin · 录屏") _ = ObserveSharedInk(window);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_REVOCATION")=="1")
             {
                 if (window.Title is "FlyPin · 录屏" or "FlyPin · 快速 MP4" or "退出录屏" or "剪辑录屏" or "快速 MP4")
@@ -317,7 +323,7 @@ internal sealed partial class RegionPicker
             if (!board)
             {
                 var status = controls.OfType<TextBlock>().Single(c=>c.Name=="recordingStatus");
-                var save = controls.OfType<Button>().Single(c=>c.Name=="save");
+                var save = controls.OfType<Button>().Single(c=>c.Name==(manual ? "stop" : "save"));
                 for (int i=0;i<100 && window.IsVisible && (!save.IsEffectivelyEnabled ||
                     status.Text?.StartsWith("录制中")!=true);i++) await Task.Delay(110);
                 if (!save.IsEffectivelyEnabled || !window.IsVisible || status.Text?.StartsWith("录制中")!=true)
@@ -334,7 +340,7 @@ internal sealed partial class RegionPicker
                     {
                         "左键提示"=>"ink-left","右键提示"=>"ink-right","插入按键提示"=>"ink-key",_=>id
                     };
-                if (id==null || !(board ? id.StartsWith("ink") : id is "draw" or "save" || manual && id=="pause")) continue;
+                if (id==null || !(board ? id.StartsWith("ink") : id is "draw" or "save" || manual && id is "pause" or "stop")) continue;
                 if (manual && id=="pause")
                     button.PropertyChanged+=(_,e)=>{
                         if (e.Property==ContentControl.ContentProperty) Log($"cue state {button.Content}");
