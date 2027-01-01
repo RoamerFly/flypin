@@ -52,7 +52,7 @@ def check_frames(out,movie,cut):
     clean=np.ones((165,420),bool)
     clean[62:103,72:352]=False
     e0=np.abs(before-reference(0)).max(axis=(1,2,3))
-    e1=np.abs(after[:,clean]-reference(2)[clean]).max(axis=(1,2,3))
+    e1=np.abs(after[:,clean]-reference(2)[clean]).max(axis=(1,2))
     distance=np.abs(after-[216,74,47]).max(axis=3)
     red=(after[:,:,:,0]>140)&(after[:,:,:,2]<132)&(after[:,:,:,1]<140)
     head=red[:,69:96,316:322].sum(axis=1).max(axis=1)
