@@ -19,6 +19,7 @@ internal static class MacFieldProbe
     private static async Task Pointer(Window host,Control field,bool right,string name,CancellationToken token)
     {
         if (OperatingSystem.IsLinux()) await LinuxFieldInput.Focus(host,token);
+        else if (OperatingSystem.IsWindows()) await HostedWinInput.Focus(host);
         else if (!host.IsActive) host.Activate();
         await InkUndoCase.Until(()=>(host.IsActive || OperatingSystem.IsLinux() && DesktopCapture.UsesPortal) && field.IsEffectivelyVisible && field.Bounds.Width>10 &&
             field.Bounds.Height>6,"map "+name,token);
@@ -29,7 +30,7 @@ internal static class MacFieldProbe
                 !MacPointer.MacCueAllowed()) throw new IOException("Lost Mac editor "+name);
         }
         var at=field.PointToScreen(new Point(Math.Min(13,field.Bounds.Width/2),Math.Min(14,field.Bounds.Height/2)));
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsMacOS())
         {
             MacPointer.InkMouse(5,at,Guard);
             await Task.Delay(110,token);
@@ -41,6 +42,7 @@ internal static class MacFieldProbe
         try
         {
             if (OperatingSystem.IsLinux()) await LinuxFieldInput.Click(host,field,at,right,token);
+            else if (OperatingSystem.IsWindows()) await HostedWinInput.Click(host,field,right);
             else
             {
                 MacPointer.CueMouse(right,true,at,Guard);
@@ -93,11 +95,12 @@ internal static class MacFieldProbe
     }
 
     internal static Task WithPinyin(Func<Task> body,CancellationToken token) =>
-        OperatingSystem.IsLinux()?body():MacPointer.WithPinyin(body,token);
+        OperatingSystem.IsMacOS()?MacPointer.WithPinyin(body,token):body();
 
     internal static Task Return(Window host,TextBox field,CancellationToken token)
     {
         if (OperatingSystem.IsLinux()) return LinuxFieldInput.Keys(host,field,true,token);
+        if (OperatingSystem.IsWindows()) return HostedWinInput.Keys(host,field,"Return");
         MacPointer.ImeKey(host,field,36);
         return Task.CompletedTask;
     }
@@ -110,8 +113,14 @@ internal static class MacFieldProbe
         await InkUndoCase.Until(()=>field.IsFocused,"input focus "+name,token);
         field.SelectionStart=field.SelectionEnd=field.CaretIndex=sample.Length;
         var presenter=field.GetVisualDescendants().OfType<TextPresenter>().Single();
-        bool Marked()=>!string.IsNullOrEmpty(presenter.PreeditText);
+        bool Marked()=>!string.IsNullOrEmpty(presenter.PreeditText) ||
+            OperatingSystem.IsWindows() && WindowsImeSession.Active(field);
         if (OperatingSystem.IsLinux()) await LinuxFieldInput.Keys(host,field,false,token);
+        else if (OperatingSystem.IsWindows())
+        {
+            await HostedWinInput.SetPinyin(host,field);
+            await HostedWinInput.Keys(host,field,"n","i","h","a","o");
+        }
         else
         {
             await MacPointer.VerifyEditSource(token);
@@ -143,15 +152,17 @@ public partial class SaveWindow
     {
         string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         bool linux=OperatingSystem.IsLinux();
+        bool windows=OperatingSystem.IsWindows();
         if (linux) LinuxFieldInput.RequireSeat();
+        else if (windows) HostedWinInput.RequireSeat();
         var rid=linux?(DesktopCapture.UsesPortal?Path.Combine("gnome-order",Env("FLYPIN_MAC_FIELDS")!):"x11")
-            :ProfileTestDesktop.RequireProfileDesktop();
+            :windows?"win-x64":ProfileTestDesktop.RequireProfileDesktop();
         var route=Env("FLYPIN_MAC_FIELDS");
         var workspace=Env("GITHUB_WORKSPACE")!;
-        if ((!linux && (!OperatingSystem.IsMacOS() || rid!=Env("RID") || Env("FLYPIN_VERIFY_TIS")!="external" ||
+        if ((!linux && !windows && (!OperatingSystem.IsMacOS() || rid!=Env("RID") || Env("FLYPIN_VERIFY_TIS")!="external" ||
                 !MacPointer.MacCueAllowed())) ||
             route is not ("note" or "save" or "draft" or "result") ||
-            Root!=Path.Combine(workspace,"artifacts","parity",rid,(linux?"fields-linux-":"fields-mac-")+route) ||
+            Root!=Path.Combine(workspace,"artifacts","parity",rid,(linux?"fields-linux-":windows?"fields-win-":"fields-mac-")+route) ||
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=
                 Path.Combine(workspace,"artifacts","checks","bin","FlyPin.Save","release") ||
             app.MainWindow!=this || !workbench || IsVisible || canReactivate ||

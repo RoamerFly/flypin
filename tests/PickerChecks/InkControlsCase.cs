@@ -25,7 +25,7 @@ public partial class SaveWindow
             Directory.EnumerateFileSystemEntries(Portable.Data).Any())
             throw new IOException("Expected an isolated empty workbench");
         var parts=(Environment.GetEnvironmentVariable("FLYPIN_INK_CONTROLS") ?? "text,mosaic").Split(',');
-        if (parts.Except(["text","mosaic","mac-ime","linux-ime","wayland-ime"]).Any() || parts.Distinct().Count()!=parts.Length)
+        if (parts.Except(["text","mosaic","mac-ime","linux-ime","wayland-ime","windows-ime"]).Any() || parts.Distinct().Count()!=parts.Length)
             throw new ArgumentException("Unknown or repeated ink controls case");
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(24));
         var token=limit.Token;
@@ -68,11 +68,11 @@ public partial class SaveWindow
                 await Wait(()=>preview!=null && pendingPreview.IsCompleted && PreviewArea.Bounds.Width>100,"workbench canvas");
                 using var mouse=new InkEditInput(PreviewArea,BoardPosition);
                 Press(boardButtons[part=="mosaic"?PinTool.Mosaic:PinTool.Text]);
-                if (part is "linux-ime" or "wayland-ime")
+                if (part is "linux-ime" or "wayland-ime" or "windows-ime")
                 {
                     if (part=="linux-ime") RequirePinXvfb();
-                    var platform=part=="linux-ime"?"X11":"Wayland";
-                    Func<Window,TextBox,bool,CancellationToken,Task> type=part=="linux-ime"?TypeLinuxPinyin:TypeWaylandPinyin;
+                    var platform=part=="linux-ime"?"X11":part=="windows-ime"?"Windows":"Wayland";
+                    Func<Window,TextBox,bool,CancellationToken,Task> type=part=="linux-ime"?TypeLinuxPinyin:part=="windows-ime"?TypeWindowsPinyin:TypeWaylandPinyin;
                     mouse.Click(62,66);
                     var add=await Open("添加文字");
                     await type(add,Text(add,"annotationText"),false,token);

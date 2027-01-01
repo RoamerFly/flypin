@@ -618,7 +618,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 7
     steps:
-      - name: Check the Chinese typing component in a disposable Windows session
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check Chinese input in the actual FlyPin editors
         shell: powershell
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -652,71 +658,32 @@ jobs:
             Start-Process -FilePath "$env:windir\System32\ctfmon.exe" -WindowStyle Hidden
             Start-Sleep -Seconds 2
           }
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -ReferencedAssemblies System,System.Windows.Forms,System.Drawing -TypeDefinition @'
-          using System;
-          using System.Windows.Forms;
-          using System.Runtime.InteropServices;
-          [ComImport, Guid("71C6E74C-0F28-11D8-A82A-00065B84435C"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-          interface IProfiles {
-              [PreserveSig] int ActivateProfile(uint type, ushort language, ref Guid clsid, ref Guid profile, IntPtr keyboard, uint flags);
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:FLYPIN_NATIVE_WIN='ime'
+          $failures=0
+          foreach ($case in 'label','note','save','draft','result') {
+            $env:FLYPIN_CHECK_INCREMENT=if ($case -eq 'label') { 'ink-controls' } else { 'mac-fields' }
+            $env:FLYPIN_MAC_FIELDS=$case
+            $env:FLYPIN_INK_CONTROLS='windows-ime'
+            $root=Join-Path $env:GITHUB_WORKSPACE "artifacts\parity\win-x64\fields-win-$case"
+            dotnet artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll $root
+            $code=$LASTEXITCODE
+            $checks=Get-Content -LiteralPath "$root\checks.txt" -Encoding UTF8 -ErrorAction SilentlyContinue
+            Write-Host "::notice title=Windows $($case)::$($checks -join ' / ')"
+            if ($code -or !$checks -or @($checks)[-1] -ne 'PASS') {
+              $failures++
+              $why=(Get-Content -LiteralPath "$root\error.txt" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 4) -join ' / '
+              Write-Host "::error title=Windows $($case)::$code $why"
+            }
           }
-          public class HostedPinyin : TextBox {
-              [DllImport("user32")] static extern IntPtr GetForegroundWindow();
-              [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-              [DllImport("imm32")] static extern IntPtr ImmGetContext(IntPtr hwnd);
-              [DllImport("imm32")] static extern bool ImmReleaseContext(IntPtr hwnd, IntPtr context);
-              [DllImport("imm32")] static extern bool ImmSetOpenStatus(IntPtr context,bool open);
-              [DllImport("imm32")] static extern bool ImmGetOpenStatus(IntPtr context);
-              [DllImport("imm32")] static extern bool ImmSetConversionStatus(IntPtr context,uint mode,uint sentence);
-              [DllImport("user32")] static extern IntPtr GetKeyboardLayout(uint thread);
-              [DllImport("user32")] static extern uint MapVirtualKey(uint code,uint mode);
-              int started;
-              protected override void WndProc(ref Message m) {
-                  if (m.Msg==0x10d) started++;
-                  base.WndProc(ref m);
-              }
-              static void Pump(int ms) {
-                  var until = DateTime.UtcNow.AddMilliseconds(ms);
-                  while (DateTime.UtcNow<until) { Application.DoEvents(); System.Threading.Thread.Sleep(15); }
-              }
-              public static bool Probe() {
-                  if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
-                      Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return false;
-                  using (var form=new Form()) {
-                      var input=new HostedPinyin();
-                      form.Controls.Add(input);
-                      form.Show(); form.Activate(); input.Focus(); Pump(1200);
-                      var manager=(IProfiles)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
-                      var clsid=new Guid("81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E");
-                      var profile=new Guid("FA550B04-5AD7-411F-A5AC-CA038EC515D7");
-                      const uint ForProcess=0x10000000, EnableProfile=1, IgnoreCurrentLanguage=4;
-                      var hr=manager.ActivateProfile(1,0x0804,ref clsid,ref profile,IntPtr.Zero,ForProcess|EnableProfile|IgnoreCurrentLanguage);
-                      Console.WriteLine("::notice title=TSF::ActivateProfile="+hr.ToString("X8"));
-                      Pump(2400);
-                      var context=ImmGetContext(input.Handle);
-                      if (context==IntPtr.Zero) throw new Exception("Missing IMM input context");
-                      try {
-                          var opened=ImmSetOpenStatus(context,true);
-                          var native=ImmSetConversionStatus(context,0x401,0);
-                          Pump(900);
-                          Console.WriteLine("::notice title=IMM::layout="+GetKeyboardLayout(0).ToString("X")+" set="+opened+" open="+ImmGetOpenStatus(context)+" native="+native);
-                      } finally { ImmReleaseContext(input.Handle,context); }
-                      foreach (char ch in "NIHAO ") {
-                          if (GetForegroundWindow()!=form.Handle || !input.Focused) throw new Exception("Inactive hosted form");
-                          keybd_event((byte)ch,(byte)MapVirtualKey(ch,0),0,UIntPtr.Zero);
-                          keybd_event((byte)ch,(byte)MapVirtualKey(ch,0),2,UIntPtr.Zero);
-                          Pump(220);
-                      }
-                      Pump(600);
-                      bool match=input.Text=="\u4f60\u597d";
-                      Console.WriteLine("::notice title=Hosted typing::compositions="+input.started+" length="+input.Text.Length+" nihao="+match);
-                      return match;
-                  }
-              }
-          }
-          '@
-          if (![HostedPinyin]::Probe()) { throw 'No Chinese commit in hosted control' }
+          exit $failures
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-win-ime
+          path: artifacts/parity/win-x64/fields-win-*/
+          retention-days: 7
   windows-review:
     if: contains(github.event.head_commit.message, '[windows-review]')
     runs-on: windows-2025
