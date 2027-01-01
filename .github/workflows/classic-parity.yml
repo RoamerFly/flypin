@@ -2318,6 +2318,7 @@ jobs:
       - name: Drive pending scroll scenarios
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_SCROLL_GROW: ${{ contains(github.event.head_commit.message, '[scroll-grow]') && '1' || '0' }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           failed=0

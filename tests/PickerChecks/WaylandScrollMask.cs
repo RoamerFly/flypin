@@ -129,6 +129,8 @@ public partial class SaveWindow
         bool unplug=app.Args[0]=="secondary-unplug";
         bool direct=app.Args[0]=="secondary-direct";
         bool compact=app.Args[0]=="secondary-compact";
+        bool grow=compact && Environment.GetEnvironmentVariable("FLYPIN_SCROLL_GROW")=="1";
+        int frameHeight=grow ? 450 : compact ? 520 : 200;
         bool secondary=confirm || direct || unplug || compact || app.Args[0]=="secondary";
         if (secondary && (Screens.All.Count!=2 || Screens.All.Any(s=>s.Scaling!=1) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(0,0,1600,1000)) ||
@@ -151,7 +153,7 @@ public partial class SaveWindow
         {
             if (++selections!=1 || size!=(secondary ? new PixelSize(1280,720) : new PixelSize(1600,1000)))
                 throw new IOException("Unexpected monitor "+size);
-            return new PixelRect(p[0],p[1],compact?820:320,compact?520:200);
+            return new PixelRect(p[0],p[1],compact?820:320,frameHeight);
         },cancel:token);
         Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin 滚动截图");
         if (app.Args![0] is "wrong-origin" or "wrong-size")
@@ -202,7 +204,7 @@ public partial class SaveWindow
             await Wait(()=>!host.IsVisible);
             selections++;
         }
-        if (compact)
+        if (compact && !grow)
             await Wait(()=>Bar()?.GetVisualDescendants().OfType<TextBlock>()
                 .Any(t=>t.Name=="dimensions" && t.Text=="820 × 520")==true);
         else
@@ -215,7 +217,14 @@ public partial class SaveWindow
         done.Click+=(_,_)=>clicks++;
         void Publish(string stage)
         {
-            if (compact && (bar.ClientSize.Height!=44 ||
+            if (grow && stage=="ready")
+            {
+                var dock=bar.GetVisualDescendants().OfType<Border>().Single(c=>c.Name=="longPreviewDock");
+                if (!dock.IsEffectivelyVisible || dimensions.Text!="820 × 450" || bar.ClientSize.Height!=164 ||
+                    dock.Bounds.Size!=new Size(200,112))
+                    throw new IOException($"Incorrect initial dock: {dock.Bounds} {bar.ClientSize} {dimensions.Text}");
+            }
+            else if (compact && (bar.ClientSize.Height!=44 ||
                 bar.GetVisualDescendants().OfType<Border>().Single(c=>c.Name=="longPreviewDock").IsEffectivelyVisible))
                 throw new IOException($"Dock must be collapsed at {stage}: {bar.ClientSize}");
             if ((stage=="stopped" ? bar.Title!="FlyPin · 长截图已停止" : Bar()!=bar) ||
@@ -228,25 +237,28 @@ public partial class SaveWindow
             var at=done.TranslatePoint(new Point(18,17),bar)!.Value;
             File.WriteAllText(stage,$"{at.X} {at.Y}");
         }
-        if (compact)
+        async Task ManualPreview(int expectedHeight,string stage)
         {
             var toggle=bar.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="toggleLongPreview");
             if (!toggle.IsEffectivelyVisible || !toggle.IsEffectivelyEnabled || toggle.Classes.Contains("preview-open"))
                 throw new IOException("Expected a usable closed preview toggle");
             var point=toggle.TranslatePoint(new Point(toggle.Bounds.Width/2,toggle.Bounds.Height/2),bar)!.Value;
             File.WriteAllText("toggle",$"{Math.Round(point.X)} {Math.Round(point.Y)}");
-            Publish("ready");
+            Publish(stage);
             Window? FullPreview()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin · 长截图预览");
             await Wait(()=>FullPreview() is {IsActive:true});
             var dialog=FullPreview()!;
-            if (!dialog.GetVisualDescendants().OfType<Image>().Any(i=>i.IsEffectivelyVisible &&
-                i.Bounds.Width>0 && i.Bounds.Height>0 && i.Source is Bitmap { PixelSize.Width:820, PixelSize.Height:520 }))
-                throw new IOException("Expected the full image in the manual preview");
-            File.WriteAllText("previewing","820 520");
+            var preview=dialog.GetVisualDescendants().OfType<Image>().Where(i=>i.IsEffectivelyVisible &&
+                i.Bounds.Width>0 && i.Bounds.Height>0).Select(i=>i.Source).OfType<Bitmap>()
+                .FirstOrDefault(b=>b.PixelSize==new PixelSize(820,expectedHeight))
+                ?? throw new IOException("Expected the full image in the manual preview");
+            if (grow) preview.Save("preview-source.png",new PngBitmapEncoderOptions());
+            File.WriteAllText("previewing",$"820 {expectedHeight}");
             await Wait(()=>FullPreview()==null && Bar()==bar && toggle.IsEffectivelyEnabled);
-            if (dimensions.Text!="820 × 520" || source!=null) throw new IOException("Lost stitch on preview return");
+            if (dimensions.Text!=$"820 × {expectedHeight}" || source!=null) throw new IOException("Lost stitch on preview return");
             Publish("resumed");
         }
+        if (compact && !grow) await ManualPreview(520,"ready");
         else Publish("ready");
         bool detach=app.Args[0]=="detach";
         if (detach)
@@ -258,8 +270,9 @@ public partial class SaveWindow
         }
         else
         {
-            await Wait(()=>dimensions.Text==(compact?"820 × 568":"320 × 248"));
-            if (!unplug) Publish("appended");
+            await Wait(()=>dimensions.Text==(compact?$"820 × {frameHeight+48}":"320 × 248"));
+            if (grow) await ManualPreview(498,"appended");
+            else if (!unplug) Publish("appended");
             else
             {
                 bool removed=false;
@@ -283,7 +296,7 @@ public partial class SaveWindow
         await capture.WaitAsync(token);
         if (clicks!=1 || wheels!=0 || selections!=1 || scrollController!=null || bar.IsVisible ||
             app.Windows.Contains(bar) || !IsVisible || source==null || source.Width!=(compact?820:320) ||
-            source.Height!=(compact?568:detach ? 200 : 248))
+            source.Height!=frameHeight+(detach ? 0 : 48))
             throw new IOException("Failed to release monitor and toolbar");
         using var result=source.Encode(SKEncodedImageFormat.Png,100);
         File.WriteAllBytes("result.png",result.ToArray());

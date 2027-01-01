@@ -18,6 +18,7 @@ def verify(stack,out,launch):
     home=Path.home()
     direct=out.name=="scroll-mask-secondary-direct"
     compact=out.name=="scroll-mask-secondary-compact"
+    grow=compact and os.getenv("FLYPIN_SCROLL_GROW")=="1"
     confirm=out.name=="scroll-mask-secondary-confirm"
     unplug=out.name=="scroll-mask-secondary-unplug"
     live=out.name=="scroll-mask-record-gnome-ink-live"
@@ -161,7 +162,7 @@ def verify(stack,out,launch):
     settle(.8)
     original=snap("desktop")
     left_edge=230 if compact else 920 if direct else 960
-    top,width,height0=(100,820,520) if compact else (220,320,200)
+    top,width,height0=(100,820,450 if grow else 520) if compact else (220,320,200)
     crop=(1600+left_edge,top,1600+left_edge+width,top+height0)
     def source(offset,extra=0):
         return page.crop((left_edge,top+offset,left_edge+width,top+height0+offset+extra))
@@ -312,21 +313,35 @@ def verify(stack,out,launch):
         assert x+694<=crop[0] or x>=crop[2] or y+height<=crop[1] or y>=crop[3]
         return x,y,height
 
-    x,y,height=toolbar("initial",0,"ready")
-    if compact:
-        # The 200x128 thumbnail fits either side, but not the full 694x180 surface.
-        assert height==44 and (y+height<=100 or y>=620)
+    def manual_preview(x,y,offset):
         tx,ty=map(int,Path("toggle").read_text().split())
         assert 0<tx<694 and 0<ty<44
         seat.drive("mousemove",x+tx,y+ty,"sleep",.12,"click",1)
         wait(Path("previewing").is_file,"full preview fallback after toggle")
-        assert links()==1 and not clicks and not wheels
+        inputs=(len(clicks),len(wheels))
+        assert links()==1 and inputs==((1,1) if grow else (0,0))
         snap("full-preview")
+        if grow:
+            with Image.open(shutil.copy2("preview-source.png",out/"preview-source.png")) as preview:
+                assert preview.size==(820,498)
+                assert preview.convert("RGB").tobytes()==source(0,48).tobytes(),"stitch missing in manual preview"
         seat.drive("key","--delay",90,"Escape")
         wait(Path("resumed").is_file,"Esc returned to compact toolbar")
         seat.drive("mousemove",400,500)
-        _,_,resumed=toolbar("resumed",0,"resumed")
-        assert resumed==44 and links()==1 and not clicks and not wheels
+        rx,ry,resumed=toolbar("resumed",offset,"resumed")
+        assert resumed==44 and links()==1 and (len(clicks),len(wheels))==inputs
+        return rx,ry
+
+    x,y,height=toolbar("initial",0,"ready")
+    if grow:
+        # 196 px thumbnail content, 4 px padding, 8 px gap, 44 px controls.
+        heights=[44+8+4+round(n*196/width) for n in (height0,height0+48)]
+        assert heights==[164,175] and height==heights[0] and height<=720-crop[3]<heights[1]
+        assert y>=crop[3] and y+height<=720
+    elif compact:
+        # The 200x128 thumbnail fits either side, but not the full 694x180 surface.
+        assert height==44 and (y+height<=100 or y>=620)
+        manual_preview(x,y,0)
     else:
         assert (x,y)==(crop[2]-694,430) and height>44
     if not compact and not confirm and not direct and not unplug:
@@ -348,7 +363,9 @@ def verify(stack,out,launch):
     wait(Path("appended").is_file,"GTK scroll appended",14)
     ax,ay,expanded=toolbar("scrolled",48,"appended")
     assert (expanded==44 if compact else expanded>height) and links()==1
-    dx,dy=map(int,Path("appended").read_text().split())
+    if grow:
+        ax,ay=manual_preview(ax,ay,48)
+    dx,dy=map(int,Path("resumed" if grow else "appended").read_text().split())
     assert (dx,dy)==(590,22)
     if unplug:
         # This is the virtual connector's own session. Do not send Close to
@@ -412,6 +429,10 @@ def verify(stack,out,launch):
         return
     restored=snap("released")
     assert restored.crop(shade).tobytes()==page.crop((20,438,80,504)).tobytes(),"mask survived completion"
+    if grow:
+        print("::notice title=GNOME F06-04 growth::820x450 +48, 170 px free, toolbar 694x164 to 694x44, "
+              "175 px would overlap. Manual preview and Done each 408360 pixels exact, Esc, links 1/0")
+        return
     if compact:
         print("::notice title=GNOME F06-04 compact::secondary 1280x720, crop 230,100 820x520, "
               "694x44 dock collapsed, manual preview, Esc, GTK wheel +48, Done, 465760 pixels exact, links 1/0")
