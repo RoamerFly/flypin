@@ -72,7 +72,10 @@ public partial class SaveWindow
             async Task<SKBitmap?> Read(CancellationToken ct)
             {
                 if (!Receiver(center) || !guard.Visible()) throw new IOException("Lost private document");
-                return await DesktopCapture.Grab(box,true,ct);
+                var image=await DesktopCapture.Grab(box,true,ct);
+                if (image!=null && File.Exists(Mark("wheel-1")))
+                    File.AppendAllText(Mark("paint.txt"),$"read {image.GetPixel(4,4)} {image.GetPixel(4,24)} {File.ReadAllText(Mark("wheel-1"))}\n");
+                return image;
             }
             await Task.Delay(390,token);
             if (mode=="covered")
@@ -111,7 +114,31 @@ public partial class SaveWindow
                 return;
             }
             Layers("before-capture",center);
-            using var seed=await Read(token) ?? throw new IOException("Missing document seed");
+            async Task<SKBitmap> PaintedSeed()
+            {
+                // AppKit window visibility can precede the first paint.
+                // Independently predict 150 interior swatches on the page.
+                for (int attempt=0;attempt<8;attempt++)
+                {
+                    var image=await Read(token) ?? throw new IOException("Missing document seed");
+                    int matching=0;
+                    for (int y=4;y<160;y+=16) for (int x=4;x<240;x+=16)
+                    {
+                        uint n=(uint)(((90+x)&~3)+(horizontal?60:0)+719*(((70+y)&~3)+(horizontal?0:60)));
+                        n=unchecked((n^(n>>16))*0x7feb352dU);
+                        n=unchecked((n^(n>>15))*0x846ca68bU);
+                        var c=image.GetPixel(x,y);
+                        if (Math.Abs(c.Red-(int)(n&255))<=12 && Math.Abs(c.Green-(int)((n>>8)&255))<=12 &&
+                            Math.Abs(c.Blue-(int)((n>>16)&255))<=12) matching++;
+                    }
+                    File.AppendAllText(Mark("paint.txt"),$"seed {attempt} {matching}/150 {image.Width}x{image.Height} {image.GetPixel(4,4)}\n");
+                    if (matching==150) return image;
+                    image.Dispose();
+                    await Task.Delay(240,token);
+                }
+                throw new IOException("Missing AppKit seed "+File.ReadAllText(Mark("paint.txt")));
+            }
+            using var seed=await PaintedSeed();
             Layers("after-capture",center);
             var session=new ScrollSession(seed,horizontal);
             // Exercise the manual wheel on the original source before the controller
@@ -210,6 +237,8 @@ public partial class SaveWindow
             var view=Directory.GetFiles(Root,"wheel-*").OrderBy(f=>f).Select(File.ReadAllText).ToArray();
             Console.WriteLine($"::notice title=Mac F06-07 deliveries::{mode} manual={manual} center={center} "+
                 $"NSApp={native.Length} view={view.Length} {string.Join(" / ",native.Take(5))} viewRows={string.Join(" / ",view.Take(3))}");
+            if (File.Exists(Mark("paint.txt")))
+                Console.WriteLine($"::notice title=Mac F06-07 paint::{mode} {string.Join(" / ",File.ReadLines(Mark("paint.txt")).Take(5))}");
         }
     }
 }
