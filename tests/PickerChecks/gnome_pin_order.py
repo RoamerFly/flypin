@@ -160,12 +160,13 @@ lock-enabled=false
                         (root/"done").touch()
                     else: drive_nudge(child)
                     output,_=child.communicate(timeout=5)
+                    if case=="second": print("::notice title=GNOME outputs::"+output.decode(errors="replace")[:240].replace("\n"," / "))
                     test=sp.CompletedProcess(child.args,child.returncode,output)
                 except Exception as exc:
                     if child.poll() is None:
                         child.kill()
                     output,_=child.communicate()
-                    print(f"::error title=GNOME nudge::{exc} "+output.decode(errors="replace")[-390:].replace("\n"," / "))
+                    print(f"::error title=GNOME nudge::{exc} "+output.decode(errors="replace")[:840].replace("\n"," / "))
                     raise
         else:
             test=sp.run(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT,timeout=42)

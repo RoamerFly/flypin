@@ -70,7 +70,10 @@ public partial class SaveWindow
         {
             Console.WriteLine("Displays "+string.Join(" / ",Screens.All.Select(s=>$"{s.Bounds} primary={s.IsPrimary}")));
             Check(Screens.All.Count==2 && Screens.All.All(s=>s.Scaling==1),"GNOME two scale-one outputs");
-            var bounds=Screens.All.Single(s=>!s.IsPrimary).Bounds;
+            // Wayland does not promise an IsPrimary designation. The private
+            // second connector is the only 1280x720 mode. Mutter independently
+            // verifies that this is not its primary display.
+            var bounds=Screens.All.Single(s=>s.Bounds.Width==1280 && s.Bounds.Height==720).Bounds;
             PinSelection(raw,new PixelRect(bounds.Right-344,bounds.Y+180,340,210),[],null);
             var selected=app.Windows.OfType<PinWindow>().Single();
             await selected.ObserveGnomeKeys();
