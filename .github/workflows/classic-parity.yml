@@ -872,6 +872,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Exercise native local say and inspect synthesized short samples
         env:
+          VOICE_CASES: english,chinese,play-en,play-zh,stop,close
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           RID: ${{ matrix.rid }}
         run: |

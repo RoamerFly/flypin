@@ -172,17 +172,23 @@ internal static class DesktopSpeech
 
     internal static string MacVoice(string listing, string locale)
     {
-        string? fallback = null;
+        // say lists novelty voices such as Albert before general narration voices.
+        string? preferred = locale switch { "en-US" => "Samantha", "zh-CN" => "Tingting", _ => null };
+        string? exact = null, fallback = null;
         foreach (string line in listing.Split('\n'))
         {
             var match = Regex.Match(line, @"^(.+?)\s+([a-z]{2,3})[_-]([A-Z]{2})\s+#");
             if (!match.Success) continue;
             string language = match.Groups[2].Value;
             string voice = match.Groups[1].Value.Trim();
-            if (locale == language + "-" + match.Groups[3].Value) return voice;
+            if (locale == language + "-" + match.Groups[3].Value)
+            {
+                if (preferred == null || voice == preferred) return voice;
+                exact ??= voice;
+            }
             if (locale.StartsWith(language + "-", StringComparison.Ordinal)) fallback ??= voice;
         }
-        return fallback ?? throw MissingVoice(locale);
+        return exact ?? fallback ?? throw MissingVoice(locale);
     }
 
     private static async Task<string> FindMacVoice(string program, string locale, CancellationToken cancel)

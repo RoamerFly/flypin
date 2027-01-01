@@ -38,6 +38,15 @@ public partial class SaveWindow
             "missing" => (3,"ja-JP","こんにちは。"),
             _ => throw new IOException("Unexpected speech case")
         };
+        if (mode=="english")
+        {
+            const string list="Karen en_AU # hi\nAlbert en_US # hi";
+            if (DesktopSpeech.MacVoice(list+"\nSamantha en_US # hello","en-US")!="Samantha" ||
+                DesktopSpeech.MacVoice(list,"en-US")!="Albert" ||
+                DesktopSpeech.MacVoice("Karen en_AU # hi","en-US")!="Karen" ||
+                DesktopSpeech.MacVoice("Eddy zh_CN # hi\nTingting zh_CN # hi","zh-CN")!="Tingting")
+                throw new IOException("Unexpected narration voice priority");
+        }
         bool file=mode is "english" or "chinese", interrupt=mode is "stop" or "close";
         string audio=Path.Combine(Root,"sample.aiff");
         int lookups=0,outputs=0;
