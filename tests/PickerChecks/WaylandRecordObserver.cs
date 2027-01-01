@@ -307,6 +307,7 @@ internal sealed partial class RegionPicker
 
     private static async Task ObserveSharedInk(Window window)
     {
+        bool manual = Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1";
         bool board = window is RecordingInkBoard;
         string name = board ? "board" : "bar";
         try
@@ -328,7 +329,16 @@ internal sealed partial class RegionPicker
             {
                 string? id = board ? AutomationProperties.GetAutomationId(button)
                     : button.Content as string=="标注" ? "draw" : button.Name;
-                if (id==null || !(board ? id.StartsWith("ink") : id is "draw" or "save")) continue;
+                if (manual && board)
+                    id = (button.Content as string) switch
+                    {
+                        "左键提示"=>"ink-left","右键提示"=>"ink-right","插入按键提示"=>"ink-key",_=>id
+                    };
+                if (id==null || !(board ? id.StartsWith("ink") : id is "draw" or "save" || manual && id=="pause")) continue;
+                if (manual && id=="pause")
+                    button.PropertyChanged+=(_,e)=>{
+                        if (e.Property==ContentControl.ContentProperty) Log($"cue state {button.Content}");
+                    };
                 var at = At(button,new Point(button.Bounds.Width/2,button.Bounds.Height/2));
                 Log($"ink button {id} {Math.Round(at.X)} {Math.Round(at.Y)} {Math.Round(button.Bounds.Width)} " +
                     $"{Math.Round(button.Bounds.Height)} enabled={button.IsEffectivelyEnabled} active={button.Classes.Contains("accent")}");
@@ -341,7 +351,15 @@ internal sealed partial class RegionPicker
                 var first = At(surface,default);
                 var last = At(surface,new Point(surface.Bounds.Width,surface.Bounds.Height));
                 Log(FormattableString.Invariant($"ink canvas {first.X} {first.Y} {last.X} {last.Y} {surface.Bounds.Width} {surface.Bounds.Height}"));
-                window.AddHandler(KeyDownEvent,(_,e)=>Log($"ink key {e.Key}"),RoutingStrategies.Tunnel,true);
+                if (manual)
+                {
+                    var choices=controls.OfType<ComboBox>().Single(c=>c.SelectedItem as string=="Ctrl+C");
+                    if (!choices.IsEffectivelyVisible || !choices.IsEffectivelyEnabled ||
+                        choices.Items.Count!=38 || choices.Items.Cast<string>().Any(s=>s.Length==1))
+                        throw new IOException("Missing fixed cue choices");
+                    Log("cue fixed Ctrl+C");
+                }
+                else window.AddHandler(KeyDownEvent,(_,e)=>Log($"ink key {e.Key}"),RoutingStrategies.Tunnel,true);
                 window.PropertyChanged += (_,e) => {
                     if (e.Property==IsVisibleProperty && !window.IsVisible) Log("ink board hidden");
                 };
@@ -364,6 +382,16 @@ internal sealed partial class RegionPicker
             var body = Field<Border>("recordingBody");
             var cancel = Field<Button>("cancel");
             var start = Field<Button>("start");
+            if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1")
+            {
+                var cues=Field<CheckBox>("inputCues");
+                if (cues.IsChecked!=false || cues.IsEffectivelyEnabled || !cues.IsEffectivelyVisible ||
+                    dialog.SupportsCommands || dialog.Clicks || cues.Content as string!="共享时不自动显示输入提示，可在标注面板手动添加" ||
+                    AutomationProperties.GetHelpText(cues)?.Contains("预设快捷键")!=true)
+                    throw new IOException("Wayland manual-only option mismatch");
+                start.Click+=(_,_)=>Log($"cue automatic {dialog.Clicks}");
+                Log("cue option disabled");
+            }
             cancel.Click += (_,_) => Log("options cancel clicked");
             start.Click += (_,_) => Log("options start clicked");
             string[] names = ["systemAudio","microphone","systemAudioDevice","microphoneDevice",

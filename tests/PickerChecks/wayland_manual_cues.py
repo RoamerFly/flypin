@@ -1,0 +1,125 @@
+"""F09-14. Manual-only Wayland input cues, no global input hooks or text capture."""
+from pathlib import Path
+import shutil
+import subprocess as sp
+
+import numpy as np
+from PIL import Image
+from wayland_ink_input import locate,save_portal
+
+
+def verify_movie(out,movie,transitions):
+    target=shutil.copy2(movie,out/movie.name)
+    video=sp.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",target,
+                           "-an","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=18)
+    rgb=np.frombuffer(video,np.uint8).reshape(-1,166,420,3)
+    expected=np.zeros(len(rgb),np.int8)
+    measured=np.zeros_like(expected)
+    counts=[]
+    assert len(rgb)>=transitions[-1]+8,(len(rgb),transitions)
+    for marker,(x,y,color) in enumerate(((68,76,(124,238,192)),(334,76,(255,215,0))),1):
+        roi=rgb[:,y-18:y+19,x-18:x+19,:].astype(np.int16)
+        matches=(np.abs(roi-color).max(axis=3)<80).sum(axis=(1,2))
+        counts.append(int(matches.max()))
+        measured[matches>75]|=marker
+    # The only foreground below y=120 is the manual Ctrl+C keycap.
+    roi=rgb[:,127:155,182:238,:]
+    measured[(roi[:,:,:,1]<140).sum(axis=(1,2))>410]|=4
+    for i,flag in enumerate((1,2,4)):
+        start,end=transitions[2*i+1:2*i+3]
+        assert end-start==(6 if flag!=4 else 15),(flag,start,end)
+        expected[start:end]=flag
+    actual=[(i,int(v)) for i,v in enumerate(measured) if not i or measured[i-1]!=v]
+    (out/"cue-frames.txt").write_text(f"MP4 frames={len(rgb)} layers={transitions} movie={actual} ring pixels={counts}\n")
+    assert np.array_equal(expected,measured),(transitions,actual,counts)
+    return len(rgb),counts
+
+
+def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,observed):
+    from gi.repository import Gdk
+    movie=Path.home()/"manual.mp4"
+    chooser=save_portal(bus,root,movie)
+    assert "cue option disabled" in observed()
+    click(cx-180,cy-94)  # The disabled setting must stay off.
+    click(cx,cy-52)
+    click(cx+143,cy)
+    wait(lambda:chooser,"MP4 destination")
+    wait(lambda:"ink bar ready" in observed(),"active recording",20)
+    assert chooser==["SaveFile"] and "cue automatic False" in observed()
+    session,=Path.home().glob(".FlyPin-*")
+    def layers():
+        return sorted(session.glob("ink-??????????.png"))
+    def press(location,which):
+        rows=[r for r in map(str.split,observed()) if r[:3]==["ink","button",which]]
+        assert rows and "enabled=True" in rows[-1],(which,observed()[-12:])
+        x,y=map(int,rows[-1][3:5])
+        click(location[0]+x,location[1]+y)
+    move(30,70)
+    bar=locate(out,"bar","recording",snap,settle)
+    press(bar,"draw")
+    wait(lambda:any(s.startswith(("ink board ready","ink board error")) for s in observed()),"manual controls")
+    assert "cue fixed Ctrl+C" in observed(),observed()[-9:]
+    move(30,70)
+    settle(.3)
+    board=locate(out,"board","manual",snap,settle)
+    canvas,=[s for s in observed() if s.startswith("ink canvas ")]
+    left,top,right,bottom,w,h=map(float,canvas.split()[2:])
+    assert (w,h)==(420,165)
+    assert not layers()
+    for i,(action,x) in enumerate((("ink-left",68),("ink-right",334))):
+        press(board,action)
+        click(board[0]+round(left+(x+.5)*(right-left)/w),board[1]+round(top+76.5*(bottom-top)/h))
+        wait(lambda:len(layers())==3+2*i,"manual "+action)
+        snap(action)
+        settle(.67)
+    press(board,"ink-key")
+    wait(lambda:len(layers())==7,"preset inserted")
+    settle(1.56)
+    timeline=[]
+    for i,path in enumerate(layers()):
+        timeline.append(int(path.stem[4:]))
+        with Image.open(shutil.copy2(path,out/path.name)) as image:
+            rgba=np.asarray(image.convert("RGBA"))
+        if i in (0,2,4,6):
+            assert not rgba[:,:,3].any(),("stale cue",i)
+        elif i in (1,3):
+            x,color=(68,(124,238,192)) if i==1 else (334,(255,215,0))
+            ys,xs=np.where(np.all(rgba==(*color,255),axis=2))
+            assert len(xs)>155 and abs(xs.mean()-x)<1 and abs(ys.mean()-76)<1,(i,len(xs))
+        else:
+            assert np.all(rgba[:119,:,3]==0) and (rgba[125:156,177:242,:3].min(axis=2)>180).sum()>13
+    assert timeline[0]==0
+    print(f"::notice title=F09-14 manual::automatic off, fixed list, mint and gold rings and Ctrl+C on transparent layers {timeline}",flush=True)
+    press(board,"ink-")
+    wait(lambda:"ink board hidden" in observed(),"board dismissed")
+    # An unrelated GTK window receives a normal click. Only the test page's
+    # pointer count is checked. No desktop keyboard state is collected.
+    receiver=origin.get_child()
+    received=[]
+    receiver.set_above_child(True)
+    receiver.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
+    def delivered(_,event):
+        received.append(event.button)
+        origin.hide()
+    receiver.connect("button-release-event",delivered)
+    settle(.4)
+    scene=snap("external")
+    point=next(p for p in ((120,795),(1480,795),(120,190),(1480,190)) if scene.getpixel(p)==(56,74,98))
+    click(*point)
+    wait(lambda:received==[1],"GTK received click")
+    settle(.4)
+    bar=locate(out,"bar","pausing",snap,settle)
+    press(bar,"pause")
+    wait(lambda:"cue state 继续" in observed(),"paused",12)
+    settle(.85)
+    snap("paused")
+    assert [int(p.stem[4:]) for p in layers()]==timeline
+    press(bar,"pause")
+    wait(lambda:"cue state 暂停" in observed(),"resumed",12)
+    settle(1.3)
+    assert "Close" not in cast
+    press(bar,"save")
+    wait(lambda:movie.is_file() and "Close" in cast,"MP4 and stream closed",25)
+    n,counts=verify_movie(out,movie,timeline)
+    return (f"F09-14 manual only: real MP4 {n} frames, left/right 6+6 frames {counts} pixels, "
+            "Ctrl+C 15 frames, GTK click no auto cue, pause/restart clean")

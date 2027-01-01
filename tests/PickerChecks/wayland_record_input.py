@@ -362,7 +362,10 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                     assert cast==expected+["Close"] and requested==[True],(cast,requested)
                     return detail
                 if name=="record-ink":
-                    import wayland_ink_input as ink
+                    if os.getenv("FLYPIN_WAYLAND_CUES")=="1":
+                        import wayland_manual_cues as ink
+                    else:
+                        import wayland_ink_input as ink
                     detail = ink.record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,observed)
                     assert cast==expected+["Close"] and requested==[True],cast
                     return f"{phase}, {detail}"

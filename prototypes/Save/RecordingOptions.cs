@@ -92,6 +92,12 @@ internal sealed class RecordingOptions : Window
         cues.IsEnabled = canSample;
         SupportsCommands = canSample && DesktopCapture.RecordingClicks.SupportsShortcuts();
         if (SupportsCommands) cues.Content = "显示点击和快捷键提示";
+        else if (!canSample && DesktopCapture.UsesPortal)
+        {
+            // Disabled controls cannot reliably show tooltips on Wayland.
+            cues.Content = "共享时不自动显示输入提示，可在标注面板手动添加";
+            AutomationProperties.SetHelpText(cues,"共享时不采集其他窗口的点击和按键。可手动添加左右键和预设快捷键提示。");
+        }
         ToolTip.SetTip(cues, SupportsCommands
             ? "仅显示选区内点击，以及与选区相交的前台窗口中的常用快捷键和导航键。普通输入不显示，暂停时停用。"
             : canSample ? "仅显示选区内的点击。按键提示可在标注面板手动插入。"
