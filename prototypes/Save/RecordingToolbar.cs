@@ -574,7 +574,7 @@ internal static class RecordingToolbar
                 !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
                 !recording && pendingStart ? "续录未开始 · 可停止并剪辑此前片段" :
                 !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
-                !recording && emptyStart ? "续录未开始 · 可重试继续或停止并剪辑" :
+                !recording && emptyStart ? "续录未开始 · 点继续重试或停止并剪辑" :
                 !recording && encoderLost && layoutInterrupted && fastPath==null
                     ? "屏幕布局已恢复 · 编码器已中断，点继续重试或停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
@@ -663,8 +663,8 @@ internal static class RecordingToolbar
             }
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);
-            if (state == "RECORDING" && fastPath == null && !recording && clock.SealedCount > 0 &&
-                reply is "EMPTY_START" or "UNCONFIRMED_START") return reply;
+            if (state == "RECORDING" && !recording && clock.SealedCount > 0 &&
+                (reply == "EMPTY_START" || fastPath == null && reply == "UNCONFIRMED_START")) return reply;
             if (reply == "NO_MAC_MEDIA")
                 throw new IOException("无法开始有声录屏。请检查屏幕与系统音频录制权限及输出设备，或选择不录声音。");
             if (reply == "NO_MAC_SCREEN")
@@ -702,7 +702,7 @@ internal static class RecordingToolbar
             return reply;
         }
 
-        // The worker exits on an unavailable input when starting a
+        // The worker exits on missing input or encoder startup failure in a
         // new segment. Its previous clips are already sealed. Keep the same
         // session, clock and selections for another retry or Stop and edit.
         async Task StartUnavailable(string reason = "NO_INPUT")
@@ -728,6 +728,17 @@ internal static class RecordingToolbar
                 // Failed retries also remap the controller. Mutter may have
                 // selected the default output while the bar was hidden.
                 await ShowController(true);
+            }
+            if (emptyStart && fastPath != null)
+            {
+                // No new frames were acknowledged. Export the sealed take
+                // without opening the capture source or creating a new segment.
+                status.Text = "续录中断，正在保存已录片段…";
+                var ready = await OpenOfflineWorker();
+                if (ready != $"READY {clock.SealedCount} {clock.SealedFrames} 0")
+                    throw new IOException("已录片段发生变化，无法自动保存。");
+                encoderLost = true;
+                return;
             }
             Display();
             UpdateAudio();
@@ -1103,6 +1114,22 @@ internal static class RecordingToolbar
             timer.Start();
         }
 
+        async Task<string> OpenOfflineWorker()
+        {
+            var root = new DirectoryInfo(session);
+            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("无法访问原录制目录。");
+            var info = RecordingCommand(session,target,region,true);
+            // Keep the recovery worker off the desktop just like the live
+            // worker. Its console must not take focus from Continue/Stop.
+            info.CreateNoWindow = OperatingSystem.IsWindows();
+            info.ArgumentList.Insert(2,"--restore");
+            info.Environment.Remove("FLYPIN_RESTORE_CAPABILITY");
+            child = Process.Start(info) ?? throw new IOException("无法启动录屏恢复组件。");
+            if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
+            return await Expect("READY");
+        }
+
         // Exit 4 means the encoder ended ahead of the pause protocol. Ask
         // the offline worker to inspect and rebuild just the current slot.
         // It acquires session.lock before inspection, keeps that lease through
@@ -1116,18 +1143,8 @@ internal static class RecordingToolbar
             child = null;
             windowsJob?.Dispose();
             windowsJob = null;
+            var ready = await OpenOfflineWorker();
             var root = new DirectoryInfo(session);
-            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("无法访问原录制目录。");
-            var info = RecordingCommand(session,target,region,true);
-            // Keep the recovery worker off the desktop just like the live
-            // worker. Its console must not take focus from Continue/Stop.
-            info.CreateNoWindow = OperatingSystem.IsWindows();
-            info.ArgumentList.Insert(2,"--restore");
-            info.Environment.Remove("FLYPIN_RESTORE_CAPABILITY");
-            child = Process.Start(info) ?? throw new IOException("无法启动录屏恢复组件。");
-            if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
-            var ready = await Expect("READY");
             string slot = FormattableString.Invariant($"pending-{clock.SealedCount:D6}-");
             var files = root.GetFiles(slot+"*.part.mkv");
             if (ready != $"READY {clock.SealedCount} {clock.SealedFrames} 1" || files.Length != 1 ||

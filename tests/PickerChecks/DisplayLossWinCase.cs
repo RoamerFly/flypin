@@ -25,14 +25,17 @@ public partial class SaveWindow
             throw new IOException("Isolated Windows diagnostics pattern worker required");
         string[] all=["resume","edit","quick","retake","starting"];
         var cases=Environment.GetEnvironmentVariable("FLYPIN_DISPLAY_LOSS_WIN")?.Split(',') ?? all;
-        if (cases.Except(all.Concat(["retake-start","zero-edit","zero-resume","zero-eof"])).Any() || cases.Distinct().Count()!=cases.Length)
+        if (cases.Except(all.Concat(["retake-start","zero-edit","zero-resume","zero-eof","empty-start"])).Any() || cases.Distinct().Count()!=cases.Length)
             throw new ArgumentException("Unexpected display loss route");
         foreach (string route in cases)
         {
             using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var token=limit.Token;
             bool eof=route=="zero-eof";
-            bool quick=route=="quick",resume=eof || route is "resume" or "zero-resume";
+            bool empty=route=="empty-start";
+            if (empty != (Environment.GetEnvironmentVariable("FLYPIN_TEST_EMPTY_START_WIN")=="1"))
+                throw new IOException("Unexpected empty-start fixture");
+            bool quick=route=="quick",resume=empty || eof || route is "resume" or "zero-resume";
             bool zero=eof || route is "zero-edit" or "zero-resume";
             if (zero != (Environment.GetEnvironmentVariable("FLYPIN_TEST_ZERO_WINDOWS_SEGMENT")=="1"))
                 throw new IOException("Unexpected display loss fixture");
@@ -141,24 +144,27 @@ public partial class SaveWindow
             }
             else
             {
-                if (zero)
+                if (zero || empty)
                 {
                     Press(Find("暂停")!);
                     await Wait(()=>Find("继续")!=null,"first sealed segment");
-                    if (eof)
+                    if (eof || empty)
                     {
                         string firstClip=Clips().Single();
                         prior=File.ReadAllBytes(firstClip);
                         priorTime=File.GetLastWriteTimeUtc(firstClip);
                     }
                     Press(Find("继续")!);
-                    await Wait(Live,"next segment start");
-                    await Task.Delay(400,token);
+                    if (!empty)
+                    {
+                        await Wait(Live,"next segment start");
+                        await Task.Delay(400,token);
+                    }
                 }
                 // EOF must reach the idle controller without a UI pause or
                 // layout notification. Close only the synthetic PCM producer.
                 if (eof) await RecordingToolbar.EndPatternEncoder!(false).WaitAsync(token);
-                else RecordingToolbar.PatternDisplayLost!(true);
+                else if (!empty) RecordingToolbar.PatternDisplayLost!(true);
             }
             int first=0,total=0;
             const string changed="屏幕布局已变化";
@@ -178,7 +184,9 @@ public partial class SaveWindow
             }
             else
             {
-                bool Held()=>Bar()==bar && Find("停止并剪辑")!=null && (eof
+                bool Held()=>Bar()==bar && Find("停止并剪辑")!=null && (empty
+                    ? Status()=="续录未开始 · 可重试继续或停止并剪辑" && Find("继续")!=null && Find("重录")!=null
+                    : eof
                     ? Status()?.Contains("屏幕布局已恢复")==true && Find("继续")!=null && Find("重录")!=null
                     : Status()?.Contains(changed)==true && VisibleButton("继续") is {IsEffectivelyEnabled:false} &&
                       VisibleButton("重录") is {IsEffectivelyEnabled:false});
@@ -186,6 +194,13 @@ public partial class SaveWindow
                 var sealedClip=Clips().Single();
                 first=Count(sealedClip);
                 byte[] before=await File.ReadAllBytesAsync(sealedClip,token);
+                if (empty)
+                {
+                    Check(before.SequenceEqual(prior!) && File.GetLastWriteTimeUtc(sealedClip)==priorTime &&
+                        !Directory.EnumerateFiles(session,"pending-*").Any(),
+                        tag+" FFmpeg frame=0 EOF before muxing, previous bytes and mtime intact, no pending file");
+                    Environment.SetEnvironmentVariable("FLYPIN_TEST_EMPTY_START_WIN",null);
+                }
                 if (eof) Check(before.SequenceEqual(prior!) && File.GetLastWriteTimeUtc(sealedClip)==priorTime,
                     tag+" unsolicited FFmpeg EOF preserved earlier bytes and mtime without a UI pause or display event");
                 var skipped=zero ? Directory.GetFiles(session,"pending-000001-*-limit0000000000.part.mkv.unconfirmed").Single() : null;
@@ -201,16 +216,16 @@ public partial class SaveWindow
                 // disabled toolbar during the pause cannot count as protection.
                 await Task.Delay(350,token);
                 Check(Held() && VisibleButton("暂停")==null && first>=6 && before.Length>0 && Paused(),
-                    eof ? $"{tag} held {first} sealed frames, continue and stop/edit available after worker exit" :
+                    eof || empty ? $"{tag} held {first} sealed frames, continue and stop/edit available after worker exit" :
                     $"{tag} held {first} sealed frames with only stop/edit available among recording actions");
                 if (resume)
                 {
-                    if (!eof) RecordingToolbar.PatternDisplayLost!(false);
+                    if (!eof && !empty) RecordingToolbar.PatternDisplayLost!(false);
                     await Wait(()=>Find("继续")!=null && Find("重录")!=null && Find("停止并剪辑")!=null,
                         "controls after restoring topology");
                     await Task.Delay(250,token);
                     Check(Bar()==bar && Find("继续")!=null && Paused(),
-                        tag+" restored layout did not start a new clip before Continue");
+                        tag+" no clip started before manual Continue");
                     Press(Find("继续")!);
                     await Wait(Live,"restart after user continue");
                     await Task.Delay(1200,token);

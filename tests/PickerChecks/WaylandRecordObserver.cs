@@ -55,6 +55,13 @@ internal sealed partial class RegionPicker
         if (picker == null)
         {
             Log($"other-window {window.GetType().Name} {window.Title}");
+            if (window.Title=="快速 MP4" && Environment.GetEnvironmentVariable("FLYPIN_QUICK_EMPTY")=="1")
+            {
+                string file=Path.Combine(Environment.GetEnvironmentVariable("HOME")!,"monitor.mp4");
+                Log($"quick empty published before notice={File.Exists(file) && new FileInfo(file).Length>0}");
+                _ = ObserveRevocation(window);
+                return;
+            }
             if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_CUES")=="1")
             {
                 if (window.Title=="剪辑录屏") _ = ObserveRevocation(window); // existing editor observer
@@ -324,7 +331,9 @@ internal sealed partial class RegionPicker
                 }
                 else
                 {
-                    var expectedNotice=Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_QUICK")=="1"
+                    var expectedNotice=Environment.GetEnvironmentVariable("FLYPIN_QUICK_EMPTY")=="1"
+                        ? "录制设备或编码器中断。已保存仍可读取的画面和声音。"
+                        : Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_QUICK")=="1"
                         ? Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_BOTH")=="1"
                             ? "共享画面尺寸已改变，编码器中断。已保存仍可读取的画面和声音。"
                             : Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"

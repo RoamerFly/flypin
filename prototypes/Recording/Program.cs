@@ -627,6 +627,15 @@ try
                 windowsLayout = new WindowsRecordingLayout();
 #if WINDOWS_AUDIO && FLYPIN_DIAGNOSTICS
             if (pattern && store.Count == 1 &&
+                Environment.GetEnvironmentVariable("FLYPIN_TEST_EMPTY_START_WIN")=="1")
+            {
+                // The actual encoder reports frame=0, progress=end and EOF.
+                // The null muxer deliberately leaves the new slot unopened.
+                info.ArgumentList.Clear();
+                Add("-v","error","-nostdin","-progress","pipe:1","-f","lavfi","-i",
+                    "color=s=64x32","-frames:v","0","-f","null","-");
+            }
+            if (pattern && store.Count == 1 &&
                 Environment.GetEnvironmentVariable("FLYPIN_TEST_ZERO_WINDOWS_SEGMENT")=="1" &&
                 !Directory.EnumerateFiles(args[0],"*.unconfirmed").Any())
             {
@@ -650,7 +659,7 @@ try
                     if (!capture.HasExited) capture.Kill();
                     line = null;
                 }
-                if (line == null && !windows && store.Count > 0)
+                if (line == null && store.Count > 0)
                 {
                     if (!capture.WaitForExit(500)) { capture.Kill(); capture.WaitForExit(); }
                     Console.WriteLine(store.ReleaseEmptyStart() ? "EMPTY_START" : "UNCONFIRMED_START");

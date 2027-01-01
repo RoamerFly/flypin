@@ -34,6 +34,15 @@ def prepare(binary,app,env):
     shutil.copytree(worker,app/"env/recorder")
     (app/"env/bin").mkdir()
     shutil.copy2(shutil.which("ffmpeg"),app/"env/bin/ffmpeg")
+    if env.get("FLYPIN_QUICK_EMPTY")=="1":
+        assert env["RUNNER_ENVIRONMENT"]=="github-hosted" and env["GITHUB_ACTIONS"]=="true"
+        assert env["FLYPIN_MONITOR_REOPEN"]=="1" and env.get("FLYPIN_INTERRUPT_BOTH")!="1"
+        assert app.parent==Path(env["HOME"]) and app.parent.parent==Path(env["RUNNER_TEMP"])
+        assert app.parent.name.startswith("flypin-weston-") and app.name=="FlyPin"
+        private=app/"env/bin/ffmpeg"
+        private.rename(private.with_name("ffmpeg-original"))
+        shutil.copyfile(Path(__file__).with_name("wayland_quick_empty.py"),private)
+        private.chmod(0o755)
     if env.get("FLYPIN_INTERRUPT_BOTH")=="1":
         from wayland_resize_live import interrupt_private_encoder
         interrupt_private_encoder(app,env)
@@ -447,6 +456,8 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                     from wayland_monitor_input import check_monitor
                     detail=check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,wait,settle,snap,observed,
                                          xd if name=="record-gnome-ink" else None)
+                    if os.getenv("FLYPIN_QUICK_EMPTY")=="1":
+                        wait(lambda:active_links(node)==0,"release after quick resume failure")
                     assert cast==expected+["Close"] and requested==[True],(cast,requested)
                     return detail
                 if name=="record-ink":

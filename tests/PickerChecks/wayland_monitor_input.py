@@ -12,6 +12,9 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     assert "重新打开 FlyPin" in hint and "截图快捷键" not in hint,hint
     reopen=hasattr(origin,"unbind_capture")
     recall=os.getenv("FLYPIN_MONITOR_RECALL")=="1"
+    empty=os.getenv("FLYPIN_QUICK_EMPTY")=="1"
+    if empty:
+        assert reopen and not recall and not xd and os.getenv("FLYPIN_MONITOR_CUE_GUIDE")!="1"
     if recall:
         assert reopen and hasattr(origin,"tray_activate") and not xd
     guide=os.getenv("FLYPIN_MONITOR_CUE_GUIDE")=="1"
@@ -107,11 +110,42 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
         button="pause" if n==1 else "save"
         point=[s.split()[3:5] for s in observed() if s.startswith("monitor action "+button+" ")]
         assert len(point)==n,point
+        if empty:
+            assert n==1 and not movie.exists() and "Close" not in cast
+            session,=Path.home().glob(".FlyPin-*")
+            original,=session.glob("clip-000000-*.mkv")
+            count=int(original.stem.split("-")[-1])
+            assert count>=6 and original.stat().st_size>0
         click(left+int(point[-1][0]),top+int(point[-1][1]))
+        if empty:
+            wait(lambda:any(s.startswith(("revoked notice ready","revoked error")) for s in observed()),
+                 "quick resume interruption message",20)
+            events=observed()
+            assert events.count("quick empty published before notice=True")==1 and events.count("revoked notice ready")==1,events[-10:]
+            assert (Path.home()/"quick-empty.txt").read_text()==original.name
+            assert movie.is_file() and not session.exists() and not any("剪辑录屏" in s for s in events)
+            before=movie.stat().st_mtime_ns,movie.read_bytes()
+            move(1380,830)
+            x,y=locate(out,"notice","quick-empty-notice",snap,settle)
+            ok,=[s.split() for s in events if s.startswith("revoked button ok ")]
+            assert ok[-1]=="enabled=True"
+            click(x+int(ok[3]),y+int(ok[4]))
+            wait(lambda:"revoked clicked ok" in observed() and "revoked notice closed" in observed() and
+                 "Close" in cast,"dismiss saved recording message and release shared monitor",10)
+            assert before==(movie.stat().st_mtime_ns,movie.read_bytes())
+            assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie]
+            assert observed().count("revoked notice ready")==1
+            (out/movie.name).write_bytes(before[1])
+            break
     wait(lambda:movie.exists() and "Close" in cast,"MP4 and grant release",23)
     raw=subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",movie,"-an",
                                  "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
     frames=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
+    if empty:
+        peak=int(np.abs(frames.astype(np.int16)-[0,255,0]).max())
+        assert len(frames)==count and peak<=12,(len(frames),count,peak)
+        return (f"F09-15 Weston empty quick resume: {count} green frames only, peak {peak}, saved before "
+                "one interruption message, OK clicked, one SaveFile and grant released")
     if xd:
         return overlay.verify(movie,frames)
     if guide:
