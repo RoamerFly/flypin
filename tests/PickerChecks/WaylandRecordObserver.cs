@@ -372,6 +372,16 @@ internal sealed partial class RegionPicker
                         choices.Items.Count!=38 || choices.Items.Cast<string>().Any(s=>s.Length==1))
                         throw new IOException("Missing fixed cue choices");
                     Log("cue fixed Ctrl+C");
+                    if (Environment.GetEnvironmentVariable("FLYPIN_PAUSED_CUES")=="1")
+                    {
+                        var center=At(choices,new Point(choices.Bounds.Width/2,choices.Bounds.Height/2));
+                        Log($"cue menu {Math.Round(center.X)} {Math.Round(center.Y)}");
+                        choices.SelectionChanged+=(_,_)=>Log($"cue selected {choices.SelectedItem}");
+                        var footer=((Grid)window.Content!).Children.OfType<TextBlock>().Single();
+                        footer.PropertyChanged+=(_,e)=>{
+                            if (e.Property==TextBlock.TextProperty) Log($"cue footer {footer.Text}");
+                        };
+                    }
                 }
                 else window.AddHandler(KeyDownEvent,(_,e)=>Log($"ink key {e.Key}"),RoutingStrategies.Tunnel,true);
                 window.PropertyChanged += (_,e) => {

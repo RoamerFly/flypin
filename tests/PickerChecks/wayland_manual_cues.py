@@ -1,4 +1,5 @@
 """F09-14. Manual-only Wayland input cues, no global input hooks or text capture."""
+import os
 from pathlib import Path
 import shutil
 import subprocess as sp
@@ -56,6 +57,13 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
         click(location[0]+x,location[1]+y)
     move(30,70)
     bar=locate(out,"bar","recording",snap,settle)
+    paused=os.getenv("FLYPIN_PAUSED_CUES")=="1"
+    if paused:
+        from wayland_paused_cues import sealed_frames,insert_paused,verify_paused
+        press(bar,"pause")
+        wait(lambda:"cue state 继续" in observed(),"first segment sealed",12)
+        cut=sealed_frames(session,0)
+        settle(.35)
     press(bar,"draw")
     wait(lambda:any(s.startswith(("ink board ready","ink board error")) for s in observed()),"manual controls")
     assert "cue fixed Ctrl+C" in observed(),observed()[-9:]
@@ -66,60 +74,67 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     left,top,right,bottom,w,h=map(float,canvas.split()[2:])
     assert (w,h)==(420,165)
     assert not layers()
-    for i,(action,x) in enumerate((("ink-left",68),("ink-right",334))):
-        press(board,action)
-        click(board[0]+round(left+(x+.5)*(right-left)/w),board[1]+round(top+76.5*(bottom-top)/h))
-        wait(lambda:len(layers())==3+2*i,"manual "+action)
-        snap(action)
-        settle(.67)
-    press(board,"ink-key")
-    wait(lambda:len(layers())==7,"preset inserted")
-    settle(1.56)
-    timeline=[]
-    for i,path in enumerate(layers()):
-        timeline.append(int(path.stem[4:]))
-        with Image.open(shutil.copy2(path,out/path.name)) as image:
-            rgba=np.asarray(image.convert("RGBA"))
-        if i in (0,2,4,6):
-            assert not rgba[:,:,3].any(),("stale cue",i)
-        elif i in (1,3):
-            x,color=(68,(124,238,192)) if i==1 else (334,(255,215,0))
-            ys,xs=np.where(np.all(rgba==(*color,255),axis=2))
-            assert len(xs)>155 and abs(xs.mean()-x)<1 and abs(ys.mean()-76)<1,(i,len(xs))
-        else:
-            assert np.all(rgba[:119,:,3]==0) and (rgba[125:156,177:242,:3].min(axis=2)>180).sum()>13
-    assert timeline[0]==0
-    print(f"::notice title=F09-14 manual::automatic off, fixed list, mint and gold rings and Ctrl+C on transparent layers {timeline}",flush=True)
+    if paused:
+        insert_paused(out,cut,board,(left,top,right,bottom),layers,press,click,key,wait,settle,snap,observed)
+    else:
+        for i,(action,x) in enumerate((("ink-left",68),("ink-right",334))):
+            press(board,action)
+            click(board[0]+round(left+(x+.5)*(right-left)/w),board[1]+round(top+76.5*(bottom-top)/h))
+            wait(lambda:len(layers())==3+2*i,"manual "+action)
+            snap(action)
+            settle(.67)
+        press(board,"ink-key")
+        wait(lambda:len(layers())==7,"preset inserted")
+        settle(1.56)
+        timeline=[]
+        for i,path in enumerate(layers()):
+            timeline.append(int(path.stem[4:]))
+            with Image.open(shutil.copy2(path,out/path.name)) as image:
+                rgba=np.asarray(image.convert("RGBA"))
+            if i in (0,2,4,6):
+                assert not rgba[:,:,3].any(),("stale cue",i)
+            elif i in (1,3):
+                x,color=(68,(124,238,192)) if i==1 else (334,(255,215,0))
+                ys,xs=np.where(np.all(rgba==(*color,255),axis=2))
+                assert len(xs)>155 and abs(xs.mean()-x)<1 and abs(ys.mean()-76)<1,(i,len(xs))
+            else:
+                assert np.all(rgba[:119,:,3]==0) and (rgba[125:156,177:242,:3].min(axis=2)>180).sum()>13
+        assert timeline[0]==0
+        print(f"::notice title=F09-14 manual::automatic off, fixed list, mint and gold rings and Ctrl+C on transparent layers {timeline}",flush=True)
     press(board,"ink-")
     wait(lambda:"ink board hidden" in observed(),"board dismissed")
-    # An unrelated GTK window receives a normal click. Only the test page's
-    # pointer count is checked. No desktop keyboard state is collected.
-    receiver=origin.get_child()
-    received=[]
-    receiver.set_above_child(True)
-    receiver.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
-    def delivered(_,event):
-        received.append(event.button)
-        origin.hide()
-    receiver.connect("button-release-event",delivered)
-    settle(.4)
-    scene=snap("external")
-    point=next(p for p in ((120,795),(1480,795),(120,190),(1480,190)) if scene.getpixel(p)==(56,74,98))
-    click(*point)
-    wait(lambda:received==[1],"GTK received click")
-    settle(.4)
-    bar=locate(out,"bar","pausing",snap,settle)
-    press(bar,"pause")
-    wait(lambda:"cue state 继续" in observed(),"paused",12)
-    settle(.85)
-    snap("paused")
-    assert [int(p.stem[4:]) for p in layers()]==timeline
+    if not paused:
+        # An unrelated GTK window receives a normal click. Only the test page's
+        # pointer count is checked. No desktop keyboard state is collected.
+        receiver=origin.get_child()
+        received=[]
+        receiver.set_above_child(True)
+        receiver.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
+        def delivered(_,event):
+            received.append(event.button)
+            origin.hide()
+        receiver.connect("button-release-event",delivered)
+        settle(.4)
+        scene=snap("external")
+        point=next(p for p in ((120,795),(1480,795),(120,190),(1480,190)) if scene.getpixel(p)==(56,74,98))
+        click(*point)
+        wait(lambda:received==[1],"GTK received click")
+        settle(.4)
+        bar=locate(out,"bar","pausing",snap,settle)
+        press(bar,"pause")
+        wait(lambda:"cue state 继续" in observed(),"paused",12)
+        settle(.85)
+        snap("paused")
+        assert [int(p.stem[4:]) for p in layers()]==timeline
     press(bar,"pause")
     wait(lambda:"cue state 暂停" in observed(),"resumed",12)
-    settle(1.3)
+    settle(2.5 if paused else 1.3)
     assert "Close" not in cast
     press(bar,"stop")
     wait(lambda:"revoked editor ready" in observed(),"actual clip editor",20)
+    if paused:
+        assert sealed_frames(session,0)==cut
+        second=sealed_frames(session,1)
     move(1430,840)
     settle(.35)
     editor=locate(out,"editor","clip-editor",snap,settle)
@@ -129,6 +144,8 @@ def record(out,bus,root,cast,origin,cx,cy,move,xd,key,click,wait,settle,snap,obs
     wait(lambda:movie.is_file() and "Close" in cast and "revoked editor closed" in observed(),
          "MP4 and stream closed",25)
     assert chooser==["SaveFile"],chooser
+    if paused:
+        return verify_paused(out,movie,cut,second)
     n,counts=verify_movie(out,movie,timeline)
     return (f"F09-14 manual only: real MP4 {n} frames, left/right 6+6 frames {counts} pixels, "
             "Ctrl+C 15 frames, GTK click no auto cue, pause/restart clean")
