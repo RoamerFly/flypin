@@ -157,6 +157,7 @@ internal sealed partial class PinWindow
             return new PixelPoint(origin.X + (int)Math.Round(at.X*scale),
                 origin.Y + (int)Math.Round(at.Y*scale));
         }
+        bool macLocalGrip = false;
         PixelRect? macDragFrame = null;
         if (OperatingSystem.IsMacOS())
         {
@@ -180,6 +181,11 @@ internal sealed partial class PinWindow
         {
             macDragFrame = null;
             resizing = null;
+            if (macLocalGrip)
+            {
+                macLocalGrip = false;
+                if (IsVisible) UpdateMacPinSpaces();
+            }
             pointer?.Dispose();
             pointer = null;
         }
@@ -200,6 +206,15 @@ internal sealed partial class PinWindow
             EndGrip();
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && e.Pointer.Type == PointerType.Mouse)
                 pointer = new DesktopCapture.X11GripPointer();
+            if (OperatingSystem.IsMacOS() && originalSpaces is { } savedSpaces &&
+                (edge.X!=0 || edge.Y!=0) && Screens.All.Count>1)
+            {
+                // Keep a resize on the current desktop. A window mirrored
+                // into every Space may be repositioned in screen-local
+                // coordinates as the owning display changes.
+                macLocalGrip = true;
+                MacPointer.RestoreSpaces(this,savedSpaces);
+            }
             var origin = OperatingSystem.IsMacOS() ? this.PointToScreen(default) : Position;
             resizing = new(e.Pointer, GripPosition(at), origin, Width, Height, edge.X, edge.Y,
                 pixels / (double)SnapshotSize.Width, initial, RenderScaling, inset);
