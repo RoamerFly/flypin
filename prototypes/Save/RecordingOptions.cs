@@ -48,9 +48,9 @@ internal sealed class RecordingOptions : Window
         UpdateDevices();
     }
 
-    private sealed record Device(string Label,string? Id = null,bool Missing = false)
+    private sealed record Device(string Label,string? Id = null,bool Missing = false,string Suffix = "")
     {
-        public override string ToString() => Label;
+        public override string ToString() => Label + Suffix;
     }
 
     internal int Source => (system.IsChecked == true && system.IsEnabled ? 1 : 0) +
@@ -268,12 +268,23 @@ internal sealed class RecordingOptions : Window
             popup.Placement=PlacementMode.BottomEdgeAlignedLeft;
             popup.VerticalOffset=3;
         };
-        TextBlock Label(object? value)
+        Control Label(object? value)
         {
-            var label=new TextBlock { Text=value?.ToString(), VerticalAlignment=VerticalAlignment.Center,
+            var label=new TextBlock { Text=value is Device d ? d.Label : value?.ToString(), VerticalAlignment=VerticalAlignment.Center,
                 TextTrimming=TextTrimming.CharacterEllipsis,TextWrapping=TextWrapping.NoWrap };
-            ToolTip.SetTip(label,label.Text);
-            return label;
+            Control content=label;
+            // Reserve the generated ordinal even when the shared name needs
+            // ellipsis. A literal "(2)" in the hardware name is not an ordinal.
+            if (value is Device { Suffix.Length: >0 } device)
+            {
+                var suffix=new TextBlock { Text=device.Suffix,VerticalAlignment=VerticalAlignment.Center };
+                Grid.SetColumn(suffix,1);
+                content=new Grid { ColumnDefinitions=new("*,Auto"),HorizontalAlignment=HorizontalAlignment.Left,
+                    Children={label,suffix} };
+                AutomationProperties.SetName(content,device.ToString());
+            }
+            ToolTip.SetTip(content,value?.ToString());
+            return content;
         }
         choice.SelectionBoxItemTemplate=new FuncDataTemplate<object>((value,_)=>Label(value));
         choice.ItemTemplate=new FuncDataTemplate<object>((value,_)=>
@@ -437,7 +448,7 @@ internal sealed class RecordingOptions : Window
                 }
                 labels.Add(device,label);
             }
-            items.Add(new(label,device.Id));
+            items.Add(new(device.Name,device.Id,Suffix:label[device.Name.Length..]));
         }
         int index=items.FindIndex(d=>d.Id==wanted);
         if (index<0)

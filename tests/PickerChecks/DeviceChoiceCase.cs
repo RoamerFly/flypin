@@ -26,7 +26,7 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
-        if (list.Except(all).Any(s=>s is not ("stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("narrow-label" or "stable-label" or "audio-label" or "removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             !(s=="linux-camera-id" && OperatingSystem.IsLinux()) &&
             (s is not ("partial-dshow" or "scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
@@ -329,6 +329,44 @@ public partial class SaveWindow
                             "F09-07 retry confirms the same input without falling back to the default");
                         break;
                     }
+                    case "narrow-label":
+                    {
+                        ProfileTestDesktop.RequireProfileDesktop();
+                        async Task CheckOrdinal(Control field,string number,string stage)
+                        {
+                            IEnumerable<TextBlock> Labels()=>field.GetVisualDescendants().OfType<TextBlock>()
+                                .Where(t=>t.IsEffectivelyVisible && t.Bounds.Width>0);
+                            await Wait(()=>Labels().Any(t=>t.Text==number),stage+" ordinal "+number);
+                            var name=Labels().Single(t=>t.Text==longName);
+                            var suffix=Labels().Single(t=>t.Text==number);
+                            double x=suffix.TranslatePoint(default,field)!.Value.X;
+                            double end=name.TranslatePoint(new Point(name.Bounds.Width,0),field)!.Value.X;
+                            Check(name.TextLayout.TextLines.Any(l=>l.HasCollapsed) && x>=end-.5 &&
+                                x+suffix.Bounds.Width<=field.Bounds.Width+.5 &&
+                                suffix.TextLayout.TextLines.Count==1 && !suffix.TextLayout.TextLines[0].HasCollapsed &&
+                                suffix.TextLayout.Width<=suffix.Bounds.Width+1,
+                                $"F09-07/08 {stage} {number} visible after ellipsis: {end:F1} {x:F1}+{suffix.Bounds.Width:F1}/{field.Bounds.Width:F1}");
+                        }
+                        mic.IsChecked=true;
+                        cameras=new() { ["cam-a"]=longName, ["cam-b"]=longName };
+                        await LoadVideo();
+                        foreach (var box in new[] { input,camera })
+                        {
+                            box.Width=216;
+                            box.SelectedIndex=1;
+                            options.UpdateLayout();
+                            await Open(box,Key.F4);
+                            await CheckOrdinal(box.ContainerFromIndex(1)!," (1)",box.Name+" popup");
+                            await CheckOrdinal(box.ContainerFromIndex(2)!," (2)",box.Name+" popup");
+                            Press(box,Key.Down);
+                            await Close(box,Key.Enter,2);
+                            await CheckOrdinal(box," (2)",box.Name+" selected");
+                        }
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Camera=="cam-b" && options.Audio.Mic=="mic-b",
+                            "F09-07/08 second ordinal commits both matching IDs");
+                        break;
+                    }
                     case "stable-label":
                     {
                         ProfileTestDesktop.RequireProfileDesktop();
@@ -416,7 +454,8 @@ public partial class SaveWindow
                         var chosen=input.ContainerFromIndex(2)!;
                         Check(input.SelectedIndex==2 && input.CornerRadius.TopLeft==12 &&
                             chosen.GetVisualDescendants().OfType<TextBlock>().Any(t=>
-                                t.Text==longName+" (2)" && t.TextTrimming==TextTrimming.CharacterEllipsis) &&
+                                t.Text==longName && t.TextTrimming==TextTrimming.CharacterEllipsis) &&
+                            chosen.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==" (2)") &&
                             chosen.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(t=>t.IsVisible) &&
                             AutomationProperties.GetHelpText(input)?.Contains("Esc")==true,
                             "F09-07 menu clamps closed arrows, F4 and Esc revert, Space and Enter commit, Alt+Down shows checked long duplicate");
