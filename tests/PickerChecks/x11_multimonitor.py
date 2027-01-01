@@ -36,7 +36,8 @@ def main():
     window=Gtk.Window()
     window.set_decorated(False)
     window.move(0,0)
-    window.add(Gtk.Image.new_from_file("canvas.png"))
+    content=Gtk.Image.new_from_file("canvas.png")
+    window.add(content)
     window.show_all()
     trace=Path("scroll-state.txt")
     def state():
@@ -66,6 +67,40 @@ def main():
         xd("key","F1")
         wait(lambda:state()=="picker","global F1")
         settle(.5)
+        if os.getenv("FLYPIN_PIN_OFFSET")=="1":
+            box=(1660,362,2044,610)
+            target=Path(os.environ["FLYPIN_DUAL_OUTPUT"])
+            xd("mousemove",1660,362,"sleep",.15,"mousedown",1,"sleep",.15,
+               "mousemove",1820,420,"sleep",.2,"mousemove",2044,610,"sleep",.2,"mouseup",1)
+            wait(lambda:state()=="toolbar 1660 362 384 248","right edge selection")
+            xd("key","ctrl+t")
+            wait(lambda:state()=="resident","picker closed")
+            xd("mousemove",500,400)
+            settle(.9)
+            Image.new("RGB",canvas.size,"#401941").save("background.png")
+            content.set_from_file("background.png")
+            window.present()
+            settle(.7)
+            def visible():
+                matches=xd("search","--onlyvisible","--pid",app.pid).splitlines()
+                result=[]
+                for win in matches:
+                    geom=dict(s.split("=",1) for s in xd("getwindowgeometry","--shell",win).splitlines())
+                    x,y,w,h=(int(geom[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+                    if w>4 and h>4: result.append((win,(x,y,x+w,y+h)))
+                return result
+            shown=visible()
+            print("::notice title=Pin geometry::"+str(shown))
+            assert len(shown)==1 and shown[0][1]==box,shown
+            above=run("xprop","-id",shown[0][0],"_NET_WM_STATE")
+            assert "_NET_WM_STATE_ABOVE" in above,above
+            run("scrot",target/"after.png")
+            screen=Image.open(target/"after.png").convert("RGB")
+            assert screen.getpixel((1450,415))==(64,25,65)
+            inner=(1664,366,2040,606)
+            assert screen.crop(inner).tobytes()==canvas.crop(inner).tobytes(),"offset crop mismatch"
+            print("::notice title=F04-01 X11::Ctrl+T 4 px from right monitor edge. Only the above pin visible, 384x248 at (1660,362), 90240 exact interior pixels after GTK foreground change.")
+            return
         if offset:
             def geometry():
                 active=xd("getactivewindow")
