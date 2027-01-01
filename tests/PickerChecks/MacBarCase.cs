@@ -363,6 +363,8 @@ public partial class SaveWindow
                         var alert=Notice()!;
                         string expected=disconnect?"屏幕布局已变化。已保存仍可读取的画面和声音。":
                             "录制设备或编码器中断。已保存仍可读取的画面和声音。";
+                        var visibleText=string.Join(" / ",alert.GetVisualDescendants().OfType<TextBlock>().Select(t=>t.Text));
+                        Console.WriteLine($"::notice title=Mac F09-15 quick::text={visibleText}, movie={File.Exists(movie)}, temp={Directory.GetDirectories(Root,".FlyPin-*").Length}, editor={Visible<VideoExportDialog>()!=null}");
                         Check(alert.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==expected) &&
                             Visible<VideoExportDialog>()==null && File.Exists(movie) &&
                             Directory.GetDirectories(Root,".FlyPin-*").Length==0 &&

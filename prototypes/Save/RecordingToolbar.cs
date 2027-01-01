@@ -469,6 +469,9 @@ internal static class RecordingToolbar
                 if (!busy) Handle(false);
                 return;
             }
+            // ScreenCaptureKit can end the stream before AppKit reports
+            // removal. Preserve both causes when that ordering occurs.
+            if (lost && encoderLost && OperatingSystem.IsMacOS()) layoutInterrupted=true;
             if (!recording && (lost || previous))
             {
                 windowsControls.RecoverPosition(bar,lost);
@@ -481,6 +484,8 @@ internal static class RecordingToolbar
             status.Text = !recording && ShareEnded() && fastPath == null ? "共享已结束，可停止并剪辑已录片段。" :
                 !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
                 !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
+                !recording && encoderLost && layoutInterrupted && OperatingSystem.IsMacOS() && fastPath==null
+                    ? "屏幕布局已恢复 · 编码器已中断，点继续重试或停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
                 !recording && layoutInterrupted ? "屏幕布局已恢复 · 点继续录制，或停止并剪辑" :
                 !recording && pausedForInput ? (child == null ? "所选音源不可用 · 重连后点继续，也可停止并剪辑" : audioNotice) :
@@ -1075,6 +1080,12 @@ internal static class RecordingToolbar
             {
                 // The file has already been published. A closing owner must
                 // not turn a successful recovery into a failed export.
+                // The quick path may seal before the layout callback.
+                if (encoderLost && OperatingSystem.IsMacOS() && !layoutInterrupted)
+                {
+                    try { layoutInterrupted = !SameLayout(); }
+                    catch (InvalidOperationException) { /* Keep the confirmed encoder notice. */ }
+                }
                 string message = ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
                     : layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"
                     : "录制设备或编码器中断。已保存仍可读取的画面和声音。";
