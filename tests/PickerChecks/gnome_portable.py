@@ -329,6 +329,8 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
                     component=item.get_component_iface()
                     if not component: continue
                     r=component.get_extents(Atspi.CoordType.WINDOW)
+                    if item.get_name()=="Share" and not item.get_state_set().contains(Atspi.StateType.SENSITIVE):
+                        continue
                     if r.width>0 and r.height>0:
                         result.append((item.get_role_name(),item.get_name() or "",r.x+r.width//2,
                                        r.y+r.height//2,r.width,r.height))
@@ -349,11 +351,14 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
 
         # With only one monitor the system can preselect it.
         monitors=sorted(set(buttons))
-        if len(monitors)==1:
+        assert len(monitors)==1,monitors
+        def enabled_share():
+            return next((i for i in controls() if i[1].lower()=="share"),None)
+        if not enabled_share():
             click(monitors[0])
         if chooser():
+            button=wait(enabled_share,"enabled Share button")
             snap("selected")
-            button=next(i for i in controls() if i[1].lower()=="share")
             click(button)
 
     def check_copy():
