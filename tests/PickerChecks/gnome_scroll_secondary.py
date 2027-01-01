@@ -16,9 +16,10 @@ from wayland_record_input import pipewire_snapshot
 
 def verify(stack,out,launch):
     home=Path.home()
+    direct=out.name=="scroll-mask-secondary-direct"
     confirm=out.name=="scroll-mask-secondary-confirm"
     unplug=out.name=="scroll-mask-secondary-unplug"
-    assert (confirm or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+    assert (confirm or direct or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     env=seat.profile(dict(os.environ),out)
     observer=home/"data/gnome-shell/extensions/geometry@flypin"
     observer.mkdir()
@@ -148,13 +149,14 @@ def verify(stack,out,launch):
     seat.drive("mousemove",410,480)
     settle(.8)
     original=snap("desktop")
-    crop=(2560,220,2880,420)
-    assert original.crop(crop).tobytes()==page.crop((960,220,1280,420)).tobytes(),"GTK secondary content"
+    left_edge=920 if direct else 960
+    crop=(1600+left_edge,220,1920+left_edge,420)
+    assert original.crop(crop).tobytes()==page.crop((left_edge,220,left_edge+320,420)).tobytes(),"GTK secondary content"
     Path("crop").write_text("960 220")
     assert monitor.poll() is None
     if confirm:
         original.crop((0,0,1600,1000)).save("primary.png")
-    app=launch("flypin",["./FlyPin.Save","secondary-unplug" if unplug else "secondary-confirm" if confirm else "secondary"])
+    app=launch("flypin",["./FlyPin.Save","secondary-direct" if direct else "secondary-unplug" if unplug else "secondary-confirm" if confirm else "secondary"])
 
     def chooser():
         info=state()
@@ -209,6 +211,21 @@ def verify(stack,out,launch):
         share=next(i for i in controls() if i[1].lower()=="share")
         click(share)
     seat.drive("mousemove",400,500)
+    if direct:
+        wait(Path("drag-ready").is_file,"native secondary selector",14)
+        scene=state()
+        assert [app.pid,1600,0,1280,720,"选择截图区域"] in scene["windows"],scene
+        assert scene["focus"]==[app.pid,1600,0,1280,720]
+        assert "member=PlaceSelector" in events() and "member=AttachMonitor" not in events()
+        before=snap("before-drag")
+        assert before.crop((180,650,1450,900)).tobytes()==original.crop((180,650,1450,900)).tobytes()
+        seat.drive("mousemove",crop[0],crop[1],"sleep",.15,"mousedown",1)
+        try:
+            for i in range(1,6):
+                seat.drive("mousemove",crop[0]+64*i,crop[1]+40*i,"sleep",.10)
+        finally:
+            seat.drive("mouseup",1)
+        seat.drive("mousemove",400,500)
     if confirm:
         wait(Path("mapped").is_file,"authorized monitor confirmation",15)
         def verify_picker(stage):
@@ -250,7 +267,7 @@ def verify(stack,out,launch):
         settle(.82)
         image=snap(stage)
         assert image.crop(primary).tobytes()==original.crop(primary).tobytes(),"primary output shaded"
-        assert image.crop(crop).tobytes()==page.crop((960,220+offset,1280,420+offset)).tobytes(),"selection obscured"
+        assert image.crop(crop).tobytes()==page.crop((left_edge,220+offset,left_edge+320,420+offset)).tobytes(),"selection obscured"
         dim=np.asarray(image.crop(shade)).astype(np.int16)
         expected=np.asarray(page.crop((20,390+offset,80,456+offset)))*.53+np.array([8,19,23])*.47
         assert np.abs(dim-np.rint(expected)).max()<=3,"missing secondary mask"
@@ -265,12 +282,12 @@ def verify(stack,out,launch):
         print(f"::notice title=GNOME mask {stage}::global={x},{y} height={height}, match={score}")
         assert [app.pid,x,y,694,height,"FlyPin 滚动截图"] in windows,windows
         assert score>.73 and 1600<=x<=2880-694 and 0<=y<=720-height
-        assert x+694<=2560 or y+height<=220 or y>=420
+        assert x+694<=crop[0] or y+height<=220 or y>=420
         return x,y,height
 
     x,y,height=toolbar("initial",0,"ready")
-    assert (x,y)==(2186,430) and height>44
-    if not confirm and not unplug:
+    assert (x,y)==(crop[2]-694,430) and height>44
+    if not confirm and not direct and not unplug:
         seat.drive("mousemove",x+12,y+21,"sleep",.14,"mousedown",1)
         try:
             for i in range(1,7):
@@ -316,7 +333,7 @@ def verify(stack,out,launch):
         scene=np.asarray(snap("retained",1600))
         windows=[w for w in state().get("windows",[]) if w[0]==app.pid]
         print("::notice title=GNOME stopped toolbar::"+str(windows))
-        stopped,=windows
+        stopped,=[w for w in windows if w[3]>0 and w[4]>0]
         _,ax,ay,bw,bh,title=stopped
         assert title=="FlyPin · 长截图已停止" and bw==694 and 0<=ax<=1600-bw and 0<=ay<=1000-bh
         with Image.open(shutil.copy2("stopped.png",out/"stopped-template.png")) as bar:
@@ -340,7 +357,7 @@ def verify(stack,out,launch):
         assert events().count("interface=org.freedesktop.portal.Session; member=Close")==1
     with Image.open(shutil.copy2("result.png",out/"result.png")) as image:
         assert image.size==(320,248)
-        assert image.convert("RGBA").tobytes()==page.crop((960,220,1280,468)).convert("RGBA").tobytes()
+        assert image.convert("RGBA").tobytes()==page.crop((left_edge,220,left_edge+320,468)).convert("RGBA").tobytes()
     app=None
     settle(.4)
     if unplug:
@@ -353,6 +370,6 @@ def verify(stack,out,launch):
     restored=snap("released")
     assert restored.crop(shade).tobytes()==page.crop((20,438,80,504)).tobytes(),"mask survived completion"
     detail=("injected prior Shell primary 1600x1000 and Scroll action, real mapped preview, Right and Return"
-            if confirm else "grip drag")
+            if confirm else "native picker drag 320x200" if direct else "grip drag")
     print("::notice title=GNOME F06-04 secondary::system chooser, main unshaded, secondary 1280x720+1600, "
           +detail+", preview growth, GTK click and wheel, Done, 79360 pixels exact, links 1/0")

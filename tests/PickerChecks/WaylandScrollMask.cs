@@ -19,7 +19,7 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "secondary-confirm" or "secondary-unplug" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary" or "secondary-confirm" or "secondary-direct" or "secondary-unplug" or "wrong-origin" or "wrong-size"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
@@ -127,7 +127,8 @@ public partial class SaveWindow
         var p=File.ReadAllText("crop").Split(' ').Select(int.Parse).ToArray();
         bool confirm=app.Args[0]=="secondary-confirm";
         bool unplug=app.Args[0]=="secondary-unplug";
-        bool secondary=confirm || unplug || app.Args[0]=="secondary";
+        bool direct=app.Args[0]=="secondary-direct";
+        bool secondary=confirm || direct || unplug || app.Args[0]=="secondary";
         if (secondary && (Screens.All.Count!=2 || Screens.All.Any(s=>s.Scaling!=1) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(0,0,1600,1000)) ||
             !Screens.All.Any(s=>s.Bounds==new PixelRect(1600,0,1280,720))))
@@ -145,7 +146,7 @@ public partial class SaveWindow
             await CaptureMediaSelection(RegionAction.Scroll,previous,primary,new PixelRect(1199,306,400,277),
                 primary,displays,new RegionSpace(primary,primary.Size,displays,"portal"),token);
         }
-        var capture=confirm ? FromOrdinarySelection() : Capture(horizontal:false,select:size=>
+        var capture=confirm ? FromOrdinarySelection() : direct ? Capture(horizontal:false,cancel:token) : Capture(horizontal:false,select:size=>
         {
             if (++selections!=1 || size!=(secondary ? new PixelSize(1280,720) : new PixelSize(1600,1000)))
                 throw new IOException("Unexpected monitor "+size);
@@ -174,6 +175,13 @@ public partial class SaveWindow
                 await Task.Delay(45,token);
             }
             await Task.Delay(440,token);
+        }
+        if (direct)
+        {
+            await Wait(()=>app.Windows.Any(w=>w.IsVisible && w.IsActive && w.Title=="选择截图区域" &&
+                w.Content is RegionPicker { Bounds.Width:1280,Bounds.Height:720 }));
+            File.WriteAllText("drag-ready","1280 720");
+            selections++;
         }
         if (confirm)
         {
