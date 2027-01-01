@@ -6,6 +6,27 @@ using Avalonia.Threading;
 
 namespace FlyPin.Desktop;
 
+internal static partial class MacPointer
+{
+    // AppKit resolves equally sized screens itself. Do not guess by area.
+    internal static PixelRect PickerOutput(Window host)
+    {
+        var screen=Send(NativeWindow(host),sel_registerName("screen"));
+        var info=Send(screen,sel_registerName("deviceDescription"));
+        var key=CFStringCreateWithCString(0,"NSScreenNumber",0x08000100 /* UTF-8 */);
+        if (key==0) throw new IOException("无法读取取景屏幕。");
+        try
+        {
+            var number=WithObject(info,sel_registerName("objectForKey:"),key);
+            var id=(uint)Send(number,sel_registerName("unsignedIntValue"));
+            if (id==0) throw new IOException("找不到取景窗口所在屏幕。");
+            var b=CGDisplayBounds(id);
+            return new PixelRect((int)b.Origin.X,(int)b.Origin.Y,(int)b.Size.X,(int)b.Size.Y);
+        }
+        finally { CFRelease(key); }
+    }
+}
+
 // AppKit clips a spanning NSWindow to its owning display in independent
 // Spaces. The other windows paint slices of the same interactive surface.
 // Only the original selector owns the image, tools and completion callback.
@@ -14,7 +35,7 @@ internal sealed class MacPickerScreens : IDisposable
     private static readonly Dictionary<Window,MacPickerScreens> sessions = new();
     private readonly Window host;
     private readonly List<Window> windows = [];
-    private readonly DispatcherTimer repaint = new() { Interval=TimeSpan.FromMilliseconds(33) };
+    private bool pending;
 
     private MacPickerScreens(Window host) => this.host=host;
 
@@ -28,11 +49,12 @@ internal sealed class MacPickerScreens : IDisposable
             var screens=MacPointer.ActiveDisplays();
             if (screens.Length<2 || DesktopCapture.Combined(screens)!=desktop)
                 throw new IOException("屏幕布局已变化，请重新截图。");
-            var owner=screens.OrderByDescending(s=>(long)s.Width*s.Height).First();
+            var owner=MacPointer.PickerOutput(host);
+            if (!screens.Contains(owner)) throw new IOException("屏幕布局已变化，请重新截图。");
             foreach (var screen in screens)
                 if (screen!=owner) group.Add(screen,desktop);
-            group.repaint.Tick+=group.Paint;
-            group.repaint.Start();
+            group.Listen(true);
+            group.Schedule(host,EventArgs.Empty);
             return group;
         }
         catch
@@ -84,14 +106,38 @@ internal sealed class MacPickerScreens : IDisposable
         MacPointer.CoverDisplay(peer,screen);
     }
 
-    private void Paint(object? sender,EventArgs e)
+    private void Listen(bool attach)
     {
+        foreach (var routed in new Avalonia.Interactivity.RoutedEvent[] {
+            InputElement.PointerPressedEvent, InputElement.PointerMovedEvent, InputElement.PointerReleasedEvent,
+            InputElement.PointerWheelChangedEvent, InputElement.KeyDownEvent, InputElement.KeyUpEvent,
+            InputElement.TextInputEvent })
+        {
+            EventHandler<Avalonia.Interactivity.RoutedEventArgs> notify=Schedule;
+            if (attach) host.AddHandler(routed,notify,Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+            else host.RemoveHandler(routed,notify);
+        }
+        if (attach) host.LayoutUpdated+=Schedule;
+        else host.LayoutUpdated-=Schedule;
+    }
+
+    private void Schedule(object? sender,EventArgs e)
+    {
+        if (pending || windows.Count==0) return;
+        pending=true;
+        Dispatcher.UIThread.Post(Paint,DispatcherPriority.Render);
+    }
+
+    private void Paint()
+    {
+        pending=false;
+        if (host.Content is not Visual scene) return;
         foreach (var peer in windows)
         {
             if (peer.Content is not Border { Background:VisualBrush brush } surface) continue;
             // A VisualBrush keeps a recorded scene across render roots.
             // Invalidating the destination alone replays the old selection.
-            surface.Background=new VisualBrush(host.Content as Visual) {
+            surface.Background=new VisualBrush(scene) {
                 SourceRect=brush.SourceRect, Stretch=Stretch.Fill
             };
         }
@@ -101,14 +147,14 @@ internal sealed class MacPickerScreens : IDisposable
     {
         if (!sessions.TryGetValue(host,out var group)) return;
         foreach (var peer in group.windows) MacPointer.SetPickerOpacity(peer,opacity);
+        if (opacity>0) group.Schedule(host,EventArgs.Empty);
     }
 
     private void End(object? sender,EventArgs e) => Dispose();
     public void Dispose()
     {
         if (!sessions.Remove(host)) return;
-        repaint.Stop();
-        repaint.Tick-=Paint;
+        Listen(false);
         host.Closed-=End;
         foreach (var peer in windows) peer.Close();
         windows.Clear();
