@@ -13,7 +13,7 @@ import time
 
 
 AUTO=("auto-up","auto-down","auto-right")
-EDGES=("edge-top","edge-bottom","edge-left","edge-right")
+EDGES=("edge-top","edge-bottom","edge-left","edge-right","edge-overlap")
 
 
 def launch(binary,cases):

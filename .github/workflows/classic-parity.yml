@@ -1794,7 +1794,7 @@ jobs:
           path: artifacts/parity/dual/
           retention-days: 7
   x11-pointer:
-    if: contains(github.event.head_commit.message, '[x11-pointer]')
+    if: contains(github.event.head_commit.message, '[x11-pointer]') || contains(github.event.head_commit.message, '[x11-overlap]')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1810,9 +1810,15 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends openbox xdotool xauth x11-utils x11-xserver-utils scrot xvfb dbus-daemon python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk libxfixes3
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/x11-pointer" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/X11ScrollPointer.targets"
       - name: Verify the toolbar and stitched pixels at all four secondary display edges
+        if: contains(github.event.head_commit.message, '[x11-pointer]')
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: /usr/bin/python3 -Bu tests/PickerChecks/x11_scroll_pointer.py "$PWD/artifacts/x11-pointer/bin/FlyPin.Save/release" edge-top edge-bottom edge-left edge-right
+      - name: Recover the overlapping toolbar during capture and verify stitched pixels
+        if: contains(github.event.head_commit.message, '[x11-overlap]')
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: /usr/bin/python3 -Bu tests/PickerChecks/x11_scroll_pointer.py "$PWD/artifacts/x11-pointer/bin/FlyPin.Save/release" edge-overlap
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -1899,7 +1905,7 @@ jobs:
           path: artifacts/parity/x11/
           retention-days: 7
   gnome-pin:
-    if: contains(github.event.head_commit.message, '[gnome-pin]')
+    if: contains(github.event.head_commit.message, '[gnome-pin]') || contains(github.event.head_commit.message, '[gnome-pin-origin]')
     runs-on: ubuntu-26.04
     timeout-minutes: 12
     steps:
@@ -1912,13 +1918,19 @@ jobs:
       - name: Build the private GNOME desktop and check real stacking
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          CHECK_PIN_ORIGIN: ${{ contains(github.event.head_commit.message, '[gnome-pin-origin]') }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gnome-shell xdg-desktop-portal xdg-desktop-portal-gnome python3-gi pipewire pipewire-bin wireplumber gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base python3-pil dbus-daemon x11-utils xdotool gnome-session-bin gnome-settings-daemon dbus-x11 xvfb xauth libgl1-mesa-dri fonts-noto-cjk
           echo "::notice title=GNOME version::$(gnome-shell --version)"
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
-          FLYPIN_GNOME_PIN_CASE=retake xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/gnome_pin_order.py
+          if [[ "$CHECK_PIN_ORIGIN" == true ]]; then
+            export FLYPIN_GNOME_PIN_CASE=select FLYPIN_GNOME_REAL_SHOT=1 FLYPIN_GNOME_SEAM=1
+          else
+            export FLYPIN_GNOME_PIN_CASE=retake
+          fi
+          xvfb-run -a -s '-screen 0 1800x1200x24 -dpi 96 -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/gnome_pin_order.py
       - uses: actions/upload-artifact@v6
         if: always()
         with:

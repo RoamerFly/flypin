@@ -77,6 +77,8 @@ public partial class SaveWindow
                 var picker=window.GetVisualDescendants().OfType<RegionPicker>().FirstOrDefault();
                 if (picker is { Bounds.Width:>0 }) Note(picker.ScrollInputState());
             }
+            else if (owner.scrollController!=null && Environment.GetEnvironmentVariable("FLYPIN_X11_EDGES")=="1")
+                Note("capture-hidden");
             else Note("resident");
             return !owner.closed;
         },TimeSpan.FromMilliseconds(45));

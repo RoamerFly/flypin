@@ -253,8 +253,16 @@ internal sealed partial class PinWindow
 
     private async Task PlaceGnomeSelection(PixelRect bounds)
     {
-        if (DBusAddress.Session is not { } address || Screens.All.Any(s=>s.Scaling!=1) ||
-            !CanPlaceSelection(Screens.All.Select(s=>s.Bounds),bounds)) return;
+        if (DBusAddress.Session is not { } address) return;
+        bool CanPosition()
+        {
+            var current=PortalPinOrigin.Layout(Screens);
+            if ((SelectionOrigin==null || SelectionOrigin.Matches(current)) &&
+                CanPlaceSelection(current,bounds)) return true;
+            report("无法确定选区在桌面上的位置，已由系统放置贴图。可拖动调整。");
+            return false;
+        }
+        if (!CanPosition()) return;
         int margin=InsetPixels(1);
         try
         {
@@ -266,6 +274,7 @@ internal sealed partial class PinWindow
                 await Task.Delay(35,timeout.Token);
                 if (cancelPlacement || !IsVisible || locked) break;
                 if (!IsActive) continue;
+                if (!CanPosition()) break;
                 var request=PinMoveMessage(bus,"Place",bounds.X-margin,bounds.Y-margin);
                 if (await bus.CallMethodAsync(request,static (reply,_)=>reply.GetBodyReader().ReadBool())
                     .WaitAsync(timeout.Token)) break;

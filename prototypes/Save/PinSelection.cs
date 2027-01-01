@@ -11,11 +11,11 @@ public partial class SaveWindow
     // unmarked pixels and keep all marks in source coordinates, independently
     // of the previous workbench document and its archive ticket.
     private void PinSelection(SKBitmap original, PixelRect screenBounds, PinMark[] marks,
-        ArchiveTicket? archive, bool edit = false)
+        ArchiveTicket? archive, bool edit = false, PortalPinOrigin? pinOrigin = null)
     {
         var image = CopyInkBase(original);
         PinWindow pin;
-        try { pin = new PinWindow(image, Report) { Archive = archive }; }
+        try { pin = new PinWindow(image, Report) { Archive = archive, SelectionOrigin = pinOrigin }; }
         catch { image.Dispose(); throw; }
         try { pin.PrepareSelection(screenBounds, marks); }
         catch { pin.ExitSession(false); throw; }
@@ -27,6 +27,7 @@ public partial class SaveWindow
 internal sealed partial class PinWindow
 {
     private PixelRect? initialSelection;
+    internal PortalPinOrigin? SelectionOrigin { private get; init; }
     private (double Zoom, double Opacity)? originalView;
     private sealed record ResizeGrip(IPointer Pointer, PixelPoint Down, PixelPoint Origin,
         double Width, double Height, int X, int Y, double PhysicalZoom);

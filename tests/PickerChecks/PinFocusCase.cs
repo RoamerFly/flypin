@@ -64,6 +64,17 @@ public partial class SaveWindow
 
     private async Task CheckSecondaryPinSelection(IClassicDesktopStyleApplicationLifetime app)
     {
+        PixelRect primary=new(0,0,1600,1000), secondary=new(1600,0,1280,720);
+        PixelRect[] original=[primary,secondary];
+        var layout=new PortalPinOrigin(original,new(2880,1000));
+        Check(layout.Matches(original) && !layout.Matches([primary]) &&
+            !layout.Matches([primary,secondary.WithY(100)]) &&
+            !layout.Matches([]) && !new PortalPinOrigin([],layout.Frame).Matches([]) &&
+            !new PortalPinOrigin(original,new(1280,720)).Matches(original) &&
+            !new PortalPinOrigin(original,new(351,180)).Matches(original) &&
+            !new PortalPinOrigin([primary],new(351,180)).Matches([primary]) &&
+            new PortalPinOrigin([primary],primary.Size).Matches([primary]),
+            "F04-01 only full unscaled grants can map into an unchanged desktop layout");
         if (!DesktopCapture.UsesPortal || Screens.All.Count!=2 ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT")) throw new IOException("Hosted dual display only");

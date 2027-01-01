@@ -12,7 +12,7 @@ public partial class SaveWindow
     // the destination has acquired its own pixel reference.
     private sealed record SelectionDelivery(RegionAction Action, SKBitmap Image, SKBitmap? Original,
         PinMark[] Marks, PixelRect Bounds, ArchiveTicket? Ticket, ReviewAnchor? Anchor, string? Note = null,
-        string? Warning = null) : IDisposable
+        string? Warning = null, PortalPinOrigin? PinOrigin = null) : IDisposable
     {
         public void Dispose()
         {
@@ -85,7 +85,7 @@ public partial class SaveWindow
             case RegionAction.Pin:
             case RegionAction.Annotate:
                 PinSelection(item.Original ?? item.Image, item.Bounds, item.Marks, item.Ticket,
-                    item.Action == RegionAction.Annotate);
+                    item.Action == RegionAction.Annotate, item.PinOrigin);
                 if (item.Action == RegionAction.Pin) item.Ticket?.Save(ArchiveTrigger.Pin, item.Image);
                 break;
             case RegionAction.Save:

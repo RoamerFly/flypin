@@ -33,6 +33,7 @@ def check_edges(mode,out,tray):
     area=(1024,108,1024,660)
     target,initial={
         "edge-top":((1344,108,480,240),(1130,358,694,44)),
+        "edge-overlap":((1344,108,480,240),(1130,358,694,44)),
         "edge-bottom":((1344,527,480,240),(1130,473,694,44)),
         "edge-left":((1024,109,240,658),(1274,109,694,44)),
         "edge-right":((1807,109,240,658),(1103,109,694,44)),
@@ -136,9 +137,23 @@ def check_edges(mode,out,tray):
                  "F1 recalled original toolbar")
             settle(.4)
             bar,(gx,gy),_=layout("recalled")
-        drag(gx,gy,gx+(-22 if mode=="edge-right" else 22),gy+(-82 if mode=="edge-bottom" else 82))
-        moved,_,_=layout("moved")
-        assert moved!=bar and abs(moved[1]-bar[1])>25,(bar,moved)
+        if mode=="edge-overlap":
+            # Move into the crop but keep the entire strip on this output.
+            # F1 must recover it even if the real capture loop has already
+            # hidden it and the WM has not yet reported its new position.
+            xd("mousemove",gx,gy,"sleep",".14","mousedown",1,"sleep",".12",
+               "mousemove",gx,gy-6,"sleep",".08","mousemove",gx,gy-112,"sleep",".05","mouseup",1)
+            wait(lambda:state()=="capture-hidden","capture hid overlapping strip")
+            xd("key","F1")
+            wait(lambda:state().startswith("edge ") and tuple(map(int,state().split()[6:10]))==initial,
+                 "F1 restored the strip outside the document")
+            settle(.75)
+            moved,_,_=layout("recalled")
+            assert moved==initial,(moved,initial)
+        else:
+            drag(gx,gy,gx+(-22 if mode=="edge-right" else 22),gy+(-82 if mode=="edge-bottom" else 82))
+            moved,_,_=layout("moved")
+            assert moved!=bar and abs(moved[1]-bar[1])>25,(bar,moved)
         xd("mousemove",560,550)
         settle(.4)
         snap("moved",0)
@@ -162,7 +177,7 @@ def check_edges(mode,out,tray):
         diff=ImageChops.difference(actual,source).getbbox()
         assert not diff,("clipboard differs",diff)
         detail=(f"F06-04 {mode} offset RandR {area}, selection {target}, bar {initial} -> {moved}, "
-                f"preview clear, {'F1 recalled, ' if mode=='edge-top' else ''}GTK repaint +64, "
+                f"preview clear, {'F1 recalled, ' if mode in ('edge-top','edge-overlap') else ''}GTK repaint +64, "
                 f"copy {w}x{h+64}, {w*(h+64)} pixels exact")
         (out/"checks.txt").write_text(detail+"\nPASS\n")
         print(f"::notice title=X11 {mode}::{detail}")

@@ -776,6 +776,7 @@ public partial class SaveWindow : Window
                 bool still = ordinary && DesktopCapture.UsesPortal && cast == null && plan == null &&
                     attachment == null && Screens.All.Count == 1 && Screens.All[0].Bounds == area &&
                     WindowCast.WantsStillPointer(allowStillPointer);
+                var pinLayout = ordinary && DesktopCapture.UsesPortal ? PortalPinOrigin.Layout(Screens) : null;
                 using var frame = still ? await WindowCast.CaptureStill(timeout.Token, value => frozenCursor = value)
                     : cast == null ? await CaptureFrame(area, fixture.HasValue, timeout.Token)
                     : await cast.Read(true, timeout.Token);
@@ -901,7 +902,7 @@ public partial class SaveWindow : Window
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,
                             historyPage: layers?.HistoryPage, snapWindow:snapWindow, recordingAnchor:recordingAnchor,
-                            copyTarget:copyTarget);
+                            copyTarget:copyTarget, pinLayout:pinLayout);
                         if (!closed && !selection.IsCancellationRequested && selectedAction is { } chosen)
                             completed?.Invoke(chosen);
                     }
@@ -960,7 +961,7 @@ public partial class SaveWindow : Window
         RegionAction? directAction = null, PinMark[]? marks = null, Action<SelectionDelivery>? deliver = null,
         RegionPicker.HistoryPageInfo? historyPage = null, LivePinTarget? snapWindow = null,
         ReviewAnchor? recordingAnchor = null, WindowsRecordingSelection? currentRecording = null,
-        GnomeFullscreen.CopyTarget? copyTarget = null)
+        GnomeFullscreen.CopyTarget? copyTarget = null, PixelRect[]? pinLayout = null)
     {
         if (record)
         {
@@ -1056,7 +1057,10 @@ public partial class SaveWindow : Window
             {
                 var position = historyPage?.Bounds ?? SelectionBounds(area, new PixelSize(frame.Width, frame.Height), r);
                 var raw = layers.Length == 0 ? null : part.Copy() ?? throw new IOException("无法复制标注原图。");
-                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor, historyPage?.Note, warning));
+                var origin = pinLayout != null && action is RegionAction.Pin or RegionAction.Annotate
+                    ? new PortalPinOrigin(nested || historyPage!=null ? [] : pinLayout,new(frame.Width,frame.Height))
+                    : null;
+                deliver(new SelectionDelivery(action, captured, raw, layers, position, archive, anchor, historyPage?.Note, warning, origin));
             }
             catch { captured.Dispose(); throw; }
             if (warning != null) Report(warning);
