@@ -265,6 +265,19 @@ public partial class SaveWindow
             int from=seamTest && (side.X>0)!=reverse ? box.X : box.Right;
             if (seamTest) Console.WriteLine($"MULTI reverse={reverse} from={from},{box.Bottom}");
             int to=from==box.X ? box.Right : box.X;
+#if MAC_SEAM_RECORD
+            foreach (var window in app.Windows.Where(w=>w.IsVisible && (w.Title=="跨屏取景" || w==Selector())))
+            {
+                void TracePointer(object? sender,Avalonia.Input.PointerEventArgs e) =>
+                    Console.WriteLine($"MULTI drag {window.Title} {e.RoutedEvent?.Name} at {e.GetPosition(window)} capture={e.Pointer.Captured?.GetType().Name} active={window.IsActive}");
+                var route=Avalonia.Interactivity.RoutingStrategies.Tunnel;
+                window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent,TracePointer,route,true);
+                window.AddHandler(Avalonia.Input.InputElement.PointerMovedEvent,TracePointer,route,true);
+                window.AddHandler(Avalonia.Input.InputElement.PointerReleasedEvent,TracePointer,route,true);
+                window.Activated+=(_,_)=>Console.WriteLine($"MULTI drag activate {window.Title}");
+            }
+            p.PointerCaptureLost+=(_,_)=>Console.WriteLine("MULTI drag picker lost capture");
+#endif
             await MacMulti.Mouse(5,from,box.Bottom);
             await MacMulti.Mouse(1,from,box.Bottom);
             try
