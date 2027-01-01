@@ -167,7 +167,7 @@ internal static class RecordingToolbar
         // The component repair dialog can enable more sources while the options are open.
         string[] labels = ["不录声音", "系统声音", "麦克风", "系统和麦克风"];
         string[] modes = ["", "--monitor", "--mic", "--mix"];
-        string? compactNotice = !compact ? null : monitor ? "录制时隐藏工具栏，重新打开 FlyPin 或用截图快捷键暂停。" :
+        string? compactNotice = !compact ? null : monitor ? "录制时隐藏工具栏，重新打开 FlyPin 即可暂停。" :
             OperatingSystem.IsWindows() && !windowsPattern && DesktopWindowPrivacy.Supported ?
             "若控制条自动隐藏，按 F8 暂停并调出控制条。" :
             "录制时隐藏工具栏，按 F8 暂停并调出控制条。";
@@ -448,7 +448,7 @@ internal static class RecordingToolbar
             Display();
             Hint("继续录屏需要重新选择共享来源。");
         }
-        void StopForResize()
+        async void StopForResize()
         {
             if (completed.Task.IsCompleted || sealedRecording || ShareEnded()) return;
             resized = true;
@@ -456,17 +456,25 @@ internal static class RecordingToolbar
             if (recording) { Handle(false); return; }
             if (fastPath != null && clock.SealedCount > 0) { Handle(true); return; }
             if (!CanWaitForSize()) { Failed("共享画面尺寸已改变，请重新选择录制区域。"); return; }
-            if (compact && !bar.IsVisible)
-            {
-                owner.PauseSharedScreen = null;
-                pauseRequested = false;
-                bar.Show();
-                bar.Activate();
-            }
             retake.IsEnabled = draw.IsEnabled = false;
             toggle.Content = "继续";
             Display();
             Hint("请恢复同一共享画面的原尺寸，再点继续。也可停止并剪辑已录片段。");
+            if (!compact || bar.IsVisible) return;
+            owner.PauseSharedScreen = null;
+            pauseRequested = false;
+            // A failed retry hid the toolbar. Map it on the granted monitor
+            // just as for a normal pause, before accepting another retry.
+            busy = true;
+            content.IsEnabled = false;
+            try { await ShowController(true); }
+            catch (Exception ex) { Failed(ex.Message); }
+            finally
+            {
+                busy = false;
+                content.IsEnabled = true;
+                if (!completed.Task.IsCompleted && ShareEnded()) StopForRevocation();
+            }
         }
         void LayoutChanged(object? sender, EventArgs args) => OnLayout(!SameLayout());
         // Screens.Changed can miss monitor splits on X11. Keep observing
