@@ -39,7 +39,7 @@ def launch(products, version):
                 root/"build","-o",root/"probe"],check=True,timeout=180)
         failed = []
         seats = sys.argv[3:] or ["x11","wayland","missing"]
-        assert set(seats) <= {"x11","wayland","missing"}
+        assert set(seats) <= {"x11","wayland","missing","audio"}
         for seat in seats:
             folder = root/seat
             folder.mkdir(mode=0o700)
@@ -122,7 +122,7 @@ def preview(app, env, seat, weston_log):
         raise TimeoutError((seat,"workbench and rendered preview",visible))
 
 
-def capture(app, env):
+def capture(app, env, pulse=None):
     session = Path.cwd()/".FlyPin-采屏 验证"
     worker = "env/recorder/FlyPin.Recording"
     ffmpeg = app/"env/bin/ffmpeg"
@@ -134,7 +134,8 @@ def capture(app, env):
         sp.run(["xsetroot","-solid",color],check=True)
         time.sleep(.35)
 
-    with running([app/worker,session,"False","--x11","--region","140","100","320","160"],env=env,
+    mode=["--x11"] if pulse is None else ["--selected-audio","--x11","--monitor"]
+    with running([app/worker,session,"False",*mode,"--region","140","100","320","160"],env=env,
                  stdin=sp.PIPE,stdout=sp.PIPE,text=True) as p:
         def command(expected,cmd=None):
             if cmd:
@@ -150,9 +151,16 @@ def capture(app, env):
         for i,color in enumerate(("#0000ff","#00ff00")):
             if i:
                 paint("#ff00ff")
+                if pulse:
+                    pulse.play(2400)
+                    pulse.check_paused()
             paint(color)
+            if pulse:
+                pulse.play(600+i*600)
             command("RECORDING","start")
             time.sleep(2)
+            if pulse:
+                pulse.verify_route(p.pid)
             modules=loaded(p,app,worker,["env/recorder/FlyPin.Recording.dll","env/recorder/libcoreclr.so"])
             children=set()
             for path in Path(f"/proc/{p.pid}/task").glob("*/children"):
@@ -162,6 +170,8 @@ def capture(app, env):
                     pass  # .NET pool threads may retire during enumeration.
             assert any(Path(f"/proc/{pid}/exe").resolve()==ffmpeg for pid in children),children
             total=int(command(f"PAUSED {i+1} ","pause")[2])
+            if pulse:
+                pulse.stop()
             counts.append(total-sum(counts))
         assert min(counts)>=18,counts
         clips=sorted(session.glob("clip-*.mkv"))
@@ -169,9 +179,11 @@ def capture(app, env):
         original=[(digest(path),path.stat().st_mtime_ns) for path in clips]
         frames,cut=total-7,counts[0]-3
         results=[]
-        for sound in (False,True):
+        if pulse:
+            pulse.verify_clips(clips,counts,ff)
+        for sound in ((True,) if pulse else (False,True)):
             folder=session
-            if sound:
+            if sound and not pulse:
                 folder=Path.cwd()/"受控 音轨"
                 folder.mkdir()
                 for i,path in enumerate(clips):
@@ -199,7 +211,9 @@ def capture(app, env):
                     value=level(600+600*i)
                     assert value>100 and value>5*level(1200-600*i),value
                     levels.append(round(value,2))
-            results.append(dict(frames=frames,peak=peak,controlledPCM=sound,samples=len(pcm),tones=levels))
+            if pulse:
+                pulse.verify_export(pcm,cut)
+            results.append(dict(frames=frames,peak=peak,controlledPCM=sound and not pulse,samples=len(pcm),tones=levels))
         assert original==[(digest(path),path.stat().st_mtime_ns) for path in clips]
         print("quit",file=p.stdin,flush=True)
         assert p.wait(6)==0
@@ -236,7 +250,12 @@ def run(seat, outer, uid, archive, output, commit, sha):
     report=dict(seat=seat,commit=commit,archive=sha,uid=int(uid),hostNamespace=outer,namespace=namespace(),links=links,flags=flags,routes=routes)
     result=Path(output)/(seat+".json")
     log=Path.cwd()/"weston.log"
-    if seat=="missing":
+    if seat=="audio":
+        from linux_portable_audio import private_monitor
+        with private_monitor(env,running) as pulse:
+            report["capture"]=capture(app,pulse.env,pulse)
+            report["pulse"]=pulse.report
+    elif seat=="missing":
         from linux_missing_encoder import check
         report["missing"]=check(app,env,running)
     elif seat=="wayland":
