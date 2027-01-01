@@ -661,6 +661,15 @@ def exercise(name, out, host, win):
                 block = Gtk.EventBox()
                 block.set_size_request(185,154)
                 paint(block,color)
+                if xx==310 and os.getenv("FLYPIN_FOCUS_SNAP")=="1":
+                    surface=Gtk.Fixed()
+                    button=Gtk.Button()
+                    button.set_size_request(115,78)
+                    style=Gtk.CssProvider()
+                    style.load_from_data(b"button { background: #2272df; border: none; border-radius: 0; box-shadow: none; padding: 0; }")
+                    button.get_style_context().add_provider(style,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                    surface.put(button,30,30)
+                    block.add(surface)
                 content.put(block,xx,yy)
         def scroll(_,event):
             before = len(wheels)
@@ -1094,6 +1103,39 @@ def exercise(name, out, host, win):
             assert origin.is_active()==passive, (observed(),focus_changes)
             if os.getenv("FLYPIN_CHECK_PASSIVE")=="1":
                 assert passive==full and (not full or focus_changes==[]), (observed(),focus_changes)
+            if os.getenv("FLYPIN_FOCUS_SNAP")=="1":
+                assert passive and full and headless
+                assert reference.getpixel((375,250))==(34,114,223)
+                assert reference.getpixel((325,335))==(23,199,120)
+                # Traverse button, blank space and a second GTK block rapidly.
+                # The authorized frame supplies pixels, not native window IDs.
+                for xx,yy in ((378,260),(670,284),(907,380),(720,383),(388,266)):
+                    xd("mousemove",xx,yy)
+                settle(.35)
+                def verify_box(label,outer):
+                    shot=snap(label)
+                    assert shot.getpixel((375,250))==reference.getpixel((375,250)),label
+                    assert (shot.getpixel((325,335))==reference.getpixel((325,335)))==outer,label
+                    assert shot.getpixel((915,385))!=reference.getpixel((915,385)),label
+                verify_box("inner",False)
+                for i in (1,2):
+                    xd("keydown","F2")
+                    settle(.65)
+                    xd("keyup","F2")
+                    wait(lambda:observed().count("up F2")==i,"paired F2 release")
+                    assert observed().count("down F2")==i and events==released==["F1"],observed()
+                    verify_box("mode-"+str(i),i==1)
+                xd("click",1)
+                wait(lambda:"toolbar 340,235,115,78" in observed(),"GTK button exact bounds")
+                snap("button-clicked")
+                key("Escape")
+                wait(lambda:"closed" in observed() and source_ready(),"cancel selected button")
+                settle(.3)
+                key("F2")
+                assert events==released==["F1","F2"] and not focus_changes,(events,released,focus_changes)
+                assert not clip.wait_is_image_available() and not clip.wait_is_text_available()
+                return ("F01-06/38 GNOME 50 fullscreen GTK, private portal pixels, F2 twice paired, "
+                        "115x78 button → 185x154 panel → button, Escape, focus retained, F2 released")
             if not refreshing:
                 assert reference.getpixel((367,297))==(23,199,120) and reference.getpixel((925,442))==(247,203,75), (
                     "missing real GTK source colours",reference.getpixel((367,297)),reference.getpixel((925,442)))

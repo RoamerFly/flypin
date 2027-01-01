@@ -27,6 +27,7 @@ internal sealed partial class RegionPicker : Decorator
     private RegionToolbarSettings toolbar = RegionToolbarSettings.Defaults;
     private bool toolbarOnRelease;
     private bool passive;
+    private bool passiveSnap;
     private bool Interactive => Focusable || passive;
 
     private void PreserveSourceFocus(bool keep)
@@ -275,7 +276,9 @@ internal sealed partial class RegionPicker : Decorator
         }
         if ((CanSnap || relocation != null) && recalled == null && anchor == null)
         {
-            if (relocation == null) hint += "\n单击吸附 · F2 切换 · " + targets!.Mode;
+            if (relocation == null) hint += "\n单击吸附 · " +
+                (passive && DesktopCapture.UsesPortal && !passiveSnap ? "全屏时 F2 不可用" : "F2 切换") +
+                " · " + targets!.Mode;
             else hint = relocation.Hint + switches;
             if (hover is PixelRect target)
             {
@@ -755,6 +758,9 @@ internal sealed partial class RegionPicker : Decorator
             DesktopCapture.UsesPortal ? await GnomeFullscreen.TryOpen(host,false,passive => {
                 host.ShowActivated=!passive;
                 picker.PreserveSourceFocus(passive);
+            }, targets == null ? null : () => {
+                picker.passiveSnap = true;
+                picker.InvalidateVisual();
             }) : null;
         if (gnome?.Passive==true)
         {

@@ -2049,7 +2049,7 @@ jobs:
           path: artifacts/parity/wayland-input/
           retention-days: 7
   passive-focus:
-    if: contains(github.event.head_commit.message, '[passive-focus]')
+    if: contains(github.event.head_commit.message, '[passive-focus]') || contains(github.event.head_commit.message, '[gnome-snap]')
     runs-on: ubuntu-26.04
     timeout-minutes: 12
     steps:
@@ -2072,7 +2072,16 @@ jobs:
           echo "::notice title=GNOME version::$(gnome-shell --version)"
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets" >compile.log 2>&1 || { echo "::error title=GNOME compile::$(tail -n 7 compile.log | tr '\n' ' ')"; exit 1; }
           echo "::notice title=GNOME build::compiled"
+      - name: Check fullscreen F2 over GTK controls with the source retaining focus
+        if: contains(github.event.head_commit.message, '[gnome-snap]')
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_FOCUS_COMPOSITOR: gnome
+          FLYPIN_CHECK_PASSIVE: '1'
+          FLYPIN_FOCUS_SNAP: '1'
+        run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen
       - name: Check fullscreen Enter and clipboard ownership
+        if: contains(github.event.head_commit.message, '[passive-focus]')
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_FOCUS_COMPOSITOR: gnome
@@ -2080,14 +2089,14 @@ jobs:
           FLYPIN_FOCUS_ONLY: finish
         run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" focus-fullscreen
       - name: Check question handoff on the new selector connection lifetime
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[passive-focus]') }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_FOCUS_COMPOSITOR: gnome
           FLYPIN_CHECK_PASSIVE: '1'
         run: /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" question-fullscreen
       - name: Check regular maximized desktop ownership on GNOME 50
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[passive-focus]') }}
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           FLYPIN_FOCUS_COMPOSITOR: gnome

@@ -6,7 +6,7 @@ using Tmds.DBus.Protocol;
 namespace FlyPin.Desktop;
 
 // Optional GNOME integration. The private connection lives for one window.
-// The shell sends only panel state and two paired selector commands.
+// The shell sends panel state and paired selector commands only.
 internal sealed class GnomeFullscreen : IDisposable
 {
     private const string Bus = "org.gnome.Shell", Path = "/org/flypin/Fullscreen",
@@ -27,15 +27,16 @@ internal sealed class GnomeFullscreen : IDisposable
         this.chat = chat;
     }
 
-    private MessageBuffer Begin()
+    private MessageBuffer Begin(bool snap)
     {
         using var writer = bus.GetMessageWriter();
-        writer.WriteMethodCallHeader(Bus,Path,Interface,"Begin","b");
+        writer.WriteMethodCallHeader(Bus,Path,Interface,snap ? "BeginSnap" : "Begin","b");
         writer.WriteBool(chat);
         return writer.CreateMessage();
     }
 
-    internal static async Task<GnomeFullscreen?> TryOpen(Window host,bool chat,Action<bool> changed)
+    internal static async Task<GnomeFullscreen?> TryOpen(Window host,bool chat,Action<bool> changed,
+        Action? snapAvailable = null)
     {
         if (!PinInput.IsGnomeWayland(host) || host.Screens.All.Count!=1 ||
             DBusAddress.Session is not { } address) return null;
@@ -52,8 +53,18 @@ internal sealed class GnomeFullscreen : IDisposable
                 uint code=n.IsCompletion ? 0 : n.Value;
                 Dispatcher.UIThread.Post(()=>listener.Receive(code));
             },false);
-            bool active = await layer.bus.CallMethodAsync(layer.Begin(),
+            layer.snapReady = snapAvailable;
+            async Task<bool> Start(bool snap) => await layer.bus.CallMethodAsync(layer.Begin(snap),
                 static (m,_)=>m.GetBodyReader().ReadBool()).WaitAsync(deadline.Token);
+            bool active;
+            try { active = await Start(snapAvailable != null); }
+            catch (DBusErrorReplyException e) when (snapAvailable != null &&
+                e.ErrorName=="org.freedesktop.DBus.Error.UnknownMethod")
+            {
+                // Older extensions still support Escape and Enter.
+                layer.snapReady = null;
+                active = await Start(false);
+            }
             if (!chat && !active) { layer.Dispose(); return null; }
             if (chat) host.Closed += layer.Closed; // Select owns the selector's lifetime.
             if (!layer.receivedState) layer.Passive=active;
@@ -74,18 +85,22 @@ internal sealed class GnomeFullscreen : IDisposable
             changed(next);
             return;
         }
-        if (chat || !Passive || !host.IsVisible || code>5) return;
-        var key=code<4 ? Key.Escape : Key.Enter;
+        if (chat || !Passive || code>8) return;
+        if (code==8) { snapReady?.Invoke(); return; }
+        if (!host.IsVisible || code>=6 && snapReady==null) return;
+        var key=code<4 ? Key.Escape : code<6 ? Key.Enter : Key.F2;
         enterReleased=code==5;
         host.RaiseEvent(new KeyEventArgs {
             RoutedEvent=code%2==0 ? InputElement.KeyDownEvent : InputElement.KeyUpEvent,
-            Key=key, PhysicalKey=key==Key.Escape ? PhysicalKey.Escape : PhysicalKey.Enter
+            Key=key, PhysicalKey=key switch { Key.Escape => PhysicalKey.Escape, Key.F2 => PhysicalKey.F2,
+                _ => PhysicalKey.Enter }
         });
     }
 
     // Borrow the selector's private connection through PNG encoding only.
     // wl-copy can briefly activate a helper window on GNOME. The optional
     // shell route does not map another surface or inspect existing data.
+    private Action? snapReady;
     private bool enterReleased, transferred;
     internal void TransferTo(CopyTarget? target)
     {

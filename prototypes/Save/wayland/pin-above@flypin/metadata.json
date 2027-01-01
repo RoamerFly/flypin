@@ -1,7 +1,7 @@
 {
   "uuid": "pin-above@flypin",
   "name": "FlyPin 贴图置顶",
-  "description": "将 FlyPin 的置顶贴图和截图问答保持在普通窗口上方，支持前台贴图方向键微调，错开放置同次打开的多张图片，支持已授权的显示器长图遮罩、录制标注。GNOME 50 全屏选区可临时使用 Esc 与 Enter，问答可保留来源焦点，可在其他应用全屏时暂停 FlyPin 快捷键。",
+  "description": "将 FlyPin 的置顶贴图和截图问答保持在普通窗口上方，支持前台贴图方向键微调，错开放置同次打开的多张图片，支持已授权的显示器长图遮罩、录制标注。GNOME 50 全屏选区可临时使用 Esc、Enter 和 F2，问答可保留来源焦点，可在其他应用全屏时暂停 FlyPin 快捷键。",
   "shell-version": ["46", "50"],
-  "version": 13
+  "version": 14
 }

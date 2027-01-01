@@ -24,7 +24,7 @@ export default class CaptureObserver extends Extension {
             this._pointer.notify_discrete_scroll(now, [Clutter.ScrollDirection.UP, Clutter.ScrollDirection.DOWN,
                 Clutter.ScrollDirection.LEFT, Clutter.ScrollDirection.RIGHT][a-4], Clutter.ScrollSource.WHEEL);
         } else if (op === 'key' && (['F1','F6','F11','Escape','Home','Return','z'].includes(a) ||
-            (this._confirm && a==='Right'))) {
+            (this._confirm && a==='Right') || (a==='F2' && GLib.getenv('FLYPIN_FOCUS_SNAP')==='1'))) {
             this._keyboard.notify_keyval(now, Clutter['KEY_' + a],
                 b ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
         } else if (op === 'screen') {

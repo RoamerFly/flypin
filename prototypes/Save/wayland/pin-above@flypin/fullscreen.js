@@ -1,5 +1,5 @@
 // GNOME 50. A passive, app-owned Wayland panel stays above the fullscreen
-// source. Only two selector commands are bound and only until it closes.
+// source. Only selector commands are bound and only until it closes.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
@@ -11,6 +11,7 @@ const path = '/org/flypin/Fullscreen';
 const iface = 'org.flypin.Fullscreen';
 const xml = `<node><interface name="${iface}">
     <method name="Begin"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+    <method name="BeginSnap"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
     <method name="CopyPng"><arg type="ay" direction="in"/><arg type="b" direction="out"/></method>
     <method name="WatchPause"><arg type="b" direction="out"/></method>
     <signal name="Pause"><arg type="u"/></signal>
@@ -112,7 +113,11 @@ export class FullscreenLayer {
             });
     }
 
-    BeginAsync([chat], call) {
+    BeginSnapAsync(args, call) {
+        this.BeginAsync(args, call, true);
+    }
+
+    BeginAsync([chat], call, snap = false) {
         const reply = ok => call.return_value(new GLib.Variant('(b)', [ok]));
         const name = call.get_sender();
         Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus',
@@ -124,6 +129,7 @@ export class FullscreenLayer {
                     const [pid] = bus.call_finish(result).deepUnpack();
                     if (!pid || !this.object || (!chat && !this.target(pid))) return reply(false);
                     client = new Panel(this, name, pid, chat);
+                    client.snap = snap && !chat;
                     this.clients.add(client);
                     for (const actor of global.get_window_actors()) client.watch(actor.meta_window);
                     reply(!!(client.source || client.pending));
@@ -215,9 +221,12 @@ class Panel {
         try {
             if (!this.chat) {
                 this.completed = true;
-                for (const [key, code] of [['Escape', 2], ['Return', 4]]) {
+                const commands = [['Escape', 2], ['Return', 4]];
+                if (this.snap) commands.push(['F2', 6]);
+                for (const [key, code] of commands) {
                     const action = global.display.grab_accelerator(key,
                         Meta.KeyBindingFlags.TRIGGER_RELEASE | Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+                    if (!action && code === 6) continue; // Keep existing shortcuts on a conflict.
                     if (!action) throw new Error('selector shortcut unavailable');
                     this.keys.set(action, code);
                     Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
@@ -225,6 +234,10 @@ class Panel {
                 const send = (id, up) => {
                     if (!this.source || this.source !== this.adapter.target(this.pid) || !this.keys.has(id)) return;
                     const code = this.keys.get(id) + up;
+                    if (code >= 6) {
+                        if (!!this.snapDown === !up) return;
+                        this.snapDown = !up;
+                    }
                     if (code === 4) this.enterDown = true;
                     if (code === 5 && this.enterDown) {
                         this.enterDown = false;
@@ -244,6 +257,7 @@ class Panel {
                 this.raised = true;
             }
             this.signal(1);
+            if (this.snap && this.keys.size === 3) this.signal(8);
         } catch (error) {
             console.warn('FlyPin passive mode: ' + error.message);
             this.restore();
