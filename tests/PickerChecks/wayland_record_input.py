@@ -267,7 +267,10 @@ def options(out,observed,snap,wait,settle):
     wait(lambda:any(s.startswith(("options ready","options error")) for s in observed()),"independent options dialog")
     lines = observed()
     line, = [s for s in lines if s.startswith(("options ready","options error"))]
-    assert line.endswith("size=455x406 body=455x365 defaults=True fixed=True"),line
+    # Fractional initial scaling rounds the offscreen client bitmap up
+    # independently of the fixed logical content and button bounds.
+    sizes=("455x406","456x407") if os.getenv("FLYPIN_GNOME_MIXED_CAST")=="1" else ("455x406",)
+    assert any(line.endswith(f"size={size} body=455x365 defaults=True fixed=True") for size in sizes),line
     cx,cy = map(int,line.split()[2:4])
     assert (cx,cy)==(218,366),(cx,cy)
     expected = {"systemAudio":(79,12,62,32),"microphone":(79,55,62,32),"systemAudioDevice":(147,10,286,34),

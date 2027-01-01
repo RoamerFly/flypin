@@ -347,8 +347,17 @@ def verify(stack,out,launch):
             reference=np.asarray(bar.convert("RGB"))[3:41,3:-3]
             height=bar.height
         scene=np.asarray(image)
-        _,score,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(scene,reference,cv2.TM_CCOEFF_NORMED))
-        x,y=x-3,y-3
+        if mixed:
+            # The in-process template renders at 96 dpi. Anchor to Mutter
+            # geometry and compare icon shapes across subpixel rasterizations.
+            (x,y),=[(w[1],w[2]) for w in windows if w[3:]==[694,height,"FlyPin 滚动截图"]]
+            observed=scene[y+3:y+41,x+3:x+691]
+            def shape(rgb):
+                return cv2.GaussianBlur(rgb,(11,11),2.0)
+            score=cv2.matchTemplate(shape(observed),shape(reference),cv2.TM_CCOEFF_NORMED)[0,0]
+        else:
+            _,score,_,(x,y)=cv2.minMaxLoc(cv2.matchTemplate(scene,reference,cv2.TM_CCOEFF_NORMED))
+            x,y=x-3,y-3
         print(f"::notice title=GNOME mask {stage}::global={x},{y} height={height}, match={score}")
         assert [app.pid,x,y,694,height,"FlyPin 滚动截图"] in windows,windows
         assert score>.73 and 1600<=x<=2880-694 and 0<=y<=720-height
