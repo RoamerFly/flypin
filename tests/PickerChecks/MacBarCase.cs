@@ -83,6 +83,8 @@ public partial class SaveWindow
         bool scope=Env("FLYPIN_MAC_BAR_SCOPE")=="1";
         bool stages=Env("FLYPIN_MAC_BAR_STAGES")=="1";
         bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
+        bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
+        if (drag && !nativeSpace) throw new IOException("Native drag requires fullscreen Space");
         if (nativeSpace && (!scope || !full || stages))
             throw new IOException("Native fullscreen requires the full-display controller probe");
         if (stages && (!full || scope || scale!=1 || screen.Position!=default))
@@ -121,7 +123,7 @@ public partial class SaveWindow
             if (w.Title==(quickLoss?"FlyPin · 快速 MP4":"FlyPin · 录屏")) bar??=w;
             if (scope && w==bar)
             {
-                w.Position=control.Position;
+                if (!drag) w.Position=control.Position;
                 controlNumber=MacPointer.MacBarIdentity(w);
             }
             if (full && w is RecordingInkBoard) inkOpened=$"{w.Position}/{w.ClientSize}";
@@ -343,6 +345,7 @@ public partial class SaveWindow
                 Check(first>1800 && last>1800,$"F09-15 virtual mic 1200Hz {first:F0}/{last:F0}");
                 Console.WriteLine($"::notice title=Mac F09-15::selected virtual microphone, quick={quickLoss}, samples={pcmBytes.Length/2} 1200Hz={first:F0}/{last:F0}");
             }
+            var home=drag ? RecordingControlsWin.Locate(this,area,false)?.Position : null;
             var run=RecordingToolbar.Run(this,screen,pixels,1,Root,null,frame,false);
             async Task Until(Func<bool> ready,string step)
             {
@@ -455,6 +458,53 @@ public partial class SaveWindow
             }
             Task ClickTool(string caption)=>ClickNative(bar ?? throw new IOException("No toolbar"),
                 ButtonFor(caption) ?? throw new IOException("Missing "+caption),caption,true);
+            async Task MovePausedBar(Window host)
+            {
+                // Do not give the test a better starting position than a real F8 pause.
+                var origin=host.Position;
+                var box=new PixelRect(origin,control.Size);
+                var grip=host.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus");
+                var start=grip.PointToScreen(new(grip.Bounds.Width/2,grip.Bounds.Height/2));
+                Check(home==origin && origin!=control.Position && MacPointer.MacBarWindowBox(host)==box &&
+                    screen.Contains(box) && MacPointer.MacBarTarget(host,start) &&
+                    new[]{"继续","重录","停止并剪辑","画笔","箭头","操作桌面"}.All(name=>
+                        ButtonFor(name) is { } b && MacPointer.MacBarTarget(host,b.PointToScreen(new(b.Bounds.Width/2,b.Bounds.Height/2)))),
+                    $"F09-09 F8 at default edge {box}, expected {home}, all controls reachable");
+                var point=start;
+                void OwnsGrip()
+                {
+                    if (!State().StartsWith("已暂停") || recordingPause!=null ||
+                        !MacPointer.MacBarTarget(host,point) || !InSpace())
+                        throw new IOException($"Lost paused controller at {point} in {host.Position}");
+                }
+                Trace($"edge {origin} grip {start}");
+                MacPointer.InkMouse(5,start,OwnsGrip);
+                await Until(()=>grip.IsPointerOver && MacPointer.InkCursor()==start,"hover drag grip");
+                MacPointer.InkMouse(1,start,OwnsGrip);
+                try
+                {
+                    await Task.Delay(70,token);
+                    // Await each native move before using its new hit-test coordinates.
+                    for (int i=1;i<=10;i++)
+                    {
+                        int dx=(control.X-origin.X)*i/10,dy=(control.Y-origin.Y)*i/10;
+                        var next=new PixelPoint(start.X+dx,start.Y+dy);
+                        var expected=new PixelPoint(origin.X+dx,origin.Y+dy);
+                        Trace($"drag {i} to {expected}");
+                        MacPointer.InkMouse(6,next,OwnsGrip);
+                        point=next;
+                        await Until(()=>host.Position==expected && MacPointer.InkCursor()==point,"drag "+i);
+                    }
+                }
+                finally
+                {
+                    if (MacPointer.InkCursor() is { } cursor && MacPointer.MacBarTarget(host,cursor))
+                        MacPointer.InkMouse(2,cursor,()=> {
+                            if (!MacPointer.MacBarTarget(host,cursor)) throw new IOException("Lost drag release target");
+                        });
+                }
+                Console.WriteLine($"::notice title=Mac F09-09 drag::F8 {box} to {host.Position} via native pointer");
+            }
             for (int pass=0;pass<2;pass++)
             {
                 if (full)
@@ -464,7 +514,7 @@ public partial class SaveWindow
                     layerTimer.Start();
                 }
                 if (narrow && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
-                else if (narrow) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
+                else if (pass!=0 && (narrow || drag)) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
                 else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else Press("继续");
                 await Until(()=>bar!=null,"controller");
@@ -600,8 +650,14 @@ public partial class SaveWindow
                 await Task.Delay(190,token);
                 if (scope)
                 {
-                    if (bar!.Position!=control.Position) bar.Position=control.Position;
-                    await Until(()=>bar.IsActive && MacPointer.MacBarWindowBox(bar)==control,"centered paused controller");
+                    if (drag)
+                    {
+                        await Until(()=>bar!.IsActive && MacPointer.MacBarWindowBox(bar)!=null,"active F8 toolbar");
+                        if (pass==0) await MovePausedBar(bar!);
+                        else Check(bar!.Position==control.Position,$"F09-09 second F8 retained drag at {bar.Position}");
+                    }
+                    else if (bar!.Position!=control.Position) bar.Position=control.Position;
+                    await Until(()=>bar!.IsActive && MacPointer.MacBarWindowBox(bar)==control,"centered paused controller");
                     await Task.Delay(240,token);
                     SpaceState("paused "+pass);
                     Geometry("继续");
@@ -656,9 +712,10 @@ public partial class SaveWindow
                 await Task.Delay(320,token);
             }
             if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
-            if (narrow) await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false);
+            if (narrow || drag) await ClickNative(bar!,ButtonFor("停止并剪辑")!,"停止并剪辑",false);
             else Press("停止并剪辑");
             await Until(()=>Visible<VideoExportDialog>()!=null,"editor");
+            if (drag) Console.WriteLine("::notice title=Mac F09-09 interaction::native drag, resume, second F8 at dragged position, stop and edit reached editor");
             var editor=Visible<VideoExportDialog>()!;
             await editor.ClipReady(token);
             // The editor removes sealed clips on success. Decode them while

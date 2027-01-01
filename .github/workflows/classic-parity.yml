@@ -2795,9 +2795,7 @@ jobs:
       fail-fast: false
       matrix:
         # Use explicit per-platform lists to avoid running completed cases.
-        include:
-          - { rid: osx-x64, runner: macos-15-intel, package: false, mac: 'capture-mac-bar-full', audio_mode: 'scope' }
-          - { rid: osx-arm64, runner: macos-26, package: false, mac: 'capture-mac-bar-full', audio_mode: 'scope' }
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[mac-arm-only]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]' || '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-full","audio_mode":"scope"}]') }}
     name: ${{ matrix.rid }} ${{ matrix.audio_mode }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -2808,6 +2806,7 @@ jobs:
       FLYPIN_MAC_BAR_STAGES: '0'
       FLYPIN_MAC_BAR_SCOPE: '1'
       FLYPIN_MAC_BAR_NATIVE_FULLSCREEN: '1'
+      FLYPIN_MAC_BAR_DRAG: ${{ contains(github.event.head_commit.message, '[mac-drag]') && '1' || '0' }}
       RID: ${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v6
