@@ -20,7 +20,7 @@ internal static class MacFieldProbe
     {
         if (OperatingSystem.IsLinux()) await LinuxFieldInput.Focus(host,token);
         else if (!host.IsActive) host.Activate();
-        await InkUndoCase.Until(()=>host.IsActive && field.IsEffectivelyVisible && field.Bounds.Width>10 &&
+        await InkUndoCase.Until(()=>(host.IsActive || OperatingSystem.IsLinux() && DesktopCapture.UsesPortal) && field.IsEffectivelyVisible && field.Bounds.Width>10 &&
             field.Bounds.Height>6,"map "+name,token);
         await Task.Delay(220,token);
         void Guard()
@@ -197,6 +197,12 @@ public partial class SaveWindow
         string initial=Directory.CreateDirectory(Path.Combine(Root,"图片目录")).FullName;
         string[] folders=[initial,Directory.CreateDirectory(initial+"nihao").FullName,
             Directory.CreateDirectory(initial+"你好").FullName];
+        if (OperatingSystem.IsLinux() && DesktopCapture.UsesPortal)
+        {
+            SetSource(sample.Copy());
+            Show();
+            await InkUndoCase.Until(()=>IsActive && IsVisible,"Wayland workbench active before save",token);
+        }
         var opening=ShowImageSave(sample,null);
         await InkUndoCase.Until(()=>pinEditor is { IsVisible:true },"show save",token);
         var editor=pinEditor!;
