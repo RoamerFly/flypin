@@ -13,9 +13,11 @@ assert os.getenv("GITHUB_ACTIONS")=="true" and os.getenv("RUNNER_ENVIRONMENT")==
 assert base==workspace/"artifacts/checks/bin/FlyPin.Save/release/env/bin"
 assert binary.is_file() and not binary.is_symlink()
 target=Path(sys.argv[-1])
-if os.getenv("FLYPIN_CHECK_INCREMENT")=="capture-x11-encoder" and "x11grab" in sys.argv and "ffv1" in sys.argv:
+case=os.getenv("FLYPIN_CHECK_INCREMENT")
+if case in ("capture-x11-encoder","capture-x11-encoder-quick") and "x11grab" in sys.argv and "ffv1" in sys.argv:
     assert os.getenv("FLYPIN_XVFB")=="1" and "xvfb-run." in os.environ["XAUTHORITY"]
-    assert target.parent.parent==workspace/"artifacts/parity/x11/capture-x11-encoder/env/temp"
+    folder="录屏 输出" if case.endswith("-quick") else "env/temp"
+    assert target.parent.parent==workspace/"artifacts/parity/x11"/case/folder
     assert target.parent.name.startswith(".FlyPin-") and target.match("pending-*.part.mkv")
     (target.parent.parent/("armed-"+target.name)).touch(exist_ok=False)
     # execv preserves ITIMER_REAL. No other process receives a signal.

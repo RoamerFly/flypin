@@ -180,7 +180,7 @@ internal sealed class ClassicDesktopCheck : Application
                     "record-cleanup" => host.CheckRecordCleanup(app),
                     "record-stop" => host.CheckRecordStop(app),
                     "capture-missing-pactl" or "capture-missing-pacat" => host.CheckPulseRefresh(app),
-                    "capture-x11-encoder" or "capture-x11-layout" or
+                    "capture-x11-encoder" or "capture-x11-layout" or "capture-x11-encoder-quick" or "capture-x11-layout-quick" or
                     "capture-retake" or "capture-quick" or "capture-quick-output" or "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor" => host.CheckRecordingTimeline(app),
                     "ocr-seams" => OcrLongChecks.Run(Path.Combine(
                         Environment.GetEnvironmentVariable("FLYPIN_TABLE_FIXTURES") ??

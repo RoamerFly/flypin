@@ -18,9 +18,11 @@ public partial class SaveWindow
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
         string operation=Env("FLYPIN_CHECK_INCREMENT")!;
-        bool encoder=operation=="capture-x11-encoder", layout=operation=="capture-x11-layout";
+        bool encoder=operation is "capture-x11-encoder" or "capture-x11-encoder-quick";
+        bool layout=operation is "capture-x11-layout" or "capture-x11-layout-quick";
         bool interrupt=encoder || layout;
-        bool quick=operation is "capture-quick" or "capture-quick-output", mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
+        bool quick=operation is "capture-quick" or "capture-quick-output" or "capture-x11-layout-quick" or "capture-x11-encoder-quick";
+        bool mac=OperatingSystem.IsMacOS(), portal=DesktopCapture.UsesPortal;
         bool pauses=operation is "capture-pauses" or "capture-pauses-mic" or "capture-pauses-both" or "capture-pauses-silent" or "capture-pauses-switch" or "capture-pauses-monitor";
         int audioMode=operation switch { "capture-pauses" or "capture-pauses-monitor"=>1, "capture-pauses-mic"=>2, "capture-pauses-both" or "capture-pauses-switch"=>3, _=>0 };
         string suffix=operation switch { "capture-pauses-switch"=>"-switch","capture-pauses-monitor"=>"-monitor",_=>"" };
@@ -173,6 +175,27 @@ public partial class SaveWindow
                     PixelRect[] expected=split ? [new(0,0,800,1000),new(800,0,800,1000)] : [area];
                     Check(native.SequenceEqual(expected),"F09-15 RandR "+string.Join(" / ",native.Select(r=>r.ToString()))+
                         " framework="+string.Join(" / ",Screens.All.Select(r=>r.Bounds.ToString())));
+                }
+                if (quick)
+                {
+                    if (layout) await RandR(true);
+                    else if (!File.Exists(Path.Combine(output,"armed-"+Path.GetFileName(Originals().Single()))))
+                        throw new IOException("Expected private X11 encoder timer");
+                    Window? Notice()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="快速 MP4");
+                    await Wait(()=>Notice()!=null,"interrupted quick MP4 automatic save");
+                    var notice=Notice()!;
+                    string message=layout ? "屏幕布局已变化。已保存仍可读取的画面和声音。" :
+                        "录制设备或编码器中断。已保存仍可读取的画面和声音。";
+                    Check(notice.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.Text==message) &&
+                        app.Windows.OfType<VideoExportDialog>().All(w=>!w.IsVisible) && File.Exists(movie) &&
+                        Sessions().Length==0,"F09-15 quick MP4 published before notice: "+message);
+                    var bytes=File.ReadAllBytes(movie);
+                    var stamp=File.GetLastWriteTimeUtc(movie);
+                    Press(notice.GetVisualDescendants().OfType<Button>().Single(b=>Equals(b.Content,"确定")));
+                    var result=await running.WaitAsync(token);
+                    Check(Notice()==null && bytes.SequenceEqual(File.ReadAllBytes(movie)) &&
+                        File.GetLastWriteTimeUtc(movie)==stamp,"F09-15 no second write after confirmation");
+                    return result;
                 }
                 async Task<int> Interrupted(int index,int id)
                 {
@@ -380,10 +403,14 @@ public partial class SaveWindow
                 if (!IsVisible) Show();
             }
             string? result=await Run(false);
-            Check(result==movie && pick==(operation=="capture-quick-output"?1:quick?2:0) && !editingVideo && File.Exists(movie) &&
+            Check(result==movie && pick==(operation=="capture-quick"?2:quick?1:0) && !editingVideo && File.Exists(movie) &&
                   Sessions().Length==0 && !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any(),
                   $"published selected path only, picker={pick}, result={result}, encoder={codec}");
-            if (quick) await Decode(movie,37);
+            if (quick)
+            {
+                int count=await Decode(movie,37);
+                if (interrupt) Check(true,$"F09-15 quick MP4 all {count} frames ID 37");
+            }
         }
         finally
         {

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [layout]
+        phase: [layout, encoder]
     env:
       RID: linux-x64
       FLYPIN_XVFB: '1'
@@ -76,7 +76,7 @@ jobs:
             mv "$here/env/bin/ffmpeg" "$here/env/bin/ffmpeg-original"
             install -m755 tests/PickerChecks/x11_encoder_timer.py "$here/env/bin/ffmpeg"
           fi
-          xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' dbus-run-session -- python3 tests/PickerChecks/classic_native.py x11 capture-x11-${{ matrix.phase }}
+          xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' dbus-run-session -- python3 tests/PickerChecks/classic_native.py x11 capture-x11-${{ matrix.phase }}-quick
       - uses: actions/upload-artifact@v6
         if: always()
         with:
