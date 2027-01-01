@@ -32,6 +32,14 @@ def supervise(binary,mode):
             if key.startswith(("DBUS_","WAYLAND_","FLYPIN_WAYLAND_","PULSE_","PIPEWIRE_")) or key in (
                     "DISPLAY","SWAYSOCK","XDG_CURRENT_DESKTOP"):
                 env.pop(key)
+        if mode=="secondary":
+            env.pop("NO_AT_BRIDGE",None)
+            env.pop("AT_SPI_BUS_ADDRESS",None)
+            env.update(XDG_CURRENT_DESKTOP="GNOME",XDG_SESSION_DESKTOP="gnome",DESKTOP_SESSION="gnome",
+                       GTK_A11Y="atspi",GSETTINGS_BACKEND="memory",LC_ALL="C.UTF-8")
+            config=Path(temp)/"config/xdg-desktop-portal"
+            config.mkdir(parents=True)
+            (config/"portals.conf").write_text("[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.ScreenCast=gnome\n")
         args=["xvfb-run","-a","-s","-screen 0 1800x1200x24 -dpi 96 -nolisten tcp",
               "dbus-run-session","--",sys.executable,"-Bu",Path(__file__).resolve(),"--seat",out,mode]
         with (out/"seat.log").open("wb") as log:
@@ -64,6 +72,10 @@ def run(stack,out,mode):
         stack.callback(stop)
         return proc
 
+    if mode=="secondary":
+        from gnome_scroll_secondary import verify
+        verify(stack,out,launch)
+        return
     gnome=launch("gnome",["gnome-shell","--headless","--virtual-monitor=1600x1000@60","--wayland",
                            "--no-x11","--wayland-display=flypin-test"],shell.profile(dict(os.environ),out))
     os.environ.pop("DISPLAY")
@@ -318,13 +330,13 @@ if __name__=="__main__":
         sys.exit("Requires a disposable GitHub-hosted Linux desktop")
     try:
         if sys.argv[1]=="--seat":
-            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings",*EDGES)
+            assert len(sys.argv)==4 and sys.argv[3] in ("mask","unknown","detach","settings","secondary",*EDGES)
             out=Path(sys.argv[2])
             with ExitStack() as stack:
                 run(stack,out,sys.argv[3])
         else:
             mode=sys.argv[2] if len(sys.argv)==3 else "mask"
-            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings",*EDGES)
+            assert len(sys.argv) in (2,3) and mode in ("mask","unknown","detach","settings","secondary",*EDGES)
             supervise(Path(sys.argv[1]).resolve(strict=True),mode)
     except Exception as error:
         detail=""

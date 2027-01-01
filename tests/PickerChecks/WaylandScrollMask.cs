@@ -19,7 +19,7 @@ internal sealed class WaylandScrollMask : Application
     public static int Main(string[] args)
     {
         static string? Env(string name)=>Environment.GetEnvironmentVariable(name);
-        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right"] || Env("GITHUB_ACTIONS")!="true" ||
+        if (!OperatingSystem.IsLinux() || args is not ["mask" or "unknown" or "detach" or "settings" or "top" or "bottom" or "left" or "right" or "secondary"] || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             home!=Env("XDG_RUNTIME_DIR") || Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)!=Path.Combine(home,"FlyPin") ||
@@ -108,10 +108,16 @@ public partial class SaveWindow
         // page and the toolbar is delivered by the private Mutter seat.
         allowScrollMask=true;
         var p=File.ReadAllText("crop").Split(' ').Select(int.Parse).ToArray();
+        bool secondary=app.Args[0]=="secondary";
+        if (secondary && (Screens.All.Count!=2 || Screens.All.Any(s=>s.Scaling!=1) ||
+            !Screens.All.Any(s=>s.Bounds==new PixelRect(0,0,1600,1000)) ||
+            !Screens.All.Any(s=>s.Bounds==new PixelRect(1600,0,1280,720))))
+            throw new IOException("Unexpected outputs "+string.Join(",",Screens.All.Select(s=>s.Bounds)));
         int selections=0, clicks=0, wheels=0;
         var capture=Capture(horizontal:false,select:size=>
         {
-            if (++selections!=1 || size!=new PixelSize(1600,1000)) throw new IOException("Unexpected monitor "+size);
+            if (++selections!=1 || size!=(secondary ? new PixelSize(1280,720) : new PixelSize(1600,1000)))
+                throw new IOException("Unexpected monitor "+size);
             return new PixelRect(p[0],p[1],320,200);
         },cancel:token);
         Window? Bar()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="FlyPin 滚动截图");

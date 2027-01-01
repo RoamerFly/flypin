@@ -12,7 +12,8 @@ export default class CaptureObserver extends Extension {
     async _drive(command) {
         const [op, a, b] = command;
         const now = GLib.get_monotonic_time();
-        if (op === 'move' && a >= 0 && a < 1600 && b >= 0 && b < 1000) {
+        if (op === 'move' && a >= 0 && b >= 0 && ((a < 1600 && b < 1000) ||
+            (this._secondary && a>=1600 && a<2880 && b<720))) {
             this._pointer.notify_absolute_motion(now, a, b);
         } else if (op === 'button') {
             this._pointer.notify_button(now, 1, a ? Clutter.ButtonState.PRESSED : Clutter.ButtonState.RELEASED);
@@ -52,6 +53,7 @@ export default class CaptureObserver extends Extension {
         this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let log = '', previous = '', ready = false;
+        this._secondary = GLib.path_get_basename(root)==='scroll-mask-secondary';
         const resident = GLib.path_get_basename(root).startsWith('resident-');
         if (GLib.path_get_basename(root) === 'resident-conflict') {
             // Private Shell only: emulate another desktop command owning F1.
