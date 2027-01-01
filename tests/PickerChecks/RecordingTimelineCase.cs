@@ -205,6 +205,52 @@ public partial class SaveWindow
                 return await running.WaitAsync(token);
             }
             await Live("start");
+            if (!mac && Env("FLYPIN_EMPTY_RESUME")=="1")
+            {
+                if (operation!="capture-retake") throw new IOException("Expected isolated empty-resume route");
+                string folder=Sessions().Single();
+                var originalBar=Bar();
+                string[] Sealed()=>Directory.GetFiles(folder,"clip-*.mkv").Order().ToArray();
+                string State()=>Bar()?.GetVisualDescendants().OfType<TextBlock>()
+                    .SingleOrDefault(t=>t.Name=="recordingStatus")?.Text ?? "";
+                Press(ButtonFor("暂停")!);
+                await Wait(()=>State().StartsWith("已暂停") && ButtonFor("继续")!=null,"seal original");
+                string original=Sealed().Single();
+                var bytes=File.ReadAllBytes(original);
+                var stamp=File.GetLastWriteTimeUtc(original);
+                int count=await Decode(original,42);
+                await Source(0);
+                await Task.Delay(300,token);
+                Press(ButtonFor("继续")!);
+                await Wait(()=>State().StartsWith("续录未开始") && ButtonFor("继续")!=null &&
+                    ButtonFor(stop)!=null,"keep controls after empty resume");
+                await Task.Delay(450,token);
+                string fault=File.ReadAllText(Path.Combine(Root,"empty-resume.txt"));
+                Check(fault==(x11?"zero":"eof") && State().StartsWith("续录未开始") && Bar()==originalBar &&
+                    Sessions().Single()==folder && Sealed().Single()==original && !File.Exists(movie) &&
+                    Directory.GetFiles(folder,"pending-*.part.mkv").Length==0,
+                    $"F09-15 {target} {fault} retained the paused controller and sealed take, no automatic retry");
+                await ClassicDesktopCheck.Snap(originalBar!,"empty-resume");
+                if (x11)
+                {
+                    await Source(37);
+                    Press(ButtonFor("继续")!);
+                    await Live("manual retry after frame=0");
+                }
+                Press(ButtonFor(stop)!);
+                VideoExportDialog? Editor()=>app.Windows.OfType<VideoExportDialog>().SingleOrDefault(w=>w.IsVisible);
+                await Wait(()=>Editor()!=null,"edit after empty resume");
+                var editor=Editor()!;
+                await editor.ClipReady(token);
+                Check(Sealed().Length==(x11?2:1) && stamp==File.GetLastWriteTimeUtc(original) &&
+                    File.ReadAllBytes(original).SequenceEqual(bytes),"F09-15 original bytes and mtime intact");
+                int resumed=x11 ? await Decode(Sealed()[1],37) : 0;
+                await editor.Export(movie).WaitAsync(token);
+                int[] ids=[..Enumerable.Repeat(42,count),..Enumerable.Repeat(37,resumed)];
+                Check(editor.LastExport==movie && await Decode(movie,-1,ids)==ids.Length,
+                    $"F09-15 {target} {fault} export IDs 42/37 {count}+{resumed}, no failed take pixels");
+                return await running.WaitAsync(token);
+            }
             if (interrupt || macPrompt)
             {
                 var session=Sessions().Single();

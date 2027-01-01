@@ -92,6 +92,10 @@ public partial class SaveWindow
         bool drag=Env("FLYPIN_MAC_BAR_DRAG")=="1";
         bool confirms=Env("FLYPIN_MAC_BAR_CONFIRM")=="1";
         bool trayPause=Env("FLYPIN_MAC_TRAY_PAUSE")=="1";
+        bool emptyResume=Env("FLYPIN_MAC_EMPTY_RESUME")=="1";
+        if (emptyResume && (trayPause || !simulated || portrait || scope || stages || drag || confirms ||
+            Env("MAC_CASES")!="capture-mac-bar-narrow"))
+            throw new IOException("Resume EOF requires the isolated single-screen narrow case");
         if (trayPause && (!simulated || portrait || scope || stages || drag || confirms ||
             Env("MAC_CASES")!="capture-mac-bar-narrow"))
             throw new IOException("Tray pause requires the isolated single-screen narrow case");
@@ -454,7 +458,7 @@ public partial class SaveWindow
                     ButtonFor("画笔")!=null && ButtonFor("箭头")!=null,
                     $"{label} {caption} {State()} at {box}");
             }
-            async Task ClickNative(Window host,Button tool,string caption,bool ink)
+            async Task ClickNative(Window host,Button tool,string caption,bool ink,string? expectedState=null)
             {
                 var at=tool.PointToScreen(new(tool.Bounds.Width/2,tool.Bounds.Height/2));
                 void Guard()
@@ -465,7 +469,7 @@ public partial class SaveWindow
                         (host==dialog ? !(narrow || confirms) || tool!=Field<Button>("start") :
                             confirms && host!=bar ? host.Owner!=bar || !host.IsActive ||
                                 host.Title is not ("重新录制" or "退出录屏") || tool.Content as string!=caption :
-                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
+                            host!=bar || !State().StartsWith(expectedState ?? (caption=="暂停" ? "录制中" : micLoss ? "音频设备中断" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停")) || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
                         !MacPointer.MacBarTarget(host,at))
@@ -583,6 +587,11 @@ public partial class SaveWindow
                 await ClickNative(modal,Action(choice),choice,false);
             }
             string? firstClip=null;
+            byte[]? sealedHash=null;
+            DateTime sealedTime=default;
+            bool SameFirstClip()=>firstClip!=null && File.Exists(firstClip) &&
+                File.GetLastWriteTimeUtc(firstClip)==sealedTime && sealedHash!=null &&
+                SHA256.HashData(File.ReadAllBytes(firstClip)).SequenceEqual(sealedHash);
             for (int pass=0;pass<2;pass++)
             {
                 if (full)
@@ -593,7 +602,8 @@ public partial class SaveWindow
                 }
                 if (confirms && pass==1) await Confirm("重录","重新录制","是");
                 else if ((narrow || confirms) && pass==0) await ClickNative(dialog,Field<Button>("start"),"开始录制",false);
-                else if (pass!=0 && (narrow || drag)) await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
+                else if (pass!=0 && (narrow || drag))
+                    await ClickNative(bar!,ButtonFor("继续")!,"继续",false,emptyResume ? "续录未开始" : null);
                 else if (pass==0) Field<Button>("start").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else Press("继续");
                 await Until(()=>bar!=null,"controller");
@@ -830,7 +840,24 @@ public partial class SaveWindow
                 Geometry("继续");
                 if (pass==1) break;
                 if (wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
-                if ((compact || portrait) && !wholeSide && !disconnect)
+                if (emptyResume)
+                {
+                    firstClip=Directory.GetFiles(Portable.Workspace("temp"),"clip-*.mkv",SearchOption.AllDirectories).Single();
+                    sealedHash=SHA256.HashData(File.ReadAllBytes(firstClip));
+                    sealedTime=File.GetLastWriteTimeUtc(firstClip);
+                    page.Background=Brushes.Magenta;
+                    await Task.Delay(320,token);
+                    await ClickNative(bar!,ButtonFor("继续")!,"继续",false);
+                    await Until(()=>File.Exists(Path.Combine(Root,"resume-eof")) &&
+                        State().StartsWith("续录未开始") && recordingPause==null && bar!.IsVisible &&
+                        ButtonFor("继续")!=null && ButtonFor("停止并剪辑")!=null,"empty resume returned paused");
+                    await Task.Delay(450,token);
+                    Check(SameFirstClip() && !File.Exists(Path.Combine(Root,"resume-retry")) &&
+                        Directory.GetFiles(Path.GetDirectoryName(firstClip)!,"*.mkv").Single()==firstClip &&
+                        Accessible(bar!,ButtonFor("继续")!) && Accessible(bar!,ButtonFor("停止并剪辑")!),
+                        "F09-15 no-output EOF kept first clip and mtime, released F8 and allowed explicit resume or edit");
+                }
+                else if ((compact || portrait) && !wholeSide && !disconnect)
                 {
                     await ClickTool("画笔");
                     var sample=narrow ? new PixelRect(area.X+80,area.Y+12,16,16)
@@ -861,6 +888,10 @@ public partial class SaveWindow
             else if (drag) Console.WriteLine("::notice title=Mac F09-09 interaction::native drag, resume, second F8 at dragged position, stop and edit reached editor");
             var editor=Visible<VideoExportDialog>()!;
             await editor.ClipReady(token);
+            if (emptyResume)
+                Check(SameFirstClip() && File.Exists(Path.Combine(Root,"resume-retry")) &&
+                    Directory.GetFiles(Path.GetDirectoryName(firstClip!)!,"clip-*.mkv").Length==2,
+                    "F09-15 native retry sealed only the new clip in the same recording");
             // The editor removes sealed clips on success. Decode them while
             // still held, retaining only the positions of errors above 12.
             var masks=new List<byte[]>();
@@ -902,6 +933,8 @@ public partial class SaveWindow
                     return;
                 }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
+                if (emptyResume)
+                    Console.WriteLine("::notice title=Mac F09-15::first resume EOF before output, explicit retry then stop and edit, original and new frames decoded");
                 if (stages && sideStages && !stagesClean)
                     throw new IOException("Secondary display SCK or FFV1 exceeded the full-frame RGB threshold of 12");
                 if (withMic) await VerifyMicTrack();

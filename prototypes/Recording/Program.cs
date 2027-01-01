@@ -639,9 +639,23 @@ try
             capture = windows || mac ? Process.Start(info) ?? throw new IOException("Cannot launch desktop capture")
                 : RecorderProcess.Start(info);
             if (screen != null) transfer = ForwardFrames(screen, capture, macSound, camera, checked(width * height * 4));
+            latestFrame = 0;
+            using var firstFrame = new CancellationTokenSource(TimeSpan.FromSeconds(mac ? 12 : 6));
             while (true)
             {
-                var line = await capture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(mac ? 12 : 6));
+                string? line;
+                try { line = await capture.StandardOutput.ReadLineAsync(firstFrame.Token); }
+                catch (OperationCanceledException) when (firstFrame.IsCancellationRequested)
+                {
+                    if (!capture.HasExited) capture.Kill();
+                    line = null;
+                }
+                if (line == null && !windows && store.Count > 0)
+                {
+                    if (!capture.WaitForExit(500)) { capture.Kill(); capture.WaitForExit(); }
+                    Console.WriteLine(store.ReleaseEmptyStart() ? "EMPTY_START" : "UNCONFIRMED_START");
+                    return 3;
+                }
                 if (line == null && mac)
                 {
                     Console.WriteLine(monitor ? "NO_MAC_MEDIA" : "NO_MAC_SCREEN");
@@ -651,6 +665,7 @@ try
                 if (line.StartsWith("frame="))
                 {
                     latestFrame = int.Parse(line[6..]);
+                    if (latestFrame <= 0) continue;
                     windowsLayout?.Progress(latestFrame);
                     break;
                 }

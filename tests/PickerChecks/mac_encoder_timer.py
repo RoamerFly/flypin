@@ -14,7 +14,22 @@ assert sys.platform == "darwin" and rid in ("osx-arm64", "osx-x64")
 assert os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
 assert base == workspace / "artifacts/checks/bin/FlyPin.Save/release/env/bin"
 assert binary.is_file() and not binary.is_symlink()
-if "ffv1" in sys.argv and target.match("pending-*.part.mkv"):
+if os.getenv("FLYPIN_MAC_EMPTY_RESUME") == "1":
+    assert os.getenv("MAC_CASES") == "capture-mac-bar-narrow"
+    root = workspace / "artifacts/parity" / rid / "capture-mac-bar-narrow"
+    if "ffv1" in sys.argv and target.match("pending-000001-*.part.mkv"):
+        assert target.parent.parent.resolve() == root / "env/temp"
+        assert target.parent.name.startswith(".FlyPin-") and not target.parent.is_symlink()
+        assert not target.exists() and not target.is_symlink()
+        # The first resume fails before a progress message or output file.
+        # Reusing slot 1 after the user's explicit retry runs the real encoder.
+        try:
+            (root / "resume-eof").touch(exist_ok=False)
+        except FileExistsError:
+            (root / "resume-retry").touch(exist_ok=False)
+        else:
+            raise SystemExit(7)
+elif "ffv1" in sys.argv and target.match("pending-*.part.mkv"):
     assert os.environ.get("FLYPIN_MAC_MULTI_ROUTE") == "encoderchange"
     case = "capture-mac-bar-narrow"
     if os.getenv("FLYPIN_MAC_PROMPT_INTERRUPT") == "1":

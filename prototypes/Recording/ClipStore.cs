@@ -111,6 +111,23 @@ internal sealed class ClipStore : IDisposable
         return staging = Path.Combine(root, repairing ? name + ".repair.mkv" : Prefix + name + ".part.mkv");
     }
 
+    // Called after the encoder has exited, while we still hold session.lock.
+    // No progress alone does not rule out a recoverable cluster on disk.
+    internal bool ReleaseEmptyStart()
+    {
+        if (staging == null || stagingLimit.HasValue || Interrupted != 0) return false;
+        var file = new FileInfo(staging);
+        try
+        {
+            if ((File.GetAttributes(staging) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 ||
+                file.LinkTarget != null || file.Length != 0) return false;
+            file.Delete();
+        }
+        catch (FileNotFoundException) { } // FFmpeg exited before opening the muxer.
+        staging = null;
+        return true;
+    }
+
     internal void LimitPending(int frames)
     {
         const string suffix = ".part.mkv";

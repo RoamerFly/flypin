@@ -269,6 +269,7 @@ internal static class RecordingToolbar
         object? audioSegment = null;
         bool layoutLost = false, layoutInterrupted = false, startingSegment = false;
         bool lossPending = false, pausedForInput = false, encoderLost = false;
+        bool emptyStart = false, pendingStart = false;
         var repaired = new List<FileInfo>();
         const string encoderNotice = "编码器中断 · 重连后点继续，也可停止并剪辑";
         const string unstableNotice = "本段没有可确认的画面，已保留此前片段。";
@@ -515,7 +516,7 @@ internal static class RecordingToolbar
             if (completed.Task.IsCompleted || sealedRecording || windowsControls == null) return;
             bool previous = layoutLost;
             layoutLost = lost;
-            toggle.IsEnabled = retake.IsEnabled = draw.IsEnabled = !lost;
+            toggle.IsEnabled = retake.IsEnabled = draw.IsEnabled = !lost && !pendingStart;
             if (startingSegment)
             {
                 // The worker may already be capturing before its acknowledgement.
@@ -571,7 +572,9 @@ internal static class RecordingToolbar
             status.Text = !recording && ShareEnded() && fastPath == null ? "共享已结束，可停止并剪辑已录片段。" :
                 !recording && resized && encoderLost && CanWaitForSize() ? "共享尺寸已改变 · 编码器中断，已暂停" :
                 !recording && resized && CanWaitForSize() ? "共享尺寸已改变 · 已暂停" :
+                !recording && pendingStart ? "续录未开始 · 可停止并剪辑此前片段" :
                 !recording && layoutLost ? "屏幕布局已变化 · 恢复原布局后可继续，也可停止并剪辑" :
+                !recording && emptyStart ? "续录未开始 · 可重试继续或停止并剪辑" :
                 !recording && encoderLost && layoutInterrupted && fastPath==null
                     ? "屏幕布局已恢复 · 编码器已中断，点继续重试或停止并剪辑" :
                 !recording && encoderLost ? (fastPath == null ? encoderNotice : "编码器中断 · 已恢复可保存的片段") :
@@ -660,6 +663,8 @@ internal static class RecordingToolbar
             }
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);
+            if (state == "RECORDING" && fastPath == null && !recording && clock.SealedCount > 0 &&
+                reply is "EMPTY_START" or "UNCONFIRMED_START") return reply;
             if (reply == "NO_MAC_MEDIA")
                 throw new IOException("无法开始有声录屏。请检查屏幕与系统音频录制权限及输出设备，或选择不录声音。");
             if (reply == "NO_MAC_SCREEN")
@@ -700,12 +705,16 @@ internal static class RecordingToolbar
         // The worker exits on an unavailable input when starting a
         // new segment. Its previous clips are already sealed. Keep the same
         // session, clock and selections for another retry or Stop and edit.
-        async Task AudioStillMissing()
+        async Task StartUnavailable(string reason = "NO_INPUT")
         {
+            emptyStart = reason == "EMPTY_START";
+            pendingStart = reason == "UNCONFIRMED_START";
             pausedForInput = true;
             encoderLost = false;
             Volatile.Write(ref audioSegment,null);
             await child!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if ((emptyStart || pendingStart) && child.ExitCode != 3)
+                throw new IOException("无法确认续录状态。");
             child.Dispose();
             child = null;
             windowsJob?.Dispose();
@@ -722,7 +731,12 @@ internal static class RecordingToolbar
             }
             Display();
             UpdateAudio();
-            if (!micLost && !outputLost)
+            if (pendingStart)
+            {
+                toggle.IsEnabled = retake.IsEnabled = draw.IsEnabled = false;
+                Hint("未确认片段已保留，可在工作台的“恢复录屏”中检查。");
+            }
+            else if (!emptyStart && !micLost && !outputLost)
             {
                 sound.Content = "音源不可用";
                 sound.Classes.Set("audioWarning",true);
@@ -934,7 +948,7 @@ internal static class RecordingToolbar
                 var welcome = await Expect("READY");
                 if (welcome == "NO_AUDIO_DEVICE")
                 {
-                    if (pausedForInput || CanRetryAudio()) { await AudioStillMissing(); return; }
+                    if (pausedForInput || CanRetryAudio()) { await StartUnavailable(); return; }
                     // The recorder checks explicit IDs before creating a session.
                     // Keep the original capture area and let the user choose again.
                     await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
@@ -1039,10 +1053,10 @@ internal static class RecordingToolbar
                 Volatile.Write(ref audioSegment,null);
                 return; // Handle completes the normal grant-loss or resize path.
             }
-            if (reply == "NO_INPUT")
+            if (reply is "NO_INPUT" or "EMPTY_START" or "UNCONFIRMED_START")
             {
                 windowsControls?.ReleaseProtection(bar);
-                await AudioStillMissing();
+                await StartUnavailable(reply);
                 if (layoutLost) OnLayout(true);
                 return;
             }
@@ -1073,7 +1087,7 @@ internal static class RecordingToolbar
             }
             if (pausedForInput)
             {
-                pausedForInput = encoderLost = false;
+                emptyStart = pausedForInput = encoderLost = false;
                 if (!lossPending) { micLost = outputLost = false; UpdateAudio(); }
             }
             // Clear a stale reselect warning only after the worker accepted
@@ -1404,7 +1418,7 @@ internal static class RecordingToolbar
 
         async void Handle(bool done, bool changeMic = false, bool drawAfterPause = false, bool restart = false, bool discard = false)
         {
-            if (busy || completed.Task.IsCompleted || layoutLost && clock.SealedCount > 0 && !recording && !done && !discard) return;
+            if (busy || completed.Task.IsCompleted || (pendingStart || layoutLost) && clock.SealedCount > 0 && !recording && !done && !discard) return;
             if (ShareEnded() && !done && !discard && (!recording || changeMic || restart || drawAfterPause)) return;
             busy = true;
             UpdateCameraHint();

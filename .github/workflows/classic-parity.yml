@@ -3149,6 +3149,7 @@ jobs:
             contains(github.event.head_commit.message, '[mac-stereo-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-mic capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-mic capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[mac-sck-source]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[x11-tray-pause]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"origin-x-bar-full"}]' ||
+            contains(github.event.head_commit.message, '[empty-resume]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[mac-tray-pause]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-bar-narrow"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-bar-narrow"}]' ||
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[pip-mac]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
@@ -3165,6 +3166,7 @@ jobs:
     env:
       X11_CASES: ${{ matrix.x11 }}
       FLYPIN_X11_TRAY_PAUSE: ${{ contains(github.event.head_commit.message, '[x11-tray-pause]') && '1' || '0' }}
+      FLYPIN_EMPTY_RESUME: ${{ contains(github.event.head_commit.message, '[empty-resume]') && '1' || '0' }}
       WAYLAND_CASES: ${{ matrix.wayland }}
       MAC_CASES: ${{ matrix.mac }}
       FLYPIN_COMPACT_MIC: ${{ contains(github.event.head_commit.message, '[compact-mic]') && '1' || '0' }}
@@ -3340,6 +3342,10 @@ jobs:
           test -x "$here/env/recorder/FlyPin.Recording"
           if [[ "$RID" == linux-x64 ]]; then
             cc -s -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -Wl,-z,relro,-z,now -o "$here/env/bin/flypin-capture-guard" prototypes/Recording/capture_guard.c
+            if [[ "$FLYPIN_EMPTY_RESUME" == 1 ]]; then
+              mv "$here/env/bin/ffmpeg" "$here/env/bin/ffmpeg-original"
+              install -m755 tests/PickerChecks/linux_empty_resume.py "$here/env/bin/ffmpeg"
+            fi
           else
             test ! -e "$here/env/recorder/FlyPin.Capture"
             if [[ "$MAC_CASES" == *"capture-pauses"* || "$MAC_CASES" == *"capture-origin-mac-"* || "$MAC_CASES" == *"capture-mac-bar-"* ]]; then
@@ -3386,7 +3392,13 @@ jobs:
           if [[ "$FLYPIN_COMPACT_MIC" == 1 ]]; then
             xcrun clang -fobjc-arc -DFLYPIN_MIC_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/flypin-mic-fixture"
           fi
-          if [[ "${{ contains(github.event.head_commit.message, '[mac-tray-pause]') }}" == true ]]; then
+          if [[ "$FLYPIN_EMPTY_RESUME" == 1 ]]; then
+            export FLYPIN_MAC_EMPTY_RESUME=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
+            bin="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/bin"
+            mv "$bin/ffmpeg" "$bin/ffmpeg-original"
+            install -m755 tests/PickerChecks/mac_encoder_timer.py "$bin/ffmpeg"
+            python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
+          elif [[ "${{ contains(github.event.head_commit.message, '[mac-tray-pause]') }}" == true ]]; then
             export FLYPIN_MAC_TRAY_PAUSE=1 FLYPIN_MAC_BAR_SCOPE=0 FLYPIN_MAC_BAR_NATIVE_FULLSCREEN=0
             xcrun clang -fobjc-arc -mmacosx-version-min=14.0 -dynamiclib -framework AppKit -framework ApplicationServices tests/PickerChecks/mac_status_input.m -o "$PWD/artifacts/checks/bin/FlyPin.Save/release/libMacStatusInput.dylib"
             python3 tests/PickerChecks/classic_native.py "$RID" $MAC_CASES
