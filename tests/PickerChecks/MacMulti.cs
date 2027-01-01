@@ -246,6 +246,7 @@ public partial class SaveWindow
                 await Check(0,start);
                 void TraceGrip(object? _,PointerEventArgs e) =>
                     Console.WriteLine($"MULTI grip {e.RoutedEvent?.Name} at={e.GetPosition(pin)} capture={e.Pointer.Captured?.GetType().Name} state={pin.GripState} origin={pin.PointToScreen(default)} position={pin.Position}");
+                pin.PositionChanged+=(_,e)=>Console.WriteLine($"MULTI native moved={e.Point} {MacPointer.GripBacking(pin)}");
                 var tunnel=Avalonia.Interactivity.RoutingStrategies.Tunnel;
                 pin.AddHandler(InputElement.PointerPressedEvent,TraceGrip,tunnel,true);
                 pin.AddHandler(InputElement.PointerMovedEvent,TraceGrip,tunnel,true);

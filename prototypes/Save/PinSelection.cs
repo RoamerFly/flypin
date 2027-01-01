@@ -159,27 +159,20 @@ internal sealed partial class PinWindow
         }
         PixelRect? macDragFrame = null;
         Avalonia.Threading.DispatcherTimer? settleGrip = null;
+        void SettleFrame()
+        {
+            settleGrip?.Stop();
+            if (macDragFrame is not { } frame || !IsVisible || locked ||
+                this.PointToScreen(default)==frame.Position) return;
+            // A backing change can relocate the outer frame without a
+            // matching PositionChanged. The size is correct. Move only
+            // the origin, without reapplying the resize to the new screen.
+            Position = frame.Position;
+        }
         if (OperatingSystem.IsMacOS())
         {
-            // Wait for the native screen change to finish. Correcting the
-            // frame from inside windowDidMove can restart that transition.
-            settleGrip = new() { Interval=TimeSpan.FromMilliseconds(50) };
-            settleGrip.Tick += (_,_) =>
-            {
-                settleGrip.Stop();
-                if (macDragFrame is not { } frame || !IsVisible || locked ||
-                    this.PointToScreen(default)==frame.Position) return;
-                macDragFrame=null;
-                MacPointer.CoverDisplay(this,frame);
-            };
-            void CheckFrame()
-            {
-                if (macDragFrame==null) return;
-                settleGrip.Stop();
-                settleGrip.Start();
-            }
-            PositionChanged += (_,_) => CheckFrame();
-            ScalingChanged += (_,_) => CheckFrame();
+            settleGrip = new() { Interval=TimeSpan.FromMilliseconds(100) };
+            settleGrip.Tick += (_,_) => SettleFrame();
         }
         DesktopCapture.X11GripPointer? pointer = null;
         void EndGrip()
@@ -277,6 +270,8 @@ internal sealed partial class PinWindow
                     {
                         macDragFrame = frame;
                         MacPointer.CoverDisplay(this,frame);
+                        settleGrip!.Stop();
+                        settleGrip.Start();
                     }
                 }
                 else Position = target;
@@ -297,6 +292,7 @@ internal sealed partial class PinWindow
                     dx=Shift(finished.Width-Width,finished.X);
                     dy=Shift(finished.Height-Height,finished.Y);
                 }
+                if (macDragFrame != null) SettleFrame();
                 EndGrip();
                 e.Pointer.Capture(null);
                 e.Handled = true;
