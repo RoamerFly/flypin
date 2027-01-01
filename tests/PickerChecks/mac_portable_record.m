@@ -98,6 +98,7 @@ static NSString *input(NSArray<NSString *> *a) {
     return @"ok";
 }
 
+#ifndef FLYPIN_MISSING_ENCODER
 int main(int argc,char **argv) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
@@ -143,3 +144,4 @@ int main(int argc,char **argv) {
     }
     return 0;
 }
+#endif
