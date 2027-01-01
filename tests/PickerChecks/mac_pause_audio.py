@@ -71,7 +71,7 @@ def stage():
                     raise RuntimeError("Unexpected native pipe writer")
                 source=source.replace(begin,"#include <time.h>\nstatic int firstTake;\n"+begin+r"""
     static int completed;
-    int pcm = remaining == 8000;
+    int pcm = remaining == 16000;
     int inject = firstTake && !pcm && completed == 150;
     uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (inject) usleep(550000);
@@ -94,7 +94,7 @@ def stage():
                 source=source.replace(receive,"""
     if (!inPCM) inPCM = [NSMutableData dataWithCapacity:5760000];
     if (inPCM.length > 9600000) exit(8);
-    [inPCM appendBytes:dest length:count*sizeof(int16_t)];
+    [inPCM appendBytes:dest length:count*StereoBytes];
 """+receive)
                 source=source.replace(stop,"""dispatch_async(frames.writer, ^{
                             NSString *name = firstTake ? @CLOCK_LOG ".one" : @CLOCK_LOG ".two";
@@ -104,7 +104,7 @@ def stage():
             output = "[self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];"
             if source.count(output) != 1:
                 raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
-            source = source.replace(output, "probeCut((const int16_t *)pcm.bytes, bytes/2, self.stopping);\n    " + output)
+            source = source.replace(output, "probeCut((const int16_t *)pcm.bytes, bytes/StereoBytes, self.stopping);\n    " + output)
             probe = ["-include", str(Path(__file__).with_name("mac_pause_probe.h"))]
         # MacNarrowDisplay sets FLYPIN_NATIVE_PORTRAIT only after this build.
         # CheckMacBar verifies a real 390x840 1x secondary before any capture.
@@ -154,6 +154,30 @@ def stage():
     print(f"::notice title={rid} pause inputs::ScreenCaptureKit preflight only, virtual microphone, no camera")
 
 
+def check_stereo(movie, parts, trace):
+    # No channel override. A mono file or a duplicated downmix must fail.
+    pcm = array("h", sp.check_output([app / "env/bin/ffmpeg", "-v", "error", "-nostdin",
+        "-protocol_whitelist", "file", "-i", movie, "-map", "0:a:0", "-f", "s16le", "pipe:1"], timeout=10))
+    assert abs(len(pcm) - sum(n for _, n in parts)*8000) <= (2048 if movie.suffix == ".mp4" else 0)
+    offset = 0
+    basis = [[cmath.exp(-1j*math.tau*hz*i/48000) for i in range(3600)] for hz in (800,1600,1000,1200)]
+    for index, frames in parts:
+        windows = []
+        for frame in range(1, frames-1):
+            start = (offset+frame)*8000+400
+            left, right = [[sum(a*b for a,b in zip(tone,pcm[start+c:start+7200:2]))/1800
+                            for tone in basis] for c in range(2)]
+            windows.append([abs(left[0]),abs(right[1]),abs(left[1]),abs(right[0]),
+                            abs(left[2]),abs(right[2]),abs(left[2]+right[2]),
+                            abs(left[3]),abs(right[3]),abs(left[3]-right[3])])
+        values = [round(median(series)) for series in zip(*windows)]
+        print(movie.name,index,"L800 R1600 L1600 R800 L1000 R1000 antiSum micL micR micDiff",values,file=trace,flush=True)
+        assert min(values[:2])>2500 and max(values[2:4])<500,values
+        assert min(values[4:6])>1500 and values[6]<500,values
+        assert (max(values[7:9])<300 if index==1 else min(values[7:9])>2500) and values[9]<500,values
+        offset += frames
+
+
 def inspect(output, mode, switching):
     segments = [int(value) for value in (output / "segments.txt").read_text().split()]
     if len(segments) != 3 or min(segments) < 6:
@@ -164,7 +188,14 @@ def inspect(output, mode, switching):
         print(f"::notice title={rid} audio cuts::F09-06 silent, decoded {segments}, no audio stream")
         return
     pcm = sp.check_output([app / "env/bin/ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file",
-                           "-i", movie, "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], timeout=8)
+                           "-i", movie, "-vn", "-af", "pan=mono|c0=c0", "-ar", "48000", "-f", "s16le", "pipe:1"], timeout=8)
+    if switching:
+        clips = sorted(output.glob("clip-*.mkv"))
+        assert len(clips) == 3
+        with (output / "stereo.txt").open("w") as trace:
+            for index, clip in enumerate(clips):
+                check_stereo(clip, [(index, segments[index])], trace)
+            check_stereo(movie, list(enumerate(segments)), trace)
     samples = array("h", pcm)
     if abs(len(samples)-4000*sum(segments)) >= 2400:
         raise RuntimeError(f"Audio duration {len(samples)} samples vs {segments} frames")
@@ -240,8 +271,15 @@ def run():
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         tone = Path(folder) / "input.wav"
         with wave.open(str(tone), "wb") as sound:
-            sound.setparams((1, 2, 48000, 0, "NONE", ""))
-            block = array("h", (round(10000*math.sin(math.tau*800*i/48000)) for i in range(48000)))
+            stereo = case == "capture-pauses-switch"
+            sound.setparams((2 if stereo else 1, 2, 48000, 0, "NONE", ""))
+            block = array("h")
+            for i in range(48000):
+                tick = math.tau*i/48000
+                anti = round(6000*math.sin(tick*1000)) if stereo else 0
+                block.append(round(10000*math.sin(tick*800))+anti)
+                if stereo:
+                    block.append(round(10000*math.sin(tick*1600))-anti)
             sound.writeframes(block.tobytes()*55)
         with sp.Popen(["/usr/bin/afplay", tone], stdin=sp.DEVNULL) as player:
             try:

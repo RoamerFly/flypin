@@ -78,7 +78,7 @@ public partial class SaveWindow
             string clip=Directory.GetFiles(session,"clip-*.mkv").Single();
             int frames=int.Parse(Path.GetFileNameWithoutExtension(clip).Split('-')[2]);
             Check(frames>=10 && File.ReadAllText(Path.Combine(session,"format.txt"))==
-                (mode==0?"ffv1-12-silent":"ffv1-12-pcm48-mono"),label+" sealed session profile, frames "+frames);
+                (mode==0?"ffv1-12-silent":"ffv1-12-pcm48-stereo"),label+" sealed session profile, frames "+frames);
             await editor.Export(movie).WaitAsync(token);
             if (editor.LastExport!=movie) throw new IOException(label+" failed export");
             await running.WaitAsync(token);

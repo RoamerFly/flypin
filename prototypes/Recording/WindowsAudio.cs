@@ -25,6 +25,28 @@ internal sealed class WindowsAudio : IAsyncDisposable
         return result.ToArray();
     }
 
+#if FLYPIN_DIAGNOSTICS
+    // Pass through the same device buffer and resampler as a physical input.
+    // The opposite-polarity component would vanish in a mono downmix.
+    private sealed class StereoProbe(int rate) : ISampleProvider
+    {
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(rate, 2);
+        private int position;
+        public int Read(float[] buffer, int offset, int count)
+        {
+            for (int i=0; i<count; i+=2)
+            {
+                double phase = Math.Tau * position / rate;
+                position = (position + 1) % rate;
+                float opposite = (float)Math.Sin(400 * phase) * .2f;
+                buffer[offset+i] = (float)Math.Sin(800 * phase) * .4f + opposite;
+                buffer[offset+i+1] = (float)Math.Sin(1600 * phase) * .4f - opposite;
+            }
+            return count;
+        }
+    }
+#endif
+
     private sealed class Input : IDisposable
     {
         private MMDevice? device;
@@ -46,10 +68,14 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 WaveFormat format;
                 if (synthetic)
                 {
-                    var signal = new SignalGenerator(system ? 44100 : 48000, system ? 2 : 1)
+                    ISampleProvider signal = new SignalGenerator(system ? 44100 : 48000, system ? 2 : 1)
                     {
                         Frequency = system ? (id == "B" ? 1600 : 800) : 1200, Gain = 0.4, Type = SignalGeneratorType.Sin
                     };
+#if FLYPIN_DIAGNOSTICS
+                    if (Environment.GetEnvironmentVariable("FLYPIN_TEST_STEREO") == (system ? "1" : "mic"))
+                        signal = new StereoProbe(system ? 44100 : 48000);
+#endif
                     generator = system ? new SampleToWaveProvider(signal) : new SampleToWaveProvider16(signal);
                     format = generator.WaveFormat;
                     generated = new byte[format.AverageBytesPerSecond / 50];
@@ -90,9 +116,19 @@ internal sealed class WindowsAudio : IAsyncDisposable
             queue.Read(data);
             for (int i = 0; i < Block; i++)
             {
-                float sum = 0;
-                for (int ch = 0; ch < channels; ch++) sum += data[i*channels+ch];
-                output[i] += sum * gain / channels;
+                int from = i * channels;
+                float left = data[from], right = channels == 1 ? left : data[from+1];
+                // Keep all additional channels audible on surround endpoints.
+                // The common contribution cannot cancel the front stereo pair.
+                if (channels > 2)
+                {
+                    float extra = 0;
+                    for (int ch=2; ch<channels; ch++) extra += data[from+ch];
+                    left = (left * 2 + extra) / channels;
+                    right = (right * 2 + extra) / channels;
+                }
+                output[i*2] += left * gain;
+                output[i*2+1] += right * gain;
             }
         }
 
@@ -224,7 +260,7 @@ internal sealed class WindowsAudio : IAsyncDisposable
     private readonly Task pump, watcher;
     // FFmpeg stops on a whole video frame. Retain only the already-mixed
     // fraction that won't fit in that frame, never samples from the pause.
-    private const int FrameBytes = 2 * 48000 / RecordingExport.Fps;
+    private const int FrameBytes = 2 * sizeof(short) * DeviceAudioBuffer.Rate / RecordingExport.Fps;
     internal readonly record struct Tail(byte[] Mix, byte[]? Monitor)
     {
         // A mute request must exclude the preceding microphone samples,
@@ -302,7 +338,7 @@ internal sealed class WindowsAudio : IAsyncDisposable
 
     private static void Encode(float[] mix, byte[] pcm)
     {
-        for (int i = 0; i < Block; i++)
+        for (int i = 0; i < mix.Length; i++)
         {
             short sample = (short)(Math.Clamp(mix[i], -1, 1) * short.MaxValue);
             pcm[i*2] = (byte)sample;
@@ -315,8 +351,8 @@ internal sealed class WindowsAudio : IAsyncDisposable
         await pipe.WaitForConnectionAsync(token);
         system?.Reset();
         mic?.Reset();
-        var mix = new float[Block];
-        var pcm = new byte[Block * 2];
+        var mix = new float[Block * 2];
+        var pcm = new byte[mix.Length * sizeof(short)];
         float gain = system != null && mic != null ? 0.5f : 1;
         long sent = 0;
         var clock = Stopwatch.StartNew();

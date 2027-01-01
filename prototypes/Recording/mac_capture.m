@@ -25,7 +25,7 @@ static void sendBytes(const uint8_t *bytes, size_t remaining) {
 
 // Both callbacks and the timer share the capture queue. A separate serial
 // queue writes complete pairs so backpressure cannot stall input callbacks.
-enum { SamplesPerFrame = 4000, MaxPeriods = 12, MaxSamples = (MaxPeriods + 2) * SamplesPerFrame };
+enum { StereoBytes = 2 * sizeof(int16_t), SamplesPerFrame = 4000, MaxPeriods = 12, MaxSamples = (MaxPeriods + 2) * SamplesPerFrame };
 // Keep the time and length of a PCM buffer in the same units. SCK timestamps
 // are on the host clock; callback arrival can lag it by several pictures.
 static int64_t sampleTick(CMTime time) {
@@ -83,27 +83,39 @@ static int64_t sampleTick(CMTime time) {
     const AudioStreamBasicDescription *format = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : NULL;
     if (!format || format->mFormatID != kAudioFormatLinearPCM ||
         !(format->mFormatFlags & kAudioFormatFlagIsFloat) || format->mBitsPerChannel != 32 ||
-        format->mSampleRate != 48000 || format->mChannelsPerFrame != 1)
+        format->mSampleRate != 48000 || format->mChannelsPerFrame != 2)
         fail(@"unexpected system audio format");
     CMItemCount count = CMSampleBufferGetNumSamples(sample);
     if (count <= 0) return;
     if (count > MaxSamples) fail(@"oversized system audio block");
-    AudioBufferList list = {0};
+    // CoreMedia can expose two planes or one interleaved stereo buffer.
+    // Count frames on the host clock and convert to interleaved s16le once.
+    struct { UInt32 mNumberBuffers; AudioBuffer mBuffers[2]; } storage = {0};
+    AudioBufferList *list = (AudioBufferList *)&storage;
     CMBlockBufferRef backing = NULL;
-    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, NULL, &list,
-        sizeof(list), NULL, NULL, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
-        &backing) != noErr || list.mNumberBuffers != 1 || !list.mBuffers[0].mData ||
-        list.mBuffers[0].mDataByteSize < count * sizeof(float))
+    if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sample, NULL, list,
+        sizeof(storage), NULL, NULL, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+        &backing) != noErr || (storage.mNumberBuffers != 1 && storage.mNumberBuffers != 2))
         fail(@"invalid system audio block");
-    const float *input = list.mBuffers[0].mData;
+    UInt32 stride = storage.mNumberBuffers == 2 ? 1 : 2;
+    for (UInt32 j = 0; j < storage.mNumberBuffers; ++j) {
+        AudioBuffer buffer = storage.mBuffers[j];
+        if (!buffer.mData || buffer.mNumberChannels != stride ||
+            buffer.mDataByteSize < count * stride * sizeof(float))
+            fail(@"invalid system audio plane");
+    }
+    const float *left = storage.mBuffers[0].mData;
+    const float *right = stride == 1 ? (const float *)storage.mBuffers[1].mData : left + 1;
     size_t pos = self.pcm.length;
-    [self.pcm increaseLengthBy:count * sizeof(int16_t)];
+    [self.pcm increaseLengthBy:count * StereoBytes];
     int16_t *dest = (int16_t *)((uint8_t *)self.pcm.mutableBytes + pos);
-    for (CMItemCount i = 0; i < count; i++)
-        dest[i] = (int16_t)lrintf(fminf(1, fmaxf(-1, input[i])) * 32767);
+    for (CMItemCount i = 0; i < count; ++i) {
+        dest[2*i] = (int16_t)lrintf(fminf(1, fmaxf(-1, left[i*stride])) * 32767);
+        dest[2*i+1] = (int16_t)lrintf(fminf(1, fmaxf(-1, right[i*stride])) * 32767);
+    }
     if (self.probe) {
         for (CMItemCount i = 0; i < count; i++) {
-            self.silentSamples = abs(dest[i]) < 100 ? self.silentSamples + 1 : 0;
+            self.silentSamples = abs(dest[2*i]) < 100 && abs(dest[2*i+1]) < 100 ? self.silentSamples + 1 : 0;
             if (self.silentSamples == 960)
                 fprintf(stderr, "ScreenCaptureKit input quiet for 20ms at %.3f\n",
                         CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)));
@@ -112,16 +124,16 @@ static int64_t sampleTick(CMTime time) {
     if (backing) CFRelease(backing);
     int64_t start = sampleTick(CMSampleBufferGetPresentationTimeStamp(sample));
     self.audioEnd = start > 0 ? start + count : 0;
-    if (self.pcm.length > MaxSamples * 2) {
+    if (self.pcm.length > MaxSamples * StereoBytes) {
         if (self.aligned) {
             [self abortOutput:"system audio exceeded the recording buffer"];
             return;
         }
-        [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * 2) withBytes:NULL length:0];
+        [self.pcm replaceBytesInRange:NSMakeRange(0, self.pcm.length - MaxSamples * StereoBytes) withBytes:NULL length:0];
     }
     if (!self.receivedAudio) {
         self.receivedAudio = YES;
-        fprintf(stderr, "ScreenCaptureKit system audio 48000 Hz mono\n");
+        fprintf(stderr, "ScreenCaptureKit system audio 48000 Hz stereo\n");
     }
     if (self.armed) [self drain:NO];
 }
@@ -129,7 +141,7 @@ static int64_t sampleTick(CMTime time) {
 - (void)enqueuePair:(NSData *)image {
     // Each BGRA object is filled once by the screen callback. Snapshot the
     // matching sound before the capture queue advances its mutable FIFO.
-    NSUInteger bytes = SamplesPerFrame * sizeof(int16_t);
+    NSUInteger bytes = SamplesPerFrame * StereoBytes;
     NSMutableData *pcm = [NSMutableData dataWithLength:bytes];
     memcpy(pcm.mutableBytes, self.pcm.bytes, bytes);
     [self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];
@@ -155,7 +167,7 @@ static int64_t sampleTick(CMTime time) {
         // Use the time the picture was sampled, not the time we finally
         // write it to the encoder. This also handles a delayed first batch.
         int64_t center = self.centers.firstObject.longLongValue;
-        int64_t available = (int64_t)self.pcm.length / 2;
+        int64_t available = (int64_t)self.pcm.length / StereoBytes;
         int64_t lag = center - self.audioEnd;
         BOOL timed = self.audioEnd > 0 && center > 0 && llabs(lag) < 48000;
         int64_t trim = available - SamplesPerFrame/2 + (timed ? lag : 0);
@@ -166,14 +178,14 @@ static int64_t sampleTick(CMTime time) {
             break;
         }
         if (trim > 0)
-            [self.pcm replaceBytesInRange:NSMakeRange(0, (NSUInteger)trim * 2) withBytes:NULL length:0];
+            [self.pcm replaceBytesInRange:NSMakeRange(0, (NSUInteger)trim * StereoBytes) withBytes:NULL length:0];
         if (!timed && !self.aligned) {
             if (self.probe) fprintf(stderr,"SCK clock fallback, incompatible timestamps\n");
             self.aligned = YES;
         }
         // A partial block would insert silence. The timer bounds the queue
         // and stopping seals only the last complete picture and PCM period.
-        if (self.pcm.length < SamplesPerFrame * 2) break;
+        if (self.pcm.length < SamplesPerFrame * StereoBytes) break;
         if (self.probe && (!self.aligned || trim > 0))
             fprintf(stderr,"SCK clock timed=%d lag=%lld available=%lld trim=%lld held=%lu\n",
                     timed, (long long)lag, (long long)available, (long long)trim, (unsigned long)self.pending.count);
@@ -190,7 +202,7 @@ static int64_t sampleTick(CMTime time) {
     }
     if (finishing && self.probe)
         fprintf(stderr,"SCK drain remaining=%lu samples=%lu\n",
-                (unsigned long)self.pending.count,(unsigned long)self.pcm.length/2);
+                (unsigned long)self.pending.count,(unsigned long)self.pcm.length/StereoBytes);
 }
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
@@ -229,7 +241,7 @@ static int64_t sampleTick(CMTime time) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        BOOL audio = argc == 13 && strcmp(argv[12],"--monitor") == 0;
+        BOOL audio = argc == 13 && strcmp(argv[12],"--monitor-stereo") == 0;
         if (argc != 12 && !audio) return 2;
         // Display bounds in global screen points, preview dimensions and crop in pixels.
         int x=atoi(argv[1]), y=atoi(argv[2]), w=atoi(argv[3]), h=atoi(argv[4]);
@@ -276,7 +288,7 @@ int main(int argc, char **argv) {
         if (audio) {
             config.capturesAudio = YES;
             config.sampleRate = 48000;
-            config.channelCount = 1;
+            config.channelCount = 2;
             frames.probe = [NSProcessInfo.processInfo.environment[@"GITHUB_ACTIONS"] isEqualToString:@"true"];
             frames.pcm = [NSMutableData data];
             frames.pending = [NSMutableArray array];
@@ -332,10 +344,10 @@ int main(int argc, char **argv) {
                 int64_t center = sampleTick(CMClockGetTime(CMClockGetHostTimeClock()));
                 if (!frames.armed) {
                     // Wait for actual audio callbacks before acknowledging start.
-                    if (frames.pcm.length < SamplesPerFrame * 4) return;
+                    if (frames.pcm.length < SamplesPerFrame * 2 * StereoBytes) return;
                     if (frames.probe)
                         fprintf(stderr,"SCK clock arm available=%lu audioAgeMs=%.2f\n",
-                                (unsigned long)frames.pcm.length/2, (center-frames.audioEnd)/48.0);
+                                (unsigned long)frames.pcm.length/StereoBytes, (center-frames.audioEnd)/48.0);
                     frames.armed = YES;
                     frames.nextCenter = center;
                 }

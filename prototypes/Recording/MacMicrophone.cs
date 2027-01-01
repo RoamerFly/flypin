@@ -10,6 +10,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
     // two-period startup reserve. A slow pipe must not evict the matching
     // microphone samples while SCK keeps buffering their system audio.
     private readonly PcmClock queue = new(14 * (48000 / RecordingExport.Fps));
+    private readonly short[] mono = new short[48000 / RecordingExport.Fps];
     private bool muted, started, stalled;
     private readonly SemaphoreSlim available = new(0, 1);
     private void Signal()
@@ -116,7 +117,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
         {
             lock (queue)
             {
-                if (muted || stalled || queue.Count >= pcm.Length / 2) break;
+                if (muted || stalled || queue.Count >= mono.Length) break;
                 if (Environment.TickCount64 >= limit)
                 {
                     stalled = true;
@@ -137,10 +138,18 @@ internal sealed class MacMicrophone : IAsyncDisposable
             // Discard time spent opening the display. Leave one period for callback jitter.
             if (!started)
             {
-                queue.TrimStartup(samples.Length * 2);
+                queue.TrimStartup(mono.Length * 2);
                 started = true;
             }
-            queue.Read(samples, system);
+            // Consume exactly one mono period, then center the microphone.
+            // The two system channels never pass through the microphone clock.
+            queue.Read(mono, false);
+            for (int i = 0; i < mono.Length; i++)
+            {
+                int j = i * 2;
+                samples[j] = system ? (short)((samples[j] + mono[i]) / 2) : mono[i];
+                samples[j+1] = system ? (short)((samples[j+1] + mono[i]) / 2) : mono[i];
+            }
         }
     }
 

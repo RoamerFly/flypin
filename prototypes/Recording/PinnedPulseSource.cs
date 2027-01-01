@@ -59,7 +59,9 @@ internal static class PinnedPulseSource
             context = pa_context_new(pa_mainloop_get_api(loop), "FlyPin");
             Require(context != 0 && pa_context_connect(context, 0, NoAutoSpawn, 0) >= 0);
             while (pa_context_get_state(context) != ContextReady) Dispatch();
-            var spec = new SampleSpec { Format = S16LE, Rate = 48000, Channels = 1 };
+            // Pulse's standard two-channel map preserves front-left/right
+            // and remixes a mono microphone to the centre on the server.
+            var spec = new SampleSpec { Format = S16LE, Rate = 48000, Channels = 2 };
             var attr = new BufferAttr { MaxLength = uint.MaxValue, TargetLength = uint.MaxValue,
                 Prebuffer = uint.MaxValue, Minimum = uint.MaxValue, Fragment = (uint)blockBytes };
             stream = pa_stream_new(context, "flypin-" + Guid.NewGuid().ToString("N"), spec, 0);

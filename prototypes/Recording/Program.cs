@@ -206,7 +206,7 @@ if ((desktop || window != null) && audio)
 if (restoring)
 {
     var profile = Path.Combine(args[0], "format.txt");
-    audio = File.Exists(profile) && File.ReadAllText(profile) == "ffv1-12-pcm48-mono";
+    audio = File.Exists(profile) && File.ReadAllText(profile) is ClipStore.Mono or ClipStore.Stereo;
 }
 ClipStore session;
 try { session = new ClipStore(args[0], audio, size); }
@@ -483,7 +483,7 @@ try
                     return 3;
                 }
                 Add("-thread_queue_size", "32", "-probesize", "32", "-f", "s16le",
-                    "-ar", "48000", "-ac", "1", "-i", windowsAudio.PathName);
+                    "-ar", "48000", "-ac", "2", "-i", windowsAudio.PathName);
                 nextInput++;
             }
 #endif
@@ -491,7 +491,7 @@ try
             {
                 macSound = new MacFrameAudio(macMic, monitor);
                 Add("-thread_queue_size", "32", "-probesize", "32", "-f", "s16le",
-                    "-ar", "48000", "-ac", "1", "-i", macSound.Input);
+                    "-ar", "48000", "-ac", "2", "-i", macSound.Input);
                 nextInput++;
             }
             // Pulse timestamps carry the output device's clock error. Correct
@@ -529,7 +529,7 @@ try
                     return 3;
                 }
                 Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
-                    "-ar", "48000", "-ac", "1", "-i", systemSound.Input);
+                    "-ar", "48000", "-ac", "2", "-i", systemSound.Input);
                 nextInput++;
             }
             if (mic && !windows && !mac)
@@ -550,7 +550,7 @@ try
                     }
                 }
                 Add("-thread_queue_size", "512", "-probesize", "32", "-f", "s16le",
-                    "-ar", "48000", "-ac", "1", "-i", microphone.Input);
+                    "-ar", "48000", "-ac", "2", "-i", microphone.Input);
                 nextInput++;
             }
 
@@ -608,7 +608,7 @@ try
                 Add("-filter_complex", "[1:a][2:a]amix=inputs=2:duration=shortest:normalize=1[mixed]",
                     "-map", "[mixed]", "-shortest");
             else if (monitor || mic) Add("-map", "1:a:0", "-shortest");
-            if (audio) Add("-ac", "1", "-c:a", "pcm_s16le");
+            if (audio) Add("-ac", store.ChannelCount, "-c:a", "pcm_s16le");
             else Add("-an");
             Add("-fps_mode", "passthrough", "-c:v", "ffv1", "-pix_fmt", "yuv420p",
                 "-cluster_time_limit", "250", "-flush_packets", "1", store.Begin());
@@ -620,7 +620,7 @@ try
                 foreach (var arg in displayBounds) source.ArgumentList.Add(arg);
                 foreach (int number in new[] { left, top, width, height, RecordingExport.Fps })
                     source.ArgumentList.Add(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                if (monitor) source.ArgumentList.Add("--monitor");
+                if (monitor) source.ArgumentList.Add("--monitor-stereo");
                 screen = Process.Start(source) ?? throw new IOException("Cannot start ScreenCaptureKit");
             }
             if (windows && info.ArgumentList.Contains("desktop"))
@@ -865,7 +865,7 @@ try
                     "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }
             };
             if (audio)
-                foreach (var arg in new[] { "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le" })
+                foreach (var arg in new[] { "-map", "0:a:0", "-ac", store.ChannelCount, "-ar", "48000", "-c:a", "pcm_s16le" })
                     info.ArgumentList.Add(arg);
             else info.ArgumentList.Add("-an");
             if (store.InterruptedLimit is int limit)

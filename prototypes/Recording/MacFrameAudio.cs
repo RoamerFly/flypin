@@ -23,13 +23,13 @@ internal sealed class MacFrameAudio : IDisposable
             if (offset >= 62400) return;
             var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(block.AsSpan());
             var values = beforeMix ? input : mixed;
-            for (int i = Math.Max(0, 19200 - offset); i < samples.Length && offset + i < 62400; i++)
+            for (int i = Math.Max(0, 19200 - offset); i < samples.Length / 2 && offset + i < 62400; i++)
             {
                 int index = (offset + i - 19200) / 960;
-                values[index] = Math.Max(values[index], Math.Abs((int)samples[i]));
+                values[index] = Math.Max(values[index], Math.Max(Math.Abs((int)samples[i*2]), Math.Abs((int)samples[i*2+1])));
             }
             if (beforeMix) return;
-            offset += samples.Length;
+            offset += samples.Length / 2;
             if (offset >= 62400)
                 Console.Error.WriteLine($"AUDIO_PEAKS {string.Join(',', input)} {string.Join(',', mixed)}");
         }
@@ -50,7 +50,7 @@ internal sealed class MacFrameAudio : IDisposable
     internal static async Task Forward(Stream source, Stream video, int frameBytes, MacFrameAudio? audio, CameraInput? camera)
     {
         var block = new byte[Math.Min(frameBytes, 131072)];
-        var pcm = new byte[48000 * 2 / RecordingExport.Fps];
+        var pcm = new byte[48000 * 4 / RecordingExport.Fps];
         NetworkStream? sound = null;
 #if FLYPIN_DIAGNOSTICS
         var peaks = audio != null && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&

@@ -95,7 +95,7 @@ def record(app, out, peer, pause):
         assert worker.wait(6) == 4 and (5 if pause else 11) <= elapsed <= 20, elapsed
         assert sp.run(["/bin/ps", "-p", str(pid), "-o", "pid="], stdout=sp.PIPE).returncode == 1
     messages = (out/"stall.log").read_text(errors="replace")
-    assert "ScreenCaptureKit system audio 48000 Hz mono" in messages
+    assert "ScreenCaptureKit system audio 48000 Hz stereo" in messages
     assert ("Mac pause transfer: TimeoutException" if pause else "Encoder stalled at frame ") in messages
     original = digest(source), source.stat().st_mtime_ns
     with session(cmd, out/"resume.log") as worker:
@@ -113,7 +113,7 @@ def record(app, out, peer, pause):
         worker.stdin.write("quit\n")
         worker.stdin.flush()
         assert worker.wait(5) == 0
-    assert "ScreenCaptureKit system audio 48000 Hz mono" in (out/"resume.log").read_text(errors="replace")
+    assert "ScreenCaptureKit system audio 48000 Hz stereo" in (out/"resume.log").read_text(errors="replace")
     assert original == (digest(source), source.stat().st_mtime_ns)
     return dict(delay=round(elapsed, 3), first=first, total=total, original=original)
 
@@ -138,7 +138,7 @@ def inspect(tool, out, result):
             expected = (0,0,255) if i < 12*blue else (0,255,0)
             peak = max(peak, *(abs(a-b) for a,b in zip(pixels[i:i+3],expected)))
         assert peak <= 14, (path.name, peak)
-        pcm = array("h",decode("-map","0:a:0","-f","s16le"))
+        pcm = array("h",decode("-map","0:a:0","-f","s16le"))[::2]
         cut = 4000*blue
         ranges = [(0,cut),(cut,4000*(blue+green))]
         def tone(offset):

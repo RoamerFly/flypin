@@ -614,6 +614,10 @@ jobs:
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           cc -std=gnu11 -O2 -DFLYPIN_TEST_SYNC ${{ contains(github.event.head_commit.message, '[clock-4k]') && '-DFLYPIN_TEST_4K' || '' }} tests/PickerChecks/wayland_cursor_source.c -o "$RUNNER_TEMP/clock-source" $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=weston
+          if [[ "${{ contains(github.event.head_commit.message, '[linux-stereo]') }}" == true ]]; then
+            xvfb-run -a -s '-screen 0 800x600x24 -dpi 96 -noreset -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/linux_stereo.py
+            exit 0
+          fi
           if [[ "${{ contains(github.event.head_commit.message, '[pip-linux]') }}" == true ]]; then
             xvfb-run -a -s '-screen 0 800x600x24 -dpi 96 -noreset -nolisten tcp' /usr/bin/python3 -IBu tests/PickerChecks/camera_aspect.py
             exit 0

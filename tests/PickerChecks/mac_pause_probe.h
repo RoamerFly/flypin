@@ -15,7 +15,7 @@ static void probeCut(const int16_t *pcm, size_t used, int stopping) {
     }
     if (used<4000) fprintf(trace," %s@%d+%zu",stopping?"tail":"underrun",offset+(int)used,4000-used);
     for (int i=0;i<4000;i++,offset++) {
-        if (abs((int)pcm[i])<400) {
+        if (abs((int)pcm[2*i])<400 && abs((int)pcm[2*i+1])<400) {
             quiet++;
             if (quiet==480) fprintf(trace," quiet@%d",offset+1-quiet);
         } else {

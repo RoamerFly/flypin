@@ -8,6 +8,11 @@ using System.Text.RegularExpressions;
 internal sealed class ClipStore : IDisposable
 {
     private readonly string root;
+    internal const string Mono = "ffv1-12-pcm48-mono";
+    internal const string Stereo = "ffv1-12-pcm48-stereo";
+    // A take keeps its original format through pauses, repair and export.
+    // Legacy sessions without a profile still normalize to mono.
+    internal string ChannelCount { get; }
     private bool audio;
     private readonly FileStream lease;
     private readonly List<(string Name, int Frames)> clips = new();
@@ -35,9 +40,10 @@ internal sealed class ClipStore : IDisposable
             // Offline recovery checks the actual streams before accepting a legacy profile.
             var profile = Path.Combine(root, "format.txt");
             if (!File.Exists(profile) && !Directory.EnumerateFiles(root, "*.mkv").Any())
-                File.WriteAllText(profile, audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent");
+                File.WriteAllText(profile, audio ? Stereo : "ffv1-12-silent");
             string format = File.Exists(profile) ? File.ReadAllText(profile) : "ffv1-12-silent";
-            if (format != (audio ? "ffv1-12-pcm48-mono" : "ffv1-12-silent"))
+            ChannelCount = format == Stereo ? "2" : "1";
+            if (audio ? format is not (Mono or Stereo) : format != "ffv1-12-silent")
                 throw new InvalidDataException("录音配置与原片段不一致，请按原模式恢复。");
             foreach (string file in Directory.GetFiles(root, "clip-*.mkv").Order(StringComparer.Ordinal))
             {
@@ -86,7 +92,7 @@ internal sealed class ClipStore : IDisposable
         bool hasProfile = File.Exists(Path.Combine(root, "format.txt"));
         foreach (string file in files)
         {
-            var actual = await RecoveryStreams.Read(file, requirePcm48Mono: hasProfile && audio);
+            var actual = await RecoveryStreams.Read(file, hasProfile && audio ? ChannelCount : null);
             // Odd desktop selections are padded on the right and bottom by the recorder.
             if ((expected != null && expected != actual) || (hasProfile && actual.HasAudio != audio) ||
                 (hasSize && (actual.Width != width + width % 2 || actual.Height != height + height % 2)))
@@ -153,7 +159,7 @@ internal sealed class ClipStore : IDisposable
                 ArgumentList = { "-nostdin", "-n", "-v", "error", "-xerror", "-f", "matroska",
                     "-i", source, "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
                     "-af", AlignAudio(frames),
-                    "-c:a", "pcm_s16le", candidate }
+                    "-c:a", "pcm_s16le", "-ac", ChannelCount, candidate }
             };
             using var sync = Process.Start(info) ?? throw new IOException("Cannot align audio");
             try
@@ -200,7 +206,7 @@ internal sealed class ClipStore : IDisposable
                 "-map", "0:v:0", "-c:v", "ffv1", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough" }
         };
         if (audio)
-            foreach (var option in new[] { "-map", "0:a:0", "-af", AlignAudio(frames), "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "1" })
+            foreach (var option in new[] { "-map", "0:a:0", "-af", AlignAudio(frames), "-c:a", "pcm_s16le", "-ar", "48000", "-ac", ChannelCount })
                 info.ArgumentList.Add(option);
         info.ArgumentList.Add(target);
         using var process = Process.Start(info) ?? throw new IOException("Cannot normalize clip");

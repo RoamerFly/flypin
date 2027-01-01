@@ -10,7 +10,9 @@ internal sealed class PulseInput : IAsyncDisposable
     private readonly string? filter;
     private readonly bool pinned;
     private string Channel => route == null ? "MIC" : "MONITOR";
-    private const int Bytes = 48000 * 2 / 50;
+    private const int BlockSamples = 48000 / 50;
+    private const int PairBytes = 2 * sizeof(short);
+    private const int Bytes = BlockSamples * PairBytes;
     private readonly Socket listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
     private readonly string path = Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR")!,
         Guid.NewGuid().ToString("N") + ".pcm");
@@ -28,11 +30,42 @@ internal sealed class PulseInput : IAsyncDisposable
     // The capture and mixer clocks are independent. Keep two spare 20 ms
     // blocks for delivery jitter, including after a device reconnect.
     private const int StartBlocks = 3;
-    private readonly PcmClock samples = new(7 * Bytes / 2);
+    // A PcmClock advances according to queue depth, not sample values.
+    // Feed both channels in lockstep so interpolation never crosses from
+    // left to right and neither channel can drift relative to the other.
+    private sealed class StereoQueue
+    {
+        private readonly PcmClock left = new(7 * BlockSamples), right = new(7 * BlockSamples);
+        private readonly short[] l = new short[BlockSamples], r = new short[BlockSamples];
+        internal int Count => left.Count;
+        internal void Reset() { left.Reset(); right.Reset(); }
+        internal void TrimStartup(int keep) { left.TrimStartup(keep); right.TrimStartup(keep); }
+        internal void Push(ReadOnlySpan<short> input)
+        {
+            for (int i = 0; i < BlockSamples; i++)
+            {
+                l[i] = input[2*i];
+                r[i] = input[2*i+1];
+            }
+            left.Push(l);
+            right.Push(r);
+        }
+        internal void Read(Span<short> output)
+        {
+            left.Read(l, false);
+            right.Read(r, false);
+            for (int i = 0; i < BlockSamples; i++)
+            {
+                output[2*i] = l[i];
+                output[2*i+1] = r[i];
+            }
+        }
+    }
+    private readonly StereoQueue samples = new();
     private bool muted, playing;
     private int underruns;
     private readonly byte[]? prefix;
-    private const int FrameBytes = 48000 * 2 / RecordingExport.Fps;
+    private const int FrameBytes = 48000 * PairBytes / RecordingExport.Fps;
     private readonly byte[] tail = new byte[FrameBytes];
     private long submitted;
 
@@ -42,7 +75,7 @@ internal sealed class PulseInput : IAsyncDisposable
     {
         long excess = submitted - (long)frames * FrameBytes;
         if (excess < 0 || excess >= FrameBytes)
-            Console.Error.WriteLine($"{Channel}_CUT_SAMPLE_OFFSET {excess / 2}");
+            Console.Error.WriteLine($"{Channel}_CUT_SAMPLE_OFFSET {excess / PairBytes}");
         return excess is > 0 and < FrameBytes ? tail[..(int)excess] : [];
     }
 
@@ -79,10 +112,10 @@ internal sealed class PulseInput : IAsyncDisposable
     {
         lock (samples)
         {
-            if (!muted && samples.Count >= (playing ? 1 : StartBlocks) * Bytes / 2)
+            if (!muted && samples.Count >= (playing ? 1 : StartBlocks) * BlockSamples)
             {
                 playing = true;
-                samples.Read(MemoryMarshal.Cast<byte, short>(output.AsSpan()), false);
+                samples.Read(MemoryMarshal.Cast<byte, short>(output.AsSpan()));
                 return;
             }
             if (playing) underruns++;
@@ -119,7 +152,7 @@ internal sealed class PulseInput : IAsyncDisposable
                 if (ready.Task.IsCompleted) return;
                 lock (samples)
                 {
-                    if (!muted && samples.Count < StartBlocks * Bytes / 2) return;
+                    if (!muted && samples.Count < StartBlocks * BlockSamples) return;
                     if (ready.TrySetResult()) Console.Error.WriteLine(Channel + "_CONNECTED");
                 }
             },token);
@@ -154,14 +187,14 @@ internal sealed class PulseInput : IAsyncDisposable
             {
                 UseShellExecute = false, RedirectStandardOutput = true,
                 ArgumentList = { "-nostdin", "-v", "error", "-probesize", "32", "-f", "pulse",
-                    "-channels", "1", "-stream_name", route.Stream, "-fragment_size", "3840",
-                    "-i", name + ".monitor", "-af", filter!, "-ar", "48000", "-ac", "1",
+                    "-channels", "2", "-stream_name", route.Stream, "-fragment_size", "7680",
+                    "-i", name + ".monitor", "-af", filter!, "-ar", "48000", "-ac", "2",
                     "-f", "s16le", "pipe:1" }
             } : new ProcessStartInfo(RecordingHost.AudioToolPath("pacat") ?? throw new IOException("找不到 pacat。"))
             {
                 UseShellExecute = false, RedirectStandardOutput = true,
                 ArgumentList = { "--record", "--raw", "--device=" + name,
-                    "--property=node.dont-reconnect=true", "--channels=1", "--format=s16le",
+                    "--property=node.dont-reconnect=true", "--channels=2", "--format=s16le",
                     "--rate=48000", "--latency-msec=20" }
             };
             using var source = RecorderProcess.Start(info);
@@ -184,7 +217,7 @@ internal sealed class PulseInput : IAsyncDisposable
                     Enqueue(block);
                     if (prefix != null && !ready.Task.IsCompleted)
                         lock (samples)
-                            if (muted || samples.Count >= StartBlocks * Bytes / 2) ready.TrySetResult();
+                            if (muted || samples.Count >= StartBlocks * BlockSamples) ready.TrySetResult();
                 }
             }
             catch (Exception e) when (e is IOException or TimeoutException)
@@ -227,7 +260,7 @@ internal sealed class PulseInput : IAsyncDisposable
         lock (samples)
         {
             if (!pinned && prefix == null) samples.Reset();
-            else samples.TrimStartup(StartBlocks * Bytes / 2);
+            else samples.TrimStartup(StartBlocks * BlockSamples);
         }
         if (prefix is { Length: > 0 })
         {

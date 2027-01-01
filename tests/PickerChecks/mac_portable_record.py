@@ -179,7 +179,7 @@ def run(work, home, binary, env, report):
         editor = window("editor",680,541)
         ok("stop")
         counts = [int(p.stem.split("-")[-1]) for p in sorted(session.glob("clip-*.mkv"))]
-        report["sckAudioStarts"] = (work/"app.log").read_bytes().count(b"ScreenCaptureKit system audio 48000 Hz mono")
+        report["sckAudioStarts"] = (work/"app.log").read_bytes().count(b"ScreenCaptureKit system audio 48000 Hz stereo")
         require(report["sckAudioStarts"]>=2,"Expected ScreenCaptureKit audio on both segments")
         report["clips"] = counts
         require(len(counts)==2 and min(counts)>=18,f"Unexpected clips {counts}")

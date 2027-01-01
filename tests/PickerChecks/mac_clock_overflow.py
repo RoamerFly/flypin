@@ -24,9 +24,9 @@ def check_media(tool,path,n):
         target=20+i*14
         assert min(frame)>=target-3 and max(frame)<=target+3,(path,i,min(frame),max(frame))
     pcm=array("h",decode("a:0",["-f","s16le"]))
-    assert len(pcm)==4000*n,(path,len(pcm),n)
+    assert len(pcm)==8000*n,(path,len(pcm),n)
     for i in range(n):
-        block=pcm[i*4000:(i+1)*4000]
+        block=pcm[i*8000:(i+1)*8000]
         assert min(block)==max(block)==1000+i,(path,i,min(block),max(block))
 
 

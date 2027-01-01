@@ -52,7 +52,7 @@ def analyze(tool,source,out,count,parts,cut=None):
         if all(b>190 and max(r,g)<80 for r,g,b in colors): green.append(False)
         elif all(g>190 and max(r,b)<80 for r,g,b in colors): green.append(True)
         else: raise AssertionError((source,"unexpected color or paused frame",i,colors))
-    pcm=array("h",decode("-map","0:a:0","-f","s16le"))
+    pcm=array("h",decode("-map","0:a:0","-f","s16le"))[::2]
     exported=source.suffix==".mp4"
     assert abs(len(pcm)-4000*count)<=(1024 if exported else 0),("sample count",source,count,len(pcm))
     # Confirm the on-disk clock, including the edit list. MKV timestamps are
@@ -64,7 +64,7 @@ def analyze(tool,source,out,count,parts,cut=None):
     for row in crc.splitlines():
         if row.startswith(b"#"): continue
         track,_,pts,duration,size=map(int,row.split(b",")[:5])
-        step=4000 if track==0 else size//2
+        step=4000 if track==0 else size//4
         tolerance=0 if exported else 48
         assert abs(pts-ticks[track])<=tolerance and abs(duration-step)<=tolerance and duration>0,(
             "PTS/duration",source.name,row,ticks,step)
@@ -80,7 +80,7 @@ def analyze(tool,source,out,count,parts,cut=None):
     if STALL and not exported:
         number=int(source.stem.split("-")[1])
         trace=out.parents[2]/"checks"/("mix-sck.log."+("one","two")[number])
-        raw=array("h",trace.read_bytes())
+        raw=array("h",trace.read_bytes())[::2]
         (trim,)=json.loads((out/"pressure.json").read_text())[number]["initialTrim"]
         assert 0<=trim and trim+len(pcm)<=len(raw),(trim,len(raw),len(pcm))
         values=[level(raw[trim+i:trim+i+WINDOW],*BASIS[0]) for i in range(0,len(pcm)-WINDOW+1,WINDOW)]

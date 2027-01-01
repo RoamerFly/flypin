@@ -12,9 +12,9 @@ static void pair(FrameSource *frames, int index) {
     if (![frames reservePair]) _exit(41);
     NSMutableData *image = [NSMutableData dataWithLength:320*160*4];
     memset(image.mutableBytes, 20+index*14, image.length);
-    frames.pcm = [NSMutableData dataWithLength:SamplesPerFrame*sizeof(int16_t)];
+    frames.pcm = [NSMutableData dataWithLength:SamplesPerFrame*StereoBytes];
     int16_t *sound = frames.pcm.mutableBytes;
-    for (int i=0; i<SamplesPerFrame; i++) sound[i] = 1000+index;
+    for (int i=0; i<2*SamplesPerFrame; i++) sound[i] = 1000+index;
     [frames.pending addObject:image];
     [frames.centers addObject:@((long long)index*SamplesPerFrame)];
     [frames drain:NO];
@@ -22,7 +22,7 @@ static void pair(FrameSource *frames, int index) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc!=13 || strcmp(argv[12],"--monitor") || !getenv("FLYPIN_TEST_OVERFLOW")) return 2;
+        if (argc!=13 || strcmp(argv[12],"--monitor-stereo") || !getenv("FLYPIN_TEST_OVERFLOW")) return 2;
         BOOL stuck = !strcmp(getenv("FLYPIN_TEST_OVERFLOW"),"watchdog");
         FrameSource *frames = [FrameSource new];
         frames.pending = [NSMutableArray array];
