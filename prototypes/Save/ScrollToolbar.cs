@@ -37,11 +37,16 @@ internal static class ScrollToolbar
     // automatic scroll and ten 36px commands with 2px margins on each side.
     private const int CaptureWidth = 8 + 17 + 98 + (96+4) + (67+4) + 10*(36+4);
 
+    // LongCaptureLayout operates in desktop coordinates. Windows and X11
+    // already give physical pixels. Mac uses points with desktop scale 1.
+    // The portal has no absolute placement and docks its preview separately.
+    internal const int CaptureGap = 10;
+
     internal static PixelRect CapturePlacement(PixelRect work, PixelRect target, double scale,
         int stripWidth, int stripHeight)
     {
         int w = (int)Math.Ceiling(stripWidth*scale), h = (int)Math.Ceiling(stripHeight*scale);
-        int gap = (int)Math.Ceiling(10*scale);
+        const int gap = CaptureGap;
         PixelRect Fit(int x,int y) => new(
             Math.Clamp(x,work.X,Math.Max(work.X,work.Right-w)),
             Math.Clamp(y,work.Y,Math.Max(work.Y,work.Bottom-h)),w,h);

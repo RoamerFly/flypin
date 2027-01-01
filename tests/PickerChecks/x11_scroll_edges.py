@@ -38,6 +38,11 @@ def check_edges(mode,out,tray):
         "edge-left":((1024,109,240,658),(1274,109,694,44)),
         "edge-right":((1807,109,240,658),(1103,109,694,44)),
     }[mode]
+    scaled=os.getenv("FLYPIN_X11_GAP")=="1"
+    if scaled:
+        assert mode=="edge-bottom"
+        os.environ["AVALONIA_SCREEN_SCALE_FACTORS"]="1.25;1.25"
+        initial=(1024,527-55-10,868,55)
     x,y,w,h=target
     source=Image.frombytes("RGB",(w,h+64),random.Random(604).randbytes(w*(h+64)*3))
     bus,icons=tray()
@@ -98,7 +103,7 @@ def check_edges(mode,out,tray):
         bar=tuple(map(int,fields[6:10]))
         preview=tuple(map(int,fields[10:14]))
         a,b,c,d=bar
-        assert a>=1024 and b>=108 and a+c<=2048 and b+d<=768 and (c,d)==(694,44),(label,bar)
+        assert a>=1024 and b>=108 and a+c<=2048 and b+d<=768 and (c,d)==initial[2:],(label,bar)
         assert outside(bar) and outside(preview) and min(preview[2:])>0,(label,target,bar,preview)
         assert 0<=preview[0]<=2048-preview[2] and 0<=preview[1]<=768-preview[3],preview
         return bar,tuple(map(int,fields[2:4])),tuple(map(int,fields[4:6]))

@@ -158,7 +158,8 @@ public partial class SaveWindow
                 }
                 else if (recall)
                 {
-                    Check(area.Contains(initial) && !initial.Intersects(target) && guard.Visible(),
+                    int gap = id=="recall-bottom" ? target.Y-initial.Bottom : initial.Y-target.Bottom;
+                    Check(gap==10 && area.Contains(initial) && !initial.Intersects(target) && guard.Visible(),
                         $"F06-04 {id} initial toolbar {initial} outside {target}");
                     bar.Position=new PixelPoint(initial.X,center.Y-Dip(22));
                     await Wait(()=>area.Contains(BoundsOf(bar)) && BoundsOf(bar).Contains(center) &&
@@ -206,7 +207,7 @@ public partial class SaveWindow
                         Click(preview);
                         await Wait(()=>preview.IsEnabled && Preview()!=null,"manual corner preview");
                         var bounds=BoundsOf(Preview()!);
-                        Check(Accent(preview) && bounds.Y==area.Y+Dip(10) && Math.Abs(bounds.Right-area.Right+Dip(10))<=1 &&
+                        Check(Accent(preview) && bounds.Y==area.Y+10 && Math.Abs(bounds.Right-area.Right+10)<=1 &&
                             !initial.Intersects(bounds),"F06-04 explicit preview falls back to upper right "+bounds);
                     }
                     else

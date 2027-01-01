@@ -14,7 +14,7 @@ public partial class SaveWindow
             throw new IOException("Expected a detached desktop");
 
         // Negative-origin secondary work area. At 125% the 694 DIP strip
-        // occupies 868 pixels and the ten DIP gap rounds out to thirteen.
+        // occupies 868 pixels. The 1.0.1 gap stays ten desktop pixels.
         var work = new PixelRect(-2048,-180,1920,1080);
         void Edge(string edge,PixelRect target,PixelPoint expected)
         {
@@ -24,14 +24,14 @@ public partial class SaveWindow
                 ScrollToolbar.CapturePlacement(work,target,1.25,row.Width,row.Height) == box,
                 $"F06-04 {edge} negative monitor 125% initial and recall {row.Position}, expected {expected}");
         }
-        Edge("top",new(-1740,-180,710,260),new(-1898,93));
-        Edge("bottom",new(-1830,600,1020,300),new(-1678,532));
-        Edge("left",new(-2048,-180,640,1080),new(-1395,-180));
-        Edge("right",new(-768,-180,640,1080),new(-1649,-180));
+        Edge("top",new(-1740,-180,710,260),new(-1898,90));
+        Edge("bottom",new(-1830,600,1020,300),new(-1678,535));
+        Edge("left",new(-2048,-180,640,1080),new(-1398,-180));
+        Edge("right",new(-768,-180,640,1080),new(-1646,-180));
 
         var crop = new PixelRect(-1300,-40,490,360);
         var manual = ScrollToolbar.CaptureLayout(work,crop,1.5,false,true);
-        Check(manual == (768,60,new PixelPoint(-1962,335),true) &&
+        Check(manual == (768,60,new PixelPoint(-1962,330),true) &&
             !crop.Intersects(new PixelRect(manual.Position,new PixelSize(1152,90))),
             $"F06-04 150% frame-scale mismatch places the full manual strip {manual}");
         Check(ScrollToolbar.CaptureLayout(work,null,1.5,false,false) == (768,60,work.Position,true) &&

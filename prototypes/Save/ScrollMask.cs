@@ -22,7 +22,7 @@ public partial class SaveWindow
             output.Match(Screens.All.Select(s => (s.Bounds,s.Scaling))) is { } screen &&
             screen.Area==output.Logical && screen.Area.Size==size)
             return screen.Area;
-        throw new IOException("无法核实共享屏的位置、尺寸或缩放，请选择 100% 缩放的显示器。");
+        throw new IOException("无法核实所共享显示器的位置、尺寸或缩放，请选择 100% 缩放的显示器。");
     }
 }
 

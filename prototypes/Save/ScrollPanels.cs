@@ -185,7 +185,7 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             return true;
         }
         if (target is not { } box) return false;
-        int gap = (int)Math.Ceiling(10*scale);
+        const int gap = ScrollToolbar.CaptureGap;
         int w = size.Width, h = size.Height;
         bool Show(PixelRect bounds,bool allowOverlap,double dpi)
         {
@@ -269,7 +269,8 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
             int pad = (int)Math.Ceiling(4*scale);
             int maxW = (int)((session.Horizontal ? 336 : 196)*scale);
             int maxH = session.Horizontal ? (int)(172*scale)
-                : Math.Max((int)(120*scale),box.Bottom-work.Y-(int)Math.Ceiling(10*scale));
+                : Math.Max((int)(120*scale),box.Bottom-work.Y-
+                    (anchored == null ? ScrollToolbar.CaptureGap : (int)Math.Ceiling(10*scale)));
             if (anchored != null)
             {
                 // An attached preview must leave room for its own controls.

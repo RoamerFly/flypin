@@ -2053,7 +2053,7 @@ jobs:
           path: artifacts/parity/dual/
           retention-days: 7
   x11-pointer:
-    if: contains(github.event.head_commit.message, '[x11-pointer]') || contains(github.event.head_commit.message, '[x11-overlap]')
+    if: contains(github.event.head_commit.message, '[x11-pointer]') || contains(github.event.head_commit.message, '[x11-overlap]') || contains(github.event.head_commit.message, '[x11-gap]')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2073,6 +2073,12 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: /usr/bin/python3 -Bu tests/PickerChecks/x11_scroll_pointer.py "$PWD/artifacts/x11-pointer/bin/FlyPin.Save/release" edge-top edge-bottom edge-left edge-right
+      - name: Check physical gap on the 125% X11 secondary and copy the stitched image
+        if: contains(github.event.head_commit.message, '[x11-gap]')
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FLYPIN_X11_GAP: '1'
+        run: /usr/bin/python3 -Bu tests/PickerChecks/x11_scroll_pointer.py "$PWD/artifacts/x11-pointer/bin/FlyPin.Save/release" edge-bottom
       - name: Recover the overlapping toolbar during capture and verify stitched pixels
         if: contains(github.event.head_commit.message, '[x11-overlap]')
         env:

@@ -230,7 +230,7 @@ public partial class SaveWindow
                 var dimensions=controls.OfType<TextBlock>().Single(c=>c.Name=="dimensions");
                 var auto=controls.OfType<CheckBox>().Single(c=>c.Name=="auto");
                 var actual=portal ? target : CastMonitor.Map(display,pixels,target) ?? throw new IOException("Invalid target");
-                var expectedY=actual.Bottom+(int)Math.Ceiling(10*MacPointer.DesktopScale(monitor.Scaling));
+                var expectedY=actual.Bottom+10;
                 bool placement=portal ? !auto.IsEnabled && controls.OfType<Button>().Any(b=>b.Content as string=="下一帧" &&
                     b.IsEffectivelyVisible && b.IsEffectivelyEnabled) && bar.ClientSize.Width<=display.Width :
                     work.Contains(bar.Position) && bar.Position.Y==expectedY;
