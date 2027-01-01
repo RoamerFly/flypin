@@ -143,7 +143,8 @@ public partial class SaveWindow
         string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         bool linux=OperatingSystem.IsLinux();
         if (linux) LinuxFieldInput.RequireSeat();
-        var rid=linux?"x11":ProfileTestDesktop.RequireProfileDesktop();
+        var rid=linux?(DesktopCapture.UsesPortal?Path.Combine("gnome-order",Env("FLYPIN_MAC_FIELDS")!):"x11")
+            :ProfileTestDesktop.RequireProfileDesktop();
         var route=Env("FLYPIN_MAC_FIELDS");
         var workspace=Env("GITHUB_WORKSPACE")!;
         if ((!linux && (!OperatingSystem.IsMacOS() || rid!=Env("RID") || Env("FLYPIN_VERIFY_TIS")!="external" ||

@@ -6,6 +6,7 @@ import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const keys = new Map([
+    ['left-click', []], ['right-click', []],
     ['ctrl+v', [Clutter.KEY_Control_L, Clutter.KEY_v]],
     ['ctrl+s', [Clutter.KEY_Control_L, Clutter.KEY_s]],
     ['space', [Clutter.KEY_space]], ['Escape', [Clutter.KEY_Escape]],
@@ -32,18 +33,24 @@ export default class ImeObserver extends Extension {
         const manager = Keyboard.getInputSourceManager();
         const seat = global.backend?.get_default_seat?.() ?? global.backend?.get_clutter_backend?.()?.get_default_seat?.()
             ?? Clutter.get_default_backend().get_default_seat();
+        const pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+        let button = 0;
         const keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         const sent = new Set();
         let ready = false, current = null, target = null, index = 0;
         let pressed = [], activated = 0, stable = 0;
         this.release = () => {
             let now = GLib.get_monotonic_time();
+            if (button) {
+                pointer.notify_button(now++, button, Clutter.ButtonState.RELEASED);
+                button = 0;
+            }
             while (pressed.length) keyboard.notify_keyval(now++, pressed.pop(), Clutter.KeyState.RELEASED);
         };
         const tick = () => {
             // Return may have closed the dialog between key down and key up.
             // Always release even when the next window belongs to another PID.
-            if (pressed.length) {
+            if (pressed.length || button) {
                 this.release();
                 if (++index === current.keys.length) {
                     record('done ' + current.seq + ' count=' + index);
@@ -100,7 +107,24 @@ export default class ImeObserver extends Extension {
             if (focus !== target || focus.get_pid() !== current.pid || !focus.showing_on_its_workspace())
                 throw new Error('Lost focus during request ' + current.seq + ' index=' + index);
             let now = GLib.get_monotonic_time();
-            for (const key of keys.get(current.keys[index])) {
+            const action = current.keys[index];
+            if (action.endsWith('-click')) {
+                const r = focus.get_buffer_rect();
+                if (!current.moved) {
+                    const x = r.x + current.x, y = r.y + current.y;
+                    record('buffer=' + [r.x,r.y,r.width,r.height] + ' client=' +
+                        [current.width,current.height] + ' at=' + [x,y]);
+                    if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
+                        x<r.x || y<r.y || x>=r.x+r.width || y>=r.y+r.height) throw new Error('outside field window');
+                    pointer.notify_absolute_motion(now,x,y);
+                    current.moved = true;
+                    return;
+                }
+                button = action==='right-click'?3:1;
+                pointer.notify_button(now,button,Clutter.ButtonState.PRESSED);
+                return;
+            }
+            for (const key of keys.get(action)) {
                 keyboard.notify_keyval(now++, key, Clutter.KeyState.PRESSED);
                 pressed.push(key);
             }

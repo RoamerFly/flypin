@@ -1,6 +1,8 @@
 #if CLASSIC_NATIVE
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
+using System.Text.Json;
 using System.Diagnostics;
 
 namespace FlyPin.Desktop;
@@ -9,6 +11,14 @@ internal static class LinuxFieldInput
 {
     internal static void RequireSeat()
     {
+        if (DesktopCapture.UsesPortal)
+        {
+            if (Env("GITHUB_ACTIONS")!="true" || Env("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                Env("FLYPIN_GNOME_PIN_CASE")!="ime" || Env("WAYLAND_DISPLAY")!="flypin-check" ||
+                !string.IsNullOrEmpty(Env("DISPLAY")) || Env("FLYPIN_ORDER_ROOT")!=ClassicDesktopCheck.Root)
+                throw new IOException("Private GNOME session required");
+            return;
+        }
         SaveWindow.RequirePinXvfb();
         string? Env(string key)=>Environment.GetEnvironmentVariable(key);
         var home=Env("HOME")!;
@@ -30,6 +40,24 @@ internal static class LinuxFieldInput
         return (await p.StandardOutput.ReadToEndAsync(token)).Trim();
     }
 
+    private static int requestNumber;
+    private static async Task Send(Window host,Control field,string[] keys,CancellationToken token,
+                                   int x=0,int y=0)
+    {
+        if (!host.IsActive || !field.IsEffectivelyVisible || TopLevel.GetTopLevel(field)!=host)
+            throw new IOException("Lost Wayland field window");
+        var root=ClassicDesktopCheck.Root;
+        var request=Path.Combine(root,"ime-request");
+        var done=Path.Combine(root,"ime-done");
+        int seq=++requestNumber;
+        File.WriteAllBytes(request+".new",JsonSerializer.SerializeToUtf8Bytes(new {
+            seq,pid=Environment.ProcessId,keys,x,y,width=host.ClientSize.Width,height=host.ClientSize.Height
+        }));
+        File.Move(request+".new",request,true);
+        await InkUndoCase.Until(()=>File.Exists(done) && File.ReadAllText(done)==seq.ToString(),
+            "GNOME field input "+seq,token);
+    }
+
     private static string Xid(Window host)
     {
         var handle=host.TryGetPlatformHandle();
@@ -41,6 +69,11 @@ internal static class LinuxFieldInput
     internal static async Task Focus(Window host,CancellationToken token)
     {
         host.UpdateLayout();
+        if (DesktopCapture.UsesPortal)
+        {
+            if (!host.IsActive) host.Activate();
+            return;
+        }
         await Run(token,"xdotool","windowfocus",Xid(host));
     }
 
@@ -53,12 +86,25 @@ internal static class LinuxFieldInput
 
     internal static async Task Click(Window host,Control field,PixelPoint at,bool right,CancellationToken token)
     {
+        if (DesktopCapture.UsesPortal)
+        {
+            var pos=field.TranslatePoint(new Point(Math.Min(13,field.Bounds.Width/2),Math.Min(14,field.Bounds.Height/2)),host)
+                ?? throw new IOException("Unmapped Wayland field");
+            await Send(host,field,[right?"right-click":"left-click"],token,(int)pos.X,(int)pos.Y);
+            return;
+        }
         await Guard(host,field,token);
         await Run(token,"xdotool","mousemove",at.X.ToString(),at.Y.ToString(),"sleep","0.11","click",right?"3":"1");
     }
 
     internal static async Task Keys(Window host,TextBox field,bool enter,CancellationToken token)
     {
+        if (DesktopCapture.UsesPortal)
+        {
+            if (!field.IsFocused) throw new IOException("Lost Wayland field focus");
+            await Send(host,field,enter?["Return"]:["n","i","h","a","o"],token);
+            return;
+        }
         if (!enter)
         {
             await Task.Delay(440,token);

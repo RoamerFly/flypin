@@ -18,8 +18,12 @@ nudge = case in ("nudge","grip","second","select")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/case
+field=env.get("GNOME_FIELD","")
+if field:
+    assert field in ("note","save","draft","result") and case=="ime"
+    result=result/field
 result.mkdir(parents=True)
-root = result / "pin"
+root = result / ("fields-linux-"+field if field else "pin")
 runner = workspace / "artifacts/checks/bin/FlyPin.Save/release/FlyPin.Save.dll"
 assert runner.is_file()
 
@@ -155,6 +159,9 @@ per-window=false
             client.pop("FLYPIN_GNOME_ORDER",None)
             client.pop("FLYPIN_PIN_FOCUS",None)
             client.update(FLYPIN_CHECK_INCREMENT="ink-controls",FLYPIN_INK_CONTROLS="wayland-ime")
+        if field:
+            client.pop("FLYPIN_INK_CONTROLS")
+            client.update(FLYPIN_CHECK_INCREMENT="mac-fields",FLYPIN_MAC_FIELDS=field)
         client.pop("DISPLAY")
         if nudge:
             with sp.Popen(["dotnet",runner,root],env=client,stdout=sp.PIPE,stderr=sp.STDOUT) as child:
@@ -192,13 +199,13 @@ per-window=false
         if nudge:
             passed=("GNOME secondary display" if case in ("second","select") else "GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
         if case=="ime":
-            passed="Wayland multiline edit applied once" in checks
+            passed=("F10-26" if field else "Wayland multiline edit applied once") in checks
             if (root/"error.txt").exists():
                 print("::error title=GNOME IME::"+(root/"error.txt").read_text()[:860].replace("\n"," / "))
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")
-        print(("::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
+        print((f"::notice title=GNOME F10-26 {field}::" if field else "::notice title=GNOME F02-09::" if case=="ime" else "::notice title=GNOME F04-28::" if batch else "::notice title=GNOME F04-01::" if case in ("second","select") else "::notice title=GNOME F04-07::" if nudge else "::notice title=GNOME F04-05::")+
               " / ".join(checks.splitlines()))
     finally:
         if shell.poll() is None:
