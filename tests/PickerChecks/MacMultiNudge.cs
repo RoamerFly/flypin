@@ -113,11 +113,17 @@ public partial class SaveWindow
                 samples.Add($"{label}({x},{y}){hex}");
                 colors.Add(hex);
             }
+            var released=new List<string>();
+            host.AddHandler(Avalonia.Input.InputElement.KeyUpEvent,(_,e)=>released.Add(e.Key.ToString()),
+                Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
             int x=356,y=650;
+            await Wait(()=>p.RetinaSample().Point==new PixelPoint(origin.X+x,origin.Y+y),"start point");
             Check("start",x,y,false,start);
             foreach (var (name,key,dx,dy) in new[]{("W",13,0,-1),("A",0,-1,0),("S",1,0,1),("D",2,1,0)})
             {
                 await MacMulti.Key(host,(ushort)key);
+                await Wait(()=>released.Contains(name),"missing key release "+name);
+                Console.WriteLine($"MULTI released {name} sample={p.RetinaSample()}");
                 x+=dx;
                 y+=dy;
                 Check(name,x,y,true,start);
@@ -125,6 +131,7 @@ public partial class SaveWindow
             if (colors.Count!=4) throw new IOException("Source neighbours not distinct "+string.Join(" ",samples));
             var end = new PixelPoint(start.X+11,start.Y+7);
             await MacMulti.Mouse(5,end.X,end.Y);
+            await Wait(()=>!p.RetinaSample().Local,"real pointer did not resume");
             Check("physical",378,664,false,end);
             await MacMulti.Key(host,53);
             await capture.WaitAsync(token);
