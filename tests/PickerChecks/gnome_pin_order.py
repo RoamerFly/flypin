@@ -1,4 +1,4 @@
-"""Observe the pin adapter inside an isolated GNOME 46 nested session."""
+"""Observe the pin adapter inside an isolated GNOME session."""
 from pathlib import Path
 from contextlib import nullcontext
 import os
@@ -207,7 +207,7 @@ with (nullcontext(env["HOME"]) if real else tempfile.TemporaryDirectory(dir=env[
     shutil.copytree(workspace/"prototypes/Save/wayland"/uuid, extensions/uuid)
     observe = extensions / "observe@flypin"
     observe.mkdir()
-    (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46"]}')
+    (observe/"metadata.json").write_text('{"uuid":"observe@flypin","name":"Order check","description":"Private overlap fixture","shell-version":["46","50"]}')
     script = "gnome_pin_batch_observer.js" if batch else "gnome_pin_observer.js"
     if nudge:
         script = "gnome_pin_select.js" if case=="select" else "gnome_pin_nudge_observer.js"
@@ -248,8 +248,10 @@ per-window=false
         isolated.pop("DISPLAY")
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
-        if real and not no_file: mode.append("--force-animations")
-        shell=sp.Popen(["gnome-shell",*mode,"--wayland","--no-x11","--wayland-display=flypin-check"],
+        options=sp.check_output(["gnome-shell","--help-all"],env=isolated,text=True,timeout=4)
+        mode.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
+        if real and env.get("FLYPIN_GNOME_SLOW_CLOSE")=="1": mode.append("--force-animations")
+        shell=sp.Popen(["gnome-shell",*mode,"--wayland-display=flypin-check"],
                        env=isolated,stdout=log,stderr=sp.STDOUT)
     try:
         for _ in range(240):
