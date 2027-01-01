@@ -3000,6 +3000,7 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include: >-
           ${{ fromJSON(
+            contains(github.event.head_commit.message, '[device-rescan]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"device-choice"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"device-choice"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[retake-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[mic-arm15]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[compact-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-missing-mic"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-missing-mic"}]' ||
@@ -3028,6 +3029,9 @@ jobs:
       - name: Limit option checks to small regions and camera recovery hints
         if: contains(github.event.head_commit.message, '[small-pip]')
         run: echo "FLYPIN_DEVICE_CASES=08-width,08-height,08-min,08-warning" >> "$GITHUB_ENV"
+      - name: Check only a failed rescan after removal
+        if: contains(github.event.head_commit.message, '[device-rescan]')
+        run: echo "FLYPIN_DEVICE_CHOICE=removed-scan-failed" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
         with:
           persist-credentials: false

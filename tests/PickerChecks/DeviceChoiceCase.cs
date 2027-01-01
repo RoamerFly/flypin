@@ -26,7 +26,7 @@ public partial class SaveWindow
         string[] all=OperatingSystem.IsWindows() ? ["menu","reload","pending","missing","repaired"]
             : ["menu","reload","pending","missing"];
         var list=Environment.GetEnvironmentVariable("FLYPIN_DEVICE_CHOICE")?.Split(',') ?? all;
-        if (list.Except(all).Any(s=>s is not ("linux-scan-failed" or "linux-audio-offline") &&
+        if (list.Except(all).Any(s=>s is not ("removed-scan-failed" or "linux-scan-failed" or "linux-audio-offline") &&
             (s is not ("scan-failed" or "compact-repaired") || !OperatingSystem.IsWindows())) || list.Distinct().Count()!=list.Length)
             throw new ArgumentException("Unknown or duplicate device-choice case");
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(13));
@@ -134,6 +134,52 @@ public partial class SaveWindow
                 }
                 switch (route)
                 {
+                    case "removed-scan-failed":
+                    {
+                        speaker.IsChecked=mic.IsChecked=true;
+                        input.SelectedIndex=2;
+                        if (!shared) output.SelectedIndex=2;
+                        await LoadVideo();
+                        corner.SelectedIndex=2;
+                        devices=devices.Where(d=>d.Id is "mic-a" or "out-a").ToArray();
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && corner.IsEnabled && options.Camera=="cam-b" &&
+                            notice.Text!.Contains(shared ? "麦克风已断开" : "系统声音设备已断开"),
+                            "F09-07 removal blocks recording despite same-name alternatives");
+
+                        audioFailed=true;
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && notice.Text==audioRetry && options.Camera=="cam-b",
+                            "F09-07 failed rescan still blocks missing audio alone");
+                        cameras.Remove("cam-b");
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && notice.Text!.Contains(audioRetry) && notice.Text.Contains("摄像头已断开") &&
+                            !notice.Text.Contains("系统声音设备已断开") && !notice.Text.Contains("麦克风已断开"),
+                            "F09-07 unknown audio state does not mask a confirmed camera removal");
+                        videoFailed=true;
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && options.Camera==null && !corner.IsEnabled && options.Corner==2 &&
+                            notice.Text!.Contains(audioRetry) && notice.Text.Contains(videoRetry) && !notice.Text.Contains("已断开"),
+                            "F09-07/08 failed scans leave missing IDs blocked without stale disconnection claims");
+
+                        devices=[new("mic-b","A input",false),new("mic-a","B input",false),
+                            new("out-b","A output",true),new("out-a","B output",true)];
+                        audioFailed=false;
+                        Click("refreshDevices");
+                        Check(!start.IsEnabled && input.SelectedIndex==1 && (shared || output.SelectedIndex==1) &&
+                            options.Camera==null && notice.Text==videoRetry,
+                            "F09-08 missing camera alone still blocks after failed rescan");
+                        cameras=new() { ["cam-b"]="恢复相机", ["cam-a"]="视频设备" };
+                        videoFailed=false;
+                        Click("refreshDevices");
+                        Check(start.IsEnabled && options.Camera=="cam-b" && camera.SelectedIndex==1 &&
+                            corner.IsEnabled && options.Corner==2 && !notice.Text!.Contains("读取失败") &&
+                            !notice.Text.Contains("已断开"),"F09-08 successful refresh restores ID and corner");
+                        Click("start");
+                        Check(await modal.WaitAsync(stop.Token) && options.Audio==new RecordingAudioSelection(expectedOutput,"mic-b") &&
+                            options.Camera=="cam-b" && options.Corner==2,"F09-07/08 preflight preserves all restored choices");
+                        break;
+                    }
                     case "linux-audio-offline":
                     {
                         ProfileTestDesktop.RequireProfileDesktop();

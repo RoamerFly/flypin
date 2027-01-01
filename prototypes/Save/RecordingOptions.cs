@@ -478,9 +478,14 @@ internal sealed class RecordingOptions : Window
         load.IsEnabled=cameraAllowed;
         camera.IsEnabled=true;
         bool Missing(ComboBox box) => box.IsEnabled && box.SelectedItem is not Device { Missing:false };
-        string? lost=Missing(output) ? "系统声音设备" : Missing(input) ? "麦克风" :
-            camera.IsVisible && Missing(camera) ? "摄像头" : null;
-        start.IsEnabled=!unavailable && lost==null && availability.Missing==null && (Camera==null || availability.Camera==null);
+        string? missingAudio=Missing(output) ? "系统声音设备" : Missing(input) ? "麦克风" : null;
+        bool missingCamera=camera.IsVisible && Missing(camera);
+        // A failed refresh cannot confirm a previous removal. Retain the
+        // missing ID as a blocker until a successful scan or explicit choice.
+        string? lost=audioProblem==null && missingAudio!=null ? missingAudio :
+            cameraProblem==null && missingCamera ? "摄像头" : null;
+        start.IsEnabled=!unavailable && missingAudio==null && !missingCamera && availability.Missing==null &&
+            (Camera==null || availability.Camera==null);
         refresh.IsEnabled=availability.Missing==null && (refreshAudio!=null || system.IsEnabled || mic.IsEnabled || cameraRequested);
         var warnings=new List<string>();
         if (availability.Missing!=null) warnings.Add("录屏组件不可用，请修复组件。");
