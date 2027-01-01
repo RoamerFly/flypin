@@ -91,8 +91,19 @@ def verify(stack,out,launch):
         seat.send("screen")
         path=home/"weston-frame.png"
         with Image.open(path) as shot:
-            assert shot.size==(width,1000),shot.size
-            scene=shot.convert("RGB")
+            if mixed:
+                assert shot.size==(3600,1250),shot.size
+                # Full-stage PNG uses the highest monitor scale. Inspect the
+                # 1x document from its own native capture, never resample it.
+                scene=shot.convert("RGB").resize((width,1000), Image.Resampling.NEAREST)
+                native=home/"native-right.png"
+                with Image.open(native) as right:
+                    assert right.size==(1280,720),right.size
+                    scene.paste(right.convert("RGB"), (1600,0))
+                native.unlink()
+            else:
+                assert shot.size==(width,1000),shot.size
+                scene=shot.convert("RGB")
         path.unlink()
         scene.save(out/(label+".png"))
         return scene

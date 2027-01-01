@@ -33,6 +33,15 @@ export default class CaptureObserver extends Extension {
             try {
                 const shot = new Shell.Screenshot();
                 await shot.screenshot(false, stream);
+                if (GLib.getenv('FLYPIN_GNOME_MIXED_CAST') === '1') {
+                    const right = Gio.File.new_for_path(GLib.get_home_dir() + '/native-right.png');
+                    const native = right.replace(null, false, Gio.FileCreateFlags.PRIVATE, null);
+                    try {
+                        await new Shell.Screenshot().screenshot_area(1600, 0, 1280, 720, native);
+                    } finally {
+                        native.close(null);
+                    }
+                }
             } finally {
                 stream.close(null);
             }
