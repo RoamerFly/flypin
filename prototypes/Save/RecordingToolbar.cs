@@ -952,6 +952,22 @@ internal static class RecordingToolbar
             clock.Pause("PAUSED"+result["RECOVERED".Length..]);
             repaired.Add(files[0]);
         }
+        async Task ShowController(bool activate)
+        {
+            if (pausedPanel != null) pausedPanel.Opacity = 0;
+            try
+            {
+                bar.Show();
+                if (activate) bar.Activate();
+                if (pausedPanel != null) await monitorLayer!.PositionControls(bar);
+            }
+            finally
+            {
+                // Keep Stop and Save available even if the extension disappears.
+                if (pausedPanel != null) pausedPanel.Opacity = 1;
+            }
+        }
+
         async Task Pause()
         {
             Volatile.Write(ref audioSegment,null);
@@ -975,18 +991,7 @@ internal static class RecordingToolbar
                 pauseRequested = false;
                 pauseKey?.Dispose();
                 pauseKey = null;
-                if (pausedPanel != null) pausedPanel.Opacity = 0;
-                try
-                {
-                    bar.Show();
-                    bar.Activate();
-                    if (pausedPanel != null) await monitorLayer!.PositionControls(bar);
-                }
-                finally
-                {
-                    // Keep Stop and Save available even if the extension disappears.
-                    if (pausedPanel != null) pausedPanel.Opacity = 1;
-                }
+                await ShowController(true);
             }
             if (layoutLost) windowsControls?.RecoverPosition(bar,true);
             toggle.Content = "继续";
@@ -1209,7 +1214,7 @@ internal static class RecordingToolbar
                 randr.Start();
             }
             status.Text = "准备录制…";
-            bar.Show();
+            await ShowController(false);
             if (windowsControls != null) bar.Position = position;
             // Pattern fixtures can prepare a cue at frame zero just as the
             // prior toolbar did. No input devices are opened in this mode.

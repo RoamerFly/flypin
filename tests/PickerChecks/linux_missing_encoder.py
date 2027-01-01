@@ -10,6 +10,18 @@ import time
 from PIL import Image, ImageGrab
 
 
+def visible_window(title):
+    # Avalonia can publish only UTF-8 _NET_WM_NAME, absent from xdotool search.
+    tree=sp.check_output(["xwininfo","-root","-tree"],text=True,timeout=3)
+    windows=[]
+    for row in tree.splitlines():
+        if f'"{title}"' in row and '"FlyPin.Save"' in row:
+            state=sp.run(["xwininfo","-id",row.split()[0]],capture_output=True,timeout=3)
+            if not state.returncode and b"IsViewable" in state.stdout:
+                windows.append(row.split()[0])
+    return windows
+
+
 def check(app, env, running):
     if not __debug__:
         raise RuntimeError("Assertions required")
@@ -34,8 +46,7 @@ def check(app, env, running):
                       capture_output=True,timeout=3)
 
     def picker():
-        return sp.run(["xdotool","search","--onlyvisible","--name","^选择截图区域$"],
-                      capture_output=True,text=True,timeout=3).stdout.splitlines()
+        return visible_window("选择截图区域")
 
     # A tiled root bitmap remains visible when FlyPin hides its own workbench.
     # Use the same two colors as linux_portable_offline.preview.

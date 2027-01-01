@@ -103,8 +103,8 @@ def preview(app, env, seat, weston_log):
                 text = weston_log.read_text(errors="replace")
                 visible = any("set_title(" in line and title in line for line in text.splitlines())
             else:
-                visible = sp.run(["xdotool","search","--onlyvisible","--name",title],
-                                 stdout=sp.DEVNULL,timeout=3).returncode == 0
+                from linux_missing_encoder import visible_window
+                visible = bool(visible_window(title))
             if not visible:
                 continue
             screen = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")

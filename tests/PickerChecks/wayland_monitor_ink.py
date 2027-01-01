@@ -171,7 +171,7 @@ class Overlay:
         if self.secondary:
             log=(self.out/"placement.log").read_text(errors="replace")
             mapping=[s for s in self.observed() if s.startswith("mapping controls")]
-            assert mapping==["mapping controls opacity=0"]*2,mapping
+            assert mapping==["mapping controls opacity=0"]*3,mapping
             controls=log.split("member=PlaceControl\n")[1:]
             assert len(controls)>=2,log[-560:]
             queries=log.split("member=PlaceMonitor\n")[1:]
@@ -179,7 +179,7 @@ class Overlay:
             for q in controls+queries:
                 values=list(map(int,re.findall(r"\bint32 (-?\d+)",q.split("method call")[0])))
                 assert values==[1600,0,1280,720,1920,180,420,165],values
-            display=f"1280x720+1600, hidden while mapping twice, PlaceMonitor x{len(queries)}, local 320,180 global 1920,180 420x165"
+            display=f"1280x720+1600, transparent at preparation and both pauses, PlaceMonitor x{len(queries)}, local 320,180 global 1920,180 420x165"
         return (f"F09-12/13 private GNOME 46 monitor {display}, "
                 f"446x192 bar {self.bar}, 11 tools, arrow, GTK click through stroke, F1 twice, "
                 f"MP4 green {self.cut} clean + blue {len(after)} with arrow, released")
