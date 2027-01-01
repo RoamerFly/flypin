@@ -2410,10 +2410,10 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Prepare a nested Wayland compositor and a GTK application
+      - name: Prepare the private audio desktop
         run: |
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber gnome-shell gnome-session-bin gnome-settings-daemon gir1.2-webkit2-4.1
+          sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 200 apt-get -o Acquire::Retries=1 install -y --no-install-recommends weston dbus-daemon dbus-x11 fonts-noto-cjk libgl1-mesa-dri libxkbcommon0 ffmpeg pulseaudio pulseaudio-utils xvfb xauth openbox
       - name: Verify the selected device interruption on a private display
         env:
           RECORDING_CASE: >-
@@ -2425,7 +2425,6 @@ jobs:
             || 'paused-loss' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb xauth openbox
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=${{ contains(github.event.head_commit.message, '[retake-audio-race]') && 'true' || 'false' }}
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/audio-reconnect" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandAudioReconnect.targets"
           if [[ "${{ contains(github.event.head_commit.message, '[default-loss]') }}" == true ]]; then
