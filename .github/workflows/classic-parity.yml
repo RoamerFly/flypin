@@ -3214,6 +3214,7 @@ jobs:
         # Use explicit per-platform lists to avoid running completed cases.
         include: >-
           ${{ fromJSON(
+            contains(github.event.head_commit.message, '[rescan-arm26]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[rescan-weston]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[camera-linux-id]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"device-choice","wayland":"device-choice"}]' ||
             contains(github.event.head_commit.message, '[record-question]') && '[{"rid":"osx-arm64","runner":"macos-15","package":false,"mac":"record-question"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"record-question"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"record-question","wayland":"record-question"}]' ||
