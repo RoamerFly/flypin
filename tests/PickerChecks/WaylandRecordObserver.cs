@@ -331,7 +331,10 @@ internal sealed partial class RegionPicker
                 }
                 else
                 {
-                    var expectedNotice=Environment.GetEnvironmentVariable("FLYPIN_QUICK_EMPTY")=="1"
+                    bool unconfirmed=Environment.GetEnvironmentVariable("FLYPIN_QUICK_UNCONFIRMED")=="1";
+                    var expectedNotice=unconfirmed
+                        ? "续录中断。已保存此前片段。未确认的续录原件已保留，请在工作台选择 MP4 所在目录，点击“恢复录屏”检查。"
+                        : Environment.GetEnvironmentVariable("FLYPIN_QUICK_EMPTY")=="1"
                         ? "录制设备或编码器中断。已保存仍可读取的画面和声音。"
                         : Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_QUICK")=="1"
                         ? Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_BOTH")=="1"
@@ -342,6 +345,15 @@ internal sealed partial class RegionPicker
                         : "共享已结束。已保存仍可读取的画面和声音。";
                     if (!HasText(expectedNotice))
                         throw new IOException("Missing quick export notice");
+                    if (unconfirmed)
+                    {
+                        string folder=Environment.GetEnvironmentVariable("HOME")!;
+                        var entry=RecordingRecovery.FindAvailable(folder).Single();
+                        if (entry.Complete!=1 || entry.Pending!=1 || entry.Destination!=folder ||
+                            Path.GetDirectoryName(entry.Path)!=folder)
+                            throw new IOException("Missing complete and pending recovery entry");
+                        Log("quick recovery entry "+Path.GetFileName(entry.Path));
+                    }
                     ButtonState("ok",Caption("确定"));
                 }
                 await Task.Delay(200);

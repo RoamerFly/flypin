@@ -139,7 +139,8 @@ string size = FormattableString.Invariant($"{width}x{height}");
 bool mix = args.Length == 3 && args[2] == "--mix";
 bool monitor = mix || (args.Length == 3 && args[2] == "--monitor");
 bool mic = mix || (args.Length == 3 && args[2] == "--mic");
-bool restoring = args.Length == 3 && args[2] == "--restore";
+bool sealedOnly = args.Length == 3 && args[2] == "--export-sealed";
+bool restoring = sealedOnly || (args.Length == 3 && args[2] == "--restore");
 if ((windows && corner >= 0 && device == null) || (restoring && corner >= 0)) return 2;
 async Task<bool> SelectedDevicesPresent()
 {
@@ -218,7 +219,7 @@ catch (InvalidDataException error)
 using var store = session;
 if (restoring)
 {
-    try { audio = await store.InspectRecoveryAsync(width, height); }
+    try { audio = await store.InspectRecoveryAsync(width, height, sealedOnly); }
     catch (Exception error) when (error is IOException or InvalidDataException or TimeoutException)
     {
         Console.Error.WriteLine(error.Message);
@@ -336,6 +337,7 @@ try
         }
         if (await input is not string command) break;
         bool export = command is "export" or "export-ink" or "export-fast" or "export-ink-fast";
+        if (sealedOnly && command is not ("export-fast" or "export-ink-fast" or "quit")) return 2;
         if (restoring && !export && command is not ("recover" or "recover-copy" or "quit")) return 2;
         bool confirmCamera = command == "start-camera";
         bool confirmAudio = command == "start-audio";

@@ -572,6 +572,8 @@ jobs:
           export FLYPIN_FOCUS_COMPOSITOR=weston
           if [[ "${{ contains(github.event.head_commit.message, '[monitor-cue-guide]') }}" == true ]]; then
             FLYPIN_MONITOR_CUE_GUIDE=1 FLYPIN_MONITOR_REOPEN=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-monitor
+          elif [[ "${{ contains(github.event.head_commit.message, '[quick-unconfirmed]') }}" == true ]]; then
+            FLYPIN_QUICK_UNCONFIRMED=1 FLYPIN_QUICK_EMPTY=1 FLYPIN_MONITOR_REOPEN=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-monitor
           elif [[ "${{ contains(github.event.head_commit.message, '[quick-empty]') }}" == true ]]; then
             FLYPIN_QUICK_EMPTY=1 FLYPIN_MONITOR_REOPEN=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-monitor
           elif [[ "${{ contains(github.event.head_commit.message, '[monitor-recall]') }}" == true ]]; then

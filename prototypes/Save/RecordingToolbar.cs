@@ -664,7 +664,7 @@ internal static class RecordingToolbar
             if (reply == "INVALID_INK")
                 throw new IOException("录屏标注图层损坏，请保留原始片段。" + session);
             if (state == "RECORDING" && !recording && clock.SealedCount > 0 &&
-                (reply == "EMPTY_START" || fastPath == null && reply == "UNCONFIRMED_START")) return reply;
+                reply is ("EMPTY_START" or "UNCONFIRMED_START")) return reply;
             if (reply == "NO_MAC_MEDIA")
                 throw new IOException("无法开始有声录屏。请检查屏幕与系统音频录制权限及输出设备，或选择不录声音。");
             if (reply == "NO_MAC_SCREEN")
@@ -729,13 +729,13 @@ internal static class RecordingToolbar
                 // selected the default output while the bar was hidden.
                 await ShowController(true);
             }
-            if (emptyStart && fastPath != null)
+            if ((emptyStart || pendingStart) && fastPath != null)
             {
                 // No new frames were acknowledged. Export the sealed take
                 // without opening the capture source or creating a new segment.
                 status.Text = "续录中断，正在保存已录片段…";
-                var ready = await OpenOfflineWorker();
-                if (ready != $"READY {clock.SealedCount} {clock.SealedFrames} 0")
+                var ready = await OpenOfflineWorker(sealedOnly: pendingStart);
+                if (ready != $"READY {clock.SealedCount} {clock.SealedFrames} {(pendingStart ? 1 : 0)}")
                     throw new IOException("已录片段发生变化，无法自动保存。");
                 encoderLost = true;
                 return;
@@ -1114,7 +1114,7 @@ internal static class RecordingToolbar
             timer.Start();
         }
 
-        async Task<string> OpenOfflineWorker()
+        async Task<string> OpenOfflineWorker(bool sealedOnly = false)
         {
             var root = new DirectoryInfo(session);
             if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -1123,7 +1123,7 @@ internal static class RecordingToolbar
             // Keep the recovery worker off the desktop just like the live
             // worker. Its console must not take focus from Continue/Stop.
             info.CreateNoWindow = OperatingSystem.IsWindows();
-            info.ArgumentList.Insert(2,"--restore");
+            info.ArgumentList.Insert(2,sealedOnly ? "--export-sealed" : "--restore");
             info.Environment.Remove("FLYPIN_RESTORE_CAPABILITY");
             child = Process.Start(info) ?? throw new IOException("无法启动录屏恢复组件。");
             if (OperatingSystem.IsWindows()) windowsJob = WindowsRecordingJob.Attach(child);
@@ -1399,7 +1399,7 @@ internal static class RecordingToolbar
                 bar.Hide();
                 return await draft.FinishEditing(owner,ink.Timeline,QuitWorker,repaired);
             }
-            RecordingDraft.Cleanup(session,ink.Timeline,repaired);
+            if (!pendingStart) RecordingDraft.Cleanup(session,ink.Timeline,repaired);
             return path;
         }
 
@@ -1422,7 +1422,8 @@ internal static class RecordingToolbar
                     }
                     catch (InvalidOperationException) { /* Keep the confirmed encoder notice. */ }
                 }
-                string message = ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
+                string message = pendingStart ? "续录中断。已保存此前片段。未确认的续录原件已保留，请在工作台选择 MP4 所在目录，点击“恢复录屏”检查。"
+                    : ShareEnded() ? "共享已结束。已保存仍可读取的画面和声音。"
                     : resized && encoderLost ? "共享画面尺寸已改变，编码器中断。已保存仍可读取的画面和声音。"
                     : resized ? "共享画面尺寸已改变。已保存仍可读取的画面和声音。"
                     : layoutInterrupted ? "屏幕布局已变化。已保存仍可读取的画面和声音。"

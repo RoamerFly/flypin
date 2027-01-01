@@ -1,5 +1,6 @@
 """Check the real shared-screen pause command in the private Weston test seat."""
 from pathlib import Path
+import hashlib
 import os
 import subprocess
 from PIL import Image
@@ -13,6 +14,11 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     reopen=hasattr(origin,"unbind_capture")
     recall=os.getenv("FLYPIN_MONITOR_RECALL")=="1"
     empty=os.getenv("FLYPIN_QUICK_EMPTY")=="1"
+    unconfirmed=os.getenv("FLYPIN_QUICK_UNCONFIRMED")=="1"
+    if unconfirmed:
+        assert empty
+        def fingerprint(path):
+            return path.name,str(path.stat().st_mtime_ns),hashlib.sha256(path.read_bytes()).hexdigest()
     if empty:
         assert reopen and not recall and not xd and os.getenv("FLYPIN_MONITOR_CUE_GUIDE")!="1"
     if recall:
@@ -116,6 +122,8 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
             original,=session.glob("clip-000000-*.mkv")
             count=int(original.stem.split("-")[-1])
             assert count>=6 and original.stat().st_size>0
+            if unconfirmed:
+                sealed=fingerprint(original)
         click(left+int(point[-1][0]),top+int(point[-1][1]))
         if empty:
             wait(lambda:any(s.startswith(("revoked notice ready","revoked error")) for s in observed()),
@@ -123,7 +131,14 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
             events=observed()
             assert events.count("quick empty published before notice=True")==1 and events.count("revoked notice ready")==1,events[-10:]
             assert (Path.home()/"quick-empty.txt").read_text()==original.name
-            assert movie.is_file() and not session.exists() and not any("剪辑录屏" in s for s in events)
+            assert movie.is_file() and not any("剪辑录屏" in s for s in events)
+            if unconfirmed:
+                assert events.count("quick recovery entry "+session.name)==1
+                pending,=session.glob("pending-000001-*.part.mkv")
+                second=tuple((Path.home()/"quick-unconfirmed.txt").read_text().split())
+                assert sealed==fingerprint(original) and second==fingerprint(pending)
+            else:
+                assert not session.exists()
             before=movie.stat().st_mtime_ns,movie.read_bytes()
             move(1380,830)
             x,y=locate(out,"notice","quick-empty-notice",snap,settle)
@@ -135,6 +150,12 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
             assert before==(movie.stat().st_mtime_ns,movie.read_bytes())
             assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie]
             assert observed().count("revoked notice ready")==1
+            if unconfirmed:
+                assert list(Path.home().glob(".FlyPin-*"))==[session]
+                assert sealed==fingerprint(original) and second==fingerprint(pending)
+                (out/pending.name).write_bytes(pending.read_bytes())
+                (out/original.name).write_bytes(original.read_bytes())
+                (out/"retained.txt").write_text(" ".join(sealed)+"\n"+" ".join(second)+"\n")
             (out/movie.name).write_bytes(before[1])
             break
     wait(lambda:movie.exists() and "Close" in cast,"MP4 and grant release",23)
@@ -144,6 +165,15 @@ def check_monitor(source,out,bus,root,cast,origin,actions,cx,cy,move,key,click,w
     if empty:
         peak=int(np.abs(frames.astype(np.int16)-[0,255,0]).max())
         assert len(frames)==count and peak<=12,(len(frames),count,peak)
+        if unconfirmed:
+            raw=subprocess.check_output(["ffmpeg","-nostdin","-v","error","-xerror","-i",pending,"-an",
+                                         "-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=15)
+            blue=np.frombuffer(raw,np.uint8).reshape(-1,166,420,3)[:,:165]
+            error=int(np.abs(blue.astype(np.int16)-[0,0,255]).max())
+            assert len(blue)==8 and error<=12,(len(blue),error)
+            return (f"F09-15 Weston unconfirmed quick resume: {count} green frames only, peak {peak}, "
+                    f"8 blue pending frames peak {error}, both originals unchanged, one recovery session, "
+                    "saved before one notice, OK clicked, one SaveFile and grant released")
         return (f"F09-15 Weston empty quick resume: {count} green frames only, peak {peak}, saved before "
                 "one interruption message, OK clicked, one SaveFile and grant released")
     if xd:

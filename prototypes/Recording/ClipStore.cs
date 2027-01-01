@@ -83,10 +83,17 @@ internal sealed class ClipStore : IDisposable
     }
 
     // Called once, under the session lease, before accepting offline commands.
-    public async Task<bool> InspectRecoveryAsync(int width, int height)
+    public async Task<bool> InspectRecoveryAsync(int width, int height, bool sealedOnly = false)
     {
         var files = clips.Select(clip => Path.Combine(root, clip.Name)).ToList();
-        if (Interrupted == 1 && InterruptedClip != null) files.Add(InterruptedClip);
+        // The unacknowledged fragment may contain only a broken header.
+        // Leave it untouched and validate every source of the quick export.
+        if (sealedOnly)
+        {
+            if (Count == 0 || Interrupted != 1 || InterruptedClip == null || new FileInfo(InterruptedClip).Length == 0)
+                throw new InvalidDataException("无法确认续录片段。");
+        }
+        else if (Interrupted == 1 && InterruptedClip != null) files.Add(InterruptedClip);
         RecoveryStreams? expected = null;
         bool hasSize = File.Exists(Path.Combine(root, "size.txt"));
         bool hasProfile = File.Exists(Path.Combine(root, "format.txt"));
