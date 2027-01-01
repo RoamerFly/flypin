@@ -103,9 +103,12 @@ internal sealed class MacMicrophone : IAsyncDisposable
 
     internal async Task Mix(byte[] pcm, bool system)
     {
-        // Do not turn a late callback into a hole. If input disappears, only
-        // the first short frame may wait. Further frames pass through immediately.
-        long limit = Environment.TickCount64 + 100;
+        // A delayed CoreAudio callback can deliver several periods at once.
+        // Wait only when short of a full frame, bounded by three frame periods.
+        // Disconnect and mute signal the wait immediately. A silent source
+        // can exhaust this allowance only once until fresh input arrives.
+        const int budgetMs = 3000 / RecordingExport.Fps;
+        long limit = Environment.TickCount64 + budgetMs;
         while (true)
         {
             lock (queue)
@@ -118,7 +121,7 @@ internal sealed class MacMicrophone : IAsyncDisposable
                     break;
                 }
             }
-            await available.WaitAsync((int)Math.Clamp(limit - Environment.TickCount64, 1, 100));
+            await available.WaitAsync((int)Math.Clamp(limit - Environment.TickCount64, 1, budgetMs));
         }
         lock (queue)
         {

@@ -122,7 +122,13 @@ int main(int argc, char **argv) {
             static BOOL delayed=NO;
             if (!delayed && sent>=65 && [NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC_JITTER"] isEqual:@"1"]) {
                 delayed=YES;
+                uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                 usleep(230000);
+                uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before;
+                NSString *log = NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_MIC_JITTER_LOG"];
+                if (log.length)
+                    [[NSString stringWithFormat:@"%llu", (unsigned long long)(elapsed/1000000)] writeToFile:log
+                        atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             }
             while (sent < due) {
                 emit(data, 1920);

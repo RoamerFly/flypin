@@ -12,6 +12,7 @@ import pymupdf
 from pywinauto import Desktop
 import win32print
 import win32gui
+import win32process
 
 workspace=Path(os.environ["GITHUB_WORKSPACE"])
 folder=Path(os.environ["RUNNER_TEMP"])/"flypin-print"
@@ -125,13 +126,20 @@ def run(entry,accept):
         try:
             deadline=time.monotonic()+16
             while child.poll() is None and time.monotonic()<deadline:
-                windows=desktop.windows(process=child.pid,visible_only=True)
-                dialogs=[w for w in windows if w.class_name()=="#32770" and "Print" in w.window_text()]
+                dialogs=[]
+                def find_dialog(hwnd,_):
+                    if (win32gui.IsWindowVisible(hwnd) and win32process.GetWindowThreadProcessId(hwnd)[1]==child.pid
+                            and win32gui.GetClassName(hwnd)=="#32770" and "Print" in win32gui.GetWindowText(hwnd)):
+                        dialogs.append(desktop.window(handle=hwnd).wrapper_object())
+                    return True
+                win32gui.EnumWindows(find_dialog,None)
                 if dialogs: break
                 time.sleep(.22)
             else:
                 log=root/"error.txt"
-                raise RuntimeError(log.read_text()[:350] if log.exists() else "No print dialog")
+                checks=root/"checks.txt"
+                details=log.read_text() if log.exists() else checks.read_text() if checks.exists() else "No print dialog"
+                raise RuntimeError(f"{child.poll()} {details[:350]}")
             dialog,=dialogs
             time.sleep(.55)
             fields=dialog.descendants()
