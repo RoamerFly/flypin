@@ -125,6 +125,8 @@ class MixedMonitor(Monitor):
         for name,data in [("segment",segment),("probe",probe)]:
             print(label,name,{hz:{k:v for k,v in item.items() if k not in ("amplitudes","phaseRadians")}
                               for hz,item in data["carriers"].items()},flush=True)
+        if any(c["lowSampleRanges"] for c in segment["carriers"].values()):
+            self.errors.append((label,"low 20ms windows",{hz:c["lowSampleRanges"] for hz,c in segment["carriers"].items()}))
         # Keep the original long-window gate for comparison, even if a phase
         # rotation cancels the coherent sum while individual blocks are loud.
         if min(levels[hz] for hz in ACTIVE[phase])<=1000 or max(levels[hz] for hz in ACTIVE[1-phase])>=300:

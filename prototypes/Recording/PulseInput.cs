@@ -8,6 +8,7 @@ internal sealed class PulseInput : IAsyncDisposable
 {
     private readonly MonitorRoute? route;
     private readonly string? filter;
+    private readonly bool pinned;
     private string Channel => route == null ? "MIC" : "MONITOR";
     private const int Bytes = 48000 * 2 / 50;
     private readonly Socket listener = new(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -93,7 +94,8 @@ internal sealed class PulseInput : IAsyncDisposable
         // Named sources cannot be allowed to follow the default. Keep both
         // on the same 48 kHz PCM clock. Only the default monitor consumes
         // FFmpeg Pulse packet timestamps and tracks output route changes.
-        var input = fixedMic || route?.Fixed == true
+        pinned = fixedMic || route?.Fixed == true;
+        var input = pinned
             ? Task.Factory.StartNew(() => ReadPinned(route == null ? name : name + ".monitor",stop.Token),stop.Token,
                 TaskCreationOptions.LongRunning,TaskScheduler.Default)
             : Read(name,stop.Token);
@@ -110,7 +112,7 @@ internal sealed class PulseInput : IAsyncDisposable
                 if (ready.Task.IsCompleted) return;
                 lock (samples)
                 {
-                    if (prefix != null && !muted && samples.Count < StartBlocks * Bytes / 2) return;
+                    if (!muted && samples.Count < StartBlocks * Bytes / 2) return;
                     if (ready.TrySetResult()) Console.Error.WriteLine(Channel + "_CONNECTED");
                 }
             },token);
@@ -209,11 +211,12 @@ internal sealed class PulseInput : IAsyncDisposable
         // X11/Pulse initialization time must not become a microphone delay.
         using var client = await listener.AcceptAsync(token);
         using var pipe = new NetworkStream(client);
-        // On resume this new input was opened only after Start. Retain
-        // its jitter reserve instead of emitting another silent lead-in.
+        // Named Pulse streams open after Start. Keep their newest jitter
+        // reserve even on the first clip. Resetting it here forces Next()
+        // to write silence while the same stream fills a second time.
         lock (samples)
         {
-            if (prefix == null) samples.Reset();
+            if (!pinned && prefix == null) samples.Reset();
             else samples.TrimStartup(StartBlocks * Bytes / 2);
         }
         if (prefix is { Length: > 0 })
