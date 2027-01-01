@@ -238,6 +238,7 @@ internal sealed class ClassicDesktopCheck : Application
 #endif
                     "balloon-win" => host.CheckBalloonWin(app),
                     "voice-win" => host.CheckVoiceWin(app),
+                    "voice-linux" => host.CheckVoiceLinux(app),
                     "browser-snap-win" => host.CheckBrowserSnapWin(app),
                     "theme-flow-win" => host.CheckThemeFlowWin(app),
                     "scroll-pointer-win" => host.CheckScrollPointerWin(app),

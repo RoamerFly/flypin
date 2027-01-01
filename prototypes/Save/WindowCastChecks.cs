@@ -361,7 +361,15 @@ public partial class SaveWindow
             await VerifyBoundPin(folder);
             return;
         }
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(mode=="--win-live-smoke" ? 65 : 18));
+        bool minimize=mode=="--cast-liveend-smoke" &&
+            Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_MINIMIZE")=="1";
+        if (minimize && (!OperatingSystem.IsLinux() || !HasWaylandWindow || !PortalMonitor.SupportsWindow ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("DISPLAY")!=null ||
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")!="flypin-test"))
+            throw new IOException("Private GNOME window reader required");
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(mode=="--win-live-smoke" || minimize ? 65 : 18));
         if (mode=="--cast-livecancel-smoke")
         {
             bool picked=false;
@@ -492,7 +500,38 @@ public partial class SaveWindow
                 await Task.Delay(80,timeout.Token);
             }
         }
-        await WaitFor(SkiaSharp.SKColors.Lime);
+        var initialFrame=await WaitFor(SkiaSharp.SKColors.Lime);
+        if (minimize)
+        {
+            var target=pins.Single();
+            async Task SignalFromDesktop(string name)
+            {
+                while (!File.Exists(Path.Combine(folder,name))) await Task.Delay(40,timeout.Token);
+            }
+            File.WriteAllBytes(Path.Combine(folder,"before.png"),initialFrame);
+            await SignalFromDesktop("minimized");
+            // This interval bounds observation only. Never infer a frozen pin
+            // from an absence of frames on an otherwise open stream.
+            for (int i=0;i<80 && !task.IsCompleted;i++) await Task.Delay(50,timeout.Token);
+            if (task.IsCompleted) await task;
+            bool stopped=task.IsCompletedSuccessfully && target.IsVisible && !target.IsLive &&
+                Message.Text?.StartsWith("已保留最后一帧。")==true &&
+                initialFrame.SequenceEqual(target.LivePng());
+            File.WriteAllBytes(Path.Combine(folder,"minimized.png"),target.LivePng());
+            File.WriteAllText(Path.Combine(folder,"observed"),
+                $"minimized live={target.IsLive} ended={task.IsCompleted} retained={stopped} message={Message.Text}");
+            await SignalFromDesktop("restored");
+            await Task.Delay(1200,timeout.Token);
+            var restored=target.LivePng();
+            File.WriteAllBytes(Path.Combine(folder,"restored.png"),restored);
+            var after=$"restored live={target.IsLive} ended={task.IsCompleted} identical={initialFrame.SequenceEqual(restored)}";
+            File.WriteAllText(Path.Combine(folder,"result"),after);
+            bool frozen=stopped && !target.IsLive && target.IsVisible && initialFrame.SequenceEqual(restored);
+            target.Close();
+            await task.WaitAsync(timeout.Token);
+            if (!frozen) throw new IOException("GNOME minimize did not retain a frozen live pin. "+after);
+            return;
+        }
         File.WriteAllText(Path.Combine(folder,"next"),"");
         var second=await WaitFor(SkiaSharp.SKColors.Blue);
         var pin=pins.Single();

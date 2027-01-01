@@ -613,6 +613,38 @@ jobs:
           name: classic-manual-cues
           path: artifacts/parity/wayland-input/
           retention-days: 7
+  linux-voice:
+    if: contains(github.event.head_commit.message, '[linux-voice]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        seat: [x11, wayland]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install local speech and audio backends
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install espeak pulseaudio pulseaudio-utils libasound2-plugins dbus-x11 xauth xvfb weston openbox libgl1-mesa-dri libx11-6 libice6 libsm6 libfontconfig1 fonts-noto-cjk
+      - run: dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+      - name: Drive real speech and inspect the virtual monitor
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SEAT: ${{ matrix.seat }}
+        run: bash tests/PickerChecks/linux_voice.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: linux-voice-${{ matrix.seat }}
+          path: artifacts/parity/linux-voice/
+          retention-days: 7
+
   linux-print:
     if: contains(github.event.head_commit.message, '[linux-print]')
     runs-on: ubuntu-24.04
@@ -719,12 +751,13 @@ jobs:
           echo '::notice::update GNOME packages'
           sudo timeout 160 apt-get -o Acquire::Retries=1 update -qq
           echo '::notice::install GNOME packages'
-          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 385 apt-get -o Acquire::Retries=1 install -y --no-install-recommends ffmpeg fonts-noto-cjk xauth xvfb dbus-daemon dbus-x11 gnome-shell gnome-session-bin gnome-settings-daemon python3-gi-cairo python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core python3-pil libgl1-mesa-dri gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-gnome
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a timeout 385 apt-get -o Acquire::Retries=1 install -y --no-install-recommends ffmpeg fonts-noto-cjk libpipewire-0.3-dev libspa-0.2-dev xauth xvfb dbus-daemon dbus-x11 gnome-shell gnome-session-bin gnome-settings-daemon python3-gi-cairo python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core python3-pil libgl1-mesa-dri gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-gnome
           echo '::notice::build FlyPin probe'
           dotnet build prototypes/Save/FlyPin.Save.csproj -p:FlyPinDiagnostics=true --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
+          cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$PWD/artifacts/focus/bin/FlyPin.Save/release/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
           echo '::notice::probe GNOME desktop'
-          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" revoke 2> "$RUNNER_TEMP/gnome-errors" || {
+          /usr/bin/python3 -Bu tests/PickerChecks/gnome_cast_live.py "$PWD/artifacts/focus/bin/FlyPin.Save/release" minimize 2> "$RUNNER_TEMP/gnome-errors" || {
             echo "::error::$(tail -c 720 "$RUNNER_TEMP/gnome-errors" | tr '\n' ' ')"
             exit 1
           }

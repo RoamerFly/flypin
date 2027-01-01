@@ -34,6 +34,10 @@ def launch(binary, mode):
             from wayland_record_input import prepare
             prepare(binary, app, env)
             env["FLYPIN_GNOME_CAST_STOP"] = "1"
+        elif mode == "minimize":
+            (app/"env/bin").mkdir(parents=True)
+            shutil.copy2(binary/"libflypin-portal.so", app/"env/bin")
+            env["FLYPIN_GNOME_PIN_MINIMIZE"] = "1"
         conf = home/"config/xdg-desktop-portal"
         conf.mkdir(parents=True)
         (conf/"portals.conf").write_text("[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.ScreenCast=gnome\n")
@@ -66,6 +70,8 @@ def seat(stack, out):
     assert home.parent == Path(os.environ["RUNNER_TEMP"]) and Path.cwd() == home/"FlyPin"
     assert os.environ.pop("WAYLAND_DISPLAY") == "flypin-test"
     shell_env = gnome.profile(os.environ.copy(), out, resident=True)
+    if out.name == "minimize":
+        shell_env["FLYPIN_GNOME_CAST_PEER"] = str(os.getpid())
     extension = home/"data/gnome-shell/extensions/geometry@flypin"
     extension.mkdir()
     shutil.copyfile(Path(__file__).with_suffix(".js"), extension/"extension.js")
@@ -281,18 +287,57 @@ def seat(stack, out):
         print(f"::notice title=GNOME recording export::{count} H.264 frames 192x110, green peak error {peak}")
         assert peak <= 8, peak
 
+    def minimize_source(app, folder, start_at):
+        from PIL import Image
+        def mark(name):
+            path = folder/name
+            wait(lambda: (path.exists() and path.stat().st_size > 0) or app.poll() is not None,
+                 "live pin "+name, 18)
+            assert path.exists(), (name, state(), app.returncode)
+            return path
+        def colors(name):
+            with Image.open(folder/(name+".png")) as img:
+                assert img.size == (192, 110)
+                return img.convert("RGB").getcolors(8)
+        mark("before.png")
+        assert colors("before") == [(21120, (0, 255, 0))]
+        (original,) = state()["sample"]
+        wid, minimized, visible = original
+        assert not minimized and visible
+        def closed():
+            events = trace.read_bytes()[start_at:].decode(errors="replace")
+            return "interface=org.freedesktop.portal.Session; member=Closed" in events
+        assert not closed()
+        src.iconify()
+        wait(lambda: state()["sample"] == [[wid, True, False]], "same GTK source minimized")
+        (folder/"minimized").touch()
+        observed = mark("observed").read_text()
+        assert state()["sample"] == [[wid, True, False]]
+        snap("source-minimized")
+        print(f"::notice title=GNOME F04-34 minimized::window {wid} Closed={closed()} {observed} pixels={colors('minimized')}")
+        (home/f"restore-{wid}").touch()
+        wait(lambda: state()["sample"] == [[wid, False, True]], "same GTK source restored")
+        color[:] = [0, 0, 1]
+        src.queue_draw()
+        pump(.35)
+        (folder/"restored").touch()
+        snap("source-restored")
+        result = mark("result").read_text()
+        print(f"::notice title=GNOME F04-34 restored::window {wid} {result} pixels={colors('restored')}")
+
     def run(mode):
         start_at = trace.stat().st_size
         folder = out/"work"
-        if mode == "revoke":
+        if mode in ("revoke", "minimize"):
             from PIL import Image
             assert not folder.exists()
             Image.new("RGB", (320, 200), "red").save(out/"seed.png")
             assert not state().get("sharing")
-            app = start(mode, ["./FlyPin.Save", "--cast-interrupt-smoke", out/"seed.png", folder])
+            flag = "--cast-interrupt-smoke" if mode == "revoke" else "--cast-liveend-smoke"
+            app = start(mode, ["./FlyPin.Save", flag, out/"seed.png", folder])
         else:
             app = start(mode, ["./FlyPin.Save", "--probe-window-cast"])
-        wait(lambda: focus() or app.poll() is not None, "chooser foreground", 17 if mode == "revoke" else 5.8)
+        wait(lambda: focus() or app.poll() is not None, "chooser foreground", 17 if mode in ("revoke", "minimize") else 5.8)
         pump(.35)
         snap(mode)
         assert focus() and "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in trace.read_text(errors="replace"), (mode, state())
@@ -334,6 +379,8 @@ def seat(stack, out):
                     gnome.send("key", "Return", False)
         if mode == "revoke":
             stop_sharing(app, folder, start_at)
+        if mode == "minimize":
+            minimize_source(app, folder, start_at)
         wait(lambda: app.poll() is not None, mode+" probe exit", 25 if mode == "revoke" else 10)
         pump(.2)
         text = (out/(mode+".log")).read_text(errors="replace")
@@ -341,7 +388,7 @@ def seat(stack, out):
         methods = re.findall(r"interface=org\.freedesktop\.portal\.ScreenCast; member=(\w+)", events)
         responses = re.findall(r"interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)", events)
         print(f"::notice title={mode} probe result::{app.returncode} {methods} {responses} {text.splitlines()[:3]}", flush=True)
-        assert app.returncode == 0 and (mode == "revoke" or "ScreenCast Start" in text)
+        assert app.returncode == 0 and (mode in ("revoke", "minimize") or "ScreenCast Start" in text)
         assert "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in events
         expected = ["CreateSession", "SelectSources", "Start"]
         if mode == "cancel":
@@ -350,12 +397,15 @@ def seat(stack, out):
             assert responses == ["0", "0", "0"] and methods == expected+["OpenPipeWireRemote"]
             if mode == "revoke":
                 verify_movie(folder)
+            elif mode == "minimize":
+                assert "retained=True" in (folder/"observed").read_text()
+                assert "live=False ended=True identical=True" in (folder/"result").read_text()
             else:
                 assert re.search(r"^window [1-9]\d*x[1-9]\d*$", text, re.M)
         print(f"::notice title=GNOME ScreenCast {mode}::{methods} {responses} {text.splitlines()[-1:]}")
 
     mode = out.name
-    assert mode in ("cancel", "grant", "revoke")
+    assert mode in ("cancel", "grant", "revoke", "minimize")
     try:
         run(mode)
     except Exception:
@@ -375,6 +425,6 @@ if __name__ == "__main__":
     else:
         # Keep a hung chooser or a dead portal backend out of the other case.
         modes = sys.argv[2:] or ["cancel", "grant"]
-        assert set(modes) <= {"cancel", "grant", "revoke"}
+        assert set(modes) <= {"cancel", "grant", "revoke", "minimize"}
         failed = [mode for mode in modes if launch(Path(sys.argv[1]).resolve(strict=True), mode)]
         assert not failed, failed

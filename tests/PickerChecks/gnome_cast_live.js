@@ -56,8 +56,20 @@ export default class CastGeometry extends Extension {
                 };
                 inspect(Main.panel);
             }
+            const peer = Number(GLib.getenv('FLYPIN_GNOME_CAST_PEER'));
+            const sources = peer > 0 ? global.get_window_actors().map(a => a.meta_window)
+                .filter(win => win?.get_pid() === peer && win.get_title() === 'FlyPin cast sample') : [];
+            const sample = sources.map(win => [win.get_id(), win.minimized, win.showing_on_its_workspace()]);
+            // Wayland clients cannot request unminimize through xdg_toplevel.
+            if (sources.length === 1 && sources[0].minimized) {
+                const request = home + '/restore-' + sources[0].get_id();
+                if (GLib.file_test(request, GLib.FileTest.EXISTS)) {
+                    GLib.unlink(request);
+                    sources[0].unminimize();
+                }
+            }
             GLib.file_set_contents(home + '/focus.json', JSON.stringify({
-                focus: w ? rect(w) : [], windows, modal: Main.modalCount, labels, sharing
+                focus: w ? rect(w) : [], windows, modal: Main.modalCount, labels, sharing, sample
             }));
             return GLib.SOURCE_CONTINUE;
         });
