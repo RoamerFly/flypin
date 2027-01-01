@@ -892,6 +892,12 @@ jobs:
     if: contains(github.event.head_commit.message, '[manual-cues]') || contains(github.event.head_commit.message, '[board-cues]') || contains(github.event.head_commit.message, '[pause-hint]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        question: ${{ fromJSON(contains(github.event.head_commit.message, '[paused-questions]') && '["retake","discard"]' || '[""]') }}
+    env:
+      FLYPIN_PAUSED_QUESTION: ${{ matrix.question }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -942,7 +948,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: classic-manual-cues
+          name: ${{ matrix.question && format('classic-paused-{0}', matrix.question) || 'classic-manual-cues' }}
           path: artifacts/parity/wayland-input/
           retention-days: 7
   linux-voice:

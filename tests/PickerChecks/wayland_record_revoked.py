@@ -82,6 +82,10 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     audio=os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1"
     resize=os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
     modal=os.getenv("FLYPIN_REVOKE_MODAL_UI")=="1"
+    paused_question=os.getenv("FLYPIN_PAUSED_QUESTION")
+    if paused_question:
+        assert modal and paused_question in ("discard","retake")
+    question="paused-discard" if paused_question=="discard" else "retake"
     if modal:
         assert not (quick or pause or audio or camera or resize)
     if resize:
@@ -173,11 +177,20 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     linked=active_links(node)
     assert linked==1,("unexpected live connections",linked)
     if modal:
-        pending,=session.glob("pending-000000-*.part.mkv")
+        origin=surface("bar")
+        if paused_question:
+            press(origin,"pause")
+            origin=surface("paused")
+            pending,=session.glob("clip-000000-*.mkv")
+            original=pending.read_bytes()
+            modified=pending.stat().st_mtime_ns
+            assert original and not list(session.glob("*.part.mkv"))
+        else:
+            pending,=session.glob("pending-000000-*.part.mkv")
         live_inode=pending.stat().st_ino
-        press(surface("bar"),"ask")
-        surface("retake")
-        assert not emitted("retake closed") and not emitted("clicked replace")
+        press(origin,"ask")
+        surface(question)
+        assert not emitted(question+" closed") and not emitted("clicked replace") and not emitted("clicked abandoned")
         assert active_links(node)==1 and list(directory.glob(".FlyPin-*"))==[session]
         assert list(session.glob("*.mkv"))==[pending] and pending.stat().st_ino==live_inode
     if pause:
@@ -260,7 +273,8 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         # Require that exact source to remain available, with no consumers,
         # before acknowledging the notice or giving any further input.
         if modal:
-            wait(lambda:emitted("retake closed"),"retake dismissed without answering",5)
+            wait(lambda:emitted(question+" closed"),question+" dismissed without answering",5)
+            assert not emitted("clicked abandoned")
             dismissed_ms=round(1000*(time.monotonic()-revoked_at),1)
             assert not emitted("clicked replace")
         wait(lambda:active_links(node)==0,"revoke detached the active PipeWire transport",5)
@@ -290,6 +304,16 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         if modal:
             from wayland_audio_reconnect import watch_sealed
             assert list(directory.glob(".FlyPin-*"))==[session] and stamp.st_ino==live_inode
+            if paused_question:
+                assert clip==pending and stamp.st_mtime_ns==modified and clip.read_bytes()==original
+                for button in ("resume","restart"):
+                    press(bar,button,False)
+                press(bar,"discard")
+                press(surface("confirm"),"cancel")
+                wait(lambda:emitted("confirm closed"),"new discard cancelled")
+                move(1430,840)
+                settle(.3)
+                bar=locate(out,"controller","restored-after-cancel",snap,settle)
             unchanged=watch_sealed(stack,clip)
             original_result=verify(out,clip,expected)
             pts=timestamps(clip,expected)
@@ -346,6 +370,8 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     assert chooser==["SaveFile"] and list(Path.home().glob("*.mp4"))==[movie],chooser
     assert active_links(node)==0,"grant reconnected"
     phase="during retake question, live window" if modal else "during capture"
+    if paused_question:
+        phase=f"paused {paused_question} question, sealed bytes and mtime preserved, new discard cancelled"
     if pause:
         assert np.max(np.abs(pts-timestamps(movie,count)))<.001
         phase="while F1 paused, native libflypin-portal.so + serial, original bytes, mtime and PTS preserved"

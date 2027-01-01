@@ -173,7 +173,12 @@ internal sealed partial class RegionPicker
     private static async Task ObserveRevocation(Window window)
     {
         if (!RevocationWindows.Add(window)) return;
+        var pausedQuestion=Environment.GetEnvironmentVariable("FLYPIN_REVOKE_MODAL_UI")=="1"
+            ? Environment.GetEnvironmentVariable("FLYPIN_PAUSED_QUESTION") : null;
+        bool askAfterPause=pausedQuestion is "retake" or "discard";
         string part=window.Title switch {
+            "退出录屏" when pausedQuestion=="discard" && !RevocationWindows.Any(w=>w!=window && w.Title=="退出录屏")
+                =>"paused-discard",
             "退出录屏"=>"confirm", "重新录制"=>"retake", "剪辑录屏"=>"editor", "快速 MP4"=>"notice", _=>"controller"
         };
         bool closed=false;
@@ -219,13 +224,28 @@ internal sealed partial class RegionPicker
                     {
                         if (owner.PauseSharedScreen!=null || !window.Topmost || window.ClientSize!=new Size(446,192))
                             throw new IOException("Expected visible window recording controls");
-                        ButtonState("ask",Caption("重录"));
+                        if (askAfterPause) ButtonState("pause",Caption("暂停"));
+                        else ButtonState("ask",Caption("重录"));
                         using var live=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
                         live.Render(window);
                         live.Save(Path.Combine(AppContext.BaseDirectory,"ink-bar.png"),new PngBitmapEncoderOptions());
                         Log("revoked running "+state);
                         Log("revoked bar ready");
                         previous="running";
+                        continue;
+                    }
+                    if (askAfterPause && previous=="running" && state.StartsWith("已暂停",StringComparison.Ordinal) &&
+                        buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled))
+                    {
+                        if (owner.PauseSharedScreen!=null || !window.Topmost || window.ClientSize!=new Size(446,192) ||
+                            !Caption("继续").IsEffectivelyEnabled || !Caption("停止并剪辑").IsEffectivelyEnabled)
+                            throw new IOException("Unexpected paused window controls");
+                        ButtonState("ask",Caption(pausedQuestion=="discard" ? "×" : "重录"));
+                        using var paused=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
+                        paused.Render(window);
+                        paused.Save(Path.Combine(AppContext.BaseDirectory,"ink-paused.png"),new PngBitmapEncoderOptions());
+                        Log("revoked paused ready");
+                        previous="paused";
                         continue;
                     }
                     bool encoder=Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_ENCODER_LIVE")=="1";
@@ -322,12 +342,13 @@ internal sealed partial class RegionPicker
                         throw new IOException("Missing classic retake confirmation");
                     ButtonState("replace",Caption("是"));
                 }
-                else if (part=="confirm")
+                else if (part is "confirm" or "paused-discard")
                 {
                     if (!HasText("放弃本次录制及所有片段？") || !Caption("是").IsEffectivelyEnabled ||
                         !Caption("是").IsDefault || !Caption("否").IsCancel)
                         throw new IOException("Missing explicit discard confirmation");
-                    ButtonState("cancel",Caption("否"));
+                    if (part=="paused-discard") ButtonState("abandoned",Caption("是"));
+                    else ButtonState("cancel",Caption("否"));
                 }
                 else
                 {

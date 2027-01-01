@@ -1297,13 +1297,18 @@ internal static class RecordingToolbar
             var prompt = SaveWindow.RecordingQuestion(bar,discard ? "退出录屏" : "重新录制",question);
             // Keep the same live segment until Yes. A compact bar can cover
             // the captured area, so its separate dialog needs its own exclusion.
+            // A paused Portal take still owns its grant. Invalidate an open
+            // question on revocation, but let the user explicitly discard the
+            // retained take in a new question after the grant has ended.
+            bool watchGrant = cast != null && !ShareEnded();
             bool shieldPause = recording && compact && windowsControls?.ProtectQuestion(prompt) != true;
             bool saveOnCancel = shieldPause && lossPending && fastPath != null;
             if (shieldPause) await Pause();
             bool accepted;
-            if (recording)
+            if (recording || watchGrant)
             {
-                if (lossPending || layoutInterrupted || resized || ShareEnded() || child?.HasExited == true) return;
+                if (ShareEnded() || child?.HasExited == true ||
+                    recording && (lossPending || layoutInterrupted || resized)) return;
                 using var interrupted = new CancellationTokenSource();
                 liveQuestion = interrupted;
                 try
