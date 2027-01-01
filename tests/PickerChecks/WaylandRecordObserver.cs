@@ -22,6 +22,18 @@ internal sealed partial class RegionPicker
             throw new IOException("Unexpected audio startup");
         Log("revoked audio ready "+number);
         if (number==1) return;
+        if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1")
+        {
+            // Release the real grant check only after the producer has
+            // delivered new frames on the same PipeWire node.
+            var changed=Path.Combine(Environment.GetEnvironmentVariable("HOME")!,"audio-resized");
+            for (int i=0;i<200 && !File.Exists(changed);i++)
+                await Task.Delay(50,revoked);
+            revoked.ThrowIfCancellationRequested();
+            if (!File.Exists(changed)) throw new TimeoutException("No resize at second AUDIO_READY");
+            Log("revoked audio resized");
+            return;
+        }
         try { await Task.Delay(8000, revoked); }
         catch (OperationCanceledException) when (revoked.IsCancellationRequested)
         {
@@ -195,14 +207,15 @@ internal sealed partial class RegionPicker
                 if (part=="controller")
                 {
                     bool encoder=Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_ENCODER_LIVE")=="1";
-                    bool cameraResize=Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1" &&
+                    bool resumeResize=(Environment.GetEnvironmentVariable("CLOCK_CAMERA_UI")=="1" ||
+                        Environment.GetEnvironmentVariable("FLYPIN_REVOKE_AUDIO_UI")=="1") &&
                         Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1";
                     if (encoder || Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1" &&
-                        !(cameraResize && state.StartsWith("已暂停",StringComparison.Ordinal)))
+                        !(resumeResize && state.StartsWith("已暂停",StringComparison.Ordinal)))
                     {
                         bool combined=Environment.GetEnvironmentVariable("FLYPIN_INTERRUPT_BOTH")=="1";
                         string expected=combined ? "共享尺寸已改变 · 编码器中断，已暂停" : encoder ? "编码器中断 · 重连后点继续，也可停止并剪辑" : "共享尺寸已改变 · 已暂停";
-                        if ((previous!="running" && !(cameraResize && previous=="paused")) || state!=expected ||
+                        if ((previous!="running" && !(resumeResize && previous=="paused")) || state!=expected ||
                             buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled) ||
                             buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled!=encoder)) continue;
                         if (!PortalMonitor.Available || !HasText(state) || !window.Topmost ||

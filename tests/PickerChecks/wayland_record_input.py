@@ -433,7 +433,8 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                     paused=name=="record-revoked-paused"
                     detail=check_revoked(stack,name.endswith("-quick"),source,node,out,bus,root,cast,revoke,
                                          cx,cy,move,click,wait,settle,snap,observed,pause if paused else None,key)
-                    assert cast==expected+["Closed","Close"] and requested==[True],(cast,requested)
+                    ending=["Close"] if os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1" else ["Closed","Close"]
+                    assert cast==expected+ending and requested==[True],(cast,requested)
                     assert actions==["CreateSession","BindShortcuts","F1"]+(["F1"] if paused else []),actions
                     return detail
                 if name in ("record-monitor","record-gnome-ink"):

@@ -804,6 +804,7 @@ jobs:
       - name: Private desktop manual-cues
         env:
           FLYPIN_REVOKE_AUDIO_UI: ${{ contains(github.event.head_commit.message, '[revoke-audio-ui]') && '1' || '0' }}
+          FLYPIN_WAYLAND_RESIZE_LIVE: ${{ contains(github.event.head_commit.message, '[resize-audio-ui]') && '1' || '0' }}
           FLYPIN_PENDING_RING: ${{ contains(github.event.head_commit.message, '[pending-ring]') && '1' || '0' }}
           FLYPIN_RETAKE_GRANT: ${{ contains(github.event.head_commit.message, '[retake-grant]') && '1' || '0' }}
           FLYPIN_RETAKE_RACE: ${{ contains(github.event.head_commit.message, '[late-revoke]') && '1' || '0' }}
@@ -813,6 +814,10 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
           sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev
+          if [[ "$FLYPIN_WAYLAND_RESIZE_LIVE" == 1 ]]; then
+            test "$FLYPIN_REVOKE_AUDIO_UI" = 1
+            cc -std=gnu11 -O2 tests/PickerChecks/wayland_resize_source.c -o "$RUNNER_TEMP/flypin-resize-source" $(pkg-config --cflags --libs libpipewire-0.3)
+          fi
           if [[ "$FLYPIN_REVOKE_AUDIO_UI" == 1 ]]; then
             sudo env DEBIAN_FRONTEND=noninteractive timeout 100 apt-get -o Acquire::Retries=1 install -y --no-install-recommends pulseaudio pulseaudio-utils
           fi

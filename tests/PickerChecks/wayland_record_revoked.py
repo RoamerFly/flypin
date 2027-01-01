@@ -1,4 +1,4 @@
-"""F09-15: revoke only the Weston test seat's generated monitor grant."""
+"""F09-15: revoke or resize only the Weston test seat's generated monitor grant."""
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from wayland_ink_input import locate,save_portal
-from wayland_record_input import active_links
+from wayland_record_input import active_links,pipewire_snapshot
 
 
 def verify(out,movie,expected,camera=False,missing=0,audio=False):
@@ -80,6 +80,16 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
     chooser=save_portal(bus,root,movie,quick=quick)
     camera=os.getenv("CLOCK_CAMERA_UI")=="1"
     audio=os.getenv("FLYPIN_REVOKE_AUDIO_UI")=="1"
+    resize=os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+    if resize:
+        assert audio
+        changed=Path.home()/"audio-resized"
+        assert not changed.exists()
+        log=out/"flypin-resize-source.log"
+        def serial():
+            src,=[n for n in pipewire_snapshot() if n["id"]==node and n["type"]=="PipeWire:Interface:Node"]
+            return src["info"]["props"]["object.serial"]
+        identity=serial()
     if audio:
         assert pause and not quick and not camera
         assert os.environ["PULSE_SERVER"]=="unix:"+str(Path.home()/"pulse"/"native")
@@ -175,8 +185,11 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         original=sealed.read_bytes()
         modified=sealed.stat().st_mtime_ns
         pts=timestamps(sealed,count)
-        source.update(Image.new("RGB",source.size,"blue"))
-        wait(lambda:source.sent>=2,"still live while paused")
+        if resize:
+            assert "size=800x500" in log.read_text() and "mode=1" not in log.read_text()
+        else:
+            source.update(Image.new("RGB",source.size,"blue"))
+            wait(lambda:source.sent>=2,"still live while paused")
         assert active_links(node)==1 and not chooser and not movie.exists()
         if audio:
             from wayland_audio_reconnect import watch_sealed
@@ -213,16 +226,28 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
                 # The diagnostic camera delays its first frame by 700 ms.
                 age=(time.time_ns()-second_socket.stat().st_ctime_ns)/1_000_000
                 assert 0<=age<700,("missed warm-up",age)
-    # The source stays alive. Session.Closed must end the active take or
-    # leave the existing, paused take intact and prevent another segment.
-    revoke()
-    bus.flush_sync(None)
-    source.update(Image.new("RGB",source.size,"magenta"))
-    # PipeWire can stop requesting frames once the last link disconnects.
-    # Require that exact source to remain available, with no consumers,
-    # before acknowledging the notice or giving any further input.
-    wait(lambda:active_links(node)==0,"revoke detached the active PipeWire transport",5)
-    assert cast[-1]=="Closed",cast
+    if resize:
+        # Keep the grant live. Renegotiate only after Pulse has opened the
+        # second reader and before the controller permits encoder startup.
+        tmp=out/"mode.tmp"
+        tmp.write_text("1")
+        tmp.replace(out/"source-mode")
+        wait(lambda:log.read_text().count("size=704x500")>=4,"704x500 on the original node",7)
+        assert serial()==identity and active_links(node)==1 and cast[-1]=="OpenPipeWireRemote"
+        assert readers()==[second_reader] and not emitted("audio resized")
+        unchanged()
+        changed.touch(exist_ok=False)
+    else:
+        # The source stays alive. Session.Closed must end the active take or
+        # leave the existing, paused take intact and prevent another segment.
+        revoke()
+        bus.flush_sync(None)
+        source.update(Image.new("RGB",source.size,"magenta"))
+        # PipeWire can stop requesting frames once the last link disconnects.
+        # Require that exact source to remain available, with no consumers,
+        # before acknowledging the notice or giving any further input.
+        wait(lambda:active_links(node)==0,"revoke detached the active PipeWire transport",5)
+        assert cast[-1]=="Closed",cast
     expected=None
     if quick:
         notice=surface("notice")
@@ -231,8 +256,13 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         wait(lambda:emitted("notice closed"),"quick notice dismissed")
         result="quick MP4 + visible revocation notice acknowledged"
     else:
-        bar=surface("controller")
-        assert emitted("status 共享已结束，可停止并剪辑已录片段。")
+        if resize:
+            wait(lambda:emitted("resize paused 共享尺寸已改变 · 已暂停"),"paused for changed size",16)
+            assert serial()==identity and active_links(node)==1 and cast[-1]=="OpenPipeWireRemote"
+            bar=locate(out,"resized","audio-resized",snap,settle)
+        else:
+            bar=surface("controller")
+            assert emitted("status 共享已结束，可停止并剪辑已录片段。")
         clip,=session.glob("*.mkv")
         expected=int(re.fullmatch(r"clip-000000-(\d{10})\.mkv",clip.name).group(1))
         assert expected>=8 and not chooser and not movie.exists()
@@ -241,7 +271,7 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
                     clip.read_bytes()==original and np.array_equal(pts,timestamps(clip,count)))
         stamp=clip.stat()
         if audio:
-            assert emitted("audio cancelled") and not readers()
+            assert emitted("audio resized" if resize else "audio cancelled") and not readers()
             assert lines().count("revoked clicked continue")==1
             unchanged()
             again=bar
@@ -276,7 +306,8 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         wait(lambda:emitted("editor closed"),"recording exported from editor",22)
         result="continue/restart disabled, discard cancelled, stopped into actual editor and exported"
         if audio:
-            result=f"monitor readers {first_reader}/none/{second_reader}/none, no staging, continue/restart disabled, editor export"
+            controls="continue enabled, restart disabled" if resize else "continue/restart disabled"
+            result=f"monitor readers {first_reader}/none/{second_reader}/none, no staging, {controls}, editor export"
         if camera:
             action="Retake confirmed, replacement retired" if retake else "Continue clicked"
             result=f"camera selected, {action}, continue/restart disabled, stopped into actual editor and exported"
@@ -293,5 +324,9 @@ def check_revoked(stack,quick,source,node,out,bus,root,cast,revoke,cx,cy,move,cl
         phase=f"{moment} (+{age:.1f} ms), one sealed clip unchanged, {original_result}"
     if audio:
         phase=f"at Continue AUDIO_READY, no camera, original bytes, mtime and PTS preserved, {original_result}"
+    if resize:
+        assert serial()==identity and not readers()
+        return (f"F09-15 private Weston PipeWire serial {identity} 800x500 -> 704x500 {phase}, {result}, "
+                f"{verify(out,movie,expected,audio=True)}, links 1/1/0, grant released")
     return (f"F09-15 private Weston Session.Closed {phase}, {result}, {verify(out,movie,expected,camera,audio=audio)}, "
             f"links {linked}/0/0, provider writes after revoke={source.sent}, grant released")
