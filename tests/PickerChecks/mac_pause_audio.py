@@ -101,7 +101,7 @@ def stage():
                             exit([inPCM writeToFile:name atomically:YES] ? 0 : 9);
                         });""")
         if "capture-pauses" in os.getenv("MAC_CASES", ""):
-            output = "dispatch_async(self.writer, ^{"
+            output = "[self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];"
             if source.count(output) != 1:
                 raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
             source = source.replace(output, "probeCut((const int16_t *)pcm.bytes, bytes/2, self.stopping);\n    " + output)
