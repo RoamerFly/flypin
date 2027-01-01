@@ -77,7 +77,7 @@ public partial class SaveWindow
         }
         int stage = 0;
         long pressed = 0;
-        System.Diagnostics.Process? client = null;
+        var clientStatus = Path.Combine(home, "client-status");
         DispatcherTimer.Run(() =>
         {
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime app ||
@@ -89,22 +89,21 @@ public partial class SaveWindow
                     var image = Path.Combine(home, "Finder check.png");
                     Fixture(image, SKColors.Blue);
                     FileManagerIntegration.Set(true);
-                    client = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = Path.Combine(home, "finder-client"), ArgumentList = { image },
-                        RedirectStandardOutput = true, UseShellExecute = false
-                    }) ?? throw new IOException("Missing external client");
+                    if (FileManagerIntegration.Read() != (true,null)) throw new IOException("Service not ready");
+                    // LaunchServices and the CI shell have separate AX grants.
+                    // The client is started by the shell only after this signal.
+                    File.WriteAllText(Path.Combine(home, "service-ready"), Environment.ProcessId.ToString());
+                    pressed = Environment.TickCount64;
                     stage = 20;
                 }
-                else if (stage == 20 && client is { HasExited: true })
+                else if (stage == 20 && File.Exists(clientStatus))
                 {
-                    var details = client.StandardOutput.ReadToEnd().Trim().ReplaceLineEndings(" / ");
-                    Console.WriteLine("External client " + details);
-                    if (client.ExitCode != 0) throw new IOException("Service unavailable");
-                    client.Dispose();
+                    if (File.ReadAllText(clientStatus) != "0") throw new IOException("Service unavailable");
                     pressed = Environment.TickCount64;
                     stage = 21;
                 }
+                else if (stage == 20 && Environment.TickCount64 - pressed > 28000)
+                    throw new IOException("No external client status");
                 else if (stage == 21 && !window.openingDocuments &&
                     window.pins.SingleOrDefault() is { IsVisible:true, Topmost:true } externalPin)
                 {

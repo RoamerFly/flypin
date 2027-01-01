@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "prototypes/Save"))
@@ -62,9 +63,9 @@ def main():
         env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory, RUNNER_TEMP=str(temp),
                    FLYPIN_FINDER_EXTERNAL="1" if external else "0")
         if external:
-            client = Path(__file__).resolve().with_name("MacPinClient.m")
+            client_source = Path(__file__).resolve().with_name("MacPinClient.m")
             compile_client = subprocess.run(["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit",
-                                             "-framework", "ApplicationServices", client, "-o", home / "finder-client"],
+                                             "-framework", "ApplicationServices", client_source, "-o", home / "finder-client"],
                                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if compile_client.returncode:
                 raise RuntimeError(f"Native client compile failed {compile_client.stdout[-1800:]}")
@@ -83,9 +84,43 @@ def main():
         def app_output():
             return "".join(p.read_text(errors="replace") for p in logs if p.is_file())
 
+        detail = "damaged-file-dialog"
         try:
-            result = subprocess.run(args, cwd=home, env=env, text=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
+            if external:
+                deadline = time.monotonic() + 55
+                # LaunchServices may grant the test app no Accessibility
+                # access. Keep Finder UI automation in the runner's process tree.
+                app = subprocess.Popen(args, cwd=home, env=env, text=True, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT)
+                try:
+                    ready = home / "service-ready"
+                    while not ready.is_file() and app.poll() is None and time.monotonic() < deadline - 38:
+                        time.sleep(0.1)
+                    client = None
+                    try:
+                        if not ready.is_file() or app.poll() is not None:
+                            raise RuntimeError(f"LaunchServices app not ready {app_output()[-1200:]}")
+                        client = subprocess.run([home / "finder-client", home / "Finder check.png"],
+                                                cwd=home, env=env, text=True, stdout=subprocess.PIPE,
+                                                stderr=subprocess.STDOUT, timeout=22)
+                        detail = "External client " + " / ".join(client.stdout.strip().splitlines())
+                        annotation("notice", detail)
+                    finally:
+                        status = home / "status.tmp"
+                        status.write_text(str(client.returncode) if client else "1")
+                        status.rename(home / "client-status")
+                    output, _ = app.communicate(timeout=max(1, deadline - time.monotonic()))
+                    result = subprocess.CompletedProcess(args, app.returncode, output)
+                finally:
+                    if app.poll() is None:
+                        try:
+                            app.wait(timeout=max(0, min(3, deadline - time.monotonic())))
+                        except subprocess.TimeoutExpired:
+                            app.kill()
+                            app.wait()
+            else:
+                result = subprocess.run(args, cwd=home, env=env, text=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
         except subprocess.TimeoutExpired as e:
             log = (e.stdout or b"").decode(errors="replace") + app_output()
             raise RuntimeError(f"Service timeout {log[-1800:]}") from e
@@ -100,7 +135,6 @@ def main():
         if (home / "Library/Application Support/FlyPin/data/finder-pin-service").read_bytes() != b"0":
             raise SystemExit("Opt-out not persisted in isolated profile")
         marker = next(line for line in result.stdout.splitlines() if line.startswith(prefix))
-        detail = next(line for line in result.stdout.splitlines() if line.startswith("External client ")) if external else "damaged-file-dialog"
         annotation("notice", f"{marker} {detail} isolated-profile bundle-unchanged")
 
 
