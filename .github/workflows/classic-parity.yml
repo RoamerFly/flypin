@@ -1923,6 +1923,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CHECK_PIN_ORIGIN: ${{ contains(github.event.head_commit.message, '[gnome-pin-origin]') }}
+          FLYPIN_GNOME_MIXED: ${{ contains(github.event.head_commit.message, '[gnome-mixed]') && '1' || '0' }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo apt-get -o Acquire::Retries=3 update -qq

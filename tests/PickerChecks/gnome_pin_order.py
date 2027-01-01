@@ -23,6 +23,9 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
 no_file = real and env.get("FLYPIN_GNOME_NO_FILE")=="1"
+mixed=env.get("FLYPIN_GNOME_MIXED")=="1"
+if mixed and (not real or case!="select" or env.get("FLYPIN_GNOME_SEAM")!="1" or no_file):
+    raise SystemExit("Expected private cross-display selection")
 if real or unplug:
     if sys.flags.optimize or (retake and no_file) or (not retake and (real==unplug or case!=("second" if unplug else "select"))):
         raise SystemExit("Expected exactly one private desktop scenario")
@@ -149,6 +152,29 @@ def start_monitor(client):
     assert monitor.poll() is None
     return monitor
 
+
+def configure_mixed(shell):
+    from gi.repository import Gio,GLib
+    service="org.gnome.Mutter.DisplayConfig"
+    assert seat and mixed and bus_pid(service)==shell.pid
+    bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
+    def call(method,args=None):
+        return bus.call_sync(service,"/org/gnome/Mutter/DisplayConfig",service,method,args,
+                             None,Gio.DBusCallFlags.NONE,5000,None).unpack()
+    serial,monitors,_,props=call("GetCurrentState")
+    layout=[]
+    assert len(monitors)==2
+    for x,w,h,scale in [(0,1600,1000,1.),(1600,2560,1440,2.)]:
+        (connector,mode,scales),=[(spec[0],m[0],m[5]) for spec,modes,_ in monitors
+            for m in modes if tuple(m[1:3])==(w,h) and m[-1].get("is-current")]
+        print("mixed output",connector,mode,scales)
+        assert scale in scales
+        layout.append((x,0,scale,0,x==0,[(connector,mode,{})]))
+    options={"layout-mode":GLib.Variant("u",1)} if props.get("supports-changing-layout-mode") else {}
+    call("ApplyMonitorsConfig",GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})",(serial,1,layout,options)))
+    _,_,live,props=call("GetCurrentState")
+    print("::notice title=Live GNOME outputs::"+str(live))
+    assert props.get("layout-mode")==1 and sorted(tuple(r[:5]) for r in live)==[r[:5] for r in layout]
 
 def bus_pid(service):
     reply=sp.check_output(["gdbus","call","--session","--dest","org.freedesktop.DBus",
@@ -280,6 +306,9 @@ lock-enabled=false
 sources=[('ibus','libpinyin'),('xkb','us')]
 per-window=false
 """)
+    if mixed:
+        with config.open("a") as settings:
+            settings.write("[org.gnome.mutter]\nexperimental-features=['scale-monitor-framebuffer']\n")
     sp.run(["glib-compile-schemas",schema],check=True)
     isolated=dict(env,HOME=temp,XDG_RUNTIME_DIR=str(runtime),XDG_CONFIG_HOME=str(home/".config"),
                   XDG_DATA_HOME=str(home/".local/share"),XDG_CACHE_HOME=str(home/".cache"),
@@ -296,6 +325,7 @@ per-window=false
         removable=runpy.run_path(str(Path(__file__).with_name("gnome_pin_unplug.py")))["VirtualOutput"](isolated,result,root)
     with (result/"compositor.log").open("wb") as log:
         mode=["--headless","--virtual-monitor=1600x1000@60","--virtual-monitor=1280x720@60"] if case in ("second","select","ime") else ["--nested"]
+        if mixed: mode[-1]="--virtual-monitor=2560x1440@60"
         if unplug: mode=["--headless","--virtual-monitor=1600x1000@60"]
         options=sp.check_output(["gnome-shell","--help-all"],env=isolated,text=True,timeout=4)
         mode.extend(flag for flag in ("--wayland","--no-x11") if flag in options)
@@ -306,6 +336,9 @@ per-window=false
         for _ in range(240):
             if shell.poll() is not None:
                 raise RuntimeError("Shell exited "+str(shell.returncode))
+            if mixed and (result/"observer.txt").exists() and not (result/"mixed-ready").exists():
+                configure_mixed(shell)
+                (result/"mixed-ready").touch()
             if (result/"ready").is_file() and (runtime/"flypin-check").is_socket():
                 break
             time.sleep(.1)

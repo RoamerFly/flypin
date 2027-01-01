@@ -41,6 +41,8 @@ export default class Selection extends Extension {
             if (Main.layoutManager._startingUp) return GLib.SOURCE_CONTINUE;
             if (Main.overview.visible) { Main.overview.hide(); return GLib.SOURCE_CONTINUE; }
             if (!ready) {
+                if (GLib.getenv('FLYPIN_GNOME_MIXED')==='1' &&
+                    !GLib.file_test(parent+'/mixed-ready',GLib.FileTest.EXISTS)) return GLib.SOURCE_CONTINUE;
                 if (global.display.get_n_monitors()!==2 || global.display.get_primary_monitor()!==0)
                     return GLib.SOURCE_CONTINUE;
                 pointer.notify_absolute_motion(GLib.get_monotonic_time(),300,450);
