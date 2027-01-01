@@ -136,6 +136,15 @@ internal sealed class WindowsAudio : IAsyncDisposable
         internal void Simulate(string? id)
         {
             if (!synthetic) throw new InvalidOperationException();
+#if FLYPIN_DIAGNOSTICS
+            // A driver can stop capture while the endpoint still enumerates.
+            if (id == "stopped")
+            {
+                lock (gate)
+                    if (current != null) current.Stopped = true;
+                return;
+            }
+#endif
             simulated = id;
         }
 
@@ -165,7 +174,14 @@ internal sealed class WindowsAudio : IAsyncDisposable
                 // must reconnect by ID, never switch to a different endpoint.
                 string? id = synthetic ? simulated : followDefault ? DefaultId(true) : initial;
                 if (!system && id != initial) id = null;
-                if (previous != null && id == previous.Id && previous.Active) return;
+                if (previous != null && id == previous.Id)
+                {
+                    if (previous.Active) return;
+                    // RecordingStopped is a real interruption even when the
+                    // same endpoint is already available again. Report loss
+                    // before retrying it on the next poll so the UI can pause.
+                    id = null;
+                }
                 if (id != null && !token.IsCancellationRequested)
                     next = new Input(system, synthetic, id, muted);
             }
