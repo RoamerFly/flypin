@@ -29,7 +29,8 @@ binary=base/"ffmpeg-original"
 target=Path(sys.argv[-1])
 if target.name.startswith("pending-") and target.name.endswith(".part.mkv"):
     assert os.getenv("FLYPIN_WAYLAND_ENCODER_LIVE")=="1" and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
-    assert base==Path.home()/"FlyPin/env/bin" and target.parent.parent==base.parent/"temp"
+    assert base==Path.home()/"FlyPin/env/bin"
+    assert target.parent.parent==(Path.home() if os.getenv("FLYPIN_INTERRUPT_QUICK")=="1" else base.parent/"temp")
     assert target.parent.name.startswith(".FlyPin-") and "ffv1" in sys.argv
     (target.parent.parent/("armed-"+target.name)).touch(exist_ok=False)
     signal.signal(signal.SIGALRM,signal.SIG_DFL)
@@ -46,7 +47,8 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
     assert Path.cwd()==Path.home()/"FlyPin" and os.getenv(flag)=="1"
     assert Path("env/bin/libflypin-portal.so").is_file() and cast.count("OpenPipeWireRemote")==1
     movie=Path.home()/("中断续录.mp4" if encoder else "改尺寸续录.mp4")
-    chooser=save_portal(bus,root,movie,quick=False)
+    quick=os.getenv("FLYPIN_INTERRUPT_QUICK")=="1"
+    chooser=save_portal(bus,root,movie,quick=quick)
     log=out/"flypin-resize-source.log"
 
     def serial():
@@ -94,11 +96,33 @@ def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,
         timestamps(path,count)
         return path,count
 
+    if quick: click(cx,cy-52)
     click(cx+143,cy)
     move(1380,830)
     wait(lambda:len(lines("running "))==1,"hidden recording on native PipeWire",20)
     settle(1.65)
-    session,=Path("env/temp").glob(".FlyPin-*")
+    directory=Path.home() if quick else Path("env/temp")
+    session,=directory.glob(".FlyPin-*")
+    if quick:
+        from wayland_record_revoked import verify
+        assert not movie.exists() and chooser==["SaveFile"] and active_links(node)==1
+        if encoder:
+            assert len(list(directory.glob("armed-pending-*.part.mkv")))==1
+        else:
+            mode(1)
+        wait(lambda:lines("notice ready"),"automatic recovery notice",20)
+        assert movie.is_file() and not lines("editor ready") and not session.exists()
+        before=movie.stat().st_mtime_ns,movie.read_bytes()
+        notice=locate(out,"notice","quick-recovery",snap,settle)
+        press(notice,"ok")
+        wait(lambda:lines("notice closed") and "Close" in cast and active_links(node)==0,"release after quick MP4",10)
+        assert before==(movie.stat().st_mtime_ns,movie.read_bytes())
+        assert chooser==["SaveFile"] and len(lines("notice ready"))==1 and list(directory.glob("*.mp4"))==[movie]
+        detail=verify(out,movie,None)
+        timestamps(movie,int(detail.split()[2]))
+        return (f"F09-15 PipeWire serial {identity} quick {'encoder exit' if encoder else 'resize'}, {detail}, "
+                "12fps, one notice, no rewrite or editor, link released")
+
     pending={}
     def check_fragments(index):
         fragments=sorted(session.glob("pending-*.part.mkv"))
