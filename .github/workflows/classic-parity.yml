@@ -644,6 +644,38 @@ jobs:
           name: linux-print-${{ matrix.seat }}
           path: artifacts/parity/linux-print/
 
+  mac-print-cancel:
+    if: contains(github.event.head_commit.message, '[mac-print-cancel]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, rid: osx-arm64 }
+          - { runner: macos-15-intel, rid: osx-x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Select another local printer then cancel in the Mac print panel
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RID: ${{ matrix.rid }}
+        run: |
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/checks" -c Release -p:NuGetAudit=false -p:FlyPinHostedPrint=true "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/ClassicDesktop.targets"
+          xcrun clang -fobjc-arc -framework AppKit -framework ApplicationServices tests/PickerChecks/mac_print_cancel.m -o "$RUNNER_TEMP/mac-print-cancel"
+          python3 -IBu tests/PickerChecks/mac_print_cancel.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mac-print-cancel-${{ matrix.rid }}
+          path: artifacts/parity/${{ matrix.rid }}/mac-print*
+          retention-days: 7
+
   windows-print:
     if: contains(github.event.head_commit.message, '[windows-print]')
     runs-on: windows-2025
