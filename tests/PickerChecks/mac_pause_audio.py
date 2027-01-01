@@ -104,7 +104,11 @@ def stage():
             output = "[self.pcm replaceBytesInRange:NSMakeRange(0, bytes) withBytes:NULL length:0];"
             if source.count(output) != 1:
                 raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
-            source = source.replace(output, "probeCut((const int16_t *)pcm.bytes, bytes/StereoBytes, self.stopping);\n    " + output)
+            source_line = "    size_t pos = self.pcm.length;"
+            if source.count(source_line) != 1:
+                raise RuntimeError("Unexpected SCK callback boundary")
+            source = source.replace(source_line, "probeSource(left,right,stride,count,CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))); " + source_line)
+            source = source.replace(output, "probeQueue((const int16_t *)pcm.bytes, bytes/StereoBytes, self.pcm.length/StereoBytes); probeCut((const int16_t *)pcm.bytes, bytes/StereoBytes, self.stopping);\n    " + output)
             probe = ["-include", str(Path(__file__).with_name("mac_pause_probe.h"))]
         # MacNarrowDisplay sets FLYPIN_NATIVE_PORTRAIT only after this build.
         # CheckMacBar verifies a real 390x840 1x secondary before any capture.
@@ -274,6 +278,8 @@ def run():
     if is_origin:
         env["FLYPIN_CI_MAC_ORIGIN"] = "native"
         raise SystemExit(sp.run(sys.argv[1:], env=env, timeout=42, stdin=sp.DEVNULL).returncode)
+    if os.getenv("FLYPIN_SCK_COMPARE") == "1":
+        env["FLYPIN_SCK_SOURCE_TRACE"] = str(output / "source.txt")
     env["FLYPIN_CUT_TRACE"] = str(output / "input.txt")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         tone = Path(folder) / "input.wav"
@@ -298,6 +304,14 @@ def run():
             finally:
                 if player.poll() is None:
                     player.terminate()
+    if "FLYPIN_SCK_SOURCE_TRACE" in env:
+        segments = (output / "source.txt").read_text().split("start\n")[1:]
+        assert len(segments) == 3
+        for seg in segments:
+            pairs = [line.split() for line in seg.splitlines() if line.startswith("paired ")]
+            assert pairs and all(int(n)==4000 for _, _, n in pairs)
+            print("::notice::SCK exact sample pairs", len(pairs)*4000, "offset", pairs[0][1],
+                  [line for line in seg.splitlines() if not line.startswith("paired ")][:15])
     inspect(output, modes[case], case == "capture-pauses-switch")
 
 

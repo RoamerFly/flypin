@@ -3137,6 +3137,7 @@ jobs:
             contains(github.event.head_commit.message, '[compact-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-mac-missing-mic"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-mac-missing-mic"}]' ||
             contains(github.event.head_commit.message, '[history-bound]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"history-bound","wayland":"history-bound"}]' ||
             contains(github.event.head_commit.message, '[mac-stereo-mic]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-mic capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-mic capture-pauses-switch"}]' ||
+            contains(github.event.head_commit.message, '[mac-sck-source]') && '[{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[pip-mac]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[modal-encoder]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
@@ -3342,6 +3343,9 @@ jobs:
           # Check the actual execution architecture before accepting UI results.
           [[ "$(uname -m)" == "${RID#osx-}" || ("$RID" == osx-x64 && "$(uname -m)" == x86_64) ]]
           test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          if [[ "${{ contains(github.event.head_commit.message, '[mac-sck-source]') }}" == true ]]; then
+            export FLYPIN_SCK_COMPARE=1
+          fi
           if [[ "${{ contains(github.event.head_commit.message, '[mac-stereo-mic]') }}" == true ]]; then
             xcrun clang -fobjc-arc -mmacosx-version-min=13.0 -framework Foundation -framework AVFoundation -framework CoreMedia -framework AudioToolbox prototypes/Recording/mac_microphone.m -o "$RUNNER_TEMP/native-mic"
             export FLYPIN_MIC_STEREO_TEST=1
