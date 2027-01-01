@@ -138,6 +138,30 @@ internal sealed class LocalWindowCast : ILiveWindow
         finally { if (!selected) await cast.DisposeAsync(); }
     }
 
+    // Like 1.0.1 GrabAgain, request foreground only for the exact live
+    // client. A successful focus reply is never a visibility guarantee.
+    internal static async Task<bool> RevealForRetake(Window owner, LivePinTarget target, CancellationToken token)
+    {
+        if (!OperatingSystem.IsLinux() || DesktopCapture.UsesPortal || target.Window.Process==0) return false;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            await using var cast=await Open(owner,limit.Token,target:target);
+            if (cast==null) return false;
+            using var stop=limit.Token.Register(cast.AbortRead);
+            await cast.worker.StandardInput.WriteLineAsync("focus");
+            await cast.worker.StandardOutput.BaseStream.ReadExactlyAsync(cast.header.AsMemory(0,1),limit.Token);
+            return cast.header[0]==1;
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or
+            InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            token.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
     public async Task<SKBitmap?> Read(bool first,CancellationToken cancel)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);

@@ -783,7 +783,7 @@ public partial class SaveWindow : Window
                 await using var cast = automatic ? await WindowCast.Open(timeout.Token, allowMonitor: record && canReactivate || shade,
                     requestWheel: !record && !shade && horizontal.HasValue && allowSharedWheel, scroll: !record && horizontal.HasValue) : null;
                 if (automatic && cast == null) { Report("已取消窗口共享。"); return; }
-                if (review != null) await review.CheckWindow(displays, false, timeout.Token, fixedLayout);
+                if (review != null) await review.CheckWindow(displays, false, timeout.Token, fixedLayout, this);
                 VerifyRetakeLayout();
                 bool ordinary = !record && horizontal == null && !copyOnly && review == null
                     && request?.Direct != true && select == null && fixture == null;

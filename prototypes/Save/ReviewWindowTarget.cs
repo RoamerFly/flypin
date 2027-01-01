@@ -148,6 +148,12 @@ internal static partial class MacPointer
 
 internal sealed partial class SnapTargets
 {
+    internal sealed class ObscuredWindow(LivePinTarget client)
+        : IOException("原选区被其他窗口遮挡，请移开遮挡后复拍。")
+    {
+        internal LivePinTarget Client { get; } = client;
+    }
+
     // The ordered native tree is sampled before and after reading the desktop.
     // A matching coordinate without the same client is never sufficient.
     internal LivePinTarget FollowWindow(LivePinTarget target, ReviewAnchor? retake = null)
@@ -167,7 +173,7 @@ internal sealed partial class SnapTargets
                 if (boxes[i].Parent >= 0) continue;
                 var overlap = boxes[i].Rect.Intersect(moved.Selected);
                 if (overlap.Width > 0 && overlap.Height > 0)
-                    throw new IOException("原选区被其他窗口遮挡，请移开遮挡后复拍。");
+                    throw new ObscuredWindow(moved);
             }
             return moved;
         }
@@ -187,12 +193,23 @@ internal sealed partial class ReviewCapture
     }
 
     internal async Task CheckWindow(PixelRect[] displays, bool after, CancellationToken token,
-        (string?,PixelRect,double,bool,int)[]? layout = null)
+        (string?,PixelRect,double,bool,int)[]? layout = null, Avalonia.Controls.Window? owner = null)
     {
         if (Fixed is not { ActiveWindow: { } target } anchor) return;
         var desktop = anchor.Resolve(displays);
         var scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
-        var moved = scene.FollowWindow(target,anchor);
+        LivePinTarget moved;
+        try { moved = scene.FollowWindow(target,anchor); }
+        catch (SnapTargets.ObscuredWindow e) when (!after && anchor.Backend=="x11" && owner!=null && layout!=null)
+        {
+            // Only the pre-capture check may raise a covered window. Reject
+            // scale changes first, then re-read the full stacking order once.
+            target.CheckX11Scale(e.Client,desktop,layout);
+            if (!await LocalWindowCast.RevealForRetake(owner,e.Client,token)) throw;
+            await Task.Delay(180,token);
+            scene = await SnapTargets.Read(desktop,anchor.Frame,token,false);
+            moved = scene.FollowWindow(target,anchor);
+        }
         if (anchor.Backend=="x11" && layout!=null)
             target.CheckX11Scale(moved,desktop,layout);
         if (after && moved.Selected != anchor.Selection)

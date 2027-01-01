@@ -48,7 +48,9 @@ def main():
     notes=os.getenv("FLYPIN_RETAKE_NOTES")=="1"
     if notes: Path("gtk-pid").write_text(str(os.getpid()))
     if mixed: Path("gtk-window").write_text(f"{os.getpid()} {xid}")
+    reveal=os.getenv("FLYPIN_RETAKE_REVEAL")=="1"
     cover=window(1310,225)
+    if reveal: cover.add(Gtk.Image.new_from_pixbuf(solid(0xff00ffff)))
     app=sp.Popen(["./FlyPin.Save"],stdout=sp.PIPE,stderr=sp.STDOUT,text=True)
     log=Path(os.environ["FLYPIN_DUAL_OUTPUT"])/"review.txt"
     try:
@@ -70,7 +72,16 @@ def main():
                 win.move(1350,270)
                 image.set_from_pixbuf(solid(0x136fd5ff))
             elif name=="shift": win.move(1360,280)
+            elif name=="ordinary" and reveal:
+                cover.show_all()
+                cover.present()
+                settle(.3)
+                assert cover.is_active() and tuple(cover.get_position())==(1310,225)
+            elif name=="raised" and reveal:
+                assert win.is_active() and not cover.is_active(),"original window was not raised"
+                cover.hide()
             elif name=="cover":
+                if reveal: cover.set_keep_above(True)
                 cover.show_all()
                 cover.present()
             elif name=="resize":
@@ -100,7 +111,10 @@ def main():
         if app.returncode:
             print("::error title=Retake failure::"+data.replace("\n"," / ")[:900])
             raise SystemExit(1)
-        if notes: assert data.count("active note and original preserved")==(1 if os.getenv("FLYPIN_RETAKE_REMOVE_ONLY")=="1" else 4),data
+        if reveal:
+            assert "cover active note and original preserved" in data
+            if os.getenv("FLYPIN_RETAKE_TOP_ONLY")!="1": assert "ordinary cover raised original" in data
+        elif notes: assert data.count("active note and original preserved")==(1 if os.getenv("FLYPIN_RETAKE_REMOVE_ONLY")=="1" else 4),data
         if mixed:
             assert "X11 mixed retake PASS" in data and win.is_active(),data
     finally:

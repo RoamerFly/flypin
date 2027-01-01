@@ -86,12 +86,33 @@ public partial class SaveWindow
         var previous=source;
         var stamp=File.GetLastWriteTimeUtc(path);
         var bytes=File.ReadAllBytes(path);
+        bool reveal=Environment.GetEnvironmentVariable("FLYPIN_RETAKE_REVEAL")=="1";
+        if (reveal && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_TOP_ONLY")!="1")
+        {
+            Hide();
+            File.WriteAllText("request","ordinary");
+            await Wait(()=>File.Exists("ordinary.done"),"ordinary cover");
+            var screens=DesktopCapture.ReviewScreens();
+            var shot=new ReviewCapture(null,anchor);
+            var layout=RecordingControlsWin.LayoutOf(this);
+            await shot.CheckWindow(screens,false,token,layout,this);
+            using var frame=await DesktopCapture.Grab(new PixelRect(right.X+box.X,box.Y,box.Width,box.Height),false,token);
+            await shot.CheckWindow(screens,true,token,layout,this);
+            if(frame==null || !frame.Pixels.SequenceEqual(original.Pixels) || shot.Fixed?.ActiveWindow?.Window!=target.Window)
+                throw new IOException("Retake changed the original client or pixels");
+            File.WriteAllText("request","raised");
+            await Wait(()=>File.Exists("raised.done"),"original client did not regain focus");
+            Console.WriteLine("::notice title=X11 foreground::ordinary cover raised original GTK window, 15200 pixels match");
+            Show();
+            await Wait(()=>IsVisible && Bounds.Width>300,"return to workbench");
+        }
         foreach(var (name,expected) in new[]{
             ("cover","原选区被其他窗口遮挡，请移开遮挡后复拍。"),
             ("resize","原窗口尺寸、缩放或身份已变化，请重新定位复拍。"),
             ("minimize","未找到原窗口，请恢复原窗口后再试，或重新定位复拍。"),
             ("remove","屏幕布局、缩放或截图来源已变化，请使用“重新定位复拍”。")})
         {
+            if(reveal && name!="cover") continue;
             if(Environment.GetEnvironmentVariable("FLYPIN_RETAKE_REMOVE_ONLY")=="1" && name!="remove") continue;
             File.WriteAllText("request",name);
             await Wait(()=>File.Exists(name+".done"),name);
@@ -127,6 +148,7 @@ internal static class X11Review
             env("RUNNER_ENVIRONMENT")!="github-hosted" || env("HOME") is not { } home ||
             Path.GetDirectoryName(home)!=env("RUNNER_TEMP") || env("XAUTHORITY")?.Contains("xvfb-run.")!=true ||
             Environment.CurrentDirectory!=Path.Combine(home,"FlyPin")) return 2;
+        if(args is ["--live-window-worker"]) return DesktopCapture.RunWindowWorker();
         if(args is ["--snap-boxes"]) return DesktopCapture.RunSnapWorker();
         if (env("FLYPIN_RETAKE_NOTES")=="1" && args.Length==0)
         {
