@@ -228,7 +228,7 @@ internal static class ScrollToolbar
         EnableMove(bar,grip);
         if (OperatingSystem.IsMacOS()) MacPointer.PrepareOverlay(bar,picker:true);
         using var panels = new ScrollPanels(bar,area,cast == null && !DesktopCapture.UsesPortal ? placementTarget : null,
-            units,portalDock,region,desktop,preview);
+            units,portalDock,region,desktop,preview,maskSelection: mask != null ? target : null);
         // Sharing ends independently of the document. It must cancel the wheel
         // and any pending read, but never an active save or the user's decision.
         using var stop = new CancellationTokenSource();

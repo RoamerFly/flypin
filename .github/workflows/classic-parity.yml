@@ -2321,7 +2321,7 @@ jobs:
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           failed=0
-          for scenario in secondary-direct; do
+          for scenario in ${{ contains(github.event.head_commit.message, '[compact-scroll]') && 'secondary-compact' || 'secondary-direct' }}; do
             /usr/bin/python3 -Bu tests/PickerChecks/wayland_scroll_mask.py "$PWD/artifacts/scroll-mask/bin/FlyPin.Save/release" "$scenario" || failed=1
           done
           exit "$failed"

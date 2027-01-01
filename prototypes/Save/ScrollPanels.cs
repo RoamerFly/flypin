@@ -13,18 +13,20 @@ namespace FlyPin.Desktop;
 // Keep a real hole in the desktop. An uncomposited X11 window can otherwise
 // turn transparent pixels into an opaque black rectangle over the source.
 internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? target, double scale,
-    Grid? portalDock = null, PixelRect region = default, PixelSize desktop = default, Button? previewButton = null) : IDisposable
+    Grid? portalDock = null, PixelRect region = default, PixelSize desktop = default, Button? previewButton = null,
+    PixelRect? maskSelection = null) : IDisposable
 {
     private readonly List<Window> shades = [];
     private readonly ThumbnailView view = new();
     private Window? preview;
     private Border? anchored;
     private double stripHeight;
+    private double DockHeight(double thumbnailHeight) => stripHeight + 8 + thumbnailHeight;
     private void SetDock(bool visible)
     {
         if (anchored == null) return;
         anchored.IsVisible=visible;
-        toolbar.Height=stripHeight+(visible ? view.Height+8 : 0);
+        toolbar.Height=visible ? DockHeight(view.Height) : stripHeight;
     }
     private bool enabled = true, expanded, suspended;
     private bool ended;
@@ -144,13 +146,33 @@ internal sealed class ScrollPanels(Window toolbar, PixelRect screen, PixelRect? 
         return visible;
     }
 
+    private bool FitsMaskedDock(PixelRect selection)
+    {
+        // Mutter places the whole surface, including transparent space beside
+        // the thumbnail. The mask only accepts 1:1 monitor coordinates.
+        var available = toolbar.Screens.All.FirstOrDefault(s => s.Bounds == screen)?.WorkingArea.Intersect(screen) ?? screen;
+        if (available.Width <= 0 || available.Height <= 0) available = screen;
+        int width = (int)Math.Ceiling(toolbar.Width);
+        int height = (int)Math.Ceiling(DockHeight(size.Height));
+        return width <= available.Width && height <= available.Height &&
+            (selection.X - available.X >= width || available.Right - selection.Right >= width ||
+             selection.Y - available.Y >= height || available.Bottom - selection.Bottom >= height);
+    }
+
     private bool PositionPreview()
     {
         if (ended || suspended || !enabled || size.Width <= 0 || size.Height <= 0) return false;
         if (anchored != null)
         {
-            // Avoid covering a nearly full-screen source by default. An
-            // explicit toggle always works, including on small monitors.
+            // Recheck as the stitch grows. Returning false on a manual toggle
+            // opens the full preview while acquisition is paused.
+            if (maskSelection is { } selection && !FitsMaskedDock(selection))
+            {
+                SetDock(false);
+                return false;
+            }
+            // Window-only sharing can still show an explicit preview even
+            // when the document nearly fills the shared image.
             if (!expanded && Math.Max(region.X,desktop.Width-region.Right)<size.Width+10*scale &&
                 Math.Max(region.Y,desktop.Height-region.Bottom)<size.Height+10*scale)
             {

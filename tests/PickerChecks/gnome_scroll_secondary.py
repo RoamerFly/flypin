@@ -17,10 +17,11 @@ from wayland_record_input import pipewire_snapshot
 def verify(stack,out,launch):
     home=Path.home()
     direct=out.name=="scroll-mask-secondary-direct"
+    compact=out.name=="scroll-mask-secondary-compact"
     confirm=out.name=="scroll-mask-secondary-confirm"
     unplug=out.name=="scroll-mask-secondary-unplug"
     live=out.name=="scroll-mask-record-gnome-ink-live"
-    assert (live or confirm or direct or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+    assert (live or compact or confirm or direct or unplug or out.name=="scroll-mask-secondary") and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
     env=seat.profile(dict(os.environ),out)
     observer=home/"data/gnome-shell/extensions/geometry@flypin"
     observer.mkdir()
@@ -159,17 +160,20 @@ def verify(stack,out,launch):
     seat.drive("mousemove",410,480)
     settle(.8)
     original=snap("desktop")
-    left_edge=920 if direct else 960
-    crop=(1600+left_edge,220,1920+left_edge,420)
+    left_edge=230 if compact else 920 if direct else 960
+    top,width,height0=(100,820,520) if compact else (220,320,200)
+    crop=(1600+left_edge,top,1600+left_edge+width,top+height0)
+    def source(offset,extra=0):
+        return page.crop((left_edge,top+offset,left_edge+width,top+height0+offset+extra))
     if live:
         ink.verify_screen(original,0)
     else:
-        assert original.crop(crop).tobytes()==page.crop((left_edge,220,left_edge+320,420)).tobytes(),"GTK secondary content"
-        Path("crop").write_text("960 220")
+        assert original.crop(crop).tobytes()==source(0).tobytes(),"GTK secondary content"
+        Path("crop").write_text("230 100" if compact else "960 220")
     assert monitor.poll() is None
     if confirm:
         original.crop((0,0,1600,1000)).save("primary.png")
-    app=launch("flypin",["./FlyPin.Save","record-gnome-ink-live" if live else "secondary-direct" if direct else "secondary-unplug" if unplug else "secondary-confirm" if confirm else "secondary"])
+    app=launch("flypin",["./FlyPin.Save",out.name.removeprefix("scroll-mask-")])
 
     def chooser():
         info=state()
@@ -290,7 +294,7 @@ def verify(stack,out,launch):
         settle(.82)
         image=snap(stage)
         assert image.crop(primary).tobytes()==original.crop(primary).tobytes(),"primary output shaded"
-        assert image.crop(crop).tobytes()==page.crop((left_edge,220+offset,left_edge+320,420+offset)).tobytes(),"selection obscured"
+        assert image.crop(crop).tobytes()==source(offset).tobytes(),"selection obscured"
         dim=np.asarray(image.crop(shade)).astype(np.int16)
         expected=np.asarray(page.crop((20,390+offset,80,456+offset)))*.53+np.array([8,19,23])*.47
         assert np.abs(dim-np.rint(expected)).max()<=3,"missing secondary mask"
@@ -305,12 +309,27 @@ def verify(stack,out,launch):
         print(f"::notice title=GNOME mask {stage}::global={x},{y} height={height}, match={score}")
         assert [app.pid,x,y,694,height,"FlyPin 滚动截图"] in windows,windows
         assert score>.73 and 1600<=x<=2880-694 and 0<=y<=720-height
-        assert x+694<=crop[0] or y+height<=220 or y>=420
+        assert x+694<=crop[0] or x>=crop[2] or y+height<=crop[1] or y>=crop[3]
         return x,y,height
 
     x,y,height=toolbar("initial",0,"ready")
-    assert (x,y)==(crop[2]-694,430) and height>44
-    if not confirm and not direct and not unplug:
+    if compact:
+        # The 200x128 thumbnail fits either side, but not the full 694x180 surface.
+        assert height==44 and (y+height<=100 or y>=620)
+        tx,ty=map(int,Path("toggle").read_text().split())
+        assert 0<tx<694 and 0<ty<44
+        seat.drive("mousemove",x+tx,y+ty,"sleep",.12,"click",1)
+        wait(Path("previewing").is_file,"full preview fallback after toggle")
+        assert links()==1 and not clicks and not wheels
+        snap("full-preview")
+        seat.drive("key","--delay",90,"Escape")
+        wait(Path("resumed").is_file,"Esc returned to compact toolbar")
+        seat.drive("mousemove",400,500)
+        _,_,resumed=toolbar("resumed",0,"resumed")
+        assert resumed==44 and links()==1 and not clicks and not wheels
+    else:
+        assert (x,y)==(crop[2]-694,430) and height>44
+    if not compact and not confirm and not direct and not unplug:
         seat.drive("mousemove",x+12,y+21,"sleep",.14,"mousedown",1)
         try:
             for i in range(1,7):
@@ -320,14 +339,15 @@ def verify(stack,out,launch):
         seat.drive("mousemove",400,500)
         bx,by,_=toolbar("dragged",0,"ready")
         assert bx<x-260 and by<y-200,"toolbar did not follow the grip"
-    seat.drive("mousemove",2670,324,"sleep",.14,"click",1)
+    local_x=640 if compact else 1070
+    seat.drive("mousemove",1600+local_x,324,"sleep",.14,"click",1)
     wait(lambda:clicks,"click through mask")
-    seat.drive("mousemove",2670,325,"sleep",.15,"click",5)
+    seat.drive("mousemove",1600+local_x,325,"sleep",.15,"click",5)
     wait(lambda:wheels,"GTK manual wheel")
-    assert clicks==[(1070,324,1)] and wheels==[(1070,325,True)],(clicks,wheels)
+    assert clicks==[(local_x,324,1)] and wheels==[(local_x,325,True)],(clicks,wheels)
     wait(Path("appended").is_file,"GTK scroll appended",14)
     ax,ay,expanded=toolbar("scrolled",48,"appended")
-    assert expanded>height and links()==1
+    assert (expanded==44 if compact else expanded>height) and links()==1
     dx,dy=map(int,Path("appended").read_text().split())
     assert (dx,dy)==(590,22)
     if unplug:
@@ -379,8 +399,8 @@ def verify(stack,out,launch):
     else:
         assert events().count("interface=org.freedesktop.portal.Session; member=Close")==1
     with Image.open(shutil.copy2("result.png",out/"result.png")) as image:
-        assert image.size==(320,248)
-        assert image.convert("RGBA").tobytes()==page.crop((left_edge,220,left_edge+320,468)).convert("RGBA").tobytes()
+        assert image.size==(width,height0+48)
+        assert image.convert("RGBA").tobytes()==source(0,48).convert("RGBA").tobytes()
     app=None
     settle(.4)
     if unplug:
@@ -392,6 +412,10 @@ def verify(stack,out,launch):
         return
     restored=snap("released")
     assert restored.crop(shade).tobytes()==page.crop((20,438,80,504)).tobytes(),"mask survived completion"
+    if compact:
+        print("::notice title=GNOME F06-04 compact::secondary 1280x720, crop 230,100 820x520, "
+              "694x44 dock collapsed, manual preview, Esc, GTK wheel +48, Done, 465760 pixels exact, links 1/0")
+        return
     detail=("injected prior Shell primary 1600x1000 and Scroll action, real mapped preview, Right and Return"
             if confirm else "native picker drag 320x200" if direct else "grip drag")
     print("::notice title=GNOME F06-04 secondary::system chooser, main unshaded, secondary 1280x720+1600, "
