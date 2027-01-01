@@ -27,6 +27,7 @@ public partial class SaveWindow
 internal sealed partial class PinWindow
 {
     private PixelRect? initialSelection;
+    private bool doubleRaster;
     internal PortalPinOrigin? SelectionOrigin { private get; init; }
     private (double Zoom, double Opacity)? originalView;
     private sealed record ResizeGrip(IPointer Pointer, PixelPoint Down, PixelPoint Origin,
@@ -46,6 +47,13 @@ internal sealed partial class PinWindow
     internal void PrepareSelection(PixelRect bounds, PinMark[] annotations)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidDataException("贴图选区无效。");
+        if (SelectionOrigin!=null && PinInput.IsGnomeWayland(this) &&
+            SelectionOrigin.DoubleRasterSelection(PortalPinOrigin.Layout(Screens),bounds) is { } logical &&
+            CanPlaceSelection(SelectionOrigin.Outputs,logical))
+        {
+            bounds=logical;
+            doubleRaster=true;
+        }
         initialSelection = bounds;
         PrepareLayers(annotations);
     }
@@ -65,7 +73,7 @@ internal sealed partial class PinWindow
     {
         // Width/Height are DIPs, Position is a desktop coordinate. The border
         // and glow must sit outside the selection, even on a second monitor.
-        scale = MacPointer.DesktopScale(scale);
+        scale = doubleRaster ? 1 : MacPointer.DesktopScale(scale);
         int inset = InsetPixels(scale);
         zoom = bounds.Width / (SnapshotSize.Width * scale);
         Width = (bounds.Width + inset * 2) / scale;

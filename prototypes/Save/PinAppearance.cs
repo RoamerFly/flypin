@@ -257,7 +257,7 @@ internal sealed partial class PinWindow
         bool CanPosition()
         {
             var current=PortalPinOrigin.Layout(Screens);
-            if ((SelectionOrigin==null || SelectionOrigin.Matches(current)) &&
+            if ((SelectionOrigin==null || SelectionOrigin.Matches(current,doubleRaster ? 2 : 1)) &&
                 CanPlaceSelection(current,bounds)) return true;
             report("无法确定选区在桌面上的位置，已由系统放置贴图。可拖动调整。");
             return false;
@@ -275,7 +275,7 @@ internal sealed partial class PinWindow
                 if (cancelPlacement || !IsVisible || locked) break;
                 if (!IsActive) continue;
                 if (!CanPosition()) break;
-                var request=PinMoveMessage(bus,"Place",bounds.X-margin,bounds.Y-margin);
+                var request=PinMoveMessage(bus,doubleRaster ? "PlaceDouble" : "Place",bounds.X-margin,bounds.Y-margin);
                 if (await bus.CallMethodAsync(request,static (reply,_)=>reply.GetBodyReader().ReadBool())
                     .WaitAsync(timeout.Token)) break;
             }

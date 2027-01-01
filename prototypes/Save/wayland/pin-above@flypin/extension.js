@@ -102,11 +102,15 @@ export default class PinAbove extends Extension {
         this._movePin(id, x, y, invocation, true);
     }
 
+    PlaceDoubleAsync([id,x,y], invocation) {
+        this._movePin(id, x, y, invocation, true, false, 2);
+    }
+
     AnchorAsync([id,dx,dy], invocation) {
         this._movePin(id, dx, dy, invocation, false, true);
     }
 
-    _movePin(id, dx, dy, invocation, absolute, anchor = false) {
+    _movePin(id, dx, dy, invocation, absolute, anchor = false, raster = 1) {
         const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
         const pin = global.display.focus_window;
         if (!this._pins.has(pin) || !/^[a-f0-9]{12}$/.test(id) || (!absolute && !anchor && Math.abs(dx)+Math.abs(dy) !== 1) ||
@@ -134,10 +138,11 @@ export default class PinAbove extends Extension {
                         const displays = Array.from({length: global.display.get_n_monitors()},
                             (_, i) => pin.get_work_area_for_monitor(i));
                         // A selected image may span adjacent work areas. Require
-                        // full coverage and reject overlap, work-area gaps and
-                        // scaled outputs. Preserve the existing grip policy.
+                        // full coverage and an integer Shell raster matching
+                        // the current outputs. Preserve the existing grip policy.
                         const covered = () => {
-                            if (displays.some((_, i) => global.display.get_monitor_scale(i) !== 1))
+                            const scales = displays.map((_, i) => global.display.get_monitor_scale(i));
+                            if (Math.max(...scales) !== raster || scales.some(s => s !== 1 && s !== 2))
                                 return false;
                             const parts = [];
                             let area = 0;
@@ -227,6 +232,8 @@ export default class PinAbove extends Extension {
             <method name="Anchor"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="Place"><arg type="s" direction="in"/><arg type="i" direction="in"/>
+                <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+            <method name="PlaceDouble"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="Nudge"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>

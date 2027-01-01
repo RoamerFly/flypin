@@ -253,17 +253,20 @@ def check_screenshot():
     saved,=(root/"top/env/data/auto-pins").glob("*.png")
     seam=env.get("FLYPIN_GNOME_SEAM")=="1"
     bounds=(1422,230,1773,410) if seam else (2520,230,2871,410)
+    factor=2 if mixed else 1
+    bounds=tuple(v*factor for v in bounds)
     def load(file,full=True):
         with Image.open(file) as image:
-            assert image.size==((2880,1000) if full else (351,180)),(file,image.size)
+            assert image.size==((2880*factor,1000*factor) if full else (351*factor,180*factor)),(file,image.size)
             return (image.crop(bounds) if full else image).convert("RGB")
     ref=load(result/"reference.png")
-    assert len({ref.getpixel(p) for p in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
+    assert len({ref.getpixel((x*factor,y*factor)) for x,y in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
     for name,image in [("portal",load(path)),("saved",load(saved,False)),("shown",load(root/"rendered.png"))]:
         image.save(result/(name+"-crop.png"))
         diff=ImageChops.difference(ref,image).getbbox()
+        print("::notice title=GNOME crop::",name,image.size,diff)
         assert not diff,(name,diff)
-    print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, 63180 desktop, portal, persisted and shown RGB pixels exact")
+    print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, "+str(63180*factor*factor)+" desktop, portal, persisted and shown RGB pixels exact")
 
 
 with (nullcontext(env["HOME"]) if real or unplug else tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"])) as temp:

@@ -78,6 +78,14 @@ public partial class SaveWindow
         if (!DesktopCapture.UsesPortal || Screens.All.Count!=2 ||
             Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
             Root!=Environment.GetEnvironmentVariable("FLYPIN_ORDER_ROOT")) throw new IOException("Hosted dual display only");
+        var twice=new PortalPinOrigin(original,new(5760,2000));
+        var pixels=new PixelRect(2844,460,702,360);
+        Check(twice.DoubleRasterSelection(original,pixels)==new PixelRect(1422,230,351,180) &&
+            twice.DoubleRasterSelection(original,pixels.WithY(461))==null &&
+            twice.DoubleRasterSelection([primary],pixels)==null &&
+            layout.DoubleRasterSelection(original,pixels)==null,
+            "F04-01 exact logical placement for unchanged double raster only");
+        Console.WriteLine("GNOME outputs "+string.Join(" / ",Screens.All.Select(s=>$"{s.Bounds} scale={s.Scaling}")));
         var previous=testCaptureSource;
         int calls=0;
         var opened=new List<string>();
