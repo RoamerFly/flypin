@@ -1119,6 +1119,8 @@ internal sealed partial class RegionPicker : Decorator
             MacPointer.CoverDisplay(host, display);
             foreground?.ShowMacPicker(display, macSource);
         }
+        using var peers = OperatingSystem.IsMacOS() && combined && MacPointer.IndependentSpaces
+            ? MacPickerScreens.Open(host,display) : null;
         bool AcceptsCommands() => picker.passive && !picker.reviewingText &&
             picker.textEntry == null && !revoked.IsCancellationRequested;
         using var fullscreenKeys = foreground?.Passive == true && action != null && relocation == null

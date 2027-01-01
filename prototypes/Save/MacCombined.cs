@@ -13,9 +13,11 @@ internal static partial class MacPointer
     [DllImport(Obj, EntryPoint = "objc_msgSend")]
     private static extern byte SeparateSpaces(nint instance, nint selector);
 
-    // One borderless picker can span screens only in a shared Space. A
-    // single, unscaled image also requires the same backing ratio on every
-    // display. Never infer that ratio from the primary screen alone.
+    internal static bool IndependentSpaces =>
+        SeparateSpaces(objc_getClass("NSScreen"),sel_registerName("screensHaveSeparateSpaces"))!=0;
+
+    // One frozen bitmap requires a common backing ratio. Independent
+    // Spaces are covered by additional windows over this same bitmap.
     internal static PixelSize? CombinedFrame(PixelRect[] displays)
     {
         if (!OperatingSystem.IsMacOS() || displays.Length < 2 || !Dispatcher.UIThread.CheckAccess()) return null;
@@ -23,8 +25,7 @@ internal static partial class MacPointer
         {
             var screens = objc_getClass("NSScreen");
             var selector = sel_registerName("screensHaveSeparateSpaces");
-            if (screens == 0 || Responds(screens, sel_registerName("respondsToSelector:"), selector) == 0 ||
-                SeparateSpaces(screens, selector) != 0) return null;
+            if (screens == 0 || Responds(screens, sel_registerName("respondsToSelector:"), selector) == 0) return null;
             var ids = new uint[64];
             if (CGGetActiveDisplayList((uint)ids.Length, ids, out var count) != 0 || count != displays.Length) return null;
             int scale = 0;

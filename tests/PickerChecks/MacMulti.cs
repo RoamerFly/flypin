@@ -172,7 +172,8 @@ public partial class SaveWindow
         var side = areas.Single(a=>a.Width==390 && a.Height==840);
         if (areas.Length != 2 || side == primary || side.Intersect(primary).Width > 0)
             throw new IOException("Unexpected layout");
-        if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="seam") MacPointer.TraceMultiLayout();
+        bool seamTest=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="seam";
+        if (seamTest) MacPointer.TraceMultiLayout();
         var combined = MacPointer.CombinedFrame(areas);
         Console.WriteLine($"MULTI CG primary={primary} portrait={side} combined={combined?.ToString() ?? "unavailable"}");
         var patch = new Grid { ColumnDefinitions=new("*,*"), RowDefinitions=new("*,*") };
@@ -186,6 +187,7 @@ public partial class SaveWindow
         var pattern = new Window { Title="Mac secondary pixels", WindowDecorations=WindowDecorations.None,
             WindowStartupLocation=WindowStartupLocation.Manual, Position=new(side.X,side.Y+128),
             Width=390,Height=440,CanResize=false,Content=patch };
+        Window? primaryPattern=null;
         Window? Selector() => app.Windows.SingleOrDefault(w=>w.Title=="选择截图区域" && w.IsVisible);
         async Task Wait(Func<bool> ready,string phase)
         {
@@ -210,20 +212,25 @@ public partial class SaveWindow
             var state = p.MultiState;
             var physical = new PixelRect(host.PointToScreen(default),PixelSize.FromSize(host.ClientSize,1));
             Console.WriteLine($"MULTI selector={physical} display={state.Area} frame={state.Pixels} scale={host.RenderScaling}");
-            if (state.Area != area || physical != area || state.Combined != (area==DesktopCapture.Combined(areas)))
+            if (seamTest)
+                foreach (var overlay in app.Windows.Where(w=>w.IsVisible && w.Title=="跨屏取景"))
+                    Console.WriteLine($"MULTI mirror={overlay.PointToScreen(default)}/{overlay.ClientSize} active={overlay.IsActive}");
+            if (state.Area != area || (!seamTest && physical != area) || state.Combined != (area==DesktopCapture.Combined(areas)))
                 throw new IOException("Wrong selector screen "+area);
             return (host,p);
         }
         async Task Drag(RegionPicker p,PixelRect box,PixelRect local)
         {
-            await MacMulti.Mouse(5,box.Right,box.Bottom);
-            await MacMulti.Mouse(1,box.Right,box.Bottom);
+            int from=seamTest && side.X>0 ? box.X : box.Right;
+            int to=from==box.X ? box.Right : box.X;
+            await MacMulti.Mouse(5,from,box.Bottom);
+            await MacMulti.Mouse(1,from,box.Bottom);
             try
             {
                 await MacMulti.Mouse(6,box.X+box.Width/2,box.Y+box.Height/2);
-                await MacMulti.Mouse(6,box.X,box.Y);
+                await MacMulti.Mouse(6,to,box.Y);
             }
-            finally { await MacMulti.Mouse(2,box.X,box.Y); }
+            finally { await MacMulti.Mouse(2,to,box.Y); }
             await Task.Delay(180,token);
             if (p.MultiState.Selection != local) throw new IOException($"drag={box} expected={local} got={p.MultiState}");
         }
@@ -231,6 +238,18 @@ public partial class SaveWindow
         Opened+=(_,_)=>shown=true;
         try
         {
+            if (seamTest)
+            {
+                // Keep both halves of the seam deterministic. A stripe and
+                // the secondary's horizontal swatch edge catch x/y shifts.
+                var main=new Grid { Background=Brushes.Cyan };
+                main.Children.Add(new Border { Width=5, Background=Brushes.White, Margin=new Thickness(19,0),
+                    HorizontalAlignment=side.X<0 ? Avalonia.Layout.HorizontalAlignment.Left : Avalonia.Layout.HorizontalAlignment.Right });
+                primaryPattern=new Window { Title="Mac primary pixels", WindowDecorations=WindowDecorations.None,
+                    WindowStartupLocation=WindowStartupLocation.Manual, Position=new(side.X<0 ? 0 : primary.Right-390,side.Y+128),
+                    Width=390, Height=440, CanResize=false, Content=main };
+                primaryPattern.Show();
+            }
             pattern.Show();
             pattern.Activate();
             await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
@@ -242,7 +261,7 @@ public partial class SaveWindow
                 new[] { reference.GetPixel(105,250), reference.GetPixel(258,250), reference.GetPixel(105,410),
                         reference.GetPixel(258,410) }.Distinct().Count()!=4)
                 throw new IOException($"Expected four screen swatches on {side} got {reference.Width}x{reference.Height} at {pattern.Position}");
-            if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")!="seam")
+            if (!seamTest)
             {
                 var session = Capture(cancel:token);
                 var first = await Picker(combined==null ? primary : DesktopCapture.Combined(areas));
@@ -286,18 +305,72 @@ public partial class SaveWindow
             {
                 pattern.Show();
                 await Task.Delay(450,token);
+                using var primarySource=seamTest ? await CaptureFrame(primary,false,token)
+                    ?? throw new IOException("No primary reference") : null;
                 var next = Capture(cancel:token);
                 var area = DesktopCapture.Combined(areas);
                 var both = await Picker(area);
                 int seam = side.X<0 ? primary.X : primary.Right;
                 int scale = frame.Width/area.Width;
-                var cross = new PixelRect(seam-80,Math.Max(side.Y,primary.Y)+240,160,108);
+                var cross = new PixelRect(seam-80,Math.Max(side.Y,primary.Y)+(seamTest ? 260 : 240),160,108);
                 var expected = new PixelRect((cross.X-area.X)*scale,(cross.Y-area.Y)*scale,160*scale,108*scale);
                 if (!both.Picker.MultiState.Combined || both.Picker.MultiState.Pixels!=frame) throw new IOException("No combined frame");
                 await Drag(both.Picker,cross,expected);
                 var pixels=new SKColor[expected.Width*expected.Height];
-                for (int y=0;y<expected.Height;y++) for (int x=0;x<expected.Width;x++)
-                    pixels[y*expected.Width+x]=both.Picker.MultiPixel(expected.X+x,expected.Y+y);
+                bool painted=true;
+                if (primarySource!=null)
+                {
+                    if (scale!=1 || primarySource.Width!=primary.Width || primarySource.Height!=primary.Height)
+                        throw new IOException("Seam reference requires matching 1x displays");
+                    await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
+                    await Task.Delay(320,token);
+                    // Read the compositor output, never the picker's backing
+                    // bitmap. Check each display even if the other looks good.
+                    static int Delta(SKColor a,SKColor b)=>Math.Max(Math.Abs(a.Red-b.Red),
+                        Math.Max(Math.Abs(a.Green-b.Green),Math.Abs(a.Blue-b.Blue)));
+                    foreach (var (display,original) in new[]{(primary,primarySource),(side,reference)})
+                    {
+                        using var live=await CaptureFrame(display,false,token) ?? throw new IOException("No displayed picker");
+                        if (live.Width!=display.Width || live.Height!=display.Height)
+                            throw new IOException($"Display changed {display} -> {live.Width}x{live.Height}");
+                        var part=cross.Intersect(display);
+                        if (part.Width!=80 || part.Height!=108) throw new IOException($"Bad seam coverage {part}");
+                        SKColor At(SKBitmap image,int x,int y)=>image.GetPixel(x-display.X,y-display.Y);
+                        for (int y=part.Y;y<part.Bottom;y++) for (int x=part.X;x<part.Right;x++)
+                            pixels[(y-cross.Y)*cross.Width+x-cross.X]=At(original,x,y);
+                        int inner=0,masked=0,line=0;
+                        for (int x=part.X+12;x<part.Right-12;x++)
+                        {
+                            for (int j=0;j<8;j++)
+                            {
+                                int y=part.Y+32+j;
+                                if (Delta(At(live,x,y),At(original,x,y))<=12) inner++;
+                                y=part.Y-52+j;
+                                var before=At(original,x,y);
+                                var after=At(live,x,y);
+                                if (Math.Max(before.Red,Math.Max(before.Green,before.Blue))-
+                                    Math.Max(after.Red,Math.Max(after.Green,after.Blue))>=24) masked++;
+                            }
+                            // The two-pixel accent straddles the top edge.
+                            for (int y=part.Y-1;y<=part.Y;y++)
+                            {
+                                var color=At(live,x,y);
+                                if (Delta(color,new SKColor(124,238,192))<=22 ||
+                                    Delta(color,new SKColor(20,104,79))<=22) { line++; break; }
+                            }
+                        }
+                        Console.WriteLine($"MULTI F01-03 visible {part} original={inner}/448 shade={masked}/448 border={line}/56 "+
+                            $"source={At(original,part.X+40,part.Y+32)} live={At(live,part.X+40,part.Y+32)} "+
+                            $"mask={At(live,part.X+40,part.Y-48)} edge={At(live,part.X+40,part.Y)}");
+                        painted &= inner==448 && masked==448 && line==56;
+                    }
+                    if (pixels.Take(160).Distinct().Count()<3 ||
+                        pixels.AsSpan(0,160).SequenceEqual(pixels.AsSpan(160*100,160)))
+                        throw new IOException("Seam reference missing primary stripe or secondary color transition");
+                }
+                else
+                    for (int y=0;y<expected.Height;y++) for (int x=0;x<expected.Width;x++)
+                        pixels[y*expected.Width+x]=both.Picker.MultiPixel(expected.X+x,expected.Y+y);
                 await MacMulti.Key(both.Host,36);
                 await next.WaitAsync(token);
                 using var read=await Clipboard!.TryGetBitmapAsync() ?? throw new IOException("No cross-display copy");
@@ -308,8 +381,12 @@ public partial class SaveWindow
                     throw new IOException("Combined clipboard size changed");
                 for (int y=0;y<expected.Height;y++) for (int x=0;x<expected.Width;x++)
                     if (copy.GetPixel(x,y)!=pixels[y*expected.Width+x])
-                        throw new IOException($"Combined clipboard mismatch {x},{y}");
-                Console.WriteLine($"MULTI F01-03 cross-display drag={cross} pixels={expected} same-scale={scale}");
+                        throw new IOException($"Combined clipboard mismatch {x},{y}: {copy.GetPixel(x,y)} != {pixels[y*expected.Width+x]}");
+                if (seamTest && (shown || IsVisible || pins.Count!=0 ||
+                    app.Windows.Any(w=>w.IsVisible && (w.Title is "跨屏取景" or "选择截图区域"))))
+                    throw new IOException("Enter left a picker, pin or editor open");
+                if (!painted) throw new IOException($"Enter copied {pixels.Length} source pixels but displayed seam overlay is incomplete");
+                Console.WriteLine($"MULTI F01-03 cross-display drag={cross} pixels={expected} same-scale={scale} Enter copy={pixels.Length}");
             }
         }
         finally
@@ -317,6 +394,7 @@ public partial class SaveWindow
             pendingSelection?.Cancel();
             foreach (var pin in pins.ToArray()) pin.ExitSession(false);
             pattern.Close();
+            primaryPattern?.Close();
         }
     }
 }

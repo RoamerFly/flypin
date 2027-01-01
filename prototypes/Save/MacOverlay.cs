@@ -57,6 +57,7 @@ internal static partial class MacPointer
     // front of the source. Keep the key window in place during live refresh.
     internal static void SetPickerOpacity(Window host, double value)
     {
+        MacPickerScreens.SyncOpacity(host,value);
         if (host.TryGetPlatformHandle() is not IMacOSTopLevelPlatformHandle handle) return;
         var original = handle.NSWindow;
         var drawing = Send(handle.NSView,sel_registerName("window"));
