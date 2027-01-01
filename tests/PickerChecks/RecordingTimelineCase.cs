@@ -53,6 +53,7 @@ public partial class SaveWindow
             if (DesktopCapture.Displays(Screens,false).Areas.Single()!=area) throw new IOException("Unexpected X11 desktop");
         }
         string helper=Path.Combine(AppContext.BaseDirectory,"env","recorder","FlyPin.Capture");
+        bool closeOnly=operation=="capture-retake" && Env("FLYPIN_CHECK_CLOSE")=="1";
         bool cameraAuth=Env("FLYPIN_MAC_CAMERA_AUTH")=="1";
         bool cameraWaitPause=Env("FLYPIN_CAMERA_WAIT_PAUSE")=="1";
         if (cameraWaitPause && !cameraAuth) throw new IOException("Camera pause requires the isolated Mac fixture");
@@ -155,6 +156,23 @@ public partial class SaveWindow
                     if (running.IsCompleted) throw new IOException(step+" closed with "+await running);
                     await Task.Delay(35,token);
                 }
+            }
+            if (closeOnly)
+            {
+                await Wait(()=>ButtonFor("×")!=null && ButtonFor("暂停")!=null && ButtonFor(stop)!=null,"live close button");
+                await Task.Delay(350,token);
+                var close=ButtonFor("×")!;
+                await ClassicDesktopCheck.Snap(Bar()!,"recording-close");
+                var glyph=close.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Text=="×");
+                var mid=glyph.TranslatePoint(new Point(glyph.Bounds.Width/2,glyph.Bounds.Height/2),close);
+                Check(mid.HasValue && Math.Abs(mid.Value.X-close.Bounds.Width/2)<=1 &&
+                    Avalonia.Automation.AutomationProperties.GetName(close)=="放弃本次录制",
+                    $"F09-09 close center {mid} in {close.Bounds.Size}, accessible name");
+                Press(close);
+                Window? Dialog()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="退出录屏");
+                await Wait(()=>Dialog()?.ClientSize.Width>0,"close prompts before discard");
+                Press(Dialog()!.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="是"));
+                return await running.WaitAsync(token);
             }
             async Task Live(string stage,int repaired=0)
             {
@@ -655,6 +673,12 @@ public partial class SaveWindow
                 if (!IsVisible) Show();
             }
             string? result=await Run(false);
+            if (closeOnly)
+            {
+                Check(result==null && !File.Exists(movie) && Sessions().Length==0 && pick==0,
+                    "F09-09 close confirmed, no movie or scratch session");
+                return;
+            }
             Check(result==movie && pick==(operation=="capture-quick"?2:quick?1:0) && !editingVideo && File.Exists(movie) &&
                   (unconfirmed ? Sessions().Length==1 :
                    Sessions().Length==0 && !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any()),
