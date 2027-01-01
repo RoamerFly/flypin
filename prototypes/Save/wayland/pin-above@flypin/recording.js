@@ -22,6 +22,14 @@ const xml = `<node><interface name="org.flypin.Recording">
     <arg type="i" direction="in"/><arg type="i" direction="in"/>
     <arg type="b" direction="out"/>
   </method>
+  <method name="PlaceControl">
+    <arg type="s" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="b" direction="out"/>
+  </method>
 </interface></node>`;
 
 export class RecordingLayer extends MonitorLayout {
@@ -44,7 +52,11 @@ export class RecordingLayer extends MonitorLayout {
         this.request([id, ...region], {x, y, width, height}, invocation);
     }
 
-    request(args, screen, invocation) {
+    PlaceControlAsync([id, x, y, width, height, ...region], invocation) {
+        this.request([id, ...region], {x, y, width, height}, invocation, true);
+    }
+
+    request(args, screen, invocation, controlsOnly = false) {
         const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
         if (!this.Available() || !/^[a-f0-9]{32}$/.test(args[0])) {
             finish(false);
@@ -58,7 +70,7 @@ export class RecordingLayer extends MonitorLayout {
                 try {
                     const [pid] = bus.call_finish(result).deepUnpack();
                     const index = this.monitor(screen);
-                    ok = pid > 0 && index >= 0 && this.Available() && this.place(pid, index, ...args);
+                    ok = pid > 0 && index >= 0 && this.Available() && this.place(pid, index, controlsOnly, ...args);
                 } catch (error) {
                     console.warn('FlyPin recording placement: ' + error.message);
                 }
@@ -66,7 +78,7 @@ export class RecordingLayer extends MonitorLayout {
             });
     }
 
-    place(pid, index, id, x, y, width, height) {
+    place(pid, index, controlsOnly, id, x, y, width, height) {
         const clients = global.get_window_actors().map(a => a.meta_window).filter(w =>
             w && w.get_client_type() === Meta.WindowClientType.WAYLAND && w.get_pid() === pid &&
             (!w.is_on_all_workspaces() || w.get_monitor() !== global.display.get_primary_monitor()) &&
@@ -77,14 +89,14 @@ export class RecordingLayer extends MonitorLayout {
         };
         const ink = find('org.flypin.ink.i');
         const bar = find('org.flypin.controls.i');
-        if (!ink || !bar || ink.get_title() !== '录制标注' ||
+        if (!bar || (!controlsOnly && (!ink || ink.get_title() !== '录制标注')) ||
             !['FlyPin · 录屏', 'FlyPin · 快速 MP4'].includes(bar.get_title())) return false;
-        const work = ink.get_work_area_for_monitor(index);
+        const work = bar.get_work_area_for_monitor(index);
         const inside = (a,b,w,h) => a >= work.x && b >= work.y &&
             a+w <= work.x+work.width && b+h <= work.y+work.height;
-        const layer = ink.get_frame_rect();
+        const layer = controlsOnly ? null : ink.get_frame_rect();
         const controls = bar.get_frame_rect();
-        if (width < 2 || height < 2 || width !== layer.width || height !== layer.height ||
+        if (width < 2 || height < 2 || (layer && (width !== layer.width || height !== layer.height)) ||
             !inside(x,y,width,height) || controls.width > 446 || controls.height > 192) return false;
         const free = (a,b) => inside(a,b,controls.width,controls.height) &&
             (a >= x+width || a+controls.width <= x || b >= y+height || b+controls.height <= y);
@@ -93,6 +105,10 @@ export class RecordingLayer extends MonitorLayout {
             const slot = [[right,bottom],[work.x,bottom],[right,work.y],[work.x,work.y]].find(p => free(...p));
             if (!slot) return false;
             bar.move_frame(false, ...slot);
+        }
+        if (controlsOnly) {
+            const shown = bar.get_frame_rect();
+            return free(shown.x, shown.y);
         }
         if (layer.x !== x || layer.y !== y) ink.move_frame(false,x,y);
         const placed = ink.get_frame_rect(), shown = bar.get_frame_rect();

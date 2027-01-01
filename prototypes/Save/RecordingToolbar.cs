@@ -970,6 +970,7 @@ internal static class RecordingToolbar
                 bar.Show();
                 bar.Activate();
             }
+            if (monitorLayer != null) await monitorLayer.PositionControls(bar);
             if (layoutLost) windowsControls?.RecoverPosition(bar,true);
             toggle.Content = "继续";
             if (pausedForInput) UpdateAudio();

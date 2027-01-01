@@ -72,6 +72,9 @@ class Overlay:
             assert self.placed()==position,("second pause",position,self.state())
         else:
             bar,board,_=self.state()
+            if self.secondary:
+                x,y=position
+                assert 1600<=x<=2434 and 0<=y<=528 and (x>=2340 or y>=345),("first placement",position)
             assert not board and bar[:4]==(*position,446,192),("first pause",position,bar,board)
         buttons=[s.split()[2:] for s in self.observed() if s.startswith(f"inline {n} ")]
         controls={b[0]:b[1:] for b in buttons}

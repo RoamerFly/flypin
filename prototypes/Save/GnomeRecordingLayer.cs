@@ -40,11 +40,11 @@ internal sealed class GnomeRecordingLayer
         window.Screens.All.Count==outputs && ScrollMask.Supported(window) &&
         window.Screens.All.Any(output=>output.Bounds==screen && output.WorkingArea.Contains(Area));
 
-    private MessageBuffer Request(DBusConnection connection,bool place)
+    private MessageBuffer Request(DBusConnection connection,bool place,bool controlsOnly)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Recording","org.flypin.Recording",
-            !place ? "Available" : outputs>1 ? "PlaceMonitor" : "Place",
+            !place ? "Available" : controlsOnly ? "PlaceControl" : outputs>1 ? "PlaceMonitor" : "Place",
             !place ? "" : outputs>1 ? "siiiiiiii" : "siiii");
         if (place)
         {
@@ -64,7 +64,18 @@ internal sealed class GnomeRecordingLayer
         return writer.CreateMessage();
     }
 
-    internal async Task<bool> Call(bool place)
+    internal async Task PositionControls(Window bar)
+    {
+        // The first pause has no ink surface yet. Wait for Mutter to map the bar.
+        if (outputs < 2) return;
+        for (int attempt=0; attempt<5 && bar.IsVisible && Matches(bar); attempt++)
+        {
+            if (await Call(true,controlsOnly:true)) return;
+            await Task.Delay(65);
+        }
+    }
+
+    internal async Task<bool> Call(bool place,bool controlsOnly=false)
     {
         if (revoked.IsCancellationRequested || DBusAddress.Session is not { } address) return false;
         try
@@ -73,7 +84,7 @@ internal sealed class GnomeRecordingLayer
             timeout.CancelAfter(700);
             using var bus = new DBusConnection(address);
             await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
-            return await bus.CallMethodAsync(Request(bus,place),static (reply,_)=>reply.GetBodyReader().ReadBool())
+            return await bus.CallMethodAsync(Request(bus,place,controlsOnly),static (reply,_)=>reply.GetBodyReader().ReadBool())
                 .WaitAsync(timeout.Token);
         }
         catch (Exception) { return false; } // Old, disabled or unresponsive extension.

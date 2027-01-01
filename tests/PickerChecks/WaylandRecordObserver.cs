@@ -70,7 +70,7 @@ internal sealed partial class RegionPicker
         bool reported = false;
         picker.LayoutUpdated += (_,_) =>
         {
-            if (reported || !picker.CanChooseAction || picker.recalled is not { Width:840, Height:330 } ||
+            if (reported || !picker.CanChooseAction || picker.recalled is not ({ Width:840, Height:330 } or { Width:525, Height:229 }) ||
                 !picker.toolButtons.TryGetValue(RegionAction.Record,out var record) || !record.IsEffectivelyVisible ||
                 record.Bounds.Width <= 0 || record.TranslatePoint(new Point(record.Bounds.Width/2,
                     record.Bounds.Height/2),picker) is not Point center) return;
