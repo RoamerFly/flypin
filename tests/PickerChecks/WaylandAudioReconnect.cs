@@ -15,7 +15,7 @@ namespace FlyPin.Desktop;
 // controls, microphone capture and export are all normal production code.
 internal sealed class WaylandAudioReconnect : Application
 {
-    private static bool loss,x11,output,manual,quick,pipewire;
+    private static bool loss,x11,output,manual,quick,pipewire,pulseStop;
     private static bool VirtualDisplay(string home)
     {
         var display=Environment.GetEnvironmentVariable("DISPLAY");
@@ -34,7 +34,8 @@ internal sealed class WaylandAudioReconnect : Application
     public static int Main(string[] args)
     {
         static string? Env(string key)=>Environment.GetEnvironmentVariable(key);
-        x11=args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
+        pulseStop=args is ["x11-pulse-stop"];
+        x11=pulseStop || args is ["x11-loss" or "x11-output-stop" or "x11-quick-mix-loss"];
         output=args is ["output-loss" or "x11-output-stop"];
         manual=args is ["paused-loss"];
         quick=args is ["quick-mix-loss" or "x11-quick-mix-loss"];
@@ -76,7 +77,7 @@ internal sealed class WaylandAudioReconnect : Application
                         Width=1600,Height=1000,Background=Brushes.Blue };
                     page.Show();
                 }
-                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire); }
+                try { await owner.CheckAudioReconnect(app,timeout.Token,loss,page,output,manual,quick,pipewire,pulseStop); }
                 finally { page?.Close(); }
                 app.Shutdown(0);
             }
@@ -116,7 +117,7 @@ public partial class SaveWindow
     }
 
     internal async Task CheckAudioReconnect(IClassicDesktopStyleApplicationLifetime app,CancellationToken token,bool loss,
-        Window? page,bool output,bool manual,bool quick,bool pipewire)
+        Window? page,bool output,bool manual,bool quick,bool pipewire,bool pulseStop)
     {
         static void Step(string step)=>File.WriteAllText("step.txt",step);
         static void Check(bool ok,string reason)
@@ -334,7 +335,8 @@ public partial class SaveWindow
                 if (count==1 || pipewire)
                 {
                     Check(editor.Title=="剪辑录屏" && editor.ClientSize.Width>0 && !bar.IsVisible,"missing clip editor");
-                    Step(pipewire?"inspect two sealed PipeWire clips":"inspect single sealed clip in editor without reconnecting playback");
+                    Step(pipewire?"inspect two sealed PipeWire clips":pulseStop?"inspect sealed clip with Pulse offline":
+                        "inspect single sealed clip in editor without reconnecting playback");
                     File.WriteAllText("editing","");
                     await Wait(()=>File.Exists(pipewire?"clips-checked":"verified"));
                     Check(Visible<VideoExportDialog>()==editor && SealedClips(count).SequenceEqual(clips) &&
@@ -411,6 +413,30 @@ public partial class SaveWindow
             CheckPaused();
             Step(manual?"verify failed retry and preserved clip":"verify automatic pause and frozen first clip");
             File.WriteAllText("paused",Path.GetFileName(first));
+            if (pulseStop)
+            {
+                await Wait(()=>File.Exists("retry-offline"));
+                CheckPaused();
+                await VerifyDesktop(SKColors.Magenta);
+                Step("try Continue while private Pulse is offline");
+                Click(Command("pause"));
+                await Wait(()=>
+                {
+                    Check(!Recording(),"resumed without the selected microphone");
+                    return Status()=="所选音源不可用 · 重连后点继续，也可停止并剪辑" &&
+                        HasCommand("pause","继续") && HasCommand("stop","停止并剪辑");
+                });
+                Check(Controller()==bar && Visible<RecordingOptions>()==null &&
+                    SealedClips(1).Single()==first && Hash(first!)==digest && !File.Exists(movie),
+                    "offline retry lost the controller, changed the sealed segment or saved prematurely");
+                File.WriteAllText("offline-rejected",digest);
+                await Wait(()=>File.Exists("stop-offline"));
+                Check(Controller()==bar && HasCommand("stop","停止并剪辑") && !Recording(),
+                    "offline Stop and edit unavailable");
+                await StopAndExport(1);
+                Step("done");
+                return;
+            }
             if (x11 && output)
             {
                 await Wait(()=>File.Exists("stop-without-output"));

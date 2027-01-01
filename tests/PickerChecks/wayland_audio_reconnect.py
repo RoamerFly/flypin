@@ -4,6 +4,7 @@ Only private null sinks and remapped sources below are loaded. The
 non-default source returns under a new index and label, with the same ID.
 The X11 modes capture a real Xvfb surface instead of generated frames.
 In x11-output-stop the missing output stays offline through editing and export.
+The x11-pulse-stop mode ends only its private Pulse daemon, retries offline and exports.
 The paused-loss mode manually pauses before unplug and tries Continue twice.
 The quick-mix-loss mode keeps a second, named playback source live throughout.
 """
@@ -161,6 +162,39 @@ def watch_sealed(stack,clip):
     return verify
 
 
+def stop_private_pulse(pulse,path):
+    # Bind the verified socket peer to the Popen child through a pidfd.
+    # Never search by executable name, use a system service or signal a bare PID.
+    import signal
+    import socket
+    import struct
+    if not (__debug__ and sys.platform=="linux" and os.geteuid() and
+            os.getenv("RUNNER_ENVIRONMENT")=="github-hosted" and os.getenv("GITHUB_ACTIONS")=="true"):
+        raise RuntimeError("Private GitHub-hosted Linux runner required")
+    home=Path.home()
+    assert home.parent==Path(os.environ["RUNNER_TEMP"]) and home.name.startswith("flypin-audio-")
+    assert path==home/"pulse/native" and path.resolve(strict=True)==path and path.is_socket()
+    assert os.environ["PULSE_SERVER"]=="unix:"+str(path) and path.stat().st_uid==os.geteuid()
+    assert pulse.poll() is None and pulse.pid>1 and pulse.args[0]=="pulseaudio"
+    assert "--daemonize=no" in pulse.args and "module-native-protocol-unix socket="+str(path) in pulse.args
+    handle=os.pidfd_open(pulse.pid)
+    try:
+        proc=Path("/proc")/str(pulse.pid)
+        assert (proc/"exe").samefile("/usr/bin/pulseaudio")
+        assert f"PPid:\t{os.getpid()}" in (proc/"status").read_text().splitlines()
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as peer:
+            peer.settimeout(2)
+            peer.connect(str(path))
+            pid,uid,_=struct.unpack("3i",peer.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+            assert pid==pulse.pid and uid==os.geteuid() and pulse.poll() is None
+            signal.pidfd_send_signal(handle,signal.SIGTERM)
+        pulse.wait(timeout=5)
+        assert not path.exists(),"private server did not remove its socket"
+        return pid
+    finally:
+        os.close(handle)
+
+
 def seat(stack,out,loss,x11,output,manual,quick):
     default_source="tone800.monitor" if output else "flypin_default"
     selected_source="tone1200.monitor" if output else "flypin_selected"
@@ -299,6 +333,53 @@ def seat(stack,out,loss,x11,output,manual,quick):
             witness_before=guard.stat().st_size//2
     else:
         assert not routes(),"premature capture"
+    if sys.argv[-1]=="x11-pulse-stop":
+        import hashlib
+        assert loss and x11 and not (output or manual or quick)
+        assert sources()==initial and routes()==active
+        assert all(player.poll() is None for player in players)
+        # The two playback writers and the independent witness also lose
+        # their server. Only the private desktop and editor must stay alive.
+        players[:]=[desktop]
+        detached=time.monotonic()
+        pid=stop_private_pulse(pulse,socket)
+        Path("removed").touch()
+        wait(lambda:Path("paused").is_file() and Path("paused").stat().st_size>0,"automatic pause after Pulse exit")
+        elapsed=round((time.monotonic()-detached)*1000)
+        clip,=root.glob(".FlyPin-*/clip-*.mkv")
+        assert clip.name==Path("paused").read_text() and not list(root.glob(".FlyPin-*/*.part.mkv"))
+        unchanged=watch_sealed(stack,clip)
+        digest=hashlib.sha256(clip.read_bytes()).hexdigest()
+        witness.wait(timeout=3)
+        samples=array.array("h",guard.read_bytes())
+        control=levels(samples,len(samples)//4000)
+        assert len(samples)>=48000 and control[0][1]>=1000 and control[1][1]<300,control
+        print(f"::notice title=F09-15 private Pulse::PID {pid} verified via parent and socket. "
+              f"Auto-paused after {elapsed} ms, retained {clip.name}, default witness {control}")
+        Path("retry-offline").touch()
+        wait(lambda:Path("offline-rejected").is_file() and Path("offline-rejected").stat().st_size>0,
+             "manual retry without server")
+        assert Path("offline-rejected").read_text().lower()==digest and not socket.exists()
+        unchanged()
+        Path("stop-offline").touch()
+        wait(Path("editing").is_file,"stop and edit with Pulse offline",15)
+        segments=tuple(map(int,Path("segments.txt").read_text().split()))
+        assert segments==(int(clip.stem.split("-")[2]),),segments
+        reference=[]
+        original=decode(clip,segments,reference=reference)
+        unchanged()
+        assert hashlib.sha256(clip.read_bytes()).hexdigest()==digest and not socket.exists()
+        Path("verified").touch()
+        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+        assert not socket.exists() and not list(root.glob(".FlyPin-*")) and desktop.poll() is None
+        movie=shutil.copy2("named.mp4",out/"named.mp4")
+        report=decode(movie,segments,reference=reference)
+        text=(f"X11 private Pulse PID {pid} stopped, automatic pause {elapsed} ms. Named microphone, "
+              f"offline Continue refused, same controller, no substitute clip, sealed SHA256 {digest}. "
+              f"Stop and edit with service still offline. Original: {original}. Export: {report}.")
+        (out/"result.txt").write_text(text+"\n")
+        print("::notice title=X11 F09-15 service outage::"+text)
+        return
     if manual:
         Path("request-pause").touch()
         wait(lambda:Path("manual-paused").is_file() and Path("manual-paused").stat().st_size>0,"user Pause before unplug")
@@ -527,7 +608,7 @@ if __name__=="__main__":
     if not (__debug__ and sys.platform=="linux" and os.geteuid() and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.getenv("GITHUB_ACTIONS")=="true"):
         sys.exit("Requires a disposable GitHub-hosted Linux runner")
-    x11=sys.argv[-1] in ("x11-loss","x11-output-stop","x11-quick-mix-loss")
+    x11=sys.argv[-1] in ("x11-loss","x11-output-stop","x11-quick-mix-loss","x11-pulse-stop")
     output=sys.argv[-1] in ("output-loss","x11-output-stop")
     manual=sys.argv[-1]=="paused-loss"
     quick=sys.argv[-1] in ("quick-mix-loss","x11-quick-mix-loss")
