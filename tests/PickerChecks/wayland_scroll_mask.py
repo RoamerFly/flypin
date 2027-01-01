@@ -16,7 +16,7 @@ from wayland_record_input import active_links, bind_cast, stream
 from wayland_reuse_input import Source
 
 
-EDGES={"top":(750,0),"bottom":(750,800),"left":(0,350),"right":(1280,350)}
+EDGES={"top":(1100,0),"bottom":(750,800),"left":(0,350),"right":(1280,350)}
 
 def supervise(binary,mode):
     out=Path.cwd()/"artifacts/parity/wayland-input"/("scroll-mask" if mode=="mask" else "scroll-mask-"+mode)
