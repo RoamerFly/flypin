@@ -3,6 +3,7 @@
     <StartupObject>FlyPin.Desktop.ClassicDesktopCheck</StartupObject>
     <OutputType>Exe</OutputType>
     <DefineConstants>$(DefineConstants);CLASSIC_NATIVE</DefineConstants>
+    <DefineConstants Condition="'$(FlyPinHostedPrint)' == 'true'">$(DefineConstants);HOSTED_LOCAL_PRINT</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)ClassicDesktopCheck.cs" />
@@ -187,7 +188,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)QuestionRulesWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)WindowPrefWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)PickerFocusWinCase.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)PrintWinCase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PrintWinCase.cs" Condition="'$(FlyPinHostedPrint)' != 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)HostedPrintCase.cs" Condition="'$(FlyPinHostedPrint)' == 'true'" />
     <Compile Include="$(MSBuildThisFileDirectory)BalloonWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)VoiceWinCase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)BrowserSnapWinCase.cs" />

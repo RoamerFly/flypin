@@ -49,7 +49,7 @@ internal static partial class PrintWindows
         public int Compression, Bytes, X, Y, Used, Important;
     }
 
-#if !CLASSIC_NATIVE
+#if !CLASSIC_NATIVE || HOSTED_LOCAL_PRINT
     // The isolated desktop test build supplies in-memory implementations
     // at this boundary. It cannot ask the system for a printer or a queue.
     [DllImport("comdlg32.dll", ExactSpelling = true)] private static extern bool PrintDlgW(ref Dialog dialog);

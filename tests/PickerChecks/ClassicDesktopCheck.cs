@@ -228,7 +228,11 @@ internal sealed class ClassicDesktopCheck : Application
                     "question-rules-win" => host.CheckQuestionRulesWin(app),
                     "window-pref-win" => host.CheckWindowPrefWin(app),
                     "picker-focus-win" => host.CheckPickerFocusWin(app),
+#if HOSTED_LOCAL_PRINT
+                    "hosted-print" => host.CheckHostedPrint(app),
+#else
                     "print-win" => host.CheckPrintWin(app),
+#endif
                     "balloon-win" => host.CheckBalloonWin(app),
                     "voice-win" => host.CheckVoiceWin(app),
                     "browser-snap-win" => host.CheckBrowserSnapWin(app),

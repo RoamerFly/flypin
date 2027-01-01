@@ -225,7 +225,14 @@ internal static class PrintOutput
     internal static Task<bool> Confirm(Window owner, SKBitmap image, PrintLayout? plan, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-#if CLASSIC_NATIVE
+#if CLASSIC_NATIVE && HOSTED_LOCAL_PRINT
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+            Environment.GetEnvironmentVariable("FLYPIN_PRINT_LOCAL")!="1" ||
+            Environment.GetEnvironmentVariable("FLYPIN_CHECK_INCREMENT")!="hosted-print")
+            throw new IOException("Local queues on disposable Windows only");
+        return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);
+#elif CLASSIC_NATIVE
         if (OperatingSystem.IsWindows() && PrintWindows.TestReceiver != null)
             return PrintWindows.Send(owner.TryGetPlatformHandle()?.Handle ?? 0, image, plan, token);
         return Task.FromResult(SaveWindow.TestPrintConfirmation?.Invoke(owner,image,plan) ?? false);
