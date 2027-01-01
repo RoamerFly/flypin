@@ -87,7 +87,9 @@ def privacy(home,out):
         target=out/(name+".png")
         if backend=="wayland":
             shell.send("screen")
-            shutil.copyfile(home/"weston-frame.png",target)
+            shot=home/"weston-frame.png"
+            shutil.copyfile(shot,target)
+            shot.unlink()
         else:
             sp.run(["import","-window","root",target],check=True,timeout=8)
         with Image.open(target) as frame:
@@ -110,9 +112,17 @@ def privacy(home,out):
                 name=phase+"-"+label
                 wait(lambda:(app/(name+".ready")).is_file() or proc.poll() is not None,name)
                 assert proc.poll() is None,name
-                current=capture(name)
-                diff=ImageChops.difference(current,previous).convert("L")
-                changed=sum(diff.histogram()[18:])
+                # The Wayland client may be mapped before Mutter presents its
+                # first frame. Never reuse a previous screenshot or lower the threshold.
+                end=time.monotonic()+4
+                while True:
+                    current=capture(name)
+                    diff=ImageChops.difference(current,previous).convert("L")
+                    changed=sum(diff.histogram()[18:])
+                    if backend!="wayland" or changed>12000 or time.monotonic()>=end: break
+                    time.sleep(.25)
+                if backend=="wayland" and changed<=12000:
+                    print((out/"shell-state.txt").read_text()[-370:])
                 print(name,"visible changed pixels",changed)
                 assert changed>12000,(name,changed)
                 counts.append(changed)

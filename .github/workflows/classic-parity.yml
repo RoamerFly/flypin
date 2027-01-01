@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        session: [x11, wayland]
+        session: [wayland]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

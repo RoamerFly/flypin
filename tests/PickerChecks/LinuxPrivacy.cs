@@ -41,8 +41,9 @@ public partial class SaveWindow
             }
         }
         State();
+        bool wayland=Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")=="wayland";
         Show();
-        while (!IsVisible || ClientSize.Width<=0) await Task.Delay(40,token);
+        while (!IsVisible || ClientSize.Width<=0 || wayland && !IsActive) await Task.Delay(40,token);
         Activate();
         Refused(this);
         await Frame("main");
@@ -51,7 +52,8 @@ public partial class SaveWindow
             var view=new ClassicPreferences();
             new PreferenceEditor(this,view).Open("系统");
             var result=ShowSettingsDialog(view,this);
-            while (!view.IsVisible || view.Body.Viewport.Height<=100 || view.ApplyButton.Bounds.Width<=0)
+            while (!view.IsVisible || view.Body.Viewport.Height<=100 || view.ApplyButton.Bounds.Width<=0 ||
+                wayland && !view.IsActive)
                 await Task.Delay(40,token);
             view.Activate();
             var toggle=view.Rows.GetVisualDescendants().OfType<ToggleButton>().Single(t=>
