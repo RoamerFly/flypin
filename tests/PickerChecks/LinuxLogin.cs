@@ -70,7 +70,14 @@ public partial class SaveWindow
         }
         static void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Show();
-        while (!IsActive || ClientSize.Width<=0) await Task.Delay(40,token);
+        bool x11=Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")=="x11";
+        // GIO may launch the new process without a foreground activation token.
+        while (!(x11 ? IsVisible : IsActive) || ClientSize.Width<=0) await Task.Delay(40,token);
+        if (x11)
+        {
+            Activate();
+            await Task.Delay(300,token);
+        }
         foreach (bool apply in phase=="enable" ? new[]{false,true} : new[]{phase!="gio"})
         {
             var view=new ClassicPreferences();
@@ -78,7 +85,7 @@ public partial class SaveWindow
             var accepted=ShowSettingsDialog(view,this);
             // Openbox can leave the owner active when reopening this modal.
             // Routed settings commands require a mounted, enabled view.
-            if (Environment.GetEnvironmentVariable("XDG_SESSION_TYPE")=="x11")
+            if (x11)
             {
                 while (!view.IsVisible || view.Body.Viewport.Height<=100 || view.ApplyButton.Bounds.Width<=0 ||
                     !view.ApplyButton.IsEffectivelyEnabled || !view.DismissButton.IsEffectivelyEnabled)

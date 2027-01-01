@@ -138,7 +138,7 @@ internal sealed partial class RegionPicker
             if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
                 { MainWindow: SaveWindow owner }) throw new IOException("Missing controller owner");
             string previous="";
-            bool resizeBound=false;
+            bool recoveryBound=false;
             for (int i=0;i<800 && !closed;i++)
             {
                 await Task.Delay(70);
@@ -166,26 +166,28 @@ internal sealed partial class RegionPicker
                 }
                 if (part=="controller")
                 {
-                    if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1")
+                    bool encoder=Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_ENCODER_LIVE")=="1";
+                    if (encoder || Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_RESIZE_LIVE")=="1")
                     {
-                        if (previous!="running" || state!="共享尺寸已改变 · 已暂停" ||
+                        string expected=encoder ? "编码器中断 · 重连后点继续，也可停止并剪辑" : "共享尺寸已改变 · 已暂停";
+                        if (previous!="running" || state!=expected ||
                             buttons.All(b=>b.Name!="stop" || !b.IsEffectivelyEnabled) ||
-                            buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled)) continue;
+                            buttons.Any(b=>b.Name=="restart" && b.IsEffectivelyEnabled!=encoder)) continue;
                         if (!PortalMonitor.Available || !HasText(state) || !window.Topmost ||
                             owner.PauseSharedScreen!=null || window.ClientSize!=new Size(446,192))
-                            throw new IOException("Unexpected resize pause "+state);
-                        if (!resizeBound)
+                            throw new IOException("Unexpected interruption pause "+state);
+                        if (!recoveryBound)
                         {
                             ButtonState("resume",Caption("继续"));
-                            ButtonState("restart",Caption("重录"),false);
+                            ButtonState("restart",Caption("重录"),encoder);
                             ButtonState("stop",Caption("停止并剪辑"));
-                            resizeBound=true;
+                            recoveryBound=true;
                         }
                         await Task.Delay(200);
                         using var sample=new RenderTargetBitmap(new PixelSize(446,192),new Vector(96,96));
                         sample.Render(window);
                         sample.Save(Path.Combine(AppContext.BaseDirectory,"ink-resized.png"),new PngBitmapEncoderOptions());
-                        Log("revoked resize paused "+state);
+                        Log((encoder ? "revoked encoder paused " : "revoked resize paused ")+state);
                         previous="resized";
                         continue;
                     }

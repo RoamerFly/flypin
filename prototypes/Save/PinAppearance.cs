@@ -182,7 +182,10 @@ internal sealed partial class PinWindow
 #if CLASSIC_NATIVE
         if (TestMoveRequest != null) { TestMoveRequest(e); return true; }
 #endif
-        if (OperatingSystem.IsWindows() && e.Pointer.Type == PointerType.Mouse &&
+        // Keep the pointer grab inside the image on X11 too. A window
+        // manager move started by a short click can consume the next key.
+        if ((OperatingSystem.IsWindows() || (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal)) &&
+            e.Pointer.Type == PointerType.Mouse &&
             bitmap != null && original == null && paths == null && animation == null &&
             !IsLive && !editingForSave && WindowState == WindowState.Normal) return false;
         base.BeginMoveDrag(e);

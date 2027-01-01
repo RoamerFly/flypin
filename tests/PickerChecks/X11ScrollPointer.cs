@@ -19,6 +19,9 @@ public partial class SaveWindow
             Window.WindowOpenedEvent.AddClassHandler<Window>((w,_) =>
                 File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"opened.txt"),w.GetType().Name+"\n"),
                 Avalonia.Interactivity.RoutingStrategies.Direct|Avalonia.Interactivity.RoutingStrategies.Bubble);
+        if (Environment.GetEnvironmentVariable("FLYPIN_PIN_MOVE")=="1")
+            Window.WindowOpenedEvent.AddClassHandler<PinWindow>((pin,_)=>pin.ObserveMoves(),
+                Avalonia.Interactivity.RoutingStrategies.Direct|Avalonia.Interactivity.RoutingStrategies.Bubble);
         string? last=null;
         void Note(string text)
         {
@@ -59,4 +62,15 @@ internal sealed partial class RegionPicker
 {
     internal string ScrollInputState() => CanChooseAction && !anchor.HasValue && recalled is { } box
         ? $"toolbar {box.X} {box.Y} {box.Width} {box.Height}" : "picker";
+}
+
+internal sealed partial class PinWindow
+{
+    internal void ObserveMoves()
+    {
+        void Log(string s)=>File.AppendAllText(Path.Combine(AppContext.BaseDirectory,"moves.txt"),s+"\n");
+        PositionChanged+=(_,e)=>Log($"position {e.Point}");
+        AddHandler(KeyDownEvent,(_,e)=>Log($"key {e.Key} {e.KeyModifiers} handled={e.Handled} lock={locked} target={requestedPosition}"),
+            Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+    }
 }

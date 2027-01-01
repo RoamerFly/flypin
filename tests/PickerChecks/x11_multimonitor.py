@@ -212,5 +212,7 @@ if __name__=="__main__":
     try:
         main()
     except Exception as error:
+        if Path("moves.txt").exists():
+            print("::notice title=Pin moves::"+" / ".join(Path("moves.txt").read_text().splitlines())[-1200:])
         print("::error title=X11 multi::"+repr(error)[:400])
         raise

@@ -1,4 +1,4 @@
-"""F09-15. One grant, one PipeWire source, three live format changes."""
+"""F09-15. One private native PipeWire grant across live format changes or encoder exits."""
 import os
 from pathlib import Path
 import re
@@ -12,10 +12,40 @@ from wayland_record_input import active_links,pipewire_snapshot
 from wayland_record_revoked import timestamps
 
 
-def check_resize(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed):
-    assert Path.cwd()==Path.home()/"FlyPin" and os.getenv("FLYPIN_WAYLAND_RESIZE_LIVE")=="1"
+def interrupt_private_encoder(app,env):
+    # Only the fixture's live staging commands get a process-local timer.
+    # exec preserves ITIMER_REAL. No PID lookup or external process signalling.
+    assert env["RUNNER_ENVIRONMENT"]=="github-hosted" and env["GITHUB_ACTIONS"]=="true"
+    assert app.parent==Path(env["HOME"]) and app.parent.parent==Path(env["RUNNER_TEMP"])
+    assert app.parent.name.startswith("flypin-weston-") and app.name=="FlyPin"
+    private=app/"env/bin/ffmpeg"
+    assert private.is_file() and not private.is_symlink()
+    private.rename(private.with_name("ffmpeg-original"))
+    private.write_text("""#!/usr/bin/python3
+import os,signal,sys
+from pathlib import Path
+base=Path(__file__).resolve().parent
+binary=base/"ffmpeg-original"
+target=Path(sys.argv[-1])
+if target.name.startswith("pending-") and target.name.endswith(".part.mkv"):
+    assert os.getenv("FLYPIN_WAYLAND_ENCODER_LIVE")=="1" and os.getenv("RUNNER_ENVIRONMENT")=="github-hosted"
+    assert base==Path.home()/"FlyPin/env/bin" and target.parent.parent==base.parent/"temp"
+    assert target.parent.name.startswith(".FlyPin-") and "ffv1" in sys.argv
+    (target.parent.parent/("armed-"+target.name)).touch(exist_ok=False)
+    signal.signal(signal.SIGALRM,signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL,2.9)
+os.execv(binary,[str(binary),*sys.argv[1:]])
+""")
+    private.chmod(0o700)
+    env["FLYPIN_WAYLAND_ENCODER_LIVE"]="1"
+
+
+def check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source):
+    encoder=source is not None
+    flag="FLYPIN_WAYLAND_ENCODER_LIVE" if encoder else "FLYPIN_WAYLAND_RESIZE_LIVE"
+    assert Path.cwd()==Path.home()/"FlyPin" and os.getenv(flag)=="1"
     assert Path("env/bin/libflypin-portal.so").is_file() and cast.count("OpenPipeWireRemote")==1
-    movie=Path.home()/"改尺寸续录.mp4"
+    movie=Path.home()/("中断续录.mp4" if encoder else "改尺寸续录.mp4")
     chooser=save_portal(bus,root,movie,quick=False)
     log=out/"flypin-resize-source.log"
 
@@ -50,7 +80,8 @@ def check_resize(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observ
         move(1430,840)
 
     def pause(index):
-        wait(lambda:len(lines("resize paused 共享尺寸已改变 · 已暂停"))==index,"automatic resize pause")
+        expected="encoder paused 编码器中断 · 重连后点继续，也可停止并剪辑" if encoder else "resize paused 共享尺寸已改变 · 已暂停"
+        wait(lambda:len(lines(expected))==index,"automatic pause: "+expected,18)
         move(1430,840)
         settle(.4)
         assert not chooser and not movie.exists() and len(lines("running "))==index
@@ -68,26 +99,51 @@ def check_resize(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observ
     wait(lambda:len(lines("running "))==1,"hidden recording on native PipeWire",20)
     settle(1.65)
     session,=Path("env/temp").glob(".FlyPin-*")
-    mode(1)
+    pending={}
+    def check_fragments(index):
+        fragments=sorted(session.glob("pending-*.part.mkv"))
+        assert len(fragments)==index and len(list(session.glob("clip-*.mkv")))==index
+        assert active_links(node)==1 and serial()==identity and cast[-1]=="OpenPipeWireRemote"
+        for offset,fragment in enumerate(fragments):
+            assert fragment.name.startswith(f"pending-{offset:06d}-")
+            assert (session.parent/("armed-"+fragment.name)).is_file() and fragment.stat().st_size>0
+            state=(fragment.stat().st_mtime_ns,fragment.read_bytes())
+            assert pending.setdefault(fragment,state)==state
+        print(f"::notice title=F09-15 encoder::{index} interrupted originals and {index} sealed MKV intact, native link retained")
+    if not encoder:
+        mode(1)
     bar=pause(1)
     first,n=sealed(0)
     original=first.read_bytes()
     stamp=first.stat().st_mtime_ns
-    press(bar,"resume")
-    settle(1.4)
-    locate(out,"resized","wrong-size-retry",snap,settle)
-    assert len(lines("running "))==1 and list(session.glob("*.mkv"))==[first]
-    mode(2)
-    settle(.7)
-    bar=locate(out,"resized","waiting-for-resume",snap,settle)
-    assert len(lines("running "))==1 and list(session.glob("*.mkv"))==[first]
+    if encoder:
+        from PIL import Image
+        check_fragments(1)
+        for color in ("magenta","blue"):
+            source.update(Image.new("RGB",source.size,color))
+            wait(lambda:source.sent>=7,"live "+color+" while encoder paused")
+        assert len(lines("running "))==1
+        check_fragments(1)
+        bar=locate(out,"resized","manual-continue",snap,settle)
+    else:
+        press(bar,"resume")
+        settle(1.4)
+        locate(out,"resized","wrong-size-retry",snap,settle)
+        assert len(lines("running "))==1 and list(session.glob("*.mkv"))==[first]
+        mode(2)
+        settle(.7)
+        bar=locate(out,"resized","waiting-for-resume",snap,settle)
+        assert len(lines("running "))==1 and list(session.glob("*.mkv"))==[first]
     press(bar,"resume")
     wait(lambda:len(lines("running "))==2,"manual resume with original dimensions",12)
     settle(1.7)
-    mode(3)
+    if not encoder:
+        mode(3)
     bar=pause(2)
     _,m=sealed(1)
     assert first.read_bytes()==original and first.stat().st_mtime_ns==stamp
+    if encoder:
+        check_fragments(2)
     press(bar,"stop")
     wait(lambda:lines("editor ready"),"stop into real editor",18)
     editor=locate(out,"editor","resize-editor",snap,settle)
@@ -102,6 +158,7 @@ def check_resize(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observ
     rgb=np.frombuffer(raw,np.uint8).reshape(n+m,166,420,3)[:,:165].astype(np.int16)
     peak=max(np.abs(rgb[:n]-[0,255,0]).max(),np.abs(rgb[n:]-[0,0,255]).max())
     assert peak<=12,(n,m,peak)
-    return (f"F09-15 native PipeWire serial {identity}, private Weston monitor 800x500 -> 704x500 "
-            f"retry refused -> 800x500 manually resumed -> 800x416 stop to editor. Original MKV bytes+mtime "
+    story=("two live FFmpeg exits, intact fragments, manual resume then stop to editor" if encoder else
+           "800x500 -> 704x500 retry refused -> 800x500 manually resumed -> 800x416 stop to editor")
+    return (f"F09-15 native PipeWire serial {identity}, Weston {story}. Original MKV bytes+mtime "
             f"unchanged. {n}+{m} green/blue frames 12fps, RGB peak {peak}, zero magenta, links 1/0.")

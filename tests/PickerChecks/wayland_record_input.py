@@ -271,7 +271,7 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
         reuse = os.getenv("FLYPIN_WAYLAND_REUSE")=="1"
         if not reuse:
             source = None
-            if name in ("record-monitor","record-gnome-ink","record-revoked","record-revoked-quick","record-revoked-paused"):
+            if name in ("record-monitor","record-gnome-ink","record-encoder-live","record-revoked","record-revoked-quick","record-revoked-paused"):
                 from PIL import Image
                 from wayland_reuse_input import Source
                 source=Source(Image.new("RGB",(800,500),"lime"))
@@ -338,9 +338,9 @@ def run(name,out,bus,root,cast,origin,actions,requested,drag,move,xd,key,wait,se
                 cx,cy,score = options(out,observed,snap,wait,settle)
                 assert cast==expected and observed().count("closed")==2
                 check()
-                if name=="record-resize-live":
-                    from wayland_resize_live import check_resize
-                    detail=check_resize(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed)
+                if name in ("record-resize-live","record-encoder-live"):
+                    from wayland_resize_live import check_interruption
+                    detail=check_interruption(node,out,bus,root,cast,cx,cy,move,click,wait,settle,snap,observed,source)
                     assert cast==expected+["Close"] and actions==["CreateSession","BindShortcuts","F1"],(cast,actions)
                     return detail
                 if name in ("record-revoked","record-revoked-quick","record-revoked-paused"):
