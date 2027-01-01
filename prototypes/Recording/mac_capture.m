@@ -34,6 +34,7 @@ static int64_t sampleTick(CMTime time) {
 }
 @interface FrameSource : NSObject <SCStreamDelegate, SCStreamOutput>
 @property(nonatomic, strong) NSData *latest;
+@property(nonatomic) int64_t latestTick;
 @property(nonatomic, strong) NSMutableData *pcm;
 @property(nonatomic) BOOL receivedAudio;
 @property(nonatomic) NSUInteger silentSamples;
@@ -144,6 +145,11 @@ static int64_t sampleTick(CMTime time) {
                     timed, (long long)lag, (long long)available, (long long)trim, (unsigned long)self.pending.count);
         self.aligned = YES;
         NSData *image = self.pending.firstObject;
+        // A screen callback can arrive after the timer but before the
+        // matching PCM block. Use that update only when it belongs to this
+        // period or earlier, never a future picture from the queued backlog.
+        if (timed && self.latestTick > 0 && self.latestTick <= center + SamplesPerFrame / 2)
+            image = self.latest;
         sendBytes(image.bytes, image.length);
         [self sendAudio];
         [self.pending removeObjectAtIndex:0];
@@ -180,6 +186,7 @@ static int64_t sampleTick(CMTime time) {
     for (size_t y = 0; y < self.height; y++)
         memcpy((uint8_t *)frame.mutableBytes + y * row, src + y * stride, row);
     CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    self.latestTick = sampleTick(CMSampleBufferGetPresentationTimeStamp(sample));
     self.latest = frame;
 }
 @end

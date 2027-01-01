@@ -143,8 +143,11 @@ def main():
     if out.is_dir(): (out/"capture.log").write_text(stderr)
     traces=[line for line in stderr.splitlines() if "SCK clock" in line or "ScreenCaptureKit underrun" in line]
     print("::notice title=F09-25 capture clock::"+(" / ".join(traces[:8]) or "no alignment trace"),flush=True)
+    quiet=[line for line in stderr.splitlines() if "ScreenCaptureKit input quiet" in line]
+    print(f"::notice title={rid} SCK inputs::quiet periods >=20ms {len(quiet)} {quiet[:5]}",flush=True)
     if run.returncode:
-        raise RuntimeError(f"app exit {run.returncode} {stderr[-850:]}")
+        error = (out/"error.txt").read_text() if (out/"error.txt").exists() else stderr[-850:]
+        raise RuntimeError(f"app exit {run.returncode} {error[:850]}")
     assert (out/"checks.txt").read_text().endswith("PASS\n")
     verify(app/"env/bin/ffmpeg",out)
 
