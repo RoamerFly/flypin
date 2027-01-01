@@ -118,6 +118,14 @@ export default class PinAbove extends Extension {
         this._movePin(id, dx, dy, invocation, false, true);
     }
 
+    AnchorFractionAsync([id,dx,dy,quarters], invocation) {
+        if (quarters !== 5 && quarters !== 7) {
+            invocation.return_value(new GLib.Variant('(b)', [false]));
+            return;
+        }
+        this._movePin(id, dx, dy, invocation, false, true, quarters/4);
+    }
+
     _movePin(id, dx, dy, invocation, absolute, anchor = false, raster = 1) {
         const finish = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
         const pin = global.display.focus_window;
@@ -239,6 +247,8 @@ export default class PinAbove extends Extension {
         this._pinBus = Gio.DBusExportedObject.wrapJSObject(`<node><interface name="org.flypin.Pin">
             <method name="Anchor"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
+            <method name="AnchorFraction"><arg type="s" direction="in"/><arg type="i" direction="in"/>
+                <arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="Place"><arg type="s" direction="in"/><arg type="i" direction="in"/>
                 <arg type="i" direction="in"/><arg type="b" direction="out"/></method>
             <method name="PlaceFraction"><arg type="s" direction="in"/><arg type="i" direction="in"/>

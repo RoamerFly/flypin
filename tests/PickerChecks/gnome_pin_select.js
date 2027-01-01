@@ -23,10 +23,12 @@ export default class Selection extends Extension {
         let motion=0;
         const layout=GLib.getenv('FLYPIN_GNOME_LEFT');
         const secondary=fractional && layout==='selector';
+        const edgeGrip=secondary && grip;
         const reversed=fractional && (layout==='seam' || layout==='edge' || secondary);
         const trace=[];
         const primaryX=reversed?1280:0;
-        const left=reversed?(layout==='seam'?1070:26):fractional?1430:seam?1412:2510;
+        // Place the first image pixel at x=0. The frame's glow extends off-screen.
+        const left=edgeGrip?-10:reversed?(layout==='seam'?1070:26):fractional?1430:seam?1412:2510;
         const dragStart=primaryX+(layout==='edge'?20:600);
         const top=fractional?238:220, width=fractional?380:371;
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
@@ -202,7 +204,7 @@ export default class Selection extends Extension {
                     }
                     if (step===0 || step===2 || step===3) {
                         const [a,b]=step===0?[16,248]:step===2?[96,288]:[176,328];
-                        pointer.notify_absolute_motion(now,a,b);
+                        pointer.notify_absolute_motion(now,edgeGrip?a-16:a,b);
                         step++;
                         return GLib.SOURCE_CONTINUE;
                     }
@@ -233,16 +235,28 @@ export default class Selection extends Extension {
             if (grip && stable>9 && w.get_wm_class()==='org.flypin.pin' && w.is_above() &&
                 GLib.file_test(root+'/begin-grip',GLib.FileTest.EXISTS)) {
                 const x=left+13, y=top+13;
-                switch (++motion) {
-                    case 1: pointer.notify_absolute_motion(now,x,y); break;
+                if (edgeGrip && motion===16 && !GLib.file_test(root+'/return-grip',GLib.FileTest.EXISTS))
+                    return GLib.SOURCE_CONTINUE;
+                if (motion>=(edgeGrip?32:16)) return GLib.SOURCE_CONTINUE;
+                const back=motion>=16;
+                const tick=++motion-(back?16:0);
+                switch (tick) {
+                    case 1: pointer.notify_absolute_motion(now,x+(back?72:0),y+(back?36:0)); break;
                     case 2: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
-                    case 3: case 4: case 5: case 6:
-                        pointer.notify_absolute_motion(now,x+18*(motion-2),y+9*(motion-2)); break;
+                    case 3: case 4: case 5: case 6: {
+                        const distance=back?6-tick:tick-2;
+                        pointer.notify_absolute_motion(now,x+18*distance,y+9*distance); break;
+                    }
                     case 7: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
-                    case 16:
-                        GLib.file_set_contents(root+'/grip-rect',[r.x,r.y,r.width,r.height].join(' '));
-                        this.shot(root,'grip.png').catch(e=>note('grip error '+e));
+                    case 9:
+                        if (edgeGrip) pointer.notify_absolute_motion(now,520,490);
                         break;
+                    case 16: {
+                        const name=back?'restored':'grip';
+                        GLib.file_set_contents(root+'/'+name+'-rect',[r.x,r.y,r.width,r.height].join(' '));
+                        this.shot(root,name+'.png').catch(e=>note('grip error '+e));
+                        break;
+                    }
                 }
             }
             return GLib.SOURCE_CONTINUE;

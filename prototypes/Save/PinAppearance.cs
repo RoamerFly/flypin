@@ -318,6 +318,23 @@ internal sealed partial class PinWindow
             using var timeout=new CancellationTokenSource(700);
             await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
             if (locked || !IsActive || !IsVisible || resizing!=null) return;
+            if (rasterScale is 1.25 or 1.75)
+            {
+                // The grip delta is logical, but the frame has a 12-point
+                // inset. The compositor needs that inset for its edge check.
+                try
+                {
+                    await bus.CallMethodAsync(PinMoveMessage(bus,"AnchorFraction",dx,dy,(int)(4*rasterScale)),
+                        static (reply,_)=>reply.GetBodyReader().ReadBool()).WaitAsync(timeout.Token);
+                    return;
+                }
+                catch (DBusErrorReplyException e) when (e.ErrorName=="org.freedesktop.DBus.Error.UnknownMethod")
+                {
+                    // Only an unknown method guarantees the relative move
+                    // was never applied. Older extensions still offer Anchor.
+                    if (locked || !IsActive || !IsVisible || resizing!=null || timeout.IsCancellationRequested) return;
+                }
+            }
             await bus.CallMethodAsync(PinMoveMessage(bus,"Anchor",dx,dy),static (reply,_)=>reply.GetBodyReader().ReadBool())
                 .WaitAsync(timeout.Token);
         }

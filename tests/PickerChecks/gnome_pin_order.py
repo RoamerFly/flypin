@@ -33,6 +33,7 @@ fraction=env.get("FLYPIN_GNOME_FRACTION")=="1"
 if fraction and (pixel or not mixed): raise SystemExit("Expected a fractional mixed pin selection")
 left=env.get("FLYPIN_GNOME_LEFT","")
 if left=="0": left=""
+edge_grip=left=="selector" and env.get("FLYPIN_GNOME_SEAM_GRIP")=="1"
 if left and (left not in ("seam","edge","selector") or not fraction):
     raise SystemExit("Expected a 125% secondary display on the left, seam, edge or selector")
 secondary=(1600,900,1.25) if fraction or (pixel and pixel_scale=="125") else (2560,1440,2.)
@@ -69,6 +70,7 @@ batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 if nudge: result=result/("retake" if retake else "select-real" if real else "unplug" if unplug else case)
 if left: result=result/("left-"+left)
+if edge_grip: result=result/"grip"
 if pixel: result=result/("pixel-"+pixel_scale)
 field=env.get("GNOME_FIELD","")
 if field:
@@ -294,6 +296,7 @@ def check_screenshot():
     if fraction: bounds=(1440,248,1800,428)
     if left:
         bounds=(1080,248,1440,428) if left=="seam" else (36,248,396,428)
+        if edge_grip: bounds=(0,248,360,428)
         assert bounds[0]<1280 and (bounds[2]>1280)==(left=="seam")
         assert (root/"selection.png").is_file()
         if left=="selector":
@@ -303,7 +306,8 @@ def check_screenshot():
                        0<=event["x"]<1280 and 0<=event["y"]<720 for event in trace),trace
             # Pointer before press, during drag and immediately before release.
             points=[(trace[i]["x"],trace[i]["y"]) for i in (1,3,4)]
-            assert points==[(16,248),(96,288),(176,328)],points
+            start=0 if edge_grip else 16
+            assert points==[(start,248),(start+80,288),(start+160,328)],points
             assert "native screenshot Ctrl+T opens only one pin" in (root/"checks.txt").read_text()
             print(f"::notice title=GNOME left selector::picker on 125% secondary, actual drag {points}, Ctrl+T")
     factor=1.25 if fraction else 2 if mixed else 1
@@ -315,6 +319,22 @@ def check_screenshot():
             return (image.crop(bounds) if full else image).convert("RGB")
     ref=load(result/"reference.png")
     if left: ref.save(result/"reference-crop.png")
+    if edge_grip:
+        # 288x144 logical pixels at 125%, inset 12, anchored at bottom right.
+        with Image.open(root/"grip.png") as screen:
+            assert screen.size==(3600,1250)
+            small=screen.crop((90,355,450,535)).convert("RGB")
+        small.save(result/"shrunk-crop.png")
+        spots=[(40,40),(100,51),(160,65),(300,100),(312,145),(230,90)]
+        colors=[ref.getpixel((round(x*factor),round(y*factor))) for x,y in spots]
+        assert len(set(colors))==3 and [small.getpixel(p) for p in spots]==colors,colors
+        restored=load(root/"restored.png")
+        restored.save(result/"restored-crop.png")
+        diff=ImageChops.difference(ref,restored).getbbox()
+        assert not diff,("restored",diff)
+        assert not ImageChops.difference(ref,load(saved,False)).getbbox(),"pin file changed"
+        print("::notice title=GNOME left grip::6 scaled landmarks and 101250 restored desktop pixels exact")
+        return
     assert len({ref.getpixel((round(x*factor),round(y*factor))) for x,y in [(2,2),(36,41),(300,99)]})==3,"missing independent desktop landmarks"
     for name,image in [("portal",load(path)),("saved",load(saved,False)),("shown",load(root/"rendered.png"))]:
         image.save(result/(name+"-crop.png"))
@@ -456,12 +476,13 @@ per-window=false
                             if fraction: requested=(1428,236,384,204)
                             if left:
                                 requested=(1068 if left=="seam" else 24,236,384,204)
+                                if edge_grip: requested=(-12,236,384,204)
                                 (result/"placement.json").write_text(json.dumps(dict(case=left,
                                     expected=requested,observed=actual[1:],above=actual[0])))
                             assert target==requested
                         assert actual==(1,*target)
                         if env.get("FLYPIN_GNOME_SEAM_GRIP")=="1":
-                            assert real and fraction and not left and not unplug
+                            assert real and fraction and (not left or edge_grip) and not unplug
                             (root/"begin-grip").touch()
                             for _ in range(100):
                                 if (root/"grip.png").exists(): break
@@ -471,7 +492,21 @@ per-window=false
                             x,y,w,h=target
                             expected=(x+72,y+36,w-72,h-36)
                             print(f"::notice title=GNOME mixed grip::{observed} expected={expected} original={target}")
-                            assert observed==expected and observed[0]<1600<observed[0]+observed[2]
+                            assert observed==expected,(observed,expected)
+                            if edge_grip:
+                                (root/"return-grip").touch()
+                                for _ in range(100):
+                                    if (root/"restored.png").exists(): break
+                                    time.sleep(.05)
+                                assert (root/"restored.png").exists(),"Missing return grip screenshot"
+                                restored=tuple(map(int,(root/"restored-rect").read_text().split()))
+                                frames=[target,observed,restored]
+                                corners=[(a+c,b+d) for a,b,c,d in frames]
+                                (result/"grip.json").write_text(json.dumps(dict(frames=frames,bottom_right=corners)))
+                                print(f"::notice title=GNOME left grip::{frames} bottom right={corners}")
+                                assert restored==target and corners==[(372,440)]*3,frames
+                            else:
+                                assert observed[0]<1600<observed[0]+observed[2]
                         if unplug: removable.detach(child)
                         (root/"done").touch()
                     else: drive_nudge(child)
