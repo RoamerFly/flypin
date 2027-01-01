@@ -161,6 +161,12 @@ public partial class SaveWindow
             await Drag(visible.X+visible.Width/2,visible.Y+visible.Height/2,
                 final.X-returned.X,final.Y-returned.Y,final,"recovered");
             var remaining=DesktopCapture.Displays(Screens,false).Areas.Single();
+            if (resume)
+            {
+                await Wait(()=>pin.MultiBounds()==final && pin.Position.Y==final.Y-10,"full glow after dragging from work origin");
+                await Task.Delay(450,token);
+                if (pin.MultiBounds()!=final) throw new IOException("Recovered pin jumped after layout");
+            }
             await CheckPixels(remaining,final,false);
             using var original=SKBitmap.Decode(pin.ExportSnapshot(PinOutput.Original).Png);
             if(original.Width!=200 || original.Height!=120) throw new IOException("Original size changed");

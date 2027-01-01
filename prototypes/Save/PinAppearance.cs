@@ -35,6 +35,23 @@ internal sealed partial class PinWindow
     // image edges land on the native grid, without stretching the bitmap.
     private int OuterInset => rasterScale is 1.25 or 1.75 ? 12 : 10;
     private double ShadowPadding => shadowEnabled || DesktopCapture.UsesPortal ? Math.Max(OuterInset,9/RenderScaling) : 0;
+    // AppKit keeps the entire window below the menu bar. At the
+    // restored work origin only, clip the upper glow inside the frame.
+    private int clippedTop;
+    private Thickness PinMargin => new(ShadowPadding,ShadowPadding-clippedTop,
+        ShadowPadding,ShadowPadding+clippedTop);
+
+    private void RestoreTopGlow()
+    {
+        if (clippedTop==0 || resizing!=null || !IsVisible || editingForSave) return;
+        var next = new PixelPoint(Position.X,Position.Y-clippedTop);
+        if (Screens.ScreenFromWindow(this) is not { } screen || next.Y<screen.WorkingArea.Y) return;
+        clippedTop=0;
+        Position=next;
+        RefreshAppearance();
+        InvalidateVisual();
+    }
+
     private static int GlowPixels(double scale) => Math.Max(9,(int)Math.Round(10*scale));
     private int InsetPixels(double scale) => shadowEnabled || DesktopCapture.UsesPortal ? Math.Max(9,(int)Math.Round(OuterInset*scale)) : 0;
 
@@ -61,7 +78,7 @@ internal sealed partial class PinWindow
         int width = (int)Math.Round(Bounds.Width * scale), height = (int)Math.Round(Bounds.Height * scale);
         if (width <= 2*pad || height <= 2*pad) return;
         void Fill(IBrush tint,int x,int y,int w,int h) =>
-            context.FillRectangle(tint,new Rect(x/scale,y/scale,w/scale,h/scale));
+            context.FillRectangle(tint,new Rect(x/scale,y/scale-clippedTop,w/scale,h/scale));
         for (int i=0; i<pad; i++)
         {
             int top=pad-i-1, bottom=height-pad+i;
@@ -99,7 +116,7 @@ internal sealed partial class PinWindow
         return title.Length == 0 ? null : title;
     }
 
-    private Layout CurrentLayout(PixelPoint point) => new(point.X, point.Y, zoom, selected,
+    private Layout CurrentLayout(PixelPoint point) => new(point.X, point.Y-clippedTop, zoom, selected,
         animation != null && paused ? frame : null, effects, Groups, GroupHidden, customTitle,
         normalOpacity, locked, shadowEnabled, throughPreference, Topmost);
 
@@ -147,7 +164,7 @@ internal sealed partial class PinWindow
         Opacity = IsHitTestVisible ? normalOpacity : Math.Min(.5, normalOpacity);
         if (Content is Border border)
         {
-            border.Margin = new Thickness(ShadowPadding);
+            border.Margin = PinMargin;
             InvalidateVisual();
         }
     }
@@ -195,6 +212,7 @@ internal sealed partial class PinWindow
             bitmap != null && original == null && paths == null && animation == null &&
             !IsLive && !editingForSave && WindowState == WindowState.Normal) return false;
         base.BeginMoveDrag(e);
+        RestoreTopGlow();
         return true;
     }
 
@@ -402,13 +420,18 @@ internal sealed partial class PinWindow
     {
         var scale = MacPointer.DesktopScale(RenderScaling);
         int old = InsetPixels(scale);
+        int previousClip=clippedTop;
+        clippedTop=0;
         shadowEnabled = !shadowEnabled;
+        if (OperatingSystem.IsMacOS() && shadowEnabled &&
+            Screens.ScreenFromWindow(this)?.WorkingArea.Y==Position.Y)
+            clippedTop=InsetPixels(scale);
         RefreshAppearance();
         ResizeTo(zoom);
         if (!DesktopCapture.UsesPortal)
         {
             int delta = old - InsetPixels(scale);
-            Position = new PixelPoint(Position.X + delta, Position.Y + delta);
+            Position = new PixelPoint(Position.X + delta, Position.Y + delta - previousClip + clippedTop);
         }
         SaveLayout();
     }

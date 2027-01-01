@@ -126,7 +126,7 @@ internal sealed partial class PinWindow
         if (locked || DesktopCapture.UsesPortal) return;
         int Shift(double at, double before, double after) => (int)Math.Round(
             (after - before) * MacPointer.DesktopScale(RenderScaling) * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
-        Position = new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y, h, Height));
+        Position = new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y+clippedTop, h, Height));
     }
 
     private (int X, int Y) Edge(Point at, KeyModifiers keys)
@@ -140,7 +140,7 @@ internal sealed partial class PinWindow
             double edge = Math.Min(6, pixels / 4) / RenderScaling;
             return p < border + edge ? -1 : p >= length - border - edge ? 1 : 0;
         }
-        return (Direction(at.X, Width), Direction(at.Y, Height));
+        return (Direction(at.X, Width), Direction(at.Y+clippedTop, Height));
     }
 
     private void WireView(Border view)

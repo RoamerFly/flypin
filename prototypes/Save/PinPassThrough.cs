@@ -104,8 +104,8 @@ internal sealed partial class PinWindow
         int height = (int)Math.Round(exitBar.Height * scale);
         double desktopScale = MacPointer.DesktopScale(RenderScaling);
         int inset = (int)Math.Round(ShadowPadding*desktopScale);
-        int y = Position.Y + inset - height;
-        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * desktopScale) - inset;
+        int y = Position.Y + inset - clippedTop - height;
+        if (y < area.Y) y = Position.Y + (int)Math.Round(Height * desktopScale) - inset - clippedTop;
         exitBar.Position = new PixelPoint(Math.Clamp(Position.X + inset, area.X, Math.Max(area.X,area.Right-width)),
             Math.Clamp(y, area.Y, Math.Max(area.Y,area.Bottom-height)));
     }
