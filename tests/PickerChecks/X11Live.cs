@@ -159,12 +159,15 @@ public partial class SaveWindow
             bool manual=route is "key" or "menu";
             if (route=="focus")
             {
-                var focus=Item(popup,"切回源窗口");
+                var more=Item(popup,"更多操作");
+                var focus=more.Items.OfType<MenuItem>().Single(x=>x.Header as string=="切回源窗口");
                 async Task ClickSource()
                 {
                     popup.Open((Border)pin.Content!);
                     try
                     {
+                        await Wait(()=>more.IsEffectivelyVisible && more.Bounds.Width>0,"more menu");
+                        more.IsSubMenuOpen=true;
                         await Wait(()=>focus.IsEffectivelyVisible && focus.IsEffectivelyEnabled && focus.Bounds.Width>0,"focus action");
                         focus.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     }

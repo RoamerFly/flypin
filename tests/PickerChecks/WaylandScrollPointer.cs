@@ -54,7 +54,7 @@ public partial class SaveWindow
         if (pin.IsLive || freeze.IsVisible || capturing || choosingLive!=null) throw new IOException("Live state leaked");
         if (mode=="pin-close")
         {
-            if (pins.Count!=0 || pin.IsVisible) throw new IOException("Pin not closed");
+            if (pins.Count!=0 || pin.IsVisible || Message.Text!="已停止窗口共享。") throw new IOException("Pin close state: "+Message.Text);
         }
         else
         {

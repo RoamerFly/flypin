@@ -225,8 +225,12 @@ public partial class SaveWindow
                 choosingLive=null;
                 capturing=false;
             }
-            Report("正在共享所选窗口 · 按 F 定格，关闭贴图停止共享。");
+            const string sharing="正在共享所选窗口 · 按 F 定格，关闭贴图停止共享。";
+            Report(sharing);
             await pin.Follow(cast,region,size);
+            // A closed pin cannot report a retained frame. Leave newer actions alone.
+            if (!closed && Message.Text==sharing && !pins.Any(p=>p.IsLive))
+                Report("已停止窗口共享。");
         }
         finally
         {

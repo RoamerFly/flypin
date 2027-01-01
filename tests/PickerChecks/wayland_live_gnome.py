@@ -170,7 +170,7 @@ if __name__=="__main__":
         try:
             with ExitStack() as stack: seat(stack,sys.argv[2],path)
         except Exception as e:
-            logs=" / ".join(p.read_text(errors="replace")[-350:] for p in (
+            logs=" / ".join(p.read_text(errors="replace")[:480] if p.name=="failure.txt" else p.read_text(errors="replace")[-350:] for p in (
                 Path.home()/"observed",path/"result/size",path/"app.log",path/"result/failure.txt",path/"gnome.log") if p.exists())
             print(f"::error title=Mutter {sys.argv[2]}::{e} {logs}".replace("\n"," / ")[:1500])
             raise
