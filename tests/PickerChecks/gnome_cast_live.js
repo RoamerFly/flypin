@@ -39,8 +39,25 @@ export default class CastGeometry extends Extension {
                 };
                 if (root && root !== global.stage && root !== Main.uiGroup) scan(root);
             }
+            const sharing = [];
+            if (GLib.getenv('FLYPIN_GNOME_CAST_STOP') === '1') {
+                const inspect = actor => {
+                    if (!actor.mapped) return;
+                    if (actor.has_style_class_name?.('screen-sharing-indicator') ||
+                        actor.accessible_name === 'Stop Screen Sharing') {
+                        const [x, y] = actor.get_transformed_position();
+                        const [width, height] = actor.get_transformed_size();
+                        if (width > 0 && height > 0)
+                            sharing.push([Math.round(x+width/2), Math.round(y+height/2),
+                                actor.accessible_name, actor.style_class]);
+                        return;
+                    }
+                    for (const child of actor.get_children()) inspect(child);
+                };
+                inspect(Main.panel);
+            }
             GLib.file_set_contents(home + '/focus.json', JSON.stringify({
-                focus: w ? rect(w) : [], windows, modal: Main.modalCount, labels
+                focus: w ? rect(w) : [], windows, modal: Main.modalCount, labels, sharing
             }));
             return GLib.SOURCE_CONTINUE;
         });

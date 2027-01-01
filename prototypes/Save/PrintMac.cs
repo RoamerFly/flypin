@@ -26,6 +26,17 @@ internal static class PrintMac
     [DllImport(Obj, EntryPoint = Msg)] private static extern nint Operation(nint obj, nint method, nint info, nint scaling, byte rotate);
     [DllImport(Obj, EntryPoint = Msg)] private static extern byte Run(nint obj, nint method);
 
+#if HOSTED_LOCAL_PRINT
+    [DllImport(Obj, EntryPoint = Msg)] private static extern Size Paper(nint obj, nint method);
+
+    private static string Describe(nint info)
+    {
+        if (info == 0) return "unavailable";
+        var size = Paper(info, Sel("paperSize"));
+        return $"{Get(info, Sel("orientation"))}({size.Width:F1}x{size.Height:F1})";
+    }
+#endif
+
     internal static async Task<bool> Send(SKBitmap image, PrintLayout? layout, CancellationToken token)
     {
         var bytes = await Task.Run(() => layout == null ? PrintOutput.ContentPdf(image, token) :
@@ -53,6 +64,9 @@ internal static class PrintMac
             foreach (string side in new[] { "Top", "Bottom", "Left", "Right" })
                 SetMargin(info, Sel($"set{side}Margin:"), layout == null ? PrintLayout.Margin : 0);
 
+#if HOSTED_LOCAL_PRINT
+            string initial = Describe(info);
+#endif
             const int pageScaleToFit = 1;
             var operation = Operation(document, Sel("printOperationForPrintInfo:scalingMode:autoRotate:"),
                 info, pageScaleToFit, 0);
@@ -62,7 +76,16 @@ internal static class PrintMac
             Set(panel, Sel("setOptions:"), Get(panel, Sel("options")) | paperSize | orientation);
             SetFlag(operation, Sel("setShowsPrintPanel:"), 1);
             token.ThrowIfCancellationRequested();
+#if HOSTED_LOCAL_PRINT
+            string before = Describe(Get(operation, Sel("printInfo")));
+            bool done = Run(operation, Sel("runOperation")) != 0;
+            string after = Describe(Get(operation, Sel("printInfo")));
+            Console.WriteLine($"::notice title=Mac F03-23 orientation::initial={initial} before={before} after={after} " +
+                $"source={image.Width}x{image.Height} confirmed={done} (0 portrait, 1 landscape)");
+            return done;
+#else
             return Run(operation, Sel("runOperation")) != 0;
+#endif
         }
         finally
         {

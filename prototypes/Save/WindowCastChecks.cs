@@ -61,8 +61,12 @@ public partial class SaveWindow
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop ||
             !Record.IsVisible || !DesktopCapture.UsesPortal) throw new IOException("Missing portal recorder");
         Folder.Text = folder;
+        bool shellStop = interrupt && Environment.GetEnvironmentVariable("FLYPIN_GNOME_CAST_STOP") == "1" &&
+            OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") == "flypin-test";
         bool service = !silentRetry && Environment.GetEnvironmentVariable("FLYPIN_CAST_SERVICE") == "1";
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(service ? 48 : 24));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(service || shellStop ? 48 : 24));
         async Task Signal(string name)
         {
             File.WriteAllText(Path.Combine(folder, name), "");
@@ -77,8 +81,13 @@ public partial class SaveWindow
             using var first = await stream.Read(true, limit.Token) ?? throw new IOException("Missing frame");
             await RecordingToolbar.Run(this, new(0,0,320,200), new(32,20,192,110), 1, folder, stream, first, false);
         }
-        var capture = resize ? RunResize() : Capture(select: size => size == new PixelSize(320, 200)
-            ? new PixelRect(32, 20, 192, 110) : throw new IOException("Wrong stream size"), record: true);
+        var capture = resize ? RunResize() : Capture(select: size =>
+        {
+            if (shellStop) File.WriteAllText(Path.Combine(folder, "stream"), $"{size.Width}x{size.Height}");
+            if (size != new PixelSize(320, 200) && !(shellStop && size == new PixelSize(1600, 1000)))
+                throw new IOException($"Wrong stream size {size}");
+            return new PixelRect(32, 20, 192, 110);
+        }, record: true);
         async Task<Button> Find(string title, bool enabled = true)
         {
             while (true)
@@ -129,15 +138,18 @@ public partial class SaveWindow
             await Find("开启麦克风");
             await Task.Delay(1200);
         }
-        Click(await Find("暂停"));
-        var resume = await Find("继续");
-        File.WriteAllText(Path.Combine(folder, "paused"), "");
-        await Task.Delay(1100);
-        File.WriteAllText(Path.Combine(folder, "resume"), "");
-        await Task.Delay(400);
-        Click(resume);
-        await Find("暂停");
-        await Task.Delay(1300);
+        if (!shellStop)
+        {
+            Click(await Find("暂停"));
+            var resume = await Find("继续");
+            File.WriteAllText(Path.Combine(folder, "paused"), "");
+            await Task.Delay(1100);
+            File.WriteAllText(Path.Combine(folder, "resume"), "");
+            await Task.Delay(400);
+            Click(resume);
+            await Find("暂停");
+            await Task.Delay(1300);
+        }
         if (audio >= 2)
         {
             Click(await Find("开启麦克风"));
@@ -153,6 +165,12 @@ public partial class SaveWindow
                 await Task.Delay(40,limit.Token);
             if ((await Find("继续",false)).IsEffectivelyEnabled || (await Find("重录",false)).IsEffectivelyEnabled)
                 throw new IOException("Revoked session can still start recording");
+            if (shellStop)
+            {
+                if (RecordingRecovery.FindAvailable(folder) is not [{ Complete:1, Pending:0 }])
+                    throw new IOException("Expected one sealed clip after GNOME stopped sharing");
+                File.WriteAllText(Path.Combine(folder, "sealed"), "session ended, resume and restart disabled, one complete clip");
+            }
         }
         if (resize)
         {

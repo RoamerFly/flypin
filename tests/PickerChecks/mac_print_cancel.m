@@ -28,7 +28,7 @@ static BOOL label(id node, NSString *name) {
 static void collect(id node,NSMutableArray *items,int level) {
     if (level>22 || ++visited>800 || !own(node)) return;
     NSString *role=text(node,@"AXRole");
-    if ([@[@"AXButton",@"AXMenuItem",@"AXPopUpButton",@"AXMenuButton",@"AXComboBox",@"AXWindow",@"AXSheet"] containsObject:role]) {
+    if ([@[@"AXButton",@"AXMenuItem",@"AXPopUpButton",@"AXMenuButton",@"AXComboBox",@"AXRadioButton",@"AXRadioGroup",@"AXCheckBox",@"AXSegmentedControl",@"AXWindow",@"AXSheet"] containsObject:role]) {
         [items addObject:node];
         if (trace.count<90) [trace addObject:[NSString stringWithFormat:@"%@ %@ / %@ / %@",role,
             text(node,@"AXTitle"),text(node,@"AXValue"),text(node,@"AXDescription")]];
@@ -63,6 +63,25 @@ static id paper(NSArray *items,NSString *role,NSString *name) {
     }
     return result;
 }
+static BOOL named(id node,NSString *name) {
+    return label(node,name) || [text(node,@"AXDescription") isEqual:name] || [text(node,@"AXHelp") isEqual:name];
+}
+static BOOL directionRole(NSString *role) {
+    return [@[@"AXRadioButton",@"AXCheckBox",@"AXButton"] containsObject:role];
+}
+static void directionReport(NSArray *items,int stage) {
+    NSMutableArray *summary=[NSMutableArray array];
+    for (id node in items) {
+        NSString *role=text(node,@"AXRole");
+        BOOL landscape=named(node,@"Landscape"),portrait=named(node,@"Portrait");
+        if (!portrait && !landscape && ![role isEqual:@"AXRadioButton"]) continue;
+        NSString *which=landscape?@"Landscape":portrait?@"Portrait":text(node,@"AXTitle");
+        [summary addObject:[NSString stringWithFormat:@"%@/%@ val=%@ sel=%@ id=%@",role,which,
+            readAX(node,@"AXValue")?:@"-",readAX(node,@"AXSelected")?:@"-",text(node,@"AXIdentifier")]];
+    }
+    fprintf(stderr,"orientation stage%d %s\n",stage,
+        summary.count?[summary componentsJoinedByString:@", "].UTF8String:"not exposed");
+}
 static BOOL press(id node,NSString *role,NSString *name,BOOL confirmed) {
     BOOL queue=([role isEqual:@"AXPopUpButton"] && [name isEqual:@"FlyPinLetter"]) ||
                ([role isEqual:@"AXMenuItem"] && [name isEqual:@"FlyPinA4"]);
@@ -70,8 +89,10 @@ static BOOL press(id node,NSString *role,NSString *name,BOOL confirmed) {
               ([role isEqual:@"AXMenuItem"] && [name isEqual:@"A4"]);
     BOOL button=[role isEqual:@"AXButton"] && ([name isEqual:@"Cancel"] ||
         (confirmed && [name isEqual:@"Print"] && [text(node,@"AXTitle") isEqual:@"Print"]));
-    if (!(queue || size || button) || !own(node) || ![text(node,@"AXRole") isEqual:role] ||
-        !(size ? media(node,name) : label(node,name)) || ![readAX(node,@"AXEnabled") boolValue]) return NO;
+    BOOL direction=([name isEqual:@"Landscape"] && (directionRole(role) || [role isEqual:@"AXMenuItem"])) ||
+                   ([name isEqual:@"Portrait"] && [role isEqual:@"AXPopUpButton"]);
+    if (!(queue || size || button || direction) || !own(node) || ![text(node,@"AXRole") isEqual:role] ||
+        !(size ? media(node,name) : direction ? named(node,name) : label(node,name)) || ![readAX(node,@"AXEnabled") boolValue]) return NO;
     AXError rc=AXUIElementPerformAction((__bridge AXUIElementRef)node,kAXPressAction);
     fprintf(stderr,"AXPress %s %s result=%d\n",role.UTF8String,name.UTF8String,rc);
     return rc==kAXErrorSuccess;
@@ -130,10 +151,31 @@ static int verifyPDF(const char *path,const char *entry) {
     printf("center=(%u,%u,%u)\n",rgb[0],rgb[1],rgb[2]);
     BOOL match=abs(rgb[0]-(board?255:0))<=30 && abs(rgb[1]-(pin?255:0))<=30 &&
                abs(rgb[2]-(board?0:255))<=30;
+    // Coordinates in the oriented device bitmap. A portrait sheet can contain
+    // a rotated illustration, so report its actual extent even on failure.
+    size_t left=width,top=height,right=0,bottom=0,countRGB=0;
+    const unsigned char *base=CGBitmapContextGetData(ctx);
+    for (size_t y=0;y<height;y++) {
+        const unsigned char *pixel=base+y*CGBitmapContextGetBytesPerRow(ctx);
+        for (size_t x=0;x<width;x++,pixel+=4) {
+            if (abs(pixel[0]-(board?255:0))>30 || abs(pixel[1]-(pin?255:0))>30 ||
+                abs(pixel[2]-(board?0:255))>30) continue;
+            left=MIN(left,x); top=MIN(top,y); right=MAX(right,x+1); bottom=MAX(bottom,y+1);
+            countRGB++;
+        }
+    }
+    double bw=countRGB?right-left:0, bh=countRGB?bottom-top:0;
+    CGRect crop=CGPDFPageGetBoxRect(page,kCGPDFCropBox);
+    double dx=((double)left+right-width)*0.5,dy=((double)top+bottom-height)*0.5;
+    printf("bbox=%zu,%zu %.0fx%.0f centeredDelta=%.1f,%.1f pixels=%zu crop=%.1fx%.1f\n",
+        left,top,bw,bh,dx,dy,countRGB,crop.size.width,crop.size.height);
+    BOOL layout=countRGB && fabs(dx)<=6 && fabs(dy)<=6 && countRGB>=bw*bh*.97 &&
+        fabs(bw/bh-(pin?2.0/3:1.5))<.035 && MAX(bw,bh)>=MAX(w,h)*.75;
     CGContextRelease(ctx);
     CGPDFDocumentRelease(doc);
     if ((w<h)!=pin) { puts("Wrong page direction"); return 4; }
     if (!match) { puts("Wrong source image"); return 4; }
+    if (!layout) { puts("Wrong image layout"); return 4; }
     return 0;
 }
 
@@ -156,7 +198,7 @@ int main(int argc,const char **argv) {
         id app=CFBridgingRelease(AXUIElementCreateApplication(target));
         AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app,1.5);
         NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:31];
-        int stage=0;
+        int stage=0,reported=-1;
         id selector=nil;
         while (limit.timeIntervalSinceNow>0) @autoreleasepool {
             usleep(220000);
@@ -166,14 +208,14 @@ int main(int argc,const char **argv) {
             id window=readAX(app,@"AXFocusedWindow");
             if (!window) window=[readAX(app,@"AXWindows") firstObject];
             collect(window,items,0);
-            if (stage==1 || stage==3) {
-                NSString *choiceName=stage==1?@"FlyPinA4":@"A4";
-                id choice=stage==1 ? find(items,@"AXMenuItem",choiceName) : paper(items,@"AXMenuItem",choiceName);
+            if (stage==1 || stage==3 || stage==5) {
+                NSString *choiceName=stage==1?@"FlyPinA4":stage==3?@"A4":@"Landscape";
+                id choice=stage!=3 ? find(items,@"AXMenuItem",choiceName) : paper(items,@"AXMenuItem",choiceName);
                 if (!choice) {
                     NSMutableArray *menu=[NSMutableArray array];
                     visited=0;
                     collect(selector,menu,0);
-                    choice=stage==1 ? find(menu,@"AXMenuItem",choiceName) : paper(menu,@"AXMenuItem",choiceName);
+                    choice=stage!=3 ? find(menu,@"AXMenuItem",choiceName) : paper(menu,@"AXMenuItem",choiceName);
                 }
                 if (!choice) continue;
                 if (!press(choice,@"AXMenuItem",choiceName,NO)) break;
@@ -184,6 +226,7 @@ int main(int argc,const char **argv) {
             id cancel=find(items,@"AXButton",@"Cancel");
             id print=find(items,@"AXButton",@"Print");
             if (!cancel || !print) continue;
+            if (stage!=reported) { directionReport(items,stage); reported=stage; }
             if (stage==0) {
                 selector=find(items,@"AXPopUpButton",@"FlyPinLetter");
                 if (!selector) continue;
@@ -208,6 +251,26 @@ int main(int argc,const char **argv) {
                 if (selector) {
                     if (!press(selector,@"AXPopUpButton",name,NO)) break;
                     stage=3;
+                    continue;
+                }
+            }
+            if (stage<5 && ![env[@"FLYPIN_PRINT_ENTRY"] isEqual:@"pin"]) {
+                id option=nil;
+                for (id candidate in items) {
+                    if (!directionRole(text(candidate,@"AXRole")) || !named(candidate,@"Landscape") ||
+                        ![readAX(candidate,@"AXEnabled") boolValue]) continue;
+                    if (option && ![option isEqual:candidate]) { option=nil; break; }
+                    option=candidate;
+                }
+                if (option && ![readAX(option,@"AXSelected") boolValue] && ![readAX(option,@"AXValue") boolValue]) {
+                    if (!press(option,text(option,@"AXRole"),@"Landscape",NO)) break;
+                    stage=6;
+                    usleep(750000);
+                    continue;
+                }
+                if (!option && (selector=find(items,@"AXPopUpButton",@"Portrait"))) {
+                    if (!press(selector,@"AXPopUpButton",@"Portrait",NO)) break;
+                    stage=5;
                     continue;
                 }
             }

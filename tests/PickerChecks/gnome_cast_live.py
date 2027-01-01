@@ -30,6 +30,10 @@ def launch(binary, mode):
                     "DISPLAY", "XAUTHORITY", "NO_AT_BRIDGE", "AT_SPI_BUS_ADDRESS", "FLYPIN_GNOME_PAUSE"):
                 del env[key]
         env["WAYLAND_DISPLAY"] = "flypin-test"
+        if mode == "revoke":
+            from wayland_record_input import prepare
+            prepare(binary, app, env)
+            env["FLYPIN_GNOME_CAST_STOP"] = "1"
         conf = home/"config/xdg-desktop-portal"
         conf.mkdir(parents=True)
         (conf/"portals.conf").write_text("[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.ScreenCast=gnome\n")
@@ -142,8 +146,9 @@ def seat(stack, out):
     src = Gtk.Window(title=title)
     src.set_decorated(False)
     src.set_default_size(320, 200)
+    color = [0, 1, 0]
     def paint(_, cr):
-        cr.set_source_rgb(0, 1, 0)
+        cr.set_source_rgb(*color)
         cr.paint()
         return True
     src.connect("draw", paint)
@@ -227,10 +232,67 @@ def seat(stack, out):
         if errors:
             print(f"::notice title={mode} D-Bus errors::{str(errors[-4:])[:780]}")
         print(f"::notice title={mode} chooser::backend PID {owner}, shell {shell.pid} {json.dumps(state())[:750]}")
+    def stop_sharing(app, folder, start_at):
+        def events():
+            return trace.read_bytes()[start_at:].decode(errors="replace")
+        wait(lambda: (folder/"stop").exists() or app.poll() is not None, "recording in progress", 23)
+        assert app.poll() is None and (folder/"stream").is_file(), "recording did not start"
+        size = (folder/"stream").read_text()
+        wait(lambda: state().get("sharing"), "GNOME Stop Screen Sharing indicator", 3)
+        snap("sharing")
+        before = state()
+        print(f"::notice title=GNOME live recording::{size} {before.get('sharing')} {before.get('windows')}")
+        (indicator,) = before["sharing"]
+        x, y = indicator[:2]
+        assert 0 < x < 1600 and 0 < y < 60 and not before.get("modal")
+        sessions = set(re.findall(r"/org/freedesktop/portal/desktop/session/[\d_]+/flypin_[\da-f]+", events()))
+        session, = sessions
+        closed = f"path={session}; interface=org.freedesktop.portal.Session; member=Closed"
+        close = f"path={session}; interface=org.freedesktop.portal.Session; member=Close\n"
+        assert closed not in events() and close not in events()
+        gnome.send("move", x, y)
+        pump(.12)
+        assert state().get("sharing") == [indicator]
+        gnome.send("button", True)
+        pump(.08)
+        gnome.send("button", False)
+        wait(lambda: closed in events(), "system Session.Closed", 8)
+        assert close not in events().split(closed)[0], "client initiated stop"
+        color[:] = [1, 0, 1]
+        src.queue_draw()
+        wait(lambda: not state().get("sharing"), "Shell sharing indicator cleared")
+        wait(lambda: (folder/"sealed").exists() or app.poll() is not None, "recoverable closed take", 12)
+        sealed = (folder/"sealed").read_text()
+        assert sealed
+        print(f"::notice title=GNOME revoked::{size}, Shell click ({x},{y}), Session.Closed, {sealed}")
+
+    def verify_movie(folder):
+        movie, = folder.glob("FlyPin_*.mp4")
+        shutil.copy2(movie, out/movie.name)
+        probe = json.loads(sp.check_output(["ffprobe", "-v", "error", "-show_entries",
+                           "stream=codec_name,width,height", "-of", "json", movie], timeout=8))
+        stream, = probe["streams"]
+        assert stream == dict(codec_name="h264", width=192, height=110), stream
+        data = sp.check_output(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", movie,
+                                "-an", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=15)
+        count, trailing = divmod(len(data), 192*110*3)
+        assert count >= 8 and trailing == 0, (count, trailing)
+        peak = max(max(data[0::3]), 255-min(data[1::3]), max(data[2::3]))
+        print(f"::notice title=GNOME recording export::{count} H.264 frames 192x110, green peak error {peak}")
+        assert peak <= 8, peak
+
     def run(mode):
         start_at = trace.stat().st_size
-        app = start(mode, ["./FlyPin.Save", "--probe-window-cast"])
-        wait(lambda: focus() or app.poll() is not None, "chooser foreground", 5.8)
+        folder = out/"work"
+        if mode == "revoke":
+            from PIL import Image
+            folder.mkdir()
+            Image.new("RGB", (320, 200), "red").save(out/"seed.png")
+            assert not state().get("sharing")
+            app = start(mode, ["./FlyPin.Save", "--cast-interrupt-smoke", out/"seed.png", folder])
+        else:
+            app = start(mode, ["./FlyPin.Save", "--probe-window-cast"])
+        wait(lambda: focus() or app.poll() is not None, "chooser foreground", 17 if mode == "revoke" else 5.8)
         pump(.35)
         snap(mode)
         assert focus() and "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in trace.read_text(errors="replace"), (mode, state())
@@ -271,25 +333,30 @@ def seat(stack, out):
                     gnome.send("key", "Return", True)
                     pump(.1)
                     gnome.send("key", "Return", False)
-        wait(lambda: app.poll() is not None, mode+" probe exit", 10)
+        if mode == "revoke":
+            stop_sharing(app, folder, start_at)
+        wait(lambda: app.poll() is not None, mode+" probe exit", 25 if mode == "revoke" else 10)
         pump(.2)
         text = (out/(mode+".log")).read_text(errors="replace")
         events = trace.read_bytes()[start_at:].decode(errors="replace")
         methods = re.findall(r"interface=org\.freedesktop\.portal\.ScreenCast; member=(\w+)", events)
         responses = re.findall(r"interface=org\.freedesktop\.portal\.Request; member=Response\s+uint32 (\d+)", events)
         print(mode, app.returncode, methods, responses, text[-380:])
-        assert app.returncode == 0 and "ScreenCast Start" in text
+        assert app.returncode == 0 and (mode == "revoke" or "ScreenCast Start" in text)
         assert "interface=org.freedesktop.impl.portal.ScreenCast; member=Start" in events
         expected = ["CreateSession", "SelectSources", "Start"]
         if mode == "cancel":
             assert responses == ["0", "0", "1"] and methods == expected and "declined" in text.splitlines()
         else:
             assert responses == ["0", "0", "0"] and methods == expected+["OpenPipeWireRemote"]
-            assert re.search(r"^window [1-9]\d*x[1-9]\d*$", text, re.M)
-        print(f"::notice title=GNOME ScreenCast {mode}::{methods} {responses} {text.splitlines()[-1]}")
+            if mode == "revoke":
+                verify_movie(folder)
+            else:
+                assert re.search(r"^window [1-9]\d*x[1-9]\d*$", text, re.M)
+        print(f"::notice title=GNOME ScreenCast {mode}::{methods} {responses} {text.splitlines()[-1:]}")
 
     mode = out.name
-    assert mode in ("cancel", "grant")
+    assert mode in ("cancel", "grant", "revoke")
     try:
         run(mode)
     except Exception:
@@ -308,5 +375,7 @@ if __name__ == "__main__":
             seat(stack, Path(sys.argv[2]))
     else:
         # Keep a hung chooser or a dead portal backend out of the other case.
-        failed = [mode for mode in ("cancel", "grant") if launch(Path(sys.argv[1]).resolve(strict=True), mode)]
+        modes = sys.argv[2:] or ["cancel", "grant"]
+        assert set(modes) <= {"cancel", "grant", "revoke"}
+        failed = [mode for mode in modes if launch(Path(sys.argv[1]).resolve(strict=True), mode)]
         assert not failed, failed

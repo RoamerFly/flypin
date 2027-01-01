@@ -163,6 +163,8 @@ def drive(pid,mode):
                 driver.kill()
                 driver.wait(timeout=5)
             trace=path.read_text()
+            orientation=" | ".join(line for line in trace.splitlines() if line.startswith("orientation "))
+            print(f"::notice title=Mac F03-23 AX::{orientation[:1200]}")
             print("::notice::"+" ".join(trace[-1450:].split()))
     assert ("CANCELLED" if mode=="cancel" else "SUBMITTED")+" FlyPinA4" in trace
 
@@ -194,8 +196,11 @@ def exercise(mode):
     payload=received[1][0]
     assert payload.startswith(b"%PDF-"),repr(payload[:32])
     (out/"received.pdf").write_bytes(payload)
-    details=run(str(ax),"--verify-pdf",str(out/"received.pdf"),entry)
-    print(f"::notice title=Mac F03-23::{entry} bytes={len(payload)} {details}")
+    check=sp.run([ax,"--verify-pdf",out/"received.pdf",entry],env=child,capture_output=True,text=True,timeout=12)
+    details=" ".join(check.stdout.split())
+    print(f"::notice title=Mac F03-23 page::{entry} {details} bytes={len(payload)}")
+    if check.returncode:
+        raise RuntimeError(f"Native PDF check {check.returncode}: {details} {check.stderr[:250]}")
 
 
 try:
