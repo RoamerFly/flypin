@@ -19,6 +19,40 @@ def annotation(kind, value):
     print(f"::{kind} title=Finder {platform.machine()}::{text}", flush=True)
 
 
+def check_identity(bundle):
+    """Seal only the fresh disposable bundle, without identities or a timestamp service."""
+    def codesign(*args):
+        return subprocess.run(["/usr/bin/codesign", *args, bundle], text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+
+    verify = codesign("--verify", "--strict", "--verbose=2")
+    annotation("notice", f"bundle before verify={verify.returncode} {verify.stdout[-300:]}")
+    if verify.returncode:
+        sign = codesign("--force", "--sign", "-", "--timestamp=none")
+        if sign.returncode:
+            raise RuntimeError(f"temporary ad-hoc seal {sign.stdout[-900:]}")
+        verify = codesign("--verify", "--strict", "--verbose=2")
+    identity = codesign("--display", "--verbose=3")
+    summary = " ".join(line for line in identity.stdout.splitlines() if line.startswith(("Identifier=", "Signature=")))
+    annotation("notice", f"bundle verify={verify.returncode} {summary}")
+    if verify.returncode or identity.returncode or "Identifier=app.flypin.desktop" not in summary:
+        raise RuntimeError(f"temporary bundle verify {verify.stdout[-900:]}")
+
+
+def service_log():
+    # Only messages naming this service or app on the disposable runner.
+    query = ('(process == "Finder" OR process == "pbs" OR process == "FlyPin.Save" OR process == "lsd") '
+             'AND eventMessage CONTAINS[c] "flypin" AND (eventMessage CONTAINS[c] "service" '
+             'OR eventMessage CONTAINS[c] "denied" OR eventMessage CONTAINS[c] "error")')
+    try:
+        data = subprocess.run(["/usr/bin/log", "show", "--last", "50s", "--style", "compact", "--info",
+                               "--predicate", query], text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=8)
+        annotation("notice", "service log " + data.stdout[-1200:])
+    except subprocess.TimeoutExpired:
+        annotation("notice", "service log query timed out")
+
+
 def main():
     if (sys.platform != "darwin" or os.environ.get("GITHUB_ACTIONS") != "true" or
             os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
@@ -58,6 +92,8 @@ def main():
                 "NSReturnTypes" in service):
             raise SystemExit("Invalid service declaration")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        if external:
+            check_identity(contents.parent)
         before = {p.relative_to(contents): (p.stat().st_size, p.stat().st_mtime_ns)
                   for p in contents.rglob("*") if p.is_file()}
         env = dict(os.environ, HOME=directory, CFFIXED_USER_HOME=directory, RUNNER_TEMP=str(temp),
@@ -128,6 +164,8 @@ def main():
         print(platform.machine(), result.stdout)
         prefix = "FINDER_EXTERNAL_PASS " if external else "FINDER_RECEIVER_PASS "
         if result.returncode or prefix not in result.stdout:
+            if external:
+                service_log()
             raise RuntimeError(f"Native receiver exit={result.returncode} {result.stdout[-1800:]}")
         if before != {p.relative_to(contents): (p.stat().st_size, p.stat().st_mtime_ns)
                       for p in contents.rglob("*") if p.is_file()}:

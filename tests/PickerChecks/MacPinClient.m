@@ -21,6 +21,44 @@ static BOOL press(id item) {
     return item && AXUIElementPerformAction((__bridge AXUIElementRef)item, kAXPressAction) == kAXErrorSuccess;
 }
 
+static BOOL pressCommand(id entry) {
+    id position = attribute(entry, kAXPositionAttribute);
+    id size = attribute(entry, kAXSizeAttribute);
+    CGPoint origin;
+    CGSize extent;
+    if (position && size && AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &origin) &&
+        AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &extent) && extent.width > 0 && extent.height > 0) {
+        CGPoint center = CGPointMake(origin.x + extent.width / 2, origin.y + extent.height / 2);
+        printf("AX command enabled frame=%.0f,%.0f %.0fx%.0f\n", origin.x, origin.y, extent.width, extent.height);
+        // Only post a real click if this exact, currently visible Finder
+        // item is under the pointer. Never click by coordinates alone.
+        if (CGPreflightPostEventAccess()) {
+            id system = CFBridgingRelease(AXUIElementCreateSystemWide());
+            AXUIElementRef hit = NULL;
+            AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)system, center.x, center.y, &hit);
+            id target = CFBridgingRelease(hit);
+            if ([entry isEqual:target] && [attribute(target, kAXTitleAttribute) isEqual:command] &&
+                [attribute(target, kAXEnabledAttribute) boolValue]) {
+                CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, center, kCGMouseButtonLeft);
+                CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, center, kCGMouseButtonLeft);
+                if (down && up) {
+                    CGEventPost(kCGHIDEventTap, down);
+                    [NSThread sleepForTimeInterval:0.07];
+                    CGEventPost(kCGHIDEventTap, up);
+                    CFRelease(down);
+                    CFRelease(up);
+                    puts("CG verified menu hit");
+                    return YES;
+                }
+                if (down) CFRelease(down);
+                if (up) CFRelease(up);
+            }
+        }
+    }
+    puts("AXPress exact command");
+    return press(entry);
+}
+
 static void printFinderAlert(id ax) {
     for (id window in attribute(ax, kAXWindowsAttribute)) {
         id sheet = [attribute(window, CFSTR("AXSheets")) firstObject];
@@ -56,9 +94,10 @@ static BOOL clickService(NSURL *file) {
                 id submenu = [attribute(services, kAXChildrenAttribute) firstObject];
                 id entry = child(submenu, command);
                 if (![attribute(entry, kAXEnabledAttribute) boolValue]) continue;
-                if (!press(entry)) { puts("Finder press failed"); exit(4); }
+                if (!pressCommand(entry)) { puts("Finder press failed"); exit(4); }
                 puts("Finder menu pressed");
                 [NSThread sleepForTimeInterval:1.5];
+                printf("menu selected after=%d\n", [attribute(menu, kAXSelectedAttribute) boolValue]);
                 printFinderAlert(ax);
                 return YES;
             }
@@ -80,6 +119,15 @@ int main(int argc, char **argv) {
             ![home.stringByDeletingLastPathComponent isEqual:env[@"RUNNER_TEMP"]] ||
             ![[home stringByAppendingPathComponent:@"Finder check.png"] isEqual:@(argv[1])]) return 2;
         [NSApplication sharedApplication];
+        NSString *pidFile = [home stringByAppendingPathComponent:@"service-ready"];
+        int expected = [[NSString stringWithContentsOfFile:pidFile encoding:NSUTF8StringEncoding error:nil] intValue];
+        NSArray *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"app.flypin.desktop"];
+        NSRunningApplication *app = apps.firstObject;
+        printf("FlyPin count=%lu pid=%d expected=%d launched=%d\n", (unsigned long)apps.count,
+               app.processIdentifier, expected, app.finishedLaunching);
+        if (apps.count != 1 || app.processIdentifier != expected ||
+            ![app.bundleURL.path.stringByResolvingSymlinksInPath
+                isEqual:[home stringByAppendingPathComponent:@"FlyPin.app"].stringByResolvingSymlinksInPath]) return 5;
         NSURL *file = [NSURL fileURLWithPath:@(argv[1])];
         if (clickService(file)) return 0;
         // Only a private pasteboard is used. No general pasteboard or service
