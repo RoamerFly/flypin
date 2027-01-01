@@ -679,7 +679,8 @@ jobs:
                       var manager=(IProfiles)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
                       var clsid=new Guid("81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E");
                       var profile=new Guid("FA550B04-5AD7-411F-A5AC-CA038EC515D7");
-                      var hr=manager.ActivateProfile(1,0x0804,ref clsid,ref profile,IntPtr.Zero,3);
+                      const uint ForProcess=0x10000000, EnableProfile=1, IgnoreCurrentLanguage=4;
+                      var hr=manager.ActivateProfile(1,0x0804,ref clsid,ref profile,IntPtr.Zero,ForProcess|EnableProfile|IgnoreCurrentLanguage);
                       Console.WriteLine("::notice title=TSF::ActivateProfile="+hr.ToString("X8"));
                       Pump(2400);
                       foreach (char ch in "NIHAO ") {
