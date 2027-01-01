@@ -26,6 +26,14 @@ if (os.getenv("FLYPIN_EMPTY_RESUME") == "1" and "ffv1" in sys.argv and
     assert output.resolve() == output and not output.exists()
     marker = root / "empty-resume.txt"
     if not marker.exists():
+        if os.getenv("FLYPIN_UNCONFIRMED") == "1":
+            # Write a complete, decodable take while simulating a lost
+            # progress pipe. The editor may only use acknowledged clips.
+            assert x11 and "pipe:1" in sys.argv
+            marker.write_text("pending")
+            with open(os.devnull,"wb") as null:
+                os.dup2(null.fileno(),1)
+            os.execv(binary,[str(binary),*sys.argv[1:-1],"-frames:v","8",sys.argv[-1]])
         with marker.open("x") as note:
             note.write("zero" if x11 else "eof")
         if x11:

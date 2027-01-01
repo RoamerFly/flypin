@@ -73,6 +73,7 @@ public partial class SaveWindow
         var token=timeout.Token;
         string output=Directory.CreateDirectory(Path.Combine(Root,"录屏 输出")).FullName;
         string movie=Path.Combine(output,"新 时间线.mp4"), scratch=Portable.Workspace("temp");
+        bool unconfirmed=x11 && Env("FLYPIN_UNCONFIRMED")=="1";
         string[] Sessions()=>Directory.GetDirectories(quick?output:scratch,".FlyPin-*");
         string ffmpeg=Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg");
         int pick=0;
@@ -219,19 +220,24 @@ public partial class SaveWindow
                 var bytes=File.ReadAllBytes(original);
                 var stamp=File.GetLastWriteTimeUtc(original);
                 int count=await Decode(original,42);
-                await Source(0);
+                await Source(unconfirmed ? 37 : 0);
                 await Task.Delay(300,token);
                 Press(ButtonFor("继续")!);
-                await Wait(()=>State().StartsWith("续录未开始") && ButtonFor("继续")!=null &&
+                await Wait(()=>State().StartsWith("续录未开始") && (ButtonFor("继续")!=null)!=unconfirmed &&
                     ButtonFor(stop)!=null,"keep controls after empty resume");
                 await Task.Delay(450,token);
                 string fault=File.ReadAllText(Path.Combine(Root,"empty-resume.txt"));
-                Check(fault==(x11?"zero":"eof") && State().StartsWith("续录未开始") && Bar()==originalBar &&
+                string[] pending=Directory.GetFiles(folder,"pending-*.part.mkv");
+                byte[]? saved=unconfirmed ? File.ReadAllBytes(pending.Single()) : null;
+                if (unconfirmed)
+                    Check(await Decode(pending.Single(),37)==8 && ButtonFor("重录")==null,
+                        "F09-15 unacknowledged complete frames stay recoverable, no slot reuse");
+                Check(fault==(unconfirmed?"pending":x11?"zero":"eof") && State().StartsWith("续录未开始") && Bar()==originalBar &&
                     Sessions().Single()==folder && Sealed().Single()==original && !File.Exists(movie) &&
-                    Directory.GetFiles(folder,"pending-*.part.mkv").Length==0,
+                    pending.Length==(unconfirmed?1:0),
                     $"F09-15 {target} {fault} retained the paused controller and sealed take, no automatic retry");
                 await ClassicDesktopCheck.Snap(originalBar!,"empty-resume");
-                if (x11)
+                if (x11 && !unconfirmed)
                 {
                     await Source(37);
                     Press(ButtonFor("继续")!);
@@ -242,10 +248,14 @@ public partial class SaveWindow
                 await Wait(()=>Editor()!=null,"edit after empty resume");
                 var editor=Editor()!;
                 await editor.ClipReady(token);
-                Check(Sealed().Length==(x11?2:1) && stamp==File.GetLastWriteTimeUtc(original) &&
+                Check(Sealed().Length==(x11 && !unconfirmed?2:1) && stamp==File.GetLastWriteTimeUtc(original) &&
                     File.ReadAllBytes(original).SequenceEqual(bytes),"F09-15 original bytes and mtime intact");
-                int resumed=x11 ? await Decode(Sealed()[1],37) : 0;
+                int resumed=x11 && !unconfirmed ? await Decode(Sealed()[1],37) : 0;
                 await editor.Export(movie).WaitAsync(token);
+                if (unconfirmed)
+                    Check(File.ReadAllBytes(pending.Single()).SequenceEqual(saved!) &&
+                        File.ReadAllBytes(original).SequenceEqual(bytes) && File.GetLastWriteTimeUtc(original)==stamp,
+                        "F09-15 both original and unacknowledged take intact after export");
                 int[] ids=[..Enumerable.Repeat(42,count),..Enumerable.Repeat(37,resumed)];
                 Check(editor.LastExport==movie && await Decode(movie,-1,ids)==ids.Length,
                     $"F09-15 {target} {fault} export IDs 42/37 {count}+{resumed}, no failed take pixels");
@@ -601,7 +611,8 @@ public partial class SaveWindow
             }
             string? result=await Run(false);
             Check(result==movie && pick==(operation=="capture-quick"?2:quick?1:0) && !editingVideo && File.Exists(movie) &&
-                  Sessions().Length==0 && !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any(),
+                  (unconfirmed ? Sessions().Length==1 :
+                   Sessions().Length==0 && !Directory.EnumerateDirectories(scratch,".FlyPin-*").Any()),
                   $"published selected path only, picker={pick}, result={result}, encoder={codec}");
             if (quick)
             {
