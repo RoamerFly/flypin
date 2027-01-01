@@ -191,29 +191,36 @@ public partial class SaveWindow
         }
         // Place a one-device-pixel pattern 30–52 points from the seam.
         // Uniform swatches alone cannot expose a 2x -> 1x -> 2x round trip.
-        static Bitmap MakeDetail()
+        Bitmap MakeDetail()
         {
-            using var sourcePixels=new SKBitmap(44,24,SKColorType.Bgra8888,SKAlphaType.Premul);
-            for (int y=0;y<24;y++) for (int x=0;x<44;x++)
-                sourcePixels.SetPixel(x,y,new SKColor((byte)((x%2)*255),(byte)((y%2)*255),127));
+            // One native backing image fixes the phase of all four samples
+            // relative to the 390x440 test window, without Grid positioning.
+            using var bitmap=new SKBitmap(780,880,SKColorType.Bgra8888,SKAlphaType.Premul);
+            using var canvas=new SKCanvas(bitmap);
+            using var paint=new SKPaint();
+            SKColor[] colors=[SKColors.Red,SKColors.Blue,SKColors.Lime,SKColors.Gold];
+            for (int i=0;i<4;i++)
+            {
+                paint.Color=colors[i];
+                canvas.DrawRect(i%2*390,i/2*440,390,440,paint);
+            }
+            int left=side.X<0 ? 676 : 60;
+            for (int y=396;y<420;y++) for (int x=left;x<left+44;x++)
+                bitmap.SetPixel(x,y,new SKColor((byte)(x*67%251),(byte)(y*103%251),(byte)((x+y)*29%251)));
             return new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,Avalonia.Platform.AlphaFormat.Premul,
-                sourcePixels.GetPixels(),new PixelSize(44,24),new Vector(192,192),sourcePixels.RowBytes);
+                bitmap.GetPixels(),new PixelSize(780,880),new Vector(192,192),bitmap.RowBytes);
         }
         using var detail=mixed ? MakeDetail() : null;
+        Control content=patch;
         if (detail!=null)
         {
-            var marker=new Image { Source=detail,Stretch=Stretch.Fill,Width=22,Height=12,
-                HorizontalAlignment=side.X<0 ? Avalonia.Layout.HorizontalAlignment.Right : Avalonia.Layout.HorizontalAlignment.Left,
-                VerticalAlignment=Avalonia.Layout.VerticalAlignment.Top,Margin=new Thickness(30,198,30,0) };
-            RenderOptions.SetBitmapInterpolationMode(marker,BitmapInterpolationMode.None);
-            Grid.SetColumnSpan(marker,2);
-            Grid.SetRowSpan(marker,2);
-            patch.Children.Add(marker);
+            content=new Image { Source=detail,Stretch=Stretch.Fill };
+            RenderOptions.SetBitmapInterpolationMode(content,BitmapInterpolationMode.None);
         }
         int patchX=side.X<0 ? side.Width-390 : 0;
         var pattern = new Window { Title="Mac secondary pixels", WindowDecorations=WindowDecorations.None,
             WindowStartupLocation=WindowStartupLocation.Manual, Position=new(side.X+patchX,side.Y+128),
-            Width=390,Height=440,CanResize=false,Content=patch };
+            Width=390,Height=440,CanResize=false,Content=content };
         Window? primaryPattern=null;
         Window? Selector() => app.Windows.SingleOrDefault(w=>w.Title=="选择截图区域" && w.IsVisible);
         async Task Wait(Func<bool> ready,string phase)
@@ -293,6 +300,7 @@ public partial class SaveWindow
             if (mixed)
             {
                 int x=(side.X<0 ? side.Width-40 : 40)*2, y=332*2;
+                Console.WriteLine($"MULTI Retina detail {x},{y} {reference.GetPixel(x,y)} {reference.GetPixel(x+1,y)} {reference.GetPixel(x,y+1)} {reference.GetPixel(x+1,y+1)} client={pattern.ClientSize}");
                 if (new[]{reference.GetPixel(x,y),reference.GetPixel(x+1,y),reference.GetPixel(x,y+1),
                     reference.GetPixel(x+1,y+1)}.Distinct().Count()!=4)
                     throw new IOException($"Missing Retina detail at {x},{y} window={pattern.Position}@{pattern.RenderScaling}");
