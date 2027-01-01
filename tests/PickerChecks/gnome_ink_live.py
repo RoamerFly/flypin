@@ -65,7 +65,7 @@ def check_frames(out,movie,cut):
     return len(after)
 
 
-def run(out,app,window,view,events,snap,wait,settle):
+def run(out,app,window,view,events,snap,wait,settle,mic=None):
     def observed():
         path=Path("wayland-input.txt")
         return path.read_text().splitlines() if path.exists() else []
@@ -82,6 +82,10 @@ def run(out,app,window,view,events,snap,wait,settle):
         return sum(p["type"]=="PipeWire:Interface:Link" and int(p["info"]["output-node-id"])==node
                    for p in pipewire_snapshot())
     wait(lambda:links()==1,"live PipeWire monitor link")
+    if mic is not None:
+        from gnome_secondary_mic import retry
+        retry(out,app,events,snap,wait,settle,mic,links,move,click,cx,cy)
+        return
     overlay=Overlay(out,window,move,seat.drive,click,wait,settle,snap,observed)
     movie=Path.home()/"monitor.mp4"
     click(cx,cy-52)

@@ -69,6 +69,11 @@ def verify(stack,out,launch):
         scene.save(out/(label+".png"))
         return scene
 
+    mic=None
+    if live and os.environ.get("FLYPIN_GNOME_SECONDARY_MIC")=="1":
+        from gnome_secondary_mic import microphone
+        mic=microphone(launch,wait)
+        env["PULSE_SERVER"]=os.environ["PULSE_SERVER"]
     launch("pipewire",["pipewire"])
     wait((home/"pipewire-0").is_socket,"private PipeWire")
     launch("wireplumber",["wireplumber"])
@@ -223,7 +228,7 @@ def verify(stack,out,launch):
     seat.drive("mousemove",400,500)
     if live:
         try:
-            ink.run(out,app,window,view,events,snap,wait,settle)
+            ink.run(out,app,window,view,events,snap,wait,settle,mic)
         finally:
             if Path("wayland-input.txt").is_file():
                 shutil.copy2("wayland-input.txt",out/"wayland-input.txt")

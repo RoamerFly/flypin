@@ -664,11 +664,12 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Private desktop live-ink
         env:
+          FLYPIN_GNOME_SECONDARY_MIC: ${{ contains(github.event.head_commit.message, '[secondary-mic]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev gnome-shell gnome-session-bin gnome-settings-daemon xdg-desktop-portal xdg-desktop-portal-gnome gir1.2-atspi-2.0 at-spi2-core python3-gi-cairo
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6 python3-opencv wl-clipboard ffmpeg util-linux gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good pipewire-bin pipewire wireplumber libpipewire-0.3-dev libspa-0.2-dev gnome-shell gnome-session-bin gnome-settings-daemon xdg-desktop-portal xdg-desktop-portal-gnome gir1.2-atspi-2.0 at-spi2-core python3-gi-cairo ${{ contains(github.event.head_commit.message, '[secondary-mic]') && 'pulseaudio pulseaudio-utils' || '' }}
           dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandLiveInk.targets"
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false
           dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"

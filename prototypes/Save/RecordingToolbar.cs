@@ -636,7 +636,13 @@ internal static class RecordingToolbar
             pauseRequested = false;
             pauseKey?.Dispose();
             pauseKey = null;
-            if (compact) { owner.PauseSharedScreen = null; bar.Show(); bar.Activate(); }
+            if (compact)
+            {
+                owner.PauseSharedScreen = null;
+                // Failed retries also remap the controller. Mutter may have
+                // selected the default output while the bar was hidden.
+                await ShowController(true);
+            }
             Display();
             UpdateAudio();
             if (!micLost && !outputLost)
@@ -718,8 +724,7 @@ internal static class RecordingToolbar
                         retake.IsVisible = false;
                     }
                     else Display();
-                    bar.Show();
-                    bar.Activate();
+                    await ShowController(true);
                     return;
                 }
             }
