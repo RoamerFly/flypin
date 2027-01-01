@@ -67,10 +67,10 @@ public partial class SaveWindow
         using var raw=new SKBitmap(340,210,SKColorType.Bgra8888,SKAlphaType.Premul);
         raw.Erase(SKColors.CadetBlue);
         var pin=new PinWindow(CopyPreview(raw),Report);
-        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="nudge")
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE") is "nudge" or "grip")
             pin.PrepareSelection(new PixelRect(490,271,340,210),[]);
         AddPin(pin);
-        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="nudge")
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE") is "nudge" or "grip")
         {
             await pin.ObserveGnomeKeys();
             return;
@@ -247,6 +247,12 @@ internal sealed partial class PinWindow
         File.WriteAllText(Path.Combine(Root,"expect.tmp"),JsonSerializer.Serialize(new {pid=Environment.ProcessId,title=Title}));
         File.Move(Path.Combine(Root,"expect.tmp"),Path.Combine(Root,"expect"));
         for (int i=0;i<500 && !File.Exists(Path.Combine(Root,"done"));i++) await Task.Delay(50);
+        if (Environment.GetEnvironmentVariable("FLYPIN_GNOME_PIN_CASE")=="grip")
+        {
+            Check(File.Exists(Path.Combine(Root,"done")) && observed.Count==0 && !locked && IsVisible,
+                "F04-07 GNOME physical grip and opposite edge");
+            return;
+        }
         string[] expected=["Right 0","Down 0","Left 0","Up 0","L 1",
             "Right 1","Down 1","Left 1","Up 1","L 0","Right 0","Left 0"];
         Check(File.Exists(Path.Combine(Root,"done")) && observed.SequenceEqual(expected) && !locked &&

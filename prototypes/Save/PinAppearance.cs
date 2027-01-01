@@ -257,6 +257,21 @@ internal sealed partial class PinWindow
         catch (Exception) { /* Keep the compositor's default placement. */ }
     }
 
+    private async Task AnchorGnomeResize(int dx,int dy)
+    {
+        if (DBusAddress.Session is not { } address) return;
+        try
+        {
+            using var bus=new DBusConnection(address);
+            using var timeout=new CancellationTokenSource(700);
+            await bus.ConnectAsync().AsTask().WaitAsync(timeout.Token);
+            if (locked || !IsActive || !IsVisible || resizing!=null) return;
+            await bus.CallMethodAsync(PinMoveMessage(bus,"Anchor",dx,dy),static (reply,_)=>reply.GetBodyReader().ReadBool())
+                .WaitAsync(timeout.Token);
+        }
+        catch (Exception) { /* Preserve the new size without a placement adapter. */ }
+    }
+
     private async Task NudgeGnome(Key key)
     {
         cancelPlacement=true;

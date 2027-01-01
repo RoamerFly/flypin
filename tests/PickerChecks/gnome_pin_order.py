@@ -13,8 +13,8 @@ if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "git
     raise SystemExit("Private Xvfb on a hosted Linux runner required")
 workspace = Path(env["GITHUB_WORKSPACE"]).resolve(strict=True)
 case = env.get("FLYPIN_GNOME_PIN_CASE","order")
-assert case in ("order","batch","nudge")
-nudge = case=="nudge"
+assert case in ("order","batch","nudge","grip")
+nudge = case in ("nudge","grip")
 batch = case=="batch"
 result = workspace / "artifacts/parity/gnome-order"
 result.mkdir(parents=True)
@@ -51,6 +51,26 @@ def drive_nudge(client):
     start=(x,y,w,h)
     print(f"::notice title=GNOME pin start::{start}")
     assert start==(480,261,360,230),("selected image with 10 px glow",start)
+    if case=="grip":
+        def drag(px,py,dx,dy,expected):
+            xd("mousemove","--window",stage,str(px),str(py),"sleep","0.2","mousedown","1")
+            try:
+                for tick in range(1,5):
+                    xd("mousemove_relative","--",str(round(dx*tick/4)-round(dx*(tick-1)/4)),
+                       str(round(dy*tick/4)-round(dy*(tick-1)/4)))
+                    time.sleep(.12)
+            finally:
+                xd("mouseup","1")
+            time.sleep(.65)
+            actual=frame()[1:]
+            print(f"::notice title=GNOME grip::start={px},{py} delta={dx},{dy} actual={actual} expected={expected}")
+            assert actual==(1,*expected)
+        drag(x+w-13,y+h-13,-68,-42,(x,y,292,188))
+        drag(x+292-13,y+94,68,0,(x,y-21,360,230))
+        drag(x+13,y-21+115,68,0,(x+68,y,292,188))
+        drag(x+81,y+13,-68,-42,(x,y-42,360,230))
+        (root/"done").touch()
+        return
     arrows=[("Right",1,0),("Down",0,1),("Left",-1,0),("Up",0,-1)]
     sequence=arrows+[("l",0,0)]+[(k,0,0) for k,_,_ in arrows]+[("l",0,0),arrows[0],arrows[2]]
     for i,(key,dx,dy) in enumerate(sequence):
@@ -140,7 +160,7 @@ lock-enabled=false
         checks=(root/"checks.txt").read_text() if (root/"checks.txt").is_file() else ""
         passed = checks.count("GNOME real offset")==2 if batch else checks.count("GNOME real stacking")==4
         if nudge:
-            passed="GNOME physical arrow releases and lock state" in checks
+            passed=("GNOME physical grip and opposite edge" if case=="grip" else "GNOME physical arrow releases and lock state") in checks
         if test.returncode or checks.splitlines()[-1:]!=["PASS"] or not passed:
             print("::notice title=GNOME case::"+test.stdout.decode(errors="replace")[:430].replace("\n"," "))
             raise RuntimeError("Incomplete native order checks")

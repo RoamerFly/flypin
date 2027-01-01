@@ -7,7 +7,7 @@ export default class NudgeObserver extends Extension {
     enable() {
         const root = GLib.getenv('FLYPIN_ORDER_ROOT');
         if (!root || GLib.getenv('RUNNER_ENVIRONMENT') !== 'github-hosted' ||
-            GLib.getenv('FLYPIN_GNOME_PIN_CASE') !== 'nudge') return;
+            !['nudge','grip'].includes(GLib.getenv('FLYPIN_GNOME_PIN_CASE'))) return;
         const parent = GLib.path_get_dirname(root);
         let serial = 0, previous = '', log = '', target = null;
         let ready=false;
