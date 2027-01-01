@@ -34,4 +34,8 @@ if [[ $# == 0 ]]; then
 fi
 if [[ $SEAT == x11 ]]; then openbox > "$out/openbox.log" 2>&1 & fi
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
-/usr/bin/python3 -IBu tests/PickerChecks/linux_print.py "$out"
+dbus-monitor --session "interface='org.freedesktop.portal.Print'" "interface='org.freedesktop.portal.Request'" > "$out/print.log" &
+if ! /usr/bin/python3 -IBu tests/PickerChecks/linux_print.py "$out"; then
+  grep -E 'member=|uint32|orientation' "$out/print.log" | tail -n 12 | sed 's/^/::notice::/'
+  exit 1
+fi

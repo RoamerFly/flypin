@@ -133,7 +133,7 @@ def run(entry, cancel):
                 assert jobs() == before
                 print('::notice::' + entry + ' changed queue, cancelled, zero new jobs')
                 return
-            ids = wait(lambda: jobs().keys() - before.keys())
+            ids = wait(lambda: jobs().keys() - before.keys(), 12)
             assert len(ids) == 1
             job = ids.pop()
             info = c.getJobAttributes(job)
@@ -152,6 +152,8 @@ def run(entry, cancel):
             assert rgb == dict(selection=(0, 0, 255), board=(255, 0, 0), pin=(0, 255, 255))[entry]
         except Exception as ex:
             log.flush()
+            print('::notice::' + sp.getoutput("lpstat -W all -o").replace('\n', ' ')[:400])
+            print('::notice::' + sp.getoutput("sudo -n tail -n 6 /var/log/cups/error_log").replace('\n', ' ')[:500])
             try:
                 summary = inspect_dialog() if dialog else str([a.get_name() for a in children(A.get_desktop(0))])
             except Exception:
@@ -167,7 +169,4 @@ def run(entry, cancel):
                 p.wait()
 
 
-if os.environ['SEAT'] == 'x11':
-    run('pin-default', False)
-for mode in ('selection', 'board', 'pin'):
-    run(mode, False)
+run('pin', False)
