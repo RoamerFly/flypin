@@ -336,7 +336,9 @@ try
         if (await input is not string command) break;
         bool export = command is "export" or "export-ink" or "export-fast" or "export-ink-fast";
         if (restoring && !export && command is not ("recover" or "recover-copy" or "quit")) return 2;
-        if (command == "start" && capture == null)
+        bool confirmCamera = command == "start-camera";
+        if (confirmCamera && (window == null || device == null || capture != null)) return 2;
+        if ((command == "start" || confirmCamera) && capture == null)
         {
             // At pause the capture streams are closed. Confirm any explicit
             // route again before opening a new fragment after a hot-unplug.
@@ -493,6 +495,21 @@ try
             {
                 camera = new CameraInput(device);
                 await camera.WarmUp();
+                // The portal grant can end while the camera opens. Keep the
+                // current session and its sealed clips until the owner commits.
+                if (confirmCamera)
+                {
+                    Console.WriteLine("CAMERA_READY");
+                    var decision = await Console.In.ReadLineAsync();
+                    if (decision == "cancel")
+                    {
+                        await camera.DisposeAsync();
+                        camera = null;
+                        Console.WriteLine("CAMERA_CANCELLED");
+                        continue;
+                    }
+                    if (decision != "commit") return 2;
+                }
             }
             if (monitor && !windows && !mac)
             {

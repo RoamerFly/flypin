@@ -52,6 +52,9 @@ internal sealed class WindowRecording : IAsyncDisposable
                 // Session.Closed follows the toolbar's normal seal/recovery path.
                 catch (IOException) when (cast.Revoked.IsCancellationRequested) { }
                 catch (Exception error) { failed(error.Message); }
+                // No accept loop remains. Do not let a late encoder connect
+                // to an abandoned socket and wait for a frame indefinitely.
+                finally { listener.Dispose(); }
             });
         }
         catch { listener.Dispose(); stop.Dispose(); directory.Delete(true); throw; }

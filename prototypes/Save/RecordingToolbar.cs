@@ -345,6 +345,7 @@ internal static class RecordingToolbar
         IDisposable? windowsJob = null;
         Process? child = null;
         bool busy = false, recording = false, pauseRequested = false;
+        bool closeDuringCameraStart = false;
         bool resized = false;
         Action? resizeCallback = null;
         WindowRecording? feed = null;
@@ -558,6 +559,14 @@ internal static class RecordingToolbar
                 reply = command is "export" or "export-ink" or "export-fast" or "export-ink-fast" or "pause" or "recover" ? await response :
                     await response.WaitAsync(TimeSpan.FromSeconds(command == "start" && OperatingSystem.IsMacOS() && source >= 2 ? 65 : 15));
             } while (reply?.StartsWith("MONITOR ", StringComparison.Ordinal) == true);
+            if (command == "start-camera" && reply == "CAMERA_READY")
+            {
+                // Recheck permission after warm-up, before starting audio,
+                // accepting a video connection or creating the next clip.
+                if (completed.Task.IsCompleted || ShareEnded() || resized)
+                    return await Expect("CAMERA_CANCELLED", "cancel");
+                return await Expect("RECORDING", "commit");
+            }
             if (state == "PAUSED" &&
                 (reply == "INTERRUPTED" || reply?.StartsWith("INTERRUPTED ",StringComparison.Ordinal) == true))
                 return "INTERRUPTED";
@@ -908,8 +917,13 @@ internal static class RecordingToolbar
                 Volatile.Write(ref audioSegment,new object());
             startingSegment = true;
             string reply;
-            try { reply = await Expect("RECORDING", "start"); }
+            try { reply = await Expect("RECORDING", feed != null && camera != null ? "start-camera" : "start"); }
             finally { startingSegment = false; }
+            if (reply == "CAMERA_CANCELLED")
+            {
+                Volatile.Write(ref audioSegment,null);
+                return; // Handle completes the normal grant-loss or resize path.
+            }
             if (reply == "NO_INPUT")
             {
                 windowsControls?.ReleaseProtection(bar);
@@ -1189,7 +1203,11 @@ internal static class RecordingToolbar
                 if (cast == null && recording && !layoutInterrupted && !ShareEnded() && showClicks && !completed.Task.IsCompleted)
                     sampler.Start(showCommands ? actual : null);
                 sound.IsEnabled = source >= 2 && child != null && !encoderLost;
+                bool closeRequested = closeDuringCameraStart;
+                closeDuringCameraStart = false;
                 if (ShareEnded() && !completed.Task.IsCompleted) StopForRevocation();
+                else if (closeRequested && !completed.Task.IsCompleted)
+                    Dispatcher.UIThread.Post(() => Handle(false, discard:true));
                 else if (resized && !completed.Task.IsCompleted)
                     Dispatcher.UIThread.Post(() => { if (resized) StopForResize(); });
                 else if (recording && (pauseRequested || lossPending || layoutInterrupted) && !completed.Task.IsCompleted)
@@ -1222,6 +1240,11 @@ internal static class RecordingToolbar
         {
             if (completed.Task.IsCompleted) return;
             e.Cancel = true;
+            if (startingSegment && feed != null && camera != null)
+            {
+                closeDuringCameraStart = true;
+                return;
+            }
             Dispatcher.UIThread.Post(() => Handle(false, discard:true));
         };
         try

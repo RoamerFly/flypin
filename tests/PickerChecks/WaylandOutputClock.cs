@@ -65,6 +65,8 @@ internal sealed class WaylandOutputClock : Application
         File.WriteAllText("socket.tmp",feed.Address);
         File.Move("socket.tmp","socket.ready");
         bool prepared=false;
+        bool expectRevoke=Environment.GetEnvironmentVariable("CLOCK_CAMERA")=="1" &&
+            Environment.GetEnvironmentVariable("CLOCK_CAMERA_REVOKE")=="1";
         while (!File.Exists("end") && !fault.Task.IsCompleted)
         {
             if (!prepared && File.Exists("prepare"))
@@ -73,12 +75,15 @@ internal sealed class WaylandOutputClock : Application
                 prepared=true;
                 File.WriteAllText("prepared","");
             }
+            if (expectRevoke && prepared && cast.Revoked.IsCancellationRequested && !File.Exists("revoked"))
+                File.WriteAllText("revoked","");
             await Task.Delay(50,cancel);
         }
         using var preview=feed.Preview();
         if (preview.Width!=320 || preview.Height!=128 ||
             !Opaque(preview)) throw new IOException("Invalid recorded crop alpha");
         if (fault.Task.IsCompleted) throw new IOException(await fault.Task);
-        if (cast.Revoked.IsCancellationRequested) throw new IOException("Unexpected revocation");
+        if (cast.Revoked.IsCancellationRequested!=expectRevoke || expectRevoke && !File.Exists("revoked"))
+            throw new IOException("Unexpected revocation state");
     }
 }

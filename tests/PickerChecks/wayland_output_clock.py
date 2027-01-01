@@ -1,5 +1,6 @@
 """F09-25. Selected Pulse output and a private native PipeWire monitor grant."""
 from contextlib import ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -100,16 +101,58 @@ class Monitor:
         # Both segments open a new diagnostic camera. Check actual FFV1
         # fragments and the exported cut, including the first frame of each.
         dropped=os.getenv("CLOCK_CAMERA_DROP")=="1"
+        revoke=os.getenv("CLOCK_CAMERA_REVOKE")=="1"
+        assert not (revoke and dropped)
         corner=int(os.getenv("CLOCK_CORNER","0"))
         assert 0<=corner<=3
         counts=[]
         startup=[]
+        revoked={}
+        def sealed():
+            clip,=folder.glob("*.mkv")
+            return (clip.name,clip.stat().st_mtime_ns,hashlib.sha256(clip.read_bytes()).hexdigest())
+        def pulse_events():
+            assert self.audio_watch.poll() is None
+            return [s for s in (out/"pulse-events.txt").read_text().splitlines() if " on source-output #" in s]
         for take in (1,2):
             if take==2:
                 Path("prepare").touch()
                 self.wait(Path("prepared").is_file,"prepare camera resume")
             started=time.monotonic()
-            reply("start","RECORDING")
+            if revoke and take==2:
+                original=sealed()
+                self.probe()
+                self.wait(lambda:any("'remove'" in e for e in pulse_events()),"first Pulse stream released",3)
+                before=pulse_events()
+                assert sum("'new'" in e for e in before)==1,before
+                # Start the second camera but revoke before the delayed frame
+                # arrives. Leave the provider alive and the worker paused.
+                print("start-camera",file=worker.stdin,flush=True)
+                self.wait(lambda:any(p.is_socket() for p in Path.cwd().glob("flypin-camera-*/v")),
+                          "resume camera socket",3)
+                assert (out/"worker.log").read_text().count("CAMERA_CONNECTED")==1
+                self.revoke()
+                self.bus.flush_sync(None)
+                self.wait(Path("revoked").is_file,"WindowCast received Session.Closed",4)
+                assert (out/"worker.log").read_text().count("CAMERA_CONNECTED")==1,"missed camera warm-up"
+                self.wait(lambda:active_links(self.node)==0,"revoked PipeWire link",4)
+                assert reply(None,"CAMERA_READY")=="CAMERA_READY"
+                assert not routes() and sealed()==original
+                assert reply("cancel","CAMERA_CANCELLED")=="CAMERA_CANCELLED"
+                assert not routes() and sealed()==original
+                assert not list(Path.cwd().glob("flypin-camera-*")),"camera socket retained after cancel"
+                assert self.calls==self.expected
+                Path("end").touch()
+                self.wait(lambda:self.app.poll() is not None,"revoked session release")
+                assert self.app.returncode==0 and self.calls==self.expected+["Close"],self.calls
+                revoked=dict(phase="camera warm-up",sha256=original[2],calls=self.calls)
+                break
+            if revoke:
+                assert reply("start-camera","CAMERA_READY")=="CAMERA_READY"
+                assert not routes() and not list(folder.glob("*.mkv"))
+                reply("commit","RECORDING")
+            else:
+                reply("start","RECORDING")
             startup.append(round((time.monotonic()-started)*1000))
             assert startup[-1]>=700,startup
             self.probe()
@@ -123,16 +166,25 @@ class Monitor:
             counts.append(total-sum(counts))
             assert counts[-1]>=20 and not routes(),counts
             assert not list(Path.cwd().glob("flypin-camera-*")),"camera socket retained after pause"
-        self.close()
+        if not revoke: self.close()
         assert reply("export","EXPORTED ",30)==f"EXPORTED {total}"
         print("quit",file=worker.stdin,flush=True)
         assert worker.wait(timeout=6)==0
-        events=[e for e in (out/"worker.log").read_text().splitlines() if e.startswith("CAMERA_")]
+        log=(out/"worker.log").read_text().splitlines()
+        events=[e for e in log if e.startswith("CAMERA_")]
         expected=["CAMERA_CONNECTED","CAMERA_LOST","CAMERA_CONNECTED"] if dropped else ["CAMERA_CONNECTED"]*2
         assert events==expected,events
-        first,second=sorted(folder.glob("clip-*.mkv"))
+        if revoke:
+            assert sealed()==original and active_links(self.node)==0
+            assert log.count("MONITOR_CONNECTED")==1 and not routes(),log
+            assert pulse_events()==before,pulse_events()
+            revoked.update(pulse=before,linksAfterExport=0)
+        sources=sorted(folder.glob("clip-*.mkv"))
+        assert len(sources)==len(counts)
+        first=sources[0]
         report=dict(corner=corner,frames=counts,startupMs=startup,delayMs=700,events=events,clips=[])
-        for source,n in [(first,counts[0]),(second,counts[1]),(folder/"output.mp4",total)]:
+        if revoke: report["revocation"]=revoked
+        for source,n in [*zip(sources,counts),(folder/"output.mp4",total)]:
             movie=out/source.name
             shutil.copy2(source,movie)
             def decode(*args):
@@ -149,7 +201,7 @@ class Monitor:
             pip=samples[corner]
             desk=frames[:,48:80,128:192].mean(axis=(1,2))
             red=(pip[:,0]>220)&(pip[:,1]<30)&(pip[:,2]<30)
-            if dropped and source!=second:
+            if dropped and source!=sources[1]:
                 blue=(pip[:,2]>200)&(pip[:,0]<50)&(pip[:,1]<90)
                 if source==first:
                     # The camera may leave at a different frame on a slow runner.
@@ -181,6 +233,9 @@ class Monitor:
 
 def launch(binary,provider):
     out=Path.cwd()/"artifacts/parity/wayland-input/wayland-output-clock"
+    if os.getenv("CLOCK_CAMERA_REVOKE")=="1":
+        assert os.getenv("CLOCK_CAMERA")=="1" and os.getenv("CLOCK_CAMERA_DROP")!="1"
+        out=out/"revoke"
     if os.getenv("CLOCK_CORNER") is not None:
         out=out/f"corner-{int(os.environ['CLOCK_CORNER'])}"
     out.mkdir(parents=True)
