@@ -81,16 +81,19 @@ def engine(dest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("rid", choices=("linux-x64", "osx-x64", "osx-arm64"))
+    parser.add_argument("rid", choices=("linux-x64", "osx-x64", "osx-arm64", "win-x64"))
     parser.add_argument("dest", type=Path)
     parser.add_argument("--ocr-only", action="store_true", help="Stage OCR prerequisites without the video encoder")
     opts = parser.parse_args()
     rid, dest = opts.rid, opts.dest
+    if rid == "win-x64" and not opts.ocr_only:
+        parser.error("Windows requires --ocr-only and the pinned install-recording.ps1 archive")
     (dest / "ocr/models").mkdir(parents=True, exist_ok=True)
-    gpl = "FFmpeg-GPL-3.txt"
-    source = Path(__file__).parent / "licenses" / gpl
-    verify(source, FILES["env/licenses/" + gpl])
-    shutil.copyfile(source, dest / gpl)
+    if rid != "win-x64":
+        gpl = "FFmpeg-GPL-3.txt"
+        source = Path(__file__).parent / "licenses" / gpl
+        verify(source, FILES["env/licenses/" + gpl])
+        shutil.copyfile(source, dest / gpl)
     suffix, checksum = NODE[rid]
     archive = "node-v22.22.2-" + suffix
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
