@@ -3194,6 +3194,7 @@ jobs:
             contains(github.event.head_commit.message, '[mac-mix-mute]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-pauses-switch"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-pauses-switch"}]' ||
             contains(github.event.head_commit.message, '[pip-mac]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[modal-encoder]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"}]' ||
+            contains(github.event.head_commit.message, '[pin-rebase]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"pin-detail"}]' ||
             contains(github.event.head_commit.message, '[board-mic]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"capture-pauses-mic"}]' ||
             contains(github.event.head_commit.message, '[board-hint]') && '[{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"wayland":"capture-retake"}]' ||
             contains(github.event.head_commit.message, '[retake-commit]') && '[{"rid":"osx-arm64","runner":"macos-26","package":false,"mac":"capture-retake"},{"rid":"osx-x64","runner":"macos-15-intel","package":false,"mac":"capture-retake"},{"rid":"linux-x64","runner":"ubuntu-24.04","package":false,"x11":"capture-retake","wayland":"capture-retake"}]' ||
@@ -3545,6 +3546,9 @@ jobs:
             ' || { echo "::error title=x11 $scenario::Scenario failed or timed out"; failed=1; }
           done
           exit "$failed"
+      - name: Select X11 mixed movement and scaling case
+        if: matrix.x11 == 'pin-detail' && contains(github.event.head_commit.message, '[pin-rebase]')
+        run: echo 'FLYPIN_PIN_CASES=07-rebase' >> "$GITHUB_ENV"
       - name: Check outstanding X11 interactions
         if: always() && !cancelled() && runner.os == 'Linux' && matrix.x11
         run: |

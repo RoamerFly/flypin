@@ -120,13 +120,13 @@ internal sealed partial class PinWindow
         var point = e.GetPosition(this);
         double inset = InsetPixels(RenderScaling) / RenderScaling;
         double w = Width, h = Height;
-        var start = Position;
+        var start = InputOrigin();
         double stepSize = e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? .01 : .1;
         ResizeTo(Math.Clamp(zoom * RenderScaling + stepSize * e.Delta.Y, .1, 8) / RenderScaling);
         if (locked || DesktopCapture.UsesPortal) return;
         int Shift(double at, double before, double after) => (int)Math.Round(
             (after - before) * MacPointer.DesktopScale(RenderScaling) * Math.Clamp((at - inset) / Math.Max(1, before - inset * 2), 0, 1));
-        Position = new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y+clippedTop, h, Height));
+        PositionAfterGesture(new PixelPoint(start.X - Shift(point.X, w, Width), start.Y - Shift(point.Y+clippedTop, h, Height)));
     }
 
     private (int X, int Y) Edge(Point at, KeyModifiers keys)
@@ -181,7 +181,7 @@ internal sealed partial class PinWindow
             EndGrip();
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && e.Pointer.Type == PointerType.Mouse)
                 pointer = new DesktopCapture.X11GripPointer();
-            var origin = OperatingSystem.IsMacOS() ? this.PointToScreen(default) : Position;
+            var origin = OperatingSystem.IsMacOS() ? this.PointToScreen(default) : InputOrigin();
             resizing = new(e.Pointer, GripPosition(at), origin, Width, Height, edge.X, edge.Y,
                 pixels / (double)SnapshotSize.Width, initial, RenderScaling, inset);
             e.Pointer.Capture(view);
@@ -210,7 +210,7 @@ internal sealed partial class PinWindow
             // modal move loop, snapping to a screen edge or changing its zoom.
             if (grip.X == 0 && grip.Y == 0)
             {
-                Position = new PixelPoint(grip.Origin.X + p.X - grip.Down.X, grip.Origin.Y + p.Y - grip.Down.Y);
+                PositionAfterGesture(new PixelPoint(grip.Origin.X + p.X - grip.Down.X, grip.Origin.Y + p.Y - grip.Down.Y));
                 e.Handled = true;
                 return;
             }
@@ -258,7 +258,7 @@ internal sealed partial class PinWindow
                         MacPointer.CoverDisplay(this,frame);
                     }
                 }
-                if (!OperatingSystem.IsMacOS() || Position!=target) Position = target;
+                if (!OperatingSystem.IsMacOS() || Position!=target) PositionAfterGesture(target);
             }
             e.Handled = true;
         };

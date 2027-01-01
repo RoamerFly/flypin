@@ -201,7 +201,6 @@ internal sealed partial class PinWindow
             if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift) && doubleClickCloses) Close();
             return true;
         }
-        requestedPosition = null;
 #if CLASSIC_NATIVE
         if (TestMoveRequest != null) { TestMoveRequest(e); return true; }
 #endif
@@ -211,6 +210,7 @@ internal sealed partial class PinWindow
             e.Pointer.Type == PointerType.Mouse &&
             bitmap != null && original == null && paths == null && animation == null &&
             !IsLive && !editingForSave && WindowState == WindowState.Normal) return false;
+        requestedPosition = null;
         base.BeginMoveDrag(e);
         RestoreTopGlow();
         return true;
@@ -237,6 +237,23 @@ internal sealed partial class PinWindow
     private PixelPoint? requestedPosition;
     private long lastPositionRequest;
     private bool positionQueued;
+
+    // A grip, wheel or glow toggle can follow a key before ConfigureNotify.
+    // Use the requested origin, then make the gesture's target the new base.
+    private PixelPoint InputOrigin() =>
+        requestedPosition is { } pending && (positionQueued || Environment.TickCount64-lastPositionRequest<400)
+            ? pending : Position;
+
+    private void PositionAfterGesture(PixelPoint target)
+    {
+        if (requestedPosition != null)
+        {
+            requestedPosition = target;
+            lastPositionRequest = Environment.TickCount64;
+            positionQueued = false;
+        }
+        Position = target;
+    }
 
     // Wayland has no global client-side Position. Send relative steps in
     // order, only for our focused native pin. Never replay after a timeout.
@@ -381,10 +398,7 @@ internal sealed partial class PinWindow
             return;
         }
         bool x11 = OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal;
-        // A queued move has not been sent to X11 yet, regardless of the
-        // elapsed time (e.g. while the UI thread was busy).
-        var from = x11 && requestedPosition is { } pending &&
-            (positionQueued || now-lastPositionRequest<400) ? pending : Position;
+        var from = InputOrigin();
         var target = new PixelPoint(from.X + (key==Key.Left ? -1 : key==Key.Right ? 1 : 0),
             from.Y + (key==Key.Up ? -1 : key==Key.Down ? 1 : 0));
         if (x11)
@@ -397,6 +411,7 @@ internal sealed partial class PinWindow
             {
                 positionQueued = true;
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+                    if (!positionQueued) return;
                     positionQueued = false;
                     if (IsVisible && requestedPosition is { } point) Position = point;
                 }, Avalonia.Threading.DispatcherPriority.Input);
@@ -462,7 +477,8 @@ internal sealed partial class PinWindow
         if (!DesktopCapture.UsesPortal)
         {
             int delta = old - InsetPixels(scale);
-            Position = new PixelPoint(Position.X + delta, Position.Y + delta - previousClip + clippedTop);
+            var origin = InputOrigin();
+            PositionAfterGesture(new PixelPoint(origin.X + delta, origin.Y + delta - previousClip + clippedTop));
         }
         SaveLayout();
     }

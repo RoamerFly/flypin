@@ -28,9 +28,10 @@ public partial class SaveWindow
         source.SetPixel(0,0,SKColors.Transparent);
         source.SetPixel(40,45,new SKColor(200,80,40));
         source.SetPixel(70,55,new SKColor(255,255,255,128));
-        foreach (var number in new[] {"03","06","07","08","11","12","15","17","18","23","23-dialog","24","29","38","38-default"})
+        foreach (var number in new[] {"03","06","07","07-rebase","08","11","12","15","17","18","23","23-dialog","24","29","38","38-default"})
         {
             if (only!=null && !only.Contains(number)) continue;
+            if (number=="07-rebase" && (only==null || !OperatingSystem.IsLinux() || DesktopCapture.UsesPortal)) continue;
             void Check(bool pass,string label)
             {
                 if (!pass) throw new IOException("F04-"+number+" "+label);
@@ -187,6 +188,50 @@ internal sealed partial class PinWindow
                 check(shadowEnabled && view.Margin.Left==10 && shadowItem.IsChecked &&
                     (DesktopCapture.UsesPortal || start==picture!.PointToScreen(default)),
                     $"Y restores glow and menu state ({start} -> {picture!.PointToScreen(default)})");
+                break;
+            }
+            case "07-rebase":
+            {
+                check(RenderScaling==1 && shadowEnabled && InsetPixels(1)==10 && Scale(1),
+                    "X11 1x pin with default 10px glow");
+                var start=Position;
+                async Task AtTarget(PixelPoint expected,string action)
+                {
+                    await LayoutReady();
+                    for (int i=0; i<40 && Position!=expected; i++) await Task.Delay(15);
+                    await LayoutReady();
+                    check(Position==expected && !positionQueued && picture!.PointToScreen(default)==
+                        new PixelPoint(expected.X+InsetPixels(1),expected.Y+InsetPixels(1)),
+                        $"{action} at {Position}, expected {expected}, image {picture!.PointToScreen(default)}");
+                }
+                // The first key is still queued. Wheel position (90,60) is
+                // (80,50) inside the image, so +10% shifts its origin (-8,-5).
+                Press(Key.Right);
+                Scroll(1);
+                Press(Key.Down);
+                await AtTarget(new PixelPoint(start.X-7,start.Y-4),"queued key, wheel, down");
+                check(Scale(1.1),"wheel zoom retained");
+
+                // The previous move has now reached X11. Removing the border
+                // must keep the image fixed, even for an immediate next key.
+                Press(Key.Y);
+                Press(Key.Right);
+                await AtTarget(new PixelPoint(start.X+4,start.Y+6),"glow off, right");
+
+                // A pen supplies local coordinates rather than polling the
+                // real X11 mouse. The top-left grip preserves the far corner.
+                using var penPointer=new Pointer(102,PointerType.Pen,true);
+                var down=new Point(1,1);
+                var end=new Point(-31,-19);
+                view.RaiseEvent(new PointerPressedEventArgs(view,penPointer,this,down,1,
+                    new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.LeftButtonPressed),0,1));
+                view.RaiseEvent(new PointerEventArgs(PointerMovedEvent,view,penPointer,this,end,2,
+                    new(RawInputModifiers.LeftMouseButton,PointerUpdateKind.Other),0));
+                view.RaiseEvent(new PointerReleasedEventArgs(view,penPointer,this,end,3,
+                    new(0,PointerUpdateKind.LeftButtonReleased),0,MouseButton.Left));
+                Press(Key.Up);
+                await AtTarget(new PixelPoint(start.X-28,start.Y-15),"top-left grip, up");
+                check(Scale(1.2),"grip zoom retained");
                 break;
             }
             case "07":
