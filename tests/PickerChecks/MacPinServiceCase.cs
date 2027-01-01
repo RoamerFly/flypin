@@ -94,8 +94,22 @@ public partial class SaveWindow
                 {
                     if (window.IsVisible || window.pins.Count != 0 || window.openingDocuments ||
                         window.source != null || window.documentWindows.Count != 0) throw new IOException("unexpected open");
+                    var damaged = Path.Combine(home, "invalid.png");
+                    File.WriteAllText(damaged, "broken image");
+                    if (MacPinService.Deliver(damaged) is { } failed) throw new IOException(failed);
+                    stage = 10;
+                }
+                else if (stage == 10 && app.Windows.SingleOrDefault(w => w.IsVisible && w.Title == "FlyPin 图片贴图") is { } dialog)
+                {
+                    if (window.IsVisible || window.pins.Count != 0 || window.source != null ||
+                        window.documentWindows.Count != 0) throw new IOException("damaged image opened an editor");
+                    dialog.Close();
+                    stage = 11;
+                }
+                else if (stage == 11 && !window.openingDocuments)
+                {
                     if (MacPinService.Deliver(first) is { } reason) throw new IOException(reason);
-                    stage++;
+                    stage = 2;
                 }
                 else if (stage == 2 && !window.openingDocuments &&
                     window.pins.SingleOrDefault() is { IsVisible:true, Topmost:true } pin)

@@ -93,7 +93,7 @@ public partial class SaveWindow
             {
                 if (request.Pin)
                 {
-                    bool desktopPin = OperatingSystem.IsWindows() && workbench;
+                    bool desktopPin = (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && workbench;
                     try
                     {
                         if (pastingPins || PinInputBusy) throw new IOException("请完成当前操作后再贴图。");

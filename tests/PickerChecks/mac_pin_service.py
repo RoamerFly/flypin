@@ -1,4 +1,5 @@
 """Exercise AppKit's installed receiver without registering an app or changing Services preferences."""
+import ctypes
 import os
 from pathlib import Path
 import platform
@@ -8,18 +9,39 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "prototypes/Save"))
-from build_macos import metadata
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "prototypes/Save"))
+
+
+def annotation(kind, value):
+    text = str(value).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{kind} title=Finder {platform.machine()}::{text}", flush=True)
 
 
 def main():
     if (sys.platform != "darwin" or os.environ.get("GITHUB_ACTIONS") != "true" or
             os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
         raise SystemExit("Requires a hosted macOS runner")
-    source = Path(sys.argv[1]).resolve(strict=True)
+    from build_macos import metadata
+    if sys.argv[1:] == ["--build"]:
+        output = ROOT / "artifacts/finder"
+        target = Path(__file__).resolve().with_name("MacPinServiceCase.targets")
+        build = subprocess.run(["dotnet", "build", "prototypes/Save/FlyPin.Save.csproj", "-c", "Release",
+                                "--artifacts-path", output, "-p:NuGetAudit=false",
+                                f"-p:CustomAfterMicrosoftCommonTargets={target}"], cwd=ROOT, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(build.stdout)
+        if build.returncode:
+            raise RuntimeError(f"Build exit={build.returncode} {build.stdout[-1800:]}")
+        source = output / "bin/FlyPin.Save/release"
+    else:
+        source = Path(sys.argv[1]).resolve(strict=True)
     if source.name != "release" or source.parent.name != "FlyPin.Save" or "Contents" in source.parts:
         raise SystemExit("Expected a fresh Release build directory")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    ax.AXIsProcessTrusted.restype = ctypes.c_bool
+    annotation("notice", f"AXIsProcessTrusted={ax.AXIsProcessTrusted()} (read-only check)")
     with tempfile.TemporaryDirectory(prefix="flypin-finder-", dir=temp) as directory:
         home = Path(directory)
         contents = home / "FlyPin.app/Contents"
@@ -41,17 +63,23 @@ def main():
             result = subprocess.run([binary / info["CFBundleExecutable"]], cwd=home, env=env, text=True,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
         except subprocess.TimeoutExpired as e:
-            print(e.stdout)
+            annotation("error", (e.stdout or b"").decode(errors="replace")[-1800:])
             raise
         print(platform.machine(), result.stdout)
         if result.returncode or "FINDER_RECEIVER_PASS " not in result.stdout:
-            raise SystemExit("Native Finder receiver failed")
+            raise RuntimeError(f"Native receiver exit={result.returncode} {result.stdout[-1800:]}")
         if before != {p.relative_to(contents): (p.stat().st_size, p.stat().st_mtime_ns)
                       for p in contents.rglob("*") if p.is_file()}:
             raise SystemExit("Test bundle changed at runtime")
         if (home / "Library/Application Support/FlyPin/data/finder-pin-service").read_bytes() != b"0":
             raise SystemExit("Opt-out not persisted in isolated profile")
+        marker = next(line for line in result.stdout.splitlines() if line.startswith("FINDER_RECEIVER_PASS "))
+        annotation("notice", marker + " damaged-file-dialog isolated-profile bundle-unchanged")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (Exception, SystemExit) as e:
+        annotation("error", f"{type(e).__name__} {e}")
+        raise

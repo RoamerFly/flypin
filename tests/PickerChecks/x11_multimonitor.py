@@ -91,6 +91,44 @@ def main():
                     x,y,w,h=(int(geom[k]) for k in ("X","Y","WIDTH","HEIGHT"))
                     if w>4 and h>4: result.append((win,(x,y,x+w,y+h)))
                 return result
+            if os.getenv("FLYPIN_PIN_MOVE")=="1":
+                def check(label,expected):
+                    current=visible()
+                    assert len(current)==1 and current[0][1]==expected,(label,current,expected)
+                def drag(x,y,dx,dy):
+                    xd("mousemove",x,y,"sleep",.15,"mousedown",1,"sleep",.15,
+                       "mousemove",x+dx//2,y+dy//2,"sleep",.15,"mousemove",x+dx,y+dy,"sleep",.2,"mouseup",1)
+                    settle(.35)
+                xd("mousemove",1850,450,"click",1)
+                settle(.55)
+                origin=(1650,352,2054,620)
+                for key,dx,dy in [("Left",-1,0),("Up",-1,-1),("Right",0,-1),("Down",0,0)]:
+                    xd("key",key)
+                    settle(.3)
+                    check(key,(1650+dx,352+dy,2054+dx,620+dy))
+                xd("key","l","sleep",.3,"key","Left")
+                drag(1662,364,-96,-62)
+                check("locked corner",origin)
+                drag(1800,450,-120,-30)
+                check("locked body",origin)
+                xd("key","l")
+                settle(.4)
+                drag(1662,364,-96,-62)
+                scaled=visible()[0][1]
+                print("::notice title=Pin resize::"+str(scaled))
+                assert scaled==(1554,290,2054,620),scaled
+                drag(1800,450,-120,-30)
+                check("body move",(1434,260,1934,590))
+                settle(2.2)
+                run("xrandr","--delmonitor","right")
+                left=run("xrandr","--listactivemonitors")
+                assert left.startswith("Monitors: 1") and "right" not in left,left
+                settle(3.1)
+                x,y,r,b=visible()[0][1]
+                assert 0<=x<r<=1024 and 0<=y<b<=768 and r-x==500 and b-y==330,(x,y,r,b)
+                run("scrot",target/"recovered.png")
+                print(f"::notice title=F04-07 X11::Four 1px steps, locked arrow/body/corner, unlocked 125% and move -120,-30. After RandR removal {(x,y,r,b)}.")
+                return
             shown=visible()
             print("::notice title=Pin geometry::"+str(shown))
             opened=events.read_text().splitlines()[len(before):]
@@ -104,6 +142,11 @@ def main():
             inner=box
             from PIL import ImageChops
             print("::notice title=Pin pixels::"+str(ImageChops.difference(screen.crop(box),canvas.crop(box)).getbbox()))
+            got=screen.crop(box)
+            expected=canvas.crop(box)
+            mismatch=[(x,y) for x in range(384) for y in range(248) if got.getpixel((x,y))!=expected.getpixel((x,y))]
+            samples=[(x,y,got.getpixel((x,y)),expected.getpixel((x,y))) for x,y in [(0,0),(1,1),(4,4),(180,100),(380,245)]]
+            print(f"::notice title=Pin diff::{len(mismatch)} mismatch, max depth {max((min(x,y,383-x,247-y) for x,y in mismatch),default=-1)}, {samples}")
             assert screen.crop(inner).tobytes()==canvas.crop(inner).tobytes(),"offset crop mismatch"
             print("::notice title=F04-01 X11::Ctrl+T 4 px from right monitor edge. Only the above pin visible, 384x248 at (1660,362), 95232 exact pixels after GTK foreground change.")
             return
