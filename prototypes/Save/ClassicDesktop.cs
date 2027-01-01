@@ -228,15 +228,19 @@ public partial class SaveWindow
         if (OperatingSystem.IsMacOS())
         {
             // A combined Retina image can contain an odd pixel crop that
-            // cannot round-trip through desktop points. Only project its
-            // origin. Keep the live target on the original desktop anchor.
+            // cannot round-trip through desktop points. Preserve Retina pixels
+            // and project expanded 1x screens back to their native raster.
+            if (MacPointer.CombinedFrame(displays,out var expanded)!=anchor.Frame)
+                throw new ReviewAnchor.LayoutChangedException();
             foreach (var display in displays)
             {
                 var pixels = MacPointer.DisplayPixels(screen,anchor.Frame,display);
                 var crop = anchor.Selection;
                 if (pixels.Intersect(crop) != crop) continue;
-                return new ReviewAnchor(display,pixels.Size,
-                    new PixelRect(crop.X-pixels.X,crop.Y-pixels.Y,crop.Width,crop.Height),anchor.Backend);
+                var local=new PixelRect(crop.X-pixels.X,crop.Y-pixels.Y,crop.Width,crop.Height);
+                return expanded.Contains(display)
+                    ? new ReviewAnchor(display,display.Size,MacPointer.NativeBox(local),anchor.Backend)
+                    : new ReviewAnchor(display,pixels.Size,local,anchor.Backend);
             }
             throw new IOException("请在单个屏幕上重新框选录屏区域。");
         }

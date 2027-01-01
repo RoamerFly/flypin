@@ -171,6 +171,12 @@ public partial class SaveWindow
         var primary = areas.Single(a=>a.Position==default);
         bool seamTest=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="seam";
         bool mixed=seamTest && Environment.GetEnvironmentVariable("FLYPIN_SEAM_MIXED")=="1";
+#if MAC_SEAM_RECORD
+        var recordScreen=Environment.GetEnvironmentVariable("FLYPIN_SEAM_RECORD");
+        if (!mixed || recordScreen is not ("primary" or "side") || testCaptureSource!=null ||
+            testMediaSelection!=null || testRepairSelection!=null || TestRecordDialog || RecordingHost.Fixture)
+            throw new IOException("Expected an isolated mixed-density recording selection");
+#endif
         int sideScale=mixed ? 2 : 1;
         var side = areas.Single(a=>a.Position!=default);
         var logical=mixed && RuntimeInformation.ProcessArchitecture==Architecture.Arm64
@@ -350,6 +356,79 @@ public partial class SaveWindow
                 await Task.Delay(450,token);
                 using var primarySource=seamTest ? await CaptureFrame(primary,false,token)
                     ?? throw new IOException("No primary reference") : null;
+#if MAC_SEAM_RECORD
+                // Observe the actual handoff immediately before RecordingToolbar.Run.
+                // Only component availability and device enumeration use the
+                // existing dialog fixture. No worker starts in this scenario.
+                var display=recordScreen=="primary" ? primary : side;
+                var original=recordScreen=="primary" ? primarySource! : reference;
+                int density=display==primary ? 1 : 2;
+                bool leftEdge=display==primary ? side.X<0 : side.X>0;
+                var box=new PixelRect(leftEdge ? display.X+8 : display.Right-224,display.Y+226,216,148);
+                var desktop=DesktopCapture.Combined(areas);
+                var picked=new PixelRect((box.X-desktop.X)*2,(box.Y-desktop.Y)*2,box.Width*2,box.Height*2);
+                var local=new PixelRect((box.X-display.X)*density,(box.Y-display.Y)*density,
+                    box.Width*density,box.Height*density);
+                int visits=0;
+                TestRecordDialog=true;
+                testRepairSelection=(input,screen,crop)=>
+                {
+                    Console.WriteLine($"MULTI record handoff display={screen} pixels={input.Width}x{input.Height} crop={crop}");
+                    if (++visits!=1 || screen!=display || crop!=local ||
+                        input.Width!=original.Width || input.Height!=original.Height)
+                        throw new IOException($"Expected {display} @{density}x crop={local}");
+                    for (int y=crop.Y;y<crop.Bottom;y++) for (int x=crop.X;x<crop.Right;x++)
+                        if (input.GetPixel(x,y)!=original.GetPixel(x,y))
+                            throw new IOException($"Recording preview shifted at {x},{y}");
+                };
+                var operation=Capture(cancel:token);
+                var picker=await Picker(desktop);
+                if (picker.Picker.MultiState.Pixels!=new PixelSize(desktop.Width*2,desktop.Height*2))
+                    throw new IOException("Missing mixed-density combined frame");
+                await Drag(picker.Picker,box,picked);
+                await MacMulti.Key(picker.Host,5); // G
+                RecordingOptions? Dialog()=>app.Windows.OfType<RecordingOptions>().SingleOrDefault(w=>w.IsVisible);
+                await Wait(()=>operation.IsCompleted || Dialog() is { IsActive:true },"recording options");
+                if (operation.IsCompleted) await operation;
+                await Task.Delay(350,token);
+                var dialog=Dialog() ?? throw new IOException($"No recording options after G: {Message.Text}");
+                var buttons=dialog.GetVisualDescendants().OfType<Button>().Where(b=>b.IsEffectivelyVisible &&
+                    b.IsEffectivelyEnabled && (b.IsDefault || b.IsCancel)).ToArray();
+                if (visits!=1 || Selector()!=null || app.Windows.Any(w=>w.IsVisible && w.Title=="跨屏取景") ||
+                    dialog.Source!=0 || dialog.Camera!=null || !buttons.Any(b=>b.IsDefault && b.Content is "开始录制") ||
+                    !buttons.Any(b=>b.IsCancel && b.Content is "取消"))
+                    throw new IOException($"Incomplete recording options at {dialog.Position} buttons={buttons.Length}");
+                foreach (var button in buttons)
+                {
+                    var bounds=new PixelRect(button.PointToScreen(default),PixelSize.FromSize(button.Bounds.Size,1));
+                    if (!areas.Any(a=>a.Contains(bounds)) || display.Width<455 && !display.Contains(bounds))
+                        throw new IOException($"Recording action {button.Name} outside screen: {bounds}");
+                }
+                Console.WriteLine($"MULTI G opened options at {dialog.Position} size={dialog.ClientSize} target={box}");
+                await MacMulti.Key(dialog,53); // Escape
+                await operation.WaitAsync(token);
+                if (Dialog()!=null || capturing || visits!=1 || pins.Count!=0 || source!=null)
+                    throw new IOException("Recording options did not cancel cleanly");
+
+                // Separately exercise the projection used after confirmation.
+                // The source is our own test window, so no external identity is bound.
+                var nativeSize=new PixelSize(original.Width,original.Height);
+                var anchor=new ReviewAnchor(desktop,frame,picked,ReviewAnchor.CurrentBackend);
+                var projected=ResolveRecordingRegion(anchor,areas,display,nativeSize,local,null,null);
+                var layout=RecordingToolbar.Layout(display,nativeSize,projected,1);
+                if (projected!=local || layout.Actual!=box)
+                    throw new IOException($"Recording projection changed {box} to {layout.Actual} ({projected})");
+                if (layout.Placement is { } point)
+                {
+                    var controls=new PixelRect(point,new PixelSize(RecordingControlsWin.Width,RecordingControlsWin.Height));
+                    if (!display.Contains(controls) || controls.Intersects(box))
+                        throw new IOException($"Unexpected control bar geometry {controls} for {box}");
+                }
+                else if (display.Width>=RecordingControlsWin.Width)
+                    throw new IOException($"Unexpected compact controls on {display}");
+                Console.WriteLine($"MULTI F09-09 options PASS {recordScreen} G/Esc @{density}x crop={local} "+
+                    $"projection={layout.Actual} calculated bar={layout.Placement?.ToString() ?? "compact"}");
+#else
                 var next = Capture(cancel:token);
                 var area = DesktopCapture.Combined(areas);
                 var both = await Picker(area);
@@ -462,10 +541,15 @@ public partial class SaveWindow
                     Console.WriteLine($"MULTI F01-03 1x native copy {box}, history {region} exact");
                 }
                 Console.WriteLine($"MULTI F01-03 cross-display drag={cross} pixels={expected} primary=1x secondary={sideScale}x output={scale}x Enter copy={pixels.Length}");
+#endif
             }
         }
         finally
         {
+#if MAC_SEAM_RECORD
+            TestRecordDialog=false;
+            testRepairSelection=null;
+#endif
             pendingSelection?.Cancel();
             foreach (var pin in pins.ToArray()) pin.ExitSession(false);
             pattern.Close();

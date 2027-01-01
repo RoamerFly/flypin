@@ -1,12 +1,14 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)ClassicDesktop.targets" Condition="'$(FLYPIN_SEAM_RECORD)' == 'primary' Or '$(FLYPIN_SEAM_RECORD)' == 'side'" />
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <DefineConstants>$(DefineConstants);FLYPIN_AX_TRACE</DefineConstants>
+    <DefineConstants Condition="'$(FLYPIN_SEAM_RECORD)' == 'primary' Or '$(FLYPIN_SEAM_RECORD)' == 'side'">$(DefineConstants);MAC_SEAM_RECORD</DefineConstants>
     <StartupObject>FlyPin.Desktop.MacMulti</StartupObject>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FlyPin.Save'">
     <Compile Include="$(MSBuildThisFileDirectory)MacMulti.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiLive.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)MacDisconnect.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacDisconnect.cs" Condition="'$(FLYPIN_SEAM_RECORD)' != 'primary' And '$(FLYPIN_SEAM_RECORD)' != 'side'" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiRetake.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacMultiNudge.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacScrollEdge.cs" />

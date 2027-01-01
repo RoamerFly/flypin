@@ -370,6 +370,13 @@ jobs:
           export FLYPIN_SEAM_REVERSE="${{ contains(github.event.head_commit.message, '[seam-reverse]') && '1' || '0' }}"
           export FLYPIN_SEAM_MIXED="${{ contains(github.event.head_commit.message, '[seam-mixed]') && '1' || '0' }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
+          if [[ "${{ contains(github.event.head_commit.message, '[seam-record]') }}" == true ]]; then
+            failed=0
+            for screen in ${{ contains(github.event.head_commit.message, '[only-primary]') && 'primary' || contains(github.event.head_commit.message, '[only-side]') && 'side' || 'primary side' }}; do
+              FLYPIN_SEAM_RECORD="$screen" "$RUNNER_TEMP/multi" || failed=1
+            done
+            exit "$failed"
+          fi
           "$RUNNER_TEMP/multi"
   mac-privacy:
     if: contains(github.event.head_commit.message, '[mac-privacy]')

@@ -66,6 +66,15 @@ internal static partial class MacPointer
             DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
+    // Round outwards, including partially visible windows with a negative
+    // local origin. Apply exactly the same transform at record confirmation.
+    internal static PixelRect NativeBox(PixelRect box)
+    {
+        int x=box.X>>1, y=box.Y>>1;
+        return new PixelRect(x,y,checked((int)(((long)box.X+box.Width+1)>>1)-x),
+            checked((int)(((long)box.Y+box.Height+1)>>1)-y));
+    }
+
     // Deliver a rectangle wholly on a 1x output at its native resolution.
     // Cross-display and annotated selections retain the common raster.
     internal static SKBitmap? NativeSelection(SKBitmap source,PixelRect desktop,PixelRect[] displays,
@@ -82,8 +91,7 @@ internal static partial class MacPointer
             var box=DisplayPixels(desktop,size,display);
             if (box.Intersect(selection)!=selection) continue;
             screen=display;
-            int x=selection.X-box.X,y=selection.Y-box.Y;
-            local=new PixelRect(x/2,y/2,(x%2+selection.Width+1)/2,(y%2+selection.Height+1)/2);
+            local=NativeBox(new PixelRect(selection.X-box.X,selection.Y-box.Y,selection.Width,selection.Height));
             using var tile=new SKBitmap();
             if (!source.ExtractSubset(tile,SKRectI.Create(box.X,box.Y,box.Width,box.Height)))
                 throw new IOException("无法读取选区所在屏幕。");
