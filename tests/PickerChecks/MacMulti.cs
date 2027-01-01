@@ -158,6 +158,8 @@ internal sealed partial class RegionPicker
 
 internal sealed partial class PinWindow
 {
+    internal string GripState => resizing is { } grip ? $"{grip.X},{grip.Y} down={grip.Down}" : $"idle locked={locked}";
+
     internal static void CheckMacGripScale()
     {
         foreach (var (start,end) in new[]{(1d,2d),(2d,1d)})
@@ -206,15 +208,24 @@ public partial class SaveWindow
                 async Task Check(int dx,int density)
                 {
                     long until=Environment.TickCount64+3000;
-                    while (!pin.IsVisible || pin.RenderScaling!=density || pin.MultiBounds()!=Expected(dx))
+                    while (!pin.IsVisible || !pin.IsActive || pin.RenderScaling!=density || pin.MultiBounds()!=Expected(dx))
                     {
                         if (Environment.TickCount64>until)
-                            throw new IOException($"Grip {start}x->{end}x dx={dx} expected={Expected(dx)}@{density} actual={pin.MultiBounds()}@{pin.RenderScaling}");
+                            throw new IOException($"Grip {start}x->{end}x dx={dx} expected={Expected(dx)}@{density} actual={pin.MultiBounds()}@{pin.RenderScaling} active={pin.IsActive} grip={pin.GripState}");
                         await Task.Delay(40,token);
                     }
                     Console.WriteLine($"MULTI grip {start}x->{end}x dx={dx} actual={pin.MultiBounds()}@{pin.RenderScaling}");
                 }
                 await Check(0,start);
+                await Task.Delay(300,token);
+                await Check(0,start);
+                MacPointer.CheckTarget(MacPointer.PinChangeNumber(pin),true);
+                void TraceGrip(object? _,PointerEventArgs e) =>
+                    Console.WriteLine($"MULTI grip {e.RoutedEvent?.Name} at={e.GetPosition(pin)} capture={e.Pointer.Captured?.GetType().Name} state={pin.GripState}");
+                var tunnel=Avalonia.Interactivity.RoutingStrategies.Tunnel;
+                pin.AddHandler(InputElement.PointerPressedEvent,TraceGrip,tunnel,true);
+                pin.AddHandler(InputElement.PointerMovedEvent,TraceGrip,tunnel,true);
+                pin.AddHandler(InputElement.PointerReleasedEvent,TraceGrip,tunnel,true);
                 await MacMulti.Mouse(5,down.X,down.Y);
                 await MacMulti.Mouse(1,down.X,down.Y);
                 int moved=0;
@@ -222,7 +233,7 @@ public partial class SaveWindow
                 {
                     // Cross the seam, switch the NSWindow backing by moving
                     // its majority to the other screen, then move again.
-                    foreach (int dx in new[]{40,160,280,320})
+                    foreach (int dx in new[]{8,40,160,280,320})
                     {
                         moved=dx;
                         await MacMulti.Mouse(6,down.X+sign*dx,down.Y+dx/2);
