@@ -250,12 +250,13 @@ internal sealed partial class WindowCast : IRecordingCast
         if (monitorScroll && Monitor == null)
             throw new IOException("共享来源缺少显示器位置或尺寸，无法显示长图遮罩。请关闭遮罩后重新选择。");
         streamSerial = properties.TryGetValue("pipewire-serial",out var number) ? number.GetUInt64() : null;
-        if ((kind == 1 && PortalMonitor.Available) || (cursor && kind == 2))
+        bool liveWindow=windowCrop && kind==2 && PortalMonitor.SupportsWindow;
+        if ((kind == 1 && PortalMonitor.Available) || (cursor && kind == 2) || liveWindow)
         {
             await OpenRemote(until.Token);
             try
             {
-                monitorReader = await Task.Run(() => new PortalMonitor(remote!,node,streamSerial,cursor,still),until.Token);
+                monitorReader = await Task.Run(() => new PortalMonitor(remote!,node,streamSerial,cursor,still,liveWindow),until.Token);
                 return true;
             }
             catch (IOException) { remote?.Dispose(); }

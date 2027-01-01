@@ -17,7 +17,7 @@ struct capture {
     struct spa_video_info_raw format;
     uint8_t *latest;
     int width, height;
-    bool started, failed, rgb, cursor, first_only;
+    bool started, failed, rgb, cursor, first_only, window_crop;
     struct cursor_cache sprite;
     uint32_t pixel_bytes;
 };
@@ -79,7 +79,11 @@ static void format(void *data, uint32_t id, const struct spa_pod *param) {
             SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
             SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(CURSOR_META_BYTES(128),
                 CURSOR_META_BYTES(1), CURSOR_META_BYTES(CURSOR_SIDE)));
-    if (pw_stream_update_params(c->stream, params, c->cursor ? 2 : 1) < 0) fail(c);
+    if (c->window_crop)
+        params[1] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+            SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop),
+            SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_region)));
+    if (pw_stream_update_params(c->stream, params, (c->cursor || c->window_crop) ? 2 : 1) < 0) fail(c);
 }
 
 // Non-realtime callbacks run under the thread-loop lock. Return each shared
@@ -111,9 +115,22 @@ static void process(void *data) {
         || chunk->stride < (int32_t)pitch
         || chunk->offset > plane->maxsize || chunk->size > plane->maxsize - chunk->offset
         || (uint64_t)(h-1)*chunk->stride + pitch > chunk->size) goto invalid;
+    // Keep full-frame capacity if a later crop grows before the consumer reads.
     if (!c->latest) c->latest = malloc((size_t)w*h*4);
     if (!c->latest) goto invalid;
     const uint8_t *src = (const uint8_t *)plane->data + chunk->offset;
+    if (c->window_crop) {
+        struct spa_meta_region *crop = spa_buffer_find_meta_data(buf, SPA_META_VideoCrop, sizeof *crop);
+        if (crop && crop->region.size.width && crop->region.size.height) {
+            struct spa_region r = crop->region;
+            if (r.position.x < 0 || r.position.y < 0 ||
+                (uint64_t)r.position.x + r.size.width > w ||
+                (uint64_t)r.position.y + r.size.height > h) goto invalid;
+            src += (size_t)r.position.y * chunk->stride + (size_t)r.position.x * c->pixel_bytes;
+            w = r.size.width;
+            h = r.size.height;
+        }
+    }
     for (uint32_t y=0; y<h; y++) {
         const uint8_t *in = src + (size_t)y*chunk->stride;
         uint8_t *out = c->latest + (size_t)y*w*4;
@@ -158,12 +175,13 @@ void flypin_pw_close(struct capture *c) {
     free(c);
 }
 
-static struct capture *connect_stream(int fd, uint32_t node, uint64_t serial, bool cursor, bool first_only) {
+static struct capture *connect_stream(int fd, uint32_t node, uint64_t serial, bool cursor, bool first_only, bool window_crop) {
     if (fd < 0 || node == PW_ID_ANY) return NULL;
     pthread_once(&init, initialize);
     struct capture *c = calloc(1, sizeof *c);
     if (!c) return NULL;
     c->cursor = cursor;
+    c->window_crop = window_crop;
     c->first_only = first_only;
     if (!(c->loop = pw_thread_loop_new("flypin-portal", NULL))) goto error;
     if (!(c->context = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0))) goto error;
@@ -202,13 +220,16 @@ error:
 // Preserve the monitor ABI used by existing packages. Only grants
 // requesting cursor_mode=Metadata negotiate SPA_META_Cursor.
 struct capture *flypin_pw_open(int fd, uint32_t node, uint64_t serial) {
-    return connect_stream(fd, node, serial, false, false);
+    return connect_stream(fd, node, serial, false, false, false);
+}
+struct capture *flypin_pw_open_window(int fd, uint32_t node, uint64_t serial) {
+    return connect_stream(fd, node, serial, false, false, true);
 }
 struct capture *flypin_pw_open_cursor(int fd, uint32_t node, uint64_t serial) {
-    return connect_stream(fd, node, serial, true, false);
+    return connect_stream(fd, node, serial, true, false, false);
 }
 struct capture *flypin_pw_open_still(int fd, uint32_t node, uint64_t serial) {
-    return connect_stream(fd, node, serial, true, true);
+    return connect_stream(fd, node, serial, true, true, false);
 }
 
 // Transfer a private copy to the caller. The video and its cursor snapshot

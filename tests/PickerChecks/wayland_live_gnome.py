@@ -20,6 +20,8 @@ def launch(binary,modes):
             home=Path(tmp)
             app=home/"FlyPin"
             shutil.copytree(binary,app,ignore=shutil.ignore_patterns("env"))
+            (app/"env/bin").mkdir(parents=True)
+            shutil.copy2(binary/"libflypin-portal.so",app/"env/bin")
             env=dict(os.environ,HOME=tmp,XDG_RUNTIME_DIR=tmp,XDG_CONFIG_HOME=tmp+"/config",
                 XDG_DATA_HOME=tmp+"/data",XDG_CACHE_HOME=tmp+"/cache",LIBGL_ALWAYS_SOFTWARE="1",
                 LANG="C.UTF-8",XDG_SESSION_TYPE="wayland",GTK_USE_PORTAL="0",NO_AT_BRIDGE="1",
@@ -107,7 +109,9 @@ lock-enabled=false
         w.show_all()
         return w
     src=show("live",color)
-    def obs(): return json.loads((home/"observed").read_text())
+    def obs():
+        try: return json.loads((home/"observed").read_text())
+        except FileNotFoundError: return {}
     def at(name,x,y): return obs().get(name,[])[1:]==[x,y,320,200,False]
     wait(lambda:at("source",60,120),"source mapping")
     wid=obs()["source"][0]
@@ -158,7 +162,10 @@ lock-enabled=false
         new=show("live",[1,1,0])
         wait(lambda:at("source",1120,680) and obs()["source"][0]!=wid,"same name replacement")
     print("::notice title=Mutter "+mode+"::"+str(obs()))
-    wait(lambda:app.poll() is not None,"automatic release after "+mode,10)
+    try:
+        wait(lambda:app.poll() is not None,"automatic release after "+mode,10)
+    finally:
+        print(f"::notice title=Mutter release {mode}::linked={linked()} calls={calls} app={app.poll()}")
     assert app.returncode==0 and calls==expected+["Close"] and not linked(),calls
     print(f"::notice title=F04-34 {mode}::Mutter window {wid}, PipeWire serial {serial}, moved + covered, "
           "3 x 21120 pixels exact, stopped and detached, "+(result/"passed").read_text())
