@@ -2404,6 +2404,48 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Verify a valid component ZIP cannot modify an app bundle
         run: dotnet run --project tests/MacBundleRepair/MacBundleRepair.csproj -c Release -p:NuGetAudit=false
+  candidate-modules:
+    if: contains(github.event.head_commit.message, '[candidate-modules]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-15 }
+          - { rid: osx-x64, runner: macos-15-intel }
+          - { rid: linux-x64, runner: ubuntu-24.04 }
+    name: Verify modules ${{ matrix.rid }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble native unsigned packages
+        run: |
+          if [[ "$RID" == "linux-x64" ]]; then
+            bash scripts/ci/linux-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop
+          else
+            bash scripts/ci/macos-desktop.sh "$FLYPIN_VERSION" artifacts/ci-desktop "$RID"
+          fi
+      - name: Check extracted modules and compare the candidate manifests
+        run: python3 -Bu tests/PickerChecks/candidate_modules.py "artifacts/ci-desktop/$RID" "$FLYPIN_VERSION" "$RID" "$GITHUB_SHA" "artifacts/parity/$RID/candidate-modules.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-modules-${{ matrix.rid }}
+          path: |
+            artifacts/parity/
+            artifacts/ci-macos-evidence/
+            artifacts/ci-linux-evidence/
+          retention-days: 7
   native:
     if: contains(github.event.head_commit.message, '[build-classic]')
     strategy:

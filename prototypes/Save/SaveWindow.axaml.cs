@@ -784,6 +784,7 @@ public partial class SaveWindow : Window
                 using var picker = CancellationTokenSource.CreateLinkedTokenSource(selection.Token, cast?.Revoked ?? default);
                 int? change = null;
                 var size = new PixelSize(frame.Width, frame.Height);
+                if (shade) area = display = SharedScrollArea(cast, size);
                 var space = !record && (attachment == null || select == null) && review == null && cast == null && fixture == null
                     ? new RegionSpace(ReviewAnchor.ImageArea(area,size), size, displays, ReviewAnchor.CurrentBackend) : null;
                 var initial = plan?.Initial(area,size,pointer,ReviewAnchor.CurrentBackend);
@@ -984,6 +985,8 @@ public partial class SaveWindow : Window
         if (horizontal is bool across)
         {
             var size = new PixelSize(frame.Width, frame.Height);
+            if (cast is { HideRecordingControls:true } && SharedScrollArea(cast,size)!=area)
+                throw new IOException("共享显示器已变化，请重新选择。");
             var session = new ScrollSession(part, across);
             // ExtractSubset shares storage with the original desktop buffer.
             part.Dispose();

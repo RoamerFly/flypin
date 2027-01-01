@@ -14,6 +14,14 @@ const xml = `<node><interface name="org.flypin.Scroll">
     <arg type="i" direction="in"/><arg type="i" direction="in"/>
     <arg type="u" direction="out"/>
   </method>
+  <method name="AttachMonitor">
+    <arg type="s" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="u" direction="out"/>
+  </method>
   <method name="Check"><arg type="u" direction="out"/></method>
 </interface></node>`;
 
@@ -44,10 +52,36 @@ export class ScrollLayer {
 
     Available() {
         return !!this.object && !Main.overview.visible && !Main.sessionMode.isLocked &&
-            global.display.get_n_monitors() === 1 && global.display.get_monitor_scale(0) === 1;
+            this.outputs().length > 0;
     }
 
-    AttachAsync([id, x, y, width, height], invocation) {
+    outputs() {
+        const monitors = [];
+        for (let i = 0; i < global.display.get_n_monitors(); i++) {
+            if (global.display.get_monitor_scale(i) !== 1) return [];
+            const r = global.display.get_monitor_geometry(i);
+            if (monitors.some(m => r.x < m.x + m.width && m.x < r.x + r.width &&
+                r.y < m.y + m.height && m.y < r.y + r.height)) return [];
+            monitors.push(r);
+        }
+        return monitors;
+    }
+
+    monitor(screen) {
+        const outputs = this.outputs();
+        if (!screen) return outputs.length === 1 && !outputs[0].x && !outputs[0].y ? 0 : -1;
+        return outputs.findIndex(m => inside(screen, m) && inside(m, screen));
+    }
+
+    AttachAsync(args, invocation) {
+        this.attach(args, null, invocation);
+    }
+
+    AttachMonitorAsync([id, x, y, width, height, ...region], invocation) {
+        this.attach([id, ...region], {x, y, width, height}, invocation);
+    }
+
+    attach([id, x, y, width, height], screen, invocation) {
         const finish = value => invocation.return_value(new GLib.Variant('(u)', [value]));
         if (!this.Available() || this.bar || !/^[a-f0-9]{32}$/.test(id) || width < 2 || height < 2) {
             finish(0);
@@ -66,9 +100,11 @@ export class ScrollLayer {
                         w.get_pid() === pid && w.get_wm_class() === 'org.flypin.scroll.i' + id &&
                         w.get_title() === 'FlyPin 滚动截图');
                     if (bars.length !== 1) return finish(0);
+                    const index = this.monitor(screen);
+                    if (index < 0) return finish(0);
                     this.bar = bars[0];
                     this.sender = sender;
-                    const output = global.display.get_monitor_geometry(0);
+                    const output = global.display.get_monitor_geometry(index);
                     this.screen = {x: output.x, y: output.y, width: output.width, height: output.height};
                     this.region = {x, y, width, height};
                     this.version = 0;
@@ -110,11 +146,13 @@ export class ScrollLayer {
 
     update() {
         const bar = this.bar, area = this.region, screen = this.screen;
-        if (!this.Available() || !bar || bar.minimized || bar.is_on_all_workspaces() ||
+        const index = this.monitor(screen);
+        if (index < 0 || !this.Available() || !bar || bar.minimized ||
+            (bar.is_on_all_workspaces() && index === global.display.get_primary_monitor()) ||
             !bar.located_on_workspace(global.workspace_manager.get_active_workspace()) ||
-            screen.x !== 0 || screen.y !== 0 || !inside(area, screen)) return this.release();
+            !inside(area, screen)) return this.release();
         if (this.shades.length) return this.version;
-        const work = bar.get_work_area_for_monitor(0);
+        const work = bar.get_work_area_for_monitor(index);
         let rect = bar.get_frame_rect();
         const free = a => inside(a, work) && (a.x + a.width <= area.x || a.y + a.height <= area.y ||
             a.x >= area.x + area.width || a.y >= area.y + area.height);

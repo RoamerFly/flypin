@@ -32,6 +32,9 @@ def scan(name, data, diagnostic=False):
     for text in DIAGNOSTICS[name]:
         require(flags(text) == diagnostic, f"{name}: incorrect diagnostic switch state: {text}")
     if not diagnostic:
+        require(not flags("test-end-encoder"), f"{name}: test-only encoder command in package")
+        require(b"catalog.fixture.invalid" not in data and not flags("catalog.fixture.invalid"),
+                f"{name}: test catalog in package")
         for symbol in (b"ClassicDesktopCheck", b"CheckClassicMasks", b"CheckClassicCanvas"):
             require(symbol not in data, f"test launcher found in {name}")
     return {"sha256": hashlib.sha256(data).hexdigest(), "required": len(required),

@@ -413,7 +413,7 @@ public partial class SaveWindow
             if (DesktopCapture.UsesPortal && PinInput.IsGnomeWayland(host))
             {
                 Switch("共享显示器并显示长图遮罩（本次运行）", scrollMask, b => scrollMask = b);
-                Info("需要 FlyPin 的 GNOME 扩展和单屏 100% 缩放。长截图时需授权共享整个显示器，选区外变暗，可在选区内手动滚动。关闭后恢复原有方式。");
+                Info("需要 FlyPin 的 GNOME 扩展，所有显示器需为 100% 缩放且互不重叠。长截图时需授权共享整个显示器，选区外变暗，可在选区内手动滚动。关闭后恢复原有方式。");
             }
             Group("框选完成后");
             Switch("松开鼠标后显示选区工具栏", draft.ToolbarOnRelease, b => draft.ToolbarOnRelease = b);

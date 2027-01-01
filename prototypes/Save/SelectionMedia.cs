@@ -108,6 +108,7 @@ public partial class SaveWindow
         using var preview = await shared.Read(true, request.Token) ?? throw new IOException("没有收到共享画面。");
         request.CancelAfter(Timeout.Infinite);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel, shared.Revoked);
+        if (shade) area = display = SharedScrollArea(shared, new PixelSize(preview.Width,preview.Height));
         var selected = await MediaRegionConfirmation.Confirm(preview, previous, region, display, lifetime.Token);
         if (closed || cancel.IsCancellationRequested) return;
         if (shared.Revoked.IsCancellationRequested) throw new IOException("共享已经停止，未启动选区操作。");

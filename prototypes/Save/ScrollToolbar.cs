@@ -214,7 +214,7 @@ internal static class ScrollToolbar
             bar.Position = position;
         }
         using var mask=cast is { HideRecordingControls:true }
-            ? cast.Monitor is { } output && output.Logical==area && area.Position==default &&
+            ? cast.Monitor is { } output && output.Logical==area &&
                 area.Size==desktop && scale==1 && area.Contains(target)
                 ? new ScrollMask(bar,area,target)
                 : throw new IOException("显示器坐标或共享尺寸不符，无法启动长图遮罩。")

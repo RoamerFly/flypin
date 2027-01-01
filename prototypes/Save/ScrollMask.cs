@@ -10,10 +10,19 @@ public partial class SaveWindow
     private async Task<bool> UseScrollMask(CancellationToken token)
     {
         if (!allowScrollMask || !DesktopCapture.UsesPortal) return false;
-        if (!PinInput.IsGnomeWayland(this) || Screens.All is not [var screen] || screen.Scaling!=1 ||
+        if (!PinInput.IsGnomeWayland(this) || !ScrollMask.Supported(this) ||
             !await ScrollMask.Available(token))
-            throw new IOException("长图遮罩需要 FlyPin 的 GNOME 扩展和单屏 100% 缩放。可在设置 → 截图中关闭遮罩。");
+            throw new IOException("长图遮罩需要 FlyPin 的 GNOME 扩展，所有显示器需为 100% 缩放且互不重叠。可在设置 → 截图中关闭遮罩。");
         return true;
+    }
+
+    private PixelRect SharedScrollArea(WindowCast? cast, PixelSize size)
+    {
+        if (cast is { HideRecordingControls:true, Monitor:{ } output } && ScrollMask.Supported(this) &&
+            output.Match(Screens.All.Select(s => (s.Bounds,s.Scaling))) is { } screen &&
+            screen.Area==output.Logical && screen.Area.Size==size)
+            return screen.Area;
+        throw new IOException("无法核实所共享显示器的位置或大小，请重新选择显示器。");
     }
 }
 
@@ -37,14 +46,33 @@ internal sealed class ScrollMask : IDisposable
         WaylandProperties.SetAppId(bar,"org.flypin.scroll.i"+id);
     }
 
+    internal static bool Supported(Window window)
+    {
+        var screens=window.Screens.All;
+        for (int i=0; i<screens.Count; i++)
+        {
+            if (screens[i].Scaling!=1) return false;
+            for (int j=0; j<i; j++)
+                if (screens[i].Bounds.Intersects(screens[j].Bounds)) return false;
+        }
+        return screens.Count>0;
+    }
+
     private static MessageBuffer Request(DBusConnection bus,string method,ScrollMask? mask=null)
     {
         using var writer = bus.GetMessageWriter();
         writer.WriteMethodCallHeader("org.gnome.Shell","/org/flypin/Scroll","org.flypin.Scroll",
-            method,mask==null ? "" : "siiii");
+            method,mask==null ? "" : method=="AttachMonitor" ? "siiiiiiii" : "siiii");
         if (mask!=null)
         {
             writer.WriteString(mask.id);
+            if (method=="AttachMonitor")
+            {
+                writer.WriteInt32(mask.screen.X);
+                writer.WriteInt32(mask.screen.Y);
+                writer.WriteInt32(mask.screen.Width);
+                writer.WriteInt32(mask.screen.Height);
+            }
             writer.WriteInt32(mask.region.X);
             writer.WriteInt32(mask.region.Y);
             writer.WriteInt32(mask.region.Width);
@@ -70,14 +98,14 @@ internal sealed class ScrollMask : IDisposable
 
     private async Task<uint> Check(CancellationToken token,bool start=false)
     {
-        if (!bar.IsVisible || bar.Screens.All is not [var output] || output.Scaling!=1 || output.Bounds!=screen)
+        if (!bar.IsVisible || !Supported(bar) || !bar.Screens.All.Any(s=>s.Bounds==screen))
             throw new IOException(Failure);
         try
         {
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(1000);
             if (start) await bus.ConnectAsync().AsTask().WaitAsync(limit.Token);
-            uint stamp=await bus.CallMethodAsync(start ? Request(bus,"Attach",this) : Request(bus,"Check"),
+            uint stamp=await bus.CallMethodAsync(start ? Request(bus,bar.Screens.All.Count==1 && screen.Position==default ? "Attach" : "AttachMonitor",this) : Request(bus,"Check"),
                 static (reply,_)=>reply.GetBodyReader().ReadUInt32()).WaitAsync(limit.Token);
             return stamp!=0 ? stamp : throw new IOException(Failure);
         }
