@@ -17,15 +17,15 @@ public partial class SaveWindow
     {
         ProfileTestDesktop.Require();
         string? route=Environment.GetEnvironmentVariable("FLYPIN_MANUAL_AUDIO_WIN");
-        if (route is not ("resume" or "edit" or "retake") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
+        if (route is not ("resume" or "edit" or "retake" or "retake-resume") || app.MainWindow!=this || IsVisible || registered.Count!=0 ||
             canReactivate || tray!=null || source!=null || TestRecordDialog || capturing || editingVideo ||
             Portable.Data!=Path.Combine(Path.GetFullPath(Root),"env","data") ||
             Directory.EnumerateFileSystemEntries(Portable.Data).Any() ||
             Environment.GetEnvironmentVariable("FLYPIN_TEST_SYNC_WINDOW")!=null ||
             !File.Exists(Path.Combine(AppContext.BaseDirectory,"pattern-test-only")) ||
             !RecordingToolbar.Available || RecordingToolbar.DropPatternInput!=null || RecordingToolbar.RefusePatternResume!=null)
-            throw new IOException("Requires resume, edit or retake on an isolated Windows diagnostics pattern worker");
-        bool resume=route=="resume", retake=route=="retake";
+            throw new IOException("Requires resume, edit, retake or retake-resume on an isolated Windows diagnostics pattern worker");
+        bool resume=route is "resume" or "retake-resume", retake=route is "retake" or "retake-resume";
         string tag="F09-15 manual pause "+route;
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token=limit.Token;
@@ -125,7 +125,7 @@ public partial class SaveWindow
             await editor.ClipReady(token);
             var clips=Clips();
             int total=clips.Sum(Count);
-            Check(starts==(retake?1:2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
+            Check(starts==(retake && !resume ? 1 : 2) && clips.Length==(resume?2:1) && clips[0]==firstClip &&
                 File.ReadAllBytes(firstClip).SequenceEqual(before) && !File.Exists(movie),
                 $"{tag} original clip in editor, {total} total frames across {clips.Length} clips");
             await editor.Export(movie).WaitAsync(token);
