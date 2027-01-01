@@ -12,7 +12,8 @@ export default class CastGeometry extends Extension {
             !GLib.path_get_basename(home).startsWith('flypin-weston-')) return;
         this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
             const rect = w => {
-                const r = w.get_buffer_rect();
+                // AT-SPI window coordinates exclude the GTK client-side shadow.
+                const r = w.get_frame_rect();
                 return [w.get_pid(), r.x, r.y, r.width, r.height];
             };
             const w = global.display.focus_window;

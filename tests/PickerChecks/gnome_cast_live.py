@@ -41,7 +41,7 @@ def launch(binary, mode):
         warnings = [s for s in logs if not s.startswith("::") and
                     re.search("portal|screencast|pipewire|org.gnome.Shell.Introspect", s, re.I)
                     and not re.search("Activating service|Successfully activated", s)]
-        if warnings:
+        if warnings and result.returncode and not any("probe result" in s for s in logs):
             print(f"::notice title={mode} portal warnings::" + " / ".join(warnings[-8:])[-920:])
         shell = out/"gnome.log"
         if shell.exists():
