@@ -365,12 +365,36 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         wait(lambda:not any(w[0]==editor.pid and w[5]=="选择截图区域" for w in state()["windows"]),
              "direct copy on release")
         # Wayland only delivers selection offers to the focused client.
+        # Shell publishes its entire screen while granting Screenshot. The picker
+        # can close before FlyPin has encoded and offered the selected PNG. Do not
+        # steal focus from wl-copy while it is still acquiring the clipboard.
+        started=time.monotonic()
+        offers=[]
+        png=Gdk.Atom.intern("image/png",False)
+        def selected_offer():
+            if not window.is_active() or not clipboard.wait_is_target_available(png):
+                return None
+            offered=clipboard.wait_for_contents(png)
+            if not offered or offered.get_length()<=0:
+                return None
+            data=bytes(offered.get_data())
+            with Image.open(io.BytesIO(data),formats=["PNG"]) as image:
+                size=image.size
+            if not offers or offers[-1]["size"]!=size:
+                offers.append(dict(size=size,seconds=round(time.monotonic()-started,3),
+                                   sha256=hashlib.sha256(data).hexdigest()))
+                print("::notice title=GNOME clipboard offer::"+str(offers[-1]))
+                (out/"offers.json").write_text(json.dumps(offers,indent=2))
+                (out/f"offer-{len(offers)}.png").write_bytes(data)
+            # Only the known pre-existing full-monitor offer can be transient.
+            # Any other incorrect size or pixel mismatch fails immediately.
+            return None if size==page.size else data
         if not window.is_active():
-            seat.drive("mousemove",75,730,"sleep",.15,"click",1)
+            settle(.55)
+            if not window.is_active():
+                seat.drive("mousemove",75,730,"sleep",.15,"click",1)
         wait(window.is_active,"GTK reader foreground")
-        wait(clipboard.wait_is_image_available,"GTK clipboard PNG")
-        offered=clipboard.wait_for_contents(Gdk.Atom.intern("image/png",False))
-        raw=bytes(offered.get_data())
+        raw=wait(selected_offer,"selected PNG after Shell screenshot",10)
         (out/"offered.png").write_bytes(raw)
         pixbuf=clipboard.wait_for_image()
         assert pixbuf and window.is_active()
@@ -381,7 +405,7 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         assert editor.poll() is None and not os.path.lexists(encoder)
         assert "interface=org.freedesktop.portal.ScreenCast;" not in events()
         rollback.close()
-        return dict(command="--capture-copy",missingBeforeAndAfter=True,crop=crop,exactRgbPixels=51200,
+        return dict(command="--capture-copy",missingBeforeAndAfter=True,crop=crop,exactRgbPixels=51200,offers=offers,
                     sourceSha256=hashlib.sha256(desktop.tobytes()).hexdigest(),
                     clipboardSha256=hashlib.sha256(rgb.tobytes()).hexdigest(),
                     encoderBefore=original,encoderRestored=digest(encoder))
@@ -398,7 +422,8 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
         report["audio"]=audio.report
         (out/"results.json").write_text(json.dumps(report,indent=2))
         print("::notice title=GNOME offline editor passed::"+str(report["editor"]))
-    except Exception:
+    except Exception as error:
+        print("::notice title=GNOME offline exception::"+repr(error)[:480].replace("\n"," "))
         print("::notice title=GNOME offline failed::"+str(state())[:710])
         print("::notice title=Portal methods::"+str(re.findall(r"interface=org.freedesktop.portal.(\w+); member=(\w+)",events())))
         for label in ("flypin","gnome","pulse"):
