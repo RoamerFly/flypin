@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Controls.Presenters;
 using Avalonia.VisualTree;
 using static FlyPin.Desktop.ClassicDesktopCheck;
@@ -27,6 +28,13 @@ public partial class SaveWindow
         string Content()=>(input.Text??"").ReplaceLineEndings("\n");
         bool Composing()=>!string.IsNullOrEmpty(presenter.PreeditText);
         string stage=multiline?"edit":"add";
+        if (!multiline)
+        {
+            MacPointer.ImeKey(host,input,0,1UL<<17); // Shift+A before switching to Pinyin
+            await InkUndoCase.Until(()=>Content()=="A","native uppercase A",token);
+            MacPointer.ImeKey(host,input,49);
+            await InkUndoCase.Until(()=>Content()=="A ","native space",token);
+        }
         async Task Type(params ushort[] keys)
         {
             foreach (var key in keys)
@@ -58,6 +66,18 @@ public partial class SaveWindow
             await InkUndoCase.Until(()=>Content()==before+"你好" && !Composing(),"commit native 你好",token);
             Check(host.IsActive && input.IsFocused,"F02-09 Mac "+stage+" selected 你好 once without closing");
             if (!multiline) await Type(36);
+            else
+            {
+                bool delivered=false;
+                input.AddHandler(InputElement.KeyDownEvent,(_,e)=>
+                {
+                    if (e.Key==Key.S && e.KeyModifiers==KeyModifiers.Meta) delivered=true;
+                },Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
+                MacPointer.ImeKey(host,input,1,1UL<<20); // Command+S
+                await InkUndoCase.Until(()=>delivered,"native Cmd+S reached label",token);
+                await Task.Delay(220,token);
+                Check(input.IsFocused && Content()==before+"你好","F02-09 native Cmd+S kept editing");
+            }
         },token);
     }
 }
@@ -72,19 +92,20 @@ internal static partial class MacPointer
     [DllImport(ImeCarbon)] private static extern int TISEnableInputSource(nint source);
     [DllImport(ImeCarbon)] private static extern int TISDisableInputSource(nint source);
     [DllImport(Foundation)] private static extern byte CFBooleanGetValue(nint value);
-    internal static void ImeKey(Window host,TextBox input,ushort key)
+    internal static void ImeKey(Window host,TextBox input,ushort key,ulong flags=0)
     {
         var front=Send(Send(objc_getClass("NSWorkspace"),sel_registerName("sharedWorkspace")),
             sel_registerName("frontmostApplication"));
         if (!host.IsActive || !input.IsFocused || !MacCueAllowed() ||
             GetInteger(front,sel_registerName("processIdentifier"))!=Environment.ProcessId ||
-            key is not (45 or 34 or 4 or 0 or 31 or 36 or 49 or 53))
+            !(flags==0 && key is (45 or 34 or 4 or 0 or 31 or 36 or 49 or 53) ||
+              flags==(1UL<<17) && key==0 || flags==(1UL<<20) && key==1))
             throw new IOException("Refusing native Pinyin input outside active editor");
         foreach (byte down in new byte[]{1,0})
         {
             var evt=CGEventCreateKeyboardEvent(0,key,down);
             if (evt==0) throw new IOException("No Pinyin key event");
-            try { CGEventSetFlags(evt,0); CGEventPost(0,evt); }
+            try { CGEventSetFlags(evt,flags); CGEventPost(0,evt); }
             finally { CFRelease(evt); }
         }
     }
@@ -184,6 +205,12 @@ internal static partial class MacPointer
                 await Task.Delay(200);
                 if (enableEngine) RestoreState("com.apple.inputmethod.SCIM",true);
                 await Task.Delay(300);
+                // Disabling the engine can re-enable its default child mode.
+                if (added && RestoreState(name,false))
+                {
+                    RestoreState(name,true);
+                    await Task.Delay(300);
+                }
                 bool stillOn=RestoreState(name,false);
                 bool engineOn=engine!=0 && RestoreState("com.apple.inputmethod.SCIM",false);
                 if (restore!=0 || Current()!=Name(original) || stillOn==added || engine!=0 && engineOn==enableEngine)

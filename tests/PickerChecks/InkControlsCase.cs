@@ -74,7 +74,6 @@ public partial class SaveWindow
                     var add=await Open("添加文字");
                     var initialField=Text(add,"annotationText");
                     initialField.Focus();
-                    TypeLabel(initialField,"A ");
                     await TypeMacPinyin(add,initialField,false,token);
                     await Wait(()=>!add.IsVisible && Ready() && editorMarks.Length==1,"native Enter accepts 添加文字");
                     var original=editorMarks.Single();
@@ -84,7 +83,6 @@ public partial class SaveWindow
                     var style=await Style();
                     var message=Text(style,"markText");
                     await TypeMacPinyin(style,message,true,token);
-                    InkUndoCase.KeyPress(message,Key.S,KeyModifiers.Meta);
                     Check(style.IsVisible && editorMarks.Single()==original && pinEditor==null &&
                         !app.Windows.OfType<SaveWindow>().Any(w=>w!=this),"F02-09 editor kept save shortcut");
                     Press(style.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="applyMarkStyle"));
