@@ -12,12 +12,12 @@ def emit(kind, text):
     print(f"::{kind} title=Mac multi {platform.machine()}::{text}", flush=True)
 
 
-def main(rid):
+def main(rid, route="pin"):
     root = Path(__file__).resolve().parents[2]
     if (sys.platform != "darwin" or os.geteuid() == 0 or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("FLYPIN_NATIVE_PORTRAIT") != "1"
             or rid != {"arm64": "osx-arm64", "x86_64": "osx-x64"}.get(platform.machine())
-            or root != Path(os.environ["GITHUB_WORKSPACE"]).resolve()):
+            or route not in ("pin","retake") or root != Path(os.environ["GITHUB_WORKSPACE"]).resolve()):
         raise SystemExit("Requires a native hosted Mac with an isolated portrait display")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="flypin-multi-", dir=temp) as tmp:
@@ -30,14 +30,20 @@ def main(rid):
         if build.returncode:
             raise RuntimeError(f"build {build.returncode} {build.stdout[-1600:]}")
         app = home / "bin/FlyPin.Save/release/FlyPin.Save"
+        if route == "retake":
+            peer = sp.run(["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "CoreGraphics",
+                           target.with_name("MacMultiPeer.m"), "-o", home / "mac-peer"],
+                          cwd=home, timeout=60, stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+            if peer.returncode:
+                raise RuntimeError(f"peer {peer.returncode} {peer.stdout[-1300:]}")
         result = sp.run([app], cwd=home, timeout=60, stdout=sp.PIPE, stderr=sp.STDOUT, text=True,
-                        env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, RUNNER_TEMP=str(temp)))
+                        env=dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, RUNNER_TEMP=str(temp),
+                                 FLYPIN_MAC_MULTI_ROUTE=route))
         print(result.stdout)
-        for line in result.stdout.splitlines():
-            if line.startswith("MULTI "):
-                emit("notice", line)
-        if result.returncode or "MULTI F04-01 PASS" not in result.stdout:
+        marker = "MULTI F05-18 PASS" if route=="retake" else "MULTI F04-01 PASS"
+        if result.returncode or marker not in result.stdout:
             raise RuntimeError(f"exit={result.returncode} {result.stdout[-1600:]}")
+        emit("notice", " / ".join(line for line in result.stdout.splitlines() if line.startswith("MULTI F")))
 
 
 if __name__ == "__main__":

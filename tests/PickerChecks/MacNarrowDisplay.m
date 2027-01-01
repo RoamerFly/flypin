@@ -93,7 +93,8 @@ int main(void) {
                 return fail(@"No separate 390x840 display");
             NSTask *child=[NSTask new];
             child.executableURL=[NSURL fileURLWithPath:@"/usr/bin/env"];
-            child.arguments=multi ? @[@"python3",@"-B",@"-u",@"tests/PickerChecks/mac_multi.py",env[@"RID"]] :
+            child.arguments=multi ? @[@"python3",@"-B",@"-u",@"tests/PickerChecks/mac_multi.py",env[@"RID"],
+                env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @"pin"] :
                 @[@"python3",@"tests/PickerChecks/classic_native.py",env[@"RID"],env[@"MAC_CASES"]];
             NSMutableDictionary *childEnv=env.mutableCopy;
             childEnv[@"FLYPIN_NATIVE_PORTRAIT"]=@"1";

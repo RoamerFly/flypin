@@ -290,11 +290,11 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Check portrait screen selection and topmost pin
+      - name: Check portrait display retake and stale anchors
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          export MAC_CASES=native-multi RID="${{ matrix.rid }}"
+          export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE=retake RID="${{ matrix.rid }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           "$RUNNER_TEMP/multi"
   mac-privacy:

@@ -20,6 +20,10 @@ int main(int argc,const char **argv)
         NSString *app=[home stringByAppendingPathComponent:@"FlyPin.app/Contents/MacOS/FlyPin.Save"];
         if (pid<=1 || !number || proc_pidpath(pid,path,sizeof(path))<=0 ||
             ![app isEqual:[NSString stringWithUTF8String:path]]) return 3;
+        // Initialise the WindowServer connection before requesting content.
+        // A command-line reader has no NSApplicationMain to do this for it.
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         if (!CGPreflightScreenCaptureAccess()) return 20;
         [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
             completionHandler:^(SCShareableContent *content,NSError *error) {
@@ -52,6 +56,7 @@ int main(int argc,const char **argv)
                         exit(opaque>=1000 && high-low>50 ? 0 : 24);
                     }];
             }];
-        dispatch_main();
+        [NSApp run];
+        return 25;
     }
 }

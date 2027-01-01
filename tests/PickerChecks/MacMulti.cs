@@ -41,7 +41,9 @@ internal sealed class MacMulti : Application
                 app.MainWindow = host;
                 host.ConfigureWorkbench();
                 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                await host.VerifyMacMulti(app, stop.Token);
+                if (Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="retake")
+                    await host.VerifyMacRetake(stop.Token);
+                else await host.VerifyMacMulti(app, stop.Token);
                 app.Shutdown();
             }
             catch (Exception e) { Console.Error.WriteLine(e); app.Shutdown(1); }
