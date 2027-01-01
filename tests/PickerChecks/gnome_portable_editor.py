@@ -165,7 +165,9 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
         key("Return")
         wait(lambda:not session.exists(),"export cleanup",26)
         sink,=list(Path.home().rglob("edited.mp4"))
-        assert not visible("剪辑录屏")
+        # The session directory is removed before Mutter drops the mapped
+        # editor. Wait for the actual close, independently of file cleanup.
+        wait(lambda:not visible("剪辑录屏"),"editor closed after export",5)
         frames=sum(counts)-7
         cut=counts[0]-3
         video=ff("-i",sink,"-map","0:v:0","-fps_mode","passthrough","-pix_fmt","rgb24","-f","rawvideo","pipe:1")
@@ -175,7 +177,9 @@ def exercise(app,pulse,out,editor,state,wait,settle,stage,key,repaint):
         peak=max(max(blue[0::3]),max(blue[1::3]),255-min(blue[2::3]),
                  max(green[0::3]),255-min(green[1::3]),max(green[2::3]))
         assert check_pixels("export",video,cut)==peak
-        assert max(peak,*clip_errors)<=12,(peak,clip_errors)
+        clip_peak=max(peak,*clip_errors)
+        print("::notice title=GNOME recording pixels::",counts,frames,cut,peak,clip_errors)
+        assert clip_peak<=12,(peak,clip_errors)
         pcm=array("h",ff("-i",sink,"-map","0:a:0","-ar","48000","-ac","1","-f","s16le","pipe:1"))
         assert abs(len(pcm)-frames*4000)<=1024,len(pcm)
         pulse.verify_export(pcm,cut)
