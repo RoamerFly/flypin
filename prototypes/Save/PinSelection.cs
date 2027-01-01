@@ -181,7 +181,8 @@ internal sealed partial class PinWindow
             EndGrip();
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal && e.Pointer.Type == PointerType.Mouse)
                 pointer = new DesktopCapture.X11GripPointer();
-            resizing = new(e.Pointer, GripPosition(at), Position, Width, Height, edge.X, edge.Y,
+            var origin = OperatingSystem.IsMacOS() ? this.PointToScreen(default) : Position;
+            resizing = new(e.Pointer, GripPosition(at), origin, Width, Height, edge.X, edge.Y,
                 pixels / (double)SnapshotSize.Width, initial, RenderScaling, inset);
             e.Pointer.Capture(view);
             e.Handled = true;
@@ -234,8 +235,18 @@ internal sealed partial class PinWindow
                         grip.InitialInset,inset,grip.Y));
             }
             else if (!DesktopCapture.UsesPortal)
-                Position = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
+            {
+                var target = new PixelPoint(grip.Origin.X + Offset(grip.Width - Width, grip.X),
                     grip.Origin.Y + Offset(grip.Height - Height, grip.Y));
+                if (OperatingSystem.IsMacOS())
+                {
+                    // AppKit can switch the owning display between a resize
+                    // and a move. Keep the borderless frame in global points
+                    // and apply both changes in a single native operation.
+                    MacPointer.CoverDisplay(this,new PixelRect(target,PixelSize.FromSize(new Size(Width,Height),1)));
+                }
+                else Position = target;
+            }
             e.Handled = true;
         };
         view.PointerReleased += (_, e) =>
