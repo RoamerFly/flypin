@@ -5,8 +5,17 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using SkiaSharp;
+using System.Runtime.InteropServices;
 
 namespace FlyPin.Desktop;
+
+internal static partial class MacPointer
+{
+    [DllImport(Obj, EntryPoint="objc_msgSend")]
+    private static extern double MultiBackingScale(nint obj,nint selector);
+    internal static double RetinaBacking(Window window) =>
+        MultiBackingScale(NativeWindow(window),sel_registerName("backingScaleFactor"));
+}
 
 internal sealed partial class RegionPicker
 {
@@ -23,8 +32,10 @@ public partial class SaveWindow
         var main = displays.Single(a=>a.Position==default);
         string layout = string.Join(" ",Screens.All.Select(s=>$"{s.Bounds}@{s.Scaling}"));
         Console.WriteLine($"MULTI screen layout {layout}");
+        // Avalonia Screen.Scaling describes desktop coordinates in points
+        // on macOS. Check the actual window backing when it has been mapped.
         if (displays.Length!=2 || main.Intersects(side) || MacPointer.CombinedFrame(displays)!=null ||
-            !Screens.All.Any(s=>s.Bounds==side && s.Scaling==2) || !Screens.All.Any(s=>s.Bounds==main && s.Scaling==1))
+            !Screens.All.Any(s=>s.Bounds==side) || !Screens.All.Any(s=>s.Bounds==main))
             throw new IOException("Expected a mixed 1x and 2x desktop");
         // An opaque image with different neighbours on both axes. The
         // comparison uses a separate WindowServer capture before selection.
@@ -55,7 +66,9 @@ public partial class SaveWindow
             var start=new PixelPoint(side.X+178,side.Y+325);
             await MacMulti.Mouse(5,start.X-15,start.Y);
             var active=DesktopCapture.Displays(Screens,out var cursor);
-            if (active.Areas[active.Current]!=side || window.RenderScaling!=2)
+            double backing=MacPointer.RetinaBacking(window);
+            Console.WriteLine($"MULTI test window={window.Position} RenderScaling={window.RenderScaling} backing={backing}");
+            if (active.Areas[active.Current]!=side || window.RenderScaling!=2 || backing!=2)
                 throw new IOException($"Wrong screen cursor={cursor} scale={window.RenderScaling}");
             using var reference=await CaptureFrame(side,false,token) ?? throw new IOException("Missing retina reference");
             Console.WriteLine($"MULTI reference={reference.Width}x{reference.Height} pattern={window.Position} cursor={cursor}");
@@ -67,9 +80,11 @@ public partial class SaveWindow
             var host=Selector() ?? throw new IOException("No picker");
             await Task.Delay(280,token);
             var p=host.GetVisualDescendants().OfType<RegionPicker>().Single();
-            Console.WriteLine($"MULTI picker {p.MultiState} origin={host.PointToScreen(default)} scale={host.RenderScaling}");
+            double pickerBacking=MacPointer.RetinaBacking(host);
+            double rendering=host.RenderScaling;
+            Console.WriteLine($"MULTI picker {p.MultiState} origin={host.PointToScreen(default)} scale={host.RenderScaling} backing={pickerBacking}");
             if (p.MultiState.Area!=side || p.MultiState.Pixels!=new PixelSize(780,1680) || p.MultiState.Combined ||
-                host.PointToScreen(default)!=side.Position || host.RenderScaling!=2)
+                host.PointToScreen(default)!=side.Position || host.RenderScaling!=2 || pickerBacking!=2)
                 throw new IOException("Bad mixed-scale selector transform");
             await MacMulti.Mouse(5,start.X,start.Y);
             var samples=new List<string>();
@@ -105,7 +120,7 @@ public partial class SaveWindow
             await capture.WaitAsync(token);
             if (capturing || IsVisible || source!=null || pins.Count!=0 || Selector()!=null)
                 throw new IOException("Escape did not cancel cleanly");
-            Console.WriteLine($"MULTI F01-14 PASS 1x + 2x {side} 780x1680 hardware pointer retained during virtual WASD, HEX and RGB " +
+            Console.WriteLine($"MULTI F01-14 PASS 1x + 2x {side} 780x1680 RenderScaling={rendering} backing={pickerBacking} hardware pointer retained during virtual WASD, HEX and RGB " +
                 string.Join(" ",samples));
         }
         finally { pendingSelection?.Cancel(); window.Close(); }

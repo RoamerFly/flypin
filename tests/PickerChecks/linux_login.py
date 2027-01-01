@@ -34,6 +34,9 @@ def supervise(binary):
         print(result)
         if code:
             raise RuntimeError(result[-1200:])
+        if case=="pause-ui":
+            print("::notice title=F10-08 GNOME::PASS legacy, tray sync, both settings pages, cancel, apply, no grant or workbench")
+            return
         if case=="quick": return
         if case=="privacy":
             print(f"::notice title=F10-22 {backend}::PASS fallback only: disabled with visible hint, "
@@ -160,7 +163,12 @@ def seat(out):
             else:
                 time.sleep(.8)
             assert proc.poll() is None
-            if case=="privacy": privacy(home,out)
+            if case=="pause-ui":
+                assert backend=="wayland"
+                app=home/"原 目录"
+                sp.run([app/"FlyPin.Save","pause-ui"],cwd=app,env=dict(os.environ,XDG_CURRENT_DESKTOP="GNOME"),
+                       check=True,timeout=32)
+            elif case=="privacy": privacy(home,out)
             elif case=="quick":
                 from linux_quick import exercise_quick
                 exercise_quick(backend,home,out,wait)
@@ -180,13 +188,13 @@ if __name__=="__main__":
     backend=sys.argv[2]
     assert backend in ("x11","wayland")
     case=sys.argv[4] if sys.argv[1]=="--seat" else sys.argv[3] if len(sys.argv)>3 else "login"
-    assert case in ("login","privacy","quick")
+    assert case in ("login","privacy","quick","pause-ui")
     if sys.argv[1]=="--seat":
         seat(Path(sys.argv[3]))
     else:
         try: supervise(Path(sys.argv[1]).resolve(strict=True))
         except Exception as exc:
             detail=str(exc).replace("%","%25").replace("\n"," / ").replace("\r"," ")
-            code={"privacy":"F10-22","quick":"F03-20","login":"F10-20"}[case]
+            code={"pause-ui":"F10-08","privacy":"F10-22","quick":"F03-20","login":"F10-20"}[case]
             print(f"::error title={code} {backend}::{detail}")
             raise

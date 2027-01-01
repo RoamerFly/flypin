@@ -22,7 +22,7 @@ internal sealed class LinuxLogin : Application
             Path.GetDirectoryName(home)!=Env("RUNNER_TEMP") || !Path.GetFileName(home).StartsWith("flypin-weston-") ||
             Env("XDG_RUNTIME_DIR")!=home || Env("XDG_CONFIG_HOME")!=Path.Combine(home,"config") ||
             Env("XDG_DATA_HOME")!=Path.Combine(home,"data") || PortableLaunch.Managed ||
-            args is not ([] or ["enable" or "move" or "withdraw" or "empty" or "legacy" or "quick"])) return 2;
+            args is not ([] or ["enable" or "move" or "withdraw" or "empty" or "legacy" or "quick" or "pause-ui"])) return 2;
         string folder=Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         if (Path.GetDirectoryName(folder)!=home || Path.GetFileName(folder) is not ("原 目录" or "新 目录") ||
             Environment.ProcessPath!=Path.Combine(folder,"FlyPin.Save")) return 3;
@@ -49,7 +49,9 @@ internal sealed class LinuxLogin : Application
                 var host=new SaveWindow();
                 app.MainWindow=host;
                 using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(26));
-                if (app.Args is ["quick"])
+                if (app.Args is ["pause-ui"])
+                    await host.VerifyGnomePauseSettings(limit.Token);
+                else if (app.Args is ["quick"])
                     await host.VerifyLinuxQuick(app,limit.Token);
                 else if (app.Args is ["empty" or "legacy"])
                     await host.VerifyLinuxPrivacy(app.Args[0]=="legacy",limit.Token);
@@ -64,6 +66,56 @@ internal sealed class LinuxLogin : Application
 
 public partial class SaveWindow
 {
+    internal async Task VerifyGnomePauseSettings(CancellationToken token)
+    {
+        if (!DesktopCapture.UsesPortal || !HasWaylandWindow || tray!=null ||
+            Portable.Data!=Path.Combine(AppContext.BaseDirectory,"env","data") ||
+            Directory.EnumerateFileSystemEntries(Portable.Data).Any())
+            throw new IOException("Private Wayland profile required");
+        var xml=Path.Combine(Portable.Data,"settings.xml");
+        var file=Path.Combine(Portable.Data,"pause-fullscreen");
+        const string old="<Preferences><PauseFullscreen>true</PauseFullscreen></Preferences>";
+        File.WriteAllText(xml,old);
+        ConfigureWorkbench();
+        GlobalF1.IsVisible=false;
+        SetupWaylandShortcuts();
+        var menu=BuildClassicTrayMenu();
+        var pause=menu.Items.OfType<NativeMenuItem>().Single(i=>i.Header=="全屏时暂停快捷键");
+        for(int i=0;i<80 && !pause.IsEnabled;i++) await Task.Delay(40,token);
+        if (!CanPausePortal || !pause.IsChecked || !pause.IsEnabled || File.Exists(file))
+            throw new IOException("Missing extension or legacy pause preference");
+        static void Click(Button button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        foreach (var page in new[]{"系统","快捷键与动作"})
+        {
+            bool apply=page=="快捷键与动作";
+            var view=new ClassicPreferences();
+            new PreferenceEditor(this,view).Open(page);
+            var result=ShowSettingsDialog(view,this);
+            while (!view.IsVisible || view.ApplyButton.Bounds.Width<=0) await Task.Delay(40,token);
+            view.Activate();
+            await Task.Delay(220,token);
+            var toggle=view.Rows.GetVisualDescendants().OfType<ToggleButton>().Single(t=>
+                AutomationProperties.GetName(t)==(apply ? "全屏应用前台时暂停快捷键" : "全屏应用前台时暂停"));
+            if (IsVisible || !toggle.IsEffectivelyEnabled || toggle.IsChecked!=!apply || editTrayShortcut==null)
+                throw new IOException("Incorrect initial state "+page);
+            if (!apply)
+            {
+                editTrayShortcut(true);
+                if (toggle.IsChecked!=false || pause.IsChecked || File.ReadAllText(file)!="0")
+                    throw new IOException("Tray did not rebase settings");
+            }
+            toggle.IsChecked=true;
+            Click(toggle);
+            if (pause.IsChecked || File.ReadAllText(file)!="0") throw new IOException("Draft leaked");
+            Click(apply ? view.ApplyButton : view.DismissButton);
+            if (await result.WaitAsync(token)!=apply || pause.IsChecked!=apply || IsVisible ||
+                File.ReadAllText(file)!=(apply?"1":"0") || File.ReadAllText(xml)!=old || PortalKeysActive ||
+                File.Exists(Path.Combine(Portable.Data,PortalStartup)))
+                throw new IOException("Settings apply/cancel "+page);
+        }
+        Console.WriteLine("F10-08 GNOME legacy + tray sync, both settings pages, draft, cancel, apply, no grant or workbench");
+    }
+
     internal async Task VerifyLinuxLogin(string phase,CancellationToken token)
     {
         var entry=Path.Combine(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")!,
