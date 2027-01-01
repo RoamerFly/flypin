@@ -181,7 +181,8 @@ def check_screenshot():
     assert path.is_relative_to(Path.home())
     assert (result/"confirmed").is_file()
     saved,=(root/"top/env/data/auto-pins").glob("*.png")
-    bounds=(2520,230,2871,410)
+    seam=env.get("FLYPIN_GNOME_SEAM")=="1"
+    bounds=(1422,230,1773,410) if seam else (2520,230,2871,410)
     def load(file,full=True):
         with Image.open(file) as image:
             assert image.size==((2880,1000) if full else (351,180)),(file,image.size)
@@ -192,7 +193,7 @@ def check_screenshot():
         image.save(result/(name+"-crop.png"))
         diff=ImageChops.difference(ref,image).getbbox()
         assert not diff,(name,diff)
-    print("::notice title=GNOME F04-01 real screenshot::Shell selection confirmed, Screenshot Response 0, 63180 desktop, portal, persisted and shown RGB pixels exact")
+    print("::notice title=GNOME F04-01 real screenshot::"+str(bounds)+" Shell selection confirmed, Screenshot Response 0, 63180 desktop, portal, persisted and shown RGB pixels exact")
 
 
 with (nullcontext(env["HOME"]) if real else tempfile.TemporaryDirectory(dir=env["RUNNER_TEMP"])) as temp:
@@ -291,6 +292,9 @@ per-window=false
                         actual=tuple(map(int,(root/"rect").read_text().split()))[1:]
                         target=tuple(map(int,(root/"goal").read_text().split()))
                         print(f"::notice title=GNOME secondary::compositor={actual} selection target={target}")
+                        if real:
+                            requested=(1412 if env.get("FLYPIN_GNOME_SEAM")=="1" else 2510,220,371,200)
+                            assert target==requested
                         assert actual==(1,*target)
                         (root/"done").touch()
                     else: drive_nudge(child)

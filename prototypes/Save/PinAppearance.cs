@@ -234,10 +234,27 @@ internal sealed partial class PinWindow
 
     // Mutter maps and focuses an xdg_toplevel after Show returns. Wait for
     // that surface, but never move it back after a pointer or key gesture.
+    // Accept a seam only if every image pixel belongs to exactly one
+    // output. An enclosing desktop rectangle can contain unlit gaps.
+    private static bool CanPlaceSelection(IEnumerable<PixelRect> outputs,PixelRect bounds)
+    {
+        var parts=new List<PixelRect>();
+        long covered=0;
+        foreach (var screen in outputs)
+        {
+            var part=screen.Intersect(bounds);
+            if (part.Width<=0 || part.Height<=0) continue;
+            if (parts.Any(r=>r.Intersects(part))) return false;
+            parts.Add(part);
+            covered+=(long)part.Width*part.Height;
+        }
+        return covered>0 && covered==(long)bounds.Width*bounds.Height;
+    }
+
     private async Task PlaceGnomeSelection(PixelRect bounds)
     {
         if (DBusAddress.Session is not { } address || Screens.All.Any(s=>s.Scaling!=1) ||
-            Screens.All.Count(s=>s.Bounds.Contains(bounds))!=1) return;
+            !CanPlaceSelection(Screens.All.Select(s=>s.Bounds),bounds)) return;
         int margin=InsetPixels(1);
         try
         {

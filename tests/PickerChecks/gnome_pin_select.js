@@ -16,6 +16,8 @@ export default class Selection extends Extension {
             GLib.getenv('WAYLAND_DISPLAY')==='wayland-0') return;
         const parent=GLib.path_get_dirname(root);
         const real=GLib.getenv('FLYPIN_GNOME_REAL_SHOT')==='1';
+        const seam=real && GLib.getenv('FLYPIN_GNOME_SEAM')==='1';
+        const left=seam?1412:2510;
         if (real && (!GLib.path_get_basename(GLib.get_home_dir()).startsWith('flypin-real-pin-') ||
             GLib.path_get_dirname(GLib.get_home_dir())!==GLib.getenv('RUNNER_TEMP') ||
             GLib.getenv('DISPLAY') || ![null,'flypin-check'].includes(GLib.getenv('WAYLAND_DISPLAY')))) {
@@ -44,7 +46,7 @@ export default class Selection extends Extension {
                 pointer.notify_absolute_motion(GLib.get_monotonic_time(),300,450);
                 if (real) {
                     if (!this.landmarks) {
-                        this.landmarks=new St.Widget({x:2510,y:220,width:371,height:200,
+                        this.landmarks=new St.Widget({x:left,y:220,width:371,height:200,
                             style:'background-color: #316879;',reactive:false});
                         for (const [x,y,width,height,color] of [[23,37,162,45,'#ff4500'],[295,84,37,86,'#adff2f']])
                             this.landmarks.add_child(new St.Widget({x,y,width,height,reactive:false,
@@ -133,10 +135,10 @@ export default class Selection extends Extension {
                 if (++settled<6) return GLib.SOURCE_CONTINUE;
                 const key=(v,d)=>keyboard.notify_keyval(now,v,d?Clutter.KeyState.PRESSED:Clutter.KeyState.RELEASED);
                 switch (step++) {
-                    case 0: pointer.notify_absolute_motion(now,1400,350); break;
+                    case 0: pointer.notify_absolute_motion(now,seam?790:1400,350); break;
                     case 1: pointer.notify_button(now,1,Clutter.ButtonState.PRESSED); break;
-                    case 2: pointer.notify_absolute_motion(now,1490,400); break;
-                    case 3: pointer.notify_absolute_motion(now,1595,450); break;
+                    case 2: pointer.notify_absolute_motion(now,seam?880:1490,400); break;
+                    case 3: pointer.notify_absolute_motion(now,seam?985:1595,450); break;
                     case 4: pointer.notify_button(now,1,Clutter.ButtonState.RELEASED); break;
                     case 8: key(Clutter.KEY_Control_L,true); break;
                     case 9: key(Clutter.KEY_t,true); break;
@@ -148,7 +150,7 @@ export default class Selection extends Extension {
                 step++;
             }
             if (step>=11 && w.get_wm_class()==='org.flypin.pin' && w.is_above() && ++stable===9) {
-                GLib.file_set_contents(root+'/goal','2510 220 371 200');
+                GLib.file_set_contents(root+'/goal',left+' 220 371 200');
                 GLib.file_set_contents(root+'/rect',[stable,1,r.x,r.y,r.width,r.height].join(' '));
                 this.shot(root).catch(e=>console.error('flypin screenshot '+e));
             }

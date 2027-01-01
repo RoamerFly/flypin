@@ -133,7 +133,28 @@ export default class PinAbove extends Extension {
                             x+rect.width-10<=area.x+area.width && y+rect.height-10<=area.y+area.height;
                         const displays = Array.from({length: global.display.get_n_monitors()},
                             (_, i) => pin.get_work_area_for_monitor(i));
-                        if ((!absolute && !anchor) || displays.filter(fits).length === 1) {
+                        // A selected image may span adjacent work areas. Require
+                        // full coverage and reject overlap, work-area gaps and
+                        // scaled outputs. Preserve the existing grip policy.
+                        const covered = () => {
+                            if (displays.some((_, i) => global.display.get_monitor_scale(i) !== 1))
+                                return false;
+                            const parts = [];
+                            let area = 0;
+                            for (const a of displays) {
+                                const l = Math.max(x+10, a.x);
+                                const t = Math.max(y+10, a.y);
+                                const r = Math.min(x+rect.width-10, a.x+a.width);
+                                const b = Math.min(y+rect.height-10, a.y+a.height);
+                                if (l >= r || t >= b) continue;
+                                if (parts.some(p => p.l < r && p.r > l && p.t < b && p.b > t))
+                                    return false;
+                                parts.push({l,t,r,b});
+                                area += (r-l)*(b-t);
+                            }
+                            return area > 0 && area === (rect.width-20)*(rect.height-20);
+                        };
+                        if ((!absolute && !anchor) || (absolute ? covered() : displays.filter(fits).length === 1)) {
                             // These requests follow an explicit selection, grip or
                             // arrow gesture. An automatic placement is clamped at
                             // the glow, shifting the actual image away from the edge.
