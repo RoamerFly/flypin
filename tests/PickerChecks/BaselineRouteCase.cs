@@ -31,7 +31,9 @@ public partial class SaveWindow
         }
         bool relink=OperatingSystem.IsWindows() && routes is ["window-relink"];
         bool reader=routes is ["slot-reader"];
-        if (reader ? Path.GetFileName(Root)!="slot-reread" : !relink && routes.Except(all).Any())
+        bool guard=routes is ["window-guard"] && DesktopCapture.UsesPortal &&
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"));
+        if (reader ? Path.GetFileName(Root)!="slot-reread" : !relink && !guard && routes.Except(all).Any())
             throw new IOException("Invalid baseline route");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(28));
         var token=deadline.Token;
@@ -86,6 +88,50 @@ public partial class SaveWindow
         try
         {
             await Wait(()=>IsVisible && Bounds.Width>300,"workbench visible");
+            if (guard)
+            {
+                if (!HasWaylandWindow) throw new IOException("Expected native Wayland workbench");
+                // Imported window coordinates can fit a new screenshot exactly.
+                // Neither a dead native binding nor a former grant authorizes that crop.
+                int reads=0;
+                testCaptureSource=(_,_)=>{ reads++; throw new IOException("Unexpected screenshot"); };
+                var shared=new ReviewAnchor(new(frame),frame,location,"window");
+                var bound=shared with { Backend="win",NeedsWindow=true,
+                    SavedWindow=new(new(360,280),new(30,15),144) };
+                foreach (var (prior,hint) in new[] {
+                    (shared,"该记录来自窗口共享，请点“窗口复拍”重新选择窗口。"),
+                    (bound,"这条记录绑定了原窗口，重新打开后需重新定位复拍。")
+                })
+                {
+                    Portable.Data=Directory.CreateDirectory(Path.Combine(Root,prior.Backend,"env","data")).FullName;
+                    var color=prior==shared ? SKColors.Azure : SKColors.Olive;
+                    using var layer=Solid(size,color);
+                    var info=new XElement("ReviewInfo",prior.Xml(),new XElement("Captured",DateTime.Now),
+                        new XElement("Note",prior.Backend),new XElement("Marks"));
+                    await LegacyReview.SaveBaseline(new(info,EditorInkRenderer.Png(layer),size),null,token);
+                    var path=LegacyReview.BaselinePath;
+                    var original=File.ReadAllBytes(path);
+                    var stamp=File.GetLastWriteTimeUtc(path);
+                    await Click("打开上次基准");
+                    await Wait(()=>baselineStored && CurrentReviewAnchor()==prior &&
+                        workbenchNote?.Text==prior.Backend,"load window anchor "+prior.Backend);
+                    await pendingPreview.WaitAsync(token);
+                    workbenchNote!.Focus();
+                    await Wait(()=>workbenchNote.IsKeyboardFocusWithin,"focus before "+prior.Backend);
+                    await Click("复拍原位置");
+                    await Wait(()=>!savingBaseline && IsVisible && workbenchNote.IsKeyboardFocusWithin,
+                        "focus after "+prior.Backend);
+                    await baselineWrites.WaitAsync(token);
+                    Check(reads==0 && Picker()==null && Message.Text=="复拍失败。"+hint &&
+                        CurrentReviewAnchor()==prior && workbenchNote.Text==prior.Backend &&
+                        source?.GetPixel(0,0)==color && workbenchAfter==null && comparisonView==null &&
+                        File.GetLastWriteTimeUtc(path)==stamp && File.ReadAllBytes(path).SequenceEqual(original) &&
+                        Directory.EnumerateFiles(Portable.Data,"*.flypin",SearchOption.AllDirectories).Single()==path,
+                        $"F05-18 {prior.Backend} zero reads, original archive + focus preserved, prompt={Message.Text}");
+                    await Snap(this,"rejected-"+prior.Backend);
+                }
+                return;
+            }
             if (relink)
             {
                 await CheckBaselineWindow(Click,Picker,Wait,token);

@@ -25,6 +25,7 @@ groups_35 = {
     "shape-board": ("ink-shapes", "board,prefs"),
 }
 groups_36 = {
+    "retake-window-guard": ("baseline-route", "window-guard"),
     "retake-slot": ("baseline-route", "slot"),
     "retake-screen": ("baseline-route", "relocate"),
     "retake-limits": ("baseline-route", "blocked,window"),
@@ -327,6 +328,8 @@ for case in suites:
         print(f"::error title={display} {case}::{reason[:690].replace('%','%25')}")
         continue
     peak = next((item for item in report if "export_peak_bytes=" in item), "")
+    if case=="retake-window-guard":
+        peak=" / ".join(s for s in report if s.startswith("F05-18 "))
     if case.startswith("capture-pauses") or case in ("capture-retake","capture-quick","capture-quick-output"):
         peak = " / ".join(s for s in report if s.startswith(("F09-06 toggles", "F09-10 decoded", "decoded ", "F09-17 H264", "F09-17 cancel","F09-11 old take")))
     if case in ("translate-move","translate-cancel"):
