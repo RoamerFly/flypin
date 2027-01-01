@@ -16,7 +16,7 @@ env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   odd-camera:
-    if: contains(github.event.head_commit.message, '[odd-camera]')
+    if: contains(github.event.head_commit.message, '[odd-camera]') || contains(github.event.head_commit.message, '[odd-x11]')
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -34,7 +34,15 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           dotnet build prototypes/Recording/FlyPin.Recording.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false -p:FlyPinDiagnostics=true
-          python3 -B tests/PickerChecks/odd_camera_edge.py
+          if [[ "${{ contains(github.event.head_commit.message, '[odd-x11]') }}" == true ]]; then
+            if ! command -v xvfb-run || ! command -v xauth; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends xvfb xauth
+            fi
+            xvfb-run -a -s '-screen 0 800x600x24 -dpi 96 -noreset -nolisten tcp' python3 -B tests/PickerChecks/odd_camera_edge.py --x11-pattern
+          else
+            python3 -B tests/PickerChecks/odd_camera_edge.py
+          fi
       - if: always()
         uses: actions/upload-artifact@v6
         with:
@@ -3497,7 +3505,11 @@ jobs:
             camera="$PWD/artifacts/checks/bin/FlyPin.Save/release/env/recorder/FlyPin.Camera"
             test ! -e "$camera"
             xcrun clang -fobjc-arc -mmacosx-version-min=13.0 -DFLYPIN_CAMERA_FIXTURE -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreImage -framework CoreGraphics prototypes/Recording/mac_camera.m -o "$camera"
-            python3 -IBu tests/PickerChecks/camera_aspect.py
+            if [[ "${{ contains(github.event.head_commit.message, '[odd-mac]') }}" == true ]]; then
+              python3 -IBu tests/PickerChecks/odd_camera_edge.py
+            else
+              python3 -IBu tests/PickerChecks/camera_aspect.py
+            fi
             exit 0
           fi
           if [[ "${{ contains(github.event.head_commit.message, '[camera-open-mac]') }}" == true ]]; then

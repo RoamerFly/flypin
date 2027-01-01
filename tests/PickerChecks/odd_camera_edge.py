@@ -12,24 +12,36 @@ import time
 
 repo = Path(__file__).resolve().parents[2]
 win = sys.platform == "win32"
-assert __debug__ and (win or sys.platform == "linux")
+mac = sys.platform == "darwin"
+x11 = sys.argv[1:] == ["--x11-pattern"]
+assert __debug__ and (win or mac or sys.platform == "linux")
+if x11:
+    assert sys.platform == "linux" and "xvfb-run." in os.environ["XAUTHORITY"]
 if win:
     home = repo / "artifacts/verification/restore101/odd-camera-fixed-win"
     proof = home / "results"
 else:
     assert os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
-    home = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
-    proof = repo / "artifacts/parity/wayland-input/odd-camera"
-    shutil.copytree(repo / "artifacts/focus/bin/FlyPin.Recording/release", home / "env/recorder")
-    (home / "env/bin").mkdir()
-    shutil.copy2(shutil.which("ffmpeg"), home / "env/bin/ffmpeg")
+    if mac:
+        home = repo / "artifacts/checks/bin/FlyPin.Save/release"
+        proof = repo / "artifacts/parity" / os.environ["RID"] / "capture-retake"
+        assert b"FLYPIN_TEST_CAMERA_SHAPE" in (home/"env/recorder/FlyPin.Camera").read_bytes()
+    else:
+        home = Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
+        proof = repo / "artifacts/parity/wayland-input/odd-camera"
+        shutil.copytree(repo / "artifacts/focus/bin/FlyPin.Recording/release", home / "env/recorder")
+        (home / "env/bin").mkdir()
+        shutil.copy2(shutil.which("ffmpeg"), home / "env/bin/ffmpeg")
 proof.mkdir(parents=True, exist_ok=False)
 worker = home / "env/recorder" / ("FlyPin.Recording.exe" if win else "FlyPin.Recording")
 ff = home / "env/bin" / ("ffmpeg.exe" if win else "ffmpeg")
 env = dict(os.environ, FLYPIN_XVFB_TEST="1", FLYPIN_XVFB_CAMERA="1", FLYPIN_TEST_CAMERA_SHAPE="wide")
 for k in ("FLYPIN_TEST_SYNC_WINDOW", "CLOCK_CAMERA_DROP", "FLYPIN_CAMERA_DROP"):
     env.pop(k, None)
-if not win:
+if mac:
+    (proof/"frame-id").write_text("42")
+    env["FLYPIN_CHECK_INCREMENT"]="capture-retake"
+elif not win:
     env.update(HOME=str(home), TMPDIR=str(home), XDG_RUNTIME_DIR=str(home))
 
 
@@ -57,7 +69,10 @@ def verify(movie, count, width, height):
             p = ((i*h+y)*w+x)*3
             r, g, b = data[p:p+3]
             red = x >= width-78 and y >= height-44
-            assert (r > 180 and max(g,b) < 70 if red else g > 85 and max(r,b) < 70), (movie, i, x, y, r, g, b)
+            is_camera = r > 180 and max(g,b) < 70
+            assert is_camera == red, (movie, i, x, y, r, g, b)
+            if not red and not (mac or x11):
+                assert g > 85 and max(r,b) < 70, (movie, i, x, y, r, g, b)
 
 
 def record(width, height):
@@ -65,14 +80,19 @@ def record(width, height):
     session = home / name
     assert not session.exists()
     args = ["--windows-pattern"]
-    if not win:
+    portal = not (win or mac or x11)
+    if mac:
+        args = ["--mac","0","0","960","540","960","540"]
+    elif x11:
+        args = []
+    elif portal:
         path = Path(tempfile.mkdtemp(prefix="flypin-window-", dir=home)) / "v"
         server = socket.socket(socket.AF_UNIX)
         server.bind(str(path))
         server.listen()
         threading.Thread(target=feed, args=(server,width,height), daemon=True).start()
         args = ["--portal-window", str(path)]
-    cmd = [worker, session, "False", *args, "--pip", "0", "--camera", "fixture",
+    cmd = [worker, session, "False", *args, "--pip", "0", "--camera", "av:b25l" if mac else "fixture",
            "--region", "0", "0", str(width), str(height)]
     with ThreadPoolExecutor(1) as pool, (proof/(name+".log")).open("wb") as log, sp.Popen(
             cmd, cwd=home, env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE, stderr=log) as proc:
@@ -84,9 +104,9 @@ def record(width, height):
             return value
         try:
             expect("READY 0 0 0")
-            if not win:
+            if portal:
                 expect("CAMERA_READY", "start-camera")
-            expect("RECORDING", "start" if win else "commit")
+            expect("RECORDING", "commit" if portal else "start")
             time.sleep(1.1)
             n = int(expect("PAUSED 1 ", "pause").split()[2])
             expect("EXPORTED "+str(n), "export")
