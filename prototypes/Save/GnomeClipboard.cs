@@ -75,6 +75,10 @@ internal static class GnomeClipboard
             UseShellExecute = false,
             ArgumentList = { "--type", mime }
         };
+        // wl-clipboard 2.2.1 pipes stdin through cat. A desktop launcher
+        // may supply no PATH, or one containing the current directory. Only
+        // resolve the helper's tools in system directories, never change FlyPin's PATH.
+        info.Environment["PATH"] = "/usr/bin:/bin";
         using var owner = new Process { StartInfo = info };
         try
         {

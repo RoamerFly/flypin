@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -463,7 +464,10 @@ public partial class SaveWindow
                 // Do not give the test a better starting position than a real F8 pause.
                 var origin=host.Position;
                 var box=new PixelRect(origin,control.Size);
-                var grip=host.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus");
+                var status=host.GetVisualDescendants().OfType<TextBlock>().Single(t=>t.Name=="recordingStatus");
+                // MoveBy captures the transparent Border. The glyphs in its
+                // child TextBlock need not cover the center of the header.
+                var grip=status.GetVisualParent() as Border ?? throw new IOException("No native drag grip");
                 var start=grip.PointToScreen(new(grip.Bounds.Width/2,grip.Bounds.Height/2));
                 Check(home==origin && origin!=control.Position && MacPointer.MacBarWindowBox(host)==box &&
                     screen.Contains(box) && MacPointer.MacBarTarget(host,start) &&
@@ -479,11 +483,17 @@ public partial class SaveWindow
                 }
                 Trace($"edge {origin} grip {start}");
                 MacPointer.InkMouse(5,start,OwnsGrip);
-                await Until(()=>grip.IsPointerOver && MacPointer.InkCursor()==start,"hover drag grip");
+                await Until(()=>MacPointer.InkCursor()==start,"pointer at drag grip");
+                var hit=host.InputHitTest(host.PointToClient(start));
+                Trace($"drag target={hit?.GetType().Name} grip={grip.IsPointerOver} status={status.IsPointerOver} cursor={MacPointer.InkCursor()}");
+                if (hit!=grip && hit!=status) throw new IOException($"Unexpected grip hit {hit} at {start}");
+                IPointer? pointer=null;
+                void Down(object? sender,PointerPressedEventArgs e)=>pointer=e.Pointer;
+                grip.AddHandler(InputElement.PointerPressedEvent,Down,RoutingStrategies.Bubble,true);
                 MacPointer.InkMouse(1,start,OwnsGrip);
                 try
                 {
-                    await Task.Delay(70,token);
+                    await Until(()=>pointer?.Captured==grip,"native press captured by drag grip");
                     // Await each native move before using its new hit-test coordinates.
                     for (int i=1;i<=10;i++)
                     {
@@ -498,6 +508,7 @@ public partial class SaveWindow
                 }
                 finally
                 {
+                    grip.RemoveHandler(InputElement.PointerPressedEvent,Down);
                     if (MacPointer.InkCursor() is { } cursor && MacPointer.MacBarTarget(host,cursor))
                         MacPointer.InkMouse(2,cursor,()=> {
                             if (!MacPointer.MacBarTarget(host,cursor)) throw new IOException("Lost drag release target");

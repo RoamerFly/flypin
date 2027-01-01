@@ -403,9 +403,14 @@ def isolated(stack,outer,uid,archive,output,commit,sha,mode):
                 rgb=image.convert("RGB")
                 assert rgb.size==desktop.size==(320,160) and rgb.tobytes()==desktop.tobytes(),rgb.size
         assert editor.poll() is None and not os.path.lexists(encoder)
+        # The application still starts without any PATH fallback. The packaged
+        # wl-copy must handle its own stdin dependency without changing this.
+        assert client["PATH"]=="" and shutil.which("cat",path=client["PATH"]) is None
+        assert "exec cat:" not in (out/"flypin.log").read_text(errors="replace")
         assert "interface=org.freedesktop.portal.ScreenCast;" not in events()
         rollback.close()
-        return dict(command="--capture-copy",missingBeforeAndAfter=True,crop=crop,exactRgbPixels=51200,offers=offers,
+        return dict(command="--capture-copy",missingBeforeAndAfter=True,emptyClientPath=True,
+                    crop=crop,exactRgbPixels=51200,offers=offers,
                     sourceSha256=hashlib.sha256(desktop.tobytes()).hexdigest(),
                     clipboardSha256=hashlib.sha256(rgb.tobytes()).hexdigest(),
                     encoderBefore=original,encoderRestored=digest(encoder))
