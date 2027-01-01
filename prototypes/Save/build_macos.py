@@ -128,6 +128,12 @@ def metadata(version):
                     UTTypeIdentifier=webm_type, UTTypeDescription="WebM Video",
                     UTTypeConformsTo=["public.movie"],
                     UTTypeTagSpecification={"public.filename-extension": ["webm"], "public.mime-type": "video/webm"})])
+    # Finder delivers a file URL on a private service pasteboard. Open With
+    # continues to use the document declarations, independently of this action.
+    info["NSServices"] = [dict(
+        NSMenuItem={"default": "用 FlyPin 置顶图片"}, NSMessage="flypinPinImage",
+        NSPortName=info["CFBundleName"], NSRequiredContext=dict(NSApplicationIdentifier="com.apple.finder"),
+        NSSendFileTypes=list(info["CFBundleDocumentTypes"][0]["LSItemContentTypes"]))]
     for helper in ("Camera", "Microphone"):
         key = f"NS{helper}UsageDescription"
         info[key] = plistlib.loads((RECORDING / f"{helper}.plist").read_bytes())[key]

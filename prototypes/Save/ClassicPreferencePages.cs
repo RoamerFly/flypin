@@ -211,7 +211,7 @@ public partial class SaveWindow
                     Switch("启动时检查更新", draft.Updates, b => draft.Updates = b,
                         StartupOffersAvailable ? null : "当前启动方式不支持自动检查更新。", compactReason:true);
                     Switch(OperatingSystem.IsWindows() ? "在资源管理器右键菜单中显示 FlyPin" :
-                        OperatingSystem.IsLinux() ? "图片打开方式中显示「FlyPin · 置顶图片」" : "图片打开方式中显示 FlyPin",
+                        OperatingSystem.IsLinux() ? "图片打开方式中显示「FlyPin · 置顶图片」" : "接受 Finder 置顶图片服务（菜单由系统管理）",
                         draft.FileMenu, b => draft.FileMenu = b, unavailable["menu"]);
                     Group("全局快捷键");
                     ShortcutSwitches();

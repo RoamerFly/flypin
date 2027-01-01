@@ -15,14 +15,11 @@ namespace FlyPin.Desktop;
 internal static class FileManagerIntegration
 {
     private const string Conflict = "另一个 FlyPin 安装或自定义菜单已占用此入口，请在原安装中关闭。";
-    private const string MacNotice = "macOS 由 Finder 管理“打开方式”，可右键图片选择 FlyPin。";
 
     internal static (bool Enabled, string? Unavailable) Read()
     {
         try
         {
-            if (OperatingSystem.IsMacOS())
-                return MacDeclaresTypes() ? (true, MacNotice) : (false, "请使用支持图片打开方式的 FlyPin.app。");
             // This is an optional image-only pin command. A distribution's
             // general handler also opens videos and documents; leave it intact.
             bool registered = Registration(null);
@@ -76,7 +73,7 @@ internal static class FileManagerIntegration
 
     private static bool Registration(bool? enabled)
     {
-        if (OperatingSystem.IsMacOS()) throw new NotSupportedException(MacNotice);
+        if (OperatingSystem.IsMacOS()) return MacPinService.Registration(enabled);
         string exe = LoginStartup.Executable ?? throw new IOException("无法确定 FlyPin 程序路径。");
         if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             throw new IOException("请使用 FlyPin 应用设置文件管理器入口。");

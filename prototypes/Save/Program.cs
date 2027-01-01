@@ -268,6 +268,7 @@ internal class Program : Application
                     {
                         window.InstallTray();
                         window.EnablePinSession();
+                        if (OperatingSystem.IsMacOS()) MacPinService.Install(window);
                         if (importNotice != null) window.Report(importNotice);
                         if (privacyNotice != null) window.Report(privacyNotice);
                         if (PortableLaunch.FailureNotice() is { Length: > 0 } notice) window.ReportUpdateFailure(notice);
