@@ -5,7 +5,10 @@ static AVAudioPlayer *player;
 
 int ClockStart(const char *file) {
     NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:file]];
-    player = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:nil];
+    // Keep disk I/O outside the recorded interval on busy hosted machines.
+    NSData *wave = [NSData dataWithContentsOfURL:url];
+    if (!wave.length) return 0;
+    player = [[AVAudioPlayer alloc] initWithData:wave error:nil];
     return [player prepareToPlay] && [player play];
 }
 
