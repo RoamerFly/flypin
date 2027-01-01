@@ -89,6 +89,11 @@ internal static class ScreenshotPortal
             if (returned != path) throw new IOException("桌面截图服务返回了意外的请求标识。");
             reply = await pending.Task.WaitAsync(cancel);
         }
+        catch (DBusErrorReplyException ex) when (ex.ErrorName is
+            "org.freedesktop.portal.Error.NotAllowed" or "org.freedesktop.DBus.Error.AccessDenied")
+        {
+            throw new IOException("系统拒绝了截图请求，请检查桌面截图权限。",ex);
+        }
         catch (OperationCanceledException)
         {
             try { await connection.CallMethodAsync(Close(connection, path)).WaitAsync(TimeSpan.FromSeconds(2)); }

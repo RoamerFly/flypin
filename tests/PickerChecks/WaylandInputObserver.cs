@@ -82,6 +82,7 @@ internal sealed partial class RegionPicker
                 {
                     Log($"surface {host.ActualTransparencyLevel} {host.WindowState} {host.ClientSize}");
                     Log($"opacity {host.Opacity}");
+                    if (refresh && host.Opacity==1 && layerWarning!=null) Log("warning "+layerWarning);
                 }
             };
         var backend = host.PlatformImpl?.GetType().Assembly.GetName().Name;

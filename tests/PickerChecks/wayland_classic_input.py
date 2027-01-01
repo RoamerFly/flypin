@@ -35,7 +35,7 @@ THROUGH_SCENARIOS = ("through-click", "through-edge", "through-leave")
 RELEASE_SCENARIOS = ("release-fresh", "release-legacy", "release-candidate")
 NESTED_SCENARIOS = ("nested-pointer","nested-no-pointer","nested-away")
 REFRESH_SCENARIOS = ("refresh-source", "refresh-button", "refresh-denied", "refresh-size",
-                     "refresh-missing", "refresh-focus", "refresh-late")
+                     "refresh-missing", "refresh-focus", "refresh-late", "refresh-access")
 QUESTION_SCENARIOS = ("question-web","question-chat","question-copy","question-copy-gnome",
                       "question-copy-weston","question-copy-hold","question-overlap","question-fullscreen")
 GRANT_SCENARIOS = ("resident-keys","resident-fresh","resident-rebind","resident-conflict")
@@ -587,6 +587,9 @@ def exercise(name, out, host, win):
             offered.save(image_file)
         request = root+"/request/"+sender[1:].replace(".","_")+"/"+opts["handle_token"]
         status,values = 0,{"uri":V("s",image_file.as_uri())}
+        if name=="refresh-access" and len(requested)==2:
+            reply.return_dbus_error("org.freedesktop.portal.Error.NotAllowed","Screenshot denied by portal")
+            return
         if name=="refresh-late" and len(requested)==2:
             def close(connection,client,path,iface,command,_,ack):
                 if client!=sender or path!=request or command!="Close" or late!=["pending"]:
@@ -1041,6 +1044,8 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
                 print(f"F5 released, Esc while awaiting grant, {late}")
             wait(lambda:"opacity 1" in observed()[prior:],"picker restored after "+phase)
             settle(.5)
+            if phase=="refresh-access":
+                assert "warning 刷新失败，保留原画面。系统拒绝了截图请求，请检查桌面截图权限。" in observed()[prior:], observed()
             frozen = snap(phase+"-frozen")
             assert requested==([True] if phase=="cancel" else [True,True]), (phase,requested)
             assert not clicks, ("stray GTK mouse button",clicks)
