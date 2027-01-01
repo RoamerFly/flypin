@@ -48,7 +48,7 @@ RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel"
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel", *RESIDENT_SCENARIOS,
-             "alt-guides", "alt-export", "pin-geometry", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
+             "alt-guides", "alt-export", "pin-geometry", "pin-nudge-hint", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
@@ -124,8 +124,10 @@ def run_cases():
                 env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
             if name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_NESTED"] = "1"
-            if name=="pin-geometry":
+            if name in ("pin-geometry","pin-nudge-hint"):
                 env.update(FLYPIN_WAYLAND_OBSERVE="1",FLYPIN_WAYLAND_RELEASE="1")
+                if name=="pin-nudge-hint":
+                    env["FLYPIN_WAYLAND_PIN_HINT"]="1"
             if name in RELEASE_SCENARIOS:
                 env["FLYPIN_WAYLAND_RELEASE"] = "1"
             if name in REFRESH_SCENARIOS:
@@ -525,7 +527,7 @@ def exercise(name, out, host, win):
     reference = Image.new("RGB", SIZE, SOURCE)
     reference.paste("#17c778", (316,218,428,405))
     reference.paste("#f7cb4b", (825,305,988,484))
-    if name=="pin-geometry":
+    if name in ("pin-geometry","pin-nudge-hint"):
         reference.paste((236,48,95),(1212,362,1596,610))
         reference.paste((11,168,222),(1242,379,1284,447))
         reference.paste((224,209,20),(1458,513,1574,562))
@@ -1423,7 +1425,6 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
         def verify_file():
             with Image.open(pin.with_suffix(".png")) as stored:
                 assert stored.size==expected.size and stored.convert("RGB").tobytes()==expected.tobytes(),stored.size
-        verify_file()
         def position(label):
             xd("mousemove",x+9,y+60)
             settle(.4)
@@ -1433,6 +1434,32 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             rect=ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda n:255 if n==0 else 0).getbbox()
             assert rect,(label,"missing opaque surface",origin.is_active(),events)
             return rect,frame
+
+        if name=="pin-nudge-hint":
+            assert compositor_for(name)=="weston" and not os.getenv("XDG_CURRENT_DESKTOP")
+            rect,first=position("before-arrow")
+            hidden="pin state active=True visible=True save=False hint=False"
+            shown="pin state active=True visible=True save=False hint=True"
+            wait(lambda:hidden in picker_events()[before:],"active pin without hint")
+            start=len(picker_events())
+            key("Left")
+            wait(lambda:shown in picker_events()[start:],"visible pin TextBlock after Left",4)
+            during=snap("hint")
+            wait(lambda:hidden in picker_events()[start:],"pin hint dismissed",6)
+            settle(.25)
+            after=snap("dismissed")
+            lines=picker_events()
+            observed=[v for v in lines[start:] if v.startswith("pin ")]
+            assert observed==["pin key Left active=True",shown,hidden],observed
+            assert [v for v in lines[before:] if v.startswith("other-window ")]==opened
+            assert not origin.is_active() and requested==[True]
+            baseline=first.crop(rect)
+            changed=ImageChops.difference(baseline,during.crop(rect)).getbbox()
+            assert changed and changed[2]-changed[0]>50,("missing visible hint",changed)
+            assert not ImageChops.difference(baseline,after.crop(rect)).getbbox(),"pin did not restore"
+            return f"Weston Left, 无法微调，请拖动贴图 appeared and cleared at {changed}, active pin, no SaveWindow"
+
+        verify_file()
 
         def pull(px,py,dx,dy,label):
             xd("mousemove",x+px,y+py,"sleep",".25","mousedown",1)
@@ -1896,7 +1923,7 @@ background:#185fa3;color:white;border:0;border-radius:0;appearance:none}</style>
             (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
             print(f"::notice title=wayland {name}::MEASURED {detail}")
             return
-        if name=="pin-geometry":
+        if name in ("pin-geometry","pin-nudge-hint"):
             detail=pin_geometry()
             (out/"checks.txt").write_text(detail+chr(10),encoding="utf-8")
             print(f"::notice title=wayland {name}::MEASURED {detail}")

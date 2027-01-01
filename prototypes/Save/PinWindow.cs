@@ -39,6 +39,40 @@ internal sealed partial class PinWindow : Window
         });
     private readonly MenuItem keep = new() { Header = "重启后保留" };
     private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private Viewbox? nudgeHint;
+    private IDisposable? nudgeTimeout;
+
+    private void HideNudgeHint()
+    {
+        nudgeTimeout?.Dispose();
+        nudgeTimeout = null;
+        if (nudgeHint != null) nudgeHint.IsVisible = false;
+    }
+
+    private void ShowNudgeHint()
+    {
+        if (!IsActive || !IsVisible || locked || exiting || editingForSave || !IsHitTestVisible ||
+            Content is not Border { Child: Grid host }) return;
+        if (nudgeHint == null)
+        {
+            // Keep the notice outside the image, text card and annotation layers.
+            nudgeHint = new Viewbox {
+                IsHitTestVisible = false, Focusable = false, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Child = new Border {
+                    Background = Brush.Parse("#EB18232F"), CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(10,6),
+                    Child = new TextBlock { Name = "PinNudgeHint", Text = "无法微调，请拖动贴图",
+                        FontSize = 13, Foreground = Brushes.White, IsHitTestVisible = false }
+                }
+            };
+            host.Children.Add(nudgeHint);
+        }
+        nudgeHint.IsVisible = true;
+        nudgeTimeout?.Dispose();
+        nudgeTimeout = DispatcherTimer.RunOnce(HideNudgeHint, TimeSpan.FromMilliseconds(1800));
+    }
     private double zoom;
     private bool persisted;
     private bool exiting;
@@ -66,6 +100,7 @@ internal sealed partial class PinWindow : Window
         if (DesktopCapture.UsesPortal) UpdateWaylandPinTitle();
         Focusable = true;
         Activated += (_, _) => Focus();
+        Deactivated += (_, _) => HideNudgeHint();
         ShowInTaskbar = false;
         CanResize = false;
         Background = Brushes.Transparent;
@@ -294,6 +329,7 @@ internal sealed partial class PinWindow : Window
             }
         };
         Closed += (_, _) => {
+            HideNudgeHint();
             debounce.Stop();
             StopExitBar();
             if (editingForSave)

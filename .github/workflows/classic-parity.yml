@@ -456,7 +456,7 @@ jobs:
           path: artifacts/parity/
           retention-days: 7
   pin-geometry:
-    if: contains(github.event.head_commit.message, '[pin-geometry]')
+    if: contains(github.event.head_commit.message, '[pin-geometry]') || contains(github.event.head_commit.message, '[pin-nudge-hint]')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -477,7 +477,7 @@ jobs:
           dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           export FLYPIN_FOCUS_COMPOSITOR=weston
-          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" pin-geometry
+          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" ${{ contains(github.event.head_commit.message, '[pin-nudge-hint]') && 'pin-nudge-hint' || 'pin-geometry' }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:

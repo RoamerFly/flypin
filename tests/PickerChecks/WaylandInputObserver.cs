@@ -1,7 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace FlyPin.Desktop;
 
@@ -21,8 +24,31 @@ internal sealed partial class RegionPicker
                 ObserveRecording(window,picker);
             if (picker == null && ObserveRelease)
                 Log($"other-window {window.GetType().Name}");
+            if (window is PinWindow pin && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_PIN_HINT")=="1")
+                ObservePinHint(pin);
             picker?.ObserveWayland(window);
         }, RoutingStrategies.Direct | RoutingStrategies.Bubble);
+    }
+
+    private static void ObservePinHint(PinWindow pin)
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+            throw new IOException("Expected the private desktop application");
+        var timer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(35) };
+        string? last=null;
+        pin.Deactivated+=(_,_)=>Log("pin deactivated");
+        pin.Closed+=(_,_)=>{ timer.Stop(); Log("pin closed"); };
+        pin.AddHandler(InputElement.KeyDownEvent,(_,e)=>Log($"pin key {e.Key} active={pin.IsActive}"),
+            RoutingStrategies.Tunnel,true);
+        timer.Tick+=(_,_)=>{
+            bool hint=pin.GetVisualDescendants().OfType<TextBlock>().Any(t=>
+                t.Text=="无法微调，请拖动贴图" && t.IsEffectivelyVisible && t.Bounds.Width>0 && t.Bounds.Height>0);
+            bool save=desktop.Windows.OfType<SaveWindow>().Any(w=>w.IsVisible);
+            var state=$"pin state active={pin.IsActive} visible={pin.IsVisible} save={save} hint={hint}";
+            if (state!=last) Log(state);
+            last=state;
+        };
+        timer.Start();
     }
 
     private static bool ObserveRelease =>

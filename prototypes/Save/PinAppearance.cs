@@ -344,7 +344,8 @@ internal sealed partial class PinWindow
     private async Task NudgeGnome(Key key)
     {
         cancelPlacement=true;
-        if (DBusAddress.Session is not { } address || pinSteps.Count>=64) return;
+        if (DBusAddress.Session is not { } address) { ShowNudgeHint(); return; }
+        if (pinSteps.Count>=64) return;
         pinSteps.Enqueue(key);
         if (sendingSteps) return;
         sendingSteps=true;
@@ -354,12 +355,19 @@ internal sealed partial class PinWindow
             var limit=TimeSpan.FromMilliseconds(700);
             await bus.ConnectAsync().AsTask().WaitAsync(limit);
             while (IsActive && !locked && IsVisible && pinSteps.TryDequeue(out var step))
+            {
                 if (!await bus.CallMethodAsync(PinMoveMessage(bus,"Nudge",
                     step==Key.Left ? -1 : step==Key.Right ? 1 : 0,
                     step==Key.Up ? -1 : step==Key.Down ? 1 : 0),static (reply,_)=>reply.GetBodyReader().ReadBool())
-                    .WaitAsync(limit)) break;
+                    .WaitAsync(limit))
+                {
+                    ShowNudgeHint();
+                    break;
+                }
+                HideNudgeHint();
+            }
         }
-        catch (Exception) { /* Missing, disabled or older optional extension. */ }
+        catch (Exception) { ShowNudgeHint(); }
         finally { pinSteps.Clear(); sendingSteps=false; }
     }
 
@@ -367,6 +375,11 @@ internal sealed partial class PinWindow
     {
         long now = Environment.TickCount64;
         if (PinInput.IsGnomeWayland(this)) { _ = NudgeGnome(key); return; }
+        if (PlatformImpl?.GetType().Assembly.GetName().Name == "Avalonia.Wayland")
+        {
+            ShowNudgeHint();
+            return;
+        }
         bool x11 = OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal;
         // A queued move has not been sent to X11 yet, regardless of the
         // elapsed time (e.g. while the UI thread was busy).
@@ -421,6 +434,7 @@ internal sealed partial class PinWindow
     private void ToggleLock()
     {
         locked = !locked;
+        if (locked) HideNudgeHint();
         RefreshAppearance();
         SaveLayout();
         report(locked ? "贴图已锁定。再次选择“锁定”或按 L 解锁。" : "已解除贴图锁定。");
