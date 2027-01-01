@@ -189,24 +189,21 @@ public partial class SaveWindow
             Grid.SetRow(block,i/2);
             patch.Children.Add(block);
         }
-        // Place a one-device-pixel pattern 30–52 points from the seam.
+        // A native detail band crosses both halves of the secondary window.
         // Uniform swatches alone cannot expose a 2x -> 1x -> 2x round trip.
         Bitmap MakeDetail()
         {
             // One native backing image fixes the phase of all four samples
             // relative to the 390x440 test window, without Grid positioning.
             using var bitmap=new SKBitmap(780,880,SKColorType.Bgra8888,SKAlphaType.Premul);
-            using var canvas=new SKCanvas(bitmap);
-            using var paint=new SKPaint();
             SKColor[] colors=[SKColors.Red,SKColors.Blue,SKColors.Lime,SKColors.Gold];
-            for (int i=0;i<4;i++)
+            for (int y=0;y<880;y++) for (int x=0;x<780;x++)
             {
-                paint.Color=colors[i];
-                canvas.DrawRect(i%2*390,i/2*440,390,440,paint);
+                var color=y>=364 && y<434
+                    ? new SKColor((byte)(x*67%251),(byte)(y*103%251),(byte)((x+y)*29%251))
+                    : colors[y/440*2+x/390];
+                bitmap.SetPixel(x,y,color);
             }
-            int left=side.X<0 ? 676 : 60;
-            for (int y=396;y<420;y++) for (int x=left;x<left+44;x++)
-                bitmap.SetPixel(x,y,new SKColor((byte)(x*67%251),(byte)(y*103%251),(byte)((x+y)*29%251)));
             return new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888,Avalonia.Platform.AlphaFormat.Premul,
                 bitmap.GetPixels(),new PixelSize(780,880),new Vector(192,192),bitmap.RowBytes);
         }
@@ -289,11 +286,12 @@ public partial class SaveWindow
             pattern.Show();
             pattern.Activate();
             await MacMulti.Mouse(5,primary.Width/2,primary.Height/2);
-            await Task.Delay(500,token);
+            await Task.Delay(mixed ? 1000 : 500,token);
             var displays = DesktopCapture.Displays(Screens,out var cursor);
             if (displays.Areas[displays.Current]!=primary) throw new IOException($"Expected primary cursor, got {cursor}");
             using var reference = await CaptureFrame(side,false,token) ?? throw new IOException("No portrait capture");
             SKColor Swatch(int x,int y)=>reference.GetPixel((patchX+x)*sideScale,y*sideScale);
+            Console.WriteLine($"MULTI pattern window={pattern.Position}/{pattern.ClientSize} content={content.Bounds} backing={pattern.RenderScaling} values={Swatch(105,250)} {Swatch(258,250)} {Swatch(105,410)} {Swatch(258,410)}");
             if (reference.Width!=side.Width*sideScale || reference.Height!=side.Height*sideScale ||
                 new[] { Swatch(105,250),Swatch(258,250),Swatch(105,410),Swatch(258,410) }.Distinct().Count()!=4)
                 throw new IOException($"Expected four screen swatches on {side} got {reference.Width}x{reference.Height} at {pattern.Position}");
