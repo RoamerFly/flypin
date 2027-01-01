@@ -635,7 +635,7 @@ jobs:
             if ("${{ contains(github.event.head_commit.message, '[visible-bar]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --visible
             } elseif ("${{ contains(github.event.head_commit.message, '[interruption]') }}" -eq 'true') {
-              python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py quick-encoder quick-layout
+              python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py quick-combined
             } else {
               python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --after-full --encoder-exit
             }

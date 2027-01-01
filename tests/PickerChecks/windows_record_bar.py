@@ -70,7 +70,7 @@ def verify(ffmpeg, movie, width, height, interruption=None):
 
 def run(mode,interruption=None):
     quick=mode.startswith("quick-")
-    layout=mode in ("layout-stop","layout-resume","quick-layout")
+    layout=mode in ("layout-stop","layout-resume","quick-layout","quick-combined")
     case="F09-15" if interruption else "F09-09"
     full=mode.endswith("full")
     narrow=mode.endswith("narrow")
@@ -430,6 +430,9 @@ def run(mode,interruption=None):
             session,=output.glob(".FlyPin-*")
             fragment,=session.glob("pending-000000-*.part.mkv")
             require(fragment.stat().st_size>0 and not movie.exists(),"missing active quick session")
+            if mode=="quick-combined":
+                (run_dir/"exit.request").touch(exist_ok=False)
+                wait(lambda:(run_dir/"exit.accepted").exists(),"worker armed before mode switch",4)
             if layout:
                 from windows_record_layout import change
                 change(interruption.expanded)
@@ -442,11 +445,14 @@ def run(mode,interruption=None):
             hwnd,ok,exact,clip=wait(notice,"one recovery notice and sealed clip",25)
             require(row("notice")==["1","published=True"] and exact=="True" and not row("editing") and
                     not session.exists() and list(output.iterdir())==[movie],"quick publication or message mismatch")
-            if not layout:
+            if mode!="quick-layout":
                 receipt=(run_dir/"exit.result").read_text(encoding="utf-8")
                 require(re.fullmatch(r"exit=93 progress=[0-9]+",receipt) and (run_dir/"exit.accepted").exists(),receipt)
             interruption.session=session
             interruption.first_frames=int(re.fullmatch(r"clip-000000-([0-9]{10})[.]mkv",clip)[1])
+            if mode=="quick-combined":
+                require(row("limits")==["1",str(interruption.first_frames)],f"recorded limit mismatch {row('limits')}")
+                note(f"combined 1920x1080 worker {receipt} one durable limit={interruption.first_frames}")
             before=movie.stat().st_mtime_ns,hashlib.sha256(movie.read_bytes()).digest()
             tap(int(hwnd),position(ok))
             wait(lambda:row("complete")==["saved","f8=False"],"quick confirmation")

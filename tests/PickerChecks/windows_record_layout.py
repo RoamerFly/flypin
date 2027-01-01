@@ -197,7 +197,7 @@ def main():
     args=sys.argv[2:] if measuring else sys.argv[1:]
     encoder_exit=args[-1:]==["--encoder-exit"]
     modes=args[:-1] if encoder_exit else args
-    require(modes and set(modes)<={"full","stop","resume","quick-encoder","quick-layout"} and len(set(modes))==len(modes),
+    require(modes and set(modes)<={"full","stop","resume","quick-encoder","quick-layout","quick-combined"} and len(set(modes))==len(modes),
             "Choose full/stop/resume/quick-encoder/quick-layout")
     if measuring:
         worker(modes,encoder_exit)

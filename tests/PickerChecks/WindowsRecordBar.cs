@@ -18,7 +18,7 @@ public partial class SaveWindow
         string? mode=Env("FLYPIN_RECORD_BAR");
         if (!OperatingSystem.IsWindows() || mode is not ("standard" or "full" or "narrow" or
             "private-full" or "fallback-full" or "fallback-narrow" or
-            "layout-stop" or "layout-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout") ||
+            "layout-stop" or "layout-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout" or "quick-combined") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
@@ -45,13 +45,13 @@ public partial class SaveWindow
         bool trayRequested=false;
         FileSystemWatcher? boundary=null,limits=null;
         int trims=0,tagged=0,limit=0;
-        if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume")
+        if (mode is "layout-stop" or "layout-resume" or "quick-combined")
         {
             boundary=new FileSystemWatcher(Path.Combine(run,"app","env"),"*.layout.mkv")
                 { IncludeSubdirectories=true, NotifyFilter=NotifyFilters.FileName };
             boundary.Created+=(_,_)=>Interlocked.Increment(ref trims);
             boundary.EnableRaisingEvents=true;
-            limits=new FileSystemWatcher(Path.Combine(run,"app","env"),"*.part.mkv")
+            limits=new FileSystemWatcher(quick ? Path.GetDirectoryName(movie)! : Path.Combine(run,"app","env"),"*.part.mkv")
                 { IncludeSubdirectories=true, NotifyFilter=NotifyFilters.FileName };
             limits.Renamed+=(_,entry)=>{
                 string old=Path.GetFileName(entry.OldName)??"";
@@ -150,7 +150,7 @@ public partial class SaveWindow
                     }
                     else if (quick && window.Title=="快速 MP4")
                     {
-                        string expected=mode=="quick-layout" ? "屏幕布局已变化。" : "录制设备或编码器中断。";
+                        string expected=mode is "quick-layout" or "quick-combined" ? "屏幕布局已变化。" : "录制设备或编码器中断。";
                         bool exact=window.GetVisualDescendants().OfType<TextBlock>().Any(t=>t.IsEffectivelyVisible &&
                             t.Text==expected+"已保存仍可读取的画面和声音。");
                         var ok=window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b=>b.Content as string=="确定");
