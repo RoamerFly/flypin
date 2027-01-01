@@ -22,6 +22,23 @@ static int openFailure(void) {
     return code ? code : 2;
 }
 
+// Each helper serves one camera for one segment. End its pipe on a real
+// device/session loss so CameraInput can remove the inset without waiting
+// for a frame timeout or accepting frames from an automatic replacement.
+static void watchCamera(id device, id session) {
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    void (^lost)(NSNotification *) = ^(NSNotification *note) {
+#ifdef FLYPIN_CAMERA_FIXTURE
+        _exit(6);
+#else
+        _exit(openFailure());
+#endif
+    };
+    [center addObserverForName:AVCaptureDeviceWasDisconnectedNotification object:device queue:nil usingBlock:lost];
+    [center addObserverForName:AVCaptureSessionRuntimeErrorNotification object:session queue:nil usingBlock:lost];
+    [center addObserverForName:AVCaptureSessionWasInterruptedNotification object:session queue:nil usingBlock:lost];
+}
+
 #ifndef FLYPIN_CAMERA_FIXTURE
 static NSArray<AVCaptureDevice *> *cameras(void) {
     AVCaptureDeviceType external = AVCaptureDeviceTypeExternalUnknown;
@@ -98,6 +115,7 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
     AVCaptureDeviceInput *input=[AVCaptureDeviceInput deviceInputWithDevice:device error:NULL];
     self.session=[AVCaptureSession new];
     if (!input || ![self.session canAddInput:input]) _exit(openFailure());
+    watchCamera(device,self.session);
     [self.session addInput:input];
     if (self.corner<0 && [self.session canSetSessionPreset:AVCaptureSessionPreset640x480])
         self.session.sessionPreset=AVCaptureSessionPreset640x480;
@@ -186,6 +204,14 @@ int main(int argc,char **argv) {
         if ([mode isEqualToString:@"denied"]) return permissionCode(AVAuthorizationStatusDenied);
         if ([mode isEqualToString:@"restricted"]) return permissionCode(AVAuthorizationStatusRestricted);
         NSString *drop=NSProcessInfo.processInfo.environment[@"FLYPIN_TEST_DROP"];
+        BOOL notify=[env[@"FLYPIN_CAMERA_NOTIFICATION"] isEqualToString:@"1"];
+        NSObject *device=[NSObject new], *session=[NSObject new];
+        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        if (notify) {
+            watchCamera(device,session);
+            [center postNotificationName:AVCaptureDeviceWasDisconnectedNotification object:[NSObject new]];
+            [center postNotificationName:AVCaptureSessionWasInterruptedNotification object:[NSObject new]];
+        }
         NSString *shape=env[@"FLYPIN_TEST_CAMERA_SHAPE"];
         BOOL wide=[shape isEqualToString:@"wide"], tall=[shape isEqualToString:@"tall"];
         CGRect size=wide ? CGRectMake(0,0,640,360) : tall ? CGRectMake(0,0,360,640) : CGRectMake(0,0,640,480);
@@ -195,7 +221,10 @@ int main(int argc,char **argv) {
         __block unsigned i=0;
         dispatch_source_set_event_handler(timer,^{
             @autoreleasepool {
-                if (drop && [NSFileManager.defaultManager fileExistsAtPath:drop]) _exit(6);
+                if (drop && [NSFileManager.defaultManager fileExistsAtPath:drop]) {
+                    if (!notify) _exit(6);
+                    [center postNotificationName:AVCaptureDeviceWasDisconnectedNotification object:device];
+                }
                 CIColor *color=(wide || tall) ? [CIColor colorWithRed:1 green:0 blue:0 alpha:1] :
                     [CIColor colorWithRed:1 green:second ? 1 : 0 blue:(i++/4)%2 alpha:1];
                 [camera send:[[CIImage imageWithColor:color] imageByCroppingToRect:size]];

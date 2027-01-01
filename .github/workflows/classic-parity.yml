@@ -1228,8 +1228,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: F09-08 small ScreenCaptureKit crops with controlled camera
+      - name: F09-08 ScreenCaptureKit crops with controlled camera
         env:
+          FLYPIN_CAMERA_NOTIFICATION: ${{ contains(github.event.head_commit.message, '[camera-notification]') && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           here="$PWD/artifacts/checks/bin/FlyPin.Save/release"

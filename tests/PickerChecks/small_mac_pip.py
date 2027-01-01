@@ -47,7 +47,7 @@ int main(void) {
 """
 
 
-def decode(tool, movie, width, height, corner, count):
+def decode(tool, movie, width, height, corner, count, loss=False):
     # Ignore only chroma boundaries when sampling. The 2x2 minimum really
     # covers the entire crop. No background is visible in that one case.
     w, h = width + width % 2, height + height % 2
@@ -74,12 +74,18 @@ def decode(tool, movie, width, height, corner, count):
         r,g,b = pixel(x,y)
         # Camera one cycles red/magenta. The identically labelled second
         # camera cycles yellow/white, and would fail the green check.
-        assert r>205 and g<45, (movie.name,i,x,y,r,g,b)
-        samples.append(b)
+        if loss and r<35 and g>220 and b<35:
+            # Once the lost camera becomes transparent it must stay absent.
+            pass
+        else:
+            assert i==len(samples) and r>205 and g<45, (movie.name,i,x,y,r,g,b)
+            samples.append(b)
         if (width,height)!=(2,2):
             for px,py in ((width//2,height//2),(width-1-x,height-1-y)):
                 dr,dg,db = pixel(px,py)
                 peak = max(peak,dr,255-dg,db)
+    if loss:
+        assert 7<=len(samples)<=count-7, (movie.name,len(samples),count)
     assert min(samples)<45 and max(samples)>205 and peak<=14, (movie.name,samples,peak)
     return dict(file=movie.name,frames=count,encoded=[w,h],cameraProbe=[x,y],blue=samples,desktopPeak=peak)
 
@@ -108,6 +114,11 @@ def main():
             root/"prototypes/Recording/mac_camera.m","-o",camera],check=True,timeout=90)
     names = json.loads(sp.check_output([camera,"--list"],timeout=8))
     assert names=={"av:b25l":"测试相机","av:dHdv":"测试相机"},names
+    loss = os.getenv("FLYPIN_CAMERA_NOTIFICATION")=="1"
+    if loss:
+        sp.run([*compiler, "-fsyntax-only",root/"prototypes/Recording/mac_camera.m"],check=True,timeout=90)
+        signal = out/"signal"
+        os.environ["FLYPIN_TEST_DROP"]=str(signal)
     failures = []
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
         source = Path(tmp)/"pip-source"
@@ -117,7 +128,8 @@ def main():
             _,sw,sh,scale = helper.line(peer,"green",timeout=10)
             s = int(scale)
             assert s in (1,2)
-            for width,height,corner in [(60,44,0),(4,38,1),(63,47,2),(2,2,3)]:
+            cases = [(160,120,0)] if loss else [(60,44,0),(4,38,1),(63,47,2),(2,2,3)]
+            for width,height,corner in cases:
                 label = f"{width}x{height}-corner{corner}"
                 folder = out/label
                 log = out/(label+".log")
@@ -129,7 +141,17 @@ def main():
                     with helper.session(args,log) as worker:
                         helper.line(worker,"READY 0 0 0")
                         helper.line(worker,"RECORDING","start\n")
-                        time.sleep(1.6)
+                        if loss:
+                            time.sleep(1.3)
+                            signal.touch(exist_ok=False)
+                            start = time.monotonic()
+                            while "CAMERA_LOST" not in log.read_text() and time.monotonic()-start < 2:
+                                time.sleep(.02)
+                            latency = time.monotonic()-start
+                            assert latency<1 and "CAMERA_LOST" in log.read_text(),latency
+                            time.sleep(1.25)
+                        else:
+                            time.sleep(1.6)
                         count = int(helper.line(worker,"PAUSED 1","pause\n")[2])
                         assert count>=12,count
                         helper.line(worker,f"EXPORTED {count}","export\n")
@@ -137,12 +159,17 @@ def main():
                         worker.stdin.flush()
                         assert worker.wait(6)==0
                     events = log.read_text(errors="replace").splitlines()
-                    assert events.count("CAMERA_CONNECTED")==1 and "CAMERA_LOST" not in events,events
+                    assert events.count("CAMERA_CONNECTED")==1 and events.count("CAMERA_LOST")==int(loss),events
                     clip, = folder.glob("clip-*.mkv")
-                    proof = [decode(ffmpeg,m,width,height,corner,count) for m in (clip,folder/"output.mp4")]
+                    proof = [decode(ffmpeg,m,width,height,corner,count,loss) for m in (clip,folder/"output.mp4")]
+                    if loss:
+                        visible=[len(p["blue"]) for p in proof]
+                        assert visible[0]==visible[1],visible
+                        (out/"checks.txt").write_text(f"PASS {rid} selected device lost in {latency:.3f}s, "
+                            f"camera {visible[0]} frames then desktop only {count-visible[0]}, MKV and MP4")
                     (folder/"decoded.json").write_text(json.dumps(proof))
                     print(f"::notice title=Mac F09-08::{rid} {label} PASS {count} frames per clip and MP4, "
-                          f"SCK {sw}x{sh}@{s}, camera first to last, desktop peak {[p['desktopPeak'] for p in proof]}")
+                          f"SCK {sw}x{sh}@{s}, camera frames {[len(p['blue']) for p in proof]}, desktop peak {[p['desktopPeak'] for p in proof]}")
                 except Exception as exc:
                     failures.append(label)
                     print(f"::error title=Mac F09-08::{label} {exc!r}"[:650],flush=True)
