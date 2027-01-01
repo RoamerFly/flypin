@@ -29,10 +29,10 @@ static int fail(NSString *reason) {
     return 1;
 }
 
-// WindowServer can initially choose the native 780x1680 1x mode. Inspect
+// WindowServer can initially choose the native 1x mode. Inspect
 // the advertised logical and backing dimensions, and request the exact
 // HiDPI mode only for the temporary output, for this process's lifetime.
-static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main) {
+static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main, unsigned width, unsigned height) {
     if (sid==main || CGMainDisplayID()!=main || !CGDisplayIsActive(sid) ||
         CGDisplayIsInMirrorSet(sid)) return NO;
     NSDictionary *options=@{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes:@YES};
@@ -45,24 +45,25 @@ static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main) {
         size_t w=CGDisplayModeGetWidth(mode), h=CGDisplayModeGetHeight(mode);
         size_t px=CGDisplayModeGetPixelWidth(mode), py=CGDisplayModeGetPixelHeight(mode);
         [dimensions addObject:[NSString stringWithFormat:@"%zux%zu/%zux%zu",w,h,px,py]];
-        if (w==390 && h==840 && px==780 && py==1680) selected=mode;
+        if (w==width && h==height && px==2*width && py==2*height) selected=mode;
     }
     printf("::notice title=Portrait modes::initial=%s available=%s\n",
            NSStringFromRect(CGDisplayBounds(sid)).UTF8String,[dimensions componentsJoinedByString:@","].UTF8String);
     fflush(stdout);
     if (!selected) return NO;
     CGRect initial=CGDisplayBounds(sid);
-    if (initial.size.width!=390 || initial.size.height!=840) {
+    if (initial.size.width!=width || initial.size.height!=height) {
+#if defined(__arm64__)
+        CGError switched=CGDisplaySetDisplayMode(sid,selected,NULL);
+        printf("::notice title=Retina mode::desktop=%d temporary switch=%d\n",
+               CGDisplayModeIsUsableForDesktopGUI(selected),switched);
+        fflush(stdout);
+        if (switched!=kCGErrorSuccess) return NO;
+#else
         CGDisplayConfigRef config=NULL;
         CGError begin=CGBeginDisplayConfiguration(&config);
         CGError mode=begin==kCGErrorSuccess ? CGConfigureDisplayWithDisplayMode(config,sid,selected,NULL) : begin;
         CGError origin=mode;
-#if defined(__arm64__)
-        // Shrinking the left-hand display in place would leave a 390-point
-        // gap. Keep its right edge touching the unchanged primary display.
-        if (mode==kCGErrorSuccess && initial.origin.x<0 && CGRectGetMaxX(initial)==0)
-            origin=CGConfigureDisplayOrigin(config,sid,-390,0);
-#endif
         CGError commit=origin;
         if (origin==kCGErrorSuccess)
             commit=CGCompleteDisplayConfiguration(config,kCGConfigureForAppOnly);
@@ -71,6 +72,7 @@ static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main) {
                begin,mode,origin,commit);
         fflush(stdout);
         if (commit!=kCGErrorSuccess) return NO;
+#endif
     }
     for (int i=0;i<40;i++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
@@ -80,7 +82,7 @@ static BOOL useRetinaMode(CGDirectDisplayID sid, CGDirectDisplayID main) {
                 printf("::notice title=Portrait AppKit::scale=%g frame=%s Quartz=%s\n",screen.backingScaleFactor,
                        NSStringFromRect(screen.frame).UTF8String,NSStringFromRect(CGDisplayBounds(sid)).UTF8String);
                 fflush(stdout);
-                return screen.backingScaleFactor==2 && NSEqualSizes(screen.frame.size,NSMakeSize(390,840));
+                return screen.backingScaleFactor==2 && NSEqualSizes(screen.frame.size,NSMakeSize(width,height));
             }
         }
     }
@@ -92,6 +94,10 @@ int main(void) {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         BOOL multi=[env[@"MAC_CASES"] isEqual:@"native-multi"];
         BOOL retina=multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"nudge2x"];
+        unsigned width=390, height=840;
+#if defined(__arm64__)
+        if (retina) { width=800; height=600; }
+#endif
         if (![env[@"GITHUB_ACTIONS"] isEqual:@"true"] ||
             ![env[@"RUNNER_ENVIRONMENT"] isEqual:@"github-hosted"] ||
             (!multi && ![env[@"MAC_CASES"] isEqual:@"capture-mac-bar-narrow"]) ||
@@ -116,13 +122,16 @@ int main(void) {
             d.vendorID=0x4650;
             d.productID=340;
             d.serialNum=340;
-            d.maxPixelsWide=retina ? 780 : 390;
-            d.maxPixelsHigh=retina ? 1680 : 840;
+            d.maxPixelsWide=retina ? 2*width : width;
+            d.maxPixelsHigh=retina ? 2*height : height;
             d.sizeInMillimeters=CGSizeMake(102,220);
+#if defined(__arm64__)
+            if (retina) d.sizeInMillimeters=CGSizeMake(25.4*2*width/220,25.4*2*height/220);
+#endif
             FPDisplay * __attribute__((objc_precise_lifetime)) screen=[(FPDisplay *)[display alloc] initWithDescriptor:d];
             FPSettings *s=[settings new];
             s.hiDPI=retina ? 1 : 0;
-            s.modes=@[[(FPMode *)[mode alloc] initWithWidth:390 height:840 refreshRate:60.0]];
+            s.modes=@[[(FPMode *)[mode alloc] initWithWidth:width height:height refreshRate:60.0]];
             if (!screen || ![screen applySettings:s]) return fail(@"WindowServer rejected portrait display");
             CGDirectDisplayID sid=screen.displayID;
             for(int i=0;i<50;i++) {
@@ -131,7 +140,23 @@ int main(void) {
             }
             uint32_t count=0;
             if (CGGetActiveDisplayList(0,NULL,&count)!=kCGErrorSuccess) return fail(@"Cannot enumerate active monitors");
-            if (retina && (count!=2 || !useRetinaMode(sid,main))) return fail(@"No native portrait 390x840 @2x mode");
+            if (multi && [env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"edgekey"]) {
+                if (sid==main || count!=2 || CGMainDisplayID()!=main || CGDisplayIsInMirrorSet(sid))
+                    return fail(@"No isolated side screen");
+                if (CGDisplayBounds(sid).origin.x>=0) {
+                    CGDisplayConfigRef config=NULL;
+                    if (CGBeginDisplayConfiguration(&config)!=kCGErrorSuccess) return fail(@"Display transaction unavailable");
+                    if (CGConfigureDisplayOrigin(config,sid,-390,0)!=kCGErrorSuccess) {
+                        CGCancelDisplayConfiguration(config);
+                        return fail(@"Negative origin unavailable");
+                    }
+                    if (CGCompleteDisplayConfiguration(config,kCGConfigureForAppOnly)!=kCGErrorSuccess)
+                        return fail(@"Negative origin rejected");
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.0]];
+                }
+                if (CGDisplayBounds(sid).origin.x!=-390) return fail(@"Secondary screen did not move to -390");
+            }
+            if (retina && (count!=2 || !useRetinaMode(sid,main,width,height))) return fail(@"No native 2x mode");
             printf("::notice title=Display ids::before=%u after=%u now=%s added=%u CG=%u AppKit=%lu\n",
                    main,CGMainDisplayID(),NSStringFromRect(CGDisplayBounds(main)).UTF8String,
                    sid,count,(unsigned long)NSScreen.screens.count);
@@ -149,8 +174,8 @@ int main(void) {
                !CGRectEqualToRect(rect,CGDisplayBounds(sid)) || primary.size.width<640 ||
                !CGPointEqualToPoint(primary.origin,CGPointZero) ||
                !CGDisplayIsActive(sid) || CGDisplayIsInMirrorSet(sid) || CGRectIntersectsRect(primary,rect) ||
-               rect.size.width!=390 || rect.size.height!=840 || count!=2)
-                return fail(@"No separate 390x840 display");
+               rect.size.width!=width || rect.size.height!=height || count!=2)
+                return fail(@"No separate requested display");
             if (retina) {
                 CGDisplayModeRef secondary=CGDisplayCopyDisplayMode(sid);
                 CGDisplayModeRef first=CGDisplayCopyDisplayMode(main);
@@ -161,7 +186,7 @@ int main(void) {
                 CGDisplayModeRelease(first);
                 printf("::notice title=Mac backing pixels::primary=%zux%zu portrait=%zux%zu\n",pw,ph,w,h);
                 fflush(stdout);
-                if (w!=780 || h!=1680 || pw!=primary.size.width || ph!=primary.size.height)
+                if (w!=2*width || h!=2*height || pw!=primary.size.width || ph!=primary.size.height)
                     return fail(@"Expected 1x primary and 2x portrait backing pixels");
             }
             NSTask *child=[NSTask new];

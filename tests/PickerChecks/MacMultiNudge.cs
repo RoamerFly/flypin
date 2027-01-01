@@ -28,7 +28,10 @@ public partial class SaveWindow
     internal async Task VerifyMacNudge(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
     {
         var displays = DesktopCapture.Displays(Screens,false).Areas;
-        var side = displays.Single(a=>a.Width==390 && a.Height==840);
+        var side = displays.Single(a=>a.Position!=default);
+        var logical=RuntimeInformation.ProcessArchitecture==Architecture.Arm64 ? new PixelSize(800,600) : new PixelSize(390,840);
+        var pixels=new PixelSize(2*logical.Width,2*logical.Height);
+        if (side.Size!=logical) throw new IOException("Unexpected virtual display "+side);
         var main = displays.Single(a=>a.Position==default);
         string layout = string.Join(" ",Screens.All.Select(s=>$"{s.Bounds}@{s.Scaling}"));
         Console.WriteLine($"MULTI screen layout {layout}");
@@ -72,7 +75,7 @@ public partial class SaveWindow
                 throw new IOException($"Wrong screen cursor={cursor} scale={window.RenderScaling}");
             using var reference=await CaptureFrame(side,false,token) ?? throw new IOException("Missing retina reference");
             Console.WriteLine($"MULTI reference={reference.Width}x{reference.Height} pattern={window.Position} cursor={cursor}");
-            if (reference.Width!=780 || reference.Height!=1680) throw new IOException("Capture lost native pixels");
+            if (reference.Width!=pixels.Width || reference.Height!=pixels.Height) throw new IOException("Capture lost native pixels");
             var capture=Capture(cancel:token);
             Window? Selector()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="选择截图区域");
             await Wait(()=>Selector() is { IsActive:true,ClientSize.Width:>300 } || capture.IsCompleted,"picker timeout");
@@ -83,7 +86,7 @@ public partial class SaveWindow
             double pickerBacking=MacPointer.RetinaBacking(host);
             double rendering=host.RenderScaling;
             Console.WriteLine($"MULTI picker {p.MultiState} origin={host.PointToScreen(default)} scale={host.RenderScaling} backing={pickerBacking}");
-            if (p.MultiState.Area!=side || p.MultiState.Pixels!=new PixelSize(780,1680) || p.MultiState.Combined ||
+            if (p.MultiState.Area!=side || p.MultiState.Pixels!=pixels || p.MultiState.Combined ||
                 host.PointToScreen(default)!=side.Position || host.RenderScaling!=2 || pickerBacking!=2)
                 throw new IOException("Bad mixed-scale selector transform");
             await MacMulti.Mouse(5,start.X,start.Y);
@@ -120,7 +123,7 @@ public partial class SaveWindow
             await capture.WaitAsync(token);
             if (capturing || IsVisible || source!=null || pins.Count!=0 || Selector()!=null)
                 throw new IOException("Escape did not cancel cleanly");
-            Console.WriteLine($"MULTI F01-14 PASS 1x + 2x {side} 780x1680 RenderScaling={rendering} backing={pickerBacking} hardware pointer retained during virtual WASD, HEX and RGB " +
+            Console.WriteLine($"MULTI F01-14 PASS 1x + 2x {side} pixels={pixels} RenderScaling={rendering} backing={pickerBacking} hardware pointer retained during virtual WASD, HEX and RGB " +
                 string.Join(" ",samples));
         }
         finally { pendingSelection?.Cancel(); window.Close(); }

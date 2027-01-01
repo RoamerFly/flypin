@@ -53,7 +53,9 @@ public partial class SaveWindow
             await MacMulti.Mouse(5,300,300);
             await Task.Delay(500,token);
             if (Frame(page)!=work) throw new IOException($"Document {Frame(page)} wanted {work}");
-            foreach (var (x,y) in new[]{(80,0),(80,work.Height-240),(0,220),(work.Width-232,220)})
+            bool key=Environment.GetEnvironmentVariable("FLYPIN_MAC_MULTI_ROUTE")=="edgekey";
+            if (key && area.X!=-390) throw new IOException("Expected negative display");
+            foreach (var (x,y) in key ? new[]{(0,220)} : new[]{(80,0),(80,work.Height-240),(0,220),(work.Width-232,220)})
             {
                 page.Activate();
                 var box=new PixelRect(work.X+x,work.Y+y,232,240);
@@ -102,14 +104,16 @@ public partial class SaveWindow
                 Check();
                 var done=bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="done");
                 if (!done.IsEffectivelyEnabled) throw new IOException("Cannot complete after recall");
-                done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (key) await MacMulti.Key(bar,14); // E
+                else done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 using var image=await task.WaitAsync(token) ?? throw new IOException("No output");
                 if (image.Width!=232 || image.Height!=304) throw new IOException("Bad dimensions");
                 Compare(image,0,first,0,240);
                 Compare(image,240,shifted,176,64);
                 Console.WriteLine($"MULTI F06-04 {box} recalled, 70528 pixels");
             }
-            Console.WriteLine($"MULTI F06-04 PASS work={work}, 4 edges, 282112 live pixels");
+            if (key) Console.WriteLine($"MULTI F06-04 KEY PASS work={work}, physical E after recall");
+            else Console.WriteLine($"MULTI F06-04 PASS work={work}, 4 edges, 282112 live pixels");
         }
         finally { page.Close(); }
     }
