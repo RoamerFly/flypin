@@ -111,7 +111,12 @@ public partial class SaveWindow
         var samples=new Dictionary<string,List<string>>();
         var bars=new HashSet<PixelRect>();
         var timeline=new List<BarSnapshot>();
-        var watch=Stopwatch.StartNew();
+        [DllImport("libSystem.B.dylib")]
+        static extern ulong mach_absolute_time();
+        [DllImport("libSystem.B.dylib")]
+        static extern int mach_timebase_info(out ulong ratio);
+        if (mach_timebase_info(out ulong ratio)!=0) throw new IOException("No timebase");
+        long Now()=>(long)(mach_absolute_time()*(double)(uint)ratio/(ratio>>32)/1e6);
         int segment=-1;
         var stops=new long[2];
         var layerTimer=new Avalonia.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(40) };
@@ -119,9 +124,9 @@ public partial class SaveWindow
         {
             if (!full || segment<0) return;
             var surfaces=new List<BarSurface>();
-            long begin=watch.ElapsedMilliseconds;
+            long begin=Now();
             bool found=MacPointer.MacBarCoverage(page,screen,out _,surfaces)=="found";
-            timeline.Add(new(segment,begin,watch.ElapsedMilliseconds,found,MacPointer.InkCursor(),surfaces));
+            timeline.Add(new(segment,begin,Now(),found,MacPointer.InkCursor(),surfaces));
         }
         layerTimer.Tick+=(_,_)=>Snapshot();
         var baseline=new HashSet<PixelRect>();
@@ -358,7 +363,7 @@ public partial class SaveWindow
                 {
                     if (bar!.IsVisible || recordingPause==null || !OwnsSource()) throw new IOException("F8 route changed");
                     Trace("F8 "+pass);
-                    if (full) { Snapshot(); stops[pass]=watch.ElapsedMilliseconds; }
+                    if (full) { Snapshot(); stops[pass]=Now(); }
                     MacPointer.MacBarF8(page);
                     await Until(()=>recordingPause==null && bar.IsVisible,"F8 restore");
                     if (full) { layerTimer.Stop(); Snapshot(); segment=-1; }
@@ -608,6 +613,15 @@ public partial class SaveWindow
             foreach (var s in timeline)
                 lines.Add($"sample {s.Segment} {s.Begin}..{s.End} source={s.Found} cursor={s.Cursor} "+string.Join(" / ",s.Layers));
             var abnormal=new List<string>();
+            var trace=Path.Combine(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE")!,"artifacts","checks","bar-native.txt");
+            var raw=File.ReadAllLines(trace).Select(x=>x.Split(' ')).ToArray();
+            lines.AddRange(raw.Select(x=>"raw "+string.Join(" ",x)));
+            bool aligned=raw.Length==total && !reversed && raw.Select((x,i)=>x[0]==deltas[i].Segment.ToString() &&
+                int.Parse(x[1])==deltas[i].Number && long.Parse(x[2])>0).All(v=>v);
+            Console.WriteLine($"::notice title=Mac F09-09 native::samples={raw.Length}/{total} aligned={aligned} "+
+                $"corner={raw.Sum(x=>int.Parse(x[3]))} outside={raw.Sum(x=>int.Parse(x[4]))} "+
+                string.Join("/",raw.Where(x=>x[4]!="0").Take(2).Select(x=>string.Join(" ",x))));
+            int index=0;
             foreach (var d in deltas)
             {
                 // The decoded MP4 has no shared host clock. Align each
@@ -615,6 +629,8 @@ public partial class SaveWindow
                 // sample history for checking adjacent frames and latency.
                 var end=stops[d.Segment];
                 var estimate=end-((d.Segment==0 ? pre : post)-d.Number)*1000L/12;
+                if (aligned) estimate=long.Parse(raw[index][2]);
+                index++;
                 var group=timeline.Where(s=>s.Segment==d.Segment && s.Found).ToArray();
                 var near=group.OrderBy(s=>Math.Abs((s.Begin+s.End)/2-estimate)).FirstOrDefault();
                 string line=$"{d.Segment}:{d.Number} n={d.Count} box={d.Box} peak={d.Peak} rgb={d.Rgb} ~ms={estimate} f8={end}";
@@ -632,7 +648,7 @@ public partial class SaveWindow
             File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"frame-layers.txt"),lines);
             Console.WriteLine("::notice title=Mac F09-09 outside per frame::blue then green >12 counts "+
                 string.Join(" / ",deltas.GroupBy(d=>d.Segment).Select(g=>string.Join(',',g.Select(d=>d.Count))))+
-                $" layers={timeline.Count} absent={timeline.Count(s=>!s.Found)}. F8 alignment approximate.");
+                $" layers={timeline.Count} absent={timeline.Count(s=>!s.Found)}. SCStream display time aligned={aligned}.");
             if (abnormal.Count>0)
                 Console.WriteLine("::notice title=Mac F09-09 outside samples::"+
                     string.Join(" / ",abnormal.Take(2).Append(abnormal.Last()).Distinct().Select(x=>x[..Math.Min(x.Length,265)])));

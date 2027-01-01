@@ -56,6 +56,17 @@ def stage():
                 raise RuntimeError("Unexpected ScreenCaptureKit audio boundary")
             source = source.replace(output, "probeCut(block, bytes/2, self.stopping);\n    " + output)
             probe = ["-include", str(Path(__file__).with_name("mac_pause_probe.h"))]
+        if os.getenv("MAC_CASES") == "capture-mac-bar-full":
+            log = root / "artifacts/checks/bar-native.txt"
+            if log.exists() or log.is_symlink():
+                raise RuntimeError("Stale bar trace")
+            mark = "self.latest = frame;"
+            tick = "if (!audio) {\n                    sendBytes(image.bytes, image.length);"
+            if source.count(mark)!=1 or source.count(tick)!=1:
+                raise RuntimeError("Unexpected native capture tick")
+            source = source.replace(mark, "barDisplay=[metadata.firstObject[SCStreamFrameInfoDisplayTime] unsignedLongLongValue]; " + mark)
+            source = source.replace(tick, tick + " barSample(image.bytes,width,height,pw/w);")
+            probe = ["-include", str(Path(__file__).with_name("mac_bar_probe.h")), f'-DBAR_LOG="{log}"']
         source_ci.write_text(source, encoding="utf-8")
         sp.run([*compiler, *probe, "-framework", "Cocoa", "-framework", "CoreMedia", "-framework", "CoreGraphics",
                 "-framework", "CoreVideo", "-framework", "ScreenCaptureKit", source_ci, "-o", capture],
