@@ -898,8 +898,11 @@ public partial class SaveWindow : Window
                         using var screenFrame = new SKBitmap();
                         if (!firstFrame.ExtractSubset(screenFrame, SKRectI.Create(sourcePixels.X,sourcePixels.Y,
                             sourcePixels.Width,sourcePixels.Height))) throw new IOException("无法读取选区所在屏幕。");
-                        await CaptureMediaSelection(media, screenFrame, monitor, local, monitor, displays,
-                            new RegionSpace(monitor,sourcePixels.Size,displays,ReviewAnchor.CurrentBackend), selection.Token,currentRecording);
+                        PixelRect nativeBox=default;
+                        using var native=OperatingSystem.IsMacOS()
+                            ? MacPointer.NativeSelection(firstFrame,area,displays,mediaBox,out _,out nativeBox) : null;
+                        await CaptureMediaSelection(media, native ?? screenFrame, monitor, native==null ? local : nativeBox, monitor, displays,
+                            new RegionSpace(monitor,native==null ? sourcePixels.Size : monitor.Size,displays,ReviewAnchor.CurrentBackend), selection.Token,currentRecording);
                     }
                     else await CaptureMediaSelection(media, firstFrame, area, mediaBox, display, displays, space, selection.Token,currentRecording);
                     if (!closed && !selection.IsCancellationRequested) completed?.Invoke(media);
@@ -915,7 +918,14 @@ public partial class SaveWindow : Window
                     {
                         if (plan != null && space != null && space.Local(space.Entry(r)) == null)
                             throw new IOException("选区包含屏幕之间的空隙，请重新定位。");
-                        await UseSelection(selectedFrame, area, r, horizontal, record, cast, space: space,
+                        PixelRect nativeArea=default,nativeBox=default;
+                        using var native=OperatingSystem.IsMacOS() && combined && layers?.Selected==null &&
+                            shape==null && annotations.Length==0 && horizontal==null && !record
+                            ? MacPointer.NativeSelection(selectedFrame,area,displays,r,out nativeArea,out nativeBox) : null;
+                        if (native!=null)
+                            space=new RegionSpace(nativeArea,nativeArea.Size,displays,ReviewAnchor.CurrentBackend);
+                        await UseSelection(native ?? selectedFrame, native==null ? area : nativeArea,
+                            native==null ? r : nativeBox, horizontal, record, cast, space: space,
                             shape: shape, request: request, copyOnly: copyOnly || selectedAction == RegionAction.Copy,
                             nested: layers?.Selected != null, quick: quick || selectedAction == RegionAction.QuickSave,
                             directAction: selectedAction, marks: annotations, deliver: result => delivery = result,

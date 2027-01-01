@@ -16,10 +16,13 @@ internal static partial class MacPointer
     internal static bool IndependentSpaces =>
         SeparateSpaces(objc_getClass("NSScreen"),sel_registerName("screensHaveSeparateSpaces"))!=0;
 
-    // One frozen bitmap requires a common backing ratio. Independent
-    // Spaces are covered by additional windows over this same bitmap.
-    internal static PixelSize? CombinedFrame(PixelRect[] displays)
+    // Use the finest backing raster as the common coordinate space. Pixels
+    // from lower-density screens occupy exact 2x2 blocks, without blending.
+    internal static PixelSize? CombinedFrame(PixelRect[] displays) => CombinedFrame(displays,out _);
+
+    internal static PixelSize? CombinedFrame(PixelRect[] displays,out PixelRect[] expanded)
     {
+        expanded=[];
         if (!OperatingSystem.IsMacOS() || displays.Length < 2 || !Dispatcher.UIThread.CheckAccess()) return null;
         try
         {
@@ -30,6 +33,7 @@ internal static partial class MacPointer
             if (CGGetActiveDisplayList((uint)ids.Length, ids, out var count) != 0 || count != displays.Length) return null;
             int scale = 0;
             var seen = new List<PixelRect>();
+            var standard = new List<PixelRect>();
             foreach (var id in ids.Take((int)count))
             {
                 var b = CGDisplayBounds(id);
@@ -44,19 +48,49 @@ internal static partial class MacPointer
                 {
                     int width = checked((int)CGDisplayModeGetPixelWidth(mode));
                     int height = checked((int)CGDisplayModeGetPixelHeight(mode));
-                    if (scale == 0) scale = width / rect.Width;
-                    if (scale is not (1 or 2) || width != rect.Width * scale || height != rect.Height * scale)
+                    int ratio = width / rect.Width;
+                    if (ratio is not (1 or 2) || width != rect.Width * ratio || height != rect.Height * ratio)
                         return null;
+                    if (ratio==1) standard.Add(rect);
+                    scale=Math.Max(scale,ratio);
                 }
                 finally { CFRelease(mode); }
             }
             var area = DesktopCapture.Combined(displays);
             var frame = new PixelSize(checked(area.Width * scale),checked(area.Height * scale));
             DesktopCapture.CheckImageSize(frame.Width,frame.Height);
+            if (scale==2) expanded=standard.OrderBy(r=>r.X).ThenBy(r=>r.Y).ToArray();
             return frame;
         }
         catch (Exception e) when (e is IOException or OverflowException or ArgumentException or
             DllNotFoundException or EntryPointNotFoundException) { return null; }
+    }
+
+    // Deliver a rectangle wholly on a 1x output at its native resolution.
+    // Cross-display and annotated selections retain the common raster.
+    internal static SKBitmap? NativeSelection(SKBitmap source,PixelRect desktop,PixelRect[] displays,
+        PixelRect selection,out PixelRect screen,out PixelRect local)
+    {
+        screen=default;
+        local=default;
+        var size=new PixelSize(source.Width,source.Height);
+        if (size.Width!=2*desktop.Width || size.Height!=2*desktop.Height) return null;
+        if (CombinedFrame(displays,out var expanded)!=size)
+            throw new IOException("屏幕布局或缩放已变化，请重新截图。");
+        foreach (var display in expanded)
+        {
+            var box=DisplayPixels(desktop,size,display);
+            if (box.Intersect(selection)!=selection) continue;
+            screen=display;
+            int x=selection.X-box.X,y=selection.Y-box.Y;
+            local=new PixelRect(x/2,y/2,(x%2+selection.Width+1)/2,(y%2+selection.Height+1)/2);
+            using var tile=new SKBitmap();
+            if (!source.ExtractSubset(tile,SKRectI.Create(box.X,box.Y,box.Width,box.Height)))
+                throw new IOException("无法读取选区所在屏幕。");
+            return tile.Resize(new SKImageInfo(display.Width,display.Height,tile.ColorType,tile.AlphaType),
+                new SKSamplingOptions(SKFilterMode.Nearest)) ?? throw new IOException("无法恢复屏幕原始尺寸。");
+        }
+        return null;
     }
 
     // The same transform drives the bitmap copy, monitor-local toolbar,
@@ -75,7 +109,7 @@ internal static partial class DesktopCapture
             return await MacDisplay(region,false,token);
 
         const string changed = "屏幕布局或缩放已变化，请切回单屏重新截图。";
-        var size = MacPointer.CombinedFrame(displays) ?? throw new IOException(changed);
+        var size = MacPointer.CombinedFrame(displays,out var expanded) ?? throw new IOException(changed);
         var output = new SKBitmap(size.Width,size.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
         try
         {
@@ -88,12 +122,20 @@ internal static partial class DesktopCapture
                 // each original, then place it at an integer pixel offset.
                 using var image = await MacDisplay(display,false,token);
                 var dest = MacPointer.DisplayPixels(region,size,display);
-                if (image == null || image.Width != dest.Width || image.Height != dest.Height)
+                int factor=expanded.Contains(display) ? 2 : 1;
+                if (image==null || image.Width*factor!=dest.Width || image.Height*factor!=dest.Height)
                     throw new IOException(changed);
-                canvas.DrawBitmap(image,dest.X,dest.Y);
+                if (factor==1) canvas.DrawBitmap(image,dest.X,dest.Y);
+                else
+                {
+                    using var tile=SKImage.FromBitmap(image);
+                    canvas.DrawImage(tile,SKRect.Create(dest.X,dest.Y,dest.Width,dest.Height),
+                        new SKSamplingOptions(SKFilterMode.Nearest));
+                }
             }
             token.ThrowIfCancellationRequested();
-            if (MacPointer.CombinedFrame(displays) != size) throw new IOException(changed);
+            if (MacPointer.CombinedFrame(displays,out var current)!=size || !current.SequenceEqual(expanded))
+                throw new IOException(changed);
             return output;
         }
         catch { output.Dispose(); throw; }

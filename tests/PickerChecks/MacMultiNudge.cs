@@ -37,7 +37,11 @@ public partial class SaveWindow
         Console.WriteLine($"MULTI screen layout {layout}");
         // Avalonia Screen.Scaling describes desktop coordinates in points
         // on macOS. Check the actual window backing when it has been mapped.
-        if (displays.Length!=2 || main.Intersects(side) || MacPointer.CombinedFrame(displays)!=null ||
+        var desktop=DesktopCapture.Combined(displays);
+        var frame=new PixelSize(2*desktop.Width,2*desktop.Height);
+        var origin=MacPointer.DisplayPixels(desktop,frame,side).Position;
+        if (displays.Length!=2 || main.Intersects(side) || MacPointer.CombinedFrame(displays,out var low)!=frame ||
+            low.Length!=1 || low[0]!=main ||
             !Screens.All.Any(s=>s.Bounds==side) || !Screens.All.Any(s=>s.Bounds==main))
             throw new IOException("Expected a mixed 1x and 2x desktop");
         // An opaque image with different neighbours on both axes. The
@@ -86,8 +90,9 @@ public partial class SaveWindow
             double pickerBacking=MacPointer.RetinaBacking(host);
             double rendering=host.RenderScaling;
             Console.WriteLine($"MULTI picker {p.MultiState} origin={host.PointToScreen(default)} scale={host.RenderScaling} backing={pickerBacking}");
-            if (p.MultiState.Area!=side || p.MultiState.Pixels!=pixels || p.MultiState.Combined ||
-                host.PointToScreen(default)!=side.Position || host.RenderScaling!=2 || pickerBacking!=2)
+            if (p.MultiState.Area!=desktop || p.MultiState.Pixels!=frame || !p.MultiState.Combined ||
+                host.PointToScreen(default)!=desktop.Position ||
+                !app.Windows.Any(w=>w.IsVisible && w.Title=="跨屏取景" && MacPointer.RetinaBacking(w)==2))
                 throw new IOException("Bad mixed-scale selector transform");
             await MacMulti.Mouse(5,start.X,start.Y);
             var samples=new List<string>();
@@ -99,6 +104,8 @@ public partial class SaveWindow
                 var hex=$"#{expected.Red:X2}{expected.Green:X2}{expected.Blue:X2}";
                 var rgb=$"rgb({expected.Red}, {expected.Green}, {expected.Blue})";
                 MacPointer.Displays(out var pointer);
+                x+=origin.X;
+                y+=origin.Y;
                 if (s.Point!=new PixelPoint(x,y) || s.Hex!=hex || s.Rgb!=rgb || s.Local!=local ||
                     pointer!=actualPointer || p.MultiState.Selection!=null ||
                     local && (Math.Abs(s.Position.X*2-x-.5)>.001 || Math.Abs(s.Position.Y*2-y-.5)>.001))

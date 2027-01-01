@@ -9,6 +9,7 @@ namespace FlyPin.Desktop;
 internal sealed partial class RegionPicker
 {
     private Point? virtualFrom;
+    private PixelRect[] expandedOutputs=[];
     private PixelRect? physicalBounds;
 
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
@@ -61,8 +62,11 @@ internal sealed partial class RegionPicker
             OperatingSystem.IsMacOS() && physical.Value.Size != selectionSize;
         var size = local ? selectionSize : physical!.Value.Size;
         var point = SamplePoint(area, size);
-        var next = NudgePoint(point,size,key,!local && combinedDisplay && size==selectionSize &&
-            !OperatingSystem.IsMacOS() ? monitorAreas : null);
+        var monitors=combinedDisplay && size==selectionSize ? monitorAreas : null;
+        var next=NudgePoint(point,size,key,monitors);
+        if (expandedOutputs.Any(screen=>DesktopCapture.HasPixel(screen,point) &&
+            DesktopCapture.HasPixel(screen,next) && point.X/2==next.X/2 && point.Y/2==next.Y/2))
+            next=NudgePoint(next,size,key,monitors);
         if (combinedDisplay && !local && next==point) return;
         bool warped = !local && MovePointer(physical!.Value.Position + next);
         if (!warped) virtualFrom ??= cursor;

@@ -749,6 +749,9 @@ internal sealed partial class RegionPicker : Decorator
             guideWarning = unavailable, mouseSettings = mouse, toolbar = buttons, toolbarOnRelease = showToolbar,
             physicalBounds = desktop, origin = desktop?.Position ?? default, primary = primary, layerKeyLabel = layers?.Label, selectionToken = revoked,
             combinedDisplay = combined, mediaPrompt = mediaPrompt, relocation = relocation };
+        if (combined && OperatingSystem.IsMacOS() &&
+            MacPointer.CombinedFrame(MacPointer.ActiveDisplays(),out var standard)==picker.selectionSize)
+            picker.expandedOutputs=standard.Select(m=>MacPointer.DisplayPixels(display,picker.selectionSize,m)).ToArray();
         if (combined)
             picker.monitorAreas = OperatingSystem.IsMacOS()
                 ? MacPointer.ActiveDisplays().Select(m => MacPointer.DisplayPixels(display,picker.selectionSize,m)).ToArray()
