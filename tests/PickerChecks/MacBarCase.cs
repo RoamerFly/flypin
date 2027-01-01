@@ -82,6 +82,9 @@ public partial class SaveWindow
         var size=new PixelSize(screen.Width*scale,screen.Height*scale);
         bool scope=Env("FLYPIN_MAC_BAR_SCOPE")=="1";
         bool stages=Env("FLYPIN_MAC_BAR_STAGES")=="1";
+        bool nativeSpace=Env("FLYPIN_MAC_BAR_NATIVE_FULLSCREEN")=="1";
+        if (nativeSpace && (!scope || !full || stages))
+            throw new IOException("Native fullscreen requires the full-display controller probe");
         if (stages && (!full || scope || scale!=1 || screen.Position!=default))
             throw new IOException("Stage comparison requires one unscaled full screen");
         var control=new PixelRect(screen.Width/2-223,screen.Height/2-96,446,192);
@@ -99,6 +102,16 @@ public partial class SaveWindow
         var page=new Window { Title="FlyPin Mac recording source",WindowDecorations=WindowDecorations.None,
             WindowStartupLocation=WindowStartupLocation.Manual,Position=area.Position,
             Width=area.Width,Height=area.Height,CanResize=false,Background=Brushes.Blue };
+        if (nativeSpace)
+        {
+            // Start as a normal, visibly smaller document. A screen-sized
+            // borderless overlay alone must not satisfy the fullscreen test.
+            page.WindowDecorations=WindowDecorations.Full;
+            page.CanResize=true;
+            page.Position=new PixelPoint(work.X+90,work.Y+90);
+            page.Width=work.Width-180;
+            page.Height=work.Height-180;
+        }
         Window? bar=null;
         string? inkOpened=null;
         int positives=0;
@@ -117,6 +130,15 @@ public partial class SaveWindow
             .FirstOrDefault(t=>t.Name=="recordingStatus")?.Text?.Replace(" ","") ?? "";
         bool OwnsSource()=>page.IsVisible && page.PointToScreen(default)==area.Position &&
             PixelSize.FromSize(page.ClientSize,1)==area.Size && MacPointer.MacPauseOwns(page,area,portrait);
+        bool InSpace()=>MacPointer.MacBarNativeSpace(page) && MacPointer.MacBarNormalSource(page) &&
+            page.PointToScreen(default)==screen.Position && PixelSize.FromSize(page.ClientSize,1)==screen.Size;
+        void SpaceState(string stage)
+        {
+            if (!nativeSpace) return;
+            Console.WriteLine($"::notice title=Mac F09-09 Space::{stage} native={InSpace()} "+
+                $"state={page.WindowState} active={page.IsActive} frame={MacPointer.MacBarWindowBox(page)} "+
+                $"client={page.PointToScreen(default)}/{page.ClientSize} {MacPointer.MacBarSpaceState(page)}");
+        }
         string InkState()
         {
             if (!full || inkOpened==null) return "";
@@ -146,6 +168,7 @@ public partial class SaveWindow
             var surfaces=new List<BarSurface>();
             long begin=Now();
             bool found=MacPointer.MacBarCoverage(page,screen,out _,surfaces)=="found";
+            if (nativeSpace) found &= InSpace();
             timeline.Add(new(segment,begin,Now(),found,MacPointer.InkCursor(),surfaces));
             if (scope && controlNumber>0)
                 presence.Add((segment,Now(),MacPointer.MacBarOnScreen(controlNumber)));
@@ -171,7 +194,25 @@ public partial class SaveWindow
         page.Show();
         try
         {
-            if (full || wholeSide) MacPointer.MacBarBackdrop(page,screen,true);
+            if (nativeSpace)
+            {
+                page.Activate();
+                await InkUndoCase.Until(()=>page.IsActive && page.ClientSize.Width>0 &&
+                    page.ClientSize.Width<screen.Width && !MacPointer.MacBarNativeSpace(page),"normal source",token);
+                SpaceState("before");
+                var center=new PixelPoint(screen.Width/2,screen.Height/2);
+                MacPointer.InkMouse(5,center,()=>{
+                    if (!page.IsActive || MacPointer.ScrollWindowAt(center)!=MacPointer.MacBarIdentity(page))
+                        throw new IOException("Source does not own the native pointer");
+                });
+                page.WindowState=WindowState.FullScreen;
+                for (int i=0;i<120 && (!InSpace() || !page.IsActive);i++) await Task.Delay(50,token);
+                await Task.Delay(950,token);
+                SpaceState("entered");
+                Check(InSpace() && page.IsActive && MacPointer.MacBarWindowBox(page)==screen,
+                    "F09-09 native AppKit fullscreen style, active Space and display-sized client");
+            }
+            else if (full || wholeSide) MacPointer.MacBarBackdrop(page,screen,true);
             else page.Position=area.Position;
             await Task.Delay(450,token);
             Trace("source");
@@ -187,7 +228,7 @@ public partial class SaveWindow
                 if (c.Blue<240 || c.Red>15 || c.Green>15)
                     throw new IOException($"Mac recording source edge not covered at {x},{y} {c}");
             }
-            if (full || wholeSide) MacPointer.MacBarBackdrop(page,screen,false);
+            if (!nativeSpace && (full || wholeSide)) MacPointer.MacBarBackdrop(page,screen,false);
             // RecordingToolbar expects a full-size preview. Only the owned
             // window is captured for the ordinary rectangle.
             using var frame=full || wholeSide ? preview : new SkiaSharp.SKBitmap(size.Width,size.Height);
@@ -433,7 +474,7 @@ public partial class SaveWindow
                     if (scope)
                     {
                         // No raised cover over the bar in this probe. Leave menu and Dock untouched.
-                        MacPointer.MacBarBackdrop(page,screen,false);
+                        if (!nativeSpace) MacPointer.MacBarBackdrop(page,screen,false);
                         page.Activate();
                         if (controlNumber<=0) controlNumber=MacPointer.MacBarIdentity(bar!);
                         if (controlNumber<=0 || !MacPointer.MacBarNormalSource(page))
@@ -444,9 +485,11 @@ public partial class SaveWindow
                     else page.Activate(); // The test's own source is the only allowed key target.
                 }
                 await Until(()=>State().StartsWith("录制中") &&
+                    (!nativeSpace || InSpace()) &&
                     (scope ? MacPointer.MacPauseOwns(page,control) : OwnsSource()) &&
                     (compact ? !bar!.IsVisible && recordingPause!=null && page.IsActive : ButtonFor(quickLoss?"停止并保存":"暂停")!=null),
                     "recording "+pass);
+                SpaceState("recording "+pass);
                 if (full || wholeSide)
                 {
                     var elapsed=Stopwatch.StartNew();
@@ -460,14 +503,14 @@ public partial class SaveWindow
                 else await Task.Delay(1150,token);
                 if (compact)
                 {
-                    if (bar!.IsVisible || recordingPause==null ||
+                    if (bar!.IsVisible || recordingPause==null || nativeSpace && !InSpace() ||
                         !(scope ? MacPointer.MacPauseOwns(page,control) : OwnsSource())) throw new IOException("F8 route changed");
                     Trace("F8 "+pass);
                     if (full) { Snapshot(); stops[pass]=Now(); }
                     MacPointer.MacBarF8(page);
                     await Until(()=>recordingPause==null && bar.IsVisible,"F8 restore");
                     if (full) { layerTimer.Stop(); Snapshot(); segment=-1; }
-                    if (full) MacPointer.MacBarBackdrop(page,screen,false);
+                    if (full && !nativeSpace) MacPointer.MacBarBackdrop(page,screen,false);
                 }
                 else
                 {
@@ -560,6 +603,7 @@ public partial class SaveWindow
                     if (bar!.Position!=control.Position) bar.Position=control.Position;
                     await Until(()=>bar.IsActive && MacPointer.MacBarWindowBox(bar)==control,"centered paused controller");
                     await Task.Delay(240,token);
+                    SpaceState("paused "+pass);
                     Geometry("继续");
                     controlNumber=MacPointer.MacBarIdentity(bar!);
                     if (!MacPointer.MacBarOnScreen(controlNumber) || !MacPointer.MacBarNormalSource(page))
@@ -621,7 +665,7 @@ public partial class SaveWindow
             // still held, retaining only the positions of errors above 12.
             var masks=new List<byte[]>();
             int split=0;
-            if (stages)
+            if (stages || nativeSpace)
             {
                 var session=Directory.GetDirectories(Portable.Workspace("temp"),".FlyPin-*").Single();
                 var clips=Directory.GetFiles(session,"clip-*.mkv").Order(StringComparer.Ordinal).ToArray();
@@ -649,7 +693,8 @@ public partial class SaveWindow
                 {
                     if (positives!=2 || !bars.SetEquals([control]))
                         throw new IOException("Both positive controls required");
-                    await DescribeMacBarError(movie,pixels,scale,bars,[],timeline,stops,token,presence);
+                    await DescribeMacBarError(movie,pixels,scale,bars,[],timeline,stops,token,presence,
+                        nativeSpace ? masks : null);
                     return;
                 }
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
@@ -759,7 +804,7 @@ public partial class SaveWindow
 
     private static async Task DescribeMacBarError(string movie,PixelRect pixels,int scale,
         HashSet<PixelRect> bars,HashSet<PixelRect> system,List<BarSnapshot> timeline,long[] stops,CancellationToken token,
-        List<(int Segment,long Time,bool Visible)>? presence=null)
+        List<(int Segment,long Time,bool Visible)>? presence=null,List<byte[]>? strictClips=null)
     {
         using var decoder=Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"env","bin","ffmpeg")){
             UseShellExecute=false,RedirectStandardOutput=true,
@@ -849,7 +894,7 @@ public partial class SaveWindow
                 if (pairs.Length!=total || total<10 || pairs.Any(row=>row.Length!=10))
                     throw new IOException($"Incomplete native scope samples {pairs.Length}/{total}");
                 int rawPeak=pairs.Max(row=>int.Parse(row[8])),rawHalo=pairs.Max(row=>int.Parse(row[9]));
-                int observed=0,shown=0;
+                int observed=0,shown=0,inSpace=0;
                 var log=new List<string>();
                 for (int i=0;i<total;i++)
                 {
@@ -860,7 +905,10 @@ public partial class SaveWindow
                         throw new IOException("Raw/decoded segment alignment failed");
                     var nearest=presence.Where(s=>s.Segment==delta.Segment).OrderBy(s=>Math.Abs(s.Time-t)).FirstOrDefault();
                     if (Math.Abs(nearest.Time-t)<=125) { observed++; if (nearest.Visible) shown++; }
-                    log.Add($"{i} {string.Join(' ',row)} nearest={nearest.Time} visible={nearest.Visible}");
+                    var source=timeline.Where(s=>s.Segment==delta.Segment).MinBy(s=>Math.Abs(s.End-t));
+                    bool full=source is { Found:true } && Math.Abs(source.End-t)<=125;
+                    if (full) inSpace++;
+                    log.Add($"{i} {string.Join(' ',row)} nearest={nearest.Time} visible={nearest.Visible} source={full}");
                 }
                 File.WriteAllLines(Path.Combine(Path.GetDirectoryName(movie)!,"controller-frames.txt"),log);
                 string summary=$"F09-09 scoped frames={pre}+{post} ROI={roi} raw={rawPeak}/{rawHalo} mp4={barPeak}/{haloPeak} "+
@@ -868,6 +916,17 @@ public partial class SaveWindow
                 Console.WriteLine("::notice title=Mac F09-09 scope::"+summary);
                 Check(!reversed && pre>=5 && post>=5 && rawPeak<=12 && rawHalo<=12 && barPeak<=12 && haloPeak<=12 &&
                     observed==total && shown==0,summary);
+                if (strictClips!=null)
+                {
+                    long corner=pairs.Sum(row=>long.Parse(row[3]));
+                    long outsideRaw=pairs.Sum(row=>long.Parse(row[4]));
+                    long ffv1=strictClips.Sum(mask=>mask.LongCount(b=>b!=0));
+                    string result=$"native Space={inSpace}/{total} SCK={corner}+{outsideRaw} FFV1={ffv1} MP4={bad} "+
+                        $"threshold=12 controlVisible={shown}";
+                    Console.WriteLine("::notice title=Mac F09-09 strict fullscreen::"+result);
+                    Check(inSpace==total && strictClips.Count==total && corner==0 && outsideRaw==0 && ffv1==0 && bad==0,
+                        "F09-09 "+result);
+                }
                 return;
             }
             bool clean=bars.Count>0 && barPeak<=12 && !reversed && pre>=5 && post>=5 &&
@@ -1028,6 +1087,19 @@ internal static partial class MacPointer
 
     [DllImport(CG,EntryPoint="CGEventGetFlags")] private static extern ulong BarEventFlags(nint evt);
     internal static nint MacBarIdentity(Window host)=>Send(NativeWindow(host),sel_registerName("windowNumber"));
+    internal static bool MacBarNativeSpace(Window page)
+    {
+        var window=NativeWindow(page);
+        // NSWindowStyleMaskFullScreen, plus the Space actually on screen.
+        return window!=0 && (Send(window,sel_registerName("styleMask")) & (1<<14))!=0 &&
+            InkFlag(window,sel_registerName("isOnActiveSpace"))!=0;
+    }
+    internal static string MacBarSpaceState(Window page)
+    {
+        var window=NativeWindow(page);
+        return $"style={Send(window,sel_registerName("styleMask"))} level={Send(window,sel_registerName("level"))} "+
+            $"onActiveSpace={InkFlag(window,sel_registerName("isOnActiveSpace"))} cursor={InkCursor()}";
+    }
     internal static bool MacBarNormalSource(Window host)=>Send(NativeWindow(host),sel_registerName("level"))==0;
     internal static bool MacBarOnScreen(nint number)
     {
