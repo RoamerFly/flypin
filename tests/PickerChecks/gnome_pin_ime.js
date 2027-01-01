@@ -131,6 +131,11 @@ export default class ImeObserver extends Extension {
                         [current.width,current.height] + ' at=' + [x,y]);
                     if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
                         x<r.x || y<r.y || x>=r.x+r.width || y>=r.y+r.height) throw new Error('outside field window');
+                    if (!current.approached) {
+                        pointer.notify_absolute_motion(now,x+5,y-4);
+                        current.approached=true;
+                        return;
+                    }
                     pointer.notify_absolute_motion(now,x,y);
                     current.moved = true;
                     return;

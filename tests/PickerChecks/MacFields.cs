@@ -105,7 +105,8 @@ internal static class MacFieldProbe
     internal static async Task<string> Compose(Window host,TextBox field,string name,Action verify,CancellationToken token)
     {
         var sample=field.Text ?? throw new IOException("No text "+name);
-        await Pointer(host,field,false,name,token);
+        if (!OperatingSystem.IsLinux() || !DesktopCapture.UsesPortal || !field.IsFocused)
+            await Pointer(host,field,false,name,token);
         await InkUndoCase.Until(()=>field.IsFocused,"input focus "+name,token);
         field.SelectionStart=field.SelectionEnd=field.CaretIndex=sample.Length;
         var presenter=field.GetVisualDescendants().OfType<TextPresenter>().Single();
