@@ -156,7 +156,7 @@ internal static class CameraDevices
         {
             // FFmpeg exits nonzero for the dummy input even on success. Only
             // accept evidence from the DirectShow device listing itself.
-            var entry = Regex.Match(raw, @"^\s*\[dshow @ [^\]]+\]\s*(.*?)\s*$");
+            var entry = Regex.Match(raw, @"^\s*\[(?:dshow|in#0) @ [^\]]+\]\s*(.*?)\s*$");
             if (!entry.Success) continue;
             string line = entry.Groups[1].Value;
             if (line == "Could not enumerate system devices.") throw new IOException(failed);
