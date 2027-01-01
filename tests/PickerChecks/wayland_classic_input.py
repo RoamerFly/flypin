@@ -48,7 +48,7 @@ RECORD_SCENARIOS = ("record-key","record-button","record-denied","record-cancel"
 FOCUS_SCENARIOS = ("focus-fullscreen", "focus-maximized", *RELEASE_SCENARIOS, *REFRESH_SCENARIOS,
                    *QUESTION_SCENARIOS, *RECORD_SCENARIOS)
 SCENARIOS = ("tray-escape", "color-copy", "enter", "copy", "direct", "save-cancel", *RESIDENT_SCENARIOS,
-             "alt-guides", "alt-export", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
+             "alt-guides", "alt-export", "pin-geometry", *PIN_SCENARIOS, *THROUGH_SCENARIOS, *FOCUS_SCENARIOS, *NESTED_SCENARIOS)
 SIZE = (1600, 1000)
 BOX = (250,170,1090,500)
 SOURCE = (56,74,98)
@@ -124,6 +124,8 @@ def run_cases():
                 env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
             if name in NESTED_SCENARIOS:
                 env["FLYPIN_WAYLAND_NESTED"] = "1"
+            if name=="pin-geometry":
+                env.update(FLYPIN_WAYLAND_OBSERVE="1",FLYPIN_WAYLAND_RELEASE="1")
             if name in RELEASE_SCENARIOS:
                 env["FLYPIN_WAYLAND_RELEASE"] = "1"
             if name in REFRESH_SCENARIOS:
@@ -507,6 +509,10 @@ def exercise(name, out, host, win):
     reference = Image.new("RGB", SIZE, SOURCE)
     reference.paste("#17c778", (316,218,428,405))
     reference.paste("#f7cb4b", (825,305,988,484))
+    if name=="pin-geometry":
+        reference.paste((236,48,95),(1212,362,1596,610))
+        reference.paste((11,168,222),(1242,379,1284,447))
+        reference.paste((224,209,20),(1458,513,1574,562))
     image_file = out/"portal.png"
     if not handoff:
         reference.save(image_file)
@@ -1252,6 +1258,96 @@ def exercise(name, out, host, win):
             assert len(responses)>=2 and all(responses), ("GTK URI transfer",responses)
         return f"F04-29 GTK {kind} → {title}, visible pin, content and session verified"
 
+    def pin_geometry():
+        # Do not use the app's Position as an oracle. Wayland compositors
+        # can ignore a move but leave the client reporting its target.
+        import json
+        from PIL import ImageChops
+        box=(1212,362,1596,610)
+        expected=reference.crop(box)
+        directory=Path("env/data/auto-pins")
+        assert not list(directory.glob("*.json"))
+        open_picker(1)
+        xd("mousemove",x+box[0],y+box[1],"sleep",".15","mousedown",1,"sleep",".2",
+           "mousemove",x+1370,y+495,"sleep",".15","mousemove",x+box[2],y+box[3],"sleep",".16","mouseup",1)
+        settle(.6)
+        snap("near-edge")
+        before=len(picker_events())
+        key("ctrl+t")
+        wait(lambda:list(directory.glob("*.json")),"Ctrl+T committed a pin")
+        settle(.9)
+        opened=[v for v in picker_events()[before:] if v.startswith("other-window ")]
+        print(f"::notice title=Wayland pin opened::{opened}")
+        assert opened==["other-window PinWindow"] and requested==[True],(opened,requested)
+        pin,=directory.glob("*.json")
+        def verify_file():
+            with Image.open(pin.with_suffix(".png")) as stored:
+                assert stored.size==expected.size and stored.convert("RGB").tobytes()==expected.tobytes(),stored.size
+        verify_file()
+        def position(label):
+            xd("mousemove",x+9,y+60)
+            settle(.4)
+            frame=snap(label)
+            delta=ImageChops.difference(frame,Image.new("RGB",SIZE,(236,48,95)))
+            r,g,b=delta.split()
+            rect=ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda n:255 if n==0 else 0).getbbox()
+            assert rect,(label,"missing opaque surface",origin.is_active(),events)
+            return rect,frame
+
+        def pull(px,py,dx,dy,label):
+            xd("mousemove",x+px,y+py,"sleep",".25","mousedown",1)
+            try:
+                settle(.18)
+                for i in range(1,5):
+                    xd("mousemove",x+px+round(dx*i/4),y+py+round(dy*i/4))
+                    settle(.08)
+            finally:
+                xd("mouseup",1)
+            return position(label)[0]
+
+        mismatches=[]
+        def measure(label,actual,target):
+            print(f"::notice title=Wayland pin {label}::observed={actual} expected={target}")
+            if actual!=target:
+                mismatches.append(label)
+        def offset(rect,dx,dy):
+            l,t,r,b=rect
+            return l+dx,t+dy,r+dx,b+dy
+        first,frame=position("pinned")
+        measure("Ctrl+T",first,box)
+        assert frame.crop(first).tobytes()==expected.tobytes() and frame.crop(first).size==expected.size,first
+        print("::notice title=Wayland pin pixels::all 95232 source, session and displayed pixels match")
+        current=first
+        for command,dx,dy in [("Left",-1,0),("Up",0,-1),("Right",1,0),("Down",0,1)]:
+            key(command)
+            actual,_=position(command)
+            measure(command,actual,offset(current,dx,dy))
+            current=actual
+        l,t,r,b=current
+        cx,cy=(l+r)//2,(t+b)//2
+        dx,dy=(96 if cx<800 else -96),(64 if cy<500 else -64)
+        key("l")
+        wait(lambda:json.loads(pin.read_bytes())["Locked"],"lock")
+        key("Right")
+        measure("locked-key",position("locked-key")[0],current)
+        measure("locked-move",pull(cx,cy,dx,dy,"locked-move"),current)
+        measure("locked-grip",pull(r-3,b-3,-96,-62,"locked-grip"),current)
+        key("l")
+        wait(lambda:not json.loads(pin.read_bytes())["Locked"],"unlock")
+        moved=pull(cx,cy,dx,dy,"unlocked")
+        measure("move",moved,offset(current,dx,dy))
+        l,t,r,b=moved
+        # 75% via the bottom-right corner; return to 100% by the right
+        # edge. The unchanged axis must stay centred like Pin.cs 1.0.1.
+        resized=pull(r-3,b-3,-96,-62,"corner")
+        measure("corner",resized,(l,t,r-96,b-62))
+        l,t,r,b=resized
+        edge=pull(r-3,(t+b)//2,96,0,"edge")
+        measure("edge",edge,(l,t-31,r+96,b+31))
+        verify_file()
+        assert not mismatches,("physical pin geometry differs",mismatches)
+        return "F04-01/07 one private Weston output Ctrl+T, four arrows, lock, drag, corner and edge"
+
     def check_through():
         import json
         from PIL import ImageChops
@@ -1658,6 +1754,11 @@ def exercise(name, out, host, win):
         if name in FOCUS_SCENARIOS or nested:
             detail = check_nested() if nested else check_focus()
             (out/"checks.txt").write_text(detail+"\n",encoding="utf-8")
+            print(f"::notice title=wayland {name}::MEASURED {detail}")
+            return
+        if name=="pin-geometry":
+            detail=pin_geometry()
+            (out/"checks.txt").write_text(detail+chr(10),encoding="utf-8")
             print(f"::notice title=wayland {name}::MEASURED {detail}")
             return
         if name in PIN_SCENARIOS or name in THROUGH_SCENARIOS:

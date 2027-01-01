@@ -397,6 +397,35 @@ jobs:
           name: classic-file-action-${{ matrix.session }}
           path: artifacts/parity/
           retention-days: 7
+  pin-geometry:
+    if: contains(github.event.head_commit.message, '[pin-geometry]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Private desktop pin-geometry
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo timeout 100 apt-get -o Acquire::Retries=1 update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive timeout 220 apt-get -o Acquire::Retries=1 install -y --no-install-recommends xdotool xauth x11-utils xvfb weston dbus-daemon scrot python3-gi gir1.2-gtk-3.0 python3-pil fonts-noto-cjk dbus-x11 libgl1-mesa-dri libxtst6
+          dotnet build prototypes/Save/FlyPin.Save.csproj --artifacts-path "$PWD/artifacts/focus" -c Release -p:NuGetAudit=false "-p:CustomAfterMicrosoftCommonTargets=$PWD/tests/PickerChecks/WaylandInputObserver.targets"
+          dir="$PWD/artifacts/focus/bin/FlyPin.Save/release"
+          trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
+          export FLYPIN_FOCUS_COMPOSITOR=weston
+          /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" pin-geometry
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: classic-pin-geometry
+          path: artifacts/parity/wayland-input/
+          retention-days: 7
   resize-live:
     if: contains(github.event.head_commit.message, '[resize-live]')
     runs-on: ubuntu-24.04
