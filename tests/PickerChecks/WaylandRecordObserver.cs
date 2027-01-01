@@ -40,6 +40,9 @@ internal sealed partial class RegionPicker
             }
             if (window.Title=="FlyPin · 快速 MP4" && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR")=="1")
                 _ = ObserveSharedMonitor(window);
+            else if (window is RecordingInkBoard && window.Title!="录制标注" &&
+                Environment.GetEnvironmentVariable("FLYPIN_MONITOR_DUAL_INK")=="1")
+                _ = ObserveSharedInk(window);
             else if (window is RecordingInkBoard && Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")
             {
                 window.AddHandler(PointerPressedEvent,(_,e)=>Log($"overlay down {e.GetPosition(window)}"),RoutingStrategies.Tunnel,true);
@@ -342,6 +345,12 @@ internal sealed partial class RegionPicker
                     var draw=buttons.Single(c=>c.Content as string=="标注");
                     var at=draw.TranslatePoint(new Point(draw.Bounds.Width/2,draw.Bounds.Height/2),window)!.Value;
                     Log($"monitor action draw {Math.Round(at.X)} {Math.Round(at.Y)}");
+                }
+                if (Environment.GetEnvironmentVariable("FLYPIN_MONITOR_DUAL_INK")=="1" && paused==0)
+                {
+                    var prompts=buttons.Single(c=>c.Content as string=="提示…");
+                    var at=prompts.TranslatePoint(new Point(prompts.Bounds.Width/2,prompts.Bounds.Height/2),window)!.Value;
+                    Log($"monitor action prompts {Math.Round(at.X)} {Math.Round(at.Y)}");
                 }
                 await Task.Delay(180);
                 if (Environment.GetEnvironmentVariable("FLYPIN_WAYLAND_MONITOR_INK")=="1")

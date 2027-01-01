@@ -18,6 +18,9 @@ class Overlay:
         self.wait,self.settle,self.snap,self.observed=wait,settle,snap,observed
         self.events=[]
         self.secondary=os.getenv("FLYPIN_GNOME_INK_SECONDARY")=="1"
+        self.dual=os.getenv("FLYPIN_MONITOR_DUAL_INK")=="1"
+        if self.dual:
+            assert self.secondary and os.getenv("FLYPIN_WAYLAND_MONITOR_INK")=="1"
         self.stroke=(2065,262) if self.secondary else (645,383)
         receiver=origin.get_child()
         receiver.set_above_child(True)
@@ -137,6 +140,10 @@ class Overlay:
         self.visible_arrow("ink-active")
         self.press("ink-")
         self.visible_arrow("ink-desktop")
+        if self.dual:
+            self.draw_in_panel(marked)
+            assert layers()==[empty,marked],"paused board created another timeline entry"
+            return self.bar
         # Click through the actual stroke. Closing the board or using a
         # point outside it would not demonstrate transparent input.
         self.click(*self.stroke)
@@ -146,6 +153,54 @@ class Overlay:
         self.bar=self.placed()
         self.visible_arrow("ink-passthrough")
         return self.bar
+
+    def draw_in_panel(self,marked):
+        from wayland_ink_input import locate
+        dx,dy=map(int,next(s for s in self.observed() if s.startswith("monitor action prompts ")).split()[3:5])
+        self.click(self.bar[0]+dx,self.bar[1]+dy)
+        self.wait(lambda:"ink board ready" in self.observed(),"paused prompts panel")
+        self.move(1380,830)
+        self.settle(.35)
+        bx,by=locate(self.out,"board","dual-panel",self.snap,self.settle)
+        buttons={r[2]:r[3:] for r in map(str.split,self.observed()) if r[:2]==["ink","button"]}
+        def press(name):
+            info=buttons[name]
+            assert "enabled=True" in info,(name,info)
+            event="ink clicked "+name
+            count=self.observed().count(event)
+            self.click(bx+int(info[0]),by+int(info[1]))
+            self.wait(lambda:self.observed().count(event)==count+1,"panel "+name)
+        # Mint ink on the top row cannot be confused with the inline red arrow.
+        for name in ("ink-pen","inkColor","inkWidth","inkWidth"):
+            press(name)
+        canvas,=[s for s in self.observed() if s.startswith("ink canvas ")]
+        left,top,right,bottom,width,height=map(float,canvas.split()[2:])
+        assert (width,height)==(420,165) and min((right-left)/width,(bottom-top)/height)>1,canvas
+        def at(x):
+            return bx+round(left+(x+.5)*(right-left)/width),by+round(top+31.5*(bottom-top)/height)
+        self.move(*at(226))
+        self.settle(.12)
+        self.xd("mousedown",1)
+        try:
+            self.settle(.15)
+            self.move(*at(344))
+            self.settle(.2)
+        finally:
+            self.xd("mouseup",1)
+        self.settle(.35)
+        self.snap("dual-combined")
+        press("ink-")
+        self.wait(lambda:"ink board hidden" in self.observed(),"return from prompts to paused toolbar")
+        self.move(1380,830)
+        self.bar=self.placed()
+        self.visible_arrow("dual-after-panel")
+        mint=self.snap("dual-overlay").getpixel((1920+280,180+31))
+        assert max(abs(a-b) for a,b in zip(mint,(124,238,192)))<12,("panel pen absent on overlay",mint)
+        with Image.open(self.out/marked.name) as old, Image.open(shutil.copy2(marked,self.out/"dual.png")) as new:
+            assert old.size==new.size==(420,165)
+            a,b=np.asarray(old.convert("RGBA")),np.asarray(new.convert("RGBA"))
+            assert np.array_equal(a[52:],b[52:]),"original inline arrow replaced by panel ink"
+            assert not a[:52,:,3].any() and np.all(b[31,230:341]==[124,238,192,255]),"panel pen missing"
 
     def verify(self,movie,frames):
         shutil.copy2(movie,self.out/movie.name)
@@ -157,6 +212,10 @@ class Overlay:
         # expanded tip. In particular exclude paused magenta and stale green.
         clean=np.ones((165,420),bool)
         clean[62:103,72:352]=False
+        if self.dual:
+            clean[12:52,206:364]=False
+            mint=np.abs(after[:,31,232:338]-[124,238,192]).max(axis=(1,2))
+            assert np.all(mint<58),("panel pen missing or late",mint.tolist())
         assert np.max(np.abs(after[:,clean]-[0,0,255]))<=20,"second clip background changed"
         distance=np.abs(after-[216,74,47]).max(axis=3)
         assert distance[:,82,100:308].max()<58,"missing or late shaft"
@@ -180,6 +239,10 @@ class Overlay:
                 values=list(map(int,re.findall(r"\bint32 (-?\d+)",q.split("method call")[0])))
                 assert values==[1600,0,1280,720,1920,180,420,165],values
             display=f"1280x720+1600, transparent at preparation and both pauses, PlaceMonitor x{len(queries)}, local 320,180 global 1920,180 420x165"
+        if self.dual:
+            return (f"F09-09/12/13 GNOME monitor {display}, paused inline arrow and prompts panel pen "
+                    f"at frame {self.cut}, MP4 green {self.cut} clean + blue {len(after)} frames with both marks, "
+                    f"pen peak={mint.max()}, released")
         return (f"F09-12/13 private GNOME 46 monitor {display}, "
                 f"446x192 bar {self.bar}, 11 tools, arrow, GTK click through stroke, F1 twice, "
                 f"MP4 green {self.cut} clean + blue {len(after)} with arrow, released")

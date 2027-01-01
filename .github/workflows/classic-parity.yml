@@ -780,6 +780,9 @@ jobs:
             cc -std=gnu11 -O2 -DSECONDARY_RESIZE tests/PickerChecks/wayland_resize_source.c -o "$RUNNER_TEMP/flypin-resize-source" $(pkg-config --cflags --libs libpipewire-0.3)
             export FLYPIN_SECONDARY_RESIZE=1
           fi
+          if [[ "${{ contains(github.event.head_commit.message, '[monitor-dual-ink]') }}" == true ]]; then
+            export FLYPIN_MONITOR_DUAL_INK=1
+          fi
           FLYPIN_GNOME_INK_SECONDARY=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-gnome-ink
       - uses: actions/upload-artifact@v6
         if: always()

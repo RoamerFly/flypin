@@ -105,7 +105,7 @@ internal sealed class RecordingInkController : IDisposable
 
     internal bool CanDrawLive(Window bar) => WindowShare || Dock(bar) != null;
 
-    internal void Open(Window bar, bool showClicks = false)
+    internal void Open(Window bar, bool showClicks = false, RecordingInkBoard? monitorOverlay = null)
     {
         if (closed || blocked) return;
         if (board?.IsVisible == true) { board.Activate(); return; }
@@ -114,7 +114,7 @@ internal sealed class RecordingInkController : IDisposable
             board = new RecordingInkBoard(target.Width, target.Height, data => {
                 if (blocked || closed) throw new IOException("录屏正在切换，请稍后再画。");
                 Timeline.Publish(clock.Frame, data);
-            });
+            }, monitorOverlay: monitorOverlay);
             board.InsertCue = (point, secondary, label) => {
                 if (blocked || closed) throw new IOException("录屏正在切换，请稍后再添加提示。");
                 Timeline.Insert(clock.Frame, point, secondary, label);

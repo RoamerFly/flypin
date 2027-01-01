@@ -1379,7 +1379,8 @@ internal static class RecordingToolbar
             try
             {
                 if (recording && !ink.CanDrawLive(bar)) { Handle(false, drawAfterPause: true); return; }
-                ink.Open(bar, showClicks && !ShareEnded() && !layoutInterrupted);
+                ink.Open(bar, showClicks && !ShareEnded() && !layoutInterrupted,
+                    monitorLayer != null ? inline?.Overlay : null);
             }
             catch (Exception e)
             {

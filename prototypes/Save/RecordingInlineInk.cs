@@ -166,6 +166,7 @@ internal sealed class RecordingInlineInk : IDisposable
     private bool blocked;
     internal Canvas Panel { get; } = new() { Height = 70, Name = "recordingInkTools" };
     internal bool Active => selected != 0;
+    internal RecordingInkBoard Overlay => overlay;
 
     internal RecordingInlineInk(Window bar, PixelRect target, PixelSize pixels, double scale,
         Action<byte[]> publish, Action<string> failed)

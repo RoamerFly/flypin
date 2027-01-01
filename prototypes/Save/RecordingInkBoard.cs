@@ -19,8 +19,21 @@ internal sealed partial class RecordingInkBoard : Window
     private readonly Grid board;
     private readonly Draft draft;
     private readonly List<Point> points = [];
-    private readonly List<PinMark[]> undo = [], redo = [];
-    private PinMark[] marks = [];
+    // A GNOME monitor can expose the same drawing through a transparent
+    // overlay and the paused preview. Keep one vector history and one bitmap
+    // for the take. Gestures and transient cues still belong to each window.
+    private sealed class DrawingState
+    {
+        internal readonly List<PinMark[]> Undo = [], Redo = [];
+        internal PinMark[] Marks = [];
+        internal readonly List<RecordingInkBoard> Views = [];
+        internal Bitmap? Preview;
+    }
+
+    private readonly DrawingState drawingState;
+    private List<PinMark[]> undo => drawingState.Undo;
+    private List<PinMark[]> redo => drawingState.Redo;
+    private PinMark[] marks => drawingState.Marks;
     private IPointer? pointer;
     private PinTool tool = PinTool.Pen;
     private uint color = 0xffeb394c;
@@ -51,11 +64,28 @@ internal sealed partial class RecordingInkBoard : Window
         }
     }
 
-    internal RecordingInkBoard(int width, int height, Action<byte[]> publish, PixelRect? overlay = null, double scale = 1)
+    internal RecordingInkBoard(int width, int height, Action<byte[]> publish, PixelRect? overlay = null,
+        double scale = 1, RecordingInkBoard? monitorOverlay = null)
     {
         DesktopCapture.CheckImageSize(width, height);
         size = new PixelSize(width, height);
         this.publish = publish;
+        if (monitorOverlay != null && (monitorOverlay.size != size || monitorOverlay.monitorLayer == null ||
+            overlay != null || monitorOverlay.drawingState.Views.Count != 1))
+            throw new InvalidOperationException("原位标注与录制画面不匹配。");
+        drawingState = monitorOverlay?.drawingState ?? new DrawingState();
+        drawingState.Views.Add(this);
+        layer.Source = drawingState.Preview;
+        Closed += (_,_) =>
+        {
+            layer.Source = null;
+            drawingState.Views.Remove(this);
+            if (drawingState.Views.Count == 0)
+            {
+                drawingState.Preview?.Dispose();
+                drawingState.Preview = null;
+            }
+        };
         Title = "FlyPin · 录屏标注（暂停期间的标注将在继续录制时生效）";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Width = 900;
@@ -77,7 +107,7 @@ internal sealed partial class RecordingInkBoard : Window
         if (overlay is PixelRect rect)
         {
             SetupOverlay(rect,scale);
-            Closed += (_, _) => { CancelStroke(); Replace(layer,null); };
+            Closed += (_, _) => CancelStroke();
             return;
         }
         var canvas = new Border { Background = Brush.Parse("#111720"), CornerRadius = new(6),
@@ -123,7 +153,7 @@ internal sealed partial class RecordingInkBoard : Window
             e.Handled = true;
         };
         Closing += (_, _) => CancelGesture();
-        Closed += (_, _) => { Replace(backdrop, null); Replace(layer, null); };
+        Closed += (_, _) => Replace(backdrop, null);
     }
 
     private WrapPanel Toolbar()
@@ -321,9 +351,6 @@ internal sealed partial class RecordingInkBoard : Window
                 ?? throw new IOException("无法生成标注图层。");
             if (next.Length > 0) preview = Copy(surface);
             publish(data.ToArray());
-            Replace(layer, preview);
-            marks = next;
-            return true;
         }
         catch (Exception error)
         {
@@ -333,6 +360,14 @@ internal sealed partial class RecordingInkBoard : Window
             ToolTip.SetTip(status, status.Text);
             return false;
         }
+        // Publish once, then switch both views before releasing the
+        // previous image. A failed publish leaves both histories intact.
+        var previous = drawingState.Preview;
+        drawingState.Preview = preview;
+        drawingState.Marks = next;
+        foreach (var view in drawingState.Views) view.layer.Source = preview;
+        previous?.Dispose();
+        return true;
     }
 
     private void Commit(PinMark[] next)
@@ -348,7 +383,7 @@ internal sealed partial class RecordingInkBoard : Window
         if (undo.Count >= 48) undo.RemoveAt(0);
         undo.Add(previous);
         redo.Clear();
-        Refresh();
+        RefreshDrawing();
     }
 
     private void History(bool isRedo)
@@ -360,7 +395,16 @@ internal sealed partial class RecordingInkBoard : Window
         if (from.Count == 0 || !Apply(from[^1])) return;
         from.RemoveAt(from.Count - 1);
         to.Add(previous);
-        Refresh();
+        RefreshDrawing();
+    }
+
+    private void RefreshDrawing()
+    {
+        foreach (var view in drawingState.Views)
+        {
+            if (view != this) view.CancelStroke();
+            view.Refresh();
+        }
     }
 
     private Point PositionOf(PointerEventArgs e)
