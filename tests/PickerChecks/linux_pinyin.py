@@ -26,7 +26,7 @@ def exercise():
     import gi
     gi.require_version("IBus","1.0")
     from gi.repository import IBus
-    sp.run(["ibus-daemon","--daemonize","--xim","--panel","disable"],check=True,timeout=10)
+    sp.run(["ibus-daemon","--daemonize","--xim"],check=True,timeout=10)
     try:
         time.sleep(1)
         IBus.init()
@@ -37,7 +37,16 @@ def exercise():
         assert bus.is_connected(),"No private IBus"
         assert bus.set_global_engine("xkb:us::eng"),"Cannot select US keyboard"
         assert bus.get_global_engine().get_name()=="xkb:us::eng"
-        status=sp.run(["dotnet",target,out],timeout=45)
+        probe=sp.run(["gdbus","call","--session","--dest","org.freedesktop.portal.IBus",
+                      "--object-path","/org/freedesktop/IBus","--method",
+                      "org.freedesktop.IBus.Portal.CreateInputContext","flypin-probe"],
+                     capture_output=True,text=True,timeout=8)
+        if probe.returncode or "/org/freedesktop/IBus/InputContext" not in probe.stdout:
+            raise RuntimeError("IBus portal "+probe.stdout+probe.stderr)
+        print("::notice title=IBus portal::"+probe.stdout.strip())
+        env=dict(os.environ,AVALONIA_IM_MODULE="ibus")
+        env.pop("IBUS_USE_PORTAL",None)
+        status=sp.run(["dotnet",target,out],timeout=45,env=env)
         log=out/"checks.txt"
         checks=log.read_text().splitlines() if log.is_file() else []
         print("::notice title=X11 native Pinyin::"+" / ".join(checks))
