@@ -146,6 +146,9 @@ public partial class SaveWindow
             await Task.Delay(250,token);
             var host = Selector()!;
             var p = host.GetVisualDescendants().OfType<RegionPicker>().Single();
+            host.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+                Console.WriteLine($"MULTI picker key={e.Key} modifiers={e.KeyModifiers} handled={e.Handled}"),
+                Avalonia.Interactivity.RoutingStrategies.Tunnel,true);
             var state = p.MultiState;
             var physical = new PixelRect(host.PointToScreen(default),PixelSize.FromSize(host.ClientSize,1));
             Console.WriteLine($"MULTI selector={physical} display={state.Area} frame={state.Pixels} scale={host.RenderScaling}");
@@ -183,7 +186,9 @@ public partial class SaveWindow
                 throw new IOException($"Expected four screen swatches on {side} got {reference.Width}x{reference.Height} at {pattern.Position}");
             var session = Capture(cancel:token);
             var first = await Picker(primary);
-            await MacMulti.Key(first.Host,48);
+            // Shape-enabled screenshot mode reserves plain Tab for the next
+            // shape. The in-app switcher uses physical Control, not Command.
+            await MacMulti.Key(first.Host,48,1UL<<18);
             var portrait = await Picker(side,first.Host);
             if (portrait.Picker.MultiState.Pixels!=side.Size) throw new IOException("Portrait scale changed");
             var local = new PixelRect(3,260,307,173);
@@ -191,7 +196,7 @@ public partial class SaveWindow
             for (int y=local.Y;y<local.Bottom;y++) for (int x=local.X;x<local.Right;x++)
                 if (reference.GetPixel(x,y)!=portrait.Picker.MultiPixel(x,y)) throw new IOException($"Frozen frame mismatch {x},{y}");
             await Drag(portrait.Picker,box,local);
-            Console.WriteLine($"MULTI F01-03 Tab switched primary to portrait, absolute={box} local={local} 53111 pixels");
+            Console.WriteLine($"MULTI F01-03 Ctrl+Tab switched primary to portrait, absolute={box} local={local} 53111 pixels");
             if (combined == null)
                 Console.WriteLine("MULTI F01-03 partial, unified picker unavailable under current Spaces/scale configuration");
             await MacMulti.Key(portrait.Host,17,1UL<<20);
