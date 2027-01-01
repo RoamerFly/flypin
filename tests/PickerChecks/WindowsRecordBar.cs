@@ -18,7 +18,7 @@ public partial class SaveWindow
         string? mode=Env("FLYPIN_RECORD_BAR");
         if (!OperatingSystem.IsWindows() || mode is not ("standard" or "confirm" or "confirm-full" or "full" or "narrow" or
             "private-full" or "fallback-full" or "fallback-narrow" or
-            "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout" or "quick-combined") ||
+            "layout-modal" or "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "encoder-stop" or "encoder-resume" or "quick-encoder" or "quick-layout" or "quick-combined") ||
             Env("RUNNER_ENVIRONMENT")!="github-hosted" || Env("GITHUB_ACTIONS")!="true" ||
             Env("RUNNER_OS")!="Windows" || !long.TryParse(Env("GITHUB_RUN_ID"),out _)) return;
         string run=Path.Combine(Env("RUNNER_TEMP")!,"flypin-bar-"+Env("FLYPIN_RECORD_BAR"));
@@ -45,7 +45,7 @@ public partial class SaveWindow
         bool trayRequested=false;
         FileSystemWatcher? boundary=null,limits=null;
         int trims=0,tagged=0,limit=0;
-        if (mode is "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "quick-combined")
+        if (mode is "layout-modal" or "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume" or "quick-combined")
         {
             boundary=new FileSystemWatcher(Path.Combine(run,"app","env"),"*.layout.mkv")
                 { IncludeSubdirectories=true, NotifyFilter=NotifyFilters.FileName };
@@ -147,7 +147,7 @@ public partial class SaveWindow
                             $"notice={hint?.Text?.Contains("按 F8 暂停并调出控制条")==true && PointOf(hint)!="-"}");
                         Emit("hint",hint?.Text?.ReplaceLineEndings(" ")??"-");
                     }
-                    else if ((mode is "confirm" or "confirm-full") && window.Title is ("重新录制" or "退出录屏"))
+                    else if ((mode is "confirm" or "confirm-full" or "layout-modal") && window.Title is ("重新录制" or "退出录屏"))
                     {
                         var buttons=window.GetVisualDescendants().OfType<Button>().ToArray();
                         var no=buttons.SingleOrDefault(b=>b.Content as string=="否" && b.IsCancel);
@@ -176,7 +176,7 @@ public partial class SaveWindow
                     if (clock == null && Element<TextBlock>(bar,"recordingStatus") is { } attached)
                     {
                         clock=attached;
-                        if (mode is "confirm" or "confirm-full")
+                        if (mode is "confirm" or "confirm-full" or "layout-modal")
                             attached.PropertyChanged+=(_,change)=>{
                                 if (change.Property==TextBlock.TextProperty)
                                     Emit("caption",attached.Text?.Replace(" ","")??"-");
@@ -212,7 +212,7 @@ public partial class SaveWindow
                             if (hints!=null)
                                 Emit("tip",$"{PointOf(hints)} local={ToolTip.GetShouldUseOverlayLayer(hints)} open={ToolTip.GetIsOpen(hints)}");
                         }
-                        if (Env("FLYPIN_RECORD_BAR") is "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume")
+                        if (Env("FLYPIN_RECORD_BAR") is "layout-modal" or "layout-stop" or "layout-resume" or "layout-both-stop" or "layout-both-resume")
                         {
                             string Available(string id)=>Element<Button>(bar,id) is { IsEffectivelyVisible:true } b
                                 ? $"{b.Content}={b.IsEffectivelyEnabled}" : "-";
@@ -222,7 +222,7 @@ public partial class SaveWindow
                         var buttons=bar.GetVisualDescendants().OfType<Button>()
                             .Where(b=>b.Content is string && PointOf(b)!="-").ToArray();
                         string Action(string id)=>PointOf(buttons.SingleOrDefault(b=>b.Name==id));
-                        if ((mode is "confirm" or "confirm-full"))
+                        if ((mode is "confirm" or "confirm-full" or "layout-modal"))
                             Emit("change",$"{Action("restart")} {PointOf(buttons.SingleOrDefault(b=>Equals(b.Content,"×")))}");
                         Emit("buttons",$"{Action("pause")} {Action("stop")} "+
                             string.Join(",",buttons.Select(b=>(string)b.Content!)));

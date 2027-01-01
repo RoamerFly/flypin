@@ -401,6 +401,10 @@ def run(mode,interruption=None):
             hwnd,answer=wait(shown,title)
             settle(.45,lambda:intact(pending,clips))
             require(busy not in events()[mark:], "Unexpected pause before answering")
+            if mode=="layout-modal":
+                require(shown() and row("state")[1].startswith("录制中"), "Expected active recording behind retake question")
+                note("F09-15 live retake question 410x149, same unsealed take, no answer sent")
+                return interruption.interrupt(app,bar,guard,paint,question=hwnd)
             since=len(events())
             tap(hwnd,answer)
             wait(lambda:not u.IsWindow(ptr(hwnd)),title+" dismissed")
@@ -410,6 +414,8 @@ def run(mode,interruption=None):
                         title+" No interrupted recording")
             note(f"F09-09 {title} 410x149, intact active fragment until {'Yes' if accept else 'No and after'}")
             return since
+        if mode=="layout-modal":
+            return question(0,first,[])
         question(0,first,[])
         question(1,first,[])
         mark=len(events())
@@ -538,7 +544,7 @@ def run(mode,interruption=None):
             verify(app/"env/bin/ffmpeg.exe",movie,width,height,interruption)
             note(f"PASS F09-15 {mode} {clip}, published before notice, no rewrite or editor, {checks} checks")
             return
-        if mode in ("confirm","confirm-full"):
+        if mode in ("confirm","confirm-full","layout-modal"):
             buttons=confirm_recording(bar)
         elif interruption:
             buttons=interruption.interrupt(app,bar,guard,paint)

@@ -108,7 +108,7 @@ class Layout:
         require(self.preserved() and len(list(self.session.glob("pending-000001-*.part.mkv")))==1,
                 "Resuming changed the first clip or started a different session")
 
-    def interrupt(self,app,bar,guard,paint):
+    def interrupt(self,app,bar,guard,paint,question=None):
         from windows_record_bar import win, pid, row, wait, note, settle
         sessions=list((app/"env/temp").glob(".FlyPin-*"))
         require(len(sessions)==1 and len(list(sessions[0].glob("pending-000000-*.part.mkv")))==1 and
@@ -138,7 +138,13 @@ class Layout:
             settle(.75,guard)
             (app.parent/"exit.request").touch(exist_ok=False)
             wait(lambda:(app.parent/"exit.accepted").exists(),"armed live encoder",4)
+        if question:
+            require(u.GetForegroundWindow()==question and pid(question)==win.process.pid and
+                    (question,"重新录制") in win.visible(), "Retake question disappeared before layout change")
         change(self.expanded)
+        if question:
+            wait(lambda:not u.IsWindow(c.c_void_p(question)), "automatic cancellation of retake on layout loss",8)
+            note("F09-15 retake prompt closed without input on actual display change")
         buttons=wait(lambda: status(False),"real layout loss and automatic pause",18)
         clips=list(self.session.glob("clip-*.mkv"))
         if self.combined:
@@ -158,7 +164,7 @@ class Layout:
         settle(.45,guard)
         require(status(False) and self.preserved() and not list(self.session.glob("pending-000001-*.part.mkv")),
                 "Lost-layout pause did not persist")
-        if not self.resume:
+        if not self.resume and not question:
             return buttons
         change(self.original)
         buttons=wait(lambda: status(True),"restored monitor requires explicit Continue",14)
@@ -166,6 +172,12 @@ class Layout:
         require(status(True) and self.preserved() and not list(self.session.glob("pending-000001-*.part.mkv")),
                 "Layout recovery prematurely resumed or rewrote the first clip")
         note(f"F09-15 restored and waiting {' '.join(row('layout'))}, first clip byte-identical")
+        if question:
+            require(list((app/"env/temp").glob(".FlyPin-*"))==[self.session] and
+                    not list(self.session.glob("*.part.mkv")) and not row("editing") and
+                    not any(t=="重新录制" for _,t in win.visible()), "Unexpected replacement, resume or editor")
+            note("F09-15 original take only, stop and edit without resuming")
+            return buttons
         paint(2)
         return buttons
 
@@ -212,8 +224,8 @@ def main():
     args=sys.argv[2:] if measuring else sys.argv[1:]
     encoder_exit=args[-1:]==["--encoder-exit"]
     modes=args[:-1] if encoder_exit else args
-    require(modes and set(modes)<={"full","stop","resume","quick-encoder","quick-layout","quick-combined","both-stop","both-resume"} and len(set(modes))==len(modes),
-            "Choose full/stop/resume/quick-encoder/quick-layout")
+    require(modes and set(modes)<={"full","modal","stop","resume","quick-encoder","quick-layout","quick-combined","both-stop","both-resume"} and len(set(modes))==len(modes),
+            "Choose full/modal/stop/resume/quick-encoder/quick-layout")
     if measuring:
         worker(modes,encoder_exit)
         return

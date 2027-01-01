@@ -201,6 +201,8 @@ def seat(stack,out,loss,x11,output,manual,quick):
     default_stream=os.getenv("FLYPIN_DEFAULT_STREAM_LOSS")=="1"
     follow=os.getenv("FLYPIN_DEFAULT_MONITOR")=="1"
     retake_default=os.getenv("FLYPIN_RETAKE_DEFAULT")=="1"
+    modal_loss=os.getenv("FLYPIN_MODAL_DEFAULT")=="1"
+    assert not modal_loss or (follow and not quick and not retake_default)
     assert not retake_default or (follow and not quick)
     assert not follow or default_stream
     if default_stream:
@@ -412,6 +414,53 @@ def seat(stack,out,loss,x11,output,manual,quick):
             witness_before=guard.stat().st_size//2
     else:
         assert not routes(),"premature capture"
+    def export_original(clip,digest,stamp):
+        import hashlib
+        unchanged=watch_sealed(stack,clip)
+        Path("stop-original").touch()
+        wait(Path("editing").is_file,"original in editor",15)
+        segments=tuple(map(int,Path("segments.txt").read_text().split()))
+        assert segments==(int(clip.stem.split("-")[2]),),segments
+        def verify_original(path):
+            n,pcm=decode_samples(path)
+            assert n==segments[0]
+            peak=check_colors(path,n,n)
+            observed=levels(pcm,n)
+            assert observed[0][0]>1000 and observed[1][1]<300,observed
+            return n,peak,observed
+        original=verify_original(shutil.copy2(clip,out/clip.name))
+        assert clip.stat().st_mtime_ns==stamp and hashlib.sha256(clip.read_bytes()).hexdigest()==digest
+        unchanged()
+        assert witness.poll() is None and not routes() and not Path("named.mp4").exists()
+        Path("verified").touch()
+        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
+        assert not list(root.glob(".FlyPin-*")) and all(p.poll() is None for p in players)
+        report=verify_original(shutil.copy2("named.mp4",out/"named.mp4"))
+        return original,report
+    if modal_loss:
+        import hashlib
+        pending,=root.glob(".FlyPin-*/pending-*.part.mkv")
+        Path("request-exit").touch()
+        wait(Path("exit-visible").is_file,"live exit recording prompt")
+        time.sleep(.4)
+        assert pending.is_file() and not list(root.glob(".FlyPin-*/clip-*.mkv"))
+        assert sources()==initial and playback()==sinks and routes()==active
+        index=cut_default_stream()
+        mark=time.monotonic()
+        Path("removed").touch()
+        wait(lambda:Path("paused").is_file() and Path("paused").stat().st_size>0,"dismiss exit prompt and pause")
+        elapsed=round((time.monotonic()-mark)*1000)
+        clip,=root.glob(".FlyPin-*/clip-*.mkv")
+        assert clip.parent==pending.parent and clip.name==Path("paused").read_text()
+        assert not routes() and sources()==initial and playback()==sinks
+        assert list(clip.parent.glob("*.mkv"))==[clip] and not Path("named.mp4").exists()
+        digest=hashlib.sha256(clip.read_bytes()).hexdigest()
+        original,report=export_original(clip,digest,clip.stat().st_mtime_ns)
+        text=(f"Exit recording unanswered, default monitor stream {index} lost. Prompt auto-dismissed and "
+              f"recording paused in {elapsed} ms, SHA256 {digest} and mtime unchanged. Original {original}, export {report}.")
+        (out/"result.txt").write_text(text)
+        print("::notice title=Weston F09-15 exit prompt audio loss::"+text)
+        return
     if retake_default:
         import hashlib
         ready=home/"retake-audio-ready"
@@ -436,26 +485,7 @@ def seat(stack,out,loss,x11,output,manual,quick):
         assert not candidate.exists() and list(root.glob(".FlyPin-*"))==[clip.parent]
         assert not routes() and sources()==initial and playback()==sinks
         assert list(clip.parent.glob("*.mkv"))==[clip] and Path("paused").read_text()==clip.name
-        unchanged=watch_sealed(stack,clip)
-        Path("stop-original").touch()
-        wait(Path("editing").is_file,"original in editor",15)
-        segments=tuple(map(int,Path("segments.txt").read_text().split()))
-        assert segments==(int(clip.stem.split("-")[2]),),segments
-        def verify_original(path):
-            n,pcm=decode_samples(path)
-            assert n==segments[0]
-            peak=check_colors(path,n,n)
-            observed=levels(pcm,n)
-            assert observed[0][0]>1000 and observed[1][1]<300,observed
-            return n,peak,observed
-        original=verify_original(shutil.copy2(clip,out/clip.name))
-        assert clip.stat().st_mtime_ns==stamp and hashlib.sha256(clip.read_bytes()).hexdigest()==digest
-        unchanged()
-        assert witness.poll() is None and not routes() and not Path("named.mp4").exists()
-        Path("verified").touch()
-        assert app.wait(timeout=24)==0 and Path("step.txt").read_text()=="done"
-        assert not list(root.glob(".FlyPin-*")) and all(p.poll() is None for p in players)
-        report=verify_original(shutil.copy2("named.mp4",out/"named.mp4"))
+        original,report=export_original(clip,digest,stamp)
         text=(f"Default monitor stream {index} lost {age:.1f} ms after replacement first frame before RECORDING. "
               f"Original SHA256 {digest} and mtime unchanged, candidate removed, retry and edit available. "
               f"Original {original}, export {report}.")
@@ -877,6 +907,9 @@ def isolated(binary,name,script,args,x11=False):
                 if os.getenv("FLYPIN_RETAKE_DEFAULT")=="1":
                     assert args==["loss"]
                     env["FLYPIN_RETAKE_DEFAULT"]="1"
+                if os.getenv("FLYPIN_MODAL_DEFAULT")=="1":
+                    assert args==["loss"] and "FLYPIN_RETAKE_DEFAULT" not in env
+                    env["FLYPIN_MODAL_DEFAULT"]="1"
         command=["dbus-run-session","--",sys.executable,"-Bu",Path(script).resolve(),"--seat",out,*args]
         if x11:
             env.pop("WAYLAND_DISPLAY")

@@ -827,6 +827,10 @@ jobs:
           trap 'echo "::error title=build or seat::line $LINENO $BASH_COMMAND"' ERR
           cc -std=gnu11 -O2 -pthread -fPIC -shared -Wl,-z,defs,-z,relro,-z,now -o "$dir/libflypin-portal.so" prototypes/Save/portal_video.c $(pkg-config --cflags --libs libpipewire-0.3)
           export FLYPIN_FOCUS_COMPOSITOR=weston
+          if [[ "${{ contains(github.event.head_commit.message, '[modal-revoke]') }}" == true ]]; then
+            FLYPIN_REVOKE_MODAL_UI=1 /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-revoked
+            exit 0
+          fi
           if [[ "${{ contains(github.event.head_commit.message, '[pause-hint]') }}" == true ]]; then
             /usr/bin/python3 -Bu tests/PickerChecks/wayland_classic_input.py "$dir" record-revoked-paused
             exit 0
@@ -1570,7 +1574,9 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if ("${{ contains(github.event.head_commit.message, '[record-bar]') }}" -eq 'true') {
-            if ("${{ contains(github.event.head_commit.message, '[visible-bar]') }}" -eq 'true') {
+            if ("${{ contains(github.event.head_commit.message, '[modal-layout]') }}" -eq 'true') {
+              python -I -B -X utf8 tests/PickerChecks/windows_record_layout.py modal
+            } elseif ("${{ contains(github.event.head_commit.message, '[visible-bar]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_record_narrow.py --visible
             } elseif ("${{ contains(github.event.head_commit.message, '[stall-record]') }}" -eq 'true') {
               python -I -B -X utf8 tests/PickerChecks/windows_encoder_exit.py --stall
@@ -2454,6 +2460,9 @@ jobs:
             export FLYPIN_DEFAULT_STREAM_LOSS=1
             if [[ "${{ contains(github.event.head_commit.message, '[default-monitor]') }}" == true ]]; then
               export FLYPIN_DEFAULT_MONITOR=1
+              if [[ "${{ contains(github.event.head_commit.message, '[modal-loss]') }}" == true ]]; then
+                export FLYPIN_MODAL_DEFAULT=1
+              fi
               if [[ "${{ contains(github.event.head_commit.message, '[retake-audio-race]') }}" == true ]]; then
                 export FLYPIN_RETAKE_DEFAULT=1
               fi

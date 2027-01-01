@@ -137,6 +137,8 @@ public partial class SaveWindow
         bool defaultMonitor=defaultStream && Environment.GetEnvironmentVariable("FLYPIN_DEFAULT_MONITOR")=="1";
         if (defaultMonitor) output=true;
         bool monitorRetake=defaultMonitor && Environment.GetEnvironmentVariable("FLYPIN_RETAKE_DEFAULT")=="1";
+        bool modalLoss=Environment.GetEnvironmentVariable("FLYPIN_MODAL_DEFAULT")=="1";
+        if (modalLoss) Check(defaultMonitor && !quick && !monitorRetake,"normal monitor modal loss expected");
         if (monitorRetake)
         {
             Check(!quick,"normal monitor retake expected");
@@ -299,7 +301,7 @@ public partial class SaveWindow
         {
             int before=Volatile.Read(ref video.Reads);
             File.WriteAllText("selected","");
-            if (!defaultMonitor || monitorRetake) return;
+            if (!defaultMonitor || monitorRetake || modalLoss) return;
             Step("default output migration must not pause or save");
             await Wait(()=>
             {
@@ -393,6 +395,27 @@ public partial class SaveWindow
             string paused=manual?"所选音源不可用 · 重连后点继续，也可停止并剪辑":"音频设备中断 · 重连后点继续，也可停止并剪辑";
             Step(defaultStream?"disconnect default mic stream only":manual?"request manual pause before removal":"detach during recording");
             await SignalRecording();
+            Window? ExitPrompt()=>app.Windows.SingleOrDefault(w=>w.IsVisible && w.Title=="退出录屏");
+            if (modalLoss)
+            {
+                Step("request discard while recording default monitor");
+                await Wait(()=>File.Exists("request-exit"));
+                Check(Controller()==bar && Recording() && HasCommand("pause","暂停"),"not recording before exit");
+                Click(bar.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="×"));
+                await Wait(()=>ExitPrompt()?.ClientSize.Width>0);
+                var question=ExitPrompt()!;
+                var parts=question.GetVisualDescendants().ToArray();
+                Check(question.Owner==bar && parts.OfType<TextBlock>().Any(t=>t.Text=="放弃本次录制及所有片段？") &&
+                    parts.OfType<Button>().Any(b=>b.Content as string=="是" && b.IsDefault) &&
+                    parts.OfType<Button>().Any(b=>b.Content as string=="否" && b.IsCancel) && Recording() &&
+                    !HasCommand("pause","暂停"),"missing active modal exit prompt");
+                Step("do not answer, disconnect system sound");
+                File.WriteAllText("exit-visible","");
+                await Wait(()=>File.Exists("removed"));
+                await Wait(()=>ExitPrompt()==null);
+                Check(!question.IsVisible && Controller()==bar && !File.Exists(movie) && editors==0 && notices==0,
+                    "audio loss accepted discard, exported or changed controller");
+            }
             if (retakeRace)
             {
                 Step(monitorRetake?"pause and retake with default output":"pause original, confirm replacement with the same selected microphone");
@@ -496,6 +519,15 @@ public partial class SaveWindow
             CheckPaused();
             Step(manual?"verify failed retry and preserved clip":"verify automatic pause and frozen first clip");
             File.WriteAllText("paused",Path.GetFileName(first));
+            if (modalLoss)
+            {
+                await Wait(()=>File.Exists("stop-original"));
+                CheckPaused();
+                Check(ExitPrompt()==null && !Recording() && notices==0 && editors==0,"unexpected restart or prompt");
+                await StopAndExport(1);
+                Step("done");
+                return;
+            }
             if (pulseStop)
             {
                 await Wait(()=>File.Exists("retry-offline"));

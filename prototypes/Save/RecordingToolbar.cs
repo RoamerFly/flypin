@@ -366,6 +366,9 @@ internal static class RecordingToolbar
         Process? child = null;
         bool busy = false, recording = false, pauseRequested = false;
         bool closeDuringSharedStart = false;
+        // A live confirmation is modal, but the worker keeps capturing.
+        // Release the modal before the ordinary interruption path seals it.
+        CancellationTokenSource? liveQuestion = null;
         bool resized = false;
         int resizeGeneration = 0;
         Action? resizeCallback = null;
@@ -449,7 +452,8 @@ internal static class RecordingToolbar
         // the take accessible without reopening or reusing a revoked grant.
         void StopForRevocation()
         {
-            if (completed.Task.IsCompleted || sealedRecording || busy) return;
+            if (completed.Task.IsCompleted || sealedRecording) return;
+            if (busy) { liveQuestion?.Cancel(); return; }
             resized = false;
             if (recording) { Handle(false); return; }
             if (clock.SealedCount == 0) { Failed("窗口共享已结束。"); return; }
@@ -466,7 +470,7 @@ internal static class RecordingToolbar
         {
             if (completed.Task.IsCompleted || sealedRecording || ShareEnded()) return;
             resized = true;
-            if (busy) return;
+            if (busy) { liveQuestion?.Cancel(); return; }
             if (recording) { Handle(false); return; }
             if (fastPath != null && clock.SealedCount > 0) { Handle(true); return; }
             if (!CanWaitForSize()) { Failed("共享画面尺寸已改变，请重新选择录制区域。"); return; }
@@ -517,6 +521,7 @@ internal static class RecordingToolbar
             {
                 layoutInterrupted = true;
                 if (!busy) Handle(false);
+                else liveQuestion?.Cancel();
                 return;
             }
             // The encoder may exit before the display change reaches the UI.
@@ -571,6 +576,11 @@ internal static class RecordingToolbar
         timer.Tick += (_, _) =>
         {
             if (recording && compact && OperatingSystem.IsWindows()) windowsControls?.GuardProtection(bar);
+            if (liveQuestion != null && child?.HasExited == true)
+            {
+                liveQuestion.Cancel();
+                return; // The next tick will recover the interrupted encoder.
+            }
             if (!busy && child?.HasExited == true)
             {
                 if (recording && child.ExitCode == 4) Handle(false);
@@ -890,6 +900,7 @@ internal static class RecordingToolbar
                                 {
                                     lossPending = true;
                                     if (recording && !busy) Handle(false);
+                                    else liveQuestion?.Cancel();
                                 }
                             });
                         }
@@ -1190,7 +1201,20 @@ internal static class RecordingToolbar
             bool shieldPause = recording && compact && windowsControls?.ProtectQuestion(prompt) != true;
             bool saveOnCancel = shieldPause && lossPending && fastPath != null;
             if (shieldPause) await Pause();
-            bool accepted = await RecordingRetake.Confirm(bar,prompt);
+            bool accepted;
+            if (recording)
+            {
+                if (lossPending || layoutInterrupted || resized || ShareEnded() || child?.HasExited == true) return;
+                using var interrupted = new CancellationTokenSource();
+                liveQuestion = interrupted;
+                try
+                {
+                    accepted = await RecordingRetake.Confirm(bar,prompt,interrupted.Token);
+                    if (interrupted.IsCancellationRequested || ShareEnded() || child?.HasExited == true) return;
+                }
+                finally { liveQuestion = null; }
+            }
+            else accepted = await RecordingRetake.Confirm(bar,prompt);
             if (completed.Task.IsCompleted || ShareEnded() && !discard || resized && !(discard && CanWaitForSize())) return;
             if (!accepted)
             {

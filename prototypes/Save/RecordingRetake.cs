@@ -48,12 +48,19 @@ internal static class RecordingRetake
     internal static Task<bool> Confirm(Window owner, string title, string prompt)
         => Confirm(owner,SaveWindow.RecordingQuestion(owner,title,prompt));
 
-    internal static Task<bool> Confirm(Window owner, Window dialog)
+    internal static async Task<bool> Confirm(Window owner, Window dialog, CancellationToken cancel = default)
     {
+        // Post the close to avoid re-entering the toolbar's change handler.
+        // If an F1 snapshot is in progress, its finally closes the dialog.
+        using var registration = cancel.Register(() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (dialog.IsVisible) dialog.Close(false);
+        }));
         // The floating recorder has no owner chain back to the hidden editor.
         // Register F1 with the editor while keeping the toolbar as modal owner.
         var editor = owner as SaveWindow ??
             (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow as SaveWindow;
-        return editor != null ? editor.ShowSettingsDialog(dialog, owner) : dialog.ShowDialog<bool>(owner);
+        return editor != null ? await editor.ShowCapturableDialog<bool>(dialog,owner,cancel:cancel)
+            : await dialog.ShowDialog<bool>(owner);
     }
 }
