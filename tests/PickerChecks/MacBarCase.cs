@@ -25,6 +25,7 @@ public partial class SaveWindow
         // other monitor when recording the narrow secondary display.
         if (portrait) compact=false;
         bool encoder=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="encoderchange";
+        bool reconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="reconnect";
         bool quickLoss=portrait && Env("FLYPIN_MAC_QUICK_LOSS")=="1";
         bool disconnect=portrait && Env("FLYPIN_MAC_MULTI_ROUTE")=="recordchange";
         bool wholeSide=portrait && Env("FLYPIN_PORTRAIT_FULL")=="1";
@@ -255,7 +256,7 @@ public partial class SaveWindow
                     var bounds=portrait && host!=dialog ? controlsWork : narrow ? work : screen;
                     if ((!compact && !portrait) || recordingPause!=null || !tool.IsEffectivelyVisible || !tool.IsEffectivelyEnabled ||
                         (host==dialog ? !narrow || tool!=Field<Button>("start") :
-                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : encoder ? "编码器中断" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
+                            host!=bar || !State().StartsWith(caption=="暂停" ? "录制中" : encoder ? "编码器中断" : reconnect && caption=="继续" ? "屏幕布局已恢复" : disconnect && caption=="停止并剪辑" ? "屏幕布局已变化" : "已暂停") || ButtonFor(caption)!=tool) ||
                         TopLevel.GetTopLevel(tool)!=host || !bounds.Contains(at) ||
                         !new Rect(tool.Bounds.Size).Contains(tool.PointToClient(at)) ||
                         !MacPointer.MacBarTarget(host,at))
@@ -323,6 +324,27 @@ public partial class SaveWindow
                 }
                 else
                 {
+                    if (reconnect && pass==0)
+                    {
+                        await MacDisconnect.Run(token);
+                        await Until(()=>Screens.All.Count==1 && State().StartsWith("屏幕布局已变化") &&
+                            ButtonFor("停止并剪辑")!=null,"automatic pause before reconnection");
+                        Check(ButtonFor("继续")==null && ButtonFor("重录")==null,"F09-15 blocked during loss");
+                        page.Background=Brushes.Magenta;
+                        var request=Env("FLYPIN_TEST_REMOVE_DISPLAY")!;
+                        using (File.Open(request+".return",FileMode.CreateNew,FileAccess.Write)) { }
+                        await Until(()=>File.Exists(request+".second.ready") && Screens.All.Count==2 &&
+                            MacPointer.ActiveDisplays().Contains(screen) && State().StartsWith("屏幕布局已恢复") &&
+                            ButtonFor("继续")!=null,"original layout restored");
+                        page.Position=area.Position;
+                        await Task.Delay(450,token);
+                        page.Background=Brushes.Lime;
+                        bar!.Activate();
+                        await Until(()=>bar.IsActive && OwnsSource(),"restored source and controls");
+                        await Task.Delay(300,token);
+                        Check(State().StartsWith("屏幕布局已恢复"),"F09-15 did not resume before click");
+                        continue;
+                    }
                     if (quickLoss)
                     {
                         if (disconnect) await MacDisconnect.Run(token);
@@ -423,7 +445,8 @@ public partial class SaveWindow
             try
             {
                 await VerifyBarPixels(movie,"Mac "+mode,pixels,token);
-                if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
+                if (reconnect) Console.WriteLine("::notice title=Mac F09-15::original layout restored, explicit resume click, both segments verified");
+                else if (encoder) Console.WriteLine("::notice title=Mac F09-15::two real encoder exits, resume then stop and edit, all MP4 pixels checked");
                 else if (disconnect) Console.WriteLine($"::notice title=Mac F09-15::disconnected {area}, auto paused, primary {controlsWork}, stop and edit, complete blue and green MP4");
                 else if (portrait) Console.WriteLine($"::notice title=Portrait F09-09::source={area}, options on {work}, toolbar 446x192 within {controlsWork}, native start/pause/resume/stop, ink={!wholeSide}, all MP4 pixels checked");
             }

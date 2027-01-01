@@ -104,11 +104,15 @@ int main(void) {
             ![env[@"GITHUB_WORKSPACE"] isEqual:NSFileManager.defaultManager.currentDirectoryPath] ||
             getuid()==0) return 2;
         [NSApplication sharedApplication];
+        BOOL reconnect=[env[@"FLYPIN_MAC_MULTI_ROUTE"] isEqual:@"reconnect"];
+        BOOL supervise=reconnect;
 #if defined(__arm64__)
-        if ([@[@"pinreturn",@"retakereturn",@"recordchange"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""] &&
-            !env[@"FLYPIN_OWNED_SCREEN"]) {
+        supervise |= [@[@"pinreturn",@"retakereturn",@"recordchange"] containsObject:env[@"FLYPIN_MAC_MULTI_ROUTE"] ?: @""];
+#endif
+        if (supervise && !env[@"FLYPIN_OWNED_SCREEN"]) {
             NSString *request=[env[@"RUNNER_TEMP"] stringByAppendingPathComponent:
                 [@"flypin-display-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+            NSString *stop=request;
             NSString *ready=[request stringByAppendingString:@".ready"];
             NSFileManager *files=NSFileManager.defaultManager;
             NSTask *owner=[NSTask new];
@@ -140,6 +144,17 @@ int main(void) {
                 while (child.running) {
                     @autoreleasepool {
                         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                        if (confirmed && reconnect && !owner.running &&
+                            [files fileExistsAtPath:[request stringByAppendingString:@".return"]]) {
+                            reconnect=NO;
+                            stop=[request stringByAppendingString:@".second"];
+                            ownerEnv[@"FLYPIN_OWNED_SCREEN"]=stop;
+                            NSTask *second=[NSTask new];
+                            second.executableURL=owner.executableURL;
+                            second.environment=ownerEnv;
+                            if ([second launchAndReturnError:&error]) owner=second;
+                            else fprintf(stderr,"::error::Second owner failed to start\n");
+                        }
                         if (confirmed || owner.running || ![files fileExistsAtPath:request]) continue;
                         CGDirectDisplayID ids[8]={0};
                         uint32_t count=0;
@@ -155,11 +170,10 @@ int main(void) {
                 }
                 return child.terminationStatus;
             } @finally {
-                if (owner.running) [files createFileAtPath:request contents:nil attributes:nil];
+                if (owner.running) [files createFileAtPath:stop contents:nil attributes:nil];
                 [owner waitUntilExit];
             }
         }
-#endif
         uint32_t initial=0;
         CGDirectDisplayID main=CGMainDisplayID();
         CGRect old=CGDisplayBounds(main);
