@@ -158,6 +158,18 @@ internal sealed partial class RegionPicker
 
 internal sealed partial class PinWindow
 {
+    internal static void CheckMacGripScale()
+    {
+        foreach (var (start,end) in new[]{(1d,2d),(2d,1d)})
+        {
+            // For a 200-pixel source initially 200 points wide, the old
+            // mixed-unit formula returned 140 or 440 points after +40.
+            double Width(double dx)=>200*MacGripZoom(start,start,dx/200,end);
+            if (Width(40)!=240 || Width(0)!=200 || Width(-300)*end!=20 || Width(2000)*end!=1600)
+                throw new IOException($"Grip projection {start}x->{end}x: +40 became {Width(40)}");
+        }
+    }
+
     internal PixelRect MultiBounds()
     {
         UpdateLayout();
@@ -168,6 +180,81 @@ internal sealed partial class PinWindow
 
 public partial class SaveWindow
 {
+    private async Task VerifyMacGrip(PixelRect primary,PixelRect side,CancellationToken token)
+    {
+        if (pins.Count!=0 || !workbench || IsVisible || side.Y!=0)
+            throw new IOException($"Expected adjacent screens with an empty pin session: {primary} / {side}");
+        PinWindow.CheckMacGripScale();
+        int seam=side.X<0 ? primary.X : primary.Right;
+        using var pixels=new SKBitmap(200,100,SKColorType.Bgra8888,SKAlphaType.Premul);
+        for (int y=0;y<100;y++) for (int x=0;x<200;x++)
+            pixels.SetPixel(x,y,y<50 ? SKColors.Red : SKColors.Blue);
+        var previous=pinSession;
+        try
+        {
+            pinSession=new PinSessionSettings(false,false);
+            foreach (var (from,to,start,end) in new[]{(primary,side,1,2),(side,primary,2,1)})
+            {
+                int sign=from.X<to.X ? 1 : -1;
+                var box=new PixelRect(sign>0 ? seam-212 : seam+12,148,200,100);
+                var down=new PixelPoint(sign>0 ? box.Right-2 : box.X+2,box.Bottom-2);
+                if (!from.Contains(box)) throw new IOException($"Grip setup outside {from}: {box}");
+                PinSelection(pixels,box,[],null);
+                var pin=pins.Single();
+                pin.Activate();
+                PixelRect Expected(int dx)=>new(sign>0 ? box.X : box.X-dx,box.Y,box.Width+dx,box.Height+dx/2);
+                async Task Check(int dx,int density)
+                {
+                    long until=Environment.TickCount64+3000;
+                    while (!pin.IsVisible || pin.RenderScaling!=density || pin.MultiBounds()!=Expected(dx))
+                    {
+                        if (Environment.TickCount64>until)
+                            throw new IOException($"Grip {start}x->{end}x dx={dx} expected={Expected(dx)}@{density} actual={pin.MultiBounds()}@{pin.RenderScaling}");
+                        await Task.Delay(40,token);
+                    }
+                    Console.WriteLine($"MULTI grip {start}x->{end}x dx={dx} actual={pin.MultiBounds()}@{pin.RenderScaling}");
+                }
+                await Check(0,start);
+                await MacMulti.Mouse(5,down.X,down.Y);
+                await MacMulti.Mouse(1,down.X,down.Y);
+                int moved=0;
+                try
+                {
+                    // Cross the seam, switch the NSWindow backing by moving
+                    // its majority to the other screen, then move again.
+                    foreach (int dx in new[]{40,160,280,320})
+                    {
+                        moved=dx;
+                        await MacMulti.Mouse(6,down.X+sign*dx,down.Y+dx/2);
+                        await Check(dx,dx<280 ? start : end);
+                    }
+                }
+                finally { await MacMulti.Mouse(2,down.X+sign*moved,down.Y+moved/2); }
+                await Task.Delay(300,token);
+                await Check(320,end);
+                using var live=await CaptureFrame(to,false,token) ?? throw new IOException("Missing pin display");
+                if (live.Width!=to.Width*end || live.Height!=to.Height*end)
+                    throw new IOException($"Unexpected target backing {live.Info}");
+                var final=Expected(320);
+                int sampleX=(sign>0 ? final.Right-18 : final.X+18)-to.X;
+                foreach (int y in new[]{final.Y+18,final.Bottom-18})
+                {
+                    var actual=live.GetPixel(sampleX*end,(y-to.Y)*end);
+                    if (actual!=(y==final.Y+18 ? SKColors.Red : SKColors.Blue))
+                        throw new IOException($"Missing resized pin at {sampleX},{y} on {to}: {actual}");
+                }
+                pin.ExitSession(false);
+                await Task.Delay(250,token);
+            }
+            Console.WriteLine("MULTI F04-07 grip PASS 1x->2x and 2x->1x through real backing changes, fixed opposite corner and live edge colors");
+        }
+        finally
+        {
+            foreach (var pin in pins.ToArray()) pin.ExitSession(false);
+            pinSession=previous;
+        }
+    }
+
     internal async Task VerifyMacMulti(IClassicDesktopStyleApplicationLifetime app,CancellationToken token)
     {
         var areas = DesktopCapture.Displays(Screens,false).Areas;
@@ -188,6 +275,11 @@ public partial class SaveWindow
             (seamTest && (side.X<0 ? side.Right!=primary.X : side.X!=primary.Right)))
             throw new IOException($"Unexpected layout {primary} / {side}");
         if (seamTest) MacPointer.TraceMultiLayout();
+        if (mixed && Environment.GetEnvironmentVariable("FLYPIN_SEAM_PIN_GRIP")=="1")
+        {
+            await VerifyMacGrip(primary,side,token);
+            return;
+        }
         var combined = MacPointer.CombinedFrame(areas);
         Console.WriteLine($"MULTI CG primary={primary} portrait={side} combined={combined?.ToString() ?? "unavailable"}");
         var patch = new Grid { ColumnDefinitions=new("*,*"), RowDefinitions=new("*,*") };

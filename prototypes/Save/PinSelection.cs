@@ -44,6 +44,14 @@ internal sealed partial class PinWindow
     private ResizeGrip? resizing;
     private StandardCursorType? lastGrip;
 
+    private static double MacGripZoom(double physicalZoom, double initialScale, double delta, double currentScale)
+    {
+        // AppKit reports the entire drag in desktop points. Rebase the
+        // pressed width to points before enforcing the current pixel limits.
+        double points = physicalZoom / initialScale + delta;
+        return Math.Clamp(points * currentScale, .1, 8) / currentScale;
+    }
+
     internal void PrepareSelection(PixelRect bounds, PinMark[] annotations)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidDataException("贴图选区无效。");
@@ -207,8 +215,9 @@ internal sealed partial class PinWindow
             }
             double w = grip.X == 0 ? 0 : SnapshotSize.Width, h = grip.Y == 0 ? 0 : SnapshotSize.Height;
             double delta = ((p.X-grip.Down.X)*grip.X*w + (p.Y-grip.Down.Y)*grip.Y*h) / (w*w+h*h);
-            if (OperatingSystem.IsMacOS()) delta *= RenderScaling;
-            ResizeTo(Math.Clamp(grip.PhysicalZoom + delta, .1, 8) / RenderScaling);
+            ResizeTo(OperatingSystem.IsMacOS()
+                ? MacGripZoom(grip.PhysicalZoom, grip.InitialScale, delta, RenderScaling)
+                : Math.Clamp(grip.PhysicalZoom + delta, .1, 8) / RenderScaling);
             // X11 can deliver ConfigureNotify for the move before a deferred
             // layout sends the resize, restoring the previous client size.
             if (OperatingSystem.IsLinux() && !DesktopCapture.UsesPortal) UpdateLayout();

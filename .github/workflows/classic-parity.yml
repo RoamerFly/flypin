@@ -372,6 +372,7 @@ jobs:
           export MAC_CASES=native-multi FLYPIN_MAC_MULTI_ROUTE="${{ matrix.route }}" RID="${{ matrix.rid }}"
           export FLYPIN_SEAM_REVERSE="${{ contains(github.event.head_commit.message, '[seam-reverse]') && '1' || '0' }}"
           export FLYPIN_SEAM_MIXED="${{ contains(github.event.head_commit.message, '[seam-mixed]') && '1' || '0' }}"
+          export FLYPIN_SEAM_PIN_GRIP="${{ contains(github.event.head_commit.message, '[seam-pin-grip]') && '1' || '0' }}"
           export FLYPIN_PIN_RESUME="${{ contains(github.event.head_commit.message, '[pin-resume]') && '1' || '0' }}"
           xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics tests/PickerChecks/MacNarrowDisplay.m -o "$RUNNER_TEMP/multi"
           if [[ "${{ contains(github.event.head_commit.message, '[seam-record]') }}" == true ]]; then
