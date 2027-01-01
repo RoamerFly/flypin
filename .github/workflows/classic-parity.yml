@@ -863,7 +863,7 @@ jobs:
           tool.chmod(0o755)
           PY
           python3 -I -B -u tests/PickerChecks/mac_pause_audio.py --stage "$RID" "$here"
-          xcrun clang -fobjc-arc -dynamiclib -framework Foundation -framework AVFoundation tests/PickerChecks/mac_clock.m -o "$here/libmacclock.dylib"
+          xcrun clang -DFLYPIN_BUFFERED_CLOCK=1 -fobjc-arc -dynamiclib -framework Foundation -framework AVFoundation tests/PickerChecks/mac_clock.m -o "$here/libmacclock.dylib"
           python3 -I -B -u tests/PickerChecks/mac_clock.py
       - uses: actions/upload-artifact@v6
         if: always()
